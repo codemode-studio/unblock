@@ -1,6 +1,11 @@
+export * as Collection from "./Collection.ts";
 export * as Command from "./Command.ts";
 export * as Extension from "./Extension.ts";
 export { ExtensionContext } from "./ExtensionContext.ts";
 export * as ExtensionPoint from "./ExtensionPoint.ts";
+export * as Extensions from "./Extensions.ts";
 export { Registry } from "./Registry.ts";
+export * as Setting from "./Setting.ts";
+export * as Store from "./Store.ts";
+export * as Stream from "./Stream.ts";
 export * as Theme from "./Theme.ts";

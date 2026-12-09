@@ -1,14 +1,35 @@
 import type * as Effect from "effect/Effect";
+import type * as FileSystem from "effect/FileSystem";
+import type * as Path from "effect/Path";
+import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import type * as Scope from "effect/Scope";
 
 import type { ExtensionContext } from "./ExtensionContext.ts";
+import type { Extensions } from "./Extensions.ts";
 import type { Registry } from "./Registry.ts";
+import type { Settings } from "./Setting.ts";
+import type { Storage } from "./Store.ts";
 
 const TypeId = "~ade/sdk/Extension";
 
+/**
+ * What the kernel gives every extension's `activate`. Files, paths and
+ * processes are Effect's own services, so an extension needs no Node import.
+ */
+export type Services =
+  | Scope.Scope
+  | ExtensionContext
+  | Registry
+  | Storage
+  | Settings
+  | Extensions
+  | FileSystem.FileSystem
+  | Path.Path
+  | ChildProcessSpawner.ChildProcessSpawner;
+
 export interface Extension {
   readonly [TypeId]: typeof TypeId;
-  readonly activate: Effect.Effect<void, unknown, Scope.Scope | ExtensionContext | Registry>;
+  readonly activate: Effect.Effect<void, unknown, Services>;
 }
 
 export const make = (options: { readonly activate: Extension["activate"] }): Extension => ({

@@ -1,11 +1,29 @@
-import { type ExtensionPoint, Registry } from "@ade/sdk";
+import { CommandDescriptor } from "@ade/contracts/command";
+import type { ExtensionId } from "@ade/contracts/extension";
+import { SettingDescriptor } from "@ade/contracts/setting";
+import { StreamDescriptor } from "@ade/contracts/stream";
+import { Theme as ThemeDescriptor } from "@ade/contracts/theme";
+import { Command, ExtensionPoint, Registry, Setting, Stream, Theme } from "@ade/sdk";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Predicate from "effect/Predicate";
+import * as Schema from "effect/Schema";
 
 type AnyContribution = ExtensionPoint.Contribution<unknown, unknown>;
 
-export const layer = Layer.sync(Registry, () => {
+export const make = () => {
   const byPoint = new Map<string, Array<AnyContribution>>();
+
+  const contributions = <Descriptor, Implementation>(
+    point: ExtensionPoint.ExtensionPoint<Descriptor, Implementation>,
+  ) =>
+    Effect.sync(
+      () =>
+        // The map is keyed by point id, and a point's id fixes its types.
+        [...(byPoint.get(point.id) ?? [])] as ReadonlyArray<
+          ExtensionPoint.Contribution<Descriptor, Implementation>
+        >,
+    );
 
   return Registry.of({
     contribute: (point, contribution) =>
@@ -22,15 +40,93 @@ export const layer = Layer.sync(Registry, () => {
             if (index !== -1) list.splice(index, 1);
           }),
       ),
-    contributions: <Descriptor, Implementation>(
-      point: ExtensionPoint.ExtensionPoint<Descriptor, Implementation>,
-    ) =>
-      Effect.sync(
-        () =>
-          // The map is keyed by point id, and a point's id fixes its types.
-          [...(byPoint.get(point.id) ?? [])] as ReadonlyArray<
-            ExtensionPoint.Contribution<Descriptor, Implementation>
-          >,
+    descriptors: (point) =>
+      Effect.map(contributions(point), (all) =>
+        all.map(({ extensionId, descriptor }) => ({ extensionId, descriptor })),
       ),
+    contributions,
   });
+};
+
+type Validate = (descriptor: unknown) => Effect.Effect<unknown, { readonly message: string }>;
+
+const MAX_AGENT_COMMAND_ID = 64;
+
+const decodeCommand = Schema.decodeUnknownEffect(CommandDescriptor);
+const validateCommand: Validate = (descriptor) =>
+  Effect.flatMap(decodeCommand(descriptor), (command) =>
+    command.expose.includes("agent") && command.id.length > MAX_AGENT_COMMAND_ID
+      ? Effect.fail({
+          message: `a command exposed to agents needs an id of ${MAX_AGENT_COMMAND_ID} characters or less`,
+        })
+      : Effect.void,
+  );
+
+/** The points whose descriptors name their owner. */
+const owned: Record<string, Validate> = {
+  [Command.point.id]: validateCommand,
+  [Stream.point.id]: Schema.decodeUnknownEffect(StreamDescriptor),
+  [Setting.point.id]: Schema.decodeUnknownEffect(SettingDescriptor),
+};
+
+const kernelPoints: Record<string, Validate> = {
+  ...owned,
+  [Theme.point.id]: Schema.decodeUnknownEffect(ThemeDescriptor),
+};
+
+/** A deep copy of plain data that cannot be changed. Anything else, a function, is kept as it is. */
+const frozenCopy = <A>(value: A): A => {
+  if (Array.isArray(value)) return Object.freeze(value.map(frozenCopy)) as A;
+  if (!Predicate.isObject(value) || typeof value === "function") return value;
+  const prototype = Object.getPrototypeOf(value);
+  if (prototype !== Object.prototype && prototype !== null) return value;
+  return Object.freeze(
+    Object.fromEntries(Object.entries(value).map(([key, field]) => [key, frozenCopy(field)])),
+  ) as A;
+};
+
+/**
+ * The registry one extension sees. Every contribution is recorded as that
+ * extension's, and one to a point the kernel defines must be a valid
+ * descriptor whose id starts with the extension's id. It reads every
+ * descriptor, but implementations only of its own contributions and of those
+ * to a point it defines; the kernel's points' implementations stay with the
+ * kernel. A descriptor is copied and frozen when it is contributed, so what
+ * the kernel checked cannot change afterwards.
+ */
+export const forExtension = (
+  registry: Registry["Service"],
+  extensionId: ExtensionId,
+): Registry["Service"] => ({
+  descriptors: registry.descriptors,
+  contributions: (point) =>
+    Effect.map(registry.contributions(point), (all) => {
+      if (Object.hasOwn(kernelPoints, point.id)) return [];
+      if (point.id.startsWith(`${extensionId}/`)) return all;
+      return all.filter((contribution) => contribution.extensionId === extensionId);
+    }),
+  contribute: (point, contribution) =>
+    Effect.gen(function* () {
+      const descriptor = frozenCopy(
+        Object.hasOwn(owned, point.id)
+          ? { ...contribution.descriptor, extensionId }
+          : contribution.descriptor,
+      );
+      const validate = Object.hasOwn(kernelPoints, point.id) ? kernelPoints[point.id] : undefined;
+      if (validate !== undefined) {
+        const refused = (reason: string) =>
+          new ExtensionPoint.ContributionRefused({ point: point.id, reason });
+        yield* validate(descriptor).pipe(Effect.mapError((error) => refused(error.message)));
+        const id = Predicate.hasProperty(descriptor, "id") ? String(descriptor.id) : "";
+        if (!id.startsWith(`${extensionId}.`)) {
+          return yield* refused(`its id must start with "${extensionId}."`);
+        }
+      }
+      yield* registry.contribute(
+        point,
+        Object.freeze({ ...contribution, extensionId, descriptor }),
+      );
+    }),
 });
+
+export const layer = Layer.sync(Registry, make);

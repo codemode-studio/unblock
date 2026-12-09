@@ -10,8 +10,43 @@ import * as Layer from "effect/Layer";
 
 // An extension must share the kernel's copy of these packages: service keys
 // and Schema classes only match within one module instance.
-const HOST_PACKAGES = /^(effect|@ade\/(sdk|contracts))(\/|$)/;
+const HOST_PACKAGES = ["effect", "@ade/sdk", "@ade/contracts"];
 const ATTEMPT = "ade-attempt";
+
+const isHostPackage = (specifier: string) =>
+  HOST_PACKAGES.some((name) => specifier === name || specifier.startsWith(`${name}/`));
+
+const HERE = NodePath.dirname(NodeURL.fileURLToPath(import.meta.url));
+
+/** Finds a package the way Node does from this file, and returns its real folder. */
+const packageFolder = (name: string): string => {
+  for (let directory = HERE; ; directory = NodePath.dirname(directory)) {
+    const candidate = NodePath.join(directory, "node_modules", name);
+    if (NodeFS.existsSync(candidate)) return NodeFS.realpathSync(candidate);
+    if (directory === NodePath.dirname(directory)) throw new Error(`Cannot find ${name}.`);
+  }
+};
+
+/**
+ * Links the packages an extension imports into `directory`, a `node_modules`
+ * above the extensions, so a type checker or an editor resolves them to the
+ * same files the loader gives the extension.
+ */
+export const linkHostPackages = (directory: string) =>
+  Effect.sync(() => {
+    for (const name of HOST_PACKAGES) {
+      const link = NodePath.join(directory, name);
+      NodeFS.mkdirSync(NodePath.dirname(link), { recursive: true });
+      NodeFS.rmSync(link, { force: true, recursive: true });
+      NodeFS.symlinkSync(packageFolder(name), link, "dir");
+    }
+  });
+
+/** The TypeScript compiler this kernel was installed with. */
+export const typechecker = () => ({
+  command: process.execPath,
+  args: [NodePath.join(packageFolder("typescript"), "bin", "tsc")],
+});
 
 const roots = new Set<string>();
 const rootOf = (url: string) => [...roots].find((root) => url.startsWith(root));
@@ -25,7 +60,7 @@ const installHooks = () => {
       const parent = context.parentURL;
       const root = parent === undefined ? undefined : rootOf(parent);
       if (parent === undefined || root === undefined) return nextResolve(specifier, context);
-      if (HOST_PACKAGES.test(specifier)) {
+      if (isHostPackage(specifier)) {
         return nextResolve(specifier, { ...context, parentURL: import.meta.url });
       }
 

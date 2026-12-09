@@ -5,7 +5,7 @@ import {
   type ExtensionSource,
   type ExtensionStatus,
 } from "@ade/contracts/extension";
-import { type Extension, ExtensionContext, Registry } from "@ade/sdk";
+import { type Extension, ExtensionContext, Extensions, Registry, Setting, Store } from "@ade/sdk";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -14,6 +14,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Latch from "effect/Latch";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
@@ -21,6 +22,9 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
 import { ExtensionLoadError, ExtensionLoader } from "./ExtensionLoader.ts";
+import * as KernelRegistry from "./Registry.ts";
+import { Settings } from "./Settings.ts";
+import { memory, Store as KernelStore } from "./Store.ts";
 
 export interface ExtensionSourceDirectory {
   readonly source: ExtensionSource;
@@ -32,6 +36,8 @@ export class ExtensionHostConfig extends Context.Service<
   {
     /** Later sources win: an extension in one replaces the same id in an earlier one. */
     readonly sources: ReadonlyArray<ExtensionSourceDirectory>;
+    /** How `Extensions.typechecker` runs the TypeScript compiler. */
+    readonly typechecker: { readonly command: string; readonly args: ReadonlyArray<string> };
   }
 >()("ade/kernel/ExtensionHostConfig") {}
 
@@ -52,11 +58,11 @@ interface Active {
 
 interface Loaded {
   readonly status: ExtensionStatus;
-  readonly attempts: number;
   readonly active: Active | undefined;
 }
 
 const RELOAD_DEBOUNCE = "100 millis";
+const TRIAL_LIMIT = "10 seconds";
 const WATCH_RESTART_DELAY = "100 millis";
 const isExtensionId = Schema.is(ExtensionId);
 const decodeManifest = Schema.decodeUnknownEffect(Schema.fromJsonString(ExtensionManifest));
@@ -69,10 +75,14 @@ const make = Effect.gen(function* () {
   const path = yield* Path.Path;
   const loader = yield* ExtensionLoader;
   const registry = yield* Registry;
-  const { sources } = yield* ExtensionHostConfig;
+  const store = yield* KernelStore;
+  const settings = yield* Settings;
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const { sources, typechecker } = yield* ExtensionHostConfig;
   const hostScope = yield* Effect.scope;
 
   const loaded = new Map<ExtensionId, Loaded>();
+  let loads = 0;
   const changes = yield* PubSub.unbounded<ExtensionEvent>();
   const oneAtATime = yield* Semaphore.make(1);
 
@@ -90,6 +100,9 @@ const make = Effect.gen(function* () {
     return undefined;
   });
 
+  const entryOf = (root: string, manifest: ExtensionManifest) =>
+    path.resolve(root, manifest.entry ?? "src/index.ts");
+
   const readManifest = (root: string) =>
     fs.readFileString(path.join(root, "extension.json")).pipe(
       Effect.mapError(() => new ExtensionLoadError({ reason: "extension.json is missing." })),
@@ -100,7 +113,62 @@ const make = Effect.gen(function* () {
           ),
         ),
       ),
+      Effect.filterOrFail(
+        (manifest) => entryOf(root, manifest).startsWith(`${root}${path.sep}`),
+        () =>
+          new ExtensionLoadError({
+            reason:
+              "extension.json is invalid: its entry must be a file inside the extension's folder.",
+          }),
+      ),
     );
+
+  const load = (root: string, manifest: ExtensionManifest) =>
+    loader.load({ root, entry: entryOf(root, manifest), attempt: ++loads });
+
+  const live = (id: ExtensionId, manifest: ExtensionManifest) => ({
+    registry: KernelRegistry.forExtension(registry, id),
+    storage: store.forExtension(id),
+    settings: settings.forExtension({ id, manifest }),
+  });
+
+  /** Runs `activation` with its services. It cannot try an activation until it has finished. */
+  const withServices = (
+    id: ExtensionId,
+    manifest: ExtensionManifest,
+    services: ReturnType<typeof live>,
+    activation: Extension.Extension["activate"],
+  ) =>
+    Effect.suspend(() => {
+      let activating = true;
+      const whileActivating: Extensions.Extensions["Service"] = {
+        ...extensions,
+        tryActivate: (other) =>
+          activating
+            ? Effect.fail(
+                new Extensions.ActivationFailed({
+                  id: other,
+                  reason: `${id} tried to activate ${other} while activating. Try it from a command instead.`,
+                }),
+              )
+            : extensions.tryActivate(other),
+      };
+      return activation.pipe(
+        Effect.provideService(ExtensionContext, { id, manifest }),
+        Effect.provideService(Registry, services.registry),
+        Effect.provideService(Store.Storage, services.storage),
+        Effect.provideService(Setting.Settings, services.settings),
+        Effect.provideService(Extensions.Extensions, whileActivating),
+        Effect.provideService(FileSystem.FileSystem, fs),
+        Effect.provideService(Path.Path, path),
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        Effect.ensuring(
+          Effect.sync(() => {
+            activating = false;
+          }),
+        ),
+      );
+    });
 
   const activate = Effect.fnUntraced(function* (
     id: ExtensionId,
@@ -108,9 +176,7 @@ const make = Effect.gen(function* () {
     extension: Extension.Extension,
   ) {
     const scope = yield* Scope.fork(hostScope);
-    const exit = yield* extension.activate.pipe(
-      Effect.provideService(ExtensionContext, { id, manifest }),
-      Effect.provideService(Registry, registry),
+    const exit = yield* withServices(id, manifest, live(id, manifest), extension.activate).pipe(
       Scope.provide(scope),
       Effect.exit,
     );
@@ -136,14 +202,12 @@ const make = Effect.gen(function* () {
       return;
     }
 
-    const attempts = (current?.attempts ?? 0) + 1;
     const previous = current?.active;
     const place = { id, source: location.source, path: location.root };
 
     // The last good version stays active when a newer one cannot replace it.
     const keepPrevious = (reason: string, active: Active | undefined) =>
       publish(id, {
-        attempts,
         active,
         status:
           active === undefined
@@ -160,13 +224,7 @@ const make = Effect.gen(function* () {
 
     const candidate = yield* readManifest(location.root).pipe(
       Effect.flatMap((manifest) =>
-        loader
-          .load({
-            root: location.root,
-            entry: path.resolve(location.root, manifest.entry ?? "src/index.ts"),
-            attempt: attempts,
-          })
-          .pipe(Effect.map((extension) => ({ manifest, extension }))),
+        load(location.root, manifest).pipe(Effect.map((extension) => ({ manifest, extension }))),
       ),
       Effect.result,
     );
@@ -180,7 +238,6 @@ const make = Effect.gen(function* () {
 
     if ("scope" in activation) {
       return yield* publish(id, {
-        attempts,
         active: { extension, manifest, scope: activation.scope },
         status: {
           ...place,
@@ -200,7 +257,52 @@ const make = Effect.gen(function* () {
     );
   });
 
-  const syncQueued = (id: ExtensionId) => oneAtATime.withPermit(sync(id));
+  const syncQueued = (id: ExtensionId) =>
+    oneAtATime.withPermit(sync(id).pipe(Effect.ensuring(settings.extensionChanged(id))));
+
+  const statuses = Effect.sync(() => [...loaded.values()].map((entry) => entry.status));
+
+  const tryActivate = (id: string) =>
+    Effect.gen(function* () {
+      const notFound = new ExtensionLoadError({ reason: `No extension named ${id}.` });
+      if (!isExtensionId(id)) return yield* notFound;
+      const location = yield* locate(id);
+      if (location === undefined) return yield* notFound;
+      const manifest = yield* readManifest(location.root);
+      const extension = yield* load(location.root, manifest);
+      const trial = KernelRegistry.make();
+      const services = {
+        registry: KernelRegistry.forExtension(trial, id),
+        storage: memory(),
+        settings: (yield* settings.forTrial(trial))({ id, manifest }),
+      };
+      yield* withServices(id, manifest, services, extension.activate).pipe(
+        Effect.scoped,
+        Effect.catchCause((cause) =>
+          Effect.fail(
+            new ExtensionLoadError({ reason: `Activation failed: ${Cause.pretty(cause)}` }),
+          ),
+        ),
+      );
+    }).pipe(
+      Effect.timeoutOrElse({
+        duration: TRIAL_LIMIT,
+        orElse: () =>
+          Effect.fail(
+            new ExtensionLoadError({
+              reason: `Activation did not finish within ${TRIAL_LIMIT}.`,
+            }),
+          ),
+      }),
+      Effect.mapError((error) => new Extensions.ActivationFailed({ id, reason: error.reason })),
+    );
+
+  const extensions: Extensions.Extensions["Service"] = {
+    list: statuses,
+    sources,
+    tryActivate,
+    typechecker,
+  };
 
   const idsIn = (directory: string) =>
     fs.readDirectory(directory).pipe(
@@ -280,8 +382,6 @@ const make = Effect.gen(function* () {
     for (const id of yield* idsIn(directory)) initial.add(id);
   }
   yield* Effect.forEach(initial, syncQueued, { discard: true });
-
-  const statuses = Effect.sync(() => [...loaded.values()].map((entry) => entry.status));
 
   return ExtensionHost.of({
     list: statuses,

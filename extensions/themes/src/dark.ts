@@ -2,7 +2,7 @@ import { Theme } from "@ade/contracts/theme";
 import * as Schema from "effect/Schema";
 
 export const dark = Schema.decodeUnknownSync(Theme)({
-  id: "dark",
+  id: "themes.dark",
   name: "Dark",
   appearance: "dark",
   colors: {

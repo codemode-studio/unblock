@@ -2,18 +2,45 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 
-import type { ExtensionStatus } from "@ade/contracts/extension";
-import { Command, Extension } from "@ade/sdk";
+import type { Caller } from "@ade/contracts/caller";
+import { ExtensionId, type ExtensionStatus } from "@ade/contracts/extension";
+import { KernelRpcs, serialization } from "@ade/contracts/rpc";
+import {
+  Command,
+  Extension,
+  Extensions as SdkExtensions,
+  Setting,
+  Store as SdkStore,
+  Stream as SdkStream,
+} from "@ade/sdk";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as NodeSocket from "@effect/platform-node/NodeSocket";
+import * as NodeSocketServer from "@effect/platform-node/NodeSocketServer";
+import * as SqliteClient from "@effect/sql-sqlite-node/SqliteClient";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as RpcClient from "effect/rpc/RpcClient";
+import * as RpcServer from "effect/rpc/RpcServer";
 import * as Schema from "effect/Schema";
+import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 
-import { Commands, ExtensionHost, ExtensionLoader, Registry } from "../src/index.ts";
+import {
+  Commands,
+  ExtensionHost,
+  ExtensionLoader,
+  Registry,
+  Rpc,
+  Settings,
+  Store,
+  Streams,
+} from "../src/index.ts";
 
 const SCRATCH = NodeURL.fileURLToPath(new URL("../../../.scratch/tmp/", import.meta.url));
 
@@ -28,13 +55,30 @@ const write = (directory: string, id: string, behavior: string) => {
   NodeFS.writeFileSync(NodePath.join(root, "behavior"), behavior);
 };
 
+const boom = (): never => {
+  throw new Error("boom");
+};
+
+/** The host as the last extension that asked for it during activation sees it. */
+let seenHost: SdkExtensions.Extensions["Service"] | undefined;
+const tryActivate = (id: string) =>
+  seenHost === undefined ? Effect.die("No extension saw the host.") : seenHost.tryActivate(id);
+
+/** Once set, a "slow" extension that activates completes it and never finishes. */
+let holding: Deferred.Deferred<void> | undefined;
+
 /**
  * Stands in for importing a module. An extension's `behavior` file is what its
- * `<id>.say` command answers, except "broken" (cannot be loaded) and "refuses"
- * (loads, then fails to activate).
+ * `<id>.say` command answers, except "broken" (cannot be loaded), "refuses"
+ * (loads, then fails to activate), "caller" (answers its caller as JSON),
+ * "throws" (whose command and `<id>.watch` stream throw before returning),
+ * "setting" (declares the setting `<id>.choice`), "counter" (counts its
+ * activations in the store, declares and reads a setting named after the load,
+ * and answers the count), "slow" (see `holding`) and "tries-itself" (tries its
+ * own activation while activating, and answers how that went).
  */
 const loader = Layer.succeed(ExtensionLoader.ExtensionLoader, {
-  load: ({ root }) =>
+  load: ({ root, attempt }) =>
     Effect.gen(function* () {
       const behavior = NodeFS.readFileSync(NodePath.join(root, "behavior"), "utf8");
       if (behavior === "broken") {
@@ -44,13 +88,81 @@ const loader = Layer.succeed(ExtensionLoader.ExtensionLoader, {
         title: "Say",
         input: Schema.Struct({}),
         output: Schema.String,
+        access: "read",
+        expose: ["cli"],
       });
-      return Extension.make({
-        activate:
-          behavior === "refuses"
-            ? Effect.fail("It refused.")
-            : Command.handle(say, () => Effect.succeed(behavior)),
-      });
+      if (behavior === "refuses") return Extension.make({ activate: Effect.fail("It refused.") });
+      if (behavior === "caller") {
+        return Extension.make({
+          activate: Command.handle(say, (_, caller) => Effect.succeed(JSON.stringify(caller))),
+        });
+      }
+      if (behavior === "setting") {
+        const choice = Setting.make(`${NodePath.basename(root)}.choice`, {
+          title: "Choice",
+          schema: Schema.String,
+          default: "a",
+        });
+        return Extension.make({ activate: Setting.declare(choice) });
+      }
+      if (behavior === "counter") {
+        const choice = Setting.make(`${NodePath.basename(root)}.choice${attempt}`, {
+          title: "Choice",
+          schema: Schema.String,
+          default: "a",
+        });
+        return Extension.make({
+          activate: Effect.gen(function* () {
+            seenHost = yield* SdkExtensions.Extensions;
+            const activations = yield* SdkStore.value("activations", Schema.Number);
+            yield* activations.set(Option.getOrElse(yield* activations.get, () => 0) + 1);
+            yield* Setting.declare(choice);
+            yield* Setting.get(choice);
+            yield* Command.handle(say, () =>
+              activations.get.pipe(
+                Effect.map((count) => String(Option.getOrElse(count, () => 0))),
+                Effect.mapError((error) => new Command.Failure({ reason: error.message })),
+              ),
+            );
+          }),
+        });
+      }
+      if (behavior === "slow") {
+        return Extension.make({
+          activate: Effect.gen(function* () {
+            seenHost = yield* SdkExtensions.Extensions;
+            if (holding !== undefined) {
+              yield* Deferred.succeed(holding, undefined);
+              yield* Effect.never;
+            }
+            yield* Command.handle(say, () => Effect.succeed("done"));
+          }),
+        });
+      }
+      if (behavior === "tries-itself") {
+        return Extension.make({
+          activate: Effect.gen(function* () {
+            const extensions = yield* SdkExtensions.Extensions;
+            const tried = yield* Effect.flip(extensions.tryActivate(NodePath.basename(root)));
+            yield* Command.handle(say, () => Effect.succeed(tried.message));
+          }),
+        });
+      }
+      if (behavior === "throws") {
+        const watch = SdkStream.make(`${NodePath.basename(root)}.watch`, {
+          title: "Watch",
+          input: Schema.Struct({}),
+          item: Schema.String,
+          access: "read",
+        });
+        return Extension.make({
+          activate: Effect.andThen(
+            Command.handle(say, (): Effect.Effect<string> => boom()),
+            SdkStream.handle(watch, (): Stream.Stream<SdkStream.Sequenced<string>> => boom()),
+          ),
+        });
+      }
+      return Extension.make({ activate: Command.handle(say, () => Effect.succeed(behavior)) });
     }),
 });
 
@@ -59,6 +171,27 @@ const loader = Layer.succeed(ExtensionLoader.ExtensionLoader, {
  * the way Node's recursive watcher does when a folder is deleted under it.
  */
 let breakWatchers = Deferred.makeUnsafe<void>();
+
+/**
+ * Completed the next time the settings file is checked or the store returns a
+ * row. Settings and the store take a stream's snapshot that way while holding
+ * their write lock, so a write made once this completes lands after it.
+ */
+let reading: Deferred.Deferred<void> | undefined;
+const noticeRead = () => {
+  if (reading !== undefined) Deferred.doneUnsafe(reading, Effect.void);
+};
+
+/** Starts `subscription` and waits until it is taking its snapshot. */
+const whileSnapshotting = <A, E, R>(subscription: Effect.Effect<A, E, R>) =>
+  Effect.gen(function* () {
+    const read = yield* Deferred.make<void>();
+    reading = read;
+    const fiber = yield* Effect.forkChild(subscription);
+    yield* Deferred.await(read);
+    reading = undefined;
+    return fiber;
+  });
 const fileSystem = Layer.effect(
   FileSystem.FileSystem,
   Effect.gen(function* () {
@@ -66,6 +199,13 @@ const fileSystem = Layer.effect(
     const broken = new Set<string>();
     return {
       ...fs,
+      exists: (path) =>
+        Effect.andThen(
+          Effect.sync(() => {
+            if (path.endsWith("settings.json")) noticeRead();
+          }),
+          fs.exists(path),
+        ),
       watch: (path, options) => {
         if (broken.has(path)) return fs.watch(path, options);
         broken.add(path);
@@ -78,8 +218,35 @@ const fileSystem = Layer.effect(
   }),
 ).pipe(Layer.provideMerge(NodeServices.layer));
 
+const secrets = new Map<string, string>();
+const settings = () =>
+  Settings.layer.pipe(
+    Layer.provide(
+      Layer.succeed(Settings.SettingsConfig, {
+        layers: [{ layer: "user", file: NodePath.join(home, "settings.json"), secrets: home }],
+      }),
+    ),
+    Layer.provide(
+      Layer.succeed(Settings.SecretStore, {
+        read: (path) => Effect.sync(() => secrets.get(path)),
+        write: (path, value) => Effect.sync(() => void secrets.set(path, value)),
+        remove: (path) => Effect.sync(() => void secrets.delete(path)),
+      }),
+    ),
+  );
+
 const kernel = () =>
-  Layer.mergeAll(Commands.layer, ExtensionHost.layer).pipe(
+  Layer.mergeAll(Commands.layer, Streams.layer, ExtensionHost.layer).pipe(
+    Layer.provideMerge(Layer.mergeAll(Store.layer, settings())),
+    Layer.provide(
+      SqliteClient.layer({
+        filename: ":memory:",
+        transformResultNames: (name) => {
+          noticeRead();
+          return name;
+        },
+      }),
+    ),
     Layer.provideMerge(Registry.layer),
     Layer.provide(
       Layer.succeed(ExtensionHost.ExtensionHostConfig, {
@@ -87,14 +254,29 @@ const kernel = () =>
           { source: "builtin", directory: builtin() },
           { source: "space", directory: space() },
         ],
+        typechecker: { command: "tsc", args: [] },
       }),
     ),
     Layer.provide(loader),
     Layer.provide(fileSystem),
   );
 
-const run = <A, E>(effect: Effect.Effect<A, E, Commands.Commands | ExtensionHost.ExtensionHost>) =>
-  Effect.runPromise(effect.pipe(Effect.provide(kernel()), Effect.scoped));
+const run = <A, E>(
+  effect: Effect.Effect<
+    A,
+    E,
+    | Commands.Commands
+    | Streams.Streams
+    | ExtensionHost.ExtensionHost
+    | Settings.Settings
+    | Store.Store
+    | Scope.Scope
+  >,
+) => Effect.runPromise(effect.pipe(Effect.provide(kernel()), Effect.scoped));
+
+/** Runs `effect` on a kernel started when the clock reads `millis`. */
+const startedAt = <A, E>(millis: number, effect: Parameters<typeof run<A, E>>[0]) =>
+  run(Effect.andThen(TestClock.setTime(millis), effect).pipe(Effect.provide(TestClock.layer())));
 
 type Extensions = ReadonlyMap<string, ExtensionStatus>;
 const Extensions = { none: (): Extensions => new Map() };
@@ -123,7 +305,7 @@ const until = (predicate: (extensions: Extensions) => boolean) =>
 const say = (id: string) =>
   Effect.gen(function* () {
     const commands = yield* Commands.Commands;
-    return yield* commands.invoke(`${id}.say`, {});
+    return yield* commands.invoke(`${id}.say`, {}, { level: "full-access" });
   });
 
 const setup = () => {
@@ -131,6 +313,8 @@ const setup = () => {
   home = NodeFS.mkdtempSync(NodePath.join(SCRATCH, "host-"));
   NodeFS.mkdirSync(builtin());
   breakWatchers = Deferred.makeUnsafe<void>();
+  seenHost = undefined;
+  holding = undefined;
 };
 
 describe("ExtensionHost", () => {
@@ -232,15 +416,213 @@ describe("ExtensionHost", () => {
     setup();
     write(space(), "bad", "broken");
     write(space(), "good", "fine");
+    write(space(), "outside", "fine");
+    NodeFS.writeFileSync(
+      NodePath.join(space(), "outside", "extension.json"),
+      JSON.stringify({ name: "outside", version: "1.0.0", entry: "../good/behavior" }),
+    );
 
     const result = await run(
       Effect.gen(function* () {
         const host = yield* ExtensionHost.ExtensionHost;
-        const states = (yield* host.list).map((entry) => `${entry.id}:${entry.state}`).toSorted();
-        return { states, good: yield* say("good") };
+        const all = yield* host.list;
+        const states = all.map((entry) => `${entry.id}:${entry.state}`).toSorted();
+        const outside = all.find((entry) => entry.id === "outside")?.error;
+        return { states, outside, good: yield* say("good") };
       }),
     );
 
-    expect(result).toEqual({ states: ["bad:failed", "good:active"], good: "fine" });
+    expect(result).toEqual({
+      states: ["bad:failed", "good:active", "outside:failed"],
+      outside: "extension.json is invalid: its entry must be a file inside the extension's folder.",
+      good: "fine",
+    });
+  });
+
+  it("tries an activation apart from the live one, with a store and settings of its own", async () => {
+    setup();
+    write(space(), "counter", "counter");
+
+    const result = await run(
+      Effect.gen(function* () {
+        const before = yield* say("counter");
+        const tried = yield* Effect.result(tryActivate("counter"));
+        return { before, tried: tried._tag, after: yield* say("counter") };
+      }),
+    );
+
+    expect(result).toEqual({ before: "1", tried: "Success", after: "1" });
+  });
+
+  it("refuses a trial an extension starts while it activates, instead of waiting for itself", async () => {
+    setup();
+    write(space(), "selfish", "tries-itself");
+
+    const answer = await run(say("selfish"));
+
+    expect(answer).toBe(
+      "selfish tried to activate selfish while activating. Try it from a command instead.",
+    );
+  });
+
+  it("gives up on a trial that does not finish activating", async () => {
+    setup();
+    write(space(), "slow", "slow");
+
+    const reason = await run(
+      Effect.gen(function* () {
+        const started = yield* Deferred.make<void>();
+        holding = started;
+        const trial = yield* Effect.forkChild(Effect.flip(tryActivate("slow")));
+        yield* Deferred.await(started);
+        yield* TestClock.adjust("10 seconds");
+        return (yield* Fiber.join(trial)).message;
+      }).pipe(Effect.provide(TestClock.layer())),
+    );
+
+    expect(reason).toBe("Activation did not finish within 10 seconds.");
+  });
+
+  it("turns a handler that throws before returning into a failure of its command or stream", async () => {
+    setup();
+    write(space(), "thrower", "throws");
+
+    const result = await run(
+      Effect.gen(function* () {
+        const command = yield* Effect.flip(say("thrower"));
+        const streams = yield* Streams.Streams;
+        const stream = yield* Effect.flip(
+          Stream.runDrain(
+            streams.subscribe({ id: "thrower.watch", input: {} }, { level: "read-only" }),
+          ),
+        );
+        return { command: command.message, stream: stream.message };
+      }),
+    );
+
+    expect(result).toEqual({
+      command: "thrower.say failed: it crashed: Error: boom",
+      stream: "thrower.watch failed: it crashed: Error: boom",
+    });
+  });
+
+  it("resumes settings changes after the latest sequence with only what is new", async () => {
+    setup();
+    write(space(), "chooser", "setting");
+
+    const result = await run(
+      Effect.gen(function* () {
+        const chooser = (yield* Settings.Settings).forExtension({
+          id: Schema.decodeSync(ExtensionId)("chooser"),
+          manifest: { name: "chooser", version: "1.0.0" },
+        });
+        const [snapshot] = yield* yield* Stream.toPull(chooser.changes(undefined));
+        const resumed = yield* whileSnapshotting(
+          Stream.runHead(chooser.changes(snapshot.sequence)),
+        );
+        yield* chooser.set("chooser.choice", "b", "user");
+        return { snapshot, next: yield* Fiber.join(resumed) };
+      }),
+    );
+
+    expect(result).toMatchObject({
+      snapshot: { item: { _tag: "Snapshot" } },
+      next: Option.some({
+        sequence: result.snapshot.sequence + 1,
+        item: { _tag: "Changed", setting: { value: "b" } },
+      }),
+    });
+  });
+
+  it("sends a fresh settings snapshot to a client resuming after a restart", async () => {
+    setup();
+    write(space(), "chooser", "setting");
+    const chooser = Settings.Settings.useSync((service) =>
+      service.forExtension({
+        id: Schema.decodeSync(ExtensionId)("chooser"),
+        manifest: { name: "chooser", version: "1.0.0" },
+      }),
+    );
+    const seen = await startedAt(
+      0,
+      Effect.gen(function* () {
+        const [snapshot] = yield* yield* Stream.toPull((yield* chooser).changes(undefined));
+        return snapshot.sequence;
+      }),
+    );
+    NodeFS.writeFileSync(NodePath.join(home, "settings.json"), `{"chooser.choice":"b"}`);
+    const resumed = await startedAt(
+      60_000,
+      Effect.gen(function* () {
+        const choices = yield* chooser;
+        const first = yield* whileSnapshotting(Stream.runHead(choices.changes(seen)));
+        yield* choices.set("chooser.choice", "c", "user");
+        return yield* Fiber.join(first);
+      }),
+    );
+
+    expect(resumed).toMatchObject(
+      Option.some({
+        item: { _tag: "Snapshot", settings: [{ id: "chooser.choice", value: "b" }] },
+      }),
+    );
+  });
+
+  it("resumes a collection watch after the latest sequence with only what is new", async () => {
+    setup();
+
+    const result = await run(
+      Effect.gen(function* () {
+        const storage = (yield* Store.Store).forExtension(Schema.decodeSync(ExtensionId)("keeper"));
+        yield* storage.declare("docs", []);
+        yield* storage.put("docs", "a", 1, { id: "a" });
+        const resumed = yield* whileSnapshotting(Stream.runHead(storage.watch("docs", {}, 1)));
+        yield* storage.put("docs", "b", 1, { id: "b" });
+        return yield* Fiber.join(resumed);
+      }),
+    );
+
+    expect(result).toEqual(
+      Option.some({ sequence: 2, item: { _tag: "Put", document: { id: "b" } } }),
+    );
+  });
+
+  it("lets a client narrow its transport's caller but never widen it or take another name", async () => {
+    setup();
+    write(space(), "echo", "caller");
+    const socket = NodePath.join(home, "kernel.sock");
+    const transport: Caller = { who: "bot", level: "auto", thread: "t1" };
+    const served = Rpc.layer.pipe(
+      Layer.provide(Layer.succeed(Rpc.TransportCaller, transport)),
+      Layer.provide(RpcServer.layerProtocolSocketServer),
+      Layer.provide(serialization),
+      Layer.provide(NodeSocketServer.layer({ path: socket })),
+    );
+    const connection = RpcClient.layerProtocolSocket().pipe(
+      Layer.provide(serialization),
+      Layer.provide(NodeSocket.layerNet({ path: socket })),
+    );
+
+    const result = await run(
+      Effect.gen(function* () {
+        const client = yield* RpcClient.make(KernelRpcs);
+        const as = (caller?: Caller) =>
+          Effect.map(
+            client["command.invoke"]({ id: "echo.say", input: {}, ...(caller && { caller }) }),
+            (output) => JSON.parse(String(output)) as unknown,
+          );
+        return {
+          unnamed: yield* as(),
+          wider: yield* as({ who: "person", level: "full-access", thread: "t2" }),
+          narrower: yield* as({ who: "person", level: "read-only" }),
+        };
+      }).pipe(Effect.provide(connection), Effect.provide(served)),
+    );
+
+    expect(result).toEqual({
+      unnamed: transport,
+      wider: transport,
+      narrower: { ...transport, level: "read-only" },
+    });
   });
 });

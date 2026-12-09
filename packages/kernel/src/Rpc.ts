@@ -1,24 +1,53 @@
+import type { Caller } from "@ade/contracts/caller";
 import { KernelRpcs } from "@ade/contracts/rpc";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as RpcServer from "effect/rpc/RpcServer";
 
-import { Commands } from "./Commands.ts";
+import { Commands, rank } from "./Commands.ts";
 import { ExtensionHost } from "./ExtensionHost.ts";
+import { Streams } from "./Streams.ts";
+
+/**
+ * The most a transport's clients may do, and who they are. A caller a client
+ * sends can only lower the level, and names itself only on the local user's
+ * transport.
+ */
+export class TransportCaller extends Context.Service<TransportCaller, Caller>()(
+  "ade/kernel/TransportCaller",
+) {}
+
+/** The user at this machine, as the Unix socket's file permissions prove. */
+export const localUser: Caller = { who: "person", level: "full-access" };
+
+const narrowed = (ceiling: Caller, sent: Caller | undefined): Caller => {
+  if (sent === undefined) return ceiling;
+  const level = rank(sent.level) < rank(ceiling.level) ? sent.level : ceiling.level;
+  return ceiling === localUser ? { ...sent, level } : { ...ceiling, level };
+};
 
 const handlers = KernelRpcs.toLayer(
   Effect.gen(function* () {
     const commands = yield* Commands;
     const host = yield* ExtensionHost;
+    const streams = yield* Streams;
+    const ceiling = yield* TransportCaller;
 
     return KernelRpcs.of({
       "command.list": () => commands.list,
-      "command.invoke": ({ id, input }) => commands.invoke(id, input),
+      "command.invoke": ({ id, input, caller }) =>
+        commands.invoke(id, input, narrowed(ceiling, caller)),
+      "stream.subscribe": ({ caller, ...subscription }) =>
+        streams.subscribe(subscription, narrowed(ceiling, caller)),
       "extension.list": () => host.list,
       "extension.watch": () => host.watch,
     });
   }),
 );
 
-/** Serves the kernel protocol on whatever `RpcServer.Protocol` the caller provides. */
+/**
+ * Serves the kernel protocol on whatever `RpcServer.Protocol` the caller
+ * provides, to clients no more trusted than its `TransportCaller`.
+ */
 export const layer = RpcServer.layer(KernelRpcs).pipe(Layer.provide(handlers));

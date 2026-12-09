@@ -1,0 +1,6 @@
+{
+  "name": "Settings",
+  "version": "0.1.0",
+  "description": "Read and change every extension's settings, and hear each change.",
+  "capabilities": ["settings"]
+}

@@ -1,0 +1,191 @@
+import { ExtensionManifest } from "@ade/contracts/extension";
+import { Extensions } from "@ade/sdk";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
+
+import { firstLine, run } from "./run.ts";
+
+export const Problem = Schema.Struct({
+  file: Schema.String,
+  line: Schema.optional(Schema.Number),
+  message: Schema.String,
+});
+export type Problem = typeof Problem.Type;
+
+const IMPORTABLE = ["effect", "@ade/sdk", "@ade/contracts"];
+const IMPORT_RULE =
+  "An extension imports only @ade/sdk, @ade/contracts, effect and its own files, and reaches files, processes and the network through the services the SDK gives it.";
+const DIAGNOSTIC = /^(.+?)\((\d+),\d+\): error (TS\d+: .*)$/;
+const MODULE_NOT_FOUND = /^TS(?:2307|2591): Cannot find (?:module|name) '([^']+)'/;
+const PULLED_IN_BY = /^\s+(?:Imported|Referenced) via (["'])(.+?)\1 from file '(.+)'/;
+const LIBRARY = /^\s+(?:Default library|Library referenced via)/;
+const DECLARATION_FILE = /\.d\.[cm]?ts$/;
+
+const COMPILER_OPTIONS = [
+  "--ignoreConfig",
+  "--noEmit",
+  "--pretty",
+  "false",
+  "--strict",
+  "--target",
+  "esnext",
+  "--module",
+  "nodenext",
+  "--moduleDetection",
+  "force",
+  "--allowImportingTsExtensions",
+  "--verbatimModuleSyntax",
+  "--erasableSyntaxOnly",
+  "--exactOptionalPropertyTypes",
+  "--noUncheckedIndexedAccess",
+  "--skipLibCheck",
+  "--explainFiles",
+];
+
+const decodeManifest = Schema.decodeUnknownEffect(Schema.fromJsonString(ExtensionManifest));
+
+const isImportable = (specifier: string) =>
+  specifier.startsWith("./") ||
+  specifier.startsWith("../") ||
+  IMPORTABLE.some((name) => specifier === name || specifier.startsWith(`${name}/`));
+
+const escape = (text: string) => text.replaceAll(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/**
+ * Finds the problems an agent can act on in the extension at `root`: its
+ * manifest, a `.git` inside it, what it pulls in, its types against the SDK,
+ * and whether it activates. Activation runs apart from the live version.
+ */
+export const check = Effect.fnUntraced(function* (id: string, root: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const extensions = yield* Extensions.Extensions;
+  const problems: Array<Problem> = [];
+  const realRoot = yield* fs.realPath(root);
+  const isInside = (folder: string, file: string) => file.startsWith(`${folder}${path.sep}`);
+  /** The extension's own file at `file`, under the path the agent knows it by. */
+  const own = (file: string) => {
+    const relative = path.relative(realRoot, file);
+    const inside = isInside(realRoot, file) && !relative.split(path.sep).includes("node_modules");
+    return inside ? path.join(root, relative) : undefined;
+  };
+
+  const manifestFile = path.join(root, "extension.json");
+  const manifest = yield* fs.readFileString(manifestFile).pipe(
+    Effect.mapError(() => "extension.json is missing."),
+    Effect.flatMap((text) =>
+      decodeManifest(text).pipe(
+        Effect.mapError((error) => `extension.json is invalid: ${firstLine(error.message)}`),
+      ),
+    ),
+    Effect.result,
+  );
+  if (manifest._tag === "Failure") problems.push({ file: manifestFile, message: manifest.failure });
+  const entry = path.resolve(
+    root,
+    (manifest._tag === "Success" ? manifest.success.entry : undefined) ?? "src/index.ts",
+  );
+
+  const entries = yield* fs.readDirectory(root, { recursive: true });
+  for (const relative of entries.toSorted()) {
+    const segments = relative.split(path.sep);
+    if (segments.at(-1) !== ".git" || segments.includes("node_modules")) continue;
+    problems.push({
+      file: path.join(root, relative),
+      message:
+        "An extension cannot hold a Git repository: the space's repository records its files. Remove this .git.",
+    });
+  }
+
+  const packageFolders: Array<string> = [];
+  for (const name of IMPORTABLE) {
+    for (let directory = realRoot; ; directory = path.dirname(directory)) {
+      const candidate = path.join(directory, "node_modules", name);
+      if (yield* fs.exists(candidate)) {
+        packageFolders.push(yield* fs.realPath(candidate));
+        break;
+      }
+      if (directory === path.dirname(directory)) break;
+    }
+  }
+
+  const { command, args } = extensions.typechecker;
+  const typecheck = yield* run(command, [...args, ...COMPILER_OPTIONS, entry], { cwd: root });
+  const pulledIn = new Map<string, { library: boolean; by: Array<[string, string]> }>();
+  let current: { library: boolean; by: Array<[string, string]> } | undefined;
+  let diagnostics = 0;
+  for (const line of typecheck.stdout.split("\n")) {
+    const diagnostic = DIAGNOSTIC.exec(line);
+    if (diagnostic !== null) {
+      diagnostics += 1;
+      const file = own(path.resolve(realRoot, diagnostic[1] ?? ""));
+      if (file === undefined) continue;
+      const message = diagnostic[3] ?? "";
+      const missing = MODULE_NOT_FOUND.exec(message)?.[1];
+      problems.push({
+        file,
+        line: Number(diagnostic[2]),
+        message:
+          missing === undefined || isImportable(missing)
+            ? message
+            : `Imports "${missing}". ${IMPORT_RULE}`,
+      });
+    } else if (/^\S/.test(line)) {
+      current = { library: false, by: [] };
+      pulledIn.set(path.resolve(realRoot, line), current);
+    } else if (current !== undefined) {
+      const reason = PULLED_IN_BY.exec(line);
+      if (reason !== null)
+        current.by.push([reason[2] ?? "", path.resolve(realRoot, reason[3] ?? "")]);
+      if (LIBRARY.test(line)) current.library = true;
+    }
+  }
+  for (const [file, { library, by }] of pulledIn) {
+    if (library || packageFolders.some((folder) => isInside(folder, file))) continue;
+    const ownFile = own(file);
+    if (ownFile !== undefined) {
+      if (DECLARATION_FILE.test(file)) {
+        problems.push({
+          file: ownFile,
+          message: `An extension cannot declare modules or types in a declaration file. ${IMPORT_RULE}`,
+        });
+      }
+      continue;
+    }
+    for (const [specifier, importer] of by) {
+      const importerFile = own(importer);
+      if (importerFile !== undefined) {
+        problems.push({ file: importerFile, message: `Imports "${specifier}". ${IMPORT_RULE}` });
+      }
+    }
+  }
+  if (typecheck.exitCode !== 0 && diagnostics === 0) {
+    problems.push({
+      file: entry,
+      message: firstLine(typecheck.stdout || typecheck.stderr) || "The type checker failed.",
+    });
+  }
+
+  if (manifest._tag === "Success") {
+    const activation = yield* Effect.result(extensions.tryActivate(id));
+    if (activation._tag === "Failure") {
+      const { reason } = activation.failure;
+      const frame = new RegExp(
+        `${escape(realRoot)}/([^\\s?:)]+)(?:\\?[^\\s:)]*)?:(\\d+):\\d+`,
+      ).exec(reason);
+      problems.push(
+        frame === null
+          ? { file: entry, message: firstLine(reason) }
+          : {
+              file: path.join(root, frame[1] ?? ""),
+              line: Number(frame[2]),
+              message: firstLine(reason),
+            },
+      );
+    }
+  }
+
+  return problems;
+});

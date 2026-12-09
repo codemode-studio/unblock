@@ -1,5 +1,6 @@
 import * as Schema from "effect/Schema";
 
+import { AccessLevel, Caller } from "./caller.ts";
 import { ExtensionId } from "./extension.ts";
 
 export const CommandId = Schema.String.pipe(
@@ -8,6 +9,12 @@ export const CommandId = Schema.String.pipe(
 );
 export type CommandId = typeof CommandId.Type;
 
+export const CommandAccess = Schema.Literals(["read", "write", "destructive", "admin"]);
+export type CommandAccess = typeof CommandAccess.Type;
+
+export const CommandExposure = Schema.Literals(["palette", "cli", "agent"]);
+export type CommandExposure = typeof CommandExposure.Type;
+
 export const CommandDescriptor = Schema.Struct({
   id: CommandId,
   extensionId: ExtensionId,
@@ -15,6 +22,8 @@ export const CommandDescriptor = Schema.Struct({
   description: Schema.optional(Schema.String),
   input: Schema.Unknown,
   output: Schema.Unknown,
+  access: CommandAccess,
+  expose: Schema.Array(CommandExposure),
 });
 export type CommandDescriptor = typeof CommandDescriptor.Type;
 
@@ -44,5 +53,37 @@ export class CommandFailed extends Schema.TaggedError<CommandFailed>()("CommandF
   }
 }
 
-export const CommandError = Schema.Union([CommandNotFound, CommandInputInvalid, CommandFailed]);
+export class CommandNotAllowed extends Schema.TaggedError<CommandNotAllowed>()(
+  "CommandNotAllowed",
+  { id: Schema.String, level: AccessLevel, needs: AccessLevel },
+) {
+  override get message() {
+    const approvals = this.level === "approval-required" ? " Approvals are not available yet." : "";
+    return `${this.id} needs the ${this.needs} level; this caller has ${this.level}.${approvals}`;
+  }
+}
+
+export class CommandNotExposed extends Schema.TaggedError<CommandNotExposed>()(
+  "CommandNotExposed",
+  { id: Schema.String },
+) {
+  override get message() {
+    return `${this.id} is not available to agents.`;
+  }
+}
+
+export const CommandInvocation = Schema.Struct({
+  id: Schema.String,
+  input: Schema.Unknown,
+  caller: Schema.optional(Caller),
+});
+export type CommandInvocation = typeof CommandInvocation.Type;
+
+export const CommandError = Schema.Union([
+  CommandNotFound,
+  CommandInputInvalid,
+  CommandNotAllowed,
+  CommandNotExposed,
+  CommandFailed,
+]);
 export type CommandError = typeof CommandError.Type;

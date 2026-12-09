@@ -1,17 +1,20 @@
 import * as NodeNet from "node:net";
+import * as NodePath from "node:path";
 
 import { serialization } from "@ade/contracts/rpc";
 import * as Kernel from "@ade/kernel";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeSocketServer from "@effect/platform-node/NodeSocketServer";
+import * as SqliteClient from "@effect/sql-sqlite-node/SqliteClient";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as RpcServer from "effect/rpc/RpcServer";
 
+import * as FileSecretStore from "./FileSecretStore.ts";
 import * as NodeExtensionLoader from "./NodeExtensionLoader.ts";
-import { resolvePaths } from "./paths.ts";
+import { resolvePaths, runDirectoryExists } from "./paths.ts";
 
 export class KernelAlreadyRunning extends Schema.TaggedError<KernelAlreadyRunning>()(
   "KernelAlreadyRunning",
@@ -38,7 +41,8 @@ const isListening = (socket: string) =>
 /** A kernel that died without closing leaves its socket file behind. */
 const claimSocket = Effect.fnUntraced(function* (paths: ReturnType<typeof resolvePaths>) {
   const fs = yield* FileSystem.FileSystem;
-  yield* fs.makeDirectory(paths.runDirectory, { recursive: true });
+  yield* fs.makeDirectory(paths.runDirectory, { recursive: true, mode: 0o700 });
+  yield* runDirectoryExists(paths.runDirectory);
   if (yield* isListening(paths.socket)) {
     return yield* new KernelAlreadyRunning({ socket: paths.socket });
   }
@@ -46,11 +50,16 @@ const claimSocket = Effect.fnUntraced(function* (paths: ReturnType<typeof resolv
 });
 
 export const serve = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  yield* fs.makeDirectory(resolvePaths().home, { recursive: true });
   const paths = resolvePaths();
   yield* claimSocket(paths);
+  yield* fs.makeDirectory(NodePath.dirname(paths.database), { recursive: true });
+  yield* NodeExtensionLoader.linkHostPackages(paths.spacePackages);
 
   return yield* Layer.launch(
     Kernel.layer.pipe(
+      Layer.provide(Layer.succeed(Kernel.Rpc.TransportCaller, Kernel.Rpc.localUser)),
       Layer.provide(RpcServer.layerProtocolSocketServer),
       Layer.provide(serialization),
       Layer.provide(
@@ -64,9 +73,20 @@ export const serve = Effect.gen(function* () {
             { source: "builtin", directory: paths.builtinExtensions },
             { source: "space", directory: paths.spaceExtensions },
           ],
+          typechecker: NodeExtensionLoader.typechecker(),
         }),
       ),
       Layer.provide(NodeExtensionLoader.layer),
+      Layer.provide(SqliteClient.layer({ filename: paths.database })),
+      Layer.provide(
+        Layer.succeed(Kernel.Settings.SettingsConfig, {
+          layers: [
+            { layer: "user", file: paths.userSettings, secrets: paths.userSecrets },
+            { layer: "space", file: paths.spaceSettings, secrets: paths.spaceSecrets },
+          ],
+        }),
+      ),
+      Layer.provide(FileSecretStore.layer),
     ),
   );
 }).pipe(Effect.provide(NodeServices.layer));

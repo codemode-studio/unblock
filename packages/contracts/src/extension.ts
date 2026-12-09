@@ -11,6 +11,11 @@ export const ExtensionManifest = Schema.Struct({
   version: Schema.String,
   description: Schema.optional(Schema.String),
   entry: Schema.optional(Schema.String),
+  /**
+   * What the extension may do beyond the defaults. `secrets` lets it read its
+   * own secrets; `settings` lets it reach other extensions' settings.
+   */
+  capabilities: Schema.optional(Schema.Array(Schema.Literals(["secrets", "settings"]))),
 });
 export type ExtensionManifest = typeof ExtensionManifest.Type;
 

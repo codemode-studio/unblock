@@ -3,15 +3,22 @@ import * as Rpc from "effect/rpc/Rpc";
 import * as RpcGroup from "effect/rpc/RpcGroup";
 import * as RpcSerialization from "effect/rpc/RpcSerialization";
 
-import { CommandDescriptor, CommandError } from "./command.ts";
+import { CommandDescriptor, CommandError, CommandInvocation } from "./command.ts";
 import { ExtensionEvent, ExtensionStatus } from "./extension.ts";
+import { StreamError, StreamItem, StreamSubscription } from "./stream.ts";
 
 export class KernelRpcs extends RpcGroup.make(
   Rpc.make("command.list", { success: Schema.Array(CommandDescriptor) }),
   Rpc.make("command.invoke", {
-    payload: { id: Schema.String, input: Schema.Unknown },
+    payload: CommandInvocation,
     success: Schema.Unknown,
     error: CommandError,
+  }),
+  Rpc.make("stream.subscribe", {
+    payload: StreamSubscription,
+    success: StreamItem,
+    error: StreamError,
+    stream: true,
   }),
   Rpc.make("extension.list", { success: Schema.Array(ExtensionStatus) }),
   Rpc.make("extension.watch", { success: ExtensionEvent, stream: true }),

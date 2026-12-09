@@ -1,0 +1,88 @@
+import * as Schema from "effect/Schema";
+
+import { AccessLevel, Caller } from "./caller.ts";
+import { CommandAccess } from "./command.ts";
+import { ExtensionId } from "./extension.ts";
+
+export const StreamId = Schema.String.pipe(
+  Schema.check(Schema.isPattern(/^[a-z][a-z0-9-]*(\.[a-z][a-zA-Z0-9-]*)+$/)),
+  Schema.brand("StreamId"),
+);
+export type StreamId = typeof StreamId.Type;
+
+export const StreamDescriptor = Schema.Struct({
+  id: StreamId,
+  extensionId: ExtensionId,
+  title: Schema.String,
+  description: Schema.optional(Schema.String),
+  input: Schema.Unknown,
+  item: Schema.Unknown,
+  access: CommandAccess,
+});
+export type StreamDescriptor = typeof StreamDescriptor.Type;
+
+export const StreamSubscription = Schema.Struct({
+  id: Schema.String,
+  input: Schema.Unknown,
+  /** The last sequence the client applied. The stream sends what came after it. */
+  after: Schema.optional(Schema.Int),
+  caller: Schema.optional(Caller),
+});
+export type StreamSubscription = typeof StreamSubscription.Type;
+
+export const StreamItem = Schema.Struct({ sequence: Schema.Int, item: Schema.Unknown });
+export type StreamItem = typeof StreamItem.Type;
+
+export class StreamNotFound extends Schema.TaggedError<StreamNotFound>()("StreamNotFound", {
+  id: Schema.String,
+}) {
+  override get message() {
+    return `No stream named ${this.id}.`;
+  }
+}
+
+export class StreamInputInvalid extends Schema.TaggedError<StreamInputInvalid>()(
+  "StreamInputInvalid",
+  { id: Schema.String, issue: Schema.String },
+) {
+  override get message() {
+    return `Input for ${this.id} is invalid: ${this.issue}`;
+  }
+}
+
+export class StreamNotAllowed extends Schema.TaggedError<StreamNotAllowed>()("StreamNotAllowed", {
+  id: Schema.String,
+  level: AccessLevel,
+  needs: AccessLevel,
+}) {
+  override get message() {
+    return `${this.id} needs the ${this.needs} level; this caller has ${this.level}.`;
+  }
+}
+
+export class StreamFailed extends Schema.TaggedError<StreamFailed>()("StreamFailed", {
+  id: Schema.String,
+  reason: Schema.String,
+}) {
+  override get message() {
+    return `${this.id} failed: ${this.reason}`;
+  }
+}
+
+/** The extension behind the stream was reloaded or removed. A new subscription gets the new one. */
+export class StreamEnded extends Schema.TaggedError<StreamEnded>()("StreamEnded", {
+  id: Schema.String,
+}) {
+  override get message() {
+    return `${this.id} ended because its extension was reloaded or removed. Subscribe again.`;
+  }
+}
+
+export const StreamError = Schema.Union([
+  StreamNotFound,
+  StreamInputInvalid,
+  StreamNotAllowed,
+  StreamFailed,
+  StreamEnded,
+]);
+export type StreamError = typeof StreamError.Type;

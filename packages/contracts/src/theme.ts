@@ -1,7 +1,7 @@
 import * as Schema from "effect/Schema";
 
 export const ThemeId = Schema.String.pipe(
-  Schema.check(Schema.isPattern(/^[a-z][a-z0-9-]*$/)),
+  Schema.check(Schema.isPattern(/^[a-z][a-z0-9-]*(\.[a-z][a-zA-Z0-9-]*)+$/)),
   Schema.brand("ThemeId"),
 );
 export type ThemeId = typeof ThemeId.Type;

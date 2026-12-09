@@ -1,6 +1,14 @@
 import { defineConfig } from "vite-plus";
 
-const IGNORED = ["refs/**", "assets/**", "node_modules", "dist", "target", "pnpm-lock.yaml"];
+const IGNORED = [
+  "refs/**",
+  ".claude/**",
+  "assets/**",
+  "node_modules",
+  "dist",
+  "target",
+  "pnpm-lock.yaml",
+];
 
 export default defineConfig({
   fmt: {
@@ -27,7 +35,7 @@ export default defineConfig({
   },
   test: {
     environment: "node",
-    exclude: ["**/node_modules/**", "**/dist/**", "refs/**"],
+    exclude: ["**/node_modules/**", "**/dist/**", "refs/**", ".claude/**"],
     retry: 0,
   },
 });

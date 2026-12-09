@@ -13,3 +13,6 @@ refs/
 
 # Agent scratch files and plans stay out of the repo.
 .scratch/
+
+# Checkouts that coding agents make for themselves.
+.claude/worktrees/

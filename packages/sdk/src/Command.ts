@@ -1,14 +1,19 @@
+import type { Caller } from "@ade/contracts/caller";
 import {
-  CommandDescriptor,
+  CommandAccess,
+  type CommandDescriptor,
+  CommandExposure,
   CommandFailed,
   CommandId,
   CommandInputInvalid,
 } from "@ade/contracts/command";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import * as SchemaAST from "effect/SchemaAST";
 
 import { ExtensionContext } from "./ExtensionContext.ts";
 import * as ExtensionPoint from "./ExtensionPoint.ts";
+import { jsonSchema } from "./jsonSchema.ts";
 
 export interface Command<Input, Output> {
   readonly id: string;
@@ -16,10 +21,15 @@ export interface Command<Input, Output> {
   readonly description?: string | undefined;
   readonly input: Schema.Codec<Input, unknown>;
   readonly output: Schema.Codec<Output, unknown>;
+  readonly access: CommandAccess;
+  readonly expose: ReadonlyArray<CommandExposure>;
 }
 
 export interface Implementation {
-  readonly run: (input: unknown) => Effect.Effect<unknown, CommandInputInvalid | CommandFailed>;
+  readonly run: (
+    input: unknown,
+    caller: Caller,
+  ) => Effect.Effect<unknown, CommandInputInvalid | CommandFailed>;
 }
 
 export const point = ExtensionPoint.make<CommandDescriptor, Implementation>("command");
@@ -46,16 +56,12 @@ export const make = <Input, Output>(
   options: Omit<Command<Input, Output>, "id">,
 ): Command<Input, Output> => ({ id, ...options });
 
-const jsonSchema = (schema: Schema.Top) => {
-  const document = Schema.toJsonSchemaDocument(schema);
-  return Object.keys(document.definitions).length === 0
-    ? document.schema
-    : { ...document.schema, $defs: document.definitions };
-};
+const isAccess = Schema.is(CommandAccess);
+const isExposure = Schema.is(Schema.Array(CommandExposure));
 
 export const handle = Effect.fnUntraced(function* <Input, Output, R>(
   command: Command<Input, Output>,
-  handler: (input: Input) => Effect.Effect<Output, Failure, R>,
+  handler: (input: Input, caller: Caller) => Effect.Effect<Output, Failure, R>,
 ) {
   const extension = yield* ExtensionContext;
   const notRegistered = (reason: string) => new CommandNotRegistered({ id: command.id, reason });
@@ -66,7 +72,29 @@ export const handle = Effect.fnUntraced(function* <Input, Output, R>(
   const id = yield* Schema.decodeUnknownEffect(CommandId)(command.id).pipe(
     Effect.mapError(() => notRegistered("its id must look like extension.name")),
   );
-  const existing = yield* ExtensionPoint.contributions(point);
+  if (!isAccess(command.access)) {
+    return yield* notRegistered(`its access must be one of ${CommandAccess.literals.join(", ")}`);
+  }
+  if (!isExposure(command.expose)) {
+    return yield* notRegistered(
+      `its expose must list some of ${CommandExposure.literals.join(", ")}`,
+    );
+  }
+  const takesObject = SchemaAST.isObjects(SchemaAST.toEncoded(command.input.ast));
+  const inputSchema = takesObject
+    ? { type: "object", ...jsonSchema(command.input) }
+    : jsonSchema(command.input);
+  if (command.expose.includes("agent")) {
+    if (!takesObject) {
+      return yield* notRegistered("a command exposed to agents must take an object as input");
+    }
+    if (id.length > 64) {
+      return yield* notRegistered(
+        "a command exposed to agents needs an id of 64 characters or less",
+      );
+    }
+  }
+  const existing = yield* ExtensionPoint.descriptors(point);
   if (existing.some((contribution) => contribution.descriptor.id === id)) {
     return yield* notRegistered("a command with this id is already registered");
   }
@@ -81,15 +109,17 @@ export const handle = Effect.fnUntraced(function* <Input, Output, R>(
       extensionId: extension.id,
       title: command.title,
       ...(command.description === undefined ? {} : { description: command.description }),
-      input: jsonSchema(command.input),
+      input: inputSchema,
       output: jsonSchema(command.output),
+      access: command.access,
+      expose: command.expose,
     },
     implementation: {
-      run: (input) =>
+      run: (input, caller) =>
         decodeInput(input).pipe(
           Effect.mapError((error) => new CommandInputInvalid({ id, issue: error.message })),
           Effect.flatMap((decoded) =>
-            handler(decoded).pipe(
+            Effect.suspend(() => handler(decoded, caller)).pipe(
               Effect.flatMap((output) => Effect.orDie(encodeOutput(output))),
               Effect.provideContext(services),
               Effect.catchTag("CommandFailure", (failure) =>

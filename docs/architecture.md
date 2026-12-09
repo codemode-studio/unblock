@@ -1,8 +1,10 @@
 # Architecture
 
 Status: build step 1 is implemented (the extension host, extension points,
-commands, themes, the protocol over a local socket and the `ade` command).
-Everything else is the agreed design, not code. Interface sketches are not
+commands, themes, the protocol over a local socket and the `ade` command), and
+step 2 (access levels and callers, streams, the store, settings and secrets,
+`ade mcp` over stdio, the `extensions` extension). Everything else is the
+agreed design, not code. Interface sketches are not
 compiled; they show shape and naming.
 
 ## The shape
@@ -115,7 +117,8 @@ cost-on-rows/
 
 The folder name is the extension's id. `extension.json` is data so the host
 can list, validate and, later, ask for permissions without running code. An
-icon, an SDK range and capabilities join it when something enforces them.
+icon and an SDK range join it when something enforces them. `capabilities`
+exists with one entry so far, `secrets`.
 
 Rules:
 
@@ -131,9 +134,15 @@ Rules:
   version fails to load, the last good version stays active and the error is
   shown.
 - One load queue for the whole host, so two loads never interleave.
-- The user's extension folder, and each space's, is a Git repository. Every
-  agent change is a commit. "Undo" reverts it and reloads; "Keep" marks it reviewed. The change
-  card's `+18 −2` is that commit's diff.
+- The user's extension folder, and each space's, is a Git repository. Edits
+  are live as soon as they are saved; they become a change when they are
+  recorded, one commit per change (see MCP and the `ade` command). "Undo"
+  reverts it and reloads; "Keep" marks it reviewed. The change card's `+18 −2`
+  is that commit's diff. What was already in the folder on first use is
+  recorded as a starting point that cannot be undone. The repository's
+  `.git` must be a real folder, an extension's folder may not hold a `.git`,
+  and `node_modules/` is ignored from the start.
+- A manifest's `entry` must be inside the extension's folder.
 
 What does not hot reload: the app's native pieces, the kernel itself and the
 contracts. Those need a new build. State an extension holds only in memory is
@@ -205,10 +214,19 @@ export const contribute: <D, I>(
 ```
 
 Descriptors are data and can be listed over the protocol; implementations are
-functions and stay in the kernel.
+functions and stay in the kernel. The kernel keeps a frozen copy of each
+descriptor, so it cannot change after it is checked.
+
+- A point's id names the extension that defines it: `threads/provider`
+  belongs to `threads`.
+- Any extension can read the descriptors of any point. It gets
+  implementations only for a point it defines, and for its own contributions
+  to another's. Nobody but the kernel gets the implementations of commands,
+  streams, settings and themes, so no extension can run another's command
+  past its access level.
 
 Points the kernel defines: `command`, `stream`, `setting`, `event`,
-`collection`, `theme`, `language`, `http/route`. Points extensions define:
+`theme`, `language`, `http/route`. Points extensions define:
 
 | Point                     | Defined by       | A contribution is                                        |
 | ------------------------- | ---------------- | -------------------------------------------------------- |
@@ -230,7 +248,7 @@ export const Greet = Command.make("hello.greet", {
   title: "Say hello",
   input: Schema.Struct({ name: Schema.String }),
   output: Schema.Struct({ message: Schema.String }),
-  access: "read", // "read" | "write" | "destructive"
+  access: "read", // "read" | "write" | "destructive" | "admin"
   expose: ["palette", "cli", "agent"],
 });
 
@@ -238,8 +256,16 @@ yield * Command.handle(Greet, ({ name }, caller) => Effect.succeed({ message: `H
 ```
 
 - One definition gives a palette entry, `ade run hello.greet --input '{"name":"Ana"}'`,
-  an MCP tool, an automation action and a button target. `access` and `expose`
-  are not built yet.
+  an MCP tool, an automation action and a button target.
+- **A caller's level decides which commands it may run.** Read only and ask
+  for approval run `read`; accept edits adds `write`; approve for me adds
+  `destructive`; full access adds `admin`, which marks a command that changes
+  the app or this machine's setup. The level ids are T3 Code's: `read-only`,
+  `approval-required`, `auto-accept-edits`, `auto`, `full-access`. A refused
+  command says which level it needs.
+- A command exposed to agents takes an object as input and has an id of 64
+  characters or fewer, because MCP clients reject a whole tool list over one
+  bad tool.
 - A command's id starts with its extension's id, so two extensions cannot
   claim the same one.
 - Every invocation carries a `Caller`: who (a person, an agent, an extension,
@@ -269,8 +295,13 @@ export const PullRequestOpened = Event.make("github.pull_request.opened", {
 ```
 
 - A stream has an input Schema and an item Schema, and is subscribed by id like
-  a command is invoked. Items carry a sequence number, and a subscription can
-  resume after one.
+  a command is invoked. It declares `access` as a command does, the kernel
+  checks the caller's level before subscribing, and the handler receives
+  `(input, { after, caller })`. Items carry a sequence number, and a subscription can
+  resume after one: if nothing was missed it gets only what is new, and if
+  anything was missed it gets a fresh snapshot. There is no replay. A
+  sequence kept only in memory starts at the kernel's start time, so resuming
+  against a restarted kernel always gets a fresh snapshot.
 - Collections are namespaced by extension id. An extension cannot read
   another's collection without it being exported.
 - No extension writes SQL migrations. Collections are documents with declared
@@ -320,8 +351,15 @@ Settings:
 
 Secrets:
 
-- **A field is marked secret in its Schema.** Its value is stored apart from
+- **A field is marked secret in its Schema** (`Setting.Secret`), and the
+  extension's manifest lists `secrets` in its capabilities. Its value is stored apart from
   the settings file, which only records that a value exists.
+- **Where a secret may sit.** It is a direct field of the setting's object,
+  optional or nullable if needed. Anywhere else (the whole value, nested, in
+  a list) the setting is refused when it is declared. Sending `"stored"` back
+  keeps the saved secret, and an empty value removes it.
+- **Other extensions' settings** are out of reach unless the manifest lists
+  the `settings` capability, which the `settings` extension does.
 - **Where they are kept,** as in T3 Code. The kernel keeps one file per
   secret in a folder only the user can read, because it often runs with no one
   logged in, where a keychain is locked. The app keeps its own credentials
@@ -376,6 +414,18 @@ draw, the tokens it may name, and the few services it may call. The TypeScript
 declarations view authors see and the Rust decoders in the app are generated
 from it, and it only gains entries.
 
+**What the spike found the view host must do** on `rune-psychoscript`:
+
+- Keep the last good drawing of a view on screen when it throws or runs out
+  of time. The engine's default replaces it with an error card.
+- Give long lists to the app, not to the script: past about 5,000 rows a
+  script-held list slows down on every append.
+- Pass radii and font sizes from the theme itself; the engine resolves only
+  colors and shadows by name.
+- Tell view authors what the language lacks: `Intl`, `Proxy`, `Reflect`,
+  private fields and `eval`. Dates and numbers are formatted by the app.
+- Limit regular expressions: the engine cannot interrupt one that runs away.
+
 **How much a user can change**, from cheapest to deepest:
 
 1. **Theme.** Colors, fonts, radii and background images. Data only.
@@ -423,7 +473,7 @@ and a value for every token (color, font, radius). Tokens live in
 - A theme may set a background image or color for the window, the sidebar and
   the thread area.
 - The user picks one theme for light and one for dark, or pins one. That
-  choice is a setting, so an agent can change it with a command.
+  choice is a setting (`themes.selected`), so an agent can change it with a command.
 - Code and diff colors are a token group of their own, added with those views.
 
 ### Protocol
@@ -438,7 +488,7 @@ export class KernelRpcs extends RpcGroup.make(
     success: Schema.Unknown,
     error: CommandError,
   }),
-  Rpc.make("stream.subscribe", { payload: StreamRef, success: StreamItem, stream: true }),
+  Rpc.make("stream.subscribe", { payload: StreamSubscription, success: StreamItem, stream: true }),
   Rpc.make("extension.list", { success: Schema.Array(ExtensionStatus) }),
   Rpc.make("extension.watch", { success: ExtensionEvent, stream: true }),
   Rpc.make("view.watch", { success: ViewEvent, stream: true }),
@@ -448,7 +498,19 @@ export class KernelRpcs extends RpcGroup.make(
 - The set is fixed and small. Extensions add commands and streams, never RPCs.
 - Two transports carry it. A WebSocket at `/ws` serves the app on every
   platform and other kernels. A Unix socket serves the `ade` command and local
-  agents, with the file's permissions as the credential.
+  agents, with the file's permissions as the credential. It lives in the
+  user's runtime folder under a name made from the home's real path, because a
+  socket's path may be at most 107 bytes. That folder must be a real folder
+  owned by the user with mode 700; the kernel and every client check it and
+  refuse otherwise.
+- **Each transport sets a ceiling for its callers,** and there is no default.
+  The Unix socket's is the local user at full access. A caller sent by a
+  client can only lower the level, and the identity a client claims counts
+  only on the local user's transport.
+- **The kernel owns its points.** For `command`, `stream`, `setting` and
+  `theme` it takes the owner from the extension that contributed, checks the
+  descriptor against its contract, and requires the id to start with that
+  extension's id. Theme ids are therefore `themes.dark`, not `dark`.
 - `command.list` returns JSON Schema for every command. The `ade` command
   builds its help from it, and the MCP server its tool list.
 - `kernel.hello` exchanges versions. A kernel refuses a client it cannot serve
@@ -458,7 +520,11 @@ export class KernelRpcs extends RpcGroup.make(
 ### MCP and the `ade` command
 
 - The kernel serves MCP over HTTP at `/mcp` and over stdio through `ade mcp`,
-  using `effect/ai/McpServer`. Tools are the commands exposed to agents.
+  using `effect/ai/McpServer`. Tools are the commands exposed to agents, named
+  by the command id with each `.` as `_`. Only stdio is built.
+- `ade mcp --level <level>` sets the level every call is made with, and
+  defaults to read only. The user grants a level by writing it in their
+  agent's MCP config.
 - Each thread gets its own bearer credential, injected into the agent's MCP
   config under the name `ade`. A tool call arrives with the thread as its
   `Caller`.
@@ -472,18 +538,32 @@ export class KernelRpcs extends RpcGroup.make(
   the same five T3 Code has. The level decides which commands it may call,
   through each command's `access`. There is no prompt per call: a refused
   command says which level it needs. Changing settings, projects or links
-  takes full access.
+  takes full access: those commands declare `access: "admin"`.
 - **Inside a thread** the same rule holds with the thread's access mode as the
   level, and a child thread can never have a broader one than its parent.
 - **The Unix socket is the user.** `ade run` typed in a terminal acts with the
   user's full rights, as anything in their terminal already can.
 - Managing extensions is itself an extension, `extensions`. Its commands are
-  what an agent uses to change the app: `extensions.create`,
-  `extensions.check` (typecheck, lint, dry activation), `extensions.diff`,
-  `extensions.undo`, `extensions.keep`. The same extension owns the Extensions
-  page, turning extensions on and off (see What can be turned off), and
-  installing from the catalog (see Trust). It lives outside the kernel because
-  it needs Git, a typecheck and a lint, which the kernel does not have.
+  what an agent uses to change the app: `extensions.list`,
+  `extensions.create`, `extensions.check`, `extensions.diff`,
+  `extensions.commit`, `extensions.undo`, `extensions.keep`, and the stream
+  `extensions.changes`. The same extension owns the Extensions page, turning
+  extensions on and off (see What can be turned off), and installing from the
+  catalog (see Trust); those three are not built. It lives outside the kernel
+  and reaches Git and the typechecker through the SDK's file and process
+  services.
+- **How an agent changes the app.** `create` makes a folder from a working
+  template and returns its path. The agent edits files there with its own
+  tools, and each save is live at once. `check` typechecks against the SDK,
+  refuses any file the compiler pulls in from outside the extension's folder,
+  the SDK, the contracts, `effect` and TypeScript's own libraries, and tries
+  an activation with its own registry, a store that keeps nothing and
+  settings it cannot change, for at most ten seconds. `check` runs the
+  extension's code, so it takes full access like `create` and `commit`.
+  `diff` only reads and never creates the repository. `commit` records the edits as
+  one change, with who made it, and is refused while `check` finds problems.
+  `undo` reverts one change, and undoing the one that created an extension
+  removes it.
 - The SDK ships a skill that teaches an agent to write an extension, generated
   from the SDK's types and the view contract.
 
@@ -670,7 +750,8 @@ The `git` extension owns everything local.
   work, or one another thread uses, is kept.
 - **The user's git stays theirs.** Commits and pushes use the user's own git
   config, author, keys and credential helper. ADE's own identity is used only
-  for checkpoint commits.
+  for checkpoint commits and for the repository of a space's extensions,
+  which never reads the user's Git config, hooks or signing setup.
 
 ### Code hosts
 
@@ -1440,9 +1521,11 @@ code".
 
 - **Extensions that are the user's** run in the kernel's process with the
   whole SDK: the built-in ones, and the ones the user or their agent wrote in
-  their own or a space's folder. `extensions.check` still rejects direct
-  imports of Node, so that what an extension does goes through SDK services
-  the kernel can see.
+  their own or a space's folder. `extensions.check` still refuses whatever
+  the compiler pulls in from outside the extension and the three packages,
+  so that what an extension does goes through SDK services the kernel can
+  see. It guards against mistakes, not against intent: an import whose name
+  is computed while running is not caught.
 - **Extensions that arrive from somewhere else are asked about first.** A
   project's `.ade/extensions` comes with a cloned repository, and an imported
   space comes from another machine. Neither runs until the user approves it,
@@ -1645,10 +1728,13 @@ Waiting on a spike:
    Getting access. The browser build needs a crypto library that compiles for
    it, and the candidate is young and unaudited. Compiling it needs the
    WebAssembly target installed on the dev machine.
-3. **The view engine.** `rune-psychoscript` is pre-release and its
-   interpreter is a separate crate we have not read. A spike must show it
-   runs our shell at speed, on desktop and in the browser build, before views
-   are built on it.
+3. **The view engine in the browser build.** The desktop half is settled: a
+   spike ran a shell with a 500-row sidebar under 20 updates a second and
+   measured 0.7 ms for a typical frame's work, and a script that loops or
+   allocates without end is cut off without harming the app (report in
+   `.scratch/spikes/views/REPORT.md`). The browser build, real frame times on
+   a GPU and ten or more extensions' scripts at once were not measured; the
+   first needs the WebAssembly target on the dev machine.
 4. **The desktop helper.** That one capture library covers Xvfb, a wlroots
    session and macOS at a usable frame rate, and that Cua Driver drives a
    program on an Xvfb display. See A computer of its own.

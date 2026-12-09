@@ -8,4 +8,4 @@ export const point = ExtensionPoint.make<Theme, undefined>("theme");
 export const provide = (theme: Theme) =>
   ExtensionPoint.contribute(point, { descriptor: theme, implementation: undefined });
 
-export const all = ExtensionPoint.contributions(point);
+export const all = ExtensionPoint.descriptors(point);

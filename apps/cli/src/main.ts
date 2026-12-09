@@ -1,15 +1,16 @@
 #!/usr/bin/env node
 import * as KernelClient from "@ade/client";
+import { AccessLevel } from "@ade/contracts/caller";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import * as NodeSocket from "@effect/platform-node/NodeSocket";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
 import * as Schema from "effect/Schema";
 import { Argument, Command, Flag } from "effect/cli";
 
-import { resolvePaths } from "./paths.ts";
+import { KernelNotRunning, kernelClient } from "./kernel.ts";
+import { mcp } from "./mcp.ts";
 import { serve } from "./serve.ts";
 
 const VERSION = "0.0.0";
@@ -19,20 +20,6 @@ class InputNotJson extends Schema.TaggedError<InputNotJson>()("InputNotJson", {}
     return "--input must be JSON.";
   }
 }
-
-class KernelNotRunning extends Schema.TaggedError<KernelNotRunning>()("KernelNotRunning", {}) {
-  override get message() {
-    return "The kernel isn't running. Start it with `ade serve`.";
-  }
-}
-
-const kernelClient = Layer.unwrap(
-  Effect.sync(() =>
-    KernelClient.layerSocket.pipe(
-      Layer.provide(NodeSocket.layerNet({ path: resolvePaths().socket })),
-    ),
-  ),
-);
 
 /** A command that failed says why in one line and sets the exit code. */
 const reported = <A, R>(self: Effect.Effect<A, { readonly message: string }, R>) =>
@@ -98,6 +85,23 @@ const extListCommand = Command.make("list").pipe(
   ),
 );
 
+const mcpCommand = Command.make("mcp", {
+  level: Flag.Literals("level", AccessLevel.literals).pipe(
+    Flag.withDescription("The access level every tool call is made with."),
+    Flag.withDefault("read-only"),
+  ),
+}).pipe(
+  Command.withDescription("Serve the kernel's commands to an agent as MCP tools over stdio."),
+  Command.withHandler(({ level }) =>
+    mcp(level).pipe(
+      Effect.provide(kernelClient),
+      Effect.catchTag("RpcClientError", () => Effect.fail(new KernelNotRunning())),
+      reported,
+      Effect.provideService(Logger.LogToStderr, true),
+    ),
+  ),
+);
+
 const extCommand = Command.make("ext").pipe(
   Command.withDescription("Inspect extensions."),
   Command.withSubcommands([extListCommand]),
@@ -105,7 +109,7 @@ const extCommand = Command.make("ext").pipe(
 
 const cli = Command.make("ade").pipe(
   Command.withDescription("The ADE kernel and its command line."),
-  Command.withSubcommands([serveCommand, runCommand, extCommand]),
+  Command.withSubcommands([serveCommand, runCommand, mcpCommand, extCommand]),
 );
 
 Command.run(cli, { version: VERSION }).pipe(

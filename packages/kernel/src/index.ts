@@ -4,17 +4,26 @@ import * as Commands from "./Commands.ts";
 import * as ExtensionHost from "./ExtensionHost.ts";
 import * as Registry from "./Registry.ts";
 import * as Rpc from "./Rpc.ts";
+import * as Settings from "./Settings.ts";
+import * as Store from "./Store.ts";
+import * as Streams from "./Streams.ts";
 
 export * as Commands from "./Commands.ts";
 export * as ExtensionHost from "./ExtensionHost.ts";
 export * as ExtensionLoader from "./ExtensionLoader.ts";
 export * as Registry from "./Registry.ts";
+export * as Rpc from "./Rpc.ts";
+export * as Settings from "./Settings.ts";
+export * as Store from "./Store.ts";
+export * as Streams from "./Streams.ts";
 
 /**
  * The whole kernel. The caller provides how extensions are found and loaded,
- * the file system, and the protocol transport.
+ * the file system, the SQL database, where settings and secrets are kept,
+ * the protocol transport and the caller its clients act as.
  */
 export const layer = Rpc.layer.pipe(
-  Layer.provideMerge(Layer.mergeAll(Commands.layer, ExtensionHost.layer)),
+  Layer.provideMerge(Layer.mergeAll(Commands.layer, Streams.layer, ExtensionHost.layer)),
+  Layer.provideMerge(Layer.mergeAll(Store.layer, Settings.layer)),
   Layer.provideMerge(Registry.layer),
 );

@@ -1,0 +1,261 @@
+import { Caller } from "@ade/contracts/caller";
+import type { CommandExposure } from "@ade/contracts/command";
+import { ExtensionId, ExtensionStatus } from "@ade/contracts/extension";
+import { Collection, Command, Extension, Extensions, Store, Stream } from "@ade/sdk";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
+import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
+
+import { check, Problem } from "./check.ts";
+import { makeRepository } from "./git.ts";
+import { template } from "./template.ts";
+
+const Change = Schema.Struct({
+  id: Schema.String,
+  extension: ExtensionId,
+  title: Schema.String,
+  by: Caller,
+  at: Schema.String,
+  added: Schema.Number,
+  removed: Schema.Number,
+  reviewed: Schema.Boolean,
+});
+type Change = typeof Change.Type;
+
+const Changes = Collection.make("changes", { schema: Change, key: "id" });
+
+const expose: ReadonlyArray<CommandExposure> = ["palette", "cli", "agent"];
+const OneExtension = Schema.Struct({ id: ExtensionId });
+const OneChange = Schema.Struct({ change: Schema.String });
+
+const List = Command.make("extensions.list", {
+  title: "List extensions",
+  description:
+    "Every extension: where it comes from, its version, whether it loaded, its last error.",
+  access: "read",
+  expose,
+  input: Schema.Struct({}),
+  output: Schema.Array(ExtensionStatus),
+});
+
+const Create = Command.make("extensions.create", {
+  title: "Create an extension",
+  description:
+    "Makes a working extension with one command in the space's extension folder and returns the folder. Edit its files, then run extensions.check and extensions.commit.",
+  access: "admin",
+  expose,
+  input: Schema.Struct({
+    id: ExtensionId,
+    name: Schema.optional(Schema.String),
+    description: Schema.optional(Schema.String),
+  }),
+  output: Schema.Struct({ id: ExtensionId, path: Schema.String }),
+});
+
+const Check = Command.make("extensions.check", {
+  title: "Check an extension",
+  description:
+    "Checks the manifest, typechecks against the SDK, refuses imports other than @ade/sdk, @ade/contracts and effect, and activates the extension apart from the live one.",
+  access: "admin",
+  expose,
+  input: OneExtension,
+  output: Schema.Struct({ id: ExtensionId, path: Schema.String, problems: Schema.Array(Problem) }),
+});
+
+const Diff = Command.make("extensions.diff", {
+  title: "Show changes to extensions",
+  description:
+    "Without change, the edits to the space's extensions since the last recorded change. With change, what that change did.",
+  access: "read",
+  expose,
+  input: Schema.Struct({ change: Schema.optional(Schema.String) }),
+  output: Schema.Struct({ diff: Schema.String }),
+});
+
+const Commit = Command.make("extensions.commit", {
+  title: "Record a change to an extension",
+  description:
+    "Records the edits to one extension as one change the user can undo or keep. Refused while extensions.check finds problems.",
+  access: "admin",
+  expose,
+  input: Schema.Struct({ id: ExtensionId, title: Schema.optional(Schema.String) }),
+  output: Change,
+});
+
+const Undo = Command.make("extensions.undo", {
+  title: "Undo a change to an extension",
+  description:
+    "Reverts a recorded change, and the extension reloads. Undoing the change that created an extension removes it.",
+  access: "admin",
+  expose,
+  input: OneChange,
+  output: Change,
+});
+
+const Keep = Command.make("extensions.keep", {
+  title: "Keep a change to an extension",
+  description: "Marks a recorded change as reviewed.",
+  access: "admin",
+  expose,
+  input: OneChange,
+  output: Change,
+});
+
+const ChangesStream = Stream.make("extensions.changes", {
+  title: "Recorded changes to extensions",
+  input: Schema.Struct({}),
+  item: Collection.Change(Change),
+  access: "read",
+});
+
+const failure = (reason: string) => new Command.Failure({ reason });
+const asFailure = (error: { readonly message: string }) =>
+  error instanceof Command.Failure ? error : failure(error.message);
+
+const commitMessage = (title: string, id: string, caller: Caller) =>
+  [
+    title,
+    "",
+    `Extension: ${id}`,
+    `By: ${caller.who ?? "person"} (${caller.level})`,
+    ...(caller.thread === undefined ? [] : [`Thread: ${caller.thread}`]),
+  ].join("\n");
+
+export default Extension.make({
+  activate: Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const extensions = yield* Extensions.Extensions;
+    const space = extensions.sources.find(({ source }) => source === "space")?.directory;
+    if (space === undefined) return yield* failure("This kernel has no space extension folder.");
+    const repository = yield* makeRepository(space);
+    const changes = yield* Store.collection(Changes);
+    const oneAtATime = yield* Semaphore.make(1);
+
+    const inRepository = <A, E extends { readonly message: string }, R>(
+      effect: Effect.Effect<A, E, R>,
+    ) =>
+      Effect.andThen(repository.ensure, effect).pipe(
+        oneAtATime.withPermit,
+        Effect.mapError(asFailure),
+      );
+
+    const folderOf = (id: string) =>
+      Effect.gen(function* () {
+        const root = path.join(space, id);
+        if (yield* fs.exists(root)) return root;
+        return yield* failure(`No extension named ${id} in the space's extension folder.`);
+      });
+
+    const recorded = (id: string) =>
+      Effect.flatMap(changes.get(id), (change) =>
+        Option.isSome(change)
+          ? Effect.succeed(change.value)
+          : Effect.fail(failure(`No recorded change ${id}. extensions.changes lists them.`)),
+      );
+
+    yield* Command.handle(List, () =>
+      Effect.map(extensions.list, (all) => all.toSorted((a, b) => a.id.localeCompare(b.id))),
+    );
+
+    yield* Command.handle(Create, ({ id, name, description }) =>
+      inRepository(
+        Effect.gen(function* () {
+          const root = path.join(space, id);
+          const taken = (yield* extensions.list).find((each) => each.id === id)?.path;
+          if (taken !== undefined || (yield* fs.exists(root))) {
+            return yield* failure(`An extension named ${id} already exists, at ${taken ?? root}.`);
+          }
+          const files = template({ id, name: name ?? id, description });
+          yield* fs.makeDirectory(path.join(root, "src"), { recursive: true });
+          yield* fs.writeFileString(path.join(root, "src", "index.ts"), files.entry);
+          yield* fs.writeFileString(path.join(root, "extension.json"), files.manifest);
+          return { id, path: root };
+        }),
+      ),
+    );
+
+    yield* Command.handle(Check, ({ id }) =>
+      Effect.gen(function* () {
+        const root = yield* folderOf(id);
+        return { id, path: root, problems: yield* check(id, root) };
+      }).pipe(Effect.mapError(asFailure)),
+    );
+
+    yield* Command.handle(Diff, ({ change }) =>
+      Effect.gen(function* () {
+        if (change !== undefined) yield* recorded(change);
+        return { diff: yield* repository.diff(change) };
+      }).pipe(oneAtATime.withPermit, Effect.mapError(asFailure)),
+    );
+
+    yield* Command.handle(Commit, ({ id, title }, caller) =>
+      inRepository(
+        Effect.gen(function* () {
+          const root = path.join(space, id);
+          if (yield* fs.exists(root)) {
+            const problems = yield* check(id, root);
+            if (problems.length > 0) {
+              const list = problems.map(
+                (problem) =>
+                  `${problem.file}${problem.line === undefined ? "" : `:${problem.line}`}: ${problem.message}`,
+              );
+              return yield* failure(
+                `${id} has problems to fix before it can be recorded:\n${list.join("\n")}`,
+              );
+            }
+          }
+          const changeTitle = title ?? `Change ${id}`;
+          const commit = yield* repository.record(id, commitMessage(changeTitle, id, caller));
+          if (commit === undefined) return yield* failure(`${id} has no edits to record.`);
+          const change: Change = {
+            id: commit,
+            extension: id,
+            title: changeTitle,
+            by: caller,
+            at: DateTime.formatIso(yield* DateTime.now),
+            ...(yield* repository.lineCounts(commit)),
+            reviewed: false,
+          };
+          yield* changes.put(change);
+          return change;
+        }),
+      ),
+    );
+
+    yield* Command.handle(Undo, ({ change: id }, caller) =>
+      inRepository(
+        Effect.gen(function* () {
+          const change = yield* recorded(id);
+          if (!(yield* repository.isClean(change.extension))) {
+            return yield* failure(
+              `${change.extension} has edits that are not recorded. Record them with extensions.commit before undoing.`,
+            );
+          }
+          yield* repository.revert(
+            change.id,
+            commitMessage(`Undo: ${change.title}`, change.extension, caller),
+          );
+          yield* changes.delete(change.id);
+          return change;
+        }),
+      ),
+    );
+
+    yield* Command.handle(Keep, ({ change: id }) =>
+      Effect.gen(function* () {
+        const change = { ...(yield* recorded(id)), reviewed: true };
+        yield* changes.put(change);
+        return change;
+      }).pipe(Effect.mapError(asFailure)),
+    );
+
+    yield* Stream.handle(ChangesStream, (_, { after }) =>
+      changes.watch(after === undefined ? {} : { after }),
+    );
+  }),
+});

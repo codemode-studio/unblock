@@ -3,9 +3,12 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./caller": "./src/caller.ts",
     "./command": "./src/command.ts",
     "./extension": "./src/extension.ts",
     "./rpc": "./src/rpc.ts",
+    "./setting": "./src/setting.ts",
+    "./stream": "./src/stream.ts",
     "./theme": "./src/theme.ts"
   },
   "scripts": {

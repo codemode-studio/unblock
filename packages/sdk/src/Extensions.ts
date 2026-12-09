@@ -1,0 +1,36 @@
+import type { ExtensionSource, ExtensionStatus } from "@ade/contracts/extension";
+import * as Context from "effect/Context";
+import type * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+
+export class ActivationFailed extends Schema.TaggedError<ActivationFailed>()("ActivationFailed", {
+  id: Schema.String,
+  reason: Schema.String,
+}) {
+  override get message() {
+    return this.reason;
+  }
+}
+
+/** The kernel's extension host, as any extension sees it. */
+export class Extensions extends Context.Service<
+  Extensions,
+  {
+    readonly list: Effect.Effect<ReadonlyArray<ExtensionStatus>>;
+    /** Where extensions are found. A later source replaces the same id in an earlier one. */
+    readonly sources: ReadonlyArray<{
+      readonly source: ExtensionSource;
+      readonly directory: string;
+    }>;
+    /**
+     * Loads an extension's current files and activates them apart from the
+     * live version, then unloads them. Nothing they do reaches the kernel:
+     * they get a registry of their own, a store that keeps nothing, and
+     * settings they can read but not change. It fails when an activation
+     * calls it, and when activating takes longer than 10 seconds.
+     */
+    readonly tryActivate: (id: string) => Effect.Effect<void, ActivationFailed>;
+    /** Runs the TypeScript compiler with the SDK resolvable from every extension folder. */
+    readonly typechecker: { readonly command: string; readonly args: ReadonlyArray<string> };
+  }
+>()("ade/sdk/Extensions") {}

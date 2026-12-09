@@ -8,9 +8,11 @@ agent, from inside it or from any other agent.
 
 ## Status
 
-The walking skeleton works: a kernel that loads extensions from folders,
-reloads them when their files change, and runs their commands from the CLI.
-There is no agent, no MCP server and no window yet. The plan is in
+The kernel loads extensions from folders, reloads them when their files
+change, and runs their commands from the CLI. Extensions have streams, a
+store, settings and secrets. `ade mcp` serves the commands to coding agents as
+MCP tools, and an agent can create, check, record and undo extensions through
+it. There is no thread, no agent of its own and no window yet. The plan is in
 [docs/architecture.md](docs/architecture.md).
 
 ## Principles
@@ -70,6 +72,8 @@ const Greet = Command.make("hello.greet", {
   title: "Say hello",
   input: Schema.Struct({ name: Schema.String }),
   output: Schema.Struct({ message: Schema.String }),
+  access: "read",
+  expose: ["palette", "cli", "agent"],
 });
 
 export default Extension.make({

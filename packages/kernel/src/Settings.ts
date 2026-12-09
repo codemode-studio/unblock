@@ -1,0 +1,379 @@
+import type { ExtensionId, ExtensionManifest } from "@ade/contracts/extension";
+import {
+  SecretField,
+  SecretsNotDeclared,
+  type SettingDescriptor,
+  SettingId,
+  SettingInvalid,
+  type SettingLayer,
+  SettingNotAllowed,
+  SettingNotFound,
+  type SettingsEvent,
+  SettingsUnavailable,
+  type SettingState,
+  STORED,
+} from "@ade/contracts/setting";
+import { type ExtensionPoint, Registry, Setting, type Stream } from "@ade/sdk";
+import * as Clock from "effect/Clock";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
+import * as Predicate from "effect/Predicate";
+import * as PubSub from "effect/PubSub";
+import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
+import * as EffectStream from "effect/Stream";
+
+export interface SettingsFile {
+  readonly layer: SettingLayer;
+  /** A readable JSON file of setting ids and their values. */
+  readonly file: string;
+  /** The folder this layer's secrets are kept in, one file each. */
+  readonly secrets: string;
+}
+
+export class SettingsConfig extends Context.Service<
+  SettingsConfig,
+  {
+    /** Broadest first. A later layer's value wins. */
+    readonly layers: ReadonlyArray<SettingsFile>;
+  }
+>()("ade/kernel/SettingsConfig") {}
+
+/** Files only the user can read. */
+export class SecretStore extends Context.Service<
+  SecretStore,
+  {
+    readonly read: (path: string) => Effect.Effect<string | undefined, SettingsUnavailable>;
+    readonly write: (path: string, value: string) => Effect.Effect<void, SettingsUnavailable>;
+    readonly remove: (path: string) => Effect.Effect<void, SettingsUnavailable>;
+  }
+>()("ade/kernel/SecretStore") {}
+
+interface ExtensionIdentity {
+  readonly id: ExtensionId;
+  readonly manifest: ExtensionManifest;
+}
+
+export class Settings extends Context.Service<
+  Settings,
+  {
+    readonly forExtension: (extension: ExtensionIdentity) => Setting.Settings["Service"];
+    /** Sends a fresh snapshot when the extension that loaded, reloaded or left declares settings. */
+    readonly extensionChanged: (id: ExtensionId) => Effect.Effect<void>;
+    /**
+     * Settings for an activation tried apart from the live one: the settings
+     * declared in `registry`, with their saved values, which cannot be changed.
+     */
+    readonly forTrial: (
+      registry: Registry["Service"],
+    ) => Effect.Effect<(extension: ExtensionIdentity) => Setting.Settings["Service"]>;
+  }
+>()("ade/kernel/Settings") {}
+
+type Declared = ExtensionPoint.Contribution<SettingDescriptor, Setting.Implementation>;
+type Values = Record<string, unknown>;
+type Event = Stream.Sequenced<SettingsEvent>;
+
+const fields = (value: unknown): Values => (Predicate.isObject(value) ? { ...value } : {});
+
+/** A client sees that a secret is stored, never what it is. */
+const masked = (value: unknown, secrets: ReadonlyArray<string>) => {
+  if (secrets.length === 0) return value;
+  const copy = fields(value);
+  for (const field of secrets) {
+    if (copy[field] !== STORED) delete copy[field];
+  }
+  return copy;
+};
+
+const isSecretField = Schema.is(SecretField);
+const isSettingId = Schema.is(SettingId);
+
+const unavailable = (file: string, why: string) =>
+  new SettingsUnavailable({ reason: `Cannot use ${file}: ${why}` });
+
+const unchangeable = new SettingsUnavailable({
+  reason: "Settings cannot be changed while an extension is being tried.",
+});
+
+/**
+ * Settings over the declarations in `registry`. Sequences start at the time
+ * they were made, so a client resuming after a restart gets a fresh snapshot.
+ */
+const makeFor = Effect.fnUntraced(function* (registry: Registry["Service"], writable: boolean) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const secrets = yield* SecretStore;
+  const { layers } = yield* SettingsConfig;
+
+  const writes = yield* Semaphore.make(1);
+  const events = yield* PubSub.unbounded<Event>();
+  let sequence = yield* Clock.currentTimeMillis;
+  let owners = new Set<ExtensionId>();
+
+  const readLayer = (file: string) =>
+    Effect.gen(function* () {
+      if (!(yield* fs.exists(file))) return {};
+      const text = yield* fs.readFileString(file);
+      const parsed = yield* Effect.try({
+        try: (): unknown => JSON.parse(text),
+        catch: () => unavailable(file, "it is not valid JSON."),
+      });
+      if (!Predicate.isObject(parsed) || Array.isArray(parsed)) {
+        return yield* unavailable(file, "it must hold one JSON object.");
+      }
+      return fields(parsed);
+    }).pipe(
+      Effect.catchTag("PlatformError", (error) => Effect.fail(unavailable(file, error.message))),
+    );
+
+  const writeLayer = (file: string, values: Values) => {
+    const temporary = `${file}.tmp`;
+    return fs.makeDirectory(path.dirname(file), { recursive: true }).pipe(
+      Effect.andThen(fs.writeFileString(temporary, `${JSON.stringify(values, null, 2)}\n`)),
+      Effect.andThen(fs.rename(temporary, file)),
+      Effect.onError(() => Effect.ignore(fs.remove(temporary, { force: true }))),
+      Effect.mapError((error) => unavailable(file, error.message)),
+    );
+  };
+
+  const readAll = Effect.forEach(layers, (entry) =>
+    Effect.map(readLayer(entry.file), (values) => ({ ...entry, values })),
+  );
+
+  const declared = registry.contributions(Setting.point);
+  const find = (id: string) =>
+    Effect.flatMap(declared, (all) => {
+      const found = all.find((contribution) => contribution.descriptor.id === id);
+      return found === undefined ? Effect.fail(new SettingNotFound({ id })) : Effect.succeed(found);
+    });
+
+  /** The narrowest layer with a valid value wins; an invalid one is reported and skipped. */
+  const resolve = Effect.fnUntraced(function* (
+    setting: Declared,
+    files: ReadonlyArray<SettingsFile & { readonly values: Values }>,
+  ) {
+    const { descriptor } = setting;
+    let issue: string | undefined;
+    for (const file of files.toReversed()) {
+      if (!Object.hasOwn(file.values, descriptor.id)) continue;
+      const normalized = yield* Effect.result(
+        setting.implementation.normalize(file.values[descriptor.id]),
+      );
+      if (normalized._tag === "Success") {
+        return { value: normalized.success, file, issue };
+      }
+      issue ??= `The ${file.layer} value was ignored: ${normalized.failure.issue}`;
+    }
+    return { value: descriptor.default, file: undefined, issue };
+  });
+
+  const stateOf = (setting: Declared, files: Parameters<typeof resolve>[1]) =>
+    Effect.map(resolve(setting, files), ({ value, file, issue }): SettingState => ({
+      ...setting.descriptor,
+      extensionId: setting.extensionId,
+      default: masked(setting.descriptor.default, setting.descriptor.secrets),
+      value: masked(value, setting.descriptor.secrets),
+      layer: file?.layer ?? "default",
+      ...(issue === undefined ? {} : { issue }),
+    }));
+
+  const inspect = (id: string) =>
+    Effect.flatMap(find(id), (setting) =>
+      Effect.flatMap(readAll, (files) => stateOf(setting, files)),
+    );
+
+  const list = Effect.flatMap(Effect.all([declared, readAll]), ([all, files]) =>
+    Effect.forEach(all, (setting) => stateOf(setting, files)),
+  );
+
+  const layerFile = (layer: SettingLayer) => {
+    const file = layers.find((entry) => entry.layer === layer);
+    return file === undefined
+      ? Effect.fail(new SettingsUnavailable({ reason: `This kernel keeps no ${layer} settings.` }))
+      : Effect.succeed(file);
+  };
+
+  const secretPath = (file: SettingsFile, id: string, field: string) => {
+    const name = `${id}.${field}`;
+    const target = path.join(file.secrets, name);
+    return isSettingId(id) &&
+      isSecretField(field) &&
+      path.basename(target) === name &&
+      path.dirname(target) === path.join(file.secrets)
+      ? Effect.succeed(target)
+      : Effect.fail(unavailable(target, "a secret must be kept in its layer's secrets folder."));
+  };
+
+  const announce = (state: SettingState) =>
+    Effect.suspend(() =>
+      PubSub.publish(events, { sequence: ++sequence, item: { _tag: "Changed", setting: state } }),
+    ).pipe(Effect.as(state));
+
+  const changing = <A, E, R>(change: Effect.Effect<A, E, R>) =>
+    writable ? writes.withPermit(change) : Effect.fail(unchangeable);
+
+  const set = (id: string, input: unknown, layer: SettingLayer) =>
+    changing(
+      Effect.gen(function* () {
+        const setting = yield* find(id);
+        const normalized = yield* setting.implementation.normalize(input);
+        const file = yield* layerFile(layer);
+        const values = yield* readLayer(file.file);
+        let value = normalized;
+        if (setting.descriptor.secrets.length > 0) {
+          const withoutSecrets = fields(normalized);
+          const updates: Array<Effect.Effect<void, SettingsUnavailable>> = [];
+          for (const field of setting.descriptor.secrets) {
+            const at = yield* secretPath(file, id, field);
+            const secret = withoutSecrets[field];
+            if (secret === STORED) {
+              if ((yield* secrets.read(at)) === undefined) {
+                return yield* new SettingInvalid({
+                  id,
+                  issue: `${field} has no stored secret in the ${layer} settings. Send its value.`,
+                });
+              }
+            } else if (typeof secret === "string" && secret !== "") {
+              updates.push(secrets.write(at, secret));
+              withoutSecrets[field] = STORED;
+            } else {
+              updates.push(secrets.remove(at));
+            }
+          }
+          yield* Effect.all(updates, { discard: true });
+          value = withoutSecrets;
+        }
+        yield* writeLayer(file.file, { ...values, [id]: value });
+        return yield* announce(yield* inspect(id));
+      }),
+    );
+
+  const reset = (id: string, layer: SettingLayer) =>
+    changing(
+      Effect.gen(function* () {
+        const setting = yield* find(id);
+        const file = yield* layerFile(layer);
+        const { [id]: _removed, ...values } = yield* readLayer(file.file);
+        for (const field of setting.descriptor.secrets) {
+          yield* secrets.remove(yield* secretPath(file, id, field));
+        }
+        yield* writeLayer(file.file, values);
+        return yield* announce(yield* inspect(id));
+      }),
+    );
+
+  const changes = (visible: (state: SettingState) => boolean) => (after: number | undefined) =>
+    EffectStream.unwrap(
+      Effect.gen(function* () {
+        const subscription = yield* PubSub.subscribe(events);
+        const snapshot = yield* writes.withPermit(
+          Effect.map(list, (settings) => ({
+            sequence,
+            item: { _tag: "Snapshot" as const, settings: settings.filter(visible) },
+          })),
+        );
+        const head: EffectStream.Stream<Event> =
+          after === snapshot.sequence ? EffectStream.empty : EffectStream.succeed(snapshot);
+        const live = EffectStream.fromSubscription(subscription).pipe(
+          EffectStream.map((event): ReadonlyArray<Event> => {
+            if (event.sequence <= snapshot.sequence) return [];
+            const { item } = event;
+            if (item._tag === "Changed") return visible(item.setting) ? [event] : [];
+            return [
+              {
+                sequence: event.sequence,
+                item: { _tag: "Snapshot", settings: item.settings.filter(visible) },
+              },
+            ];
+          }),
+          EffectStream.flattenIterable,
+        );
+        return EffectStream.concat(head, live);
+      }),
+    );
+
+  const extensionChanged = (id: ExtensionId) =>
+    writes
+      .withPermit(
+        Effect.gen(function* () {
+          const now = new Set((yield* declared).map((setting) => setting.extensionId));
+          const touched = owners.has(id) || now.has(id);
+          owners = now;
+          if (!touched) return;
+          const settings = yield* list;
+          yield* PubSub.publish(events, {
+            sequence: ++sequence,
+            item: { _tag: "Snapshot", settings },
+          });
+        }),
+      )
+      .pipe(Effect.ignore);
+
+  const forExtension = (extension: ExtensionIdentity): Setting.Settings["Service"] => {
+    const reachesOthers = extension.manifest.capabilities?.includes("settings") === true;
+    const mayReach = (owner: ExtensionId) => reachesOthers || owner === extension.id;
+    const reachable = (id: string) =>
+      Effect.flatMap(find(id), (setting) =>
+        mayReach(setting.extensionId)
+          ? Effect.succeed(setting)
+          : Effect.fail(new SettingNotAllowed({ id })),
+      );
+
+    const read = Effect.fnUntraced(function* (id: string) {
+      const setting = yield* reachable(id);
+      const { value, file } = yield* resolve(setting, yield* readAll);
+      const secretFields = setting.descriptor.secrets;
+      if (secretFields.length === 0) return value;
+      const revealed = fields(value);
+      const stored = secretFields.filter((field) => revealed[field] === STORED);
+      for (const field of secretFields) {
+        if (typeof revealed[field] === "string") delete revealed[field];
+      }
+      if (stored.length === 0 || file === undefined) return revealed;
+      if (
+        setting.extensionId !== extension.id ||
+        extension.manifest.capabilities?.includes("secrets") !== true
+      ) {
+        return yield* new SecretsNotDeclared({ id });
+      }
+      for (const field of stored) {
+        const secret = yield* secrets.read(yield* secretPath(file, id, field));
+        if (secret !== undefined) revealed[field] = secret;
+      }
+      return revealed;
+    });
+
+    return {
+      list: Effect.map(list, (all) => all.filter((state) => mayReach(state.extensionId))),
+      inspect: (id) => Effect.andThen(reachable(id), inspect(id)),
+      set: (id, value, layer) => Effect.andThen(reachable(id), set(id, value, layer)),
+      reset: (id, layer) => Effect.andThen(reachable(id), reset(id, layer)),
+      changes: changes((state) => mayReach(state.extensionId)),
+      read,
+    };
+  };
+
+  return { forExtension, extensionChanged };
+});
+
+export const layer = Layer.effect(
+  Settings,
+  Effect.gen(function* () {
+    const live = yield* makeFor(yield* Registry, true);
+    const services = yield* Effect.context<
+      FileSystem.FileSystem | Path.Path | SecretStore | SettingsConfig
+    >();
+    return Settings.of({
+      ...live,
+      forTrial: (registry) =>
+        makeFor(registry, false).pipe(
+          Effect.map(({ forExtension }) => forExtension),
+          Effect.provideContext(services),
+        ),
+    });
+  }),
+);

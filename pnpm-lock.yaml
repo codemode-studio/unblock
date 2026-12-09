@@ -186,6 +186,9 @@ catalogs:
     '@effect/platform-node':
       specifier: 4.2.1
       version: 4.2.1
+    '@effect/sql-sqlite-node':
+      specifier: 4.2.1
+      version: 4.2.1
     '@types/node':
       specifier: 24.12.4
       version: 24.12.4
@@ -230,6 +233,31 @@ importers:
       '@effect/platform-node':
         specifier: 'catalog:'
         version: 4.2.1(effect@4.2.1)(redis@6.4.0)
+      '@effect/sql-sqlite-node':
+        specifier: 'catalog:'
+        version: 4.2.1(effect@4.2.1)
+      effect:
+        specifier: 'catalog:'
+        version: 4.2.1
+      typescript:
+        specifier: 'catalog:'
+        version: 7.0.2
+    devDependencies:
+      '@types/node':
+        specifier: 'catalog:'
+        version: 24.12.4
+      vite-plus:
+        specifier: 'catalog:'
+        version: 1.9.0(@types/node@24.12.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(typescript@7.0.2)(vite@8.4.1(@types/node@24.12.4))(vitest@5.1.2)
+
+  extensions/extensions:
+    dependencies:
+      '@ade/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+      '@ade/sdk':
+        specifier: workspace:*
+        version: link:../../packages/sdk
       effect:
         specifier: 'catalog:'
         version: 4.2.1
@@ -240,9 +268,25 @@ importers:
       typescript:
         specifier: 'catalog:'
         version: 7.0.2
-      vite-plus:
+
+  extensions/settings:
+    dependencies:
+      '@ade/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+      '@ade/sdk':
+        specifier: workspace:*
+        version: link:../../packages/sdk
+      effect:
         specifier: 'catalog:'
-        version: 1.9.0(@types/node@24.12.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(typescript@7.0.2)(vite@8.4.1(@types/node@24.12.4))(vitest@5.1.2)
+        version: 4.2.1
+    devDependencies:
+      '@types/node':
+        specifier: 'catalog:'
+        version: 24.12.4
+      typescript:
+        specifier: 'catalog:'
+        version: 7.0.2
 
   extensions/themes:
     dependencies:
@@ -307,6 +351,9 @@ importers:
       '@effect/platform-node':
         specifier: 'catalog:'
         version: 4.2.1(effect@4.2.1)(redis@6.4.0)
+      '@effect/sql-sqlite-node':
+        specifier: 'catalog:'
+        version: 4.2.1(effect@4.2.1)
       '@types/node':
         specifier: 'catalog:'
         version: 24.12.4
@@ -362,6 +409,11 @@ packages:
     peerDependencies:
       effect: ^4.2.1
       redis: '>=5.1.0 <7.0.0'
+
+  '@effect/sql-sqlite-node@4.2.1':
+    resolution: {integrity: sha512-0GB2+aieNykbrC2IDNURRm1elicgk7TVxXRK0kIB1c50RCrE7XaVUKtzisXFsBt5+GY92gqwx7f32h8eNjb/0Q==}
+    peerDependencies:
+      effect: ^4.2.1
 
   '@jridgewell/resolve-uri@3.1.3':
     resolution: {integrity: sha512-lhTtjtoEArWBjismtfS761S9Hlyn+nIZqOZVYoZ1Xn82PMNMVnk+jj/NhC4fAXGTs7ydONcJiR5vyQBTMDu27g==}
@@ -1605,6 +1657,10 @@ snapshots:
     transitivePeerDependencies:
       - bufferutil
       - utf-8-validate
+
+  '@effect/sql-sqlite-node@4.2.1(effect@4.2.1)':
+    dependencies:
+      effect: 4.2.1
 
   '@jridgewell/resolve-uri@3.1.3': {}
 

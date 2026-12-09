@@ -5,6 +5,7 @@ packages:
 
 catalog:
   "@effect/platform-node": 4.2.1
+  "@effect/sql-sqlite-node": 4.2.1
   "@types/node": 24.12.4
   effect: 4.2.1
   typescript: 7.0.2

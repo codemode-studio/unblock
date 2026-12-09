@@ -2,7 +2,7 @@
 
 ADE is an agentic development environment for people who work through coding agents: threads, bots, automations, an inbox and machines in one app, where every feature is an extension and the user changes the app by asking an agent. A kernel in TypeScript on Effect 4 runs on each machine and hosts extensions. Clients (a native app in Rust for desktop and web, a separate minimal phone app, the `ade` command, agents over MCP) speak one protocol and hold no logic. macOS and Linux first; Windows is planned. `ade` is a working name, so keep it out of new folder names.
 
-Only the first build step exists: the extension host, commands, themes, the protocol and the CLI. `docs/architecture.md` is the agreed design for the rest. Read it before writing code, and ask before departing from it.
+The first two build steps exist: the extension host, commands with access levels, streams, the store, settings and secrets, themes, the protocol, the CLI, `ade mcp`, and the `extensions` extension that lets an agent create, check, record and undo extensions. `docs/architecture.md` is the agreed design for the rest. Read it before writing code, and ask before departing from it.
 
 ## Non-negotiables
 
@@ -58,7 +58,7 @@ A change usually breaks by working where you tried it and nowhere else. Before y
 
 - `packages/contracts` is Schemas only and depends on nothing but `effect`.
 - `packages/sdk` is everything an extension may import.
-- `packages/kernel` implements the SDK and must not import Node. It takes its file system, extension loader and transport as services.
+- `packages/kernel` implements the SDK and must not import Node. It takes its file system, extension loader, SQL client, settings files, secret store and transport as services.
 - `packages/client` speaks the protocol; the CLI and tests use it.
 - `apps/cli` is the `ade` binary and the only place wired to Node: the module hooks that load extensions, the Unix socket, the command line.
 - `extensions/` holds built-in extensions. They never import `@ade/kernel` (non-negotiable 1).
