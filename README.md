@@ -1,0 +1,92 @@
+# ADE
+
+An agentic development environment where threads, bots and automations live in
+one place, and every feature is an extension. You change the app by asking an
+agent, from inside it or from any other agent.
+
+`ade` is a working name.
+
+## Status
+
+The walking skeleton works: a kernel that loads extensions from folders,
+reloads them when their files change, and runs their commands from the CLI.
+There is no agent, no MCP server and no window yet. The plan is in
+[docs/architecture.md](docs/architecture.md).
+
+## Principles
+
+- **Everything in one place.** Threads, bots, automations, inbox and machines
+  share one app and one model.
+- **Everything is an extension.** Built-in features use the same SDK as the
+  ones you add.
+- **Agents change the app.** Describe what you want in a thread, or from
+  another agent through the `ade` CLI or MCP. The change is live, and you can
+  undo it.
+- **Easy to use.**
+
+## Shape
+
+- A kernel runs on each machine. It owns state, runs agents and hosts
+  extensions. TypeScript on Effect 4.
+- Extensions are TypeScript folders the kernel loads and reloads at runtime.
+- Clients (an app for desktop and web, a smaller phone app, the `ade` command,
+  agents over MCP) speak one protocol and hold no logic.
+
+Agent orchestration follows [T3 Code](https://github.com/pingdotgg/t3code).
+
+## Development
+
+Requires Node 22.20 or newer and [Vite+](https://viteplus.dev) (`vp`), which
+runs every task here and drives pnpm underneath.
+
+```sh
+vp i
+vp run check    # format check, lint, typecheck, tests
+```
+
+Run a kernel from source and talk to it. `vp run ade` keeps its state in
+`.scratch/home` unless `ADE_HOME` is set.
+
+```sh
+vp run ade serve               # in one terminal
+vp run ade ext list            # in another
+vp run ade run themes.list
+```
+
+An extension is a folder in `.scratch/home/spaces/default/extensions/`:
+
+```text
+hello/
+  extension.json     { "name": "Hello", "version": "0.1.0" }
+  src/index.ts
+```
+
+```ts
+import { Command, Extension } from "@ade/sdk";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+
+const Greet = Command.make("hello.greet", {
+  title: "Say hello",
+  input: Schema.Struct({ name: Schema.String }),
+  output: Schema.Struct({ message: Schema.String }),
+});
+
+export default Extension.make({
+  activate: Command.handle(Greet, ({ name }) => Effect.succeed({ message: `Hello, ${name}` })),
+});
+```
+
+Save it and `vp run ade run hello.greet --input '{"name":"Ana"}'` answers.
+Edit it and the next call uses the new code. Delete the folder and the command
+is gone.
+
+## Layout
+
+- `apps/cli` is the `ade` binary: the kernel (`serve`) and the commands that
+  talk to it.
+- `packages/contracts` holds the Schemas every side shares, `packages/sdk` is
+  what an extension imports, `packages/kernel` runs extensions, and
+  `packages/client` speaks the protocol.
+- `extensions/` holds the built-in extensions. They use the same SDK as yours.
+- `docs/` holds the architecture. `assets/` holds provider and brand icons.

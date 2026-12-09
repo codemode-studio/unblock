@@ -1,0 +1,15 @@
+node_modules
+dist
+target
+*.tsbuildinfo
+*.log
+.DS_Store
+.env
+.env.local
+.vitest-*
+
+# Reference source clones and private screenshots. Never commit these.
+refs/
+
+# Agent scratch files and plans stay out of the repo.
+.scratch/

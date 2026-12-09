@@ -1,0 +1,21 @@
+{
+  "name": "@ade/contracts",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./command": "./src/command.ts",
+    "./extension": "./src/extension.ts",
+    "./rpc": "./src/rpc.ts",
+    "./theme": "./src/theme.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "typescript": "catalog:"
+  }
+}

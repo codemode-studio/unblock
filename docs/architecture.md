@@ -1,0 +1,1654 @@
+# Architecture
+
+Status: build step 1 is implemented (the extension host, extension points,
+commands, themes, the protocol over a local socket and the `ade` command).
+Everything else is the agreed design, not code. Interface sketches are not
+compiled; they show shape and naming.
+
+## The shape
+
+ADE is three things that only meet through one protocol:
+
+- **Kernel.** One long-lived process per machine (`ade serve`). It owns state,
+  runs agents, and hosts extensions. Effect 4, TypeScript, Node.
+- **Extensions.** Folders the kernel loads at runtime. Every feature is one,
+  including the built-in ones: threads, agents, inbox, automations, bots,
+  machines.
+- **Clients.** A native app for desktop and web; a separate, smaller phone
+  app; the `ade` command; agents over MCP; other kernels. A client holds no
+  logic. It calls commands and subscribes to streams, and the desktop and web
+  app also runs the views extensions ship.
+
+The kernel stays small. It knows how to load extensions, keep their
+registrations, store data, run commands, and talk to clients. It does not know
+what a thread, an inbox item or an automation is.
+
+## Decisions
+
+| Decision                  | Choice                                                                                 | Why                                                                                                                                                        |
+| ------------------------- | -------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Language and core library | TypeScript, Effect 4.2.1                                                               | T3 Code (4.2.0) and OpenCode (4.1.0) both run on Effect 4. Scopes give unload and undo for free; Schema gives one contract for wire, storage, CLI and MCP. |
+| Orchestration             | T3 Code's orchestration-v2, ported file by file                                        | It is the baseline, and its fixes must stay easy to carry over. See Orchestration.                                                                         |
+| Agents                    | Built-in extensions, ported from T3 Code's provider adapters                           | One extension point for every agent, ours or a user's.                                                                                                     |
+| Runtime                   | Node, same as T3 Code                                                                  | Ported code and tests run unchanged. Node loads `.ts` files directly, which is what hot-loading extensions needs.                                          |
+| Packages and tasks        | Vite+ (`vp`) for every task, over pnpm workspaces with a catalog                       | One tool for install, run, test, lint and format, and the one T3 Code uses.                                                                                |
+| Package builds            | None. Packages export `src/*.ts`                                                       | Both references do this. Tests never wait on a build.                                                                                                      |
+| Wire protocol             | Effect RPC as JSON-RPC 2.0, over WebSocket, and over a Unix socket on the same machine | The app is Rust. JSON-RPC needs no Effect on the other end.                                                                                                |
+| Extension isolation       | In process, one Scope per extension                                                    | Same as OpenCode. Fast, simple, hot-reloadable. Not a sandbox; see Trust.                                                                                  |
+| Extension UI              | Views: JavaScript run inside the app, against one generated contract                   | opencode-rune does this on the same toolkit: instant interactions, hot reload, and the engine exists. See Views.                                           |
+| The app                   | One Rune client for desktop and web; a separate, minimal phone app                     | The phone must stay small, so it does not carry the desktop's views and panels. It speaks the same protocol.                                               |
+| Platforms                 | macOS and Linux first. Windows is planned                                              | Nothing in the kernel may assume a POSIX-only path without a platform module beside it.                                                                    |
+| Reaching machines         | The user's own network: Tailscale, SSH, LAN, or a tunnel on their own account          | We run no relay and no tunnel service. See Machines.                                                                                                       |
+| People                    | Spaces with members, hosted on the owner's machines                                    | Neither reference has members. It needs no server of ours.                                                                                                 |
+| Cloud computers           | Other companies' machines, created through an extension point                          | We orchestrate; we do not host. boat.dev first.                                                                                                            |
+| License                   | MIT, with a trademark notice, as T3 Code                                               | The code is free to fork; the name and marks, once there is a name, are not.                                                                               |
+| Storage                   | SQLite through `effect/sql`                                                            | Both references.                                                                                                                                           |
+
+## What we take from each reference
+
+- **T3 Code** (MIT): orchestration, the provider adapters, the wire contract for
+  threads, streaming and reconnect rules, machines (its "environments"),
+  pairing and scopes, kernel-to-kernel links, thread handoff, the Tailscale
+  package, git worktrees and checkpoints, the code host and issue tracker
+  packages, the service conventions, the toolchain. What it lacks: any extension
+  API. Providers, forges and trackers are compiled in.
+- **OpenCode 2** (MIT): built-in features are plugins using the same context as
+  third-party ones; registrations are owned by the plugin's Scope; reload keeps
+  the last good version; each plugin gets namespaced storage.
+- **opencode-rune** (MIT): OpenCode's desktop app on Rune. The model for views
+  (JavaScript in the app against `crates/opencode-plugin-spec/contract.json`),
+  and the native pieces Rune lacks, to port when the app starts: a terminal on
+  Ghostty's VT core (`crates/terminal`), virtualized timeline, code and diff
+  views, a narrow layout for small windows, and a UI automation endpoint
+  (`crates/rune-drive`). Its Chromium pane (`crates/browser-pane`) is a later
+  upgrade; see Browser. Its crates depend on OpenCode's server client, so they
+  are ported, not imported.
+- **browse** (MIT): an MCP server and CLI that let agents drive the user's real
+  browser, with their logins, and hand a tab back when a person is needed.
+- **Rune** (MIT, pre-release): the app toolkit, with `rune-psychoscript`, the
+  JavaScript engine views run on.
+- **Zed** (GPL host; ideas only, no code): a manifest the host can read without
+  running code; capabilities declared in the manifest and granted by the user.
+- **Monocode** (MIT): the automation and inbox data models.
+- **Cua Driver** (MIT): the tools an agent uses to see and act on a desktop,
+  on Linux, macOS and Windows. Installed, not ported. It has no live view for
+  a person; that part is ours. See A computer of its own.
+
+## Kernel primitives
+
+These are the whole kernel. Everything else is an extension built on them.
+
+1. **Extension host.** Finds, loads, reloads and unloads extensions.
+2. **Extension points.** Typed registries. An extension defines a point; others
+   contribute to it.
+3. **Commands.** The one unit of "do something", reachable from the app, the
+   `ade` command, MCP and automations from a single definition.
+4. **Streams.** A typed subscription an extension defines: a snapshot, then
+   changes in order. The thread and sidebar feeds are streams.
+5. **Store.** Typed collections and a key-value store per extension, with a
+   change feed.
+6. **Bus.** Typed events, durable or not. Triggers and hooks listen here.
+7. **Settings and secrets.** Schema-described settings per scope. Secrets
+   behind a capability.
+8. **Scheduler.** Durable timers with a missed-run policy.
+9. **Protocol.** The fixed set of RPCs every client speaks.
+10. **HTTP routes.** An extension can add a route to the kernel's HTTP server:
+    a webhook, a file download, another app's protocol.
+11. **MCP server.** Commands marked for agents, served as tools.
+12. **Themes.** A value for every design token, contributed by extensions.
+13. **Views.** The kernel does not draw. It serves each extension's view files
+    to the app and says when they change.
+
+Threads are not on this list. They are an extension, and the one that proves
+the list is enough.
+
+### Extension host
+
+An extension is a folder with up to two halves:
+
+```text
+cost-on-rows/
+  extension.json     name, version, description, entry
+  src/index.ts       kernel half: Extension.make({ activate }), on Effect
+  views/             view half: JavaScript the app runs (see Views)
+```
+
+The folder name is the extension's id. `extension.json` is data so the host
+can list, validate and, later, ask for permissions without running code. An
+icon, an SDK range and capabilities join it when something enforces them.
+
+Rules:
+
+- Everything `activate` registers is owned by the extension's Scope. Unloading
+  closes the Scope and every registration disappears. No extension writes
+  cleanup code.
+- Sources, in order: built in (`extensions/` in this repo), the user's own
+  (`~/.ade/extensions`), a space's (`~/.ade/spaces/<space>/extensions`), a
+  project's (`.ade/extensions`). A later source with the same id replaces an
+  earlier one. That is how a user customizes a built-in extension: copy it
+  and edit. Only the built-in and space sources are implemented.
+- A file change reloads that extension only, in both halves. If the new
+  version fails to load, the last good version stays active and the error is
+  shown.
+- One load queue for the whole host, so two loads never interleave.
+- The user's extension folder, and each space's, is a Git repository. Every
+  agent change is a commit. "Undo" reverts it and reloads; "Keep" marks it reviewed. The change
+  card's `+18 −2` is that commit's diff.
+
+What does not hot reload: the app's native pieces, the kernel itself and the
+contracts. Those need a new build. State an extension holds only in memory is
+lost on reload, so anything worth keeping goes in the store.
+
+### What can be turned off
+
+Turning an extension off unloads it, so everything it registered is gone until
+it is turned on again. How far the user can go depends on where the extension
+comes from. Any of them can be modified.
+
+| Kind                                | Turn off | Remove                          |
+| ----------------------------------- | -------- | ------------------------------- |
+| Required                            | No       | No                              |
+| Built in                            | Yes      | No: its files ship with the app |
+| From the catalog, or the user's own | Yes      | Yes                             |
+
+- **Required** is a short list: what the user could not get back from losing
+  using the app alone, and what an app for coding makes no sense without.
+  - `shell`: the window.
+  - `threads`: the conversations and the agents' runs.
+  - `themes`: every view reads its tokens.
+  - `extensions`: the page and the commands that turn things back on.
+  - `machines`: pairing, and who may reach this computer.
+  - `spaces`: people and roles.
+  - `git`: `threads` needs it for the worktree of each thread and for
+    checkpoints.
+  - `source-control`: pull requests, checks and accounts, under every code
+    host.
+  - `connections`: the signed-in accounts that code hosts and trackers use.
+  - `issues`: the layer under every issue tracker.
+- **A required extension says so** with `"required": true` in its
+  `extension.json`. The host honors that only from the built-in source, so
+  nothing installed can make itself permanent, and the kernel still knows no
+  feature by name.
+- **Built in** is every other extension that ships with the app. Its manifest
+  says whether it starts on (the agents, `github`, `tailscale`, `terminal`) or
+  off until the user asks for it (another code host, a language). Asking for
+  one that is off downloads nothing.
+- **The last three are not listed on the Extensions page.** `source-control`,
+  `connections` and `issues` are layers under the extensions a user knows
+  (GitHub, Linear), with nothing of their own to turn on, so their manifests
+  say `"listed": false`. One appears only once the user has modified it, so
+  that it can be reset.
+- **Turning every agent off is allowed.** A new thread then says to turn one
+  on.
+- **What is on is a setting,** changed by `extensions.enable` and
+  `extensions.disable`.
+- **Modifying a built-in extension**, a required one included, is the copy
+  that Extension host describes. The original stays in the app. If the copy
+  fails to load, at start or on reload, the original loads and the error is
+  shown. `extensions.reset` deletes the copy, and `ade run extensions.reset`
+  does it from a terminal when the window is what broke.
+- **A copy stops receiving the app's updates.** It records the version it was
+  copied from. When the app ships a newer original, the Extensions page says
+  so and shows the difference, and the user merges it or resets.
+
+### Extension points
+
+```ts
+export interface ExtensionPoint<Descriptor, Implementation> {
+  readonly id: string;
+}
+
+export const contribute: <D, I>(
+  point: ExtensionPoint<D, I>,
+  contribution: { readonly descriptor: D; readonly implementation: I },
+) => Effect.Effect<void, never, Scope.Scope | ExtensionContext | Registry>;
+```
+
+Descriptors are data and can be listed over the protocol; implementations are
+functions and stay in the kernel.
+
+Points the kernel defines: `command`, `stream`, `setting`, `event`,
+`collection`, `theme`, `language`, `http/route`. Points extensions define:
+
+| Point                     | Defined by       | A contribution is                                        |
+| ------------------------- | ---------------- | -------------------------------------------------------- |
+| `threads/provider`        | `threads`        | An agent: Claude Code, Codex, anything over ACP          |
+| `threads/item`            | `threads`        | A kind of transcript item                                |
+| `machines/route`          | `machines`       | A way to reach a kernel: Tailscale, SSH, a tunnel        |
+| `machines/computer`       | `machines`       | A company that rents computers: boat.dev, Railway        |
+| `source-control/provider` | `source-control` | A code host: GitHub, GitLab, Azure DevOps                |
+| `issues/tracker`          | `issues`         | An issue tracker: GitHub issues, Linear, Jira            |
+| `connections/service`     | `connections`    | A signed-in service and its accounts                     |
+| `inbox/source`            | `inbox`          | Where inbox items come from                              |
+| `automations/trigger`     | `automations`    | What can start an automation                             |
+| `import/source`           | `import`         | Another app whose projects and threads can be brought in |
+
+### Commands
+
+```ts
+export const Greet = Command.make("hello.greet", {
+  title: "Say hello",
+  input: Schema.Struct({ name: Schema.String }),
+  output: Schema.Struct({ message: Schema.String }),
+  access: "read", // "read" | "write" | "destructive"
+  expose: ["palette", "cli", "agent"],
+});
+
+yield * Command.handle(Greet, ({ name }, caller) => Effect.succeed({ message: `Hello, ${name}` }));
+```
+
+- One definition gives a palette entry, `ade run hello.greet --input '{"name":"Ana"}'`,
+  an MCP tool, an automation action and a button target. `access` and `expose`
+  are not built yet.
+- A command's id starts with its extension's id, so two extensions cannot
+  claim the same one.
+- Every invocation carries a `Caller`: who (a person, an agent, an extension,
+  an automation, a bot, another kernel), in which space, from which thread and
+  machine, with which scopes.
+  Scopes only narrow. `access` plus the caller decides whether approval is
+  needed.
+- A handler is a service call. Transports decode, call one command and map
+  errors. No logic lives in an RPC handler or an MCP tool.
+
+### Streams, store and bus
+
+```ts
+const Runs = Collection.make("runs", {
+  schema: AutomationRun,
+  key: "id",
+  indexes: ["automationId", "startedAt"],
+});
+
+const runs = yield * Store.collection(Runs);
+const live = runs.watch({ where: { automationId } }); // snapshot, then changes
+
+export const PullRequestOpened = Event.make("github.pull_request.opened", {
+  payload: PullRequestRef,
+  durable: true,
+});
+```
+
+- A stream has an input Schema and an item Schema, and is subscribed by id like
+  a command is invoked. Items carry a sequence number, and a subscription can
+  resume after one.
+- Collections are namespaced by extension id. An extension cannot read
+  another's collection without it being exported.
+- No extension writes SQL migrations. Collections are documents with declared
+  indexes; a schema change is a new Schema version with a decoder for the old
+  one. This keeps unload and undo safe.
+- Orchestration does not use generic collections. It has its own tables,
+  following T3 Code.
+- **Bus.** A durable event is stored with a sequence number and delivered at
+  least once: each subscriber keeps the last sequence it handled, so a restart
+  resumes where it stopped, and handlers must tolerate a repeat. Other events
+  live in memory only.
+- **Scheduler.** Timers are rows, so they survive a restart. The kernel checks
+  what is due every few seconds, runs one timer per owner at a time, and hands
+  a late timer to its owner with how late it is; the owner's policy decides
+  whether to run it.
+
+### Settings and secrets
+
+A setting is a choice someone made: the theme, the default model, which GitHub
+account a space uses, when worktrees are cleaned up. A secret is a value that
+must never be shown or leaked: an API key, a token, a webhook's signing
+secret, this machine's private key.
+
+Settings:
+
+- **Each setting is declared once,** with a Schema and a default, by the
+  extension that owns it, under that extension's id. Nothing has to be saved
+  for a default to apply.
+- **Settings are the user's, not a space's.** There is one set for the whole
+  install: theme, keybindings, default model, how threads behave. A second
+  space does not start from zero.
+- **A space overrides only what must differ.** Out of the box that is its
+  accounts, its agent sign-ins, its MCP servers and its own extensions. The
+  user may override anything else for one space, such as a different theme to
+  tell Work from Personal at a glance.
+- **A project may override** a listed set of settings, as T3 Code allows.
+- **The narrowest wins:** project, then space, then the user's.
+- **The device** keeps what belongs to one screen (font size, sidebar width,
+  which notifications). The app stores those itself and the kernel never sees
+  them.
+- **They are readable files:** the user's in `~/.ade/`, a space's overrides in
+  its folder, so both travel when they are brought to another machine.
+- **Changing a setting is a command,** so an agent can do it when its access
+  allows, and every client hears the change on a stream.
+- **Keybindings are settings.** A binding ties a key to a command id, with a
+  condition for when it applies, and the user can rebind any of them.
+
+Secrets:
+
+- **A field is marked secret in its Schema.** Its value is stored apart from
+  the settings file, which only records that a value exists.
+- **Where they are kept,** as in T3 Code. The kernel keeps one file per
+  secret in a folder only the user can read, because it often runs with no one
+  logged in, where a keychain is locked. The app keeps its own credentials
+  (its device key, its saved links) in the operating system's keychain, and
+  the phone in its secure store. A secret may also be a reference to a
+  password manager (`op://vault/item/field`), read when it is needed.
+- **When permission is needed, the user is asked.** If the operating system
+  wants consent to use the keychain, the user sees that prompt, and an
+  extension that wants to read its secrets for the first time asks too.
+  Nothing works around either.
+- **A secret never leaves the kernel as a value.** Clients see "stored". Logs
+  and errors are scrubbed. An extension reads only its own secrets, and only
+  when its manifest declares it.
+- **A process gets a secret at start, in its environment,** and nowhere else:
+  an MCP server's key, the GitHub token of a thread.
+- **When an agent needs a secret from the user** it asks through a command.
+  The user types it into a private field, the value goes to the store behind a
+  one-use reference, and it never enters the conversation.
+- **Secrets are not part of a space import** unless the user chooses it.
+
+### Views
+
+A view is JavaScript that the app runs to draw part of the window. It lives in
+an extension's `views/` folder, the kernel serves it, and the app runs it on
+`rune-psychoscript`, the engine opencode-rune's plugins use. A view builds the
+app's native elements directly, so an interaction never waits on the kernel.
+
+```js
+// extensions/threads/views/details.js (a sketch)
+const { view, ui } = require("@ade/view");
+
+module.exports = view.define("threads.details", {
+  fits: ["popover", "panel.right"],
+  render: ({ thread }) =>
+    ui.col({ gap: "md" }, [
+      ui.text(thread.title, { size: "title" }),
+      ui.button({
+        text: "Open pull request",
+        onPress: () => view.run("github.pr.open", { thread: thread.id }),
+      }),
+    ]),
+});
+```
+
+A view can do three things: draw with the contract's nodes, read streams and
+settings, and run commands. Files, processes, the network and secrets are out
+of its reach; anything that needs them is a command in the kernel half. That
+keeps a view safe to hot reload.
+
+**The contract** is one source in `packages/contracts`: the nodes a view may
+draw, the tokens it may name, and the few services it may call. The TypeScript
+declarations view authors see and the Rust decoders in the app are generated
+from it, and it only gains entries.
+
+**How much a user can change**, from cheapest to deepest:
+
+1. **Theme.** Colors, fonts, radii and background images. Data only.
+2. **Layout.** Every view has an id and a default place. A layout setting
+   moves a view to another slot it fits, reorders or hides it. Moving thread
+   details from a floating popover to the right panel is this, with no code.
+3. **Add.** Any extension can put a view in a slot: a sidebar section, a
+   badge on a thread row, a header item, a composer accessory, a right-panel
+   tab, a page, a settings page.
+4. **Replace.** The shell is itself built-in views: sidebar, thread row,
+   header, thread details, page frame. A space extension that defines a view
+   with the same id replaces it. Changing how a thread row looks is this.
+5. **Native pieces.** The timeline, the composer's editor, the terminal, the
+   browser and the code and diff views are native. A view places them, sizes
+   them, themes them and fills their own slots (an item renderer per transcript
+   kind, message actions, composer accessories). An extension cannot rewrite
+   their insides.
+
+**The boundaries**, which keep this from spreading through the codebase:
+
+- No CSS and no free-form styling. A view names tokens and node properties.
+- No native code in an extension, and no per-frame scripting: hover, focus and
+  motion are node properties.
+- An extension cannot reach into another's view. It fills a slot or replaces
+  the whole view by id.
+- A new need is met by adding a slot, a token or a node to the contract. Never
+  by a special case in the app.
+- Slots belong to extensions. The app defines one, `window`. `shell` fills it
+  and defines `sidebar.section`, `page`, `panel.right` and `popover`;
+  `threads` defines `sidebar.thread-row`, `thread.header`, `thread.item` and
+  `composer.accessory`.
+
+**Which kernel's views.** The app has one home kernel: the local one on a
+desktop, or the machine the web app was opened from. Its space
+supplies the views, themes and layout. Threads on other machines arrive as
+data from those machines and are drawn by the home kernel's views.
+
+### Themes
+
+A theme is a contribution to the `theme` point: an id, a name, light or dark,
+and a value for every token (color, font, radius). Tokens live in
+`packages/contracts`, and the default dark theme is the Paper file's.
+
+- Views name tokens and never a raw color, so every theme reaches every view.
+- A theme may set a background image or color for the window, the sidebar and
+  the thread area.
+- The user picks one theme for light and one for dark, or pins one. That
+  choice is a setting, so an agent can change it with a command.
+- Code and diff colors are a token group of their own, added with those views.
+
+### Protocol
+
+```ts
+// packages/contracts
+export class KernelRpcs extends RpcGroup.make(
+  Rpc.make("kernel.hello", { payload: ClientHello, success: KernelHello }),
+  Rpc.make("command.list", { success: Schema.Array(CommandDescriptor) }),
+  Rpc.make("command.invoke", {
+    payload: CommandInvocation,
+    success: Schema.Unknown,
+    error: CommandError,
+  }),
+  Rpc.make("stream.subscribe", { payload: StreamRef, success: StreamItem, stream: true }),
+  Rpc.make("extension.list", { success: Schema.Array(ExtensionStatus) }),
+  Rpc.make("extension.watch", { success: ExtensionEvent, stream: true }),
+  Rpc.make("view.watch", { success: ViewEvent, stream: true }),
+) {}
+```
+
+- The set is fixed and small. Extensions add commands and streams, never RPCs.
+- Two transports carry it. A WebSocket at `/ws` serves the app on every
+  platform and other kernels. A Unix socket serves the `ade` command and local
+  agents, with the file's permissions as the credential.
+- `command.list` returns JSON Schema for every command. The `ade` command
+  builds its help from it, and the MCP server its tool list.
+- `kernel.hello` exchanges versions. A kernel refuses a client it cannot serve
+  and says which side to update.
+- Contracts only gain fields. Renaming or removing one needs a decision.
+
+### MCP and the `ade` command
+
+- The kernel serves MCP over HTTP at `/mcp` and over stdio through `ade mcp`,
+  using `effect/ai/McpServer`. Tools are the commands exposed to agents.
+- Each thread gets its own bearer credential, injected into the agent's MCP
+  config under the name `ade`. A tool call arrives with the thread as its
+  `Caller`.
+- `ade` is a plain command, not a terminal interface: `ade serve`,
+  `ade run <command>`, `ade ext list`, `ade open`. It lists and calls commands,
+  so it never falls behind the app or MCP. No terminal interface is planned.
+- An agent outside the app (Claude Code in a terminal) uses `ade mcp` or
+  `ade run`. This is how "ask any agent to change the ADE" works.
+- **An outside agent signs in with a level,** which the user grants once:
+  read only, ask for approval, accept edits, approve for me, or full access,
+  the same five T3 Code has. The level decides which commands it may call,
+  through each command's `access`. There is no prompt per call: a refused
+  command says which level it needs. Changing settings, projects or links
+  takes full access.
+- **Inside a thread** the same rule holds with the thread's access mode as the
+  level, and a child thread can never have a broader one than its parent.
+- **The Unix socket is the user.** `ade run` typed in a terminal acts with the
+  user's full rights, as anything in their terminal already can.
+- Managing extensions is itself an extension, `extensions`. Its commands are
+  what an agent uses to change the app: `extensions.create`,
+  `extensions.check` (typecheck, lint, dry activation), `extensions.diff`,
+  `extensions.undo`, `extensions.keep`. The same extension owns the Extensions
+  page, turning extensions on and off (see What can be turned off), and
+  installing from the catalog (see Trust). It lives outside the kernel because
+  it needs Git, a typecheck and a lint, which the kernel does not have.
+- The SDK ships a skill that teaches an agent to write an extension, generated
+  from the SDK's types and the view contract.
+
+## Orchestration
+
+T3 Code's orchestration-v2 is the baseline: the pipeline, the wire contract and
+the behavior a user feels in the composer and the transcript.
+
+```text
+command ──▶ Orchestrator ──▶ EventSink ──▶ EffectWorker ──▶ provider adapter
+            decides events    one SQLite     runs outbox         │
+            no I/O            transaction    effects             │
+               ▲                                                 │
+               └──────────── results come back as commands ◀─────┘
+```
+
+### How it is ported
+
+At T3 Code commit `9ad0956d` the folder `apps/server/src/orchestration-v2` is
+about 128,000 lines without tests: `Orchestrator.ts` 19,000, the Claude adapter
+17,000, `ProjectionStore.ts` 12,000, the Codex adapter 10,000. It also imports
+the rest of T3 Code's server (projects, source control, settings, persistence).
+So we port it in layers, not in one move:
+
+1. **The wire contract, as it is.** `packages/contracts/src/orchestrationV2.ts`
+   becomes `packages/orchestration`'s contract: commands, events, stream items.
+2. **The provider layer, nearly as it is.** `provider-core`, `effect-acp` and
+   `effect-codex-app-server` become packages. Each adapter becomes a built-in
+   extension that contributes to `threads/provider`: `agent-claude`,
+   `agent-codex`, `agent-acp`, then the others T3 Code has.
+3. **The orchestrator, file by file, in slices.** Same file names, same
+   function names. The first slice is one thread, one run, streaming, queue and
+   steer, approvals. Forks, checkpoints, delegation and the rest follow in
+   T3 Code's order. What a slice depends on that we lack (pull requests,
+   guests, scheduled tasks) is left out until its own extension exists.
+4. **`extensions/threads`** wires the package to the kernel: its commands, its
+   two streams, its MCP tools, its tables.
+
+Rules that keep upstream fixes and improvements easy to carry over later, by
+hand or by a bot:
+
+- A ported file keeps its name and its MIT notice, and its header names the
+  upstream path and commit it was taken from.
+- Our changes sit at the seams, not inside the logic: the adapter registry
+  becomes the `threads/provider` point, item kinds become the `threads/item`
+  point, and the MCP toolkit comes from commands.
+- T3 Code's tests are ported with the code, including the wire-budget tests.
+- File length is not a concern. Speed is: the budgets below are the test.
+
+### What a client sees
+
+Two streams, as in T3 Code (`orchestration.subscribeShell` and
+`orchestration.subscribeThread`):
+
+- **The shell stream** feeds the sidebar: a snapshot of active threads, then
+  `thread.updated`, `thread.patched` and `thread.removed`.
+- **The thread stream** feeds an open thread: a snapshot, then events with a
+  sequence number, then text deltas (an offset and a chunk).
+- **Assistant text** is delivered by paragraph by default: up to the last
+  Markdown block boundary, at most one delivery per 400 ms, flushed after
+  800 ms idle. Updates to one item within 50 ms collapse into the latest.
+- **Reconnect** resumes after the last sequence the client applied. The kernel
+  replays a short gap (128 events or 1 MiB for a thread) and sends a fresh
+  snapshot for a longer one. A delta that does not fit forces a snapshot.
+- **Where a thread sits in the sidebar** follows T3 Code: pinned, active,
+  working, snoozed or settled. A thread that needs the user returns to active.
+  Snooze lasts until a time, and ends early when the thread needs an answer or
+  fails. A thread settles by hand, after seven idle days, or when its pull
+  request merges or closes.
+- **Budgets** are T3 Code's: bounded snapshots and history pages, no raw tool
+  output in snapshots, live command output on its own stream.
+
+### What the composer does
+
+- Sending is one command, `message.dispatch`, with text, attachments, model and
+  how to deliver it. The command is acknowledged once the intent is stored, and
+  a resend with the same id is answered from its receipt.
+- With no run active, it starts one. With a run active, it steers the agent if
+  the provider can be steered, and queues otherwise. The user can also choose
+  queue, steer or restart.
+- Queued messages can be edited, reordered, cancelled, started now or turned
+  into a steer.
+- `run.interrupt` stops the active run.
+- Access mode (ask, accept edits, approve for me, full access) belongs to the
+  thread, not to a message.
+- **Approvals and questions** are runtime requests: the provider asks, the
+  thread stream carries the request, and `runtime-request.respond` answers it.
+  A request is cancelled when its turn ends.
+- Orchestration reads a provider's declared capabilities, never its name.
+
+### Agents, models and usage
+
+Vocabulary from T3 Code: a driver is the integration for one kind of agent, an
+instance is one configured agent with its own settings, and an adapter
+translates that agent's protocol. A user can have several instances of one
+driver, such as two Claude accounts, each pointed at its own config folder.
+Instances belong to a space, so Personal and Work keep separate sign-ins.
+
+- **Signing in uses the agent's own login.** ADE runs the agent's sign-in
+  command and shows its link; it never reads or stores what that command
+  saves. An API key the user pastes goes to secrets. Each instance reports
+  whether it is installed and signed in, and says what to do when it is not.
+- **Models come from the agent,** merged with a model list the agent's
+  extension ships and can refresh. A model's options are described as data: a
+  choice or a switch, with a role such as reasoning effort or mode. The model
+  picker draws its effort and mode controls from those descriptions and knows
+  no model by name.
+- **A thread stores its selection:** instance, model and options. Changing it
+  mid-thread applies on the next turn when the agent can, and otherwise starts
+  a new session seeded with the history.
+- **Favorites, hidden models and their order** are space settings. The default
+  model is a space setting a project can override.
+- **Usage.** Each turn records its tokens. A thread shows how full its context
+  is and an estimated cost from a public price table. Where an agent reports
+  subscription limits, the Usage page shows them, and a thread that hits one
+  waits and resumes when it resets.
+- **MCP servers for agents** are a space setting, with project overrides and a
+  switch per thread. An entry is a command or a URL with variables, some of
+  them secrets. They are handed to each agent when its session starts; ADE
+  never edits an agent's own config files. ADE's own MCP server is added to
+  every session.
+- **Skills.** ADE lists the skills each agent reports and lets the user turn
+  one off for a space, a project or a thread. It does not write them.
+- **The composer's menus** are assembled, not hard-coded: `/` offers ADE's
+  commands, the agent's commands and its skills; `@` offers threads, machines,
+  models, projects and files; `#` offers pull requests.
+
+## Projects
+
+A project is a folder on a machine that threads work in. It follows T3 Code.
+
+- **What it holds:** a title and icon, its folder, its repository identity when
+  it is a repository, and its defaults (model, working in the folder or in a
+  worktree, scripts).
+- **How one is made:** add a folder, create a new one (ADE makes the folder
+  and the repository), clone one, or keep a thread's work as a project. A
+  thread with no project lives in a scratch folder.
+- **A project need not be a repository,** and can hold several: ADE finds the
+  repositories one level down, and a worktree thread gets one worktree per
+  chosen repository on the thread's branch.
+- **The same project on two machines** is recognised by its repository
+  identity. Nothing else is shared; each machine has its own record.
+- **Its settings** are overrides in the space's settings, keyed by project.
+- **What the repository itself should carry** lives in a checked-in file,
+  `.ade/project.json`, read and never written by ADE: the setup script for a
+  new worktree, scripts to run when a thread settles, which sub-repositories
+  to ignore, and a custom worktree layout.
+- **Commands from that file need the user's say.** An agent can edit a
+  checked-in file, so each exact command is approved once by the user, an
+  edited command asks again, and an agent cannot approve one.
+
+## Git and code hosts
+
+Ported from T3 Code, like orchestration and with the same rules: its `vcs`,
+`git` and `checkpointing` folders and its `source-control-*` packages.
+
+### Git
+
+The `git` extension owns everything local.
+
+- **A worktree per thread.** It lives outside the project, on a branch named
+  by the thread, and starts from the remote's branch after a fetch, not from
+  whatever is checked out. A thread can also work in the project folder
+  itself; then switching branches is refused while another thread is running
+  there.
+- **Fast worktrees.** `git worktree add` writes every file, which is slow on a
+  large repository and slowest on macOS. T3 Code's answer, which we port,
+  keeps a few prepared checkouts per repository and makes a new worktree by
+  cloning one with the file system's copy-on-write, then fixes the index so
+  git trusts the files. It falls back to a normal checkout on any failure.
+  Upstream does this on macOS only, as an opt-in. We add the same for Linux
+  file systems that can clone files (Btrfs, XFS).
+- **Setup.** A project names a script to run in each new worktree (install
+  dependencies, copy `.env`). Ignored files are not copied by ADE. The script
+  runs in a terminal the user can watch, and an agent below full access cannot
+  trigger it.
+- **Status** comes from watching the repository's `.git` folder and from a
+  background fetch every thirty seconds, so the app shows branch, changes and
+  ahead or behind without polling the files.
+- **Checkpoints** are commits on hidden refs, taken at each turn, so a turn's
+  edits can be reviewed or undone without touching the user's branch or stash.
+- **Cleanup** is the user's rule: after the pull request merges, after days
+  idle, or when the thread is deleted. A worktree with uncommitted or unpushed
+  work, or one another thread uses, is kept.
+- **The user's git stays theirs.** Commits and pushes use the user's own git
+  config, author, keys and credential helper. ADE's own identity is used only
+  for checkpoint commits.
+
+### Code hosts
+
+The `source-control` extension defines the `source-control/provider` point,
+with T3 Code's interface: list, read and create pull requests, checks and
+their logs, review threads, reviews, merge, and checking one out. `github` is
+the first provider. GitLab, Azure DevOps, Bitbucket and Forgejo follow as
+built-in extensions, each ported from its T3 Code package. Issue trackers work
+the same way through `issues/tracker`: GitHub issues, then Linear and Jira.
+
+- **Which host a repository belongs to** is read from its remote URL, and the
+  same key identifies a project across machines.
+- **GitHub is reached through its API** with a token. The `gh` command is used
+  only to get that token.
+- **Changes arrive by polling,** on T3 Code's schedule: often for an open pull
+  request someone is working on, rarely for a quiet one, never for one closed
+  a day ago. Rate limits are respected per account. There are no webhooks,
+  because there is no service of ours to receive them.
+- **Every action is a command,** so agents get them as tools: read a pull
+  request, create one, answer a review, merge, read failing check logs, re-run
+  checks, and the same for issues.
+
+### Accounts
+
+A user often has several accounts on one host: personal and work. T3 Code lets
+them pick one account per host for the whole server. We go further, because
+spaces exist to keep those apart.
+
+- **An account** is a host and a login. It is found from the host's command
+  (`gh auth status` lists every account signed in) or saved as a token. An
+  account may also name the config folder its login lives in (`GH_CONFIG_DIR`),
+  for users who keep separate `gh` setups side by side.
+- **Each space picks its account per host.** Personal uses one GitHub login,
+  Work another.
+- **A project can override it,** for the one repository that belongs to a
+  third account.
+- **The order is** the project's choice, then the space's, then whatever the
+  host's command has active.
+- **Nothing global is switched.** The token is asked for by name
+  (`gh auth token --user <login>`), per request. ADE never runs
+  `gh auth switch`, so other terminals and tools keep the account they had.
+- **The agent gets the same account.** A thread's agent and terminal run with
+  that account's token in their environment, so `gh` and pushes over HTTPS
+  inside the thread use the chosen account too. A token set in the shell that
+  started the kernel does not override a choice.
+- **Git identity is separate.** The commit author and SSH key come from the
+  user's git config, which already knows how to pick them by folder.
+
+## Machines
+
+A machine is a computer running a kernel; T3 Code calls it an environment.
+Each has an id it generates once. The `machines` extension owns everything in
+this section.
+
+### Reaching a machine
+
+The app connects to every machine directly, as in T3 Code, and tries routes in
+order: this computer, the local network, Tailscale, another VPN, a public
+address, SSH.
+
+- Routes come from the `machines/route` point. Built in: `tailscale` and `ssh`.
+- **`tailscale`** is ported from T3 Code's `packages/tailscale`, which only
+  calls the `tailscale` command. It lists the machines on the tailnet and finds
+  the ones running a kernel, exposes this kernel over the tailnet with HTTPS
+  (`tailscale serve`), and lets a new cloud computer join unattended with a
+  short-lived key.
+- **No service of ours sits in the path.** For a machine that shares no network
+  with the app, the user brings their own: Tailscale Funnel, or a tunnel on
+  their own Cloudflare account. Each is a route extension. A relay the user
+  deploys to their own account is a later extension, built only if those two
+  prove not to be enough.
+
+### Getting access
+
+Security does not depend on the route. A user may bring any network, tunnel or
+relay, including one a stranger wrote as an extension, so the route is treated
+as a wire that anyone may be listening on.
+
+- **Every kernel and every install of the app has its own key pair,** made on
+  first run. A machine's id is its key. Nothing is trusted because of where a
+  connection comes from.
+- **Pairing is the only way a key becomes trusted.** It records the other
+  side's public key and the scopes it was given (read, operate, change
+  settings, manage the machine). Scopes can narrow later, never widen.
+- **Every connection proves its key** and is encrypted end to end between the
+  two keys, inside the WebSocket. A tunnel or relay in the middle carries
+  ciphertext and cannot read it or pose as either side. A stolen session token
+  is useless without the key it is bound to.
+- **The key exchange is hybrid post-quantum** (X25519 with ML-KEM-768) from the
+  first version, because recorded traffic can be decrypted years later and
+  this traffic carries source code and secrets. Identity keys stay Ed25519 for
+  now, as Signal, Apple and Tailscale have done: a signature cannot be broken
+  after the fact. The handshake names its algorithms so they can be replaced.
+- **Sessions end.** A link unused for thirty days expires, any device can be
+  removed from the Machines page, and a new link is announced on the devices
+  already linked.
+- **Relink and Forget work as in T3 Code.** A link is reachable, unreachable
+  or expired (`packages/contracts/src/peerLink.ts`). Relink is offered only
+  for an expired link, and it is a new pairing: the same approval or code as
+  the first time, with the access level chosen again. Relink and Forget both
+  need the right to manage access on that machine, T3 Code's `access:write`.
+  A device without it sees a link's name and nothing it can change.
+
+**The channel is TLS 1.3 run inside the WebSocket.** A spike proved it between
+a Node kernel and a native Rust app, through a relay that saw only ciphertext:
+the key exchange restricted to X25519MLKEM768, each side accepting the other
+only by its pinned Ed25519 key, and every tampering and downgrade attempt
+refused. It costs about half a millisecond per connection and 22 bytes per
+message. Noise was not needed.
+
+- Node 22.20 or newer, the first line with the OpenSSL that has the hybrid
+  exchange. Rust uses rustls, where it is on by default.
+- The kernel sends an explicit "accepted" message after the handshake, because
+  Node can only refuse an unpinned client once the handshake is over.
+- The TLS socket is closed with its WebSocket, by hand; Node does not do it.
+- Session resumption and the server name are turned off: neither helps, and
+  the name would travel in the clear.
+- Messages carry their own framing, since a relay may split and merge
+  WebSocket messages.
+- The browser build is not proven. The native crypto library does not compile
+  for the browser, and the pure-Rust one that does has had no outside audit.
+
+How a device gets paired, easiest first:
+
+- **On the same computer, nobody pairs.** The app and the `ade` command use the
+  Unix socket, whose file permissions are the credential. The web app is
+  opened by the kernel (`ade open`, or "Open in browser" in the app) with a
+  one-time link, so a browser on a computer that already runs ADE just works.
+- **Approve it from a device you already use.** A new device that can see the
+  machine (on the tailnet or the local network) asks to connect, and the
+  request appears in an app that is already linked, or in `ade approve` on the
+  machine. One click there, no code to type. Being signed in to the same
+  Tailscale account makes the request possible; it is never enough by itself.
+- **A pairing code or QR code** when no linked device is at hand: one use,
+  five minutes. A phone scans the code the desktop app shows.
+- **A cloud computer** is paired by the kernel that created it, through the
+  provider's `exec`.
+
+### Kernel links
+
+A kernel can be a client of another kernel: it holds a scoped credential and
+calls commands there. Links are what let an agent or an automation start a
+thread on another machine, delegate to it, or hand a thread over, with no app
+open. Below full access, a linked kernel can only touch the threads it
+started. Links do not chain.
+
+### Continuing on another machine
+
+Handoff follows T3 Code's `ThreadHandoff`, with one step added in front.
+
+1. **Find the project there** by its repository identity, a key made from the
+   git remote. If the machine has no checkout, ADE clones it from the remote
+   first. T3 Code leaves that to a separate tool.
+2. **Pack the work**: a git bundle of the commits no remote has, plus a
+   snapshot commit of the working tree, untracked files included. Over 50 MiB
+   it is refused and the user is told to push first.
+3. **Send** the bundle and the conversation over the link.
+4. **Import**: a new worktree from the bundle, and a new thread that starts a
+   fresh agent session seeded with the history. A provider session cannot move
+   between machines.
+5. **The original thread becomes read-only** and points to the new one. A
+   failed move releases it.
+
+- **Git access.** A new machine cannot clone a private repository by itself.
+  ADE passes a short-lived token from the account chosen for that project, or
+  uses the SSH agent on an SSH route.
+- **The space.** When a machine is linked, the user chooses whether to import
+  their space there: the extensions repository and settings as one choice,
+  secrets as a second, sent over the link and never written to a bundle.
+  Without it, the machine uses its own space.
+
+### Cloud computers
+
+Some users would rather rent a computer than own a second one, and want
+short-lived ones for single threads. ADE orchestrates other companies'
+machines and runs none.
+
+```ts
+// @ade/sdk, contributed to `machines/computer`
+export interface ComputerProvider {
+  readonly capabilities: {
+    readonly fork: boolean;
+    readonly snapshot: boolean;
+    readonly publicUrl: boolean;
+  };
+  readonly create: (spec: ComputerSpec) => Effect.Effect<Computer, ComputerError>;
+  readonly stop: (id: ComputerId) => Effect.Effect<void, ComputerError>;
+  readonly resume: (id: ComputerId) => Effect.Effect<Computer, ComputerError>;
+  readonly remove: (id: ComputerId) => Effect.Effect<void, ComputerError>;
+  readonly exec: (id: ComputerId, command: string) => Effect.Effect<ExecResult, ComputerError>;
+}
+```
+
+- **One computer per thread**, like Amp's orbs: the composer's machine picker
+  offers "New computer", and the thread starts there with the project cloned
+  and the agent ready. A running thread can also be handed to one.
+- **From nothing to a machine**: create it, run the kernel's installer through
+  `exec`, start the kernel, read a pairing code through `exec`, link it. No
+  code is typed by anyone.
+- **Fast second starts.** After a project's first setup (clone, dependencies)
+  the computer is saved as a snapshot where the provider can, and later
+  computers for that project start from it.
+- **Asleep when idle.** A computer made for one thread stops a few minutes
+  after its run ends and nobody is connected, and resumes when a message is
+  sent, with its files and services as they were. A resumed computer may have
+  a new address, so its route is asked from the provider each time.
+- **Watching it.** The terminal, files and changes panels talk to the kernel on
+  that computer, the same as for any machine. A port the agent serves there
+  can be opened as a link, through the provider or the route.
+- **Getting the work back.** Push a branch, hand the thread back to a machine
+  you own, or fetch its changes into a local checkout as a branch. Mirroring
+  changes live into a checkout is not planned yet.
+- **`boat`** is the first provider: Linux VMs with create, stop, resume, fork
+  and exec, billed by the second. **`railway`** follows for an always-on
+  kernel; it runs a container, not a VM.
+- **Installing a kernel** there is the same one command as anywhere; see
+  below.
+
+### Running, installing and updating the kernel
+
+None of this is built. It follows T3 Code except where noted.
+
+- **The kernel is a background service by default.** It starts at login,
+  restarts after a crash, and keeps running when the app closes, because bots,
+  automations and a thread someone else is watching need it. T3 Code's default
+  is the opposite: the desktop app owns the server and stops it. The service
+  is a launchd agent on macOS, a systemd user unit on Linux and a scheduled
+  task on Windows, managed by `ade service install`, `status`, `restart` and
+  `uninstall`.
+- **One kernel per home.** It holds an exclusive lock for its lifetime, and a
+  second start exits saying so.
+- **It keeps the machine awake while a run is active,** and lets it sleep
+  otherwise. Closing a laptop's lid still sleeps it.
+- **After a crash, a restart or an update,** threads pick up where they were
+  unless they were waiting on the user. A thread that fails to recover three
+  times in a row waits for a message.
+- **Install is one command and needs nothing on the machine.** It downloads a
+  single self-contained program for that platform, checks it against a
+  published checksum, and puts it under `~/.ade/runtime/`. The app runs the
+  same script over SSH, and a computer provider runs it through `exec`.
+  Releases are files on GitHub, so there is no server of ours here either.
+- **Updates happen when the user asks,** from the app or `ade update`, never
+  silently. The new version starts as a trial beside a snapshot of the
+  database; it must finish its migrations and come up before it is committed,
+  and a failed trial restores the snapshot and the old version. A small
+  launcher that rarely changes does the swap.
+- **The app and each kernel compare versions when they connect.** The app
+  offers to update a kernel that is behind and says so when it is the one that
+  is behind.
+- **Two channels,** stable and nightly.
+- **No telemetry.** Nothing is sent anywhere, crash reports included; a
+  service such as Sentry receiving our errors would be telemetry too. It is
+  out of scope for now. What went wrong stays in the logs on the machine.
+- **Logs** are a rotating trace file per kernel with credentials scrubbed, and
+  a Diagnostics page shows live logs, processes and memory.
+
+## Spaces and people
+
+A space keeps one part of a user's work apart from another: its own accounts,
+agent sign-ins, threads, bots, automations and, when wanted, extensions. Personal and Work are spaces. A space can also have
+people in it, which neither T3 Code nor OpenCode offers: T3 Code has guest
+links to a single thread and no identities, and OpenCode has one shared
+password.
+
+- **One kernel serves every space on its machine** and never mixes them. A
+  space is a folder, `~/.ade/spaces/<id>/`, with its database, its own
+  extensions, its setting overrides, its secrets, its attachments and its
+  bots' memory.
+- **A space has one id on every machine that holds it.** Its extensions and
+  overrides are one git repository, and so are the user's own extensions and
+  settings. Bringing either to another machine is a clone, and later changes
+  move between machines as commits over their link. Two machines that changed
+  the same thing get an ordinary conflict to resolve. Threads and their data
+  stay on the machine they ran on, and the app merges the lists.
+- **A space lives on its owner's machines.** There is still no server of ours.
+  A member's app connects to those machines over a route, like any device, and
+  the space is reachable while one of its machines is on. An always-on
+  computer is what keeps a shared space available.
+- **A person is a name, a picture and a key.** Each of their devices is paired
+  under them, the same ways any device is paired. Nothing is trusted because a
+  device says who it is.
+- **Identity people already have.** An invitation can name a GitHub username,
+  and the invited device proves it by signing in to GitHub; the kernel checks
+  the answer with GitHub and keeps nothing but the verified name. A Tailscale
+  login works the same way on a shared tailnet. This gives a verified identity
+  without accounts or a server of ours. A person with no verified identity is
+  shown as unverified.
+- **An invitation** is a link or QR code good for one use and a short time. It
+  names the space, a machine to reach it on, and the role being offered.
+  Accepting it pairs the person's device and adds them to the space.
+- **Roles** set what a person may do, and they can only narrow:
+
+  | Role   | Sees                | May do                                                                         |
+  | ------ | ------------------- | ------------------------------------------------------------------------------ |
+  | Owner  | Everything          | Everything, including inviting, removing and changing roles                    |
+  | Member | The space's threads | Start threads, write, answer approvals, up to an access mode the owner sets    |
+  | Guest  | One thread          | Read it and suggest messages, which wait for a member to send them, as T3 Code |
+
+- **Everything says who did it.** A command's `Caller` carries the person, so
+  a message, an approval and a merge each record their author. The transcript
+  shows it, the agent is told ("Message from Ana"), and what a guest writes
+  reaches the agent as untrusted text. T3 Code's sessions have no person in
+  them; this is ours to add, and it is added to `Caller` from the first
+  version so nothing has to be migrated.
+- **Presence.** A thread shows who is looking at it and who is typing, as a
+  stream beside the thread stream. T3 Code only counts viewers.
+- **Mentions and notifications.** Writing `@name` in a thread notifies that
+  person, and so does a thread that needs their answer. Notifications reach
+  the app and the phone (see Phone for push). Someone who was offline gets theirs when a device
+  of theirs next connects, because they are kept in the space.
+- **An audit view.** A page over the authorship already recorded: who ran,
+  approved, merged, invited, changed a role or linked a machine, and when,
+  filtered by person or thread. It adds no new data, only a way to read it.
+- **Two people in one thread** follow the composer's rules: messages queue in
+  the order they arrive, and each keeps its author.
+- **Spaces are walls.** A member of one space sees nothing of another, on the
+  same machine or not. Scopes are granted per space.
+- **Whose subscription and whose GitHub.** A run uses the agents and accounts
+  of the machine it runs on. On the owner's machine that is the owner's
+  subscription and the space's accounts, and the invitation says so. The
+  owner limits a member by the access mode set when inviting; there is no
+  extra approval of a member's first run.
+- **The member list is a document the owner signs,** not a side effect of who
+  paired with which machine. Every machine holding the space checks a person
+  against that list. In the first version only the owner's machines hold a
+  space. Because membership is already separate from pairing, letting a
+  member add their own machine later, so their threads use their own
+  subscription, is a small step and not a redesign. A commit made for a
+  member credits them as co-author.
+- **Removing someone** revokes their devices' keys for that space at once and
+  ends their open streams.
+
+## The app
+
+One Rune client with two builds, and a separate phone app.
+
+- **Desktop**: macOS and Linux, then Windows.
+- **Web**: the same client compiled for the browser, served by the kernel
+  itself, so there is nothing to host. It needs WebGPU.
+
+Native pieces, ported from opencode-rune:
+
+- **Timeline and composer editor**, virtualized and streaming.
+- **Terminal**: Ghostty's VT core draws it. See Terminal below.
+- **Code and diff views.**
+- **UI automation**: an endpoint that gives an agent the element tree and
+  screenshots, so an agent can use the app as a person does.
+
+### Phone
+
+A separate app in React Native with Expo, the toolkit T3 Code's phone app
+uses. Rune does build for Android and, partly, for iOS, but no app is known to
+ship on either, and its iOS text editing is unfinished. The phone app is not
+in the first version; it is the next thing built after the desktop and web
+builds.
+
+- **It is a client like any other:** the same protocol, the same encrypted
+  channel, the same streams.
+- **How it is put together.** The screens and state are TypeScript and use
+  `packages/contracts` and `packages/client`, the same Schemas and protocol
+  client the `ade` command uses. Only the encrypted channel is native: the
+  Rust that the desktop app uses, wrapped as a module, because React Native
+  has no TLS it could run inside a WebSocket.
+- **Its screens are its own,** not views. It does not run extensions' views;
+  a theme still applies to it, and a language pack too.
+- **The first release** is what a person away from their desk needs:
+  - pair with a machine by scanning its QR code;
+  - the thread list across machines, with what needs the user on top;
+  - a thread: read it as it streams, write, attach a photo, queue or steer,
+    stop a run, answer approvals and questions;
+  - start a thread, choosing project, machine and model;
+  - notifications while the app is open.
+- **After that, in this order,** each already a command and a stream, so each
+  is a screen and no kernel work: pull requests and issues; changes and
+  files; settling, snoozing and archiving; usage; automations; settings;
+  terminal; the browser and device previews. That is T3 Code's phone app.
+- **Push is added later.** Apple and Google only deliver a push from a server
+  holding the app's credentials, which a user's kernel cannot hold; T3 Code
+  runs a relay for it. Until we do, the phone notifies while it is open, and
+  has no live activity on the lock screen. Nothing has to change to add it: a
+  notification is already an event on the bus, and a relay is one more
+  extension that forwards it.
+
+### Browser
+
+Three ways to a page, each for a different need, and none of them ours to
+invent.
+
+- **The user's real browser**, for anything that needs their logins. browse
+  gives every thread's agent tools for it and hands a tab back when a person
+  is needed. The `browser` extension adds it to each thread.
+- **The integrated browser** is a Chromium that the kernel runs on the machine
+  and streams to the app, the way T3 Code does for its web and mobile clients:
+  the app paints the frames and sends clicks and keys back. One implementation
+  serves desktop and web. It opens a dev server on that machine as
+  `localhost` with no proxy, also when the machine is remote or rented. Agents
+  drive the same tabs through Playwright, with or without an app open, so the
+  user can watch an agent browse and take control. The engine is Playwright's
+  own download, about 120 MB on the machine, on first use.
+- **A native pane on desktop**, later. opencode-rune's Chromium pane draws
+  pages on this computer's GPU, which is smoother than a stream. It is an
+  upgrade for local pages, not a requirement, and it means building and
+  hosting the engine ourselves.
+
+### Terminal
+
+Both ends are ported from OpenCode as a pair, so they already fit: the app's
+terminal (opencode-rune's `crates/terminal`) and the program that owns the
+shells (OpenCode's `opencode-pty`, a small Rust daemon). The rules around them
+are T3 Code's.
+
+- **Shells live in the daemon,** which the `terminal` extension starts beside
+  the kernel. Closing the app only detaches from a shell. When the kernel
+  restarts or updates, it hands the daemon to its successor, so shells survive
+  that too.
+- **A terminal belongs to a thread** and starts in the thread's worktree.
+- **Attaching** gets a redraw of the screen, made by the same emulator on the
+  daemon's side, then live output from a byte offset. A short gap is replayed
+  from a 2 MiB buffer; a longer one gets a fresh redraw.
+- **Several people or devices can watch one terminal.** One of them controls
+  it: types and sets the size. The others observe, and anyone allowed can take
+  over.
+- **Watching and typing are separate permissions.** Typing is the same right as
+  running code on the machine.
+- **Project scripts run in a visible terminal**: the setup script of a new
+  worktree, and scripts that run when a thread settles. The kernel knows a
+  script finished by a marker it prints with the exit code.
+- **Agents can use what the user sees.** Two commands, so two tools: read the
+  last rows of a thread's terminal, and run a command in one. Neither reference
+  gives agents both.
+- **An agent's own shell calls are not terminals.** Their output is a separate,
+  bounded stream that the transcript shows, as in T3 Code.
+- **Find, links, the paste check and shell marks** are in the app and need
+  nothing from the kernel.
+
+### Languages
+
+English is built in and is the default.
+
+- **Every string has an id.** An extension ships its English strings as data
+  and its views ask for a string by id, never by writing text in place.
+- **A language is an extension.** It contributes translations to the
+  `language` point, for the built-in extensions or for any other. The main
+  languages are offered as built-in extensions the user installs; the list
+  T3 Code ships is the starting point (German, Spanish, French, Japanese,
+  Korean, Polish, Brazilian Portuguese, Russian, Swedish, Chinese).
+- **An extension can bring its own translations,** and anyone can add a
+  language nobody shipped.
+- **A published extension must cover every main language.** A private one
+  need not.
+
+### Panels beside a thread
+
+Each is a view in the right panel, contributed by the extension that owns its
+data, and each talks to the kernel on the thread's machine. They follow
+T3 Code unless noted.
+
+**Files**
+
+- Browse the thread's working folder as a tree, with ignored files marked, and
+  open a file in the code view.
+- Reading stops at 1 MiB and refuses binary files. Images, PDFs and Markdown
+  get a preview.
+- Saving an edit needs the right to write files on that machine. A file
+  outside the working folder opens read-only.
+
+**Changes**
+
+- Four views of the same work: what the last turn changed (from checkpoints),
+  what is uncommitted, the whole branch against its base, and single commits.
+- A comment on a line becomes a chip in the composer and reaches the agent
+  with the next message. Comments are not stored anywhere else.
+- A diff too large to send is cut off with a note, never dropped silently.
+
+**Pull request**
+
+- The thread's pull request: its state, checks with a button to hand a failing
+  one to the agent, review threads with replies, and the merge button.
+- A thread is tied to a pull request when it opens one, or by its branch.
+- Everything here is a code host command, so the agent has the same reach.
+
+**Linked items**
+
+- Issues and other pull requests tied to the thread, from the trackers.
+
+**Subagents and side chats**
+
+- A subagent is a thread another thread started. The panel lists them with
+  their state and opens one beside its parent.
+- A side chat asks the thread's model a question in a tab of its own, with the
+  thread's context but without adding to it.
+
+**Device**
+
+- An iOS simulator or Android emulator running on that machine, streamed to
+  the panel: the user can tap and type in it.
+- The agent gets tools for the same device: list, open, screenshot, tap, type.
+- T3 Code builds this on open-source pieces we reuse (`expo-device-hub`,
+  `serve-sim`, `agent-device`). iOS simulators need a Mac.
+
+**Computer**
+
+- A machine's desktop, watched live, with a button to take control. It is the
+  integrated browser's viewer with a different source of frames. See A
+  computer of its own.
+
+**Attachments**
+
+- A file added to a message is uploaded to the machine first, up to 10 MiB
+  per image and 50 MiB per file, and kept with the thread. An upload nobody
+  sent is removed after a day.
+
+### Search and the palette
+
+- **Threads** are found by title, branch, pull request and project, and by the
+  text of finished messages through a full-text index in each machine's
+  database. The app asks every connected machine and merges the answers. The
+  same search is a command, so agents have it.
+- **Files in a project** are found through an index of its paths that skips
+  ignored files and follows changes on disk, and file contents through a
+  bounded search.
+- **The palette** lists commands marked for it, plus threads, projects, files,
+  settings and themes. T3 Code writes that list by hand; ours comes from the
+  command registry, so an extension's commands appear in it with no extra
+  work.
+
+## Features built on this
+
+Each is an extension. The designs are in the Paper file.
+
+### Inbox
+
+A feed of work from other services, not of agent questions; those stay on
+their threads.
+
+```ts
+InboxItem {
+  id, source,            // which extension and which account
+  kind,                  // pull_request | issue | alert
+  ref, title, url,       // "ade#21"
+  project, repository,
+  state,                 // open | closed | merged | draft
+  reason,                // review_requested | assigned | mentioned | authored | new
+  updatedAt,             // upstream
+  threadId,              // the thread working on it, if any
+  seenAt, snoozedUntil, doneAt,   // ours
+}
+```
+
+- **Sources** contribute to `inbox/source`. The code hosts supply pull requests
+  the user must review or wrote, and the trackers supply issues assigned to,
+  written by or mentioning them. Those are T3 Code's own list filters. Sentry
+  alerts come later.
+- **It polls**, every two minutes while the inbox is open and every five
+  otherwise, through the same rate limits as the rest of the code host.
+- **Seen, snoozed and done are ours,** kept per space. A done item comes back
+  when something new happens to it upstream.
+- **A change becomes an event** on the bus (`github.pull_request.opened`), so
+  an automation can react to it. Each event is claimed once.
+- **Every action is a command**: start a thread to fix, plan or ask; comment;
+  snooze; mark done; for a pull request, check out, review, merge.
+- **Accounts** come from the `connections` extension, chosen per space and
+  per project as described under Accounts.
+
+### Automations
+
+Something that starts a thread by itself. The model merges T3 Code's scheduled
+tasks, OpenCode's automations and Monocode's, which each have part of it.
+
+```ts
+Automation {
+  id, name, enabled,
+  triggers: Trigger[],
+  prompt, projectId,
+  machine,               // a machine, or "a new computer"
+  model, accessMode,
+  workspace,             // worktree | project folder
+  threadMode,            // new each run | continue one thread | same thread, fresh context
+  missedGraceMinutes,
+  createdBy,             // user | agent | bot
+  nextRunAt, lastRun,
+}
+
+Trigger =
+  | { kind: "schedule", every } | { kind: "schedule", timeOfDay, weekdays, timezone }
+  | { kind: "schedule", cron, timezone } | { kind: "schedule", once }
+  | { kind: "event", event, filters }        // from the bus: a pull request labeled, an issue assigned
+  | { kind: "thread-finished", projectId }
+  | { kind: "webhook", secret, filters }     // needs a public route to this machine
+  | { kind: "manual" }                       // `ade run`, a button, another agent
+
+AutomationRun {
+  id, automationId, triggerId,
+  scheduledFor, startedAt, finishedAt,
+  status,                // pending | running | succeeded | failed | missed | skipped
+  threadId, error, eventKey,
+}
+```
+
+- **Triggers** contribute to `automations/trigger`, so an extension can add a
+  kind.
+- **A run starts the same way a person's message does**, through the thread
+  commands. Nothing about a run is special to orchestration.
+- **One run at a time** per automation. A trigger that fires while a run is
+  active is recorded as skipped, not stacked.
+- **Missed runs.** A run that came due while the machine was off runs once if
+  it is still inside the grace period, and is recorded as missed otherwise. An
+  interval never fires in a burst to catch up.
+- **Restart.** A run left running when the kernel stopped is marked failed, and
+  a pending one is started.
+- **History** is kept, a hundred runs per automation, each with the trigger
+  that fired and the thread it made. Neither T3 Code nor OpenCode keeps one.
+- **An agent may create an automation**, but never with more access than the
+  agent itself has, and the user sees who created it.
+- **Outside input is untrusted.** A webhook body or an event's text reaches the
+  prompt marked as data, with credentials stripped.
+
+### Bots
+
+A bot is a named agent that lasts: standing instructions, a memory and
+routines. No reference has this, so it is built from the
+pieces above.
+
+```ts
+Bot {
+  id, name, avatar,
+  instructions,
+  model, accessMode,
+  machine,               // where it runs; may be a computer of its own
+  threadId,              // its conversation
+  memory,                // a folder of notes it reads and writes
+  routines: AutomationId[],
+}
+```
+
+- **Its conversation is a thread** drawn as a chat: no tool calls, no terminal
+  output. Underneath it is an ordinary thread, so it queues, steers, asks for
+  approval and hands over like one.
+- **A bot is a participant in its space.** It can be mentioned by name, it
+  appears as the author of what it does, and its access mode is its limit.
+- **A routine is an automation** the bot owns, whose thread is the bot's own.
+- **A bot can message another bot** and can start a coding thread, shown as a
+  card that opens it. Both are commands. A chain of bots messaging bots stops
+  at a set depth, so two bots cannot talk forever.
+
+**Memory**
+
+- A folder in the space, in plain files the user can read and edit: notes the
+  bot writes, and an index of them.
+- Each run starts with the instructions and the index; the bot opens a note
+  when it needs it.
+- A daily pass reads the bot's recent conversations and files what is worth
+  keeping, as OpenCode's memory plugin does.
+
+**Other apps**
+
+- **A bot reaches other apps through the space's MCP connectors**, as any
+  thread does: it posts to Slack or reads a channel with the connector's
+  tools. Bots have no channel concept of their own.
+- **A person reaches a bot through the app or the phone.** A message in a
+  chat app does not wake a bot.
+- **If that is wanted later, it is an automation trigger**: a "new message
+  for this bot" kind contributed to `automations/trigger` starts the run, and
+  the reply goes out through the connector.
+
+**A computer of its own**
+
+A bot can work on a desktop: a computer from a provider, or a machine of the
+user's kept running for it, such as an old computer at home. The `computer`
+extension does it the same way on both, because the kernel is on the machine
+either way. boat.dev's own desktop view is closed, and T3 Code, OpenCode and
+opencode-rune stream pages and phone simulators but no desktop, so there is
+nothing to port whole.
+
+- **The agent's half is Cua Driver.** It gives the bot's thread tools to read
+  the windows on a screen, take a screenshot, click and type. boat.dev puts
+  the same driver on its sandboxes. The kernel downloads it on first use, as
+  it does the browser engine.
+- **The person's half is ours and small.** A helper in Rust captures the
+  screen and sends frames to the kernel, and the kernel streams them with the
+  protocol the integrated browser already has, ported from T3 Code: JPEG
+  frames, each one acknowledged by the viewer before the next is sent, lower
+  quality while things move and a sharp still when they stop, and one holder
+  of control at a time. Clicks and keys go back the same way and the helper
+  plays them. Nothing listens on a port of its own and nothing leaves our
+  encrypted channel, so it works over every route. A VNC server would have
+  needed a second protocol, a second client in each build of the app, and
+  GPL packages.
+- **Where the screen comes from:**
+  - _Nobody is logged in_ (the box at home, a rented computer, a container):
+    the kernel starts a virtual display per bot with Xvfb and the bot's
+    programs open there. Nobody has to click anything.
+  - _Someone's own Linux session:_ X11 and wlroots compositors such as
+    Hyprland and Sway are captured directly. GNOME and KDE on Wayland ask the
+    person once and remember.
+  - _A Mac:_ a person at the Mac grants Screen Recording and Accessibility
+    once. Nothing can grant them from afar.
+  - _Windows_ comes with Windows.
+- **What the machine needs.** Xvfb and a window manager are system packages.
+  `machines.doctor` reports what is missing and the command that installs it;
+  a rented computer gets them in its setup. The helper and Cua Driver are
+  downloads the kernel pins by checksum.
+- **A bot's display is its own.** It is not the user's screen, so a bot
+  working on the user's computer does not take the mouse. Sharing the user's
+  real session is a separate choice, asked for each time.
+- First real use of bots: one that watches T3 Code's repository for
+  orchestration fixes and improvements and ports them here.
+
+### Importing from other apps
+
+A new user already has months of work somewhere else, so the first launch
+must not be empty.
+
+- **An importer is an extension** that contributes to `import/source` and
+  knows one app's data on this machine. T3 Code comes first, because we keep
+  its thread contract; then the agents' own histories (Claude Code, Codex),
+  Monocode and OpenCode.
+- **What comes over:** projects, threads with their titles, models, messages,
+  attachments and pinned or archived state, favorite models and MCP servers
+  where they map, and scheduled work as automations that stay off until the
+  user has looked at them.
+- **What does not:** live agent sessions, tool activity and checkpoints, as in
+  T3 Code's own migration between its versions.
+- **An imported thread continues** the way a handed-over one does: its first
+  message starts a fresh agent session seeded with the history.
+- **The source is only read.** Data is copied in and the other app's files are
+  never written.
+- **The user chooses** what to bring and which space it lands in, so work and
+  personal history do not mix.
+- **Importing twice is safe.** Ids are derived from the source's, so a second
+  run adds only what is new.
+- **It is a command,** so it can be run from the app, from `ade run`, or by an
+  agent.
+
+## Other apps' protocols
+
+Nothing in the kernel is tied to our own app. The `http/route` point lets an
+extension speak another protocol.
+
+- **A route** is a path under `/x/<extension id>/`, with a handler for plain
+  requests and one for WebSocket upgrades. An extension cannot take a path the
+  kernel or another extension owns.
+- **A listener of its own.** Another app's client expects fixed paths such as
+  `/ws` at the root, so an extension may ask for a separate port. The user is
+  asked, since it opens one.
+- **Who is calling.** A request carrying one of our credentials arrives with
+  its `Caller`. Any other request is anonymous, and the extension must
+  authenticate it itself and say which person and scopes it stands for before
+  it can run a command.
+- **Reach.** A foreign client cannot use our encrypted channel, so such a
+  route answers on this computer only until the user exposes it, and the app
+  says plainly that it relies on the route's own encryption.
+- **Limits** on body size and open connections apply to every route.
+
+Because we keep T3 Code's thread contract, an extension that serves its
+protocol to T3 Code's phone app is plausible: it would translate our streams
+into theirs and follow their protocol version, which changes often. OpenCode's
+app expects a different session model and would need a real translation.
+Neither is planned.
+
+## Trust
+
+An extension's kernel half is code running on the user's machine, so where it
+came from decides how it runs. Node's own permission flags are no help against
+hostile code: its documentation says they do "not protect against malicious
+code".
+
+- **Extensions that are the user's** run in the kernel's process with the
+  whole SDK: the built-in ones, and the ones the user or their agent wrote in
+  their own or a space's folder. `extensions.check` still rejects direct
+  imports of Node, so that what an extension does goes through SDK services
+  the kernel can see.
+- **Extensions that arrive from somewhere else are asked about first.** A
+  project's `.ade/extensions` comes with a cloned repository, and an imported
+  space comes from another machine. Neither runs until the user approves it,
+  and the approval is for those exact files: a changed file asks again, as
+  opencode-rune does for its plugins. An agent cannot give that approval.
+- **Extensions from other people are sandboxed by default.** Their kernel half
+  runs in an embedded JavaScript engine with no Node in it, under limits on
+  time and memory, the way browse runs agents' scripts. All it can reach is
+  the SDK, and every SDK call is checked against the capabilities in its
+  manifest (`process:exec`, `net:fetch`, `fs:write`, `secrets:read`) and what
+  the user granted when installing. Every SDK call is an Effect over plain
+  data, which is what lets the same extension run in either place.
+- **One that needs the whole machine** says so: an agent integration that
+  starts a command-line tool cannot live in the sandbox. It is installed only
+  after a plain warning that it can read and change files and run programs,
+  and it is pinned to the version the user approved.
+- **An agent audits it before the user is asked.** See The audit. The sandbox
+  is the boundary; the audit is advice the user reads before approving.
+- **Views are sandboxed for everyone.** They can only draw, read streams and
+  settings, and run commands as the user.
+
+### The catalog
+
+Community extensions work as Zed's and Raycast's do: one catalog, ours, where
+every version arrives as a pull request that is reviewed before anyone can
+install it. There is no marketplace server. The catalog is a public Git
+repository on a code host, and the code host stores everything.
+
+- **An extension stays in its author's repository**, as in Zed. Its entry in
+  the catalog names the id, that repository, and for each version a commit.
+- **Publishing is a pull request to the catalog**, one extension per pull
+  request. A new version is another pull request that moves the commit, so
+  updates are reviewed as first versions are.
+- **Three things happen on every pull request:**
+  - _Checks:_ the manifest is valid, the extension builds, the declared
+    capabilities cover every SDK service the code uses, every main language
+    has its strings (see Languages), and it has an open-source license.
+  - _An agent audit:_ a bot of ours reads the extension, or for an update
+    what changed between the two commits, and posts the report that The audit
+    describes. Nothing merges without it.
+  - _A person merges._ The report is advice to that person, as it is to the
+    user.
+- **The catalog builds the package, not the author.** On merge, the catalog's
+  own workflow builds that commit and attaches the result to a release in the
+  catalog's repository: `extension.json`, one JavaScript file for the kernel
+  half, the views, the source, and the audit report. The entry records the
+  package's hash. So what a user installs is what was reviewed, built by us
+  from the commit in the pull request.
+- **Installing.** The kernel reads the catalog, downloads the package from the
+  release, and refuses anything whose hash differs. Nothing is built on the
+  user's machine: no package manager runs and no install script exists.
+  Search runs over the catalog file on the user's machine.
+- **An extension that is not in the catalog** can still be tried:
+  `extensions.install` takes a repository address and a commit, builds
+  nothing, and needs the built files to be in that commit. It is shown as
+  unreviewed, and the user's own audit and approval apply. This is for an
+  author testing their work and for a team's private extension.
+- **Ids.** An installed extension never takes the id of a built-in one or of
+  one already installed. Replacing an extension by id stays something only the
+  user's own folders do.
+- **Where it lands.** Installed extensions live in `~/.ade/installed/`, apart
+  from the folders the user edits. What is installed is a setting: id,
+  version, hash and granted capabilities. A space can carry its own list, and
+  another machine installs the same files from it.
+- **Updates.** The kernel refreshes the catalog on a schedule and shows what
+  has a new version. Nothing updates by itself by default. A sandboxed
+  extension may be set to update itself while its capabilities do not grow; a
+  full-access one always asks.
+- **Withdrawal.** The catalog can mark a version withdrawn with a reason. On
+  the next refresh the kernel turns that version off and tells the user why.
+- **Not there, because each needs a server:** ratings, install counts, paid
+  extensions and publisher accounts. A publisher is the code host account that
+  owns the extension's repository.
+- **Other catalogs** (a company's own) are left out. Adding them later is one
+  setting, because a catalog is only a repository address.
+
+### The audit
+
+Before the approval prompt for an extension the user did not write, an agent
+reads it and writes a report. This covers an install from a catalog or an
+address, a project's `.ade/extensions`, an imported space, and every update.
+
+- **It runs on the user's machine with the user's own agent**, so it also
+  covers what never went through the catalog. `extensions.audit` sets
+  which agent and model, and when: always (the default), only for full
+  access, or never. Our catalog's own report for the same files is shown
+  beside it; the two are separate readings and neither replaces the other.
+- **What it reads:** the fetched files in a folder holding nothing else, in
+  the most restricted access mode, with no network and no tools beyond
+  reading. For an update it reads the difference from the installed version.
+- **What it answers:** what the extension does, whether the code uses more
+  than its declared capabilities, which hosts it talks to, what it does with
+  secrets, and whether the built file hides anything the source does not
+  show. It ends with one of three results: no concerns, look at these, do not
+  install.
+- **The report is data** in a fixed shape, shown above the approval prompt and
+  kept with the installed extension. The same files are not audited twice.
+- **It is advice.** The files can hold text written to mislead the agent
+  reading them, so a clean report grants nothing: the agent cannot approve,
+  and the sandbox applies whatever the report says. The audit matters most
+  for a full-access extension, where there is no sandbox behind it.
+
+## Layout
+
+```text
+ade/
+├── apps/
+│   ├── cli/              the binary: `ade serve`, `ade mcp`, `ade run`, `ade ext`
+│   ├── app/              the Rune client: desktop and web builds
+│   └── phone/            the phone app
+├── packages/
+│   ├── contracts/        Schemas only: ids, RPCs, descriptors, tokens, the view contract
+│   ├── sdk/              @ade/sdk, what an extension's kernel half imports
+│   ├── kernel/           host, points, commands, streams, store, bus, MCP
+│   ├── client/           typed protocol client for the CLI, tests and links
+│   ├── orchestration/    ported from T3 Code, with its contract
+│   ├── provider-core/    driver and adapter contract (ported)
+│   ├── effect-acp/       Agent Client Protocol in Effect (ported)
+│   └── testing/          in-memory kernel, extension harness, fake provider
+├── extensions/           built in, same SDK as everyone else
+│   ├── themes/           the default theme and the `themes.list` command
+│   ├── shell/            the window: sidebar, title bar, pages, right panel
+│   ├── threads/          orchestration as commands, streams and tools; its views
+│   ├── agent-*/          one per agent: claude, codex, acp
+│   ├── machines/         routes, access, links, handoff, computers
+│   ├── tailscale/        a route
+│   ├── boat/             a computer provider
+│   ├── extensions/       create, check, undo and keep; on and off; the catalog
+│   ├── git/              worktrees, status, checkpoints, cleanup
+│   ├── source-control/   the code host point, pull requests, accounts
+│   ├── github/           the first code host
+│   ├── browser/          browse for agents; the integrated browser's panel
+│   ├── terminal/         shell sessions that outlive the app
+│   ├── spaces/           people, invitations, roles, presence, the audit view
+│   └── …                 connections, issues, inbox, automations, bots, computer, ssh, railway
+├── crates/               Rust: protocol, view host, native pieces, the desktop helper
+├── docs/
+├── assets/               provider and brand icons
+└── refs/                 reference clones, never committed
+```
+
+Dependency rules: `contracts` depends on `effect` only. `sdk` depends on
+`contracts`. `kernel` implements `sdk`. Extensions import `sdk` and
+`contracts`, never `kernel`. `apps/cli` is the only place layers are wired to
+Node.
+
+## Build order
+
+Each step ends with something an extension or an agent can do that it could
+not do before.
+
+1. **Walking skeleton (done).** `contracts`, `sdk`, `kernel` with the host,
+   points, commands and themes; the protocol over a Unix socket; `ade serve`,
+   `ade run`, `ade ext list`. `apps/cli/test/kernel.test.ts` runs the proof
+   against a real kernel.
+2. **Agents can reach it.** MCP server from commands, streams, the store,
+   settings and secrets, the `extensions` extension. Proof: Claude Code, through
+   `ade mcp`, writes an extension, checks it, and it is live; undo removes it.
+3. **Threads.** The orchestration contract, the provider layer, the first agent
+   extensions, the first orchestrator slice, the `git` extension with worktrees
+   and checkpoints, browse. Proof: a thread in its own worktree streams a turn
+   in the terminal, queues and steers, asks for approval, and its agent can
+   call ADE's tools.
+4. **Machines.** The WebSocket and HTTP server, access and onboarding, routes
+   and Tailscale, kernel links, the installer, handoff with clone, computers
+   with boat. Proof: a thread started here continues on a computer that did
+   not exist a minute ago. Routes, access and Tailscale do not depend on
+   threads and can be built beside step 3.
+5. **Code hosts.** Accounts per space and project, the `source-control`
+   point, GitHub pull requests, checks and issues. Proof: an agent in a Work
+   thread opens a pull request with the Work account while a Personal thread
+   uses the other, and neither changed what `gh` has active.
+6. **Views.** The contract, the view host in a minimal Rune client, themes
+   drawn, the layout setting, the shell and thread views. Proof: an extension
+   restyles a thread row and moves thread details to the right panel without a
+   new build of the app.
+7. **The app.** Desktop first, with the terminal and the integrated browser;
+   then the web build served by the kernel; then the phone app.
+8. **People.** Invitations, roles, authorship on every command, presence.
+   Proof: a second person joins a space from their own device, writes into a
+   running thread, and the transcript and the agent both know who wrote what.
+9. **Inbox, automations, bots.** The inbox over the code hosts and trackers,
+   then the scheduler and triggers, then bots.
+10. **Importing.** T3 Code first, then the other apps. It can start as soon as
+    threads exist, and has to be ready before anyone is asked to switch.
+11. **Sharing extensions.** The sandbox, the audit, the catalog. Proof: an
+    extension installed from a catalog cannot read a file it did not declare,
+    and its update shows an audit of what changed before anything runs.
+
+## Open decisions
+
+Waiting on the user:
+
+1. **A name.** `ade` and `@ade/*` are placeholders, and the license's
+   trademark notice waits on it.
+
+Waiting on a spike:
+
+2. **The encrypted channel in the browser build.** Native is settled; see
+   Getting access. The browser build needs a crypto library that compiles for
+   it, and the candidate is young and unaudited. Compiling it needs the
+   WebAssembly target installed on the dev machine.
+3. **The view engine.** `rune-psychoscript` is pre-release and its
+   interpreter is a separate crate we have not read. A spike must show it
+   runs our shell at speed, on desktop and in the browser build, before views
+   are built on it.
+4. **The desktop helper.** That one capture library covers Xvfb, a wlroots
+   session and macOS at a usable frame rate, and that Cua Driver drives a
+   program on an Xvfb display. See A computer of its own.

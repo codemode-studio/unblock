@@ -1,0 +1,72 @@
+import * as NodeNet from "node:net";
+
+import { serialization } from "@ade/contracts/rpc";
+import * as Kernel from "@ade/kernel";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as NodeSocketServer from "@effect/platform-node/NodeSocketServer";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
+import * as RpcServer from "effect/rpc/RpcServer";
+
+import * as NodeExtensionLoader from "./NodeExtensionLoader.ts";
+import { resolvePaths } from "./paths.ts";
+
+export class KernelAlreadyRunning extends Schema.TaggedError<KernelAlreadyRunning>()(
+  "KernelAlreadyRunning",
+  { socket: Schema.String },
+) {
+  override get message() {
+    return `A kernel is already running on ${this.socket}.`;
+  }
+}
+
+const isListening = (socket: string) =>
+  Effect.promise(
+    () =>
+      new Promise<boolean>((resolve) => {
+        const connection = NodeNet.connect(socket);
+        connection.once("connect", () => {
+          connection.destroy();
+          resolve(true);
+        });
+        connection.once("error", () => resolve(false));
+      }),
+  );
+
+/** A kernel that died without closing leaves its socket file behind. */
+const claimSocket = Effect.fnUntraced(function* (paths: ReturnType<typeof resolvePaths>) {
+  const fs = yield* FileSystem.FileSystem;
+  yield* fs.makeDirectory(paths.runDirectory, { recursive: true });
+  if (yield* isListening(paths.socket)) {
+    return yield* new KernelAlreadyRunning({ socket: paths.socket });
+  }
+  yield* fs.remove(paths.socket, { force: true });
+});
+
+export const serve = Effect.gen(function* () {
+  const paths = resolvePaths();
+  yield* claimSocket(paths);
+
+  return yield* Layer.launch(
+    Kernel.layer.pipe(
+      Layer.provide(RpcServer.layerProtocolSocketServer),
+      Layer.provide(serialization),
+      Layer.provide(
+        NodeSocketServer.layer({ path: paths.socket }).pipe(
+          Layer.tap(() => Effect.logInfo(`Kernel listening on ${paths.socket}`)),
+        ),
+      ),
+      Layer.provide(
+        Layer.succeed(Kernel.ExtensionHost.ExtensionHostConfig, {
+          sources: [
+            { source: "builtin", directory: paths.builtinExtensions },
+            { source: "space", directory: paths.spaceExtensions },
+          ],
+        }),
+      ),
+      Layer.provide(NodeExtensionLoader.layer),
+    ),
+  );
+}).pipe(Effect.provide(NodeServices.layer));

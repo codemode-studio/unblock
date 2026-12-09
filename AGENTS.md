@@ -1,0 +1,111 @@
+# ADE
+
+ADE is an agentic development environment for people who work through coding agents: threads, bots, automations, an inbox and machines in one app, where every feature is an extension and the user changes the app by asking an agent. A kernel in TypeScript on Effect 4 runs on each machine and hosts extensions. Clients (a native app in Rust for desktop and web, a separate minimal phone app, the `ade` command, agents over MCP) speak one protocol and hold no logic. macOS and Linux first; Windows is planned. `ade` is a working name, so keep it out of new folder names.
+
+Only the first build step exists: the extension host, commands, themes, the protocol and the CLI. `docs/architecture.md` is the agreed design for the rest. Read it before writing code, and ask before departing from it.
+
+## Non-negotiables
+
+1. **Everything is an extension.** That includes the app shell: the window frame, sidebar, thread rows and header are views from extensions, and the app only supplies native pieces (timeline, composer editor, terminal, browser) that views place and configure. A built-in feature lives in `extensions/`, imports only `@ade/sdk` and `@ade/contracts`, and gets no private door into the kernel. If a feature needs something the SDK lacks, the SDK grows. The kernel never learns what a thread or an inbox item is.
+2. **Agents are users too.** Anything a person can do in the window, an agent can do through the CLI or MCP, including changing the app itself. That only works when the behavior is a command, and the UI, the CLI and the MCP tool all call that one command.
+3. **The user's setup stays theirs.** Every change an agent makes to the app is a commit the user can see, undo or keep. Unloading an extension removes everything it registered, because registrations belong to the extension's Scope. Nothing survives an extension's removal except its own stored data.
+
+## How we build
+
+Go after big ideas with small, plain systems. Existing complexity isn't a reason to keep it, and impressive architecture isn't a reason to add it. Find the constraint that actually matters and build the least that makes the right behavior obvious. Think before cutting, and keep the scope to what was asked.
+
+Treat these as defaults. When one gets in the way of the task, say which and why, and wait for a yes before working around it.
+
+## Glossary
+
+- **you** means the agent reading this file.
+- **user** means the person using ADE.
+- **agent** means a coding agent that reaches ADE through a thread, the CLI or MCP. That may include you.
+- **kernel** means the long-lived process on one machine that owns state and hosts extensions.
+- **client** means anything that speaks the protocol to a kernel: the desktop app, the CLI, an agent over MCP.
+- **extension** means a folder with an `extension.json` and a TypeScript entry that the kernel loads at runtime. The folder's name is its id.
+- **extension point** means a typed registry an extension defines and others contribute to.
+- **command** means the one definition of an action, reachable from the UI, the CLI, MCP and automations. Its id starts with its extension's id: `themes.list`.
+- **view** means JavaScript in an extension's `views/` folder that the app runs to draw part of the window. A **slot** is a named place a view goes. A view can only draw, read streams and settings, and run commands.
+- **stream** means a typed subscription an extension defines: a snapshot, then changes in order.
+- **theme** means a named value for every color, font and radius token, contributed by an extension.
+- **thread** means one conversation with an agent; a **run** is one stretch of agent work inside it, as in T3 Code.
+- **provider** means an agent harness such as Claude Code or Codex, reached through a driver.
+- **machine** means a computer running a kernel; T3 Code calls it an environment. A **space** is a separate setup with its own extensions, settings, accounts, threads and people (Personal, Work); the code and older notes may still say profile.
+
+## Sharp edges
+
+1. **Killing by pattern.** Never `pkill -f`, `killall`, or kill a PID you found by matching a name or path. The user runs T3 Code, Monocode and other agents on this machine, and your own process has this path in its arguments. Kill only a PID you captured when you started the process. `vp` doesn't pass a stop signal on to what it runs, so killing a background `vp run ade serve` leaves the kernel alive: start a background kernel with `node` (see Running).
+2. **The user's `~/.ade`.** An installed ADE keeps the user's spaces there: their extensions, settings and data. Never start a kernel or run a test against it. `vp run ade` uses `.scratch/home`, and tests make their own home under `.scratch/tmp`. `node apps/cli/src/main.ts` without `ADE_HOME` uses `~/.ade`, so always set it.
+3. **The user's real apps.** T3 Code and Monocode on this machine and on the Mac hold real threads and automations, many of them for work. Read them only when asked, and never post, merge, run or delete anything in them. Never copy a work project's name into code, tests, docs or designs: example data uses personal projects only (ade, monodrive, vorea, fsearch, bot-box, configs).
+4. **Reference code.** `refs/src/` holds clones of T3 Code, OpenCode, Rune, opencode-rune (OpenCode's desktop app on Rune) and browse (agents driving the user's real browser), all MIT. It is gitignored: never commit it or import from it. When you port a file, keep its copyright notice and say in the file's header where it came from. Check the license before porting from anywhere else; Zed's host is GPL, so take ideas from it and never code.
+
+## Done means everywhere
+
+A change usually breaks by working where you tried it and nowhere else. Before you call it done, go through this list and say which entries the change touched:
+
+- **Command, CLI, MCP, UI.** New behavior is a command. It is reachable from `ade run`, and as an MCP tool once the MCP server exists, before any button does.
+- **Built in and third party.** If a built-in extension needed it, a space extension can use it too: it goes in `@ade/sdk`.
+- **Unload and reload.** What an extension registers goes through its Scope. Reload the extension, then delete it, and check that nothing it registered is left.
+- **Failure paths.** A failing extension never takes down the kernel or another extension, and its last good version stays loaded.
+- **Contracts.** Extensions in a user's space and the Rust client are written against the Schemas in `packages/contracts` and the JSON on the socket. Add fields; ask before renaming or removing one.
+- **Themes.** A view names theme tokens, never a literal color, font or radius, so every theme applies to it.
+- **Desktop and web.** A view uses only the view contract's nodes and services, so it runs in both builds of the app. The phone app is separate and minimal: it runs no views, so what a phone user needs is a command and a stream. A need the contract lacks becomes a slot, a token or a node there, never a special case in the app.
+- **Every provider.** Orchestration reads declared capabilities, never a provider's name.
+- **Docs.** The README's `hello` example works as written. Run it again when the SDK or the CLI changes, and rewrite the part of `docs/architecture.md` the change made wrong.
+
+## Layout
+
+- `packages/contracts` is Schemas only and depends on nothing but `effect`.
+- `packages/sdk` is everything an extension may import.
+- `packages/kernel` implements the SDK and must not import Node. It takes its file system, extension loader and transport as services.
+- `packages/client` speaks the protocol; the CLI and tests use it.
+- `apps/cli` is the `ade` binary and the only place wired to Node: the module hooks that load extensions, the Unix socket, the command line.
+- `extensions/` holds built-in extensions. They never import `@ade/kernel` (non-negotiable 1).
+- `docs/architecture.md` lists the packages and extensions still to come, with their dependency rules. Follow it when adding one.
+- `assets/` holds the provider and brand icons the Paper prototype uses. Exported screens don't belong in the repo.
+- `refs/src/` holds the reference clones (rule 4). Clone another reference there when a task needs it.
+
+## Running
+
+- `vp` (Vite+) runs every task, as in T3 Code. pnpm is underneath; don't call it directly. `vp i` installs the workspace. Node 22.20 or newer.
+- `vp run ade <arguments>` runs the CLI from source with its state in `.scratch/home`: `vp run ade serve` starts a kernel, and `vp run ade ext list` and `vp run ade run <command> --input '<json>'` talk to it.
+- `vp run ade serve` is for a person at a terminal. To run a kernel in the background, use `ADE_HOME=$PWD/.scratch/home node apps/cli/src/main.ts serve &`, keep `$!`, wait for the `Kernel listening` line, and `kill` that PID when you are done (rule 1).
+- One kernel runs per home, and a second `serve` on the same home exits with an error. `vp run ade ext list` tells you whether one is running. Use a kernel that is already there, and leave running what you didn't start.
+- A dev kernel's space extensions go in `.scratch/home/spaces/default/extensions/<id>/`.
+
+## Verifying
+
+- `vp run check` runs everything: format check, lint, typecheck and tests. Run it before you say a change is done. `vp check` without `run` is Vite+'s own command and only formats and lints; `vp check --fix` fixes what it can.
+- While iterating, run `vp test run <file>` from the repo root, `vp run --filter @ade/kernel test` for one package, and `vp run typecheck`.
+- `packages/kernel/test` drives the host with a stand-in loader over real folders. `apps/cli/test` starts a real kernel process and talks to its socket. Extend the second when a change touches loading, the protocol or the CLI.
+- To see a change in the real thing, start a dev kernel, put an extension in its space folder and call it with `vp run ade run`.
+- Wait on what the kernel reports (`extension.watch`), never on time. Write an extension's `extension.json` last and wait for its `version`, so a reload that read half the files cannot satisfy the wait.
+- Test behavior that can break: command dispatch, extension load and unload, contract decoding, orchestration decisions. Skip tests for types, wiring and copy. Extend an existing test before adding one. A bug fix's test fails before the fix, for the reason the bug describes. No sleeps, polling or wall-clock assertions; use `TestClock` or await a `Deferred`.
+- A claim about a reference ("T3 Code does X") needs the file path under `refs/src/`.
+
+## Conventions
+
+- Effect 4 with namespace imports from subpaths: `import * as Effect from "effect/Effect"`. Services are `Context.Service` classes with a `layer`. `refs/src/t3code/docs/internals/02_effect-services.md` is the reference.
+- Agent orchestration is ported from T3 Code's `apps/server/src/orchestration-v2`, file by file, and bots will carry upstream fixes over. Keep a ported file's name and function names, name the upstream path and commit in its header, port its tests, and put our changes at the seams (extension points), not inside its logic.
+- Schemas are the contract. Wire, storage, CLI and MCP shapes all come from an Effect Schema, and ids are branded.
+- An expected failure is a `Schema.TaggedError` whose `message` says what happened and, when the user can fix it, what to do: "The kernel isn't running. Start it with `ade serve`." The CLI prints that line and no stack.
+- Transports stay thin: decode, call one command, map errors.
+- Complexity belongs at the boundary, in provider adapters and platform code. The kernel core and views stay simple.
+- Inferred types over annotations, no `any` (the lint in `vite.config.ts` rejects it), and no comment by default.
+- Packages export `src/*.ts` directly. There is no build step between packages.
+
+## Pull requests
+
+- Never commit or open a PR unless the user asks.
+- Conventional commit titles in plain language, such as `feat(kernel): reload an extension when its files change`.
+- The body states the problem, then the fix, then how it was verified.
+- One request is one PR.
+
+## Documentation
+
+Most changes need no documentation. Agents can read the code. `docs/architecture.md` holds the decisions that span packages; rewrite the part that changed instead of appending to it. Plans, research notes and scratch files stay out of the repo, in the gitignored `.scratch/`.
+
+## Design
+
+The UI is prototyped in the Paper file "ADE". Its Components page is the source for the view contract's nodes, and its tokens are the default theme in `extensions/themes`. Use the real provider and brand icons from `assets/`, never drawn stand-ins.

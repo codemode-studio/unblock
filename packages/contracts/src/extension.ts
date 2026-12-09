@@ -1,0 +1,38 @@
+import * as Schema from "effect/Schema";
+
+export const ExtensionId = Schema.String.pipe(
+  Schema.check(Schema.isPattern(/^[a-z][a-z0-9-]*$/)),
+  Schema.brand("ExtensionId"),
+);
+export type ExtensionId = typeof ExtensionId.Type;
+
+export const ExtensionManifest = Schema.Struct({
+  name: Schema.String,
+  version: Schema.String,
+  description: Schema.optional(Schema.String),
+  entry: Schema.optional(Schema.String),
+});
+export type ExtensionManifest = typeof ExtensionManifest.Type;
+
+export const ExtensionSource = Schema.Literals(["builtin", "space"]);
+export type ExtensionSource = typeof ExtensionSource.Type;
+
+export const ExtensionStatus = Schema.Struct({
+  id: ExtensionId,
+  source: ExtensionSource,
+  path: Schema.String,
+  state: Schema.Literals(["active", "failed"]),
+  generation: Schema.Int,
+  name: Schema.optional(Schema.String),
+  version: Schema.optional(Schema.String),
+  error: Schema.optional(Schema.String),
+});
+export type ExtensionStatus = typeof ExtensionStatus.Type;
+
+/** What `extension.watch` sends: every extension once, then each change as it happens. */
+export const ExtensionEvent = Schema.Union([
+  Schema.TaggedStruct("Snapshot", { extensions: Schema.Array(ExtensionStatus) }),
+  Schema.TaggedStruct("Updated", { status: ExtensionStatus }),
+  Schema.TaggedStruct("Removed", { id: ExtensionId }),
+]);
+export type ExtensionEvent = typeof ExtensionEvent.Type;
