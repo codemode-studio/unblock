@@ -62,9 +62,14 @@ export const accept = Effect.fnUntraced(function* (connection: RemoteConnection)
   yield* send({ _tag: "Accepted", machine, device: device.id, level: device.level });
   const finished = yield* Deferred.make<void>();
   yield* Rpc.serve({ who: "person", level: device.level, device: device.id }).pipe(
-    Effect.provide(RpcServer.layerProtocolSocketServer),
-    Effect.provide(serialization),
-    Effect.provide(oneSocket(socket, finished)),
+    Effect.provide(
+      Layer.fresh(
+        RpcServer.layerProtocolSocketServer.pipe(
+          Layer.provide(serialization),
+          Layer.provide(oneSocket(socket, finished)),
+        ),
+      ),
+    ),
     Effect.raceFirst(Deferred.await(finished)),
     Effect.raceFirst(ended),
   );
