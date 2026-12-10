@@ -1,9 +1,17 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/shared/src/threadFindText.test.ts
-// at commit c3c0c17bf48d490379badcf65b8960048fc29136.
+// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration-shared/LICENSE-T3CODE.
 
 import { expect, it } from "vite-plus/test";
 import { searchableMessageSegments, searchablePlanSegments } from "./threadFindText.ts";
+
+it("skips the footnotes label that only screen readers get", () => {
+  const text = "Release notes are out.[^1]\n\n[^1]: Footnotes live here.";
+  expect(searchableMessageSegments({ role: "assistant", text, streaming: false })).toEqual([
+    "Release notes are out.1",
+    "Footnotes live here. ↩",
+  ]);
+});
 
 it("excludes review attachments rendered as context chips", () => {
   const text = [

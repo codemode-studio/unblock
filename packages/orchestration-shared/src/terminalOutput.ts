@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/shared/src/terminalOutput.ts
-// at commit c3c0c17bf48d490379badcf65b8960048fc29136.
+// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration-shared/LICENSE-T3CODE.
 
 import { eastAsianWidth } from "get-east-asian-width";
@@ -1178,11 +1178,12 @@ export function terminalOutputSpans(
   return spans;
 }
 
-// Colours and the cursor, erase and mode controls a saved transcript cannot replay.
-const CSI_PATTERN = new RegExp(`${ESC}\\[[0-?]*[ -/]*[@-~]`, "gu");
+// Colours and the cursor, erase and mode controls a saved transcript cannot replay, plus
+// charset designations (`tput sgr0` emits ESC ( B) and cursor save/restore and keypad modes.
+const PLAIN_TEXT_ESCAPES = new RegExp(`${ESC}(?:\\[[0-?]*[ -/]*[@-~]|[ -/]+[0-~]|[78=>])`, "gu");
 
 export function terminalOutputPlainText(text: string): string {
-  return text.replace(CSI_PATTERN, "");
+  return text.replace(PLAIN_TEXT_ESCAPES, "");
 }
 
 // tqdm redraws a progress bar after a carriage return; JupyterLab shows only what the last
@@ -1334,6 +1335,7 @@ function replaySavedLine(line: string, mode: "edits" | "redraw"): string | undef
         else if (command === "u" && savedCol !== undefined) moveTo(savedCol);
         else if (command === "E" || command === "F") moveTo(0);
         else if ("CDGHf".includes(command!)) {
+          if ("CDG".includes(command!)) plainParts = undefined;
           const next =
             command === "C"
               ? col + distance
@@ -1385,7 +1387,10 @@ function replaySavedLine(line: string, mode: "edits" | "redraw"): string | undef
       base = undefined;
       wrotePrefix = false;
       if (point === 0x0d) col = 0;
-      else if (point === 0x08) col = Math.max(0, col - 1);
+      else if (point === 0x08) {
+        plainParts = undefined;
+        col = Math.max(0, col - 1);
+      }
       continue;
     }
     if (point === 0x7f) continue;
@@ -1425,7 +1430,7 @@ function replaySavedLine(line: string, mode: "edits" | "redraw"): string | undef
     length = Math.max(length, end);
   }
 
-  // An apparent erase inside a control string does not activate horizontal replay.
+  // An apparent edit inside a control string does not activate horizontal replay.
   if (plainParts) {
     plainParts.push(line.slice(plainStart));
     return plainParts.join("");

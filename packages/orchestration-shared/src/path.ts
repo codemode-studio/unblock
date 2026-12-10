@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/shared/src/path.ts
-// at commit c3c0c17bf48d490379badcf65b8960048fc29136.
+// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration-shared/LICENSE-T3CODE.
 
 export function isWindowsDrivePath(value: string): boolean {
@@ -67,6 +67,15 @@ export function normalizeProjectPathForComparison(value: string): string {
     return normalized.replaceAll("/", "\\").toLowerCase();
   }
   return normalized;
+}
+
+/** Whether `target` is `root` or a path inside it, under {@link normalizeProjectPathForComparison}. */
+export function isSameOrInsideProjectPath(root: string, target: string): boolean {
+  const rootKey = normalizeProjectPathForComparison(root);
+  const targetKey = normalizeProjectPathForComparison(target);
+  if (targetKey === rootKey) return true;
+  const separator = isWindowsAbsolutePath(rootKey) ? "\\" : "/";
+  return targetKey.startsWith(rootKey.endsWith(separator) ? rootKey : `${rootKey}${separator}`);
 }
 
 export function normalizeFileMetadataPath(value: string): string {

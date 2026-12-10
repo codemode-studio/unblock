@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/provider-core/src/server/failure.test.ts
-// at commit c3c0c17bf48d490379badcf65b8960048fc29136.
+// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/provider-core/LICENSE-T3CODE.
 
 import { assert, it } from "@effect/vitest";
@@ -225,6 +225,15 @@ it("does not expose defect text nested inside a known error category", () => {
   assert.notInclude(failure.message, "user:pass");
   assert.notInclude(failure.message, "token=secret");
   assert.isBelow(failure.message.length, MAX_PROVIDER_FAILURE_MESSAGE_LENGTH);
+});
+
+it("truncates long provider failure messages at whole grapheme clusters", () => {
+  const limit = MAX_PROVIDER_FAILURE_MESSAGE_LENGTH - 1;
+  for (const cluster of ["\u{1F1E9}\u{1F1EA}", "\u{1F469}\u200D\u{1F4BB}", "e\u0301"]) {
+    const kept = "x".repeat(limit - cluster.length + 1);
+    const failure = makeProviderFailure({ message: `${kept}${cluster} tail` });
+    assert.equal(failure.message, `${kept}…`);
+  }
 });
 
 it("keeps only trusted Google account verification URLs on provider failures", () => {

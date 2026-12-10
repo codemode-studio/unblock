@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/shared/src/serverSettings.ts
-// at commit c3c0c17bf48d490379badcf65b8960048fc29136.
+// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration-shared/LICENSE-T3CODE.
 
 import type { ModelPreferences } from "@ade/orchestration-contracts/settings";
@@ -627,7 +627,20 @@ export function applyServerSettingsPatch(
         }
       : {}),
     ...(textGeneratorsPatch !== undefined
-      ? { textGenerators: mergeSettingsEntries(current.textGenerators, textGeneratorsPatch) }
+      ? {
+          textGenerators: mergeSettingsEntries(
+            current.textGenerators,
+            Object.fromEntries(
+              Object.entries(textGeneratorsPatch).flatMap(([id, entry]) =>
+                entry === null || !("update" in entry)
+                  ? [[id, entry]]
+                  : Object.hasOwn(current.textGenerators, id)
+                    ? [[id, entry.update]]
+                    : [],
+              ),
+            ),
+          ),
+        }
       : {}),
     ...(secretProvidersPatch !== undefined
       ? { secretProviders: mergeSettingsEntries(current.secretProviders, secretProvidersPatch) }

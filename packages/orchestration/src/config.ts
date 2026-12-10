@@ -1,4 +1,4 @@
-// Stand-in for T3 Code's apps/server/src/config.ts at commit c3c0c17bf48d490379badcf65b8960048fc29136.
+// Stand-in for T3 Code's apps/server/src/config.ts at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
 // The paths orchestration reads, laid out and created under one base directory the host chooses.
 
 import * as Context from "effect/Context";

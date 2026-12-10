@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/shared/src/schemaJson.test.ts
-// at commit c3c0c17bf48d490379badcf65b8960048fc29136.
+// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration-shared/LICENSE-T3CODE.
 
 import * as Schema from "effect/Schema";
@@ -24,6 +24,13 @@ Done.`),
   "subject": "Update README",
   "body": ""
 }`);
+    expect(
+      extractJsonObject('Here is the JSON for {subject}:\n{"subject":"fix(web): ok","body":""}'),
+    ).toBe('{"subject":"fix(web): ok","body":""}');
+    expect(extractJsonObject('Use the "{key}" placeholder, then {"subject":"x"}')).toBe(
+      '{"subject":"x"}',
+    );
+    expect(extractJsonObject("loaded nvm {default}\n{oops} {")).toBe("{default}");
   });
 
   it("ignores braces inside strings while finding the object boundary", () => {

@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/orchestration-v2/ProviderEventIngestor.ts
-// at commit c3c0c17bf48d490379badcf65b8960048fc29136.
+// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
 import {
@@ -240,6 +240,19 @@ function compactUndefined<T extends Record<string, unknown>>(record: T): T {
 }
 
 const decodeDomainEvent = Schema.decodeUnknownEffect(OrchestrationV2DomainEvent);
+
+/**
+ * A live question a running turn starts to wait on. Session-scoped requests (no turn) arrive
+ * under the session's request permit and never block a steer, so they stay unlocked.
+ */
+const opensLiveTurnQuestion = (
+  event: ProviderAdapter.ProviderAdapterV2Event,
+): event is Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "runtime_request.updated" }> =>
+  event.type === "runtime_request.updated" &&
+  event.runtimeRequest.status === "pending" &&
+  event.runtimeRequest.kind === "user_input" &&
+  event.runtimeRequest.responseCapability.type === "live" &&
+  event.runtimeRequest.providerTurnId !== null;
 
 export const layer: Layer.Layer<
   ProviderEventIngestorV2,
@@ -661,8 +674,9 @@ export const layer: Layer.Layer<
                 threadId: input.event.threadId,
                 itemId: idAllocator.derive.userTurnItem({ messageId: input.event.messageId }),
               });
+              // A steered delegated completion or notification is shown as a notification item.
               if (
-                item?.type !== "user_message" ||
+                (item?.type !== "user_message" && item?.type !== "notification") ||
                 item.runId !== input.event.runId ||
                 item.status === input.event.status ||
                 (item.status !== "pending" && item.status !== "completed")
@@ -813,7 +827,8 @@ export const layer: Layer.Layer<
                   ...(input.event.type === "steer.updated" &&
                   input.event.status === "completed" &&
                   input.event.atPromptStart &&
-                  update?.type === "turn-item.updated"
+                  update?.type === "turn-item.updated" &&
+                  update.payload.type === "user_message"
                     ? { moveTurnItemToEnd: update.payload.id }
                     : {}),
                   events,
@@ -935,7 +950,10 @@ export const layer: Layer.Layer<
                   ? threadCommands.withLock(input.event.appThread.id, effect)
                   : input.event.type === "thread_model_selection.updated"
                     ? threadCommands.withLock(input.event.threadId, effect)
-                    : effect,
+                    : opensLiveTurnQuestion(input.event)
+                      ? // An agent's steer checks for this question under the same lock.
+                        threadCommands.withLock(input.event.threadId ?? input.threadId, effect)
+                      : effect,
             ),
         ),
     });

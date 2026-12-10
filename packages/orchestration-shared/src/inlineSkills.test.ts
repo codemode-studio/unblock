@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/shared/src/inlineSkills.test.ts
-// at commit c3c0c17bf48d490379badcf65b8960048fc29136.
+// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration-shared/LICENSE-T3CODE.
 
 import { describe, expect, it } from "vite-plus/test";
@@ -19,11 +19,13 @@ describe("matchInlineSkills", () => {
     ];
     expect(matches).toEqual([
       { start: 4, end: 11, skill: first, rawText: "$design" },
+      { start: 30, end: 38, skill: namespaced, rawText: "$pdf:pdf" },
       { start: 40, end: 48, skill: namespaced, rawText: "$pdf:pdf" },
       { start: 49, end: 56, skill: first, rawText: "$design" },
     ]);
     expect(matches[0]?.skill).toBe(first);
     expect(matches[1]?.skill).toBe(namespaced);
-    expect(matches[2]?.skill).toBe(first);
+    expect(matches[2]?.skill).toBe(namespaced);
+    expect(matches[3]?.skill).toBe(first);
   });
 });

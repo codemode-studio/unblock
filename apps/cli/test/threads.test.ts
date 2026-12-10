@@ -7,6 +7,7 @@ import * as NodeURL from "node:url";
 import * as KernelClient from "@ade/client";
 import type { ExtensionStatus } from "@ade/contracts/extension";
 import type { StreamItem } from "@ade/contracts/stream";
+import { SERVER_FAILURE_INTERRUPT_NOTE } from "@ade/orchestration/orchestration-v2/RestartBackgroundNote";
 import * as NodeSocket from "@effect/platform-node/NodeSocket";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -908,7 +909,7 @@ describe("the threads extension", () => {
         refused:
           "No agent named scripted is available. Turn on the extension that provides it, or choose an agent from threads.providers.",
         providers: ["claudeAgent"],
-        again: "Back again?",
+        again: `${SERVER_FAILURE_INTERRUPT_NOTE}\n\nUser message:\nBack again?`,
       });
     },
   );

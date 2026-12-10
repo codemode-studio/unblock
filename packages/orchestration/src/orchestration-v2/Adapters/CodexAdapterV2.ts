@@ -1,4 +1,4 @@
-// Stand-in for T3 Code's apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts at commit c3c0c17bf48d490379badcf65b8960048fc29136.
+// Stand-in for T3 Code's apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
 // Only the Codex capability set, which upstream's store tests use as a fully capable provider, and how many
 // provider turns a rollback discards, which upstream's rollback tests count with; copied unchanged.
 

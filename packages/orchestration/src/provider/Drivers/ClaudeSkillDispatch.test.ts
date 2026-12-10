@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/provider/Drivers/ClaudeSkillDispatch.test.ts
-// at commit c3c0c17bf48d490379badcf65b8960048fc29136.
+// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
 import { describe, expect, it } from "vite-plus/test";
@@ -39,6 +39,16 @@ describe("planClaudeSkillDispatch", () => {
       leadingText: "/review the diff, then /implement the fixes",
       commandText: "/implement the fixes",
     });
+  });
+
+  it("separates punctuation typed after the last mention from the command name", () => {
+    expect(planClaudeSkillDispatch("ok, run $review, then stop.", SKILLS)).toEqual({
+      leadingText: "ok, run /review, then stop.",
+      commandText: "/review , then stop.",
+    });
+    expect(planClaudeSkillDispatch("请用 $review，$implement。", SKILLS)?.commandText).toBe(
+      "/implement 。",
+    );
   });
 
   it("bounds notes for repeated user-only skills and leaves the native dispatch unannotated", () => {

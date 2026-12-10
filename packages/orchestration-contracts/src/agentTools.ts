@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/contracts/src/agentTools.ts
-// at commit c3c0c17bf48d490379badcf65b8960048fc29136.
+// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration-contracts/LICENSE-T3CODE.
 
 import * as Effect from "effect/Effect";
@@ -272,20 +272,33 @@ export type AgentMcpServer = typeof AgentMcpServer.Type;
 export const AgentMcpServers = Schema.Struct({ servers: Schema.Array(AgentMcpServer) });
 export type AgentMcpServers = typeof AgentMcpServers.Type;
 
+const mcpServerNameBase = (name: string) =>
+  name
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, "-")
+    .replace(/^[^a-z]+/, "")
+    .replace(/-+$/, "")
+    .slice(0, MCP_SERVER_NAME_MAX_CHARS) || "server";
+
+const numberedMcpServerName = (base: string, suffix: number) =>
+  `${base.slice(0, MCP_SERVER_NAME_MAX_CHARS - String(suffix).length - 1)}-${suffix}`;
+
 /** A name ADE accepts for a server an agent named `name`, unused among `taken`. */
 export function suggestMcpServerName(name: string, taken: ReadonlySet<string>): string {
-  const base =
-    name
-      .toLowerCase()
-      .replace(/[^a-z0-9_-]+/g, "-")
-      .replace(/^[^a-z]+/, "")
-      .replace(/-+$/, "")
-      .slice(0, MCP_SERVER_NAME_MAX_CHARS) || "server";
+  const base = mcpServerNameBase(name);
   const free = (candidate: string) =>
     !taken.has(candidate) && !RESERVED_MCP_SERVER_NAMES.has(candidate);
   if (free(base)) return base;
   for (let suffix = 2; ; suffix += 1) {
-    const candidate = `${base.slice(0, MCP_SERVER_NAME_MAX_CHARS - String(suffix).length - 1)}-${suffix}`;
+    const candidate = numberedMcpServerName(base, suffix);
     if (free(candidate)) return candidate;
   }
+}
+
+/** Whether `suggestMcpServerName` can pick `candidate` for a server an agent named `name`. */
+export function isSuggestedMcpServerName(name: string, candidate: string): boolean {
+  if (RESERVED_MCP_SERVER_NAMES.has(candidate)) return false;
+  const base = mcpServerNameBase(name);
+  const suffix = Number(/-(\d+)$/.exec(candidate)?.[1]);
+  return candidate === base || (suffix >= 2 && candidate === numberedMcpServerName(base, suffix));
 }

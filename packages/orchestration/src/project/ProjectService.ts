@@ -1,4 +1,4 @@
-// Stand-in for T3 Code's apps/server/src/project/ProjectService.ts at commit c3c0c17bf48d490379badcf65b8960048fc29136.
+// Stand-in for T3 Code's apps/server/src/project/ProjectService.ts at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
 // Reads projects from the projection store; the rest of upstream's project service is not in this build.
 
 import { ProjectId, type Project } from "@ade/orchestration-contracts";

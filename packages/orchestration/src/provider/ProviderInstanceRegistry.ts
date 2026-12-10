@@ -1,4 +1,4 @@
-// Stand-in for T3 Code's apps/server/src/provider/ProviderInstanceRegistry.ts at commit c3c0c17bf48d490379badcf65b8960048fc29136.
+// Stand-in for T3 Code's apps/server/src/provider/ProviderInstanceRegistry.ts at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
 // The provider instances the host hands in, looked up by id: the seam for ADE's provider extension point.
 
 import type { ProviderInstanceId, ServerProvider } from "@ade/orchestration-contracts";

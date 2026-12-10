@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/shared/src/serverSettings.test.ts
-// at commit c3c0c17bf48d490379badcf65b8960048fc29136.
+// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration-shared/LICENSE-T3CODE.
 
 import {
@@ -472,6 +472,30 @@ describe("serverSettings helpers", () => {
 
     const removed = applyServerSettingsPatch(added, { secretProviders: { [personal]: null } });
     expect(Object.keys(removed.secretProviders)).toEqual([work]);
+  });
+
+  it("applies a text generator update only while the generator exists", () => {
+    const id = ProviderInstanceId.make("openrouter");
+    const generator = {
+      kind: "openaiCompatible" as const,
+      baseUrl: "https://openrouter.ai/api/v1",
+      apiKey: "",
+      enabled: true,
+    };
+    const saved = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+      textGenerators: { [id]: generator },
+    });
+    const edited = applyServerSettingsPatch(saved, {
+      textGenerators: { [id]: { update: { ...generator, enabled: false } } },
+    });
+    expect(edited.textGenerators[id]?.enabled).toBe(false);
+
+    // Removed elsewhere while an editor was open: its save must not bring it back.
+    const removed = applyServerSettingsPatch(edited, { textGenerators: { [id]: null } });
+    const lateEdit = applyServerSettingsPatch(removed, {
+      textGenerators: { [id]: { update: generator } },
+    });
+    expect(lateEdit.textGenerators).toEqual({});
   });
 
   it("stores background activity profiles as a versioned object and syncs legacy aliases", () => {

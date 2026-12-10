@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/shared/src/schemaJson.ts
-// at commit c3c0c17bf48d490379badcf65b8960048fc29136.
+// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration-shared/LICENSE-T3CODE.
 
 import * as Effect from "effect/Effect";
@@ -58,17 +58,20 @@ const prettyJsonString = SchemaGetter.parseJson<string>().pipe(
 export const fromLenientJson = <S extends Schema.Top>(schema: S) =>
   Schema.String.pipe(Schema.decodeTo(schema, fromLenientJsonString));
 
+const decodeLenientUnknown = Schema.decodeExit(fromLenientJson(Schema.Unknown));
+
 export function extractJsonObject(raw: string): string {
   const trimmed = raw.trim();
   if (trimmed.length === 0) {
     return trimmed;
   }
 
-  const start = trimmed.indexOf("{");
+  let start = trimmed.indexOf("{");
   if (start < 0) {
     return trimmed;
   }
 
+  let firstObject: string | undefined;
   let depth = 0;
   let inString = false;
   let escaping = false;
@@ -98,12 +101,21 @@ export function extractJsonObject(raw: string): string {
     if (char === "}") {
       depth -= 1;
       if (depth === 0) {
-        return trimmed.slice(start, index + 1);
+        const candidate = trimmed.slice(start, index + 1);
+        if (Exit.isSuccess(decodeLenientUnknown(candidate))) {
+          return candidate;
+        }
+        firstObject ??= candidate;
+        start = trimmed.indexOf("{", index + 1);
+        if (start < 0) {
+          break;
+        }
+        index = start - 1;
       }
     }
   }
 
-  return trimmed.slice(start);
+  return firstObject ?? trimmed.slice(start);
 }
 
 export const fromJsonStringPretty = <S extends Schema.Top>(schema: S) =>

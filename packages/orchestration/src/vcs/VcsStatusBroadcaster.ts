@@ -1,4 +1,4 @@
-// Stand-in for T3 Code's apps/server/src/vcs/VcsStatusBroadcaster.ts at commit c3c0c17bf48d490379badcf65b8960048fc29136.
+// Stand-in for T3 Code's apps/server/src/vcs/VcsStatusBroadcaster.ts at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
 // Repository status is not tracked in this build; refreshes fail as unavailable.
 
 import {

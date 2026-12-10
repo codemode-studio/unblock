@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/shared/src/paletteSearch.ts
-// at commit c3c0c17bf48d490379badcf65b8960048fc29136.
+// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration-shared/LICENSE-T3CODE.
 
 /** Shared ranking keeps command palettes and MCP thread search consistent across surfaces. */
@@ -754,15 +754,22 @@ function accentedWordPattern(word: string): string {
   );
 }
 
+// Whitespace without a blank line: find in thread searches each paragraph apart.
+const WITHIN_PARAGRAPH_GAP = String.raw`(?=\s)[^\S\n]*(?:\n[^\S\n]*)?`;
+const NO_BLANK_LINE = String.raw`(?![^\S\n]*\n[^\S\n]*\n)`;
+
 // An exact pattern leaves word boundaries to `findPhrase`.
 function wordsTogether(words: ReadonlyArray<string>, exact: boolean): RegExp | null {
   // A word that folds to nothing would match anywhere.
   if (words.length < 2 || words.some((word) => word.length === 0)) return null;
   const escaped = words.map(accentedWordPattern);
   return exact
-    ? new RegExp(`${escaped.join(`${between}\\s{1,${EXACT_PHRASE_GAP}}`)}${accents("")}`, "giu")
+    ? new RegExp(
+        `${escaped.join(`${between}${NO_BLANK_LINE}\\s{1,${EXACT_PHRASE_GAP}}`)}${accents("")}`,
+        "giu",
+      )
     : new RegExp(
-        `(?<![\\p{L}\\p{N}])${escaped.join(`${between}\\s+`)}${between}(?!${COMBINING_ACCENT.source}*[\\p{L}\\p{N}])`,
+        `(?<![\\p{L}\\p{N}])${escaped.join(`${between}${WITHIN_PARAGRAPH_GAP}`)}${between}(?!${COMBINING_ACCENT.source}*[\\p{L}\\p{N}])`,
         "giu",
       );
 }
@@ -808,6 +815,11 @@ export function findMessagePhrase(text: string, query: string): SearchRange | nu
 /** Whether `range` of `text` is a whole word, as message search ranks a hit. */
 export function isMessageWordAt(text: string, range: SearchRange): boolean {
   return startsWordAt(text, range.start) && makeWordEndCheck(text)(range.end);
+}
+
+/** Whether `range` of `text` starts a word, as message search ranks a prefix hit. */
+export function isMessageWordStartAt(text: string, range: SearchRange): boolean {
+  return startsWordAt(text, range.start);
 }
 
 // Words written together, as typed, rank above the same words apart, as in

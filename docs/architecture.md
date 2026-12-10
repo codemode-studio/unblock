@@ -625,7 +625,7 @@ command ──▶ Orchestrator ──▶ EventSink ──▶ EffectWorker ──
 
 ### How it is ported
 
-At T3 Code commit `c3c0c17b` the folder `apps/server/src/orchestration-v2` is
+At T3 Code commit `21ac11ad` the folder `apps/server/src/orchestration-v2` is
 about 128,000 lines without tests: `Orchestrator.ts` 19,000 in one function,
 the Claude adapter 17,000, `ProjectionStore.ts` 12,000. Its big files hold
 every feature interleaved, so none can be cut down without editing it in

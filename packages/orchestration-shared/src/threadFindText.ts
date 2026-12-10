@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/shared/src/threadFindText.ts
-// at commit c3c0c17bf48d490379badcf65b8960048fc29136.
+// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration-shared/LICENSE-T3CODE.
 
 import { shouldPreserveAssistantLineBreaks } from "./assistantInsights.ts";
@@ -106,6 +106,7 @@ interface TextTree {
   readonly value?: string;
   readonly properties?: ChatMarkdownImageProperties & {
     readonly id?: unknown;
+    readonly className?: unknown;
     readonly href?: unknown;
     readonly dataInlineCode?: unknown;
   };
@@ -226,6 +227,9 @@ function markdownThreadFindText(
         return;
       }
     }
+    // Text only screen readers get, such as the footnotes heading, is not shown, so find skips it.
+    const { className } = node.properties ?? {};
+    if (Array.isArray(className) && className.includes("sr-only")) return;
     const template = artifactTemplateFromHastProperties(node.properties);
     if (template) {
       flush();

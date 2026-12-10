@@ -1,4 +1,4 @@
-// Stand-in for T3 Code's apps/server/src/process/providerProcesses.ts at commit c3c0c17bf48d490379badcf65b8960048fc29136.
+// Stand-in for T3 Code's apps/server/src/process/providerProcesses.ts at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
 // Upstream's identifies processes through the ACP package's process tree controller, which is not ported; this reads /proc on Linux and ps elsewhere.
 
 import * as NodeChildProcess from "node:child_process";

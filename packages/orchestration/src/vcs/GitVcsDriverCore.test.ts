@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/vcs/GitVcsDriverCore.test.ts
-// at commit c3c0c17bf48d490379badcf65b8960048fc29136.
+// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
 // @effect-diagnostics nodeBuiltinImport:off - realpathSync.native resolves Windows 8.3 short names, which the Effect realPath does not.
@@ -304,6 +304,43 @@ describe("Git output collection", () => {
       assert.equal(error.outputLength, 4);
       assert.include(error.detail, "exceeded 3 bytes");
     }).pipe(
+      Effect.provide(
+        layerServerConfig.pipe(
+          Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        ),
+      ),
+    ),
+  );
+
+  it.effect("ends Git output past the cap inside an uninterruptible caller", () =>
+    Effect.gen(function* () {
+      const driver = yield* makeGitVcsDriverCore();
+      const cwd = yield* makeTmpDir();
+      const run = (args: ReadonlyArray<string>, options: Partial<GitVcsDriver.ExecuteGitInput>) =>
+        driver.execute({
+          operation: "test.outputPastCap",
+          cwd,
+          args,
+          timeoutMs: null,
+          ...options,
+        });
+      yield* run(["init", "-q"], {});
+      const blob = (yield* run(["hash-object", "-w", "--stdin"], {
+        stdin: "x".repeat(4 * 1024 * 1024),
+      })).stdout.trim();
+      const readBlob = (appendTruncationMarker: boolean) =>
+        run(["cat-file", "blob", blob], { maxOutputBytes: 1000, appendTruncationMarker }).pipe(
+          Effect.uninterruptible,
+        );
+
+      const truncated = yield* readBlob(true);
+      assert.equal(truncated.stdout.length, 1000);
+      assert.isTrue(truncated.stdoutTruncated);
+
+      const error = yield* readBlob(false).pipe(Effect.flip);
+      assert.include(error.detail, "exceeded 1000 bytes");
+    }).pipe(
+      Effect.scoped,
       Effect.provide(
         layerServerConfig.pipe(
           Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
@@ -2626,6 +2663,89 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           }
         }
       }),
+    );
+
+    // POSIX fails the exit code on the signal; Windows' taskkill /F exits 1.
+    it.effect.each(["signal", "taskkill"] as const)(
+      "reads only a stopped bounded patch when untracked files are over budget (%s)",
+      (killedExit) =>
+        Effect.gen(function* () {
+          const cwd = yield* makeTmpDir();
+          yield* initRepoWithCommit(cwd);
+          yield* writeTextFile(cwd, "README.md", "# tracked change\n");
+          const untracked = Array.from({ length: 5001 }, (_, index) => `u-${index}.txt\0`).join("");
+          const chunk = new TextEncoder().encode(`+${"x".repeat(1023)}`);
+          const patchChunks = 1024;
+          let emittedPatchChunks = 0;
+          let patchKilled = false;
+          let numstatReads = 0;
+          const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+          const spawner = ChildProcessSpawner.make((command) => {
+            if (ChildProcess.isStandardCommand(command)) {
+              if (command.args.includes("--numstat")) numstatReads += 1;
+              if (command.args.includes("ls-files") && command.args.includes("--others")) {
+                return Effect.succeed(makeSuccessfulHandle(untracked));
+              }
+              if (command.args.includes("--patch")) {
+                return Effect.succeed(
+                  ChildProcessSpawner.makeHandle({
+                    ...makeSuccessfulHandle(""),
+                    exitCode: Effect.suspend(() =>
+                      patchKilled && killedExit === "taskkill"
+                        ? Effect.succeed(ChildProcessSpawner.ExitCode(1))
+                        : patchKilled
+                          ? Effect.fail(
+                              PlatformError.systemError({
+                                _tag: "Unknown",
+                                module: "ChildProcess",
+                                method: "exitCode",
+                              }),
+                            )
+                          : Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+                    ),
+                    kill: () =>
+                      Effect.sync(() => {
+                        patchKilled = true;
+                      }),
+                    // One chunk per pull, like a pipe, until killed or out of output.
+                    stdout: Stream.fromEffectRepeat(
+                      Effect.sync(() => {
+                        emittedPatchChunks += 1;
+                        return chunk;
+                      }),
+                    ).pipe(
+                      Stream.takeWhile(() => !patchKilled && emittedPatchChunks <= patchChunks),
+                    ),
+                  }),
+                );
+              }
+            }
+            return delegate.spawn(command);
+          });
+          const driver = yield* makeGitVcsDriverCore().pipe(
+            Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+            Effect.provide(layerServerConfig),
+          );
+
+          const preview = yield* driver.getReviewDiffPreview({
+            cwd,
+            metadataOnly: true,
+            sourceKind: "working-tree",
+          });
+
+          // The file list stays honestly unknown, with the bounded patch in its place.
+          const source = preview.sources.find((source) => source.kind === "working-tree")!;
+          assert.isUndefined(source.files);
+          assert.isUndefined(source.patchesDeferred);
+          assert.isTrue(source.truncated);
+          assert.isUndefined(preview.incomplete);
+          assert.isAbove(source.diff.length, 0);
+          assert.isAtMost(source.diff.length, 120_000 + 64);
+          // Statistics the partial preview drops are not read, and Git stops at the cap.
+          assert.equal(numstatReads, 0);
+          assert.isTrue(patchKilled);
+          assert.isBelow(emittedPatchChunks, patchChunks);
+        }),
     );
 
     it.effect(

@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/vcs/worktreeCheckoutCache.test.ts
-// at commit c3c0c17bf48d490379badcf65b8960048fc29136.
+// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
 // @effect-diagnostics nodeBuiltinImport:off - Fixtures drive git and cp directly and read raw stat data.
@@ -44,6 +44,7 @@ const sh = (cwd: string, args: ReadonlyArray<string>) =>
   NodeChildProcess.execFileSync("git", args, {
     cwd,
     encoding: "utf8",
+    maxBuffer: 64 * 1024 * 1024,
     env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" },
   }).replace(/\r?\n$/u, "");
 
@@ -203,6 +204,27 @@ describe.skipIf(!symlinksSupported)("worktree checkout cache", () => {
       assert.deepStrictEqual(snapshot(fast), snapshot(stock));
       assert.equal(sh(fast, ["status", "--porcelain"]), "");
       assert.isTrue(indexMatchesFiles(fast));
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect("moves the cached checkout when the list of changes is larger than 1 MB", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setup;
+      yield* fixture.build(yield* fixture.create("base", "main", false));
+      const folder = NodePath.join(fixture.repo, "f".repeat(200));
+      NodeFS.mkdirSync(folder);
+      for (let index = 0; index < 6_000; index++) {
+        NodeFS.writeFileSync(NodePath.join(folder, `${index}.txt`), "x\n");
+      }
+      sh(fixture.repo, ["add", "-A"]);
+      sh(fixture.repo, ["commit", "-qm", "many long paths"]);
+
+      // Uninterruptible, as TaskFolders creates each repository's worktree.
+      const fast = yield* Effect.uninterruptible(fixture.create("fast"));
+      assert.isFalse(fixture.checkedOutWithGit("fast"));
+      const stock = yield* fixture.create("stock", "main", false);
+      assert.deepStrictEqual(snapshot(fast), snapshot(stock));
+      assert.equal(sh(fast, ["status", "--porcelain"]), "");
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 

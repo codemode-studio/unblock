@@ -97,349 +97,349 @@
     {
       "upstream": "packages/provider-core/src/client.ts",
       "local": "src/client.ts",
-      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
       "upstream": "packages/provider-core/src/modelShortName.test.ts",
       "local": "src/modelShortName.test.ts",
-      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
       "upstream": "packages/provider-core/src/modelShortName.ts",
       "local": "src/modelShortName.ts",
-      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
       "upstream": "packages/provider-core/src/server/IdAllocator.ts",
       "local": "src/server/IdAllocator.ts",
-      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
       "upstream": "packages/provider-core/src/server/McpProviderSessions.test.ts",
       "local": "src/server/McpProviderSessions.test.ts",
-      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
       "upstream": "packages/provider-core/src/server/McpProviderSessions.ts",
       "local": "src/server/McpProviderSessions.ts",
-      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
       "upstream": "packages/provider-core/src/server/ModelCatalog.test.ts",
       "local": "src/server/ModelCatalog.test.ts",
-      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
       "upstream": "packages/provider-core/src/server/ModelCatalog.ts",
       "local": "src/server/ModelCatalog.ts",
-      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
       "upstream": "packages/provider-core/src/server/ProviderAdapter.ts",
       "local": "src/server/ProviderAdapter.ts",
-      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
       "upstream": "packages/provider-core/src/server/ProviderContinuationRequests.ts",
       "local": "src/server/ProviderContinuationRequests.ts",
-      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
       "upstream": "packages/provider-core/src/server/ProviderEventLoggers.ts",
       "local": "src/server/ProviderEventLoggers.ts",
-      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
       "upstream": "packages/provider-core/src/server/ProviderHost.ts",
       "local": "src/server/ProviderHost.ts",
-      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
       "upstream": "packages/provider-core/src/server/ProviderLatestVersions.test.ts",
       "local": "src/server/ProviderLatestVersions.test.ts",
-      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
       "upstream": "packages/provider-core/src/server/ProviderLatestVersions.ts",
       "local": "src/server/ProviderLatestVersions.ts",
-      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
       "upstream": "packages/provider-core/src/server/adapterDriver.ts",
       "local": "src/server/adapterDriver.ts",
-      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
       "upstream": "packages/provider-core/src/server/attachmentPrompt.test.ts",
       "local": "src/server/attachmentPrompt.test.ts",
-      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
       "upstream": "packages/provider-core/src/server/attachmentPrompt.ts",
       "local": "src/server/attachmentPrompt.ts",
-      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
       "upstream": "packages/provider-core/src/server/auth.ts",
       "local": "src/server/auth.ts",
-      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
       "upstream": "packages/provider-core/src/server/collectStreamText.test.ts",
       "local": "src/server/collectStreamText.test.ts",
-      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
       "upstream": "packages/provider-core/src/server/collectStreamText.ts",
       "local": "src/server/collectStreamText.ts",
-      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
       "upstream": "packages/provider-core/src/server/compatibility.ts",
       "local": "src/server/compatibility.ts",
-      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
       "upstream": "packages/provider-core/src/server/driver.ts",
       "local": "src/server/driver.ts",
-      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
       "upstream": "packages/provider-core/src/server/errors.ts",
       "local": "src/server/errors.ts",
-      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
       "upstream": "packages/provider-core/src/server/failure.test.ts",
       "local": "src/server/failure.test.ts",
-      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
       "upstream": "packages/provider-core/src/server/failure.ts",
       "local": "src/server/failure.ts",
-      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
       "upstream": "packages/provider-core/src/server/handoffBudget.ts",
       "local": "src/server/handoffBudget.ts",
-      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
       "upstream": "packages/provider-core/src/server/instanceEnvironment.test.ts",
       "local": "src/server/instanceEnvironment.test.ts",
-      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136",
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169",
       "patch": "Names the AppImage mount folder after ADE, which the renames do not reach after an underscore."
     },
     {
       "upstream": "packages/provider-core/src/server/instanceEnvironment.ts",
       "local": "src/server/instanceEnvironment.ts",
-      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
       "upstream": "packages/provider-core/src/server/instanceIdentity.ts",
       "local": "src/server/instanceIdentity.ts",
-      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
       "upstream": "packages/provider-core/src/server/maintenance.ts",
       "local": "src/server/maintenance.ts",
-      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
       "upstream": "packages/provider-core/src/server/maintenanceResolver.test.ts",
       "local": "src/server/maintenanceResolver.test.ts",
-      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
       "upstream": "packages/provider-core/src/server/maintenanceResolver.ts",
       "local": "src/server/maintenanceResolver.ts",
-      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
       "upstream": "packages/provider-core/src/server/managedProvider.test.ts",
       "local": "src/server/managedProvider.test.ts",
-      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
       "upstream": "packages/provider-core/src/server/managedProvider.ts",
       "local": "src/server/managedProvider.ts",
-      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
       "upstream": "packages/provider-core/src/server/mcpSession.test.ts",
       "local": "src/server/mcpSession.test.ts",
-      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
       "upstream": "packages/provider-core/src/server/mcpSession.ts",
       "local": "src/server/mcpSession.ts",
-      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
       "upstream": "packages/provider-core/src/server/mcpToolPresentation.test.ts",
       "local": "src/server/mcpToolPresentation.test.ts",
-      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
       "upstream": "packages/provider-core/src/server/mcpToolPresentation.ts",
       "local": "src/server/mcpToolPresentation.ts",
-      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
       "upstream": "packages/provider-core/src/server/nativeProtocolLogging.ts",
       "local": "src/server/nativeProtocolLogging.ts",
-      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
       "upstream": "packages/provider-core/src/server/notification.test.ts",
       "local": "src/server/notification.test.ts",
-      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
       "upstream": "packages/provider-core/src/server/notification.ts",
       "local": "src/server/notification.ts",
-      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
       "upstream": "packages/provider-core/src/server/orchestrationInstructions.test.ts",
       "local": "src/server/orchestrationInstructions.test.ts",
-      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
       "upstream": "packages/provider-core/src/server/orchestrationInstructions.ts",
       "local": "src/server/orchestrationInstructions.ts",
-      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136",
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169",
       "patch": "Replaces upstream's orchestration guidance with a short note on what ADE serves: it names tools (delegate_task, schedule_task, ade_thread_read, request_secret, linked environments) this build does not serve."
     },
     {
       "upstream": "packages/provider-core/src/server/pathExpansion.ts",
       "local": "src/server/pathExpansion.ts",
-      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
       "upstream": "packages/provider-core/src/server/processGroup.test.ts",
       "local": "src/server/processGroup.test.ts",
-      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
       "upstream": "packages/provider-core/src/server/processGroup.ts",
       "local": "src/server/processGroup.ts",
-      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
       "upstream": "packages/provider-core/src/server/providerAuthFlow.test.ts",
       "local": "src/server/providerAuthFlow.test.ts",
-      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
       "upstream": "packages/provider-core/src/server/providerAuthFlow.ts",
       "local": "src/server/providerAuthFlow.ts",
-      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
       "upstream": "packages/provider-core/src/server/randomUuid.ts",
       "local": "src/server/randomUuid.ts",
-      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
       "upstream": "packages/provider-core/src/server/runtimeInstructions.test.ts",
       "local": "src/server/runtimeInstructions.test.ts",
-      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
       "upstream": "packages/provider-core/src/server/runtimeInstructions.ts",
       "local": "src/server/runtimeInstructions.ts",
-      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
       "upstream": "packages/provider-core/src/server/selectionTransition.ts",
       "local": "src/server/selectionTransition.ts",
-      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
       "upstream": "packages/provider-core/src/server/snapshot.ts",
       "local": "src/server/snapshot.ts",
-      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
       "upstream": "packages/provider-core/src/server/snapshotProbe.test.ts",
       "local": "src/server/snapshotProbe.test.ts",
-      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
       "upstream": "packages/provider-core/src/server/snapshotProbe.ts",
       "local": "src/server/snapshotProbe.ts",
-      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
       "upstream": "packages/provider-core/src/server/snapshotSettings.ts",
       "local": "src/server/snapshotSettings.ts",
-      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
       "upstream": "packages/provider-core/src/server/subagentProjection.ts",
       "local": "src/server/subagentProjection.ts",
-      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
       "upstream": "packages/provider-core/src/server/textGeneration.ts",
       "local": "src/server/textGeneration.ts",
-      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
       "upstream": "packages/provider-core/src/server/textGenerationOperations.ts",
       "local": "src/server/textGenerationOperations.ts",
-      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
       "upstream": "packages/provider-core/src/server/textGenerationPolicy.ts",
       "local": "src/server/textGenerationPolicy.ts",
-      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
       "upstream": "packages/provider-core/src/server/textGenerationPrompts.test.ts",
       "local": "src/server/textGenerationPrompts.test.ts",
-      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
       "upstream": "packages/provider-core/src/server/textGenerationPrompts.ts",
       "local": "src/server/textGenerationPrompts.ts",
-      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
       "upstream": "packages/provider-core/src/server/textGenerationUtils.test.ts",
       "local": "src/server/textGenerationUtils.test.ts",
-      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
       "upstream": "packages/provider-core/src/server/textGenerationUtils.ts",
       "local": "src/server/textGenerationUtils.ts",
-      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
       "upstream": "packages/provider-core/src/server/threadTitleContext.test.ts",
       "local": "src/server/threadTitleContext.test.ts",
-      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
       "upstream": "packages/provider-core/src/server/threadTitleContext.ts",
       "local": "src/server/threadTitleContext.ts",
-      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
       "upstream": "packages/provider-core/src/server/usage.ts",
       "local": "src/server/usage.ts",
-      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
       "upstream": "packages/provider-core/src/server/usageLimits.test.ts",
       "local": "src/server/usageLimits.test.ts",
-      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
       "upstream": "packages/provider-core/src/server/usageLimits.ts",
       "local": "src/server/usageLimits.ts",
-      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     }
   ]
 }

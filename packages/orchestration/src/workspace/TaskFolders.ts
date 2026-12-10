@@ -1,4 +1,4 @@
-// Stand-in for T3 Code's apps/server/src/workspace/TaskFolders.ts at commit c3c0c17bf48d490379badcf65b8960048fc29136.
+// Stand-in for T3 Code's apps/server/src/workspace/TaskFolders.ts at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
 // Task folders are not in this build: no project plans one and no path belongs to one, so there is none to restore.
 
 import {

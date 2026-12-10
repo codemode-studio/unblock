@@ -96,22 +96,22 @@
     {
       "upstream": "packages/provider-testing/src/replayGate.ts",
       "local": "src/replayGate.ts",
-      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
       "upstream": "packages/provider-testing/src/replayTranscript.ts",
       "local": "src/replayTranscript.ts",
-      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
       "upstream": "packages/provider-testing/src/replayWorkspace.test.ts",
       "local": "src/replayWorkspace.test.ts",
-      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
       "upstream": "packages/provider-testing/src/replayWorkspace.ts",
       "local": "src/replayWorkspace.ts",
-      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     }
   ]
 }

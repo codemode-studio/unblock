@@ -1,4 +1,4 @@
-// Stand-in for T3 Code's packages/effect-codex-app-server/src/schema.ts at commit c3c0c17bf48d490379badcf65b8960048fc29136.
+// Stand-in for T3 Code's packages/effect-codex-app-server/src/schema.ts at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
 // Only the two MCP elicitation types the ported elicitation helper names; the generated Codex schema is not in this build.
 
 import type * as Schema from "effect/Schema";

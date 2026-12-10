@@ -1,4 +1,4 @@
-// Stand-in for T3 Code's apps/server/src/preview/PortScanner.ts at commit c3c0c17bf48d490379badcf65b8960048fc29136.
+// Stand-in for T3 Code's apps/server/src/preview/PortScanner.ts at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
 // Local server discovery belongs to browser preview, which is not in this build: no agent server is seen.
 
 import type { ThreadId } from "@ade/orchestration-contracts";

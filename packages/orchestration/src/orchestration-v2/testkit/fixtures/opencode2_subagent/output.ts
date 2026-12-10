@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/orchestration-v2/testkit/fixtures/opencode2_subagent/output.ts
-// at commit c3c0c17bf48d490379badcf65b8960048fc29136.
+// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
 import { assert } from "@effect/vitest";
@@ -59,6 +59,17 @@ export function assertOpenCode2SubagentOutput(
   assert.deepEqual(
     child.providerTurns.map((turn) => turn.status),
     ["completed"],
+  );
+  const childTurnId = child.providerTurns[0]?.id;
+  assert.isTrue(
+    result.domainEvents.some(
+      (event) =>
+        event.type === "provider-turn.updated" &&
+        event.payload.id === childTurnId &&
+        event.payload.status === "running" &&
+        event.payload.tokenUsage !== undefined,
+    ),
+    "the child shows context usage while its only turn runs",
   );
   assertUserMessagesInclude(child, [CHILD_PROMPT]);
   assert.isAtLeast(

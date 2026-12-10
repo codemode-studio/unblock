@@ -1,4 +1,4 @@
-// Stand-in for T3 Code's apps/server/src/textGeneration/TextGeneration.ts at commit c3c0c17bf48d490379badcf65b8960048fc29136.
+// Stand-in for T3 Code's apps/server/src/textGeneration/TextGeneration.ts at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
 // No text generation model is in this build, so a thread keeps its placeholder title.
 
 import type { ProviderTextGeneration } from "@ade/provider-core/server/textGeneration";
