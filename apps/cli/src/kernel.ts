@@ -1,5 +1,6 @@
 import * as KernelClient from "@unblock/client";
 import * as NodeSocket from "@effect/platform-node/NodeSocket";
+import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -8,6 +9,7 @@ import * as Schema from "effect/Schema";
 import * as Identity from "./identity.ts";
 import * as KnownMachines from "./knownMachines.ts";
 import { resolvePaths, runDirectoryExists } from "./paths.ts";
+import { printable } from "./printable.ts";
 import * as Remote from "./remote.ts";
 
 export class KernelNotRunning extends Schema.TaggedError<KernelNotRunning>()(
@@ -28,6 +30,18 @@ export class ConnectionEnded extends Schema.TaggedError<ConnectionEnded>()("Conn
   }
 }
 
+export class NoSavedAddressAnswers extends Schema.TaggedError<NoSavedAddressAnswers>()(
+  "NoSavedAddressAnswers",
+  { machine: Schema.String, urls: Schema.Array(Schema.String) },
+) {
+  override get message() {
+    return `Can't reach ${this.machine} at any saved address (${this.urls.join(", ")}). If its address changed, run \`un connect <new address>\`; the pairing is kept.`;
+  }
+}
+
+/** How long trying every saved address of a machine may take in all. */
+const ALL_ADDRESSES = "30 seconds";
+
 /** The paired machine `--machine` or `UNBLOCK_MACHINE` names, if either does. */
 export const chosenMachine = (flag: Option.Option<string>) =>
   Option.orElse(flag, () => Option.fromUndefinedOr(process.env.UNBLOCK_MACHINE || undefined));
@@ -40,19 +54,61 @@ const local = Layer.unwrap(
   }),
 );
 
-/** Connects as this home's device to the paired machine called `target`, checking its pin. */
+/**
+ * Connects as this home's device to the paired machine called `target`,
+ * checking its pin, at each saved address in turn. It moves past an address
+ * that can't be reached, and past one where another machine answers, which
+ * it drops once a later address answers.
+ */
 const connectTo = (target: string) =>
   Effect.gen(function* () {
     const paths = resolvePaths();
     const machine = yield* KnownMachines.find(paths.knownMachines, target);
     const key = yield* Identity.load(paths.clientKey);
-    const connected = yield* Remote.connect({
-      url: machine.url,
-      key,
-      pin: { _tag: "Key", id: machine.id },
-      open: { _tag: "Connect" },
-    });
-    return { machine, ...connected };
+    const urls = KnownMachines.addressesOf(machine).map((address) => address.url);
+    const found = yield* Remote.firstOf(
+      urls,
+      (url, reachWithin) =>
+        Remote.connect({
+          url,
+          key,
+          pin: { _tag: "Key", id: machine.id },
+          open: { _tag: "Connect" },
+          reachWithin,
+        }),
+      (error) => error._tag === "CantReach" || error._tag === "WrongMachine",
+    ).pipe(
+      Effect.timeoutOrElse({
+        duration: ALL_ADDRESSES,
+        orElse: () => Effect.fail(new NoSavedAddressAnswers({ machine: machine.alias, urls })),
+      }),
+    );
+    const elsewhere = found.passed.flatMap(({ url, error }) =>
+      error._tag === "WrongMachine" ? [{ url, error }] : [],
+    );
+    if (found._tag === "Unreached") {
+      return yield* (
+        elsewhere[0]?.error ?? new NoSavedAddressAnswers({ machine: machine.alias, urls })
+      );
+    }
+    if (elsewhere.length > 0) {
+      const stale = new Set(elsewhere.map(({ url }) => url));
+      for (const { url } of elsewhere) {
+        yield* Console.error(
+          printable(
+            `Another machine answers at ${url} now, so it is no longer saved for ${machine.alias}.`,
+          ),
+        );
+      }
+      yield* KnownMachines.save(
+        paths.knownMachines,
+        KnownMachines.withAddresses(
+          machine,
+          KnownMachines.addressesOf(machine).filter((address) => !stale.has(address.url)),
+        ),
+      ).pipe(Effect.ignore);
+    }
+    return { machine, ...found.value };
   });
 
 /** A client for this machine's kernel, or for the paired machine `target` names. */

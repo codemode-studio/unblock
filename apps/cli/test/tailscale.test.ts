@@ -1,6 +1,7 @@
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeNet from "node:net";
+import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeReadline from "node:readline";
 import * as NodeURL from "node:url";
@@ -633,5 +634,206 @@ describe("the tailscale route", () => {
       pages: 2,
       calls: Array.from({ length: 5 }, () => "status --json"),
     });
+  });
+});
+
+interface Ran {
+  readonly code: number | null;
+  readonly stdout: string;
+  readonly stderr: string;
+}
+
+const spawnUnblock = (
+  home: string,
+  args: ReadonlyArray<string>,
+  options: { readonly input?: string } = {},
+) => {
+  const child = NodeChildProcess.spawn(process.execPath, [MAIN, ...args], {
+    env: { ...process.env, UNBLOCK_HOME: home, UNBLOCK_MACHINE: "", UNBLOCK_PAIRING_CODE: "" },
+    stdio: [options.input === undefined ? "ignore" : "pipe", "pipe", "pipe"],
+  });
+  if (options.input !== undefined) child.stdin!.end(options.input);
+  children.push(child);
+  return child;
+};
+
+const finished = (child: NodeChildProcess.ChildProcess) =>
+  new Promise<Ran>((resolve) => {
+    let stdout = "";
+    let stderr = "";
+    child.stdout!.on("data", (chunk) => {
+      stdout += String(chunk);
+    });
+    child.stderr!.on("data", (chunk) => {
+      stderr += String(chunk);
+    });
+    child.once("close", (code) => resolve({ code, stdout, stderr }));
+  });
+
+const un = (home: string, ...args: ReadonlyArray<string>) => finished(spawnUnblock(home, args));
+
+/** The first line `child` writes to stderr. */
+const firstError = (child: NodeChildProcess.ChildProcess) =>
+  new Promise<string>((resolve) =>
+    NodeReadline.createInterface({ input: child.stderr! }).once("line", resolve),
+  );
+
+interface Saved {
+  readonly alias: string;
+  readonly id: string;
+  readonly url: string;
+  readonly addresses?: ReadonlyArray<RouteAddress>;
+  readonly level: string;
+  readonly pairedAt: number;
+}
+
+const savedOf = (home: string) =>
+  (
+    JSON.parse(NodeFS.readFileSync(NodePath.join(home, "machines.json"), "utf8")) as {
+      machines: ReadonlyArray<Saved>;
+    }
+  ).machines;
+
+const DAY = 24 * 60 * 60 * 1000;
+
+/** Kernel `a` reachable on its fake tailnet, and kernel `b` whose fake tailnet sees `a` and an offline peer. */
+const tailnetOfTwo = async () => {
+  const a = await startKernel("a");
+  tailnet(a.home, {
+    "status.json": status({ CurrentTailnet: { MagicDNSEnabled: false } }),
+    "whois/127.0.0.1.json": {
+      Node: { ComputedName: "fsearch" },
+      UserProfile: { ID: USER, LoginName: "owner@example.com" },
+    },
+  });
+  const url = await a.run(
+    Effect.gen(function* () {
+      yield* expose(0);
+      const ready = yield* routeWhen((route) => route._tag === "Ready");
+      return ready._tag === "Ready" ? (ready.addresses[0]?.url ?? "") : "";
+    }),
+  );
+  const b = await startKernel("b");
+  tailnet(b.home, {
+    "status.json": status({
+      Self: { HostName: "monodrive", TailscaleIPs: ["127.0.0.1"], UserID: USER },
+      CurrentTailnet: { MagicDNSEnabled: false },
+      Peer: {
+        "nodekey:a": { ...fsearch, ID: "n-a", HostName: "unblock", DNSName: undefined },
+        "nodekey:gone": {
+          ID: "n-gone",
+          HostName: "bot-box",
+          TailscaleIPs: ["127.0.0.1"],
+          Online: false,
+          LastSeen: new Date(Date.now() - 3 * DAY).toISOString(),
+        },
+      },
+    }),
+  });
+  await b.run(expose(portOf(url), false));
+  return { a, b, url };
+};
+
+describe("the un command on a tailnet", () => {
+  it("lists the machines on the tailnet with what to run next, asks one by name and shows its approver Tailscale's hint, which a read-only device never sees", async () => {
+    const { a, b, url } = await tailnetOfTwo();
+    const pairing = await un(a.home, "pair");
+    const listed = await un(b.home, "connect");
+    const asking = spawnUnblock(b.home, [
+      "connect",
+      "unblock",
+      "--request",
+      "--as",
+      "a",
+      "--name",
+      "vorea",
+    ]);
+    const done = finished(asking);
+    const phrase = (await firstError(asking)).split(": ")[1] ?? "";
+    const waiting = await un(a.home, "approve");
+    const [request = ""] = waiting.stdout.split("  ");
+    await un(a.home, "approve", request, "--level", "read-only");
+    const asked = await done;
+
+    const other = spawnUnblock(newHome("c"), ["connect", url, "--request", "--name", "configs"]);
+    await firstError(other);
+    const remote = await un(b.home, "run", "--machine", "a", "machines.devices");
+
+    const port = portOf(url);
+    expect({
+      pairing: { said: pairing.stdout.split("\n").slice(2), note: pairing.stderr },
+      listed,
+      waiting: waiting.stdout.replace(/ until \d\d:\d\d:\d\d {2}ed25519:\S+/, " until …"),
+      asked: asked.stdout,
+      saved: savedOf(b.home).map(({ alias, url: first, addresses }) => ({
+        alias,
+        first,
+        addresses,
+      })),
+      remote: (JSON.parse(remote.stdout) as { requests: ReadonlyArray<object> }).requests.map(
+        (shown) => Object.keys(shown).toSorted(),
+      ),
+    }).toEqual({
+      pairing: { said: [`On the device: un connect ${url}`, ""], note: "" },
+      listed: {
+        code: 0,
+        stdout: [
+          "Machines on Tailscale:",
+          "  unblock  runs Unblock               un connect unblock --request",
+          "  bot-box  offline (seen 3 days ago)",
+          "",
+        ].join("\n"),
+        stderr: "",
+      },
+      waiting: [
+        `${request}  "vorea"  phrase ${phrase}  via tailscale from 127.0.0.1  until …`,
+        "    Tailscale says: fsearch, your Tailscale account (a hint, not proof; compare the phrase)",
+        "",
+      ].join("\n"),
+      asked: `Paired with ${NodeOS.hostname()} as a, at read-only. Use it with --machine a.\n`,
+      saved: [{ alias: "a", first: url, addresses: [{ url, route: "tailscale", order: 0 }] }],
+      remote: [["device", "expiresAt", "id", "name", "route"]],
+    });
+    expect(port).toBeGreaterThan(0);
+  });
+
+  it("sends nothing to a machine on the tailnet that doesn't answer as Unblock, and says why for each", async () => {
+    const { b } = await tailnetOfTwo();
+    const received: Array<string> = [];
+    const web = await listening(
+      NodeNet.createServer((socket) => {
+        socket.on("data", (chunk) => received.push(String(chunk)));
+        socket.once("data", () =>
+          socket.end("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n"),
+        );
+      }),
+    );
+    await b.run(expose(web, false));
+    const other = await un(b.home, "connect", "unblock", "--request");
+    const away = await un(b.home, "connect", "bot-box", "--request");
+    const closed = await freePort();
+    await b.run(expose(closed, false));
+    const none = await un(b.home, "connect", "unblock", "--request");
+
+    expect({ other, away, none, received }).toEqual({
+      other: {
+        code: 1,
+        stdout: "",
+        stderr: `Something other than Unblock answers on unblock:${web}. Nothing was sent to it. If Unblock uses another port there, run \`un connect unblock:<port>\`.\n`,
+      },
+      away: {
+        code: 1,
+        stdout: "",
+        stderr:
+          "bot-box is offline in Tailscale (last seen 3 days ago). Wake it or start Tailscale there.\n",
+      },
+      none: {
+        code: 1,
+        stdout: "",
+        stderr: `unblock is on Tailscale but nothing listens on port ${closed}. Start Unblock there and turn on tailscale.expose.\n`,
+      },
+      received: [expect.stringMatching(/^GET \/ws HTTP\/1\.1\r\n(?:(?!\r\n\r\n)[\s\S])*\r\n\r\n$/)],
+    });
+    expect(received[0]).toContain("Sec-WebSocket-Protocol: unblock.1");
   });
 });

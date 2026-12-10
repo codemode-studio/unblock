@@ -14,6 +14,7 @@ import {
   Reply,
 } from "@unblock/contracts/machine";
 import * as NodeSocket from "@effect/platform-node/NodeSocket";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
@@ -81,6 +82,16 @@ export class ConnectionLost extends Schema.TaggedError<ConnectionLost>()("Connec
 }) {
   override get message() {
     return `The connection to ${this.url} closed before the machine answered.`;
+  }
+}
+
+/** The kernel at `url` proved a key the opening was not chosen for, and nothing was written to it. */
+export class Declined extends Schema.TaggedError<Declined>()("Declined", {
+  url: Schema.String,
+  kernel: Schema.String,
+}) {
+  override get message() {
+    return `Nothing was sent to the machine at ${this.url}.`;
   }
 }
 
@@ -194,15 +205,19 @@ const DEADLINE = "10 seconds";
 /**
  * Opens a channel to the kernel at `url`, sends `open` and waits for its
  * answer, calling `waiting` with this side's phrase while a person decides.
- * Gives the kernel's proven key, its answer and a client for its protocol,
- * all for as long as the scope stays open. The machine has `DEADLINE` to
- * answer; only the wait for a person's decision after `Waiting` is longer.
+ * When `open` is a function, it chooses the opening from the kernel's proven
+ * key, and choosing none closes the channel with nothing written, as
+ * `Declined`. Gives the kernel's proven key, the opening sent, its answer and
+ * a client for its protocol, all for as long as the scope stays open. The
+ * machine has `DEADLINE` to answer, and `reachWithin`, when given, to take
+ * the WebSocket; only the wait for a person's decision after `Waiting` is longer.
  */
 export const connect = Effect.fnUntraced(function* (options: {
   readonly url: string;
   readonly key: KeyPair;
   readonly pin: Pin;
-  readonly open: Open;
+  readonly open: Open | ((kernel: KeyId) => Open | undefined);
+  readonly reachWithin?: Duration.Input | undefined;
   readonly waiting?: (phrase: PairingPhrase) => Effect.Effect<void>;
 }) {
   const { url } = options;
@@ -214,13 +229,28 @@ export const connect = Effect.fnUntraced(function* (options: {
       Effect.mapError(() => lost),
     );
   let reached = false;
-  const { tls, kernel, first } = yield* Effect.gen(function* () {
+  const unreached =
+    options.reachWithin === undefined
+      ? Effect.never
+      : Effect.sleep(options.reachWithin).pipe(
+          Effect.andThen(
+            Effect.suspend(() => (reached ? Effect.never : Effect.fail(new CantReach({ url })))),
+          ),
+        );
+  const { tls, kernel, opened, first } = yield* Effect.gen(function* () {
     const channel = yield* secure(url, context, options.pin, () => {
       reached = true;
     });
-    channel.tls.write(`${JSON.stringify(options.open)}\n`);
-    return { ...channel, first: yield* nextReply(channel.tls) };
+    const chosen = typeof options.open === "function" ? options.open(channel.kernel) : options.open;
+    if (chosen === undefined) {
+      channel.tls.destroy();
+      channel.ws.terminate();
+      return yield* new Declined({ url, kernel: channel.kernel });
+    }
+    channel.tls.write(`${JSON.stringify(chosen)}\n`);
+    return { ...channel, opened: chosen, first: yield* nextReply(channel.tls) };
   }).pipe(
+    Effect.raceFirst(unreached),
     Effect.timeoutOrElse({
       duration: DEADLINE,
       orElse: () => Effect.fail(reached ? new NoAnswer({ url }) : new CantReach({ url })),
@@ -240,5 +270,33 @@ export const connect = Effect.fnUntraced(function* (options: {
   const client = yield* Layer.build(
     KernelClient.layerSocket.pipe(Layer.provide(Layer.succeed(Socket.Socket, socket))),
   );
-  return { kernel: Schema.decodeSync(MachineId)(kernel), accepted, client };
+  return { kernel: Schema.decodeSync(MachineId)(kernel), opened, accepted, client };
 });
+
+/** How long each address but the last gets to take the WebSocket when several are tried. */
+export const REACH_EACH = "3 seconds";
+
+/**
+ * Tries `urls` in order, giving each but the last `REACH_EACH` to answer,
+ * and moves past a failure only when `moveOn` accepts it. Gives the first
+ * success with the failures passed on the way, or every failure.
+ */
+export const firstOf = <A, E, R>(
+  urls: ReadonlyArray<string>,
+  attempt: (url: string, reachWithin: Duration.Input | undefined) => Effect.Effect<A, E, R>,
+  moveOn: (error: E) => boolean,
+) =>
+  Effect.gen(function* () {
+    const passed: Array<{ readonly url: string; readonly error: E }> = [];
+    for (const [index, url] of urls.entries()) {
+      const result = yield* Effect.result(
+        attempt(url, index < urls.length - 1 ? REACH_EACH : undefined),
+      );
+      if (result._tag === "Success") {
+        return { _tag: "Reached" as const, url, value: result.success, passed };
+      }
+      if (!moveOn(result.failure)) return yield* Effect.fail(result.failure);
+      passed.push({ url, error: result.failure });
+    }
+    return { _tag: "Unreached" as const, passed };
+  });

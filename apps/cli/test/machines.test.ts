@@ -677,6 +677,7 @@ describe("the un command as a remote client", () => {
             alias: "a",
             id: expect.stringMatching(/^ed25519:/),
             url,
+            addresses: [{ url, route: "given", order: 0 }],
             level: "auto",
             pairedAt: expect.any(Number),
           },
@@ -754,7 +755,9 @@ describe("the un command as a remote client", () => {
       exit: 0,
       ran: 0,
     });
-    expect(waiting.stdout).toContain(`  vorea  ${shown.split(": ")[1]}  ed25519:`);
+    expect(waiting.stdout).toContain(
+      `  "vorea"  phrase ${shown.split(": ")[1]}  via direct from 127.0.0.1  until `,
+    );
   });
 
   it("shows a waiting request's phrase and address only at full access, and escapes control characters in what another machine sends", async () => {
@@ -896,7 +899,7 @@ describe("the un command as a remote client", () => {
     });
   });
 
-  it("pairs again with a known machine under a new alias in place of its old record, and says so", async () => {
+  it("connects again to a known machine without pairing it again, under a new alias in place of its old record, and says so", async () => {
     const { a, b, url } = await paired("read-only");
     const { code } = (await a.run(invoke("machines.pair"))) as { code: string };
     const again = await connectWith(b, url, code, "--as", "home");
@@ -907,7 +910,8 @@ describe("the un command as a remote client", () => {
     expect({ again, aliases: known.machines.map((machine) => machine.alias) }).toEqual({
       again: {
         code: 0,
-        stdout: `Paired with ${NodeOS.hostname()} as home, at read-only. Use it with --machine home.\nIt replaces a, saved here for the same machine or address.\n`,
+        stdout:
+          "Already paired with home; its address is updated.\nIt replaces a, saved here for the same machine or address.\n",
         stderr: "",
       },
       aliases: ["home"],
@@ -943,6 +947,85 @@ describe("the un command as a remote client", () => {
     );
 
     expect(result).toEqual({ replaced: ["a"], found: true });
+  });
+
+  it("tries a machine's saved addresses in order, past one it can't reach and one where another machine answers, which it drops", async () => {
+    const { b, url } = await paired("read-only");
+    const c = await startKernel("c");
+    await c.run(listenOn(0));
+    const elsewhere = await c.run(status);
+    const otherUrl = elsewhere.listen._tag === "Listening" ? elsewhere.listen.url : "";
+    const dead = `ws://127.0.0.1:${await freePort()}/ws`;
+    const alsoDead = `ws://127.0.0.1:${await freePort()}/ws`;
+    const file = NodePath.join(b, "machines.json");
+    const withAddresses = (urls: ReadonlyArray<string>) => {
+      const known = JSON.parse(NodeFS.readFileSync(file, "utf8")) as {
+        machines: Array<{ url: string; addresses?: ReadonlyArray<object> }>;
+      };
+      known.machines[0]!.url = urls[0]!;
+      known.machines[0]!.addresses = urls.map((address) => ({
+        url: address,
+        route: "direct",
+        order: 0,
+      }));
+      NodeFS.writeFileSync(file, JSON.stringify(known), { mode: 0o600 });
+    };
+    const savedUrls = () =>
+      (
+        JSON.parse(NodeFS.readFileSync(file, "utf8")) as {
+          machines: ReadonlyArray<{ addresses: ReadonlyArray<{ url: string }> }>;
+        }
+      ).machines[0]?.addresses.map((address) => address.url);
+
+    withAddresses([dead, otherUrl, url]);
+    const ran = await un(b, "run", "--machine", "a", "themes.list");
+    const kept = savedUrls();
+    withAddresses([dead, alsoDead]);
+    const unreached = await un(b, "run", "--machine", "a", "themes.list");
+
+    expect({ ran: { code: ran.code, stderr: ran.stderr }, kept, unreached }).toEqual({
+      ran: {
+        code: 0,
+        stderr: `Another machine answers at ${otherUrl} now, so it is no longer saved for a.\n`,
+      },
+      kept: [dead, url],
+      unreached: {
+        code: 1,
+        stdout: "",
+        stderr: `Can't reach a at any saved address (${dead}, ${alsoDead}). If its address changed, run \`un connect <new address>\`; the pairing is kept.\n`,
+      },
+    });
+  });
+
+  it("connects to a machine it already paired with at its new address, sending no code, and saves the address", async () => {
+    const { a, b } = await paired("read-only");
+    const devices = Effect.map(
+      invoke("machines.devices"),
+      (listed) => (listed as { devices: ReadonlyArray<{ id: string; pairedAt: number }> }).devices,
+    );
+    const before = await a.run(devices);
+    const moved = await freePort();
+    await a.run(listenOn(moved));
+    const stale = await un(b, "run", "--machine", "a", "themes.list");
+    const again = await un(b, "connect", `127.0.0.1:${moved}`);
+    const ran = await un(b, "run", "--machine", "a", "themes.list");
+    const known = JSON.parse(NodeFS.readFileSync(NodePath.join(b, "machines.json"), "utf8")) as {
+      machines: ReadonlyArray<{ alias: string; url: string }>;
+    };
+
+    expect({
+      stale: stale.code,
+      again,
+      ran: ran.code,
+      devices: await a.run(devices),
+      known: known.machines.map(({ alias, url }) => ({ alias, url })),
+    }).toEqual({
+      stale: 1,
+      again: { code: 0, stdout: "Already paired with a; its address is updated.\n", stderr: "" },
+      ran: 0,
+      devices: before,
+      known: [{ alias: "a", url: `ws://127.0.0.1:${moved}/ws` }],
+    });
   });
 
   it("ends at once on Ctrl-C or SIGTERM while a server takes the connection and says nothing", async () => {
@@ -1112,11 +1195,19 @@ describe("a relay in the middle", () => {
       const b = newHome("b");
       const wrongFingerprint = await connectWith(b, url, altered);
       const throughRelay = await connectWith(b, relay.url, code);
+      const sentToRelay = relay.fromDevice.length;
       const pairedBefore = await a.run(pairedDevices);
       const real = await connectWith(b, url, code, "--as", "a");
       const again = await connectWith(newHome("c"), url, code);
 
-      expect({ wrongFingerprint, throughRelay, pairedBefore, real: real.code, again }).toEqual({
+      expect({
+        wrongFingerprint,
+        throughRelay,
+        sentToRelay,
+        pairedBefore,
+        real: real.code,
+        again,
+      }).toEqual({
         wrongFingerprint: {
           code: 1,
           stdout: "",
@@ -1131,6 +1222,7 @@ describe("a relay in the middle", () => {
           stdout: "",
           stderr: expect.stringContaining(`key ${middle.id}, expected the code's ${fingerprint}`),
         },
+        sentToRelay: 0,
         pairedBefore: 0,
         real: 0,
         again: {
@@ -1151,11 +1243,12 @@ describe("a relay in the middle", () => {
     );
     const file = NodePath.join(b, "machines.json");
     const known = JSON.parse(NodeFS.readFileSync(file, "utf8")) as {
-      machines: Array<{ url: string; id: string }>;
+      machines: Array<{ url: string; id: string; addresses?: Array<object> }>;
     };
     const relay = await terminating(known.machines[0]!.url, middle);
     try {
       known.machines[0]!.url = relay.url;
+      known.machines[0]!.addresses = [{ url: relay.url, route: "direct", order: 0 }];
       NodeFS.writeFileSync(file, JSON.stringify(known), { mode: 0o600 });
       const ran = await un(b, "run", "--machine", "a", "themes.list");
 

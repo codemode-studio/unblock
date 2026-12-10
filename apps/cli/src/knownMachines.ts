@@ -12,15 +12,43 @@ export const Alias = Schema.String.pipe(
 );
 export type Alias = typeof Alias.Type;
 
+/** Where the machine was reached or says it can be, by the route that makes it reachable. */
+export const SavedAddress = Schema.Struct({
+  url: Schema.String,
+  route: Schema.String,
+  order: Schema.Int,
+});
+export type SavedAddress = typeof SavedAddress.Type;
+
 export const KnownMachine = Schema.Struct({
   alias: Alias,
   /** The key the machine proved when this device paired, its pin from then on. */
   id: MachineId,
+  /** The first of `addresses`, kept for files written before them. */
   url: Schema.String,
+  /** Every address to try, best first. */
+  addresses: Schema.optional(Schema.Array(SavedAddress)),
   level: AccessLevel,
   pairedAt: Schema.Int,
 });
 export type KnownMachine = typeof KnownMachine.Type;
+
+/** The addresses to try for `machine`, best first; a record from before addresses has its one URL. */
+export const addressesOf = (machine: KnownMachine): ReadonlyArray<SavedAddress> =>
+  machine.addresses === undefined || machine.addresses.length === 0
+    ? [{ url: machine.url, route: "direct", order: 0 }]
+    : machine.addresses;
+
+/** `machine` keeping only `addresses`, in order, its `url` the first. */
+export const withAddresses = (
+  machine: KnownMachine,
+  addresses: ReadonlyArray<SavedAddress>,
+): KnownMachine => {
+  const kept = addresses.filter(
+    (address, index) => addresses.findIndex((other) => other.url === address.url) === index,
+  );
+  return { ...machine, url: kept[0]?.url ?? machine.url, addresses: kept };
+};
 
 const KnownMachinesFile = Schema.Struct({
   version: Schema.Literal(1),
@@ -123,7 +151,10 @@ const write = (path: string, contents: KnownMachinesFile) =>
       }),
   });
 
-/** The machine saved as `target`, by its alias or by its address. */
+const has = (machine: KnownMachine, url: string) =>
+  addressesOf(machine).some((address) => address.url === url);
+
+/** The machine saved as `target`, by its alias or by any of its addresses. */
 export const find = (path: string, target: string) =>
   Effect.gen(function* () {
     const { machines } = yield* read(path);
@@ -131,31 +162,37 @@ export const find = (path: string, target: string) =>
     if (byAlias !== undefined) return byAlias;
     if (Schema.is(Alias)(target)) return yield* new MachineNotKnown({ target });
     const url = yield* urlOf(target);
-    const byUrl = machines.find((machine) => machine.url === url);
+    const byUrl = machines.find((machine) => has(machine, url));
     if (byUrl === undefined) return yield* new MachineNotKnown({ target });
     return byUrl;
   });
 
-/** The alias this home already uses for the machine with key `id`, if any. */
-export const aliasOf = (path: string, id: KnownMachine["id"]) =>
-  Effect.map(read(path), ({ machines }) => machines.find((other) => other.id === id)?.alias);
+/** Every machine this home paired with. */
+export const all = (path: string) => Effect.map(read(path), ({ machines }) => machines);
 
 /**
- * Saves `machine` in place of any record of the same machine or address, so
- * neither can be found twice, and gives the other aliases it replaced.
+ * Saves `machine` in place of the record with its key, and takes its
+ * addresses from every other record, so no address finds two machines. A
+ * record left with no address goes. Gives the other aliases that went.
  */
 export const save = (path: string, machine: KnownMachine) =>
   Effect.gen(function* () {
     const { machines } = yield* read(path);
-    const same = (other: KnownMachine) => other.id === machine.id || other.url === machine.url;
-    if (machines.some((other) => other.alias === machine.alias && !same(other))) {
+    const urls = new Set(addressesOf(machine).map((address) => address.url));
+    const others = machines.flatMap((other) => {
+      if (other.id === machine.id) return [];
+      const left = addressesOf(other).filter((address) => !urls.has(address.url));
+      return left.length === 0
+        ? []
+        : [left.length === addressesOf(other).length ? other : withAddresses(other, left)];
+    });
+    const gone = machines.filter(
+      (other) =>
+        other.alias !== machine.alias && !others.some((kept) => kept.alias === other.alias),
+    );
+    if (others.some((other) => other.alias === machine.alias)) {
       return yield* new AliasTaken({ alias: machine.alias });
     }
-    yield* write(path, {
-      version: 1,
-      machines: [...machines.filter((other) => !same(other)), machine],
-    });
-    return machines
-      .filter((other) => same(other) && other.alias !== machine.alias)
-      .map((other) => other.alias);
+    yield* write(path, { version: 1, machines: [...others, machine] });
+    return gone.map((other) => other.alias);
   });

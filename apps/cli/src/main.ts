@@ -6,14 +6,20 @@ import { AccessLevel } from "@unblock/contracts/caller";
 import {
   DeviceName,
   DeviceState,
+  type KeyId,
   ListenAddress,
+  NearbyMachine,
+  type Open,
   PairingCode,
   PendingRequest,
+  RouteAddress,
+  RouteState,
 } from "@unblock/contracts/machine";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Cause from "effect/Cause";
 import * as Console from "effect/Console";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
@@ -72,14 +78,13 @@ const machineFlag = Flag.String("machine").pipe(
   Flag.optional,
 );
 
-/** Runs `self` against this machine's kernel, or the paired machine `machine` names. */
-const withKernel =
-  (machine: Option.Option<string>) =>
+/** Runs `self` against the kernel `target` names, or this machine's. */
+const onKernel =
+  (target: Option.Option<string>) =>
   <A, E extends { readonly _tag: string; readonly message: string }, R>(
     self: Effect.Effect<A, E, R>,
-  ) => {
-    const target = chosenMachine(machine);
-    return self.pipe(
+  ) =>
+    self.pipe(
       Effect.provide(kernelClient(target)),
       Effect.scoped,
       Effect.catchIf(
@@ -92,9 +97,15 @@ const withKernel =
           ? lost(target)
           : Effect.failCause(cause),
       ),
-      reported,
     );
-  };
+
+/** Runs `self` against this machine's kernel, or the paired machine `machine` names. */
+const withKernel =
+  (machine: Option.Option<string>) =>
+  <A, E extends { readonly _tag: string; readonly message: string }, R>(
+    self: Effect.Effect<A, E, R>,
+  ) =>
+    self.pipe(onKernel(chosenMachine(machine)), reported);
 
 const invoke = <A>(id: string, input: unknown, output: Schema.Codec<A, unknown>) =>
   Effect.gen(function* () {
@@ -206,7 +217,13 @@ const Pairing = Schema.Struct({
   level: AccessLevel,
   expiresAt: Schema.Number,
   url: Schema.optional(Schema.String),
+  addresses: Schema.optional(Schema.Array(RouteAddress)),
 });
+
+const isLoopback = (url: string) => {
+  const host = URL.canParse(url) ? new URL(url).hostname.replace(/^\[(.*)\]$/, "$1") : "";
+  return host === "localhost" || host === "::1" || host.startsWith("127.");
+};
 
 const Listening = Schema.Struct({ value: ListenAddress });
 
@@ -233,6 +250,11 @@ const pairCommand = Command.make("pair", {
       yield* Console.log(
         `Pairs one device at ${pairing.level} until ${timeOf(pairing.expiresAt)}.`,
       );
+      const addresses = pairing.addresses ?? [];
+      const best = addresses.find((address) => !isLoopback(address.url)) ?? addresses[0];
+      if (best !== undefined && best.route !== "direct") {
+        return yield* Console.log(`On the device: un connect ${printable(best.url)}`);
+      }
       if (pairing.url === undefined) {
         return yield* Console.error(
           "This machine isn't listening for devices. Turn it on in the machines.listen setting.",
@@ -257,6 +279,7 @@ const pairCommand = Command.make("pair", {
 );
 
 const Waiting = Schema.Struct({ requests: Schema.Array(PendingRequest) });
+const Routes = Schema.Struct({ routes: Schema.optional(Schema.Array(RouteState)) });
 
 const approveCommand = Command.make("approve", {
   request: Argument.String("request").pipe(
@@ -280,13 +303,25 @@ const approveCommand = Command.make("approve", {
     Effect.gen(function* () {
       if (Option.isNone(request)) {
         const { requests } = yield* invoke("machines.devices", {}, Waiting);
-        if (requests.length === 0) yield* Console.error("No device is waiting for approval.");
+        if (requests.length === 0)
+          return yield* Console.error("No device is waiting for approval.");
+        const { routes = [] } = yield* invoke("machines.status", {}, Routes);
         for (const waiting of requests) {
+          const from = waiting.address === undefined ? "" : ` from ${waiting.address}`;
           yield* Console.log(
             printable(
-              `${waiting.id}  ${waiting.name}  ${waiting.phrase ?? "-"}  ${waiting.device}  ${waiting.route}  until ${timeOf(waiting.expiresAt)}`,
+              `${waiting.id}  ${JSON.stringify(waiting.name)}  phrase ${waiting.phrase ?? "-"}  via ${waiting.route}${from}  until ${timeOf(waiting.expiresAt)}  ${waiting.device}`,
             ),
           );
+          if (waiting.hint !== undefined) {
+            const title =
+              routes.find((route) => route.id === waiting.route)?.title ?? waiting.route;
+            yield* Console.log(
+              printable(
+                `    ${title} says: ${waiting.hint.replace(/\s+/g, " ")} (a hint, not proof; compare the phrase)`,
+              ),
+            );
+          }
         }
         return;
       }
@@ -307,7 +342,10 @@ const approveCommand = Command.make("approve", {
   ),
 );
 
-const Status = Schema.Struct({ name: Schema.String });
+const Status = Schema.Struct({
+  name: Schema.String,
+  addresses: Schema.optional(Schema.Array(RouteAddress)),
+});
 
 const aliasFrom = (name: string) =>
   name
@@ -316,9 +354,168 @@ const aliasFrom = (name: string) =>
     .replace(/^-+|-+$/g, "")
     .slice(0, 63) || "machine";
 
+/** The port a machine is reached on by default, the one routes listen on unless told otherwise. */
+const DEFAULT_PORT = 7300;
+
+const Nearby = Schema.Struct({
+  routes: Schema.Array(RouteState),
+  machines: Schema.Array(NearbyMachine),
+});
+
+const ago = (at: number) => {
+  const minutes = Math.round((Date.now() - at) / 60_000);
+  const [amount, unit] =
+    minutes < 60
+      ? [minutes, "minute"]
+      : minutes < 48 * 60
+        ? [Math.round(minutes / 60), "hour"]
+        : [Math.round(minutes / (24 * 60)), "day"];
+  return amount < 1 ? "just now" : `${amount} ${unit}${amount === 1 ? "" : "s"} ago`;
+};
+
+const portOf = (machine: NearbyMachine) => {
+  const url = machine.addresses.find((address) => address.startsWith("ws://"));
+  return url !== undefined && URL.canParse(url) ? new URL(url).port || "80" : "?";
+};
+
+const stateOf = (machine: NearbyMachine) => {
+  switch (machine.answers) {
+    case "unblock":
+      return "runs Unblock";
+    case "none":
+      return `no Unblock on port ${portOf(machine)}`;
+    case "other":
+      return `something else on port ${portOf(machine)}`;
+    case "no-answer":
+      return `no answer on port ${portOf(machine)}`;
+    case "offline":
+      return machine.lastSeen === undefined ? "offline" : `offline (seen ${ago(machine.lastSeen)})`;
+    case "not-probed":
+      return "not checked";
+  }
+};
+
+/** Why `un connect <name>` sends nothing to `machine`. */
+const notAnswering = (machine: NearbyMachine, route: RouteState | undefined) => {
+  const { name } = machine;
+  const title = route?.title ?? machine.route;
+  const port = portOf(machine);
+  switch (machine.answers) {
+    case "offline":
+      return `${name} is offline in ${title}${machine.lastSeen === undefined ? "" : ` (last seen ${ago(machine.lastSeen)})`}. Wake it or start ${title} there.`;
+    case "none":
+      return `${name} is on ${title} but nothing listens on port ${port}. Start Unblock there${route?.setting === undefined ? "" : ` and turn on ${route.setting}`}.`;
+    case "no-answer":
+      return `${name} didn't answer on port ${port} within 2 seconds. Unblock may not listen there, or ${title}'s access rules block the port.`;
+    case "other":
+      return `Something other than Unblock answers on ${name}:${port}. Nothing was sent to it. If Unblock uses another port there, run \`un connect ${name}:<port>\`.`;
+    default:
+      return `${name} has no address Unblock can check. Give one: \`un connect host:port\`.`;
+  }
+};
+
+const NO_ROUTE =
+  "No route can look for machines here. Turn on the tailscale extension, or give an address: `un connect host:port`.";
+
+const padded = (rows: ReadonlyArray<ReadonlyArray<string>>) => {
+  const widths = rows.reduce<Array<number>>(
+    (most, row) => row.map((cell, index) => Math.max(most[index] ?? 0, cell.length)),
+    [],
+  );
+  return rows.map((row) =>
+    `  ${row.map((cell, index) => cell.padEnd(widths[index] ?? 0)).join("  ")}`.trimEnd(),
+  );
+};
+
+/** Lists the machines this machine's routes see, each with what to run next. */
+const listNearby = Effect.gen(function* () {
+  const { routes, machines } = yield* invoke("machines.nearby", {}, Nearby).pipe(
+    onKernel(Option.none()),
+  );
+  if (routes.length === 0) return yield* usage(NO_ROUTE);
+  for (const route of routes) {
+    if (route.status._tag === "Unavailable") {
+      yield* Console.error(printable(`${route.title}: ${route.status.message}`));
+    }
+    const seen = machines.filter((machine) => machine.route === route.id);
+    if (seen.length === 0) continue;
+    yield* Console.log(printable(`Machines on ${route.title}:`));
+    for (const line of padded(
+      seen.map((machine) => [
+        machine.name,
+        stateOf(machine),
+        machine.answers === "unblock" ? `un connect ${machine.name} --request` : "",
+      ]),
+    )) {
+      yield* Console.log(printable(line));
+    }
+  }
+  if (machines.length > 0) return;
+  if (routes.every((route) => route.status._tag === "Unavailable")) {
+    return yield* Effect.sync(() => {
+      process.exitCode = 1;
+    });
+  }
+  yield* Console.error(
+    printable(`No machines on ${routes.map((route) => route.title).join(" or ")}.`),
+  );
+});
+
+const typed = (url: string) => ({ urls: [url], route: "given" });
+
+/**
+ * Where to dial `target`: its URL when it has a port, or the addresses of the
+ * machine of that name a route sees, when it answers as Unblock. One that
+ * doesn't answer gets nothing sent. A name no route knows, or any name while
+ * no kernel runs here, is tried on the default port.
+ */
+const urlsFor = (target: string) =>
+  Effect.gen(function* () {
+    if (target.includes(":") || target.includes("/")) {
+      return typed(yield* KnownMachines.urlOf(target));
+    }
+    const found = yield* invoke("machines.nearby", { name: target }, Nearby).pipe(
+      onKernel(Option.none()),
+      Effect.option,
+    );
+    const machines = Option.match(found, { onNone: () => [], onSome: (nearby) => nearby.machines });
+    const answering = machines.find((machine) => machine.answers === "unblock");
+    if (answering !== undefined) {
+      return {
+        urls: answering.addresses.filter((address) => address.startsWith("ws://")),
+        route: answering.route,
+      };
+    }
+    const first = machines[0];
+    if (first !== undefined && Option.isSome(found)) {
+      return yield* usage(
+        notAnswering(
+          first,
+          found.value.routes.find((route) => route.id === first.route),
+        ),
+      );
+    }
+    return typed(yield* KnownMachines.urlOf(`${target}:${DEFAULT_PORT}`));
+  });
+
+/**
+ * The machine's own addresses, after the one this device reached it at by
+ * `route` when the machine doesn't list it, as it leaves out loopback ones.
+ */
+const addressesAfter = (url: string, route: string, listed: ReadonlyArray<RouteAddress>) =>
+  listed.some((address) => address.url === url) ? listed : [{ url, route, order: 0 }, ...listed];
+
+const waiting = (phrase: string) =>
+  Console.error(
+    `Compare this phrase on the machine: ${phrase}\nWaiting for its owner to approve this device.`,
+  );
+
 const connectCommand = Command.make("connect", {
   address: Argument.String("address").pipe(
-    Argument.withDescription("The machine's address: host:port or ws://host:port/ws."),
+    Argument.withDescription(
+      "The machine: host:port, ws://host:port/ws, or a name a route sees. Without it, list the machines the routes see.",
+    ),
+    Argument.optional,
   ),
   request: Flag.Boolean("request").pipe(
     Flag.withDescription("Ask the machine's owner to approve this device."),
@@ -334,11 +531,11 @@ const connectCommand = Command.make("connect", {
   ),
 }).pipe(
   Command.withDescription(
-    "Pair this device with another machine, with a code from `un pair` there (asked for, piped in, or in UNBLOCK_PAIRING_CODE) or by asking its owner.",
+    "Pair this device with another machine, with a code from `un pair` there (asked for, piped in, or in UNBLOCK_PAIRING_CODE) or by asking its owner. A machine already paired is connected to, and its address updated.",
   ),
   Command.withHandler(({ address, request, alias, name }) =>
     Effect.gen(function* () {
-      const url = yield* KnownMachines.urlOf(address);
+      if (Option.isNone(address)) return yield* listNearby;
       const device = yield* Schema.decodeUnknownEffect(DeviceName)(
         Option.getOrElse(name, () => NodeOS.hostname()),
       ).pipe(
@@ -355,56 +552,109 @@ const connectCommand = Command.make("connect", {
             ),
           ),
       });
+      const { urls, route } = yield* urlsFor(address.value);
       const paths = resolvePaths();
       const key = yield* Identity.load(paths.clientKey);
-      const connected = request
-        ? yield* Remote.connect({
-            url,
-            key,
-            pin: { _tag: "Phrase" },
-            open: { _tag: "Request", name: device },
-            waiting: (phrase) =>
-              Console.error(
-                `Compare this phrase on the machine: ${phrase}\nWaiting for its owner to approve this device.`,
-              ),
-          })
-        : yield* pairingCode.pipe(
-            Effect.flatMap(Schema.decodeUnknownEffect(PairingCode)),
-            Effect.mapError((error) =>
-              error._tag === "CodeNotGiven"
-                ? error
-                : usage("That isn't a pairing code. Copy it whole from `un pair` on the machine."),
-            ),
-            Effect.flatMap((valid) =>
-              Remote.connect({
-                url,
+      const known = yield* KnownMachines.all(paths.knownMachines);
+      const knownAs = (kernel: string) => known.find((machine) => machine.id === kernel);
+      const asking: Open = { _tag: "Request", name: device };
+
+      const attempt = (url: string, reachWithin: Duration.Input | undefined) => {
+        let proven: KeyId | undefined;
+        return Remote.connect({
+          url,
+          key,
+          pin: { _tag: "Phrase" },
+          open: (kernel) => {
+            proven = kernel;
+            if (knownAs(kernel) !== undefined) return { _tag: "Connect" };
+            return request ? asking : undefined;
+          },
+          reachWithin,
+          waiting,
+        }).pipe(
+          Effect.map((connected) => ({ ...connected, url })),
+          Effect.catchIf(
+            (error) =>
+              error._tag === "RemoteRefused" &&
+              (error.reason === "unpaired" || error.reason === "expired") &&
+              proven !== undefined &&
+              knownAs(proven) !== undefined,
+            () => Effect.fail(new Remote.Declined({ url, kernel: proven ?? "" })),
+          ),
+        );
+      };
+      const found = yield* Remote.firstOf(
+        urls,
+        attempt,
+        (error) => error._tag === "CantReach",
+      ).pipe(Effect.catchTag("Declined", (declined) => Effect.succeed(declined)));
+      if (found._tag === "Unreached") {
+        return yield* found.passed.at(-1)?.error ?? new Remote.CantReach({ url: urls[0] ?? "" });
+      }
+      const connected =
+        found._tag === "Reached"
+          ? found.value
+          : request
+            ? yield* Remote.connect({
+                url: found.url,
                 key,
-                pin: { _tag: "Code", fingerprint: valid.split("-")[1] ?? "" },
-                open: { _tag: "Redeem", code: valid, name: device },
-              }),
-            ),
-          );
+                pin: { _tag: "Key", id: found.kernel },
+                open: asking,
+                waiting,
+              }).pipe(Effect.map((reached) => ({ ...reached, url: found.url })))
+            : yield* pairingCode.pipe(
+                Effect.flatMap(Schema.decodeUnknownEffect(PairingCode)),
+                Effect.mapError((error) =>
+                  error._tag === "CodeNotGiven"
+                    ? error
+                    : usage(
+                        "That isn't a pairing code. Copy it whole from `un pair` on the machine.",
+                      ),
+                ),
+                Effect.flatMap((valid) =>
+                  Remote.connect({
+                    url: found.url,
+                    key,
+                    pin: { _tag: "Code", fingerprint: valid.split("-")[1] ?? "" },
+                    open: { _tag: "Redeem", code: valid, name: device },
+                  }),
+                ),
+                Effect.map((reached) => ({ ...reached, url: found.url })),
+              );
+
       const status = yield* invoke("machines.status", {}, Status).pipe(
         Effect.provide(Layer.succeedContext(connected.client)),
         Effect.option,
       );
       const machineName = Option.match(status, {
-        onNone: () => new URL(url).hostname,
+        onNone: () => new URL(connected.url).hostname,
         onSome: (answer) => answer.name,
       });
-      const saved =
-        chosenAlias ??
-        (yield* KnownMachines.aliasOf(paths.knownMachines, connected.kernel)) ??
-        aliasFrom(machineName);
-      const replaced = yield* KnownMachines.save(paths.knownMachines, {
-        alias: saved,
-        id: connected.kernel,
-        url,
-        level: connected.accepted.level,
-        pairedAt: Date.now(),
-      });
+      const before = knownAs(connected.kernel);
+      const again = connected.opened._tag === "Connect" && before !== undefined;
+      const saved = chosenAlias ?? before?.alias ?? aliasFrom(machineName);
+      const replaced = yield* KnownMachines.save(
+        paths.knownMachines,
+        KnownMachines.withAddresses(
+          {
+            alias: saved,
+            id: connected.kernel,
+            url: connected.url,
+            level: connected.accepted.level,
+            pairedAt: again ? before.pairedAt : Date.now(),
+          },
+          addressesAfter(
+            connected.url,
+            route,
+            Option.match(status, { onNone: () => [], onSome: (answer) => answer.addresses ?? [] }),
+          ),
+        ),
+      );
       yield* Console.log(
-        `Paired with ${printable(machineName)} as ${saved}, at ${connected.accepted.level}. Use it with --machine ${saved}.`,
+        again
+          ? `Already paired with ${saved}; its address is updated.`
+          : `Paired with ${printable(machineName)} as ${saved}, at ${connected.accepted.level}. Use it with --machine ${saved}.`,
       );
       for (const old of replaced) {
         yield* Console.log(`It replaces ${old}, saved here for the same machine or address.`);
