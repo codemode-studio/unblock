@@ -50,19 +50,29 @@ const asked = (question: string) =>
   });
 
 /**
- * The pairing code, kept out of the process list: from `UNBLOCK_PAIRING_CODE`
- * when it is set, from stdin when that is not a terminal, and otherwise
- * typed at a prompt that does not echo.
+ * The pairing code given without asking, kept out of the process list: from
+ * `UNBLOCK_PAIRING_CODE` when it is set, or from stdin when that is not a
+ * terminal. Undefined when neither holds one.
  */
-export const pairingCode = Effect.suspend(() => {
+export const givenCode = Effect.suspend(() => {
   const fromEnvironment = process.env.UNBLOCK_PAIRING_CODE?.trim();
-  const read =
-    fromEnvironment !== undefined && fromEnvironment !== ""
-      ? Effect.succeed(fromEnvironment)
-      : process.stdin.isTTY
-        ? asked("Pairing code from `un pair` on the machine: ")
-        : piped;
-  return Effect.flatMap(read, (code) =>
-    code === "" ? Effect.fail(new CodeNotGiven()) : Effect.succeed(code),
+  if (fromEnvironment !== undefined && fromEnvironment !== "") {
+    return Effect.succeed<string | undefined>(fromEnvironment);
+  }
+  if (process.stdin.isTTY) return Effect.succeed(undefined);
+  return piped.pipe(
+    Effect.map((code) => (code === "" ? undefined : code)),
+    Effect.orElseSucceed(() => undefined),
   );
 });
+
+/** The pairing code typed at a prompt that does not echo, when stdin is a terminal. */
+export const typedCode = Effect.suspend(() =>
+  process.stdin.isTTY
+    ? asked("Pairing code from `un pair` on the machine: ").pipe(
+        Effect.flatMap((code) =>
+          code === "" ? Effect.fail(new CodeNotGiven()) : Effect.succeed(code),
+        ),
+      )
+    : Effect.fail(new CodeNotGiven()),
+);

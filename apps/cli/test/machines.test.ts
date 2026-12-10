@@ -979,22 +979,42 @@ describe("the un command as a remote client", () => {
     });
   });
 
-  it("connects again to a known machine without pairing it again, under a new alias in place of its old record, and says so", async () => {
+  it("pairs a known machine again with a piped code or a request, widening its level under a new alias in place of its old record, and says so", async () => {
     const { a, b, url } = await paired("read-only");
-    const { code } = (await a.run(invoke("machines.pair"))) as { code: string };
-    const again = await connectWith(b, url, code, "--as", "home");
+    const { code } = (await a.run(invoke("machines.pair", { level: "auto" }))) as { code: string };
+    const withCode = await connectWith(b, url, code, "--as", "home");
+    const asking = running(b, "connect", url, "--request");
+    await asking.stderr();
+    const listed = Option.getOrThrow(await a.run(firstAccess)).item as {
+      requests: ReadonlyArray<{ id: string }>;
+    };
+    await a.run(
+      invoke("machines.approve", { request: listed.requests[0]?.id, level: "full-access" }),
+    );
+    await asking.exited;
+    const requested = await asking.stdout();
+    const devices = (await a.run(invoke("machines.devices"))) as {
+      devices: ReadonlyArray<{ level: string }>;
+    };
     const known = JSON.parse(NodeFS.readFileSync(NodePath.join(b, "machines.json"), "utf8")) as {
-      machines: ReadonlyArray<{ alias: string }>;
+      machines: ReadonlyArray<{ alias: string; level: string }>;
     };
 
-    expect({ again, aliases: known.machines.map((machine) => machine.alias) }).toEqual({
-      again: {
+    expect({
+      withCode,
+      requested,
+      devices: devices.devices.map((device) => device.level),
+      known: known.machines.map(({ alias, level }) => ({ alias, level })),
+    }).toEqual({
+      withCode: {
         code: 0,
         stdout:
-          "Already paired with home; its address is updated.\nIt replaces a, saved here for the same machine or address.\n",
+          "Paired again with home, now at auto (was read-only).\nIt replaces a, saved here for the same machine or address.\n",
         stderr: "",
       },
-      aliases: ["home"],
+      requested: "Paired again with home, now at full-access (was auto).",
+      devices: ["full-access"],
+      known: [{ alias: "home", level: "full-access" }],
     });
   });
 

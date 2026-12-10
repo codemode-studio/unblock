@@ -33,7 +33,7 @@ import * as Identity from "./identity.ts";
 import { chosenMachine, kernelClient, lost } from "./kernel.ts";
 import * as KnownMachines from "./knownMachines.ts";
 import { mcp } from "./mcp.ts";
-import { pairingCode } from "./pairingCode.ts";
+import { givenCode, typedCode } from "./pairingCode.ts";
 import { resolvePaths } from "./paths.ts";
 import { printable } from "./printable.ts";
 import * as Remote from "./remote.ts";
@@ -537,7 +537,7 @@ const connectCommand = Command.make("connect", {
   ),
 }).pipe(
   Command.withDescription(
-    "Pair this device with another machine, with a code from `un pair` there (asked for, piped in, or in UNBLOCK_PAIRING_CODE) or by asking its owner. A machine already paired is connected to, and its address updated.",
+    "Pair this device with another machine, with a code from `un pair` there (asked for, piped in, or in UNBLOCK_PAIRING_CODE) or by asking its owner. A machine already paired is connected to and its address updated, unless a code or --request is given, which pairs it again at a new level.",
   ),
   Command.withHandler(({ address, request, alias, name }) =>
     Effect.gen(function* () {
@@ -564,6 +564,7 @@ const connectCommand = Command.make("connect", {
       const known = yield* KnownMachines.all(paths.knownMachines);
       const knownAs = (kernel: string) => known.find((machine) => machine.id === kernel);
       const asking: Open = { _tag: "Request", name: device };
+      const given = request ? undefined : yield* givenCode;
 
       const attempt = (url: string, reachWithin: Duration.Input | undefined) => {
         let proven: KeyId | undefined;
@@ -573,8 +574,10 @@ const connectCommand = Command.make("connect", {
           pin: { _tag: "Phrase" },
           open: (kernel) => {
             proven = kernel;
-            if (knownAs(kernel) !== undefined) return { _tag: "Connect" };
-            return request ? asking : undefined;
+            if (request) return asking;
+            return knownAs(kernel) !== undefined && given === undefined
+              ? { _tag: "Connect" }
+              : undefined;
           },
           reachWithin,
           waiting,
@@ -609,7 +612,7 @@ const connectCommand = Command.make("connect", {
                 open: asking,
                 waiting,
               }).pipe(Effect.map((reached) => ({ ...reached, url: found.url })))
-            : yield* pairingCode.pipe(
+            : yield* (given === undefined ? typedCode : Effect.succeed(given)).pipe(
                 Effect.flatMap(Schema.decodeUnknownEffect(PairingCode)),
                 Effect.mapError((error) =>
                   error._tag === "CodeNotGiven"
@@ -651,10 +654,15 @@ const connectCommand = Command.make("connect", {
         { url: connected.url, route, order: 0 },
         Option.match(status, { onNone: () => [], onSome: (answer) => answer.addresses ?? [] }),
       );
+      const level = connected.accepted.level;
       yield* Console.log(
         again
           ? `Already paired with ${saved}; its address is updated.`
-          : `Paired with ${printable(machineName)} as ${saved}, at ${connected.accepted.level}. Use it with --machine ${saved}.`,
+          : before === undefined
+            ? `Paired with ${printable(machineName)} as ${saved}, at ${level}. Use it with --machine ${saved}.`
+            : before.level === level
+              ? `Paired again with ${saved}, at ${level}.`
+              : `Paired again with ${saved}, now at ${level} (was ${before.level}).`,
       );
       for (const old of replaced) {
         yield* Console.log(`It replaces ${old}, saved here for the same machine or address.`);
