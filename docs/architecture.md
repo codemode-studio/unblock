@@ -3,13 +3,15 @@
 Status: build step 1 is implemented (the extension host, extension points,
 commands, themes, the protocol over a local socket and the `ade` command), and
 step 2 (access levels and callers, streams, the store, settings and secrets,
-`ade mcp` over stdio, the `extensions` extension). Of step 3, T3 Code's
-orchestration core is ported, the `threads` extension exposes it as commands
-and streams, and `agent-claude` runs real Claude Code turns through it. A
-thread's agent cannot reach our tools yet, and there are no worktrees or
-checkpoints. Everything else is the agreed design, not
-code. Interface sketches are not
-compiled; they show shape and naming.
+`ade mcp` over stdio, the `extensions` extension). Step 3 is implemented too:
+T3 Code's orchestration core is ported, the `threads` extension exposes it as
+commands and streams, `agent-claude` runs real Claude Code turns through it,
+a thread's agent calls our tools over MCP, and a thread in a Git repository
+runs in its own worktree with checkpoints. Of step 4, the first slice is
+implemented: a kernel's key, the listener for other devices, pairing and
+device levels, and the `ade` command as a remote client. Everything else is
+the agreed design, not code. Interface sketches are not compiled; they show
+shape and naming.
 
 ## The shape
 
