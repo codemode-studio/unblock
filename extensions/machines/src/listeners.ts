@@ -171,7 +171,8 @@ const open = (machine: Machine.Machine["Service"], bind: Wanted, scope: Scope.Sc
  * Every listener `machines` keeps: one for `machines.listen` when it is on,
  * and one for each distinct bind of each route that is Ready. A route's bind
  * on the port of a wildcard `machines.listen` of its family is served by that
- * listener; identical binds share one listener, named after the route. A
+ * listener; identical binds share one listener, named after its first owner,
+ * so `machines.listen`'s keeps its label and stays open as routes come and go. A
  * route's listeners close when it withdraws its contribution, and a failed
  * bind is tried again on the route's next exposure.
  */
@@ -228,7 +229,6 @@ export const make = (
           return;
         }
         found.owners.add(owner);
-        if (found.label === DIRECT) found.label = owner;
       };
       if (direct.value?.enabled === true) want(DIRECT, direct.value.host, direct.value.port);
       for (const entry of ordered()) {

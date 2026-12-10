@@ -157,4 +157,29 @@ describe("the listeners machines keeps for routes", () => {
       opened: ["127.0.0.1:7301 vorea"],
     });
   });
+
+  it("keeps machines.listen's listener its own when a route binds the same address: never relabelled or reopened, and the route Ready on it", async () => {
+    const machine = machineWith();
+    const result = await run(
+      Effect.gen(function* () {
+        const { listeners, exposure, setDirect } = yield* listenersOn(machine.service);
+        yield* setDirect({ enabled: true, host: "127.0.0.1", port: 7300 });
+        yield* SubscriptionRef.set(exposure, ready([{ host: "127.0.0.1", port: 7300 }]));
+        const shared = yield* routeWhen(listeners, (status) => status._tag === "Ready");
+        yield* SubscriptionRef.set(exposure, OFF);
+        yield* routeWhen(listeners, (status) => status._tag === "Off");
+        return { shared, listen: yield* listeners.listenStatus, closed: [...machine.closed] };
+      }),
+    );
+
+    expect({ ...result, opened: machine.opened }).toEqual({
+      shared: {
+        _tag: "Ready",
+        addresses: [{ route: "vorea", url: "ws://127.0.0.1:7300/ws", order: 30 }],
+      },
+      listen: { _tag: "Listening", url: "ws://127.0.0.1:7300/ws" },
+      opened: ["127.0.0.1:7300 direct"],
+      closed: [],
+    });
+  });
 });

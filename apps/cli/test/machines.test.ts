@@ -395,7 +395,7 @@ describe("routes to the machine", () => {
     expect(loaded.url).toMatch(/^ws:\/\/127\.0\.0\.1:[1-9]\d*\/ws$/);
   });
 
-  it("reports a route's taken port in the route's words, shares one listener with machines.listen on the same address, and gives it back when the route goes off", async () => {
+  it("reports a route's taken port in the route's words, serves a route on machines.listen's own listener at the same address, which keeps its label and its devices as the route goes off", async () => {
     const a = await startKernel("a");
     const taken = NodeNet.createServer();
     await new Promise<void>((resolve) => taken.listen(0, "127.0.0.1", resolve));
@@ -434,13 +434,18 @@ describe("routes to the machine", () => {
 
           yield* exposeLoopback(shared, false);
           yield* routesWhen((routes) => loopback(routes)?._tag === "Off");
-          yield* Effect.promise(() => device.closed);
           const again = yield* Effect.orDie(dial(url, client));
           yield* again.send('{"_tag":"Connect"}\n');
           yield* Effect.orDie(again.reply);
+          const connections = (
+            (yield* invoke("machines.devices")) as {
+              devices: ReadonlyArray<{ connections: number }>;
+            }
+          ).devices[0]?.connections;
           const afterwards = yield* lastRoute;
           again.ws.terminate();
-          return { blocked, url, listen, viaShared, afterwards };
+          device.ws.terminate();
+          return { blocked, url, listen, viaShared, connections, afterwards };
         }),
       );
 
@@ -452,7 +457,8 @@ describe("routes to the machine", () => {
         },
         url: `ws://127.0.0.1:${shared}/ws`,
         listen: { _tag: "Listening", url: `ws://127.0.0.1:${shared}/ws` },
-        viaShared: "loopback-route",
+        viaShared: "direct",
+        connections: 2,
         afterwards: "direct",
       });
     } finally {
