@@ -90,7 +90,7 @@ const withRuntime = <A, E>(
       baseDir,
       cwd: baseDir,
       environmentId,
-      adapters: [provider.adapter],
+      adapters: Effect.succeed([provider.adapter]),
       settings: Effect.succeed(DEFAULT_SERVER_SETTINGS),
       mcp: {
         issue: (request) =>

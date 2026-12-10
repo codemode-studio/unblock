@@ -9,10 +9,16 @@ import type {
 import * as IdAllocator from "@ade/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@ade/provider-core/server/McpProviderSessions";
 import type * as ProviderAdapter from "@ade/provider-core/server/ProviderAdapter";
+import * as ProviderEventLoggers from "@ade/provider-core/server/ProviderEventLoggers";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import type * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
+import type * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import type * as Path from "effect/Path";
+import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import type * as Scope from "effect/Scope";
 
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
 import * as ServerConfig from "../config.ts";
@@ -55,6 +61,7 @@ import * as OrchestrationCommandReceipts from "../persistence/OrchestrationComma
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as PreviewAgentActivity from "../preview/PreviewAgentActivity.ts";
+import * as PortScanner from "../preview/PortScanner.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
@@ -69,16 +76,38 @@ import * as TaskFolders from "../workspace/TaskFolders.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 
-export interface OrchestrationRuntimeOptions {
+export type AdapterHost =
+  | ChildProcessSpawner.ChildProcessSpawner
+  | FileSystem.FileSystem
+  | Path.Path
+  | SecureRandom.SecureRandom
+  | IdAllocator.IdAllocatorV2
+  | McpProviderSessions.McpProviderSessions
+  | ProviderInstallationGate.ProviderInstallationGate
+  | ProviderEventLoggers.ProviderEventLoggers
+  | PortScanner.PortDiscovery
+  | ServerConfig.ServerConfig
+  | Scope.Scope;
+
+export interface OrchestrationRuntimeOptions<E> {
   readonly baseDir: string;
   readonly cwd: string;
   readonly environmentId: EnvironmentId;
-  readonly adapters: ReadonlyArray<ProviderAdapter.ProviderAdapterV2["Service"]>;
+  readonly adapters: Effect.Effect<
+    ReadonlyArray<ProviderAdapter.ProviderAdapterV2["Service"]>,
+    E,
+    AdapterHost
+  >;
   readonly settings: Effect.Effect<ServerSettingsValue, ServerSettingsError>;
-  readonly mcp: Pick<McpSessionRegistry.McpSessionRegistryShape, "issue" | "resolve">;
+  readonly mcp?: Pick<McpSessionRegistry.McpSessionRegistryShape, "issue" | "resolve">;
 }
 
-export const layer = (options: OrchestrationRuntimeOptions) => {
+const noMcpServer: Pick<McpSessionRegistry.McpSessionRegistryShape, "issue" | "resolve"> = {
+  issue: () => Effect.die(new Error("This runtime gives agents no MCP server.")),
+  resolve: () => Effect.undefined,
+};
+
+export const layer = <E>(options: OrchestrationRuntimeOptions<E>) => {
   const layerPlatform = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
   const layerConfig = ServerConfig.layer(options.cwd, options.baseDir);
   const layerDatabase = Layer.unwrap(
@@ -90,7 +119,19 @@ export const layer = (options: OrchestrationRuntimeOptions) => {
   const layerSettings = Layer.succeed(ServerSettings.ServerSettingsService, {
     getSettings: options.settings,
   });
-  const layerRegistry = ProviderAdapterRegistry.layerFromAdapters(options.adapters);
+  const layerAdapterHost = Layer.mergeAll(
+    IdAllocator.layer,
+    McpProviderSessions.layer,
+    ProviderInstallationGate.layer,
+    Layer.succeed(
+      ProviderEventLoggers.ProviderEventLoggers,
+      ProviderEventLoggers.NoOpProviderEventLoggers,
+    ),
+    PortScanner.layer,
+  );
+  const layerRegistry = ProviderAdapterRegistry.layerFromAdaptersEffect(options.adapters).pipe(
+    Layer.provide(layerAdapterHost),
+  );
 
   const layerEventInfrastructure = Layer.mergeAll(
     OrchestrationEventStore.layer,
@@ -135,7 +176,9 @@ export const layer = (options: OrchestrationRuntimeOptions) => {
   const layerCommandOutputHub = CommandOutputHub.layer.pipe(
     Layer.provide(Layer.merge(layerEventSink, ProjectionStore.layer)),
   );
-  const layerProviderSessionManager = ProviderSessionManager.layer.pipe(
+  const layerProviderSessionManager = ProviderSessionManager.layerWithOptions({
+    configureMcp: options.mcp !== undefined,
+  }).pipe(
     Layer.provide(
       Layer.mergeAll(
         layerCommandOutputHub,
@@ -147,7 +190,7 @@ export const layer = (options: OrchestrationRuntimeOptions) => {
         ProviderInstallationGate.layer,
         ThreadCommandExecutor.layer,
         McpProviderSessions.layer,
-        McpSessionRegistry.layer(options.mcp),
+        McpSessionRegistry.layer(options.mcp ?? noMcpServer),
       ),
     ),
   );
