@@ -189,6 +189,16 @@ const runFixtureProvider = Effect.fn("runOrchestratorReplayFixture")(function* <
       ? { ...input.driver.modelSelection, model: finalModel.model }
       : input.driver.modelSelection,
   );
+  if (projection.runs.some((run) => run.status === "completed")) {
+    const threadStartCheckpoint = projection.checkpoints.find(
+      (checkpoint) => checkpoint.ordinalWithinScope === 0 && checkpoint.appRunOrdinal === null,
+    );
+    assert.isDefined(
+      threadStartCheckpoint,
+      "completed threads must retain an addressable thread-start checkpoint",
+    );
+    assert.equal(threadStartCheckpoint.status, "ready");
+  }
   return result;
 });
 

@@ -168,5 +168,8 @@ export default defineConfig({
     env: { TMPDIR: TEST_TMP, CLAUDE_CODE_TASK_LIST_ID: "", ...TEST_GIT_ENV },
     exclude: ["**/node_modules/**", "**/dist/**", "refs/**", ".claude/**"],
     retry: 0,
+    // Ported tests run real git and SQLite; upstream gives them two minutes under parallel load.
+    testTimeout: 120_000,
+    hookTimeout: 120_000,
   },
 });

@@ -22,7 +22,12 @@ export interface ServerDerivedPaths {
 export class ServerConfig extends Context.Service<
   ServerConfig,
   ServerDerivedPaths & { readonly cwd: string; readonly baseDir: string }
->()("ade/config/ServerConfig") {}
+>()("ade/config/ServerConfig") {
+  static readonly layerTest = (
+    cwd: string,
+    baseDirOrPrefix: string | { readonly prefix: string },
+  ) => layerTest(cwd, baseDirOrPrefix);
+}
 
 export const deriveServerPaths = Effect.fn(function* (baseDir: string) {
   const { join } = yield* Path.Path;

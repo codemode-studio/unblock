@@ -76,6 +76,9 @@ import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.
 import * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import * as VcsAutomaticFetchInterval from "../vcs/VcsAutomaticFetchInterval.ts";
+import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
+import * as VcsProcess from "../vcs/VcsProcess.ts";
 import { layerThreadWorktreeRestore } from "../workspace/restoreMissingWorktree.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
@@ -233,6 +236,12 @@ export const layer = <E>(options: OrchestrationRuntimeOptions<E>) => {
     })),
   ).pipe(Layer.provide(layerLiveAdapters));
 
+  const layerVcs = Layer.mergeAll(GitVcsDriver.layer, VcsDriverRegistry.layer).pipe(
+    Layer.provideMerge(VcsProcess.layer),
+    Layer.provide(VcsAutomaticFetchInterval.layer.pipe(Layer.provide(layerSettings))),
+  );
+  const layerCheckpointStore = CheckpointStore.layer.pipe(Layer.provide(layerVcs));
+
   const layerEventInfrastructure = Layer.mergeAll(
     OrchestrationEventStore.layer,
     OrchestrationCommandReceipts.layer,
@@ -280,7 +289,7 @@ export const layer = <E>(options: OrchestrationRuntimeOptions<E>) => {
         IdAllocator.layer,
         ProjectionStore.layer,
         ThreadCommandExecutor.layer,
-        GitVcsDriver.layer,
+        layerVcs,
       ),
     ),
   );
@@ -472,7 +481,7 @@ export const layer = <E>(options: OrchestrationRuntimeOptions<E>) => {
     Layer.provide(layerStores),
     Layer.provide(
       Layer.mergeAll(
-        CheckpointStore.layer,
+        layerCheckpointStore,
         ProviderInstanceRegistry.layer([]),
         ProjectService.layer,
         ProjectSetupScriptRunner.layer,

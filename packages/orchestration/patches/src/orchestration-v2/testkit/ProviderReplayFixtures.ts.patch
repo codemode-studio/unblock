@@ -1,23 +1,6 @@
 --- a/src/orchestration-v2/testkit/ProviderReplayFixtures.ts
 +++ b/src/orchestration-v2/testkit/ProviderReplayFixtures.ts
-@@ -189,16 +189,6 @@ const runFixtureProvider = Effect.fn("runOrchestratorReplayFixture")(function* <
-       ? { ...input.driver.modelSelection, model: finalModel.model }
-       : input.driver.modelSelection,
-   );
--  if (projection.runs.some((run) => run.status === "completed")) {
--    const threadStartCheckpoint = projection.checkpoints.find(
--      (checkpoint) => checkpoint.ordinalWithinScope === 0 && checkpoint.appRunOrdinal === null,
--    );
--    assert.isDefined(
--      threadStartCheckpoint,
--      "completed threads must retain an addressable thread-start checkpoint",
--    );
--    assert.equal(threadStartCheckpoint.status, "ready");
--  }
-   return result;
- });
- 
-@@ -223,13 +213,19 @@ export function itRunsReplayFixtures<E>(
+@@ -223,13 +223,19 @@ export function itRunsReplayFixtures<E>(
    driver: string,
    run: (input: ReplayFixtureCase) => Effect.Effect<unknown, E>,
  ) {

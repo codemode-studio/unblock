@@ -120,6 +120,26 @@
       "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
     },
     {
+      "upstream": "apps/server/src/checkpointing/CheckpointDiffQuery.test.ts",
+      "local": "src/checkpointing/CheckpointDiffQuery.test.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/checkpointing/CheckpointDiffQuery.ts",
+      "local": "src/checkpointing/CheckpointDiffQuery.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/checkpointing/CheckpointStore.test.ts",
+      "local": "src/checkpointing/CheckpointStore.test.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/checkpointing/CheckpointStore.ts",
+      "local": "src/checkpointing/CheckpointStore.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
       "upstream": "apps/server/src/checkpointing/Diffs.test.ts",
       "local": "src/checkpointing/Diffs.test.ts",
       "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
@@ -282,6 +302,11 @@
       "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
     },
     {
+      "upstream": "apps/server/src/orchestration-v2/CheckpointCaptureService.test.ts",
+      "local": "src/orchestration-v2/CheckpointCaptureService.test.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
       "upstream": "apps/server/src/orchestration-v2/CheckpointCaptureService.ts",
       "local": "src/orchestration-v2/CheckpointCaptureService.ts",
       "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
@@ -299,6 +324,11 @@
     {
       "upstream": "apps/server/src/orchestration-v2/CheckpointRollbackService.ts",
       "local": "src/orchestration-v2/CheckpointRollbackService.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/CheckpointScopeOwnership.test.ts",
+      "local": "src/orchestration-v2/CheckpointScopeOwnership.test.ts",
       "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
     },
     {
@@ -719,8 +749,7 @@
     {
       "upstream": "apps/server/src/orchestration-v2/SteeringCompletion.integration.test.ts",
       "local": "src/orchestration-v2/SteeringCompletion.integration.test.ts",
-      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136",
-      "patch": "Skips 9 cases: two need Git checkpoints; seven rely on a Git checkpoint capture keeping drain() busy until the queue reactor starts the next run."
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
     },
     {
       "upstream": "apps/server/src/orchestration-v2/SubagentProjection.test.ts",
@@ -951,7 +980,7 @@
       "upstream": "apps/server/src/orchestration-v2/testkit/ProviderReplayFixtures.ts",
       "local": "src/orchestration-v2/testkit/ProviderReplayFixtures.ts",
       "commit": "c3c0c17bf48d490379badcf65b8960048fc29136",
-      "patch": "Drops the shared thread-start checkpoint check (Git checkpoints are not in this build) and skips claude_background_subagent_after_root (background subagent wake ordering, outside the first slice)."
+      "patch": "Skips claude_background_subagent_after_root (background subagent wake ordering, outside the first slice)."
     },
     {
       "upstream": "apps/server/src/orchestration-v2/testkit/ProviderReplayHarness.ts",
@@ -3302,7 +3331,7 @@
       "upstream": "apps/server/src/vcs/GitVcsDriver.ts",
       "local": "src/vcs/GitVcsDriver.ts",
       "commit": "c3c0c17bf48d490379badcf65b8960048fc29136",
-      "patch": "Cut edge: inlines isMissingExecutable from source-control-core (code hosts are not in this build)."
+      "patch": "Cut edge: inlines isMissingExecutable from source-control-core (code hosts are not in this build). Names: checkpoint commits are by ADE <ade@localhost>, not a GitHub noreply address the renames would give to someone else's account."
     },
     {
       "upstream": "apps/server/src/vcs/GitVcsDriverCore.test.ts",
@@ -3423,11 +3452,6 @@
     }
   ],
   "standins": [
-    {
-      "upstream": "apps/server/src/checkpointing/CheckpointStore.ts",
-      "local": "src/checkpointing/CheckpointStore.ts",
-      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
-    },
     {
       "upstream": "apps/server/src/config.ts",
       "local": "src/config.ts",
