@@ -66,6 +66,7 @@ import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as PreviewAgentActivity from "../preview/PreviewAgentActivity.ts";
 import * as PortScanner from "../preview/PortScanner.ts";
+import * as ProviderProcesses from "../process/providerProcesses.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
@@ -210,6 +211,7 @@ export const layer = <E>(options: OrchestrationRuntimeOptions<E>) => {
       ProviderEventLoggers.NoOpProviderEventLoggers,
     ),
     PortScanner.layer,
+    ProviderProcesses.layer,
   );
   const layerLiveAdapters = Layer.effect(
     LiveAdapters,
