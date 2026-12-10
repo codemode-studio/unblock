@@ -21,6 +21,8 @@ import * as Cause from "effect/Cause";
 import * as Console from "effect/Console";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
@@ -40,6 +42,9 @@ import * as Remote from "./remote.ts";
 import { serve } from "./serve.ts";
 
 const VERSION = "0.0.0";
+
+/** How long a pipe on stdin gets to give a code once the machine proved a key this home paired with. */
+const KNOWN_CODE_WAIT = "1 second";
 
 class InputNotJson extends Schema.TaggedError<InputNotJson>()("InputNotJson", {}) {
   override get message() {
@@ -564,7 +569,8 @@ const connectCommand = Command.make("connect", {
       const known = yield* KnownMachines.all(paths.knownMachines);
       const knownAs = (kernel: string) => known.find((machine) => machine.id === kernel);
       const asking: Open = { _tag: "Request", name: device };
-      const given = request ? undefined : yield* givenCode;
+      const reading = request ? undefined : yield* Effect.forkScoped(givenCode);
+      let refused = false;
 
       const attempt = (url: string, reachWithin: Duration.Input | undefined) => {
         let proven: KeyId | undefined;
@@ -575,7 +581,11 @@ const connectCommand = Command.make("connect", {
           open: (kernel) => {
             proven = kernel;
             if (request) return asking;
-            return knownAs(kernel) !== undefined && given === undefined
+            const read = reading?.pollUnsafe();
+            return knownAs(kernel) !== undefined &&
+              read !== undefined &&
+              Exit.isSuccess(read) &&
+              read.value === undefined
               ? { _tag: "Connect" }
               : undefined;
           },
@@ -589,7 +599,10 @@ const connectCommand = Command.make("connect", {
               (error.reason === "unpaired" || error.reason === "expired") &&
               proven !== undefined &&
               knownAs(proven) !== undefined,
-            () => Effect.fail(new Remote.Declined({ url, kernel: proven ?? "" })),
+            () => {
+              refused = true;
+              return Effect.fail(new Remote.Declined({ url, kernel: proven ?? "" }));
+            },
           ),
         );
       };
@@ -601,36 +614,40 @@ const connectCommand = Command.make("connect", {
       if (found._tag === "Unreached") {
         return yield* found.passed.at(-1)?.error ?? new Remote.CantReach({ url: urls[0] ?? "" });
       }
+      const redeem = (url: string, code: string) =>
+        Schema.decodeUnknownEffect(PairingCode)(code).pipe(
+          Effect.mapError(() =>
+            usage("That isn't a pairing code. Copy it whole from `un pair` on the machine."),
+          ),
+          Effect.flatMap((valid) =>
+            Remote.connect({
+              url,
+              key,
+              pin: { _tag: "Code", fingerprint: valid.split("-")[1] ?? "" },
+              open: { _tag: "Redeem", code: valid, name: device },
+            }),
+          ),
+        );
+      const afterDeclined = Effect.fnUntraced(function* ({ url, kernel }: Remote.Declined) {
+        const pinned = (open: Open) =>
+          Remote.connect({ url, key, pin: { _tag: "Key", id: kernel }, open, waiting });
+        if (reading === undefined) return yield* pinned(asking);
+        const paired = knownAs(kernel) !== undefined && !refused;
+        const code = paired
+          ? yield* Fiber.join(reading).pipe(
+              Effect.timeoutOption(KNOWN_CODE_WAIT),
+              Effect.map(Option.getOrUndefined),
+              Effect.orElseSucceed(() => undefined),
+            )
+          : yield* Fiber.join(reading);
+        if (code !== undefined) return yield* redeem(url, code);
+        if (paired) return yield* pinned({ _tag: "Connect" });
+        return yield* Effect.flatMap(typedCode, (entered) => redeem(url, entered));
+      });
       const connected =
         found._tag === "Reached"
           ? found.value
-          : request
-            ? yield* Remote.connect({
-                url: found.url,
-                key,
-                pin: { _tag: "Key", id: found.kernel },
-                open: asking,
-                waiting,
-              }).pipe(Effect.map((reached) => ({ ...reached, url: found.url })))
-            : yield* (given === undefined ? typedCode : Effect.succeed(given)).pipe(
-                Effect.flatMap(Schema.decodeUnknownEffect(PairingCode)),
-                Effect.mapError((error) =>
-                  error._tag === "CodeNotGiven"
-                    ? error
-                    : usage(
-                        "That isn't a pairing code. Copy it whole from `un pair` on the machine.",
-                      ),
-                ),
-                Effect.flatMap((valid) =>
-                  Remote.connect({
-                    url: found.url,
-                    key,
-                    pin: { _tag: "Code", fingerprint: valid.split("-")[1] ?? "" },
-                    open: { _tag: "Redeem", code: valid, name: device },
-                  }),
-                ),
-                Effect.map((reached) => ({ ...reached, url: found.url })),
-              );
+          : { ...(yield* afterDeclined(found)), url: found.url };
 
       const status = yield* invoke("machines.status", {}, Status).pipe(
         Effect.provide(Layer.succeedContext(connected.client)),

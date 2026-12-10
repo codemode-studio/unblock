@@ -1424,7 +1424,10 @@ handoff and computers are not.
   record the new address, when no code is given (`UNBLOCK_PAIRING_CODE` or
   piped stdin) and `--request` is not; a code is sent only on a second
   connection pinned to the code's fingerprint, and `--request` asks at
-  once. So widening a known device is pairing again with a code or a
+  once. A pipe on stdin gives its first line and is never read to its end:
+  an unknown key waits at most ten seconds for it, then fails saying how to
+  give a code, and a known key waits one second after its key is proven,
+  then takes silence as no code and connects. So widening a known device is pairing again with a code or a
   request, and `un connect` says "now at <level> (was <old>)"; the prompt
   for a code is shown only for an unknown key.
 - **A request** waits at most five minutes, at most eight at once, two per

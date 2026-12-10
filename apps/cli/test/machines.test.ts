@@ -625,15 +625,26 @@ interface Ran {
   readonly stderr: string;
 }
 
-/** Starts `un` on `home`, with `input` on its stdin when given, which is otherwise empty. */
+/**
+ * Starts `un` on `home`, with `input` on its stdin when given, which is
+ * otherwise empty, or a pipe held open and never written to with `holdStdin`.
+ */
 const spawnUnblock = (
   home: string,
   args: ReadonlyArray<string>,
-  options: { readonly input?: string; readonly env?: Record<string, string> } = {},
+  options: {
+    readonly input?: string;
+    readonly holdStdin?: boolean;
+    readonly env?: Record<string, string>;
+  } = {},
 ) => {
   const child = NodeChildProcess.spawn(process.execPath, [MAIN, ...args], {
     env: { ...process.env, UNBLOCK_HOME: home, UNBLOCK_MACHINE: "", ...options.env },
-    stdio: [options.input === undefined ? "ignore" : "pipe", "pipe", "pipe"],
+    stdio: [
+      options.input === undefined && options.holdStdin !== true ? "ignore" : "pipe",
+      "pipe",
+      "pipe",
+    ],
   });
   if (options.input !== undefined) child.stdin!.end(options.input);
   children.push(child);
@@ -1151,6 +1162,39 @@ describe("the un command as a remote client", () => {
       devices: before,
       known: [{ alias: "a", url: `ws://127.0.0.1:${moved}/ws` }],
     });
+  });
+
+  it("connects to a known machine when stdin is a pipe left open with no code, without waiting for it to close", async () => {
+    const { b, url } = await paired("read-only");
+    const again = await finished(spawnUnblock(b, ["connect", url], { holdStdin: true }));
+
+    expect(again).toEqual({
+      code: 0,
+      stdout: "Already paired with a; its address is updated.\n",
+      stderr: "",
+    });
+  });
+
+  it("ends at once on Ctrl-C while it waits for a pairing code on a pipe left open", async () => {
+    const server = new WebSocketServer({
+      host: "127.0.0.1",
+      port: 0,
+      handleProtocols: () => "unblock.1",
+    });
+    await once(server, "listening");
+    const url = `ws://127.0.0.1:${(server.address() as NodeNet.AddressInfo).port}/ws`;
+    const arrived = new Promise<void>((resolve) =>
+      server.on("connection", (ws) => ws.once("message", () => resolve())),
+    );
+    try {
+      const child = spawnUnblock(newHome("c"), ["connect", url], { holdStdin: true });
+      const exited = new Promise<number | null>((resolve) => child.once("close", resolve));
+      await arrived;
+      child.kill("SIGINT");
+      expect(await exited).toBe(130);
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
   });
 
   it("ends at once on Ctrl-C or SIGTERM while a server takes the connection and says nothing", async () => {
