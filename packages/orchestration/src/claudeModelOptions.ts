@@ -1,0 +1,85 @@
+// Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/claudeModelOptions.ts
+// at commit c3c0c17bf48d490379badcf65b8960048fc29136.
+// Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
+
+import type { ModelSelection } from "@ade/orchestration-contracts";
+import {
+  getModelSelectionBooleanOptionValue,
+  getModelSelectionStringOptionValue,
+  getProviderOptionDescriptors,
+  resolvePromptInjectedEffort,
+} from "@ade/orchestration-shared/model";
+
+import {
+  BUNDLED_CLAUDE_MODEL_CATALOG,
+  getClaudeCatalogModelCapabilities,
+  normalizeClaudeCatalogEffort,
+  resolveClaudeCatalogApiModelId,
+  resolveClaudeCatalogEffort,
+  resolveClaudeCatalogModel,
+  resolveClaudeModelSlug,
+  type ClaudeModelCatalog,
+} from "./provider/ClaudeModelCatalog.ts";
+
+const CLAUDE_CODE_MODEL_ALIASES = new Set(["opus", "sonnet", "haiku", "fable"]);
+
+export interface CompiledClaudeModelSelection {
+  readonly apiModelId: string;
+  readonly effort: string | undefined;
+  readonly promptEffort: string | undefined;
+  readonly settings: Readonly<Record<string, boolean>>;
+  /** The alias of a custom model named like one, which Claude Code would otherwise expand. */
+  readonly pinnedAlias: string | undefined;
+  readonly queryIdentity: string;
+}
+
+export function compileClaudeModelSelection(
+  selection: ModelSelection,
+  catalog: ClaudeModelCatalog = BUNDLED_CLAUDE_MODEL_CATALOG,
+): CompiledClaudeModelSelection {
+  const capabilities = getClaudeCatalogModelCapabilities(catalog, selection.model);
+  const descriptors = getProviderOptionDescriptors({
+    caps: capabilities,
+    selections: selection.options,
+  });
+  const supportsBoolean = (id: string) =>
+    descriptors.some((descriptor) => descriptor.type === "boolean" && descriptor.id === id);
+  const rawEffort = getModelSelectionStringOptionValue(selection, "effort");
+  const resolvedEffort = resolveClaudeCatalogEffort(catalog, selection.model, rawEffort);
+  const effort = normalizeClaudeCatalogEffort(catalog, resolvedEffort, selection.model);
+  const fastMode = supportsBoolean("fastMode")
+    ? (getModelSelectionBooleanOptionValue(selection, "fastMode") ?? false)
+    : undefined;
+  const inCatalog = resolveClaudeCatalogModel(catalog, selection.model) !== undefined;
+  const thinking =
+    !inCatalog || supportsBoolean("thinking")
+      ? getModelSelectionBooleanOptionValue(selection, "thinking")
+      : undefined;
+  const ultracode = descriptors.find((descriptor) => descriptor.id === "ultracode")?.currentValue;
+  const settings = {
+    ...(typeof thinking === "boolean" ? { alwaysThinkingEnabled: thinking } : {}),
+    ...(typeof fastMode === "boolean" ? { fastMode } : {}),
+    ...(typeof ultracode === "boolean" ? { ultracode } : {}),
+  };
+  const apiModelId = resolveClaudeCatalogApiModelId(catalog, selection);
+  const promptEffort = resolvePromptInjectedEffort(capabilities, rawEffort) ?? undefined;
+  // An alias the catalog routes a built-in model to is Claude Code's own and is not pinned.
+  const pinnedAlias =
+    CLAUDE_CODE_MODEL_ALIASES.has(apiModelId) &&
+    resolveClaudeModelSlug(catalog, selection.model) === apiModelId
+      ? apiModelId
+      : undefined;
+  return {
+    apiModelId,
+    effort,
+    promptEffort,
+    settings,
+    pinnedAlias,
+    queryIdentity: JSON.stringify({
+      apiModelId,
+      effort: effort ?? null,
+      settings,
+      pinnedAlias: pinnedAlias ?? null,
+    }),
+  };
+}

@@ -47,6 +47,26 @@
       "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
     },
     {
+      "upstream": "apps/server/src/claude-history-worker.ts",
+      "local": "src/claude-history-worker.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/claudeHistoryWorker.ts",
+      "local": "src/claudeHistoryWorker.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/claudeModelOptions.test.ts",
+      "local": "src/claudeModelOptions.test.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/claudeModelOptions.ts",
+      "local": "src/claudeModelOptions.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
       "upstream": "apps/server/src/imageMime.test.ts",
       "local": "src/imageMime.test.ts",
       "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
@@ -87,6 +107,11 @@
       "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
     },
     {
+      "upstream": "apps/server/src/mcpApps/McpAppSnapshot.ts",
+      "local": "src/mcpApps/McpAppSnapshot.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
       "upstream": "apps/server/src/observability/Attributes.ts",
       "local": "src/observability/Attributes.ts",
       "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
@@ -94,6 +119,67 @@
     {
       "upstream": "apps/server/src/observability/Metrics.ts",
       "local": "src/observability/Metrics.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts",
+      "local": "src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136",
+      "patch": "Drops the read-only allowlist case (1 case): it reads T3 Code's MCP toolkits, which are not in this build."
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.testkit.ts",
+      "local": "src/orchestration-v2/Adapters/ClaudeAdapterV2.testkit.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts",
+      "local": "src/orchestration-v2/Adapters/ClaudeAdapterV2.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/Adapters/ClaudeAgentSdkQueryRunner.test.ts",
+      "local": "src/orchestration-v2/Adapters/ClaudeAgentSdkQueryRunner.test.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/Adapters/ClaudeTaskOutputTail.test.ts",
+      "local": "src/orchestration-v2/Adapters/ClaudeTaskOutputTail.test.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/Adapters/ClaudeTaskOutputTail.ts",
+      "local": "src/orchestration-v2/Adapters/ClaudeTaskOutputTail.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/Adapters/ProviderTextDeltaCoalescer.ts",
+      "local": "src/orchestration-v2/Adapters/ProviderTextDeltaCoalescer.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/Adapters/claudeAutoMemoryRollback.test.ts",
+      "local": "src/orchestration-v2/Adapters/claudeAutoMemoryRollback.test.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/Adapters/claudeAutoMemoryRollback.ts",
+      "local": "src/orchestration-v2/Adapters/claudeAutoMemoryRollback.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/Adapters/claudeWorkflowProgress.test.ts",
+      "local": "src/orchestration-v2/Adapters/claudeWorkflowProgress.test.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/Adapters/claudeWorkflowProgress.ts",
+      "local": "src/orchestration-v2/Adapters/claudeWorkflowProgress.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/Adapters/promptSuggestion.ts",
+      "local": "src/orchestration-v2/Adapters/promptSuggestion.ts",
       "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
     },
     {
@@ -743,6 +829,11 @@
       "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
     },
     {
+      "upstream": "apps/server/src/orchestration-v2/testkit/ClaudeReplayFixtures.integration.test.ts",
+      "local": "src/orchestration-v2/testkit/ClaudeReplayFixtures.integration.test.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
       "upstream": "apps/server/src/orchestration-v2/testkit/CommandOutputRecorder.ts",
       "local": "src/orchestration-v2/testkit/CommandOutputRecorder.ts",
       "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
@@ -763,8 +854,1234 @@
       "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
     },
     {
+      "upstream": "apps/server/src/orchestration-v2/testkit/ProviderReplayFixtures.ts",
+      "local": "src/orchestration-v2/testkit/ProviderReplayFixtures.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136",
+      "patch": "Drops the shared thread-start checkpoint check (Git checkpoints are not in this build) and skips claude_background_subagent_after_root (background subagent wake ordering, outside the first slice)."
+    },
+    {
       "upstream": "apps/server/src/orchestration-v2/testkit/ProviderReplayHarness.ts",
       "local": "src/orchestration-v2/testkit/ProviderReplayHarness.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/ReplayRuntimeInstructions.ts",
+      "local": "src/orchestration-v2/testkit/ReplayRuntimeInstructions.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/acp_titled_multiselect/input.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/acp_titled_multiselect/input.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/acp_titled_multiselect/output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/acp_titled_multiselect/output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/claude_auto_mode/claude_transcript.ndjson",
+      "local": "src/orchestration-v2/testkit/fixtures/claude_auto_mode/claude_transcript.ndjson",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/claude_auto_mode/input.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/claude_auto_mode/input.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/claude_auto_mode/output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/claude_auto_mode/output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/claude_auto_mode_unavailable/claude_transcript.ndjson",
+      "local": "src/orchestration-v2/testkit/fixtures/claude_auto_mode_unavailable/claude_transcript.ndjson",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/claude_auto_mode_unavailable/input.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/claude_auto_mode_unavailable/input.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/claude_auto_mode_unavailable/output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/claude_auto_mode_unavailable/output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/claude_background_monitor_wake/claude_transcript.ndjson",
+      "local": "src/orchestration-v2/testkit/fixtures/claude_background_monitor_wake/claude_transcript.ndjson",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/claude_background_monitor_wake/input.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/claude_background_monitor_wake/input.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/claude_background_monitor_wake/output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/claude_background_monitor_wake/output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/claude_background_subagent_after_root/claude_transcript.ndjson",
+      "local": "src/orchestration-v2/testkit/fixtures/claude_background_subagent_after_root/claude_transcript.ndjson",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/claude_background_subagent_after_root/input.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/claude_background_subagent_after_root/input.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/claude_background_subagent_after_root/output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/claude_background_subagent_after_root/output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/claude_background_subagent_lifecycle/claude_transcript.ndjson",
+      "local": "src/orchestration-v2/testkit/fixtures/claude_background_subagent_lifecycle/claude_transcript.ndjson",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/claude_background_subagent_lifecycle/input.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/claude_background_subagent_lifecycle/input.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/claude_background_subagent_lifecycle/output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/claude_background_subagent_lifecycle/output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/claude_background_task_after_root/claude_transcript.ndjson",
+      "local": "src/orchestration-v2/testkit/fixtures/claude_background_task_after_root/claude_transcript.ndjson",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/claude_background_task_after_root/input.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/claude_background_task_after_root/input.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/claude_background_task_after_root/output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/claude_background_task_after_root/output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/claude_background_task_interrupt/claude_transcript.ndjson",
+      "local": "src/orchestration-v2/testkit/fixtures/claude_background_task_interrupt/claude_transcript.ndjson",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/claude_background_task_interrupt/input.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/claude_background_task_interrupt/input.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/claude_background_task_interrupt/output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/claude_background_task_interrupt/output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/claude_background_task_wake/claude_transcript.ndjson",
+      "local": "src/orchestration-v2/testkit/fixtures/claude_background_task_wake/claude_transcript.ndjson",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/claude_background_task_wake/input.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/claude_background_task_wake/input.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/claude_background_task_wake/output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/claude_background_task_wake/output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/claude_background_wake_before_queued_prompt/claude_transcript.ndjson",
+      "local": "src/orchestration-v2/testkit/fixtures/claude_background_wake_before_queued_prompt/claude_transcript.ndjson",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/claude_background_wake_before_queued_prompt/input.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/claude_background_wake_before_queued_prompt/input.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/claude_background_wake_before_queued_prompt/output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/claude_background_wake_before_queued_prompt/output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/claude_background_wake_before_queued_prompt_no_echo/claude_transcript.ndjson",
+      "local": "src/orchestration-v2/testkit/fixtures/claude_background_wake_before_queued_prompt_no_echo/claude_transcript.ndjson",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/claude_background_wake_before_queued_prompt_no_echo/input.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/claude_background_wake_before_queued_prompt_no_echo/input.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/claude_background_wake_before_queued_prompt_no_echo/output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/claude_background_wake_before_queued_prompt_no_echo/output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/claude_compact_after_peer_turn/claude_transcript.ndjson",
+      "local": "src/orchestration-v2/testkit/fixtures/claude_compact_after_peer_turn/claude_transcript.ndjson",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/claude_compact_after_peer_turn/input.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/claude_compact_after_peer_turn/input.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/claude_compact_after_peer_turn/output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/claude_compact_after_peer_turn/output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/claude_compact_after_peer_turn_no_echo/claude_transcript.ndjson",
+      "local": "src/orchestration-v2/testkit/fixtures/claude_compact_after_peer_turn_no_echo/claude_transcript.ndjson",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/claude_compact_after_peer_turn_no_echo/output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/claude_compact_after_peer_turn_no_echo/output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/claude_compact_after_resume_wake/claude_transcript.ndjson",
+      "local": "src/orchestration-v2/testkit/fixtures/claude_compact_after_resume_wake/claude_transcript.ndjson",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/claude_compact_after_resume_wake/input.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/claude_compact_after_resume_wake/input.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/claude_compact_after_resume_wake/output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/claude_compact_after_resume_wake/output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/claude_idle_resume/claude_transcript.ndjson",
+      "local": "src/orchestration-v2/testkit/fixtures/claude_idle_resume/claude_transcript.ndjson",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/claude_idle_resume/input.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/claude_idle_resume/input.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/claude_idle_resume/output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/claude_idle_resume/output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/claude_local_bash_task/claude_transcript.ndjson",
+      "local": "src/orchestration-v2/testkit/fixtures/claude_local_bash_task/claude_transcript.ndjson",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/claude_local_bash_task/input.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/claude_local_bash_task/input.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/claude_local_bash_task/output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/claude_local_bash_task/output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/claude_mcp_tool_presentation/claude_transcript.ndjson",
+      "local": "src/orchestration-v2/testkit/fixtures/claude_mcp_tool_presentation/claude_transcript.ndjson",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/claude_mcp_tool_presentation/input.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/claude_mcp_tool_presentation/input.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/claude_mcp_tool_presentation/output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/claude_mcp_tool_presentation/output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/claude_nested_background_subagent_wake/claude_transcript.ndjson",
+      "local": "src/orchestration-v2/testkit/fixtures/claude_nested_background_subagent_wake/claude_transcript.ndjson",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/claude_nested_background_subagent_wake/input.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/claude_nested_background_subagent_wake/input.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/claude_nested_background_subagent_wake/output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/claude_nested_background_subagent_wake/output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/claude_nested_subagent_model/claude_transcript.ndjson",
+      "local": "src/orchestration-v2/testkit/fixtures/claude_nested_subagent_model/claude_transcript.ndjson",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/claude_nested_subagent_model/input.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/claude_nested_subagent_model/input.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/claude_nested_subagent_model/output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/claude_nested_subagent_model/output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/claude_result_is_error/claude_transcript.ndjson",
+      "local": "src/orchestration-v2/testkit/fixtures/claude_result_is_error/claude_transcript.ndjson",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/claude_result_is_error/input.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/claude_result_is_error/input.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/claude_result_is_error/output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/claude_result_is_error/output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/codex_model_reroute/output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/codex_model_reroute/output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/command_output_streaming/claude_transcript.ndjson",
+      "local": "src/orchestration-v2/testkit/fixtures/command_output_streaming/claude_transcript.ndjson",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/command_output_streaming/input.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/command_output_streaming/input.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/command_output_streaming/output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/command_output_streaming/output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/fx_early_stop/fx_output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/fx_early_stop/fx_output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/fx_early_stop/input.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/fx_early_stop/input.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/fx_subagent/fx_output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/fx_subagent/fx_output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/fx_subagent/input.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/fx_subagent/input.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/fx_subagent_stop/fx_output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/fx_subagent_stop/fx_output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/fx_subagent_stop/input.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/fx_subagent_stop/input.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/index.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/index.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/kiro_compaction/input.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/kiro_compaction/input.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/kiro_compaction/output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/kiro_compaction/output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/kiro_effort/input.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/kiro_effort/input.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/kiro_effort/output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/kiro_effort/output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/kiro_fork_from_turn/input.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/kiro_fork_from_turn/input.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/kiro_fork_from_turn/output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/kiro_fork_from_turn/output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/kiro_message_steering/input.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/kiro_message_steering/input.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/kiro_message_steering/output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/kiro_message_steering/output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/kiro_model_switch/input.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/kiro_model_switch/input.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/kiro_model_switch/output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/kiro_model_switch/output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/kiro_permission_modes/input.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/kiro_permission_modes/input.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/kiro_permission_modes/output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/kiro_permission_modes/output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/kiro_subagent_interrupt/input.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/kiro_subagent_interrupt/input.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/kiro_subagent_interrupt/output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/kiro_subagent_interrupt/output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/malformed_session_update/input.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/malformed_session_update/input.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/malformed_session_update/output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/malformed_session_update/output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/message_steering/claude_output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/message_steering/claude_output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/message_steering/claude_transcript.ndjson",
+      "local": "src/orchestration-v2/testkit/fixtures/message_steering/claude_transcript.ndjson",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/message_steering/codex_output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/message_steering/codex_output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/message_steering/cursor_output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/message_steering/cursor_output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/message_steering/fx_output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/message_steering/fx_output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/message_steering/input.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/message_steering/input.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/message_steering/pi_output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/message_steering/pi_output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/message_steering/shared_output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/message_steering/shared_output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/multi_turn/claude_output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/multi_turn/claude_output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/multi_turn/claude_transcript.ndjson",
+      "local": "src/orchestration-v2/testkit/fixtures/multi_turn/claude_transcript.ndjson",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/multi_turn/codex_output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/multi_turn/codex_output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/multi_turn/input.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/multi_turn/input.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/multi_turn/muse_output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/multi_turn/muse_output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/multi_turn/pi_output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/multi_turn/pi_output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/multi_turn_restart/claude_transcript.ndjson",
+      "local": "src/orchestration-v2/testkit/fixtures/multi_turn_restart/claude_transcript.ndjson",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/muse_permission/input.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/muse_permission/input.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/muse_permission/output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/muse_permission/output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/muse_subagent_approval/input.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/muse_subagent_approval/input.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/muse_subagent_approval/output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/muse_subagent_approval/output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/muse_subagent_interrupt/input.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/muse_subagent_interrupt/input.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/muse_subagent_interrupt/output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/muse_subagent_interrupt/output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/muse_workflow/input.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/muse_workflow/input.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/muse_workflow/output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/muse_workflow/output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/opencode2_background/input.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/opencode2_background/input.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/opencode2_background/output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/opencode2_background/output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/opencode2_command/input.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/opencode2_command/input.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/opencode2_command/output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/opencode2_command/output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/opencode2_compaction/input.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/opencode2_compaction/input.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/opencode2_compaction/output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/opencode2_compaction/output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/opencode2_inbox/input.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/opencode2_inbox/input.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/opencode2_inbox/output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/opencode2_inbox/output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/opencode2_interrupt/input.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/opencode2_interrupt/input.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/opencode2_interrupt/output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/opencode2_interrupt/output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/opencode2_missing_step_usage/output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/opencode2_missing_step_usage/output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/opencode2_nested_background/input.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/opencode2_nested_background/input.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/opencode2_nested_background/output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/opencode2_nested_background/output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/opencode2_permission/input.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/opencode2_permission/input.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/opencode2_permission/output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/opencode2_permission/output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/opencode2_question/input.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/opencode2_question/input.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/opencode2_question/output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/opencode2_question/output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/opencode2_resume_after_restart/input.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/opencode2_resume_after_restart/input.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/opencode2_resume_after_restart/output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/opencode2_resume_after_restart/output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/opencode2_revert/input.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/opencode2_revert/input.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/opencode2_revert/output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/opencode2_revert/output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/opencode2_simple/input.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/opencode2_simple/input.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/opencode2_simple/output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/opencode2_simple/output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/opencode2_skill/input.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/opencode2_skill/input.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/opencode2_skill/output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/opencode2_skill/output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/opencode2_subagent/input.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/opencode2_subagent/input.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/opencode2_subagent/output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/opencode2_subagent/output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/opencode2_tool_call/input.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/opencode2_tool_call/input.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/opencode2_tool_call/output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/opencode2_tool_call/output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/opencode_background_wake/input.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/opencode_background_wake/input.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/opencode_background_wake/output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/opencode_background_wake/output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/opencode_child_approval/input.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/opencode_child_approval/input.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/opencode_child_approval/output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/opencode_child_approval/output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/opencode_running_child_approval/input.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/opencode_running_child_approval/input.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/opencode_running_child_approval/output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/opencode_running_child_approval/output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/opencode_subagent/input.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/opencode_subagent/input.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/opencode_subagent/output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/opencode_subagent/output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/pi_compaction/input.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/pi_compaction/input.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/pi_compaction/output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/pi_compaction/output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/plan_questions/codex_output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/plan_questions/codex_output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/plan_questions/input.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/plan_questions/input.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/plan_questions/opencode_output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/plan_questions/opencode_output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/proposed_plan/codex_output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/proposed_plan/codex_output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/proposed_plan/cursor_output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/proposed_plan/cursor_output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/proposed_plan/input.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/proposed_plan/input.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/provider_thread_resume/input.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/provider_thread_resume/input.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/provider_thread_resume/pi_output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/provider_thread_resume/pi_output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/queued_cancelled_while_active/codex_output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/queued_cancelled_while_active/codex_output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/queued_cancelled_while_active/input.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/queued_cancelled_while_active/input.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/queued_turn/claude_transcript.ndjson",
+      "local": "src/orchestration-v2/testkit/fixtures/queued_turn/claude_transcript.ndjson",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/queued_turn/codex_output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/queued_turn/codex_output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/queued_turn/input.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/queued_turn/input.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/shared.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/shared.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/simple/claude_output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/simple/claude_output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/simple/claude_transcript.ndjson",
+      "local": "src/orchestration-v2/testkit/fixtures/simple/claude_transcript.ndjson",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/simple/codex_output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/simple/codex_output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/simple/input.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/simple/input.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/simple/pi_output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/simple/pi_output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/skill_invocation/cursor_output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/skill_invocation/cursor_output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/skill_invocation/input.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/skill_invocation/input.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/stop_background_work_after_failed_turn/input.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/stop_background_work_after_failed_turn/input.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/stop_background_work_after_failed_turn/output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/stop_background_work_after_failed_turn/output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/subagent/claude_output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/subagent/claude_output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/subagent/claude_transcript.ndjson",
+      "local": "src/orchestration-v2/testkit/fixtures/subagent/claude_transcript.ndjson",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/subagent/codex_output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/subagent/codex_output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/subagent/cursor_output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/subagent/cursor_output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/subagent/input.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/subagent/input.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/subagent/kiro_output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/subagent/kiro_output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/subagent_continue/codex_output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/subagent_continue/codex_output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/subagent_continue/input.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/subagent_continue/input.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/subagent_v2/codex_output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/subagent_v2/codex_output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/subagent_v2/input.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/subagent_v2/input.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/subagent_v2/muse_output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/subagent_v2/muse_output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/subagent_v2_approval/codex_output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/subagent_v2_approval/codex_output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/subagent_v2_approval/input.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/subagent_v2_approval/input.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/subagent_v2_nested/codex_output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/subagent_v2_nested/codex_output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/subagent_v2_nested_approval/codex_output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/subagent_v2_nested_approval/codex_output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/subagent_v2_nested_approval/input.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/subagent_v2_nested_approval/input.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/thread_rollback/claude_output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/thread_rollback/claude_output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/thread_rollback/claude_transcript.ndjson",
+      "local": "src/orchestration-v2/testkit/fixtures/thread_rollback/claude_transcript.ndjson",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/thread_rollback/codex_output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/thread_rollback/codex_output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/thread_rollback/input.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/thread_rollback/input.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/thread_rollback/pi_output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/thread_rollback/pi_output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/thread_rollback_after_restart/codex_output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/thread_rollback_after_restart/codex_output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/thread_rollback_after_restart/input.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/thread_rollback_after_restart/input.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/thread_rollback_after_stop/input.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/thread_rollback_after_stop/input.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/thread_rollback_after_stop/pi_output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/thread_rollback_after_stop/pi_output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/thread_rollback_to_stopped_turn/codex_output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/thread_rollback_to_stopped_turn/codex_output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/thread_rollback_to_stopped_turn/input.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/thread_rollback_to_stopped_turn/input.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/todo_list/codex_output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/todo_list/codex_output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/todo_list/cursor_output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/todo_list/cursor_output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/todo_list/input.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/todo_list/input.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/todo_list/shared_output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/todo_list/shared_output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/tool_call_denied_write/claude_output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/tool_call_denied_write/claude_output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/tool_call_denied_write/claude_transcript.ndjson",
+      "local": "src/orchestration-v2/testkit/fixtures/tool_call_denied_write/claude_transcript.ndjson",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/tool_call_denied_write/fx_output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/tool_call_denied_write/fx_output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/tool_call_denied_write/input.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/tool_call_denied_write/input.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/tool_call_read_only/claude_output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/tool_call_read_only/claude_output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/tool_call_read_only/claude_transcript.ndjson",
+      "local": "src/orchestration-v2/testkit/fixtures/tool_call_read_only/claude_transcript.ndjson",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/tool_call_read_only/cursor_output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/tool_call_read_only/cursor_output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/tool_call_read_only/input.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/tool_call_read_only/input.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/tool_call_read_only_on_request/claude_transcript.ndjson",
+      "local": "src/orchestration-v2/testkit/fixtures/tool_call_read_only_on_request/claude_transcript.ndjson",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/tool_call_read_only_on_request/fx_output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/tool_call_read_only_on_request/fx_output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/tool_call_read_only_on_request/input.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/tool_call_read_only_on_request/input.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/tool_call_read_only_on_request/output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/tool_call_read_only_on_request/output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/tool_call_restricted_granular/claude_output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/tool_call_restricted_granular/claude_output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/tool_call_restricted_granular/claude_transcript.ndjson",
+      "local": "src/orchestration-v2/testkit/fixtures/tool_call_restricted_granular/claude_transcript.ndjson",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/tool_call_restricted_granular/codex_output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/tool_call_restricted_granular/codex_output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/tool_call_restricted_granular/input.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/tool_call_restricted_granular/input.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/tool_call_workspace_never/claude_output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/tool_call_workspace_never/claude_output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/tool_call_workspace_never/claude_transcript.ndjson",
+      "local": "src/orchestration-v2/testkit/fixtures/tool_call_workspace_never/claude_transcript.ndjson",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/tool_call_workspace_never/codex_output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/tool_call_workspace_never/codex_output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/tool_call_workspace_never/input.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/tool_call_workspace_never/input.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/turn_interrupt/claude_output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/turn_interrupt/claude_output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/turn_interrupt/claude_transcript.ndjson",
+      "local": "src/orchestration-v2/testkit/fixtures/turn_interrupt/claude_transcript.ndjson",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/turn_interrupt/codex_output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/turn_interrupt/codex_output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/turn_interrupt/input.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/turn_interrupt/input.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/turn_interrupt/muse_output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/turn_interrupt/muse_output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/turn_interrupt_mid_tool/claude_output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/turn_interrupt_mid_tool/claude_output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/turn_interrupt_mid_tool/claude_transcript.ndjson",
+      "local": "src/orchestration-v2/testkit/fixtures/turn_interrupt_mid_tool/claude_transcript.ndjson",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/turn_interrupt_mid_tool/codex_output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/turn_interrupt_mid_tool/codex_output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/turn_interrupt_mid_tool/cursor_output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/turn_interrupt_mid_tool/cursor_output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/turn_interrupt_mid_tool/fx_output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/turn_interrupt_mid_tool/fx_output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/turn_interrupt_mid_tool/input.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/turn_interrupt_mid_tool/input.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/turn_interrupt_mid_tool/kiro_output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/turn_interrupt_mid_tool/kiro_output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/turn_interrupt_mid_tool/pi_output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/turn_interrupt_mid_tool/pi_output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/turn_interrupt_restart/claude_output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/turn_interrupt_restart/claude_output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/turn_interrupt_restart/claude_transcript.ndjson",
+      "local": "src/orchestration-v2/testkit/fixtures/turn_interrupt_restart/claude_transcript.ndjson",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/turn_interrupt_restart/input.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/turn_interrupt_restart/input.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/usage_limit/claude_output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/usage_limit/claude_output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/usage_limit/claude_transcript.ndjson",
+      "local": "src/orchestration-v2/testkit/fixtures/usage_limit/claude_transcript.ndjson",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/web_search/claude_output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/web_search/claude_output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/web_search/claude_transcript.ndjson",
+      "local": "src/orchestration-v2/testkit/fixtures/web_search/claude_transcript.ndjson",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/web_search/codex_output.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/web_search/codex_output.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/web_search/input.ts",
+      "local": "src/orchestration-v2/testkit/fixtures/web_search/input.ts",
       "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
     },
     {
@@ -1693,6 +3010,22 @@
       "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
     },
     {
+      "upstream": "apps/server/src/process/launchedChild.ts",
+      "local": "src/process/launchedChild.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/processRunner.test.ts",
+      "local": "src/processRunner.test.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136",
+      "patch": "Drops the ProcessRunner.layer suite (5 Linux cases): the process launcher it builds on is not in this build."
+    },
+    {
+      "upstream": "apps/server/src/processRunner.ts",
+      "local": "src/processRunner.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
       "upstream": "apps/server/src/project/WorktreeSetupTracker.test.ts",
       "local": "src/project/WorktreeSetupTracker.test.ts",
       "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
@@ -1700,6 +3033,36 @@
     {
       "upstream": "apps/server/src/project/WorktreeSetupTracker.ts",
       "local": "src/project/WorktreeSetupTracker.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/project/worktreeContainer.test.ts",
+      "local": "src/project/worktreeContainer.test.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/project/worktreeContainer.ts",
+      "local": "src/project/worktreeContainer.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/provider/ClaudeModelCatalog.test.ts",
+      "local": "src/provider/ClaudeModelCatalog.test.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/provider/ClaudeModelCatalog.ts",
+      "local": "src/provider/ClaudeModelCatalog.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/provider/ClaudeModelManifest.ts",
+      "local": "src/provider/ClaudeModelManifest.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/provider/ClaudeTurnTokenUsage.ts",
+      "local": "src/provider/ClaudeTurnTokenUsage.ts",
       "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
     },
     {
@@ -1713,8 +3076,84 @@
       "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
     },
     {
+      "upstream": "apps/server/src/provider/CodexMcpElicitation.test.ts",
+      "local": "src/provider/CodexMcpElicitation.test.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/provider/CodexMcpElicitation.ts",
+      "local": "src/provider/CodexMcpElicitation.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/provider/DocumentText.ts",
+      "local": "src/provider/DocumentText.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/provider/Drivers/ClaudeExecutable.test.ts",
+      "local": "src/provider/Drivers/ClaudeExecutable.test.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/provider/Drivers/ClaudeExecutable.ts",
+      "local": "src/provider/Drivers/ClaudeExecutable.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/provider/Drivers/ClaudeHome.test.ts",
+      "local": "src/provider/Drivers/ClaudeHome.test.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/provider/Drivers/ClaudeHome.ts",
+      "local": "src/provider/Drivers/ClaudeHome.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/provider/Drivers/ClaudeSkillDispatch.test.ts",
+      "local": "src/provider/Drivers/ClaudeSkillDispatch.test.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/provider/Drivers/ClaudeSkillDispatch.ts",
+      "local": "src/provider/Drivers/ClaudeSkillDispatch.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/provider/Drivers/ClaudeSkills.test.ts",
+      "local": "src/provider/Drivers/ClaudeSkills.test.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136",
+      "patch": "Skips 2 synced-skill cases: they need the Claude account from Claude's own login file, which this build does not read."
+    },
+    {
+      "upstream": "apps/server/src/provider/Drivers/ClaudeSkills.ts",
+      "local": "src/provider/Drivers/ClaudeSkills.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
       "upstream": "apps/server/src/provider/Errors.ts",
       "local": "src/provider/Errors.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/provider/EventNdjsonLogger.test.ts",
+      "local": "src/provider/EventNdjsonLogger.test.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/provider/EventNdjsonLogger.ts",
+      "local": "src/provider/EventNdjsonLogger.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/provider/ModelManifest.test.ts",
+      "local": "src/provider/ModelManifest.test.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/provider/ModelManifest.ts",
+      "local": "src/provider/ModelManifest.ts",
       "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
     },
     {
@@ -1725,6 +3164,26 @@
     {
       "upstream": "apps/server/src/provider/ProviderInstallationGate.ts",
       "local": "src/provider/ProviderInstallationGate.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/provider/claudeUsageLimits.test.ts",
+      "local": "src/provider/claudeUsageLimits.test.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/provider/claudeUsageLimits.ts",
+      "local": "src/provider/claudeUsageLimits.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/provider/model-manifest.json",
+      "local": "src/provider/model-manifest.json",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/resourceTelemetry/ResourceAttribution.ts",
+      "local": "src/resourceTelemetry/ResourceAttribution.ts",
       "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
     },
     {
@@ -1800,11 +3259,6 @@
       "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
     },
     {
-      "upstream": "apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts",
-      "local": "src/orchestration-v2/Adapters/ClaudeAdapterV2.ts",
-      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
-    },
-    {
       "upstream": "apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts",
       "local": "src/orchestration-v2/Adapters/CodexAdapterV2.ts",
       "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
@@ -1830,6 +3284,16 @@
       "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
     },
     {
+      "upstream": "apps/server/src/process/SpawnWorker.ts",
+      "local": "src/process/SpawnWorker.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/process/providerProcesses.ts",
+      "local": "src/process/providerProcesses.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
       "upstream": "apps/server/src/project/ProjectEnrichmentService.ts",
       "local": "src/project/ProjectEnrichmentService.ts",
       "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
@@ -1842,11 +3306,6 @@
     {
       "upstream": "apps/server/src/project/ProjectSetupScriptRunner.ts",
       "local": "src/project/ProjectSetupScriptRunner.ts",
-      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
-    },
-    {
-      "upstream": "apps/server/src/provider/ModelManifest.ts",
-      "local": "src/provider/ModelManifest.ts",
       "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
     },
     {
@@ -1865,6 +3324,11 @@
       "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
     },
     {
+      "upstream": "apps/server/src/provider/claudeResetCredits.ts",
+      "local": "src/provider/claudeResetCredits.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
       "upstream": "apps/server/src/provider/providerCompatibility.ts",
       "local": "src/provider/providerCompatibility.ts",
       "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
@@ -1872,6 +3336,11 @@
     {
       "upstream": "apps/server/src/pullRequest/PullRequestService.ts",
       "local": "src/pullRequest/PullRequestService.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/resourceTelemetry/NativeTelemetryClient.ts",
+      "local": "src/resourceTelemetry/NativeTelemetryClient.ts",
       "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
     },
     {

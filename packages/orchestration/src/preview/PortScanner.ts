@@ -6,6 +6,8 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
+export const AGENT_THREAD_ENV = "T3CODE_THREAD_ID";
+
 export class PortDiscovery extends Context.Service<
   PortDiscovery,
   {
@@ -18,3 +20,5 @@ export const layer = Layer.succeed(PortDiscovery, {
   trackAgent: () => () => {},
   hasAgentServerForThreads: () => Effect.succeed(false),
 });
+
+export const layerTest = layer;

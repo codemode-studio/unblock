@@ -10,6 +10,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@ade/orchestration-contracts": "workspace:*",
     "@ade/orchestration-shared": "workspace:*",
     "@effect/platform-node": "catalog:",
     "effect": "catalog:"

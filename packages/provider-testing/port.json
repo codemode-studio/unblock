@@ -7,12 +7,18 @@
     "clone": "refs/src/t3code"
   },
   "specifiers": {
+    "@t3tools/contracts": "@ade/orchestration-contracts",
     "@t3tools/shared": "@ade/orchestration-shared"
   },
   "files": [
     {
       "upstream": "packages/provider-testing/src/replayGate.ts",
       "local": "src/replayGate.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "packages/provider-testing/src/replayTranscript.ts",
+      "local": "src/replayTranscript.ts",
       "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
     },
     {

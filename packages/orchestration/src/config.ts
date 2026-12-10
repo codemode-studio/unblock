@@ -1,5 +1,5 @@
 // Stand-in for T3 Code's apps/server/src/config.ts at commit c3c0c17bf48d490379badcf65b8960048fc29136.
-// The paths orchestration reads, laid out under one base directory the host chooses.
+// The paths orchestration reads, laid out and created under one base directory the host chooses.
 
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -37,10 +37,29 @@ export const deriveServerPaths = Effect.fn(function* (baseDir: string) {
   } satisfies ServerDerivedPaths;
 });
 
+export const ensureServerDirectories = Effect.fn(function* (paths: ServerDerivedPaths) {
+  const fs = yield* FileSystem.FileSystem;
+  yield* Effect.forEach(
+    [
+      paths.stateDir,
+      paths.logsDir,
+      paths.providerLogsDir,
+      paths.attachmentsDir,
+      paths.worktreesDir,
+    ],
+    (directory) => fs.makeDirectory(directory, { recursive: true }),
+    { discard: true },
+  );
+});
+
 export const layer = (cwd: string, baseDir: string) =>
   Layer.effect(
     ServerConfig,
-    Effect.map(deriveServerPaths(baseDir), (paths) => ({ ...paths, cwd, baseDir })),
+    Effect.gen(function* () {
+      const paths = yield* deriveServerPaths(baseDir);
+      yield* ensureServerDirectories(paths);
+      return { ...paths, cwd, baseDir };
+    }),
   );
 
 export const layerTest = (cwd: string, baseDirOrPrefix: string | { readonly prefix: string }) =>

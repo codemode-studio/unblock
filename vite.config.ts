@@ -98,12 +98,15 @@ export default defineConfig({
       {
         files: PORTED.filter((file) => file.startsWith("packages/orchestration/")),
         rules: {
+          "eslint/no-await-in-loop": "off",
           "eslint/no-shadow": "off",
           "eslint/no-underscore-dangle": "off",
           "oxc/no-map-spread": "off",
           "unicorn/consistent-function-scoping": "off",
           "unicorn/no-array-reverse": "off",
+          "typescript/no-explicit-any": "off",
           "unicorn/no-array-sort": "off",
+          "unicorn/prefer-array-find": "off",
           "unicorn/prefer-set-has": "off",
         },
       },
@@ -111,7 +114,8 @@ export default defineConfig({
   },
   test: {
     environment: "node",
-    env: { TMPDIR: TEST_TMP },
+    // Tests run from inside a Claude Code session must not inherit its task list.
+    env: { TMPDIR: TEST_TMP, CLAUDE_CODE_TASK_LIST_ID: "" },
     exclude: ["**/node_modules/**", "**/dist/**", "refs/**", ".claude/**"],
     retry: 0,
   },

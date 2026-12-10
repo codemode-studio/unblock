@@ -98,8 +98,33 @@
       "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
     },
     {
+      "upstream": "packages/shared/src/atomicWrite.test.ts",
+      "local": "src/atomicWrite.test.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "packages/shared/src/atomicWrite.ts",
+      "local": "src/atomicWrite.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
       "upstream": "packages/shared/src/backgroundActivitySettings.ts",
       "local": "src/backgroundActivitySettings.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "packages/shared/src/claudeCompaction.ts",
+      "local": "src/claudeCompaction.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "packages/shared/src/cliArgs.test.ts",
+      "local": "src/cliArgs.test.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "packages/shared/src/cliArgs.ts",
+      "local": "src/cliArgs.ts",
       "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
     },
     {
@@ -145,6 +170,11 @@
     {
       "upstream": "packages/shared/src/composerContextReferences.ts",
       "local": "src/composerContextReferences.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "packages/shared/src/composerInlineTokens.ts",
+      "local": "src/composerInlineTokens.ts",
       "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
     },
     {
@@ -195,6 +225,16 @@
     {
       "upstream": "packages/shared/src/git.ts",
       "local": "src/git.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "packages/shared/src/gitPatchPath.test.ts",
+      "local": "src/gitPatchPath.test.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "packages/shared/src/gitPatchPath.ts",
+      "local": "src/gitPatchPath.ts",
       "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
     },
     {
@@ -365,6 +405,11 @@
     {
       "upstream": "packages/shared/src/nodeSqliteClient.ts",
       "local": "src/nodeSqliteClient.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "packages/shared/src/oauthCallback.ts",
+      "local": "src/oauthCallback.ts",
       "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
     },
     {
@@ -555,6 +600,11 @@
     {
       "upstream": "packages/shared/src/shell.ts",
       "local": "src/shell.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "packages/shared/src/symlink.ts",
+      "local": "src/symlink.ts",
       "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
     },
     {

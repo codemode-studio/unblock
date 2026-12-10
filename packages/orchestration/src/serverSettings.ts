@@ -11,6 +11,7 @@ import { type DeepPartial, deepMerge } from "@ade/orchestration-shared/Struct";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 
 export class ServerSettingsService extends Context.Service<
   ServerSettingsService,
@@ -30,3 +31,14 @@ export const layerTest = (
   });
 
 export const layer = layerTest();
+
+export const mcpSignInNoticeDismissed = (
+  settings: Option.Option<ServerSettingsService["Service"]>,
+  server: string,
+) =>
+  Option.isNone(settings)
+    ? Effect.succeed(false)
+    : settings.value.getSettings.pipe(
+        Effect.map((current) => current.dismissedMcpSignIns.includes(server)),
+        Effect.orElseSucceed(() => false),
+      );

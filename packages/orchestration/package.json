@@ -11,14 +11,17 @@
   },
   "dependencies": {
     "@ade/effect-acp": "workspace:*",
+    "@ade/effect-codex-app-server": "workspace:*",
     "@ade/orchestration-contracts": "workspace:*",
     "@ade/orchestration-shared": "workspace:*",
     "@ade/provider-core": "workspace:*",
     "@ade/source-control-definitions": "workspace:*",
-    "effect": "catalog:"
+    "@anthropic-ai/claude-agent-sdk": "catalog:",
+    "diff": "catalog:",
+    "effect": "catalog:",
+    "yaml": "catalog:"
   },
   "devDependencies": {
-    "@ade/effect-codex-app-server": "workspace:*",
     "@ade/provider-testing": "workspace:*",
     "@effect/platform-node": "catalog:",
     "@effect/vitest": "catalog:",

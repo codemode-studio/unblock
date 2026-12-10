@@ -13,5 +13,12 @@
       "local": "src/errors.ts",
       "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
     }
+  ],
+  "standins": [
+    {
+      "upstream": "packages/effect-codex-app-server/src/schema.ts",
+      "local": "src/schema.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    }
   ]
 }

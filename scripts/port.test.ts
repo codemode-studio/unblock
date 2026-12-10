@@ -76,6 +76,7 @@ beforeEach(() => {
       "",
     ].join("\n"),
     "packages/shared/src/z.ts": `import { q } from "@t3tools/unknown";\nexport const z = q;\n`,
+    "packages/shared/src/fixture.ndjson": `{"type":"start","from":"@t3tools/contracts"}\n`,
   });
   write(
     path.join(repo, "packages/demo/port.json"),
@@ -141,6 +142,16 @@ describe("port", () => {
     const unmapped = port("add", "packages/shared/src/z.ts");
     expect(unmapped.code).toBe(1);
     expect(unmapped.out).toContain(`imports "@t3tools/unknown"`);
+  });
+
+  it("copies a data file unchanged, with no header or rewritten specifiers", () => {
+    expect(
+      port("add", "packages/shared/src/fixture.ndjson", "--to", "packages/demo/src/shared").code,
+    ).toBe(0);
+    expect(local("packages/demo/src/shared/fixture.ndjson")).toBe(
+      `{"type":"start","from":"@t3tools/contracts"}\n`,
+    );
+    expect(port("verify").code).toBe(0);
   });
 
   it("fails verify on a hand edit and names the file", () => {

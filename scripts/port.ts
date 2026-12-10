@@ -26,7 +26,7 @@ interface Loaded {
 class PortError extends Error {}
 
 const USAGE = `Usage: vp run port <command>
-  add <upstream path>... [--to <local dir>]   copy, transform and record files
+  add <upstream path>... [--to <local dir>]   copy, transform and record files (data files are copied unchanged)
   verify                                      check every ported file against upstream, and that stand-ins exist
   status --against <commit>                   list ported files and stand-in sources that changed upstream since their commit
   update <file>... --to <commit>              re-copy files at a newer commit and re-apply their patches
@@ -52,6 +52,7 @@ const read = (file: string) => fs.readFileSync(file, "utf8");
 const localPath = (l: Loaded, e: { local: string }) => path.join(l.dir, e.local);
 const patchPath = (l: Loaded, e: Entry) => path.join(l.dir, "patches", `${e.local}.patch`);
 const isBarrel = (e: Entry) => e.upstream.endsWith("/index.ts");
+const isSource = (e: Entry) => /\.[cm]?[jt]sx?$/.test(e.upstream);
 
 const cloneOf = (m: Manifest) =>
   path.resolve(root, flags.clone ?? process.env.PORT_CLONE ?? m.upstream.clone);
@@ -160,8 +161,9 @@ const applyPatch = (l: Loaded, e: Entry, text: string) =>
 const build = (l: Loaded, e: Entry, commit: string) => {
   let text = git(cloneOf(l.manifest), ["show", `${commit}:${e.upstream}`]);
   if (isBarrel(e)) text = filterBarrel(text, e, l.manifest);
-  const transformed =
-    header(l, e.upstream, commit) + rewriteSpecifiers(text, l.manifest.specifiers, e.upstream);
+  const transformed = isSource(e)
+    ? header(l, e.upstream, commit) + rewriteSpecifiers(text, l.manifest.specifiers, e.upstream)
+    : text;
   return e.patch === undefined ? transformed : applyPatch(l, e, transformed);
 };
 
