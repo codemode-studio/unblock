@@ -597,9 +597,15 @@ checkpoints, delegation, pull requests) is simply not exposed as commands.
 changed.** Staying close to upstream keeps its fixes cheap to carry over, but
 it is a means: where our design or our naming needs a file to differ, it
 differs, and the difference is recorded. `vp run port` copies it
-from the clone, adds the header naming the upstream path and commit, and
-rewrites only import specifiers that name upstream's packages. Each ported
-package has a `port.json` listing every file and where it came from.
+from the clone, adds the header naming the upstream path and commit,
+rewrites import specifiers that name upstream's packages, and applies the
+manifest's `renames`: ordered rules that replace T3 Code's names (the
+product, environment variables, constants, tool names, prefixes, folders)
+with `ADE` and `ade` in source files and file names. Data files, such as
+recorded provider transcripts, are copied unchanged. What keeps an upstream
+name: the header, the license, upstream links and package names in
+`port.json`, and strings another program defines. Each ported package has a
+`port.json` listing every file and where it came from.
 
 - `port verify` rebuilds every file from the clone and fails on any
   difference. It is part of `vp run check`.
