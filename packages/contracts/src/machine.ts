@@ -1,6 +1,6 @@
 import * as Schema from "effect/Schema";
 
-import { AccessLevel } from "./caller.ts";
+import { AccessLevel, CallerKind } from "./caller.ts";
 import { DeviceId, MachineId } from "./key.ts";
 
 export { DeviceId, KeyId, MachineId } from "./key.ts";
@@ -73,6 +73,14 @@ export const phraseOf = (binding: Uint8Array): PairingPhrase => {
   return `${letters.slice(0, 4)}-${letters.slice(4, 8)}-${letters.slice(8, 12)}-${letters.slice(12)}`;
 };
 
+/** Who granted a device its access: who they are, and their device or thread when they had one. */
+export const DeviceGranter = Schema.Struct({
+  who: Schema.optional(CallerKind),
+  device: Schema.optional(DeviceId),
+  thread: Schema.optional(Schema.String),
+});
+export type DeviceGranter = typeof DeviceGranter.Type;
+
 export const Device = Schema.Struct({
   id: DeviceId,
   name: DeviceName,
@@ -82,6 +90,7 @@ export const Device = Schema.Struct({
   pairedBy: Schema.Literals(["code", "approval"]),
   /** "local", or the device that approved this one. */
   grantedBy: Schema.optional(Schema.String),
+  granter: Schema.optional(DeviceGranter),
   lastUsedAt: Schema.Int,
   lastRoute: Schema.optional(Schema.String),
 });

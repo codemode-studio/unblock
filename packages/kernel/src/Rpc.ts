@@ -12,7 +12,8 @@ import { Streams } from "./Streams.ts";
 /**
  * The most a transport's clients may do, and who they are. A caller a client
  * sends can only lower the level, and names itself only on the local user's
- * transport.
+ * transport; elsewhere it may only narrow a person to an agent, so the
+ * kernel holds it to the commands exposed to agents.
  */
 export class TransportCaller extends Context.Service<TransportCaller, Caller>()(
   "ade/kernel/TransportCaller",
@@ -24,7 +25,9 @@ export const localUser: Caller = { who: "person", level: "full-access" };
 const narrowed = (ceiling: Caller, sent: Caller | undefined): Caller => {
   if (sent === undefined) return ceiling;
   const level = rank(sent.level) < rank(ceiling.level) ? sent.level : ceiling.level;
-  return ceiling === localUser ? { ...sent, level } : { ...ceiling, level };
+  if (ceiling === localUser) return { ...sent, level };
+  const asAgent = ceiling.who === "person" && sent.who === "agent";
+  return { ...ceiling, level, ...(asAgent ? { who: "agent" } : {}) };
 };
 
 const handlersFor = (ceiling: Caller) =>

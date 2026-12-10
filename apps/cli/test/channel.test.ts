@@ -84,6 +84,25 @@ describe("the channel's keys and TLS", () => {
     expect(refused._tag).toBe("KeyUnsafe");
   });
 
+  it("refuses a secret file others can read or write, as it refuses such a key", async () => {
+    const file = NodePath.join(home, "access", "devices.json");
+    const store = Effect.runSync(
+      Kernel.Settings.SecretStore.pipe(Effect.provide(FileSecretStore.layer)),
+    );
+    await Effect.runPromise(store.write(file, "{}"));
+    const own = await Effect.runPromise(store.read(file));
+    NodeFS.chmodSync(file, 0o644);
+    const readable = await Effect.runPromise(Effect.flip(store.read(file)));
+    NodeFS.chmodSync(file, 0o620);
+    const writable = await Effect.runPromise(Effect.flip(store.read(file)));
+
+    expect({ own, readable: readable.message, writable: writable.message }).toEqual({
+      own: "{}",
+      readable: `Cannot use the secret at ${file}: it can be reached by other users (its mode is 644). Make it this user's own with mode 600.`,
+      writable: `Cannot use the secret at ${file}: it can be reached by other users (its mode is 620). Make it this user's own with mode 600.`,
+    });
+  });
+
   it("wraps the key in a certificate Node parses and that the key itself signed", () => {
     const key = keyAt("kernel.key");
     const parsed = new NodeCrypto.X509Certificate(certificate(key));

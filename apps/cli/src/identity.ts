@@ -37,7 +37,8 @@ export const keyIdOf = (publicKey: NodeCrypto.KeyObject): KeyId | undefined => {
   return `ed25519:${publicKey.export({ format: "jwk" }).x}`;
 };
 
-const problemWith = (info: NodeFS.Stats, kind: "file" | "folder") => {
+/** Why a file or folder can't hold a secret: not that kind, another user's, or reachable by others. */
+export const problemWith = (info: NodeFS.Stats, kind: "file" | "folder") => {
   const isKind = kind === "file" ? info.isFile() : info.isDirectory();
   if (!isKind) return `is not a ${kind}`;
   if (info.uid !== process.getuid?.()) return "belongs to another user";

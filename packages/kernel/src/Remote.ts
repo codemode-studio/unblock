@@ -50,7 +50,12 @@ export const accept = Effect.fnUntraced(function* (connection: RemoteConnection)
   if (Exit.isFailure(open) || !isDeviceId(connection.peer)) {
     return yield* send(refused("malformed"));
   }
-  const peer = { key: connection.peer, binding: connection.binding, route: connection.route };
+  const peer = {
+    key: connection.peer,
+    binding: connection.binding,
+    route: connection.route,
+    address: connection.address,
+  };
   const outcome = yield* Effect.raceFirst(
     Effect.result(devices.admit(peer, open.value, send)),
     Effect.as(connection.closed, undefined),

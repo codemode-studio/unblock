@@ -1,9 +1,11 @@
+import type { Caller } from "@ade/contracts/caller";
 import type { ExtensionId, ExtensionManifest } from "@ade/contracts/extension";
 import {
   type AccessEvent,
   base32,
   codeFingerprint,
   type Device,
+  type DeviceGranter,
   type DeviceId,
   DeviceNotFound,
   DevicesFile,
@@ -26,7 +28,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as Layer from "effect/Layer";
-import * as PubSub from "effect/PubSub";
+import * as Queue from "effect/Queue";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
@@ -46,7 +48,9 @@ const CODE_LIFE = 5 * MINUTE;
 const REQUEST_LIFE = 5 * MINUTE;
 const UNUSED_LIMIT = 30 * DAY;
 const KEPT_AFTER_EXPIRY = 30 * DAY;
-const WAITING_LIMIT = 4;
+const WAITING_LIMIT = 8;
+const WAITING_PER_ADDRESS = 2;
+const FEED_BUFFER = 256;
 const PER_DEVICE = 16;
 const IN_ALL = 256;
 
@@ -80,6 +84,8 @@ export interface Peer {
   readonly binding: Uint8Array;
   /** How the connection arrived, such as "direct". */
   readonly route: string;
+  /** Where it came from, opaque, only to limit what one place may hold; never for trust. */
+  readonly address: string;
 }
 
 /** A device let in, for as long as the scope it was admitted in stays open. */
@@ -140,13 +146,24 @@ interface Code {
   readonly level: Device["level"];
   readonly forDevice: DeviceId | undefined;
   readonly expiresAt: number;
-  readonly grantedBy: string;
+  readonly by: Caller;
 }
 
 interface Request {
   readonly request: PendingRequest;
+  readonly address: string;
   readonly decision: Deferred.Deferred<void, Refused>;
 }
+
+/** Who granted a device, as the device record keeps it. */
+const granted = (by: Caller): Pick<Device, "grantedBy" | "granter"> => {
+  const granter: DeviceGranter = {
+    ...(by.who === undefined ? {} : { who: by.who }),
+    ...(by.device === undefined ? {} : { device: by.device }),
+    ...(by.thread === undefined ? {} : { thread: by.thread }),
+  };
+  return { grantedBy: by.device ?? "local", granter };
+};
 
 const encoder = new TextEncoder();
 
@@ -164,7 +181,7 @@ const make = Effect.gen(function* () {
   const store = yield* SecretStore;
   const listener = yield* RemoteListener;
   const acceptor = yield* Deferred.make<Accept>();
-  const changes = yield* PubSub.unbounded<AccessEvent>();
+  const feeds = new Set<Queue.Queue<AccessEvent>>();
   const writing = yield* Semaphore.make(1);
 
   const rawKey = Uint8Array.from(
@@ -206,9 +223,28 @@ const make = Effect.gen(function* () {
     return { ...device, status: expired ? "expired" : "active", connections: count };
   };
 
+  const snapshotAt = (now: number): AccessEvent => ({
+    _tag: "Snapshot",
+    machine,
+    devices: [...records.values()].map((device) => stateOf(device, now)),
+    requests: [...requests.values()].map((entry) => entry.request),
+  });
+
+  /** Sends `event` to every feed; one too far behind to take it gets a fresh snapshot instead. */
+  const publish = (event: AccessEvent) =>
+    Effect.gen(function* () {
+      let fresh: AccessEvent | undefined;
+      for (const feed of feeds) {
+        if (Queue.offerUnsafe(feed, event)) continue;
+        fresh ??= snapshotAt(yield* Clock.currentTimeMillis);
+        yield* Queue.clear(feed);
+        Queue.offerUnsafe(feed, fresh);
+      }
+    });
+
   const changed = (device: Device) =>
     Effect.flatMap(Clock.currentTimeMillis, (now) =>
-      PubSub.publish(changes, { _tag: "DeviceChanged", device: stateOf(device, now) }),
+      publish({ _tag: "DeviceChanged", device: stateOf(device, now) }),
     );
 
   /** Writes the device list `change` makes, then makes it current, one change at a time. */
@@ -292,22 +328,29 @@ const make = Effect.gen(function* () {
       return { device, ended: Deferred.await(ended) } satisfies Admitted;
     });
 
-  const endRequest = (
-    id: RequestId,
-    outcome: Extract<AccessEvent, { _tag: "RequestEnded" }>["outcome"],
-    decision?: Effect.Effect<void, Refused>,
-  ) =>
+  type Outcome = Extract<AccessEvent, { _tag: "RequestEnded" }>["outcome"];
+
+  /** Announces how a request that was taken out of the waiting set ended, and tells its device. */
+  const settle = (entry: Request, outcome: Outcome, decision?: Effect.Effect<void, Refused>) =>
+    publish({ _tag: "RequestEnded", id: entry.request.id, outcome }).pipe(
+      Effect.andThen(
+        Effect.sync(() => {
+          if (decision !== undefined) Deferred.doneUnsafe(entry.decision, decision);
+        }),
+      ),
+    );
+
+  /** Takes a request out of the waiting set, so only one outcome is ever decided for it. */
+  const take = (id: RequestId) => {
+    const entry = requests.get(id);
+    requests.delete(id);
+    return entry;
+  };
+
+  const endRequest = (id: RequestId, outcome: Outcome, decision?: Effect.Effect<void, Refused>) =>
     Effect.suspend(() => {
-      const entry = requests.get(id);
-      if (entry === undefined) return Effect.void;
-      requests.delete(id);
-      return PubSub.publish(changes, { _tag: "RequestEnded", id, outcome }).pipe(
-        Effect.andThen(
-          Effect.sync(() => {
-            if (decision !== undefined) Deferred.doneUnsafe(entry.decision, decision);
-          }),
-        ),
-      );
+      const entry = take(id);
+      return entry === undefined ? Effect.void : settle(entry, outcome, decision);
     });
 
   const redeem = (peer: Peer, code: string, name: Device["name"]) =>
@@ -334,7 +377,7 @@ const make = Effect.gen(function* () {
         level: found.level,
         pairedAt: now,
         pairedBy: "code",
-        grantedBy: found.grantedBy,
+        ...granted(found.by),
         lastUsedAt: now,
         lastRoute: peer.route,
       }).pipe(Effect.mapError(() => refused("unavailable")));
@@ -356,7 +399,12 @@ const make = Effect.gen(function* () {
           );
         }
       }
-      if (requests.size >= WAITING_LIMIT) return yield* Effect.fail(refused("busy"));
+      const fromAddress = [...requests.values()].filter(
+        (entry) => entry.address === peer.address,
+      ).length;
+      if (requests.size >= WAITING_LIMIT || fromAddress >= WAITING_PER_ADDRESS) {
+        return yield* Effect.fail(refused("busy"));
+      }
       const id = newRequestId();
       const pending: PendingRequest = {
         id,
@@ -367,8 +415,8 @@ const make = Effect.gen(function* () {
         expiresAt: now + REQUEST_LIFE,
       };
       const decision = yield* Deferred.make<void, Refused>();
-      requests.set(id, { request: pending, decision });
-      yield* PubSub.publish(changes, { _tag: "RequestAdded", request: pending });
+      requests.set(id, { request: pending, address: peer.address, decision });
+      yield* publish({ _tag: "RequestAdded", request: pending });
       yield* Effect.gen(function* () {
         yield* Effect.forkScoped(
           Effect.andThen(
@@ -418,14 +466,17 @@ const make = Effect.gen(function* () {
     access: Stream.unwrap(
       Effect.gen(function* () {
         yield* ready;
-        const subscription = yield* PubSub.subscribe(changes);
-        const snapshot: AccessEvent = {
-          _tag: "Snapshot",
-          machine,
-          devices: yield* devices,
-          requests: yield* pending,
-        };
-        return Stream.concat(Stream.succeed(snapshot), Stream.fromSubscription(subscription));
+        const feed = yield* Effect.acquireRelease(
+          Effect.flatMap(Queue.bounded<AccessEvent>(FEED_BUFFER), (queue) =>
+            Effect.sync(() => {
+              feeds.add(queue);
+              return queue;
+            }),
+          ),
+          (queue) => Effect.sync(() => feeds.delete(queue)),
+        );
+        Queue.offerUnsafe(feed, snapshotAt(yield* Clock.currentTimeMillis));
+        return Stream.fromQueue(feed);
       }),
     ),
     pair: ({ level, by, forDevice }) =>
@@ -438,20 +489,14 @@ const make = Effect.gen(function* () {
         }
         const secret = base32(crypto.getRandomValues(new Uint8Array(10)));
         const expiresAt = now + CODE_LIFE;
-        codes.add({
-          secret: encoder.encode(secret),
-          level,
-          forDevice,
-          expiresAt,
-          grantedBy: by.device ?? "local",
-        });
+        codes.add({ secret: encoder.encode(secret), level, forDevice, expiresAt, by });
         return { code: `ade1-${fingerprint}-${secret}`, level, expiresAt };
       }),
     approve: (id, { level, by }) =>
       Effect.gen(function* () {
         yield* notAbove(level, by.level);
         yield* ready;
-        const entry = requests.get(id);
+        const entry = take(id);
         if (entry === undefined) return yield* new RequestNotWaiting({ id });
         const now = yield* Clock.currentTimeMillis;
         const device: Device = {
@@ -460,12 +505,14 @@ const make = Effect.gen(function* () {
           level,
           pairedAt: now,
           pairedBy: "approval",
-          grantedBy: by.device ?? "local",
+          ...granted(by),
           lastUsedAt: now,
           lastRoute: entry.request.route,
         };
-        yield* pairDevice(device);
-        yield* endRequest(id, "approved", Effect.void);
+        yield* pairDevice(device).pipe(
+          Effect.tapError(() => settle(entry, "withdrawn", Effect.fail(refused("unavailable")))),
+        );
+        yield* settle(entry, "approved", Effect.void);
         return stateOf(device, now);
       }),
     deny: (id) =>
@@ -498,7 +545,7 @@ const make = Effect.gen(function* () {
         yield* save((next) => next.delete(id));
         announcedExpired.delete(id);
         yield* revoke(id);
-        yield* PubSub.publish(changes, { _tag: "DeviceRemoved", id });
+        yield* publish({ _tag: "DeviceRemoved", id });
       }),
   };
 
@@ -537,7 +584,7 @@ const make = Effect.gen(function* () {
     }
     for (const id of removed) {
       announcedExpired.delete(id);
-      yield* PubSub.publish(changes, { _tag: "DeviceRemoved", id });
+      yield* publish({ _tag: "DeviceRemoved", id });
     }
   }).pipe(Effect.catch((error) => Effect.logWarning(error.message)));
 

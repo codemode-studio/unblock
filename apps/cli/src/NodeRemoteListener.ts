@@ -121,7 +121,10 @@ export const layer = (key: KeyPair) =>
         });
         let pending = 0;
         const pendingFrom = new Map<string, number>();
-        const releases = new WeakMap<Duplex, () => void>();
+        const counts = new WeakMap<
+          Duplex,
+          { readonly from: string; readonly release: () => void }
+        >();
 
         const counted = (socket: NodeNet.Socket) => {
           const from = socket.remoteAddress ?? "";
@@ -138,14 +141,14 @@ export const layer = (key: KeyPair) =>
             if (left === 0) pendingFrom.delete(from);
             else pendingFrom.set(from, left);
           };
-          releases.set(socket, release);
+          counts.set(socket, { from, release });
           socket.once("close", release);
           return true;
         };
 
         const connection = (request: NodeHttp.IncomingMessage, socket: Duplex, head: Buffer) =>
           Effect.gen(function* () {
-            const release = releases.get(socket) ?? (() => undefined);
+            const { from, release } = counts.get(socket) ?? { from: "", release: () => undefined };
             let ws: WebSocket | undefined;
             let tls: TLSSocket | undefined;
             const teardown = () => {
@@ -206,6 +209,7 @@ export const layer = (key: KeyPair) =>
               peer: opened.peer,
               binding: opened.binding,
               route: "direct",
+              address: from,
               opening: opened.opening,
               reply: (line) => Effect.sync(() => void secure.write(`${line}\n`)),
               closed: Deferred.await(closed),

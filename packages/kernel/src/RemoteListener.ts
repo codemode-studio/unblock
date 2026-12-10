@@ -16,6 +16,12 @@ export interface RemoteConnection {
   readonly binding: Uint8Array;
   /** How the connection arrived, said by the transport, such as "direct". */
   readonly route: string;
+  /**
+   * Where the connection came from, as the transport saw it, such as an IP
+   * address. Opaque, and only for limiting how much one place may hold:
+   * never for trust, since a tunnel or relay makes everyone one address.
+   */
+  readonly address: string;
   /** The peer's opening line, without its newline. */
   readonly opening: string;
   /** Writes one line, newline added, before the protocol starts. */

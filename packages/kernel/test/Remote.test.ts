@@ -73,7 +73,7 @@ const callerOf = Command.make("echo.caller", {
   input: Schema.Struct({}),
   output: Schema.String,
   access: "read",
-  expose: ["cli"],
+  expose: ["cli", "agent"],
 });
 const write = Command.make("echo.write", {
   title: "Write",
@@ -141,6 +141,7 @@ const connect = (open: Open | string, key = newKey()) =>
       peer: key,
       binding: NodeCrypto.randomBytes(8),
       route: "direct",
+      address: "127.0.0.1",
       opening: typeof open === "string" ? open : JSON.stringify(open),
       reply: (line) => Effect.sync(() => void kernelSide.write(`${line}\n`)),
       closed: Deferred.await(closed),
@@ -200,23 +201,45 @@ const run = <A, E>(effect: Effect.Effect<A, E, Layer.Success<typeof kernel> | Sc
   );
 
 describe("Remote", () => {
-  it("serves a paired device at its own level, whatever caller it sends", async () => {
+  it("serves a paired device at its own level, and lets it say only that it is an agent", async () => {
     const result = await run(
       Effect.gen(function* () {
-        const laptop = yield* redeemAt("read-only");
+        const laptop = yield* redeemAt("full-access");
         const accepted = yield* laptop.reply();
         const client = yield* laptop.client;
+        const asPerson = yield* client["command.invoke"]({ id: "echo.caller", input: {} });
         const claimed = yield* client["command.invoke"]({
           id: "echo.caller",
           input: {},
-          caller: { who: "agent", level: "full-access", thread: "t1", device: newKey() },
+          caller: {
+            who: "agent",
+            level: "full-access",
+            thread: "t1",
+            space: "work",
+            device: newKey(),
+          },
         });
+        const asKernel = yield* client["command.invoke"]({
+          id: "echo.caller",
+          input: {},
+          caller: { who: "kernel", level: "full-access" },
+        });
+        const agentWriting = yield* Effect.flip(
+          client["command.invoke"]({
+            id: "echo.write",
+            input: {},
+            caller: { who: "agent", level: "full-access" },
+          }),
+        );
+        const narrow = yield* redeemAt("read-only");
+        yield* narrow.reply();
         const writing = yield* Effect.flip(
-          client["command.invoke"]({ id: "echo.write", input: {} }),
+          (yield* narrow.client)["command.invoke"]({ id: "echo.write", input: {} }),
         );
         return {
           accepted,
-          caller: JSON.parse(String(claimed)) as unknown,
+          callers: [asPerson, claimed, asKernel].map((answer) => JSON.parse(String(answer))),
+          agentWriting: agentWriting._tag,
           writing,
           key: laptop.key,
         };
@@ -227,9 +250,14 @@ describe("Remote", () => {
       _tag: "Accepted",
       machine: MACHINE,
       device: result.key,
-      level: "read-only",
+      level: "full-access",
     });
-    expect(result.caller).toEqual({ who: "person", level: "read-only", device: result.key });
+    expect(result.callers).toEqual([
+      { who: "person", level: "full-access", device: result.key },
+      { who: "agent", level: "full-access", device: result.key },
+      { who: "person", level: "full-access", device: result.key },
+    ]);
+    expect(result.agentWriting).toBe("CommandNotExposed");
     expect(result.writing).toMatchObject({ _tag: "CommandNotAllowed", needs: "auto-accept-edits" });
   });
 
