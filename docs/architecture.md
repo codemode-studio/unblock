@@ -4,9 +4,10 @@ Status: build step 1 is implemented (the extension host, extension points,
 commands, themes, the protocol over a local socket and the `ade` command), and
 step 2 (access levels and callers, streams, the store, settings and secrets,
 `ade mcp` over stdio, the `extensions` extension). Of step 3, T3 Code's
-orchestration core is ported and runs a thread end to end against a scripted
-provider, but no agent adapter and no `threads` extension exist yet, so
-nothing reaches it from the kernel. Everything else is the agreed design, not
+orchestration core is ported, the `threads` extension exposes it as commands
+and streams, and `agent-claude` runs real Claude Code turns through it. A
+thread's agent cannot reach our tools yet, and there are no worktrees or
+checkpoints. Everything else is the agreed design, not
 code. Interface sketches are not
 compiled; they show shape and naming.
 
@@ -665,10 +666,41 @@ identical to upstream:
 - Ported files keep upstream's vocabulary (environment, provider). Names are
   mapped at the seams.
 
-**Still to port:** the agent adapters, each as a built-in extension that
-contributes to `threads/provider` (`agent-claude` first, then `agent-codex`
-and `agent-acp`), and `extensions/threads`, which exposes the orchestrator as
-commands, two streams, MCP tools and item kinds.
+**What is built on it.**
+
+- `extensions/threads` runs the orchestrator in its own data folder and
+  defines `threads/provider`. Its commands are `threads.create`, `send`,
+  `interrupt`, `respond`, `list`, `get` and `providers`; its streams are
+  `threads.shell` and `threads.thread`, served through the ported stream and
+  wire modules, with sequences that survive a restart. `ade watch <stream>`
+  prints any stream in a terminal.
+- A contribution to `threads/provider` is a descriptor (name, driver,
+  capabilities, whether it is available and why not, its models) and an
+  Effect that builds the adapter with the runtime's services. Agents come
+  and go while the kernel runs: the runtime keeps a live set of adapters and
+  serves upstream's registry interface from it. A run on an agent whose
+  extension unloads fails with a message that says so.
+- `extensions/agent-claude` contributes Claude Code through the ported
+  adapter. It finds the `claude` program, asks it whether it is signed in,
+  never reads its credential files, and lists the bundled models that fit
+  the installed version. A thread is a normal Claude Code session: the
+  user's login, settings and project instructions load.
+
+**Proven live** with the owner's own Claude Code, through the `ade` command
+only: a reply streamed, a steer and a queued message, an interrupt, an
+approval that created a file, and after a kernel restart the same Claude
+session resumed with its context. Upstream's recorded Claude transcripts
+replay too: 39 of 40 cases pass.
+
+**Not there yet in step 3:**
+
+- A thread's agent cannot call our tools: it is given a placeholder MCP
+  address until the kernel serves MCP over HTTP.
+- Worktrees and checkpoints: the Git pieces are stand-ins, so a thread runs
+  in the folder it is given and nothing is captured.
+- An agent whose extension loads after `threads` misses the recovery of
+  runs interrupted by a restart.
+- `agent-codex` and `agent-acp`.
 
 ### What a client sees
 

@@ -12,7 +12,10 @@ The kernel loads extensions from folders, reloads them when their files
 change, and runs their commands from the CLI. Extensions have streams, a
 store, settings and secrets. `ade mcp` serves the commands to coding agents as
 MCP tools, and an agent can create, check, record and undo extensions through
-it. There is no thread, no agent of its own and no window yet. The plan is in
+it. Threads run on T3 Code's orchestration core, ported file by file, and
+Claude Code is the first agent: `threads.create`, `threads.send` and
+`ade watch threads.thread` run a real session from a terminal. There is no
+window yet. The plan is in
 [docs/architecture.md](docs/architecture.md).
 
 ## Principles
@@ -53,6 +56,7 @@ Run a kernel from source and talk to it. `vp run ade` keeps its state in
 vp run ade serve               # in one terminal
 vp run ade ext list            # in another
 vp run ade run themes.list
+vp run ade watch settings.changes   # follow any stream, one JSON item per line
 ```
 
 An extension is a folder in `.scratch/home/spaces/default/extensions/`:
