@@ -22,6 +22,7 @@ import * as Stream from "effect/Stream";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 
 import { socketPaths } from "../src/paths.ts";
+import "./fakeClaude.ts";
 
 const REPO = NodeURL.fileURLToPath(new URL("../../../", import.meta.url));
 const MAIN = NodePath.join(REPO, "apps/cli/src/main.ts");
@@ -646,6 +647,9 @@ describe("an extension's data, streams and settings", () => {
       ended: "StreamEnded",
       resumed: { sequence: 4, item: { _tag: "Snapshot", documents: [note("n3", "a")] } },
       settingIds: [
+        "agent-claude.home",
+        "agent-claude.launchArguments",
+        "agent-claude.program",
         "notes.account",
         "themes.selected",
         "threads.continueAfterRestart",
@@ -731,6 +735,14 @@ describe("an extension's data, streams and settings", () => {
       }),
     );
 
+    const builtinSettings = [
+      "agent-claude.home",
+      "agent-claude.launchArguments",
+      "agent-claude.program",
+      "themes.selected",
+      "threads.continueAfterRestart",
+      "threads.responseStreaming",
+    ];
     expect(restarted).toEqual({
       afterRestart: {
         inFolderA: [note("n3", "a")],
@@ -740,8 +752,8 @@ describe("an extension's data, streams and settings", () => {
       afterDelete: {
         commands: [],
         watch: "StreamNotFound",
-        settings: ["themes.selected", "threads.continueAfterRestart", "threads.responseStreaming"],
-        announced: ["themes.selected", "threads.continueAfterRestart", "threads.responseStreaming"],
+        settings: builtinSettings,
+        announced: builtinSettings,
       },
       afterReturn: {
         inFolderB: [note("n1", "b"), note("n2", "b")],

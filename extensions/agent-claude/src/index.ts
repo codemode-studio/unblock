@@ -1,0 +1,85 @@
+import * as Provider from "@ade/extension-threads/Provider";
+import { Command, Extension, ExtensionPoint, Setting } from "@ade/sdk";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
+import * as Semaphore from "effect/Semaphore";
+import * as Stream from "effect/Stream";
+
+import { adapterFor, descriptorFor, probe, settingsFor } from "./claude.ts";
+
+const Program = Setting.make("agent-claude.program", {
+  title: "Claude Code program",
+  description: "Its path, when `claude` is not on PATH.",
+  schema: Schema.String,
+  default: "claude",
+});
+
+const LaunchArguments = Setting.make("agent-claude.launchArguments", {
+  title: "Extra launch arguments",
+  description: "Added to every Claude Code session, such as --chrome.",
+  schema: Schema.String,
+  default: "",
+});
+
+const Home = Setting.make("agent-claude.home", {
+  title: "Claude home folder",
+  description: "Passed as CLAUDE_CONFIG_DIR. Empty uses ~/.claude.",
+  schema: Schema.String,
+  default: "",
+});
+
+const Refresh = Command.make("agent-claude.refresh", {
+  title: "Check Claude Code again",
+  description:
+    "Looks for the claude program and its sign-in again, and offers Claude Code to threads when it can run.",
+  access: "read",
+  expose: ["palette", "cli", "agent"],
+  input: Schema.Struct({}),
+  output: Provider.Descriptor,
+});
+
+export default Extension.make({
+  activate: Effect.gen(function* () {
+    yield* Setting.declare(Program);
+    yield* Setting.declare(LaunchArguments);
+    yield* Setting.declare(Home);
+
+    const context = yield* Effect.context<Extension.Services>();
+    const outer = yield* Effect.scope;
+    const lock = yield* Semaphore.make(1);
+    let current: { readonly key: string; readonly scope: Scope.Closeable } | undefined;
+
+    const refresh = Effect.gen(function* () {
+      const settings = settingsFor({
+        program: yield* Setting.get(Program),
+        launchArguments: yield* Setting.get(LaunchArguments),
+        home: yield* Setting.get(Home),
+      });
+      const descriptor = descriptorFor(yield* probe(settings));
+      const key = JSON.stringify({ descriptor, settings });
+      if (current?.key === key) return descriptor;
+      if (current !== undefined) yield* Scope.close(current.scope, Exit.void);
+      const scope = yield* Scope.fork(outer);
+      current = { key, scope };
+      yield* ExtensionPoint.contribute(Provider.point, {
+        descriptor,
+        implementation: { adapter: adapterFor(settings) },
+      }).pipe(Scope.provide(scope));
+      return descriptor;
+    }).pipe(Semaphore.withPermit(lock), Effect.provideContext(context));
+
+    yield* refresh;
+    yield* Command.handle(Refresh, () =>
+      refresh.pipe(Effect.mapError((cause) => new Command.Failure({ reason: cause.message }))),
+    );
+    yield* Stream.unwrap(Setting.changes()).pipe(
+      Stream.filter(
+        ({ item }) => item._tag === "Changed" && item.setting.id.startsWith("agent-claude."),
+      ),
+      Stream.runForEach(() => refresh.pipe(Effect.ignore)),
+      Effect.forkScoped,
+    );
+  }),
+});

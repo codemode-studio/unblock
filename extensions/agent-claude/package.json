@@ -1,0 +1,24 @@
+{
+  "name": "@ade/extension-agent-claude",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "vp test run --config ../../vite.config.ts --dir .",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@ade/extension-threads": "workspace:*",
+    "@ade/orchestration": "workspace:*",
+    "@ade/orchestration-contracts": "workspace:*",
+    "@ade/orchestration-shared": "workspace:*",
+    "@ade/provider-core": "workspace:*",
+    "@ade/sdk": "workspace:*",
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@effect/platform-node": "catalog:",
+    "@effect/vitest": "catalog:",
+    "@types/node": "catalog:",
+    "typescript": "catalog:"
+  }
+}

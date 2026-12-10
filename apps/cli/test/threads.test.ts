@@ -16,10 +16,12 @@ import * as Stream from "effect/Stream";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 
 import { socketPaths } from "../src/paths.ts";
+import { breakClaude } from "./fakeClaude.ts";
 
 const REPO = NodeURL.fileURLToPath(new URL("../../../", import.meta.url));
 const MAIN = NodePath.join(REPO, "apps/cli/src/main.ts");
 const SCRIPTED = NodeURL.fileURLToPath(new URL("./fixtures/scripted", import.meta.url));
+const CLAUDE_OFF = NodeURL.fileURLToPath(new URL("./fixtures/agent-claude-off", import.meta.url));
 const SLOW = { timeout: 30_000 };
 
 let home: string;
@@ -82,7 +84,10 @@ const until = (predicate: (extensions: Extensions) => boolean) =>
   });
 
 const bothActive = until(
-  (all) => all.get("threads")?.state === "active" && all.get("scripted")?.state === "active",
+  (all) =>
+    all.get("threads")?.state === "active" &&
+    all.get("scripted")?.state === "active" &&
+    all.get("agent-claude")?.state === "active",
 );
 
 const invoke = <A>(id: string, input: object) =>
@@ -543,7 +548,7 @@ describe("the threads extension", () => {
           );
           yield* thread.waitFor(runEnded(runId, "failed"));
           const refused = yield* Effect.flip(send(threadId, "Are you there?"));
-          const providers = yield* invoke<ReadonlyArray<unknown>>("threads.providers", {});
+          const providers = yield* invoke<ReadonlyArray<{ id: string }>>("threads.providers", {});
 
           NodeFS.symlinkSync(SCRIPTED, NodePath.join(extensions(), "scripted"), "dir");
           yield* bothActive;
@@ -554,7 +559,7 @@ describe("the threads extension", () => {
           return {
             failure: failure.item.event?.payload.failure?.message,
             refused: refused._tag === "CommandFailed" ? refused.reason : refused._tag,
-            providers,
+            providers: providers.map((provider) => provider.id),
             again: again.text,
           };
         }),
@@ -565,8 +570,81 @@ describe("the threads extension", () => {
           "Scripted agent stopped: the extension scripted that provides it was turned off or removed. Turn it on again, or send the message to another agent.",
         refused:
           "No agent named scripted is available. Turn on the extension that provides it, or choose an agent from threads.providers.",
-        providers: [],
+        providers: ["claudeAgent"],
         again: "Back again?",
+      });
+    },
+  );
+
+  it(
+    "offers Claude Code while its program runs, withdraws it when the program fails or the extension is off, and offers it again",
+    SLOW,
+    async () => {
+      interface Agent {
+        readonly id: string;
+        readonly available: boolean;
+        readonly reason?: string;
+        readonly models?: ReadonlyArray<{ readonly slug: string }>;
+      }
+      const claude = Effect.map(invoke<ReadonlyArray<Agent>>("threads.providers", {}), (all) =>
+        all.find((agent) => agent.id === "claudeAgent"),
+      );
+      const brief = (agent: Agent | undefined) =>
+        agent === undefined ? "none" : agent.available ? "available" : agent.reason;
+      const override = NodePath.join(extensions(), "agent-claude");
+      const result = await run(
+        Effect.gen(function* () {
+          const loaded = yield* claude;
+          const { threadId } = yield* invoke<{ threadId: string }>("threads.create", {
+            folder: folder(),
+            modelSelection: { instanceId: "claudeAgent", model: "claude-haiku-5-5" },
+            accessMode: "approval-required",
+          });
+          breakClaude(true);
+          const refreshed = yield* invoke<Agent>("agent-claude.refresh", {});
+          const refused = yield* Effect.flip(send(threadId, "Hello"));
+          const broken = {
+            listed: brief(yield* claude),
+            send: refused._tag === "CommandFailed" ? refused.reason : refused._tag,
+          };
+          breakClaude(false);
+          yield* invoke("agent-claude.refresh", {});
+          const mended = brief(yield* claude);
+
+          NodeFS.symlinkSync(CLAUDE_OFF, override, "dir");
+          yield* until((all) => all.get("agent-claude")?.source === "space");
+          const off = brief(yield* claude);
+          NodeFS.rmSync(override);
+          yield* until(
+            (all) =>
+              all.get("agent-claude")?.source === "builtin" &&
+              all.get("agent-claude")?.state === "active",
+          );
+          return {
+            loaded: {
+              listed: brief(loaded),
+              haiku: loaded?.models?.some((model) => model.slug === "claude-haiku-5-5"),
+            },
+            refreshed: brief(refreshed),
+            broken,
+            mended,
+            off,
+            on: brief(yield* claude),
+          };
+        }),
+      );
+
+      const failing = "claude --version failed with exit code 1: claude is broken";
+      expect(result).toEqual({
+        loaded: { listed: "available", haiku: true },
+        refreshed: failing,
+        broken: {
+          listed: failing,
+          send: "No agent named claudeAgent is available. Turn on the extension that provides it, or choose an agent from threads.providers.",
+        },
+        mended: "available",
+        off: "none",
+        on: "available",
       });
     },
   );

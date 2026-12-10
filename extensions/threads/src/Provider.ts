@@ -2,6 +2,7 @@ import {
   OrchestrationV2ProviderCapabilities,
   ProviderDriverKind,
   ProviderInstanceId,
+  ServerProviderModel,
 } from "@ade/orchestration-contracts";
 import type * as OrchestrationRuntime from "@ade/orchestration/host/OrchestrationRuntime";
 import type * as ProviderAdapter from "@ade/provider-core/server/ProviderAdapter";
@@ -18,6 +19,8 @@ export const Descriptor = Schema.Struct({
   available: Schema.Boolean,
   /** Why the agent cannot run, and what to do about it, when it is not available. */
   reason: Schema.optional(Schema.String),
+  /** The models a thread may select with this agent, with their options described as data. */
+  models: Schema.optional(Schema.Array(ServerProviderModel)),
 });
 export type Descriptor = typeof Descriptor.Type;
 
