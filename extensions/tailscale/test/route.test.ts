@@ -163,4 +163,34 @@ describe("the tailscale route", () => {
         ]);
       }),
   );
+
+  it.effect(
+    "shares one status read among searches that ask while it runs and for five seconds after, then reads again",
+    () =>
+      Effect.gen(function* () {
+        const { calls, answers, route } = yield* routeWith(false);
+        answers.set("status --json", { stdout: running(), code: 0 });
+        const together = yield* Effect.all(
+          Array.from({ length: 5 }, () => route.discover),
+          { concurrency: "unbounded" },
+        );
+        const atOnce = yield* drained(calls);
+        yield* TestClock.adjust("4 seconds");
+        yield* route.discover;
+        const within = yield* drained(calls);
+        yield* TestClock.adjust("1 second");
+        yield* route.discover;
+        const after = yield* drained(calls);
+
+        assert.deepStrictEqual(
+          { found: together.map((found) => found.length), atOnce, within, after },
+          {
+            found: [1, 1, 1, 1, 1],
+            atOnce: ["status --json"],
+            within: [],
+            after: ["status --json"],
+          },
+        );
+      }),
+  );
 });

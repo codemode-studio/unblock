@@ -15,6 +15,7 @@ import {
   type ProbeResult,
   RequestId,
   RouteAddress,
+  RouteId,
   RouteProblem,
   RouteState,
 } from "@unblock/contracts/machine";
@@ -68,11 +69,14 @@ const Nearby = Command.make("machines.nearby", {
   expose: ["palette", "cli", "agent"],
   input: Schema.Struct({
     name: Schema.optional(Schema.String),
+    /** Probes again instead of using answers kept for a minute; only for full access on this machine. */
     refresh: Schema.optional(Schema.Boolean),
   }),
   output: Schema.Struct({
     routes: Schema.Array(RouteState),
     machines: Schema.Array(NearbyMachine),
+    /** How many machines each route listed past the first `NEARBY_PER_ROUTE`, which were left out. */
+    leftOut: Schema.optional(Schema.Array(Schema.Struct({ route: RouteId, count: Schema.Int }))),
   }),
 });
 
@@ -170,6 +174,7 @@ const withoutApproverFields = ({
 }: PendingRequest): PendingRequest => request;
 
 const DISCOVER_DEADLINE = "10 seconds";
+const NEARBY_PER_ROUTE = 256;
 const decodeCandidate = Schema.decodeUnknownOption(Route.Candidate);
 const decodeProblem = Schema.decodeUnknownOption(
   Schema.Struct({ reason: RouteProblem, message: Schema.String }),
@@ -268,7 +273,14 @@ export default Extension.make({
           { concurrency: "unbounded" },
         );
         const all = found.flatMap(({ state, candidates }) =>
-          candidates.map((candidate) => ({ route: state.id, candidate })),
+          candidates
+            .slice(0, NEARBY_PER_ROUTE)
+            .map((candidate) => ({ route: state.id, candidate })),
+        );
+        const leftOut = found.flatMap(({ state, candidates }) =>
+          candidates.length > NEARBY_PER_ROUTE
+            ? [{ route: state.id, count: candidates.length - NEARBY_PER_ROUTE }]
+            : [],
         );
         const wanted = name === undefined ? all : named(all, name);
         const machines = yield* Effect.forEach(
@@ -290,7 +302,11 @@ export default Extension.make({
             ),
           { concurrency: Probe.PROBES_AT_ONCE },
         );
-        return { routes: found.map(({ state }) => state), machines };
+        return {
+          routes: found.map(({ state }) => state),
+          machines,
+          ...(leftOut.length === 0 ? {} : { leftOut }),
+        };
       });
 
     yield* follow;
@@ -316,7 +332,12 @@ export default Extension.make({
         };
       }).pipe(Effect.mapError(failure)),
     );
-    yield* Command.handle(Nearby, ({ name, refresh }) => search(refresh === true, name));
+    yield* Command.handle(Nearby, ({ name, refresh }, caller) =>
+      search(
+        refresh === true && caller.level === "full-access" && caller.device === undefined,
+        name,
+      ),
+    );
     yield* Command.handle(Devices, (_, caller) =>
       Effect.gen(function* () {
         const { devices, requests } = yield* Effect.all({

@@ -4,6 +4,7 @@ import * as NodePath from "node:path";
 import * as Route from "@unblock/extension-machines/Route";
 import { readTailscaleOutput, TailscaleProgram } from "@unblock/tailscale";
 import * as Clock from "effect/Clock";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -27,6 +28,8 @@ export const DESCRIPTOR: Route.Descriptor = {
 /** How often an exposed machine reads Tailscale's state again. */
 export const FOLLOW_INTERVAL = "30 seconds";
 export const HINT_LIFE_MS = 5 * 60_000;
+/** How long one discovery's read of Tailscale answers every search that asks. */
+export const DISCOVERY_LIFE_MS = 5_000;
 const SERVE_TIMEOUT = Duration.seconds(10);
 const MAC_APP = "/Applications/Tailscale.app/Contents/MacOS/Tailscale";
 const DEFAULT_PROGRAM = "tailscale";
@@ -61,7 +64,8 @@ const same = <A>(a: A, b: A) => JSON.stringify(a) === JSON.stringify(b);
 /**
  * The `tailscale` route. It runs only `status --json`, `debug prefs`,
  * `serve status --json` and `whois --json <address>`, and runs nothing at all
- * while exposure is off and no one asks for machines or hints.
+ * while exposure is off and no one asks for machines or hints. Searches
+ * share one `status --json` for `DISCOVERY_LIFE_MS`.
  */
 export const make = (options: {
   readonly settings: Effect.Effect<Settings>;
@@ -69,7 +73,15 @@ export const make = (options: {
 }) =>
   Effect.gen(function* () {
     const context = yield* Effect.context<ChildProcessSpawner.ChildProcessSpawner>();
+    const scope = yield* Effect.scope;
     let last: Tailnet.Tailnet | undefined;
+    let discovery:
+      | {
+          readonly at: number;
+          readonly program: string;
+          readonly read: Deferred.Deferred<Tailnet.Tailnet, Tailnet.Problem>;
+        }
+      | undefined;
     const hints = new Map<string, { readonly at: number; readonly hint: string | undefined }>();
 
     const run = (
@@ -99,6 +111,31 @@ export const make = (options: {
         }),
       );
 
+    /**
+     * The tailnet for a search: one read in flight at a time, shared by every
+     * search that asks while it runs and for `DISCOVERY_LIFE_MS` after it began.
+     */
+    const discovered = (program: string) =>
+      Effect.gen(function* () {
+        const now = yield* Clock.currentTimeMillis;
+        const kept = discovery;
+        if (
+          kept !== undefined &&
+          kept.program === program &&
+          (now - kept.at < DISCOVERY_LIFE_MS || !Deferred.isDoneUnsafe(kept.read))
+        ) {
+          return yield* Deferred.await(kept.read);
+        }
+        const read = yield* Deferred.make<Tailnet.Tailnet, Tailnet.Problem>();
+        discovery = { at: now, program, read };
+        yield* readTailnet(program).pipe(
+          Effect.exit,
+          Effect.flatMap((exit) => Deferred.done(read, exit)),
+          Effect.forkIn(scope),
+        );
+        return yield* Deferred.await(read);
+      });
+
     const exposureNow = ({ expose, program }: Settings) =>
       readTailnet(program).pipe(
         Effect.flatMap((tailnet) =>
@@ -126,7 +163,7 @@ export const make = (options: {
 
       discover: Effect.gen(function* () {
         const { expose, program } = yield* options.settings;
-        const tailnet = yield* readTailnet(program);
+        const tailnet = yield* discovered(program);
         const problem = Tailnet.problemOfState(tailnet.backendState);
         if (problem !== undefined) return yield* Effect.fail(problem);
         return Tailnet.candidatesOf(tailnet, expose.port);

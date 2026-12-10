@@ -545,6 +545,80 @@ describe("routes to the machine", () => {
   });
 });
 
+describe("finding machines, bounded", () => {
+  it("lists at most 256 machines per route and says how many it left out", async () => {
+    const a = await startKernel("a");
+    installRoute(a.home);
+    const peers = Array.from({ length: 300 }, (_, index) => ({
+      name: `bot-box-${index}`,
+      addresses: [`ws://127.0.0.1:${7300 + index}/ws`],
+      online: false,
+    }));
+    const found = (await a.run(
+      Effect.gen(function* () {
+        yield* routesWhen((routes) => loopback(routes) !== undefined);
+        yield* invoke("settings.set", { id: "loopback-route.peers", value: peers });
+        return yield* invoke("machines.nearby");
+      }),
+    )) as { machines: ReadonlyArray<{ name: string }>; leftOut?: ReadonlyArray<object> };
+
+    expect({
+      listed: found.machines.length,
+      last: found.machines.at(-1)?.name,
+      leftOut: found.leftOut,
+    }).toEqual({
+      listed: 256,
+      last: "bot-box-255",
+      leftOut: [{ route: "loopback-route", count: 44 }],
+    });
+  });
+
+  it("probes again on refresh only for full access on this machine, never for a paired device", async () => {
+    const { a, b } = await paired("read-only");
+    let probes = 0;
+    const web = NodeNet.createServer((socket) => {
+      probes += 1;
+      socket.once("data", () => socket.end("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n"));
+    });
+    await new Promise<void>((resolve) => web.listen(0, "127.0.0.1", resolve));
+    const webUrl = `ws://127.0.0.1:${(web.address() as NodeNet.AddressInfo).port}/ws`;
+    installRoute(a.home);
+    try {
+      await a.run(
+        Effect.gen(function* () {
+          yield* routesWhen((routes) => loopback(routes) !== undefined);
+          yield* invoke("settings.set", {
+            id: "loopback-route.peers",
+            value: [{ name: "web", addresses: [webUrl], online: true }],
+          });
+          yield* invoke("machines.nearby");
+        }),
+      );
+      const first = probes;
+      const remote = await un(
+        b,
+        "run",
+        "--machine",
+        "a",
+        "machines.nearby",
+        "--input",
+        '{"refresh":true}',
+      );
+      const afterRemote = probes;
+      await a.run(invoke("machines.nearby", { refresh: true }));
+
+      expect({ first, remote: remote.code, afterRemote, afterLocal: probes }).toEqual({
+        first: 1,
+        remote: 0,
+        afterRemote: 1,
+        afterLocal: 2,
+      });
+    } finally {
+      web.close();
+    }
+  });
+});
+
 interface Ran {
   readonly code: number | null;
   readonly stdout: string;

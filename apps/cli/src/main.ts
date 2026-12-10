@@ -360,6 +360,9 @@ const DEFAULT_PORT = 7300;
 const Nearby = Schema.Struct({
   routes: Schema.Array(RouteState),
   machines: Schema.Array(NearbyMachine),
+  leftOut: Schema.optional(
+    Schema.Array(Schema.Struct({ route: Schema.String, count: Schema.Int })),
+  ),
 });
 
 const ago = (at: number) => {
@@ -429,9 +432,11 @@ const padded = (rows: ReadonlyArray<ReadonlyArray<string>>) => {
 
 /** Lists the machines this machine's routes see, each with what to run next. */
 const listNearby = Effect.gen(function* () {
-  const { routes, machines } = yield* invoke("machines.nearby", {}, Nearby).pipe(
-    onKernel(Option.none()),
-  );
+  const {
+    routes,
+    machines,
+    leftOut = [],
+  } = yield* invoke("machines.nearby", {}, Nearby).pipe(onKernel(Option.none()));
   if (routes.length === 0) return yield* usage(NO_ROUTE);
   for (const route of routes) {
     if (route.status._tag === "Unavailable") {
@@ -449,6 +454,8 @@ const listNearby = Effect.gen(function* () {
     )) {
       yield* Console.log(printable(line));
     }
+    const more = leftOut.find((left) => left.route === route.id)?.count;
+    if (more !== undefined) yield* Console.log(`  and ${more} more, not listed`);
   }
   if (machines.length > 0) return;
   if (routes.every((route) => route.status._tag === "Unavailable")) {
