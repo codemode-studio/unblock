@@ -200,6 +200,11 @@ const listedClaude = Effect.map(
 const threadStatus = (threadId: string, status: string) => (item: Item) =>
   item.kind === "thread.updated" && item.thread?.id === threadId && item.thread.status === status;
 
+const listPage = (cursor?: string) =>
+  invoke<{ threads: ReadonlyArray<{ threadId: string }>; nextCursor: string | null }>(
+    "threads.list",
+    { limit: 2, ...(cursor === undefined ? {} : { cursor }) },
+  );
 const createAt = (path: string) =>
   invoke<{ threadId: string }>("threads.create", {
     folder: path,
@@ -809,17 +814,21 @@ describe("the threads extension", () => {
     async () => {
       const threadId = await run(
         Effect.gen(function* () {
-          const created = yield* createThread;
-          for (const ordinal of [1, 2, 3, 4]) {
-            yield* send(created, `Turn ${ordinal}`);
-            const { turn } = yield* nextTurn;
-            yield* invoke("scripted.text", {
-              turn,
-              itemId: `answer-${ordinal}`,
-              text: `${ordinal}`.repeat(12_000),
-              completed: true,
-            });
+          const created = yield* createThreadIn("full-access", "A long title ".repeat(16));
+          const thread = yield* watchThread(created);
+          for (let ordinal = -45; ordinal <= 4; ordinal++) {
+            yield* send(created, ordinal > 0 ? `Turn ${ordinal}` : "A short turn");
+            const { turn, runId } = yield* nextTurn;
+            if (ordinal > 0) {
+              yield* invoke("scripted.text", {
+                turn,
+                itemId: `answer-${ordinal}`,
+                text: `${ordinal}`.repeat(14_000),
+                completed: true,
+              });
+            }
             yield* complete(turn);
+            yield* thread.waitFor(runEnded(runId, "completed"));
           }
           return created;
         }),
@@ -831,6 +840,7 @@ describe("the threads extension", () => {
           return {
             bytes: Buffer.byteLength(text, "utf8"),
             result: JSON.parse(text) as {
+              recentRuns: ReadonlyArray<unknown>;
               items: ReadonlyArray<{ text: string | null; textTruncated: boolean }>;
               earlierPosition: number | null;
               note?: string;
@@ -843,23 +853,67 @@ describe("the threads extension", () => {
           limit: 100,
           maxCharsPerItem: 20_000,
         });
+        const allRuns = await read({ runLimit: 50, limit: 100, maxCharsPerItem: 20_000 });
         const firstChars = (page: typeof latest) =>
           page.result.items.map((item) => item.text?.slice(0, 6));
 
         expect({
-          withinBudget: latest.bytes <= 30_000 && older.bytes <= 30_000,
+          withinBudget: [latest, older, allRuns].map((page) => page.bytes <= 30_000),
           latest: firstChars(latest),
           note: latest.result.note,
           older: firstChars(older).slice(-2),
+          allRuns: {
+            runs: allRuns.result.recentRuns.length < 50,
+            note: allRuns.result.note,
+          },
         }).toEqual({
-          withinBudget: true,
-          latest: ["Turn 3", "333333", "Turn 4", "444444"],
+          withinBudget: [true, true, true],
+          latest: ["Turn 4", "444444"],
           note: "Older items: read again with `beforePosition` set to `earlierPosition`.",
-          older: ["Turn 2", "222222"],
+          older: ["Turn 3", "333333"],
+          allRuns: {
+            runs: true,
+            note: expect.stringMatching(
+              /^Older items: .* The \d+ oldest of the recent runs are left out to fit\.$/,
+            ),
+          },
         });
       } finally {
         reader.kill();
       }
+    },
+  );
+
+  it(
+    "pages threads.list from where the last page ended, so a thread updated between pages repeats nothing",
+    SLOW,
+    async () => {
+      const result = await run(
+        Effect.gen(function* () {
+          const oldest = yield* createThread;
+          yield* createThread;
+          yield* createThread;
+          const first = yield* listPage();
+          const thread = yield* watchThread(oldest);
+          yield* send(oldest, "Move to the top");
+          const turn = yield* nextTurn;
+          yield* complete(turn.turn);
+          yield* thread.waitFor(runEnded(turn.runId, "completed"));
+          const second = yield* listPage(first.nextCursor ?? undefined);
+          const ids = (listed: typeof first) => listed.threads.map((each) => each.threadId);
+          return {
+            firstHasCursor: first.nextCursor !== null,
+            repeated: ids(second).filter((id) => ids(first).includes(id)),
+            badCursor: yield* refusalOf(listPage("not a cursor")),
+          };
+        }),
+      );
+
+      expect(result).toEqual({
+        firstHasCursor: true,
+        repeated: [],
+        badCursor: "That cursor is not one threads.list gave.",
+      });
     },
   );
 

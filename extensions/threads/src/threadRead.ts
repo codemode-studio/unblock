@@ -24,6 +24,7 @@ import {
   ThreadId,
 } from "@ade/orchestration-contracts";
 import * as DateTime from "effect/DateTime";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 export const DEFAULT_LIST_LIMIT = 10;
@@ -35,6 +36,8 @@ export const RESULT_MAX_BYTES = 30_000;
 
 const OLDER_NOTE = "Older items: read again with `beforePosition` set to `earlierPosition`.";
 const NEWER_NOTE = "Newer items: read again with `afterPosition` set to `nextPosition`.";
+const runsLeftOutNote = (count: number) =>
+  `The ${count} oldest of the recent runs are left out to fit.`;
 const TRUNCATED_NOTE =
   "Some items are cut off (`textTruncated`). For the rest, raise `maxCharsPerItem`, or read again with that `itemId` and `textOffset` set to its `nextTextOffset`.";
 
@@ -102,6 +105,33 @@ export const listItem = (shell: OrchestrationV2ThreadShell): ThreadListItem => (
   createdAt: iso(shell.createdAt),
   updatedAt: iso(shell.updatedAt),
 });
+
+/** Where a thread sits in threads.list: most recently updated first, then by id. */
+export interface ListKey {
+  readonly updatedAt: number;
+  readonly id: string;
+}
+
+export const listKey = (shell: OrchestrationV2ThreadShell): ListKey => ({
+  updatedAt: DateTime.toEpochMillis(shell.updatedAt),
+  id: shell.id,
+});
+
+export const compareListKeys = (left: ListKey, right: ListKey) =>
+  right.updatedAt - left.updatedAt || right.id.localeCompare(left.id);
+
+const ListCursor = Schema.fromJsonString(Schema.Tuple([Schema.Number, Schema.String]));
+
+export const encodeListCursor = (key: ListKey) =>
+  Buffer.from(Schema.encodeSync(ListCursor)([key.updatedAt, key.id])).toString("base64url");
+
+/** The key a cursor from encodeListCursor holds, or null when it is not one. */
+export const decodeListCursor = (cursor: string): ListKey | null => {
+  const decoded = Schema.decodeUnknownOption(ListCursor)(
+    Buffer.from(cursor, "base64url").toString("utf8"),
+  );
+  return Option.isSome(decoded) ? { updatedAt: decoded.value[0], id: decoded.value[1] } : null;
+};
 
 export const threadDetail = (input: {
   readonly shell: OrchestrationV2ThreadShell;
@@ -325,16 +355,33 @@ export const readPage = (input: {
   readonly textOffset?: number;
   readonly messages: ReadonlyMap<string, OrchestrationV2ConversationMessage>;
 }): ThreadReadResult => {
-  const envelope = {
+  const envelopeWith = (recentRuns: ReadonlyArray<OrchestratorMcpThreadRun>) => ({
     thread: input.thread,
-    recentRuns: input.recentRuns,
+    recentRuns,
     items: [],
     nextPosition: null,
     hasMore: false,
     earlierPosition: null,
-    note: [OLDER_NOTE, NEWER_NOTE, TRUNCATED_NOTE].join(" "),
-  };
-  const budget = Math.max(RESULT_MAX_BYTES - jsonBytes(envelope), RESULT_MAX_BYTES / 2);
+    note: [
+      OLDER_NOTE,
+      NEWER_NOTE,
+      TRUNCATED_NOTE,
+      recentRuns.length < input.recentRuns.length
+        ? runsLeftOutNote(input.recentRuns.length)
+        : undefined,
+    ]
+      .filter((note) => note !== undefined)
+      .join(" "),
+  });
+  const runsKept = longestFitting(
+    0,
+    input.recentRuns.length,
+    (count) =>
+      jsonBytes(envelopeWith(input.recentRuns.slice(0, count))) <= RESULT_MAX_BYTES / 2 ||
+      count === 0,
+  );
+  const recentRuns = input.recentRuns.slice(0, runsKept);
+  const budget = RESULT_MAX_BYTES - jsonBytes(envelopeWith(recentRuns));
   const inputs = input.rows.map((row) => ({
     row,
     maxChars: input.maxChars,
@@ -361,10 +408,13 @@ export const readPage = (input: {
     earlierPosition === null ? undefined : OLDER_NOTE,
     hasMore ? NEWER_NOTE : undefined,
     items.some((item) => item.textTruncated) ? TRUNCATED_NOTE : undefined,
+    runsKept < input.recentRuns.length
+      ? runsLeftOutNote(input.recentRuns.length - runsKept)
+      : undefined,
   ].filter((note) => note !== undefined);
   return {
     thread: input.thread,
-    recentRuns: input.recentRuns,
+    recentRuns,
     items,
     nextPosition: items.at(-1)?.position ?? null,
     hasMore,

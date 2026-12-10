@@ -32,7 +32,6 @@ import { THREAD_HISTORY_SNAPSHOT_ROW_LIMIT } from "@ade/orchestration/orchestrat
 import { buildBoundedThreadStreamSnapshot } from "@ade/orchestration/orchestration-v2/ThreadStream";
 import { userFacingDispatchErrorMessage } from "@ade/orchestration/orchestration-v2/UserFacingErrors";
 import { Command } from "@ade/sdk";
-import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
@@ -265,14 +264,16 @@ const List = Command.make("threads.list", {
   expose: ["palette", "cli", "agent"],
   input: Schema.Struct({
     archived: Schema.optional(Schema.Boolean),
-    cursor: Schema.optional(NonNegativeInt),
+    cursor: Schema.optional(
+      Schema.String.annotate({ description: "nextCursor of the last page." }),
+    ),
     limit: Schema.optional(clampedPositiveInt(100)).annotate({
       description: `Default ${ThreadRead.DEFAULT_LIST_LIMIT}, max 100.`,
     }),
   }),
   output: Schema.Struct({
     threads: Schema.Array(ThreadRead.ThreadListItem),
-    nextCursor: Schema.NullOr(NonNegativeInt),
+    nextCursor: Schema.NullOr(Schema.String),
     total: NonNegativeInt,
   }),
 });
@@ -535,24 +536,30 @@ export const register = Effect.fnUntraced(function* (agents: Agents) {
     }),
   );
 
-  yield* Command.handle(List, ({ archived, cursor = 0, limit = ThreadRead.DEFAULT_LIST_LIMIT }) =>
-    threads.getShellSnapshot({ location: archived === true ? "archive" : "active" }).pipe(
-      Effect.mapError(failure),
-      Effect.map((snapshot) => {
-        const shells = archived === true ? snapshot.archivedThreads : snapshot.threads;
-        const newestFirst = shells.toSorted(
-          (left, right) =>
-            DateTime.toEpochMillis(right.updatedAt) - DateTime.toEpochMillis(left.updatedAt) ||
-            right.id.localeCompare(left.id),
-        );
-        const end = cursor + limit;
-        return {
-          threads: newestFirst.slice(cursor, end).map(ThreadRead.listItem),
-          nextCursor: end < newestFirst.length ? end : null,
-          total: newestFirst.length,
-        };
-      }),
-    ),
+  yield* Command.handle(List, ({ archived, cursor, limit = ThreadRead.DEFAULT_LIST_LIMIT }) =>
+    Effect.gen(function* () {
+      const after = cursor === undefined ? undefined : ThreadRead.decodeListCursor(cursor);
+      if (after === null) return yield* refuse("That cursor is not one threads.list gave.");
+      const snapshot = yield* threads
+        .getShellSnapshot({ location: archived === true ? "archive" : "active" })
+        .pipe(Effect.mapError(failure));
+      const shells = archived === true ? snapshot.archivedThreads : snapshot.threads;
+      const newestFirst = shells
+        .map((shell) => ({ shell, key: ThreadRead.listKey(shell) }))
+        .toSorted((left, right) => ThreadRead.compareListKeys(left.key, right.key));
+      const rest =
+        after === undefined
+          ? newestFirst
+          : newestFirst.filter(({ key }) => ThreadRead.compareListKeys(key, after) > 0);
+      const page = rest.slice(0, limit);
+      const last = page.at(-1);
+      return {
+        threads: page.map(({ shell }) => ThreadRead.listItem(shell)),
+        nextCursor:
+          rest.length > limit && last !== undefined ? ThreadRead.encodeListCursor(last.key) : null,
+        total: newestFirst.length,
+      };
+    }),
   );
 
   yield* Command.handle(Read, (input, caller) =>
