@@ -1,6 +1,7 @@
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 import type * as Scope from "effect/Scope";
+import type * as Stream from "effect/Stream";
 
 import type {
   Contribution,
@@ -27,5 +28,9 @@ export class Registry extends Context.Service<
     readonly contributions: <Descriptor, Implementation>(
       point: ExtensionPoint<Descriptor, Implementation>,
     ) => Effect.Effect<ReadonlyArray<Contribution<Descriptor, Implementation>>>;
+    /** What `contributions` returns now, then again each time the point gains or loses one. */
+    readonly watch: <Descriptor, Implementation>(
+      point: ExtensionPoint<Descriptor, Implementation>,
+    ) => Stream.Stream<ReadonlyArray<Contribution<Descriptor, Implementation>>>;
   }
 >()("ade/sdk/Registry") {}

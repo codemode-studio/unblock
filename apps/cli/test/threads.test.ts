@@ -1,0 +1,609 @@
+import * as NodeChildProcess from "node:child_process";
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
+import * as NodeReadline from "node:readline";
+import * as NodeURL from "node:url";
+
+import * as KernelClient from "@ade/client";
+import type { ExtensionStatus } from "@ade/contracts/extension";
+import type { StreamItem } from "@ade/contracts/stream";
+import * as NodeSocket from "@effect/platform-node/NodeSocket";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Queue from "effect/Queue";
+import type * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
+import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
+
+import { socketPaths } from "../src/paths.ts";
+
+const REPO = NodeURL.fileURLToPath(new URL("../../../", import.meta.url));
+const MAIN = NodePath.join(REPO, "apps/cli/src/main.ts");
+const SCRIPTED = NodeURL.fileURLToPath(new URL("./fixtures/scripted", import.meta.url));
+const SLOW = { timeout: 30_000 };
+
+let home: string;
+let kernel: NodeChildProcess.ChildProcess;
+const extensions = () => NodePath.join(home, "spaces", "default", "extensions");
+const folder = () => NodePath.join(home, "project");
+
+const startKernel = async () => {
+  kernel = NodeChildProcess.spawn(process.execPath, [MAIN, "serve"], {
+    env: { ...process.env, ADE_HOME: home },
+    stdio: ["ignore", "pipe", "inherit"],
+  });
+  const lines = NodeReadline.createInterface({ input: kernel.stdout! });
+  await new Promise<void>((resolve, reject) => {
+    lines.on("line", (line) => {
+      if (line.includes("Kernel listening")) resolve();
+    });
+    kernel.once("exit", (code) => reject(new Error(`The kernel exited with code ${code}.`)));
+  });
+};
+
+const stopKernel = async () => {
+  const exited = new Promise((resolve) => kernel.once("exit", resolve));
+  kernel.kill();
+  await exited;
+};
+
+const run = <A, E>(effect: Effect.Effect<A, E, KernelClient.KernelClient | Scope.Scope>) =>
+  Effect.runPromise(
+    effect.pipe(
+      Effect.provide(
+        KernelClient.layerSocket.pipe(
+          Layer.provide(NodeSocket.layerNet({ path: socketPaths(home).socket })),
+        ),
+      ),
+      Effect.scoped,
+    ),
+  );
+
+type Extensions = ReadonlyMap<string, ExtensionStatus>;
+const none = (): Extensions => new Map();
+
+const until = (predicate: (extensions: Extensions) => boolean) =>
+  Effect.gen(function* () {
+    const client = yield* KernelClient.KernelClient;
+    yield* client["extension.watch"]().pipe(
+      Stream.scan(none, (current, event) => {
+        if (event._tag === "Snapshot") {
+          return new Map(event.extensions.map((status) => [status.id, status]));
+        }
+        const next = new Map(current);
+        if (event._tag === "Removed") next.delete(event.id);
+        else next.set(event.status.id, event.status);
+        return next;
+      }),
+      Stream.drop(1),
+      Stream.filter(predicate),
+      Stream.runHead,
+    );
+  });
+
+const bothActive = until(
+  (all) => all.get("threads")?.state === "active" && all.get("scripted")?.state === "active",
+);
+
+const invoke = <A>(id: string, input: object) =>
+  Effect.gen(function* () {
+    const client = yield* KernelClient.KernelClient;
+    // The command's output Schema decided this shape on the kernel's side.
+    return (yield* client["command.invoke"]({ id, input })) as A;
+  });
+
+interface Payload {
+  readonly id?: string;
+  readonly type?: string;
+  readonly role?: string;
+  readonly text?: string;
+  readonly status?: string;
+  readonly createdBy?: string;
+  readonly creationSource?: string;
+  readonly failure?: { readonly message: string };
+}
+
+/** The parts of `threads.thread` and `threads.shell` items these tests read. */
+interface Item {
+  readonly kind: string;
+  readonly sequence?: number;
+  readonly event?: { readonly type: string; readonly payload: Payload };
+  readonly target?: string;
+  readonly chunk?: string;
+  readonly thread?: { readonly id: string; readonly status: string };
+}
+
+interface Seen {
+  readonly sequence: number;
+  readonly item: Item;
+}
+
+/** Subscribes in the background and keeps what arrived, so a test can wait for an item. */
+const follow = (id: string, input: object, after?: number) =>
+  Effect.gen(function* () {
+    const client = yield* KernelClient.KernelClient;
+    const items = yield* Queue.unbounded<StreamItem>();
+    yield* client["stream.subscribe"]({
+      id,
+      input,
+      ...(after === undefined ? {} : { after }),
+    }).pipe(
+      Stream.runForEach((item) => Queue.offer(items, item)),
+      Effect.forkScoped,
+    );
+    const seen: Array<Seen> = [];
+    const next = Effect.map(Queue.take(items), ({ sequence, item }) => {
+      // `threads.thread` and `threads.shell` declare these items' Schemas.
+      const entry = { sequence, item: item as Item };
+      seen.push(entry);
+      return entry;
+    });
+    const waitFor = (predicate: (item: Item) => boolean) =>
+      Effect.gen(function* () {
+        while (true) {
+          const entry = yield* next;
+          if (predicate(entry.item)) return entry;
+        }
+      });
+    return { seen, next, waitFor };
+  });
+
+const watchThread = (threadId: string, after?: number) =>
+  follow(
+    "threads.thread",
+    { threadId, acceptBoundedSnapshot: true, acceptTextDeltas: true },
+    after,
+  );
+
+const event =
+  (type: string, payload: (payload: Payload) => boolean = () => true) =>
+  (item: Item) =>
+    item.kind === "event" && item.event?.type === type && payload(item.event.payload);
+const runEnded = (runId: string, status: string) =>
+  event("run.updated", (ended) => ended.id === runId && ended.status === status);
+const threadStatus = (threadId: string, status: string) => (item: Item) =>
+  item.kind === "thread.updated" && item.thread?.id === threadId && item.thread.status === status;
+
+const createThread = Effect.suspend(() =>
+  invoke<{ threadId: string }>("threads.create", {
+    folder: folder(),
+    modelSelection: { instanceId: "scripted", model: "scripted-model" },
+    accessMode: "full-access",
+  }),
+).pipe(Effect.map(({ threadId }) => threadId));
+const send = (threadId: string, text: string, dispatchMode?: object) =>
+  invoke("threads.send", {
+    threadId,
+    text,
+    ...(dispatchMode === undefined ? {} : { dispatchMode }),
+  });
+const nextTurn = invoke<{ turn: number; runId: string; text: string }>("scripted.next-turn", {});
+const complete = (turn: number) => invoke("scripted.complete", { turn });
+
+/** A thread whose first run streamed a text and a tool item, and the sequence it ended on. */
+let streamed: { readonly threadId: string; readonly last: number } | undefined;
+const streamedThread = () => {
+  if (streamed === undefined) throw new Error("The streaming test did not run.");
+  return streamed;
+};
+
+beforeAll(async () => {
+  const scratch = NodePath.join(REPO, ".scratch", "tmp");
+  NodeFS.mkdirSync(scratch, { recursive: true });
+  home = NodeFS.mkdtempSync(NodePath.join(scratch, "threads-"));
+  NodeFS.mkdirSync(folder());
+  NodeFS.mkdirSync(extensions(), { recursive: true });
+  NodeFS.symlinkSync(SCRIPTED, NodePath.join(extensions(), "scripted"), "dir");
+  await startKernel();
+  await run(bothActive);
+});
+
+afterAll(async () => {
+  await stopKernel();
+  NodeFS.rmSync(home, { recursive: true, force: true });
+});
+
+describe("the threads extension", () => {
+  it(
+    "streams a turn's text and tool item in order, and lists the thread as running, then completed",
+    SLOW,
+    async () => {
+      const result = await run(
+        Effect.gen(function* () {
+          const threadId = yield* createThread;
+          const shell = yield* follow("threads.shell", {});
+          yield* shell.waitFor((item) => item.kind === "snapshot");
+          const thread = yield* watchThread(threadId);
+          yield* thread.waitFor((item) => item.kind === "snapshot");
+
+          yield* send(threadId, "List the files");
+          const { turn, runId, text } = yield* nextTurn;
+          yield* shell.waitFor(threadStatus(threadId, "running"));
+
+          const step = (command: string, input: object, predicate: (item: Item) => boolean) =>
+            Effect.andThen(
+              invoke(`scripted.${command}`, { turn, ...input }),
+              thread.waitFor(predicate),
+            );
+          const tool = (status: string) =>
+            event(
+              "turn-item.updated",
+              (item) => item.type === "command_execution" && item.status === status,
+            );
+          yield* step(
+            "text",
+            { itemId: "answer", text: "Looking.\n\n", completed: false },
+            event("message.updated", (message) => message.role === "assistant"),
+          );
+          yield* step("tool", { itemId: "ls", command: "ls", completed: false }, tool("running"));
+          yield* step(
+            "tool",
+            { itemId: "ls", command: "ls", output: "README.md\n", completed: true },
+            tool("completed"),
+          );
+          yield* step(
+            "text",
+            { itemId: "answer", text: "Looking.\n\nOne file: README.md.", completed: true },
+            (item) => item.kind === "text-delta",
+          );
+          yield* complete(turn);
+          const ended = yield* thread.waitFor(runEnded(runId, "completed"));
+          yield* shell.waitFor(threadStatus(threadId, "completed"));
+          streamed = { threadId, last: ended.sequence };
+
+          return {
+            text,
+            transcript: thread.seen.flatMap(({ item }) => {
+              const payload = item.event?.payload;
+              if (item.event?.type === "message.updated" && payload?.role === "assistant") {
+                return [`text:${payload.text}`];
+              }
+              if (
+                item.event?.type === "turn-item.updated" &&
+                payload?.type === "command_execution"
+              ) {
+                return [`tool:${payload.status}`];
+              }
+              return item.kind === "text-delta" && item.target === "message"
+                ? [`delta:${item.chunk}`]
+                : [];
+            }),
+          };
+        }),
+      );
+
+      expect(result).toEqual({
+        text: "List the files",
+        transcript: [
+          "text:Looking.\n\n",
+          "tool:running",
+          "tool:completed",
+          "delta:One file: README.md.",
+        ],
+      });
+    },
+  );
+
+  it(
+    "queues a message sent during a run, steers the run, and starts the queued one when it ends",
+    SLOW,
+    async () => {
+      const result = await run(
+        Effect.gen(function* () {
+          const threadId = yield* createThread;
+          const thread = yield* watchThread(threadId);
+          yield* send(threadId, "List the files");
+          const first = yield* nextTurn;
+
+          yield* send(threadId, "Then run the tests", { type: "queue_after_active" });
+          const queued = yield* thread.waitFor(
+            event("run.created", (created) => created.status === "queued"),
+          );
+          yield* send(threadId, "Skip hidden files", {
+            type: "steer_active",
+            targetRunId: first.runId,
+          });
+          const steer = yield* invoke<{ runId: string; text: string }>("scripted.next-steer", {});
+
+          yield* complete(first.turn);
+          const second = yield* nextTurn;
+          yield* complete(second.turn);
+          yield* thread.waitFor(runEnded(second.runId, "completed"));
+          return {
+            steer,
+            startedQueued: second.runId === queued.item.event?.payload.id,
+            secondText: second.text,
+          };
+        }),
+      );
+
+      expect(result).toEqual({
+        steer: { runId: expect.any(String), text: "Skip hidden files" },
+        startedQueued: true,
+        secondText: "Then run the tests",
+      });
+    },
+  );
+
+  it("interrupts a run, and the thread settles as interrupted", SLOW, async () => {
+    const result = await run(
+      Effect.gen(function* () {
+        const threadId = yield* createThread;
+        const shell = yield* follow("threads.shell", {});
+        const thread = yield* watchThread(threadId);
+        yield* send(threadId, "List the files");
+        const { runId } = yield* nextTurn;
+        yield* invoke("threads.interrupt", { threadId, runId });
+        yield* thread.waitFor(runEnded(runId, "interrupted"));
+        const settled = yield* shell.waitFor(threadStatus(threadId, "interrupted"));
+        return settled.item.thread?.status;
+      }),
+    );
+
+    expect(result).toBe("interrupted");
+  });
+
+  it(
+    "carries an agent's approval request to the thread, and the answer back to the agent",
+    SLOW,
+    async () => {
+      const result = await run(
+        Effect.gen(function* () {
+          const threadId = yield* createThread;
+          const thread = yield* watchThread(threadId);
+          yield* send(threadId, "Delete the build folder");
+          const { turn, runId } = yield* nextTurn;
+
+          const { requestId } = yield* invoke<{ requestId: string }>("scripted.approval", {
+            turn,
+            nativeId: "approve-rm",
+          });
+          const request = (status: string) =>
+            event(
+              "runtime-request.updated",
+              (update) => update.id === requestId && update.status === status,
+            );
+          yield* thread.waitFor(request("pending"));
+          yield* invoke("threads.respond", { threadId, requestId, decision: "accept" });
+          const response = yield* invoke("scripted.next-response", {});
+          yield* thread.waitFor(request("resolved"));
+
+          yield* invoke("scripted.text", {
+            turn,
+            itemId: "done",
+            text: "Deleted.",
+            completed: true,
+          });
+          yield* complete(turn);
+          yield* thread.waitFor(runEnded(runId, "completed"));
+          return response;
+        }),
+      );
+
+      expect(result).toEqual({ requestId: expect.any(String), decision: "accept" });
+    },
+  );
+
+  it(
+    "resumes a thread after a sequence with only what came after it, from a client and from `ade watch`",
+    SLOW,
+    async () => {
+      const { threadId, last } = streamedThread();
+      const firstReplayed = await run(
+        Effect.flatMap(watchThread(threadId, last - 1), (resumed) => resumed.next),
+      );
+
+      const watch = NodeChildProcess.spawn(
+        process.execPath,
+        [
+          MAIN,
+          "watch",
+          "threads.thread",
+          "--after",
+          String(last),
+          "--input",
+          JSON.stringify({ threadId, acceptBoundedSnapshot: true, acceptTextDeltas: true }),
+        ],
+        { env: { ...process.env, ADE_HOME: home }, stdio: ["ignore", "pipe", "inherit"] },
+      );
+      const lines = NodeReadline.createInterface({ input: watch.stdout! });
+      const firstLine = new Promise<string>((resolve) => lines.once("line", resolve));
+      try {
+        await run(
+          Effect.gen(function* () {
+            yield* send(threadId, "Anything new?");
+            yield* complete((yield* nextTurn).turn);
+          }),
+        );
+        const printed = JSON.parse(await firstLine) as { sequence: number; item: Item };
+
+        expect({
+          replayed: { sequence: firstReplayed.sequence, kind: firstReplayed.item.kind },
+          printed: { kind: printed.item.kind, afterLast: printed.sequence > last },
+        }).toEqual({
+          replayed: { sequence: last, kind: "event" },
+          printed: { kind: "event", afterLast: true },
+        });
+      } finally {
+        watch.kill();
+      }
+    },
+  );
+
+  it("keeps a thread and its history across a restart of the kernel", SLOW, async () => {
+    const { threadId } = streamedThread();
+    const before = await run(
+      Effect.gen(function* () {
+        const all = yield* watchThread(threadId);
+        return (yield* all.next).sequence;
+      }),
+    );
+    await stopKernel();
+    await startKernel();
+
+    const result = await run(
+      Effect.gen(function* () {
+        yield* bothActive;
+        const listed = yield* invoke<{ threads: ReadonlyArray<{ id: string }> }>(
+          "threads.list",
+          {},
+        );
+        const detail = yield* invoke<{ projection: { messages: ReadonlyArray<Payload> } }>(
+          "threads.get",
+          { threadId },
+        );
+        const resumed = yield* watchThread(threadId, before);
+        yield* send(threadId, "Still there?");
+        const firstAfter = yield* resumed.next;
+        yield* complete((yield* nextTurn).turn);
+        return {
+          listed: listed.threads.some((thread) => thread.id === threadId),
+          messages: detail.projection.messages.map((message) => message.text),
+          firstAfter: firstAfter.item.kind,
+        };
+      }),
+    );
+
+    expect(result).toEqual({
+      listed: true,
+      messages: ["List the files", "Looking.\n\nOne file: README.md.", "Anything new?"],
+      firstAfter: "event",
+    });
+  });
+
+  it(
+    "serves the commands over `ade mcp`, records an agent as the author, and refuses a message at read only",
+    SLOW,
+    async () => {
+      const { threadId } = streamedThread();
+      const writer = await agent("auto-accept-edits");
+      const reader = await agent("read-only");
+      try {
+        const tools = await writer.tools();
+        const listed = await reader.call("threads_list", {});
+        const refused = await reader.call("threads_send", { threadId, text: "Hello" });
+        const sent = await writer.call("threads_send", { threadId, text: "From an agent" });
+        const written = await run(
+          Effect.gen(function* () {
+            yield* complete((yield* nextTurn).turn);
+            const detail = yield* invoke<{ projection: { messages: ReadonlyArray<Payload> } }>(
+              "threads.get",
+              { threadId },
+            );
+            return detail.projection.messages.find((message) => message.text === "From an agent");
+          }),
+        );
+
+        expect({
+          tools: tools.filter((name) => name.startsWith("threads_")).toSorted(),
+          listed: listed.isError,
+          refused,
+          sent: sent.isError,
+          author: { createdBy: written?.createdBy, creationSource: written?.creationSource },
+        }).toEqual({
+          tools: [
+            "threads_create",
+            "threads_get",
+            "threads_interrupt",
+            "threads_list",
+            "threads_providers",
+            "threads_respond",
+            "threads_send",
+          ],
+          listed: false,
+          refused: {
+            text: "threads.send needs the auto-accept-edits level; this caller has read-only.",
+            isError: true,
+          },
+          sent: false,
+          author: { createdBy: "agent", creationSource: "mcp" },
+        });
+      } finally {
+        writer.kill();
+        reader.kill();
+      }
+    },
+  );
+
+  it(
+    "fails a run whose agent's extension is removed, says why, and refuses new messages to it",
+    SLOW,
+    async () => {
+      const result = await run(
+        Effect.gen(function* () {
+          const threadId = yield* createThread;
+          const thread = yield* watchThread(threadId);
+          yield* send(threadId, "List the files");
+          const { runId } = yield* nextTurn;
+
+          NodeFS.rmSync(NodePath.join(extensions(), "scripted"));
+          yield* until((all) => !all.has("scripted"));
+          const failure = yield* thread.waitFor(
+            event("turn-item.updated", (item) => item.type === "error"),
+          );
+          yield* thread.waitFor(runEnded(runId, "failed"));
+          const refused = yield* Effect.flip(send(threadId, "Are you there?"));
+          const providers = yield* invoke<ReadonlyArray<unknown>>("threads.providers", {});
+          return {
+            failure: failure.item.event?.payload.failure?.message,
+            refused: refused._tag === "CommandFailed" ? refused.reason : refused._tag,
+            providers,
+          };
+        }),
+      );
+
+      expect(result).toEqual({
+        failure:
+          "Scripted agent stopped: the extension scripted that provides it was turned off or removed. Turn it on again, or send the message to another agent.",
+        refused:
+          "No agent named scripted is available. Turn on the extension that provides it, or choose an agent from threads.providers.",
+        providers: [],
+      });
+    },
+  );
+});
+
+/** Starts `ade mcp` at `level` and speaks newline-delimited JSON-RPC to it. */
+const agent = async (level: string) => {
+  const child = NodeChildProcess.spawn(process.execPath, [MAIN, "mcp", "--level", level], {
+    env: { ...process.env, ADE_HOME: home },
+    stdio: ["pipe", "pipe", "inherit"],
+  });
+  const replies = new Map<number, (message: McpReply) => void>();
+  NodeReadline.createInterface({ input: child.stdout! }).on("line", (line) => {
+    const message = JSON.parse(line) as McpReply;
+    if (message.id !== undefined) replies.get(message.id)?.(message);
+  });
+  let nextId = 0;
+  const request = (method: string, params: object = {}) =>
+    new Promise<McpReply>((resolve) => {
+      nextId += 1;
+      replies.set(nextId, resolve);
+      child.stdin!.write(`${JSON.stringify({ jsonrpc: "2.0", id: nextId, method, params })}\n`);
+    });
+  await request("initialize", {
+    protocolVersion: "2025-06-18",
+    capabilities: {},
+    clientInfo: { name: "test", version: "0.0.0" },
+  });
+  child.stdin!.write(
+    `${JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" })}\n`,
+  );
+  return {
+    tools: async () => ((await request("tools/list")).result?.tools ?? []).map((tool) => tool.name),
+    call: async (name: string, input: object) => {
+      const reply = await request("tools/call", { name, arguments: input });
+      return { text: reply.result?.content?.[0]?.text ?? "", isError: reply.result?.isError };
+    },
+    kill: () => child.kill(),
+  };
+};
+
+interface McpReply {
+  readonly id?: number;
+  readonly result?: {
+    readonly tools?: ReadonlyArray<{ readonly name: string }>;
+    readonly content?: ReadonlyArray<{ readonly text: string }>;
+    readonly isError?: boolean;
+  };
+}

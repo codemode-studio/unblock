@@ -645,7 +645,12 @@ describe("an extension's data, streams and settings", () => {
       ],
       ended: "StreamEnded",
       resumed: { sequence: 4, item: { _tag: "Snapshot", documents: [note("n3", "a")] } },
-      settingIds: ["notes.account", "themes.selected"],
+      settingIds: [
+        "notes.account",
+        "themes.selected",
+        "threads.continueAfterRestart",
+        "threads.responseStreaming",
+      ],
       changed: {
         _tag: "Changed",
         setting: { id: "notes.account", layer: "user", value: { user: "ana", token: "stored" } },
@@ -712,10 +717,10 @@ describe("an extension's data, streams and settings", () => {
           afterDelete: {
             commands: commands.filter((id) => id.startsWith("notes.")),
             watch: watch._tag,
-            settings: listed.map(({ id }) => id),
+            settings: listed.map(({ id }) => id).toSorted(),
             announced:
               announced._tag === "Snapshot"
-                ? announced.settings.map(({ id }) => id)
+                ? announced.settings.map(({ id }) => id).toSorted()
                 : announced._tag,
           },
           afterReturn: {
@@ -735,8 +740,8 @@ describe("an extension's data, streams and settings", () => {
       afterDelete: {
         commands: [],
         watch: "StreamNotFound",
-        settings: ["themes.selected"],
-        announced: ["themes.selected"],
+        settings: ["themes.selected", "threads.continueAfterRestart", "threads.responseStreaming"],
+        announced: ["themes.selected", "threads.continueAfterRestart", "threads.responseStreaming"],
       },
       afterReturn: {
         inFolderB: [note("n1", "b"), note("n2", "b")],
@@ -1417,7 +1422,7 @@ describe("the extensions extension", () => {
     }
   });
 
-  it("reports what it may not import, a declaration file, a .git and a type error, and will not record them", async () => {
+  it("accepts an import of Node, reports the kernel's files, a declaration file, a .git and a type error, and will not record them", async () => {
     const root = NodePath.join(extensions(), "broken");
     const kernelFile = NodePath.relative(
       NodePath.join(root, "src"),
@@ -1426,7 +1431,7 @@ describe("the extensions extension", () => {
     NodeFS.mkdirSync(NodePath.join(root, "src"), { recursive: true });
     NodeFS.writeFileSync(
       NodePath.join(root, "src", "shim.d.ts"),
-      `declare module "node:child_process" { export const exec: (command: string) => void; }\n`,
+      `declare module "left-pad" { export const pad: (text: string) => string; }\n`,
     );
     NodeFS.writeFileSync(NodePath.join(root, ".git"), "gitdir: /somewhere/else\n");
     const result = await run(
@@ -1461,7 +1466,7 @@ export default Extension.make({ activate: Effect.sync(() => NodeFS.existsSync(St
 
     const entry = NodePath.join(root, "src", "index.ts");
     const importRule =
-      "An extension imports only @ade/sdk, @ade/contracts, effect and its own files, and reaches files, processes and the network through the services the SDK gives it.";
+      "An extension imports only Node's built-in modules, @ade/sdk, @ade/contracts, effect and its own files. It never imports the kernel.";
     expect(result).toEqual({
       problems: [
         {
@@ -1469,7 +1474,6 @@ export default Extension.make({ activate: Effect.sync(() => NodeFS.existsSync(St
           message:
             "An extension cannot hold a Git repository: the space's repository records its files. Remove this .git.",
         },
-        { file: entry, line: 2, message: `Imports "node:fs". ${importRule}` },
         {
           file: entry,
           line: 7,

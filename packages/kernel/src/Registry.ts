@@ -7,22 +7,45 @@ import { Command, ExtensionPoint, Registry, Setting, Stream, Theme } from "@ade/
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Predicate from "effect/Predicate";
+import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
+import * as EffectStream from "effect/Stream";
 
 type AnyContribution = ExtensionPoint.Contribution<unknown, unknown>;
 
 export const make = () => {
   const byPoint = new Map<string, Array<AnyContribution>>();
+  const listeners = new Set<(pointId: string) => void>();
+  const changed = (pointId: string) => {
+    for (const listener of listeners) listener(pointId);
+  };
 
-  const contributions = <Descriptor, Implementation>(
+  const listed = <Descriptor, Implementation>(
     point: ExtensionPoint.ExtensionPoint<Descriptor, Implementation>,
   ) =>
-    Effect.sync(
-      () =>
-        // The map is keyed by point id, and a point's id fixes its types.
-        [...(byPoint.get(point.id) ?? [])] as ReadonlyArray<
-          ExtensionPoint.Contribution<Descriptor, Implementation>
-        >,
+    // The map is keyed by point id, and a point's id fixes its types.
+    [...(byPoint.get(point.id) ?? [])] as ReadonlyArray<
+      ExtensionPoint.Contribution<Descriptor, Implementation>
+    >;
+  const contributions = <Descriptor, Implementation>(
+    point: ExtensionPoint.ExtensionPoint<Descriptor, Implementation>,
+  ) => Effect.sync(() => listed(point));
+  const watch = <Descriptor, Implementation>(
+    point: ExtensionPoint.ExtensionPoint<Descriptor, Implementation>,
+  ) =>
+    EffectStream.callback<ReadonlyArray<ExtensionPoint.Contribution<Descriptor, Implementation>>>(
+      (queue) => {
+        const current = () => Queue.offerUnsafe(queue, listed(point));
+        const listener = (pointId: string) => {
+          if (pointId === point.id) current();
+        };
+        return Effect.gen(function* () {
+          listeners.add(listener);
+          yield* Effect.addFinalizer(() => Effect.sync(() => listeners.delete(listener)));
+          current();
+        });
+      },
+      { bufferSize: 1, strategy: "sliding" },
     );
 
   return Registry.of({
@@ -32,12 +55,14 @@ export const make = () => {
           const list = byPoint.get(point.id) ?? [];
           list.push(contribution);
           byPoint.set(point.id, list);
+          changed(point.id);
         }),
         () =>
           Effect.sync(() => {
             const list = byPoint.get(point.id) ?? [];
             const index = list.indexOf(contribution);
             if (index !== -1) list.splice(index, 1);
+            changed(point.id);
           }),
       ),
     descriptors: (point) =>
@@ -45,6 +70,7 @@ export const make = () => {
         all.map(({ extensionId, descriptor }) => ({ extensionId, descriptor })),
       ),
     contributions,
+    watch,
   });
 };
 
@@ -97,36 +123,43 @@ const frozenCopy = <A>(value: A): A => {
 export const forExtension = (
   registry: Registry["Service"],
   extensionId: ExtensionId,
-): Registry["Service"] => ({
-  descriptors: registry.descriptors,
-  contributions: (point) =>
-    Effect.map(registry.contributions(point), (all) => {
+): Registry["Service"] => {
+  const readable =
+    <Descriptor, Implementation>(
+      point: ExtensionPoint.ExtensionPoint<Descriptor, Implementation>,
+    ) =>
+    (all: ReadonlyArray<ExtensionPoint.Contribution<Descriptor, Implementation>>) => {
       if (Object.hasOwn(kernelPoints, point.id)) return [];
       if (point.id.startsWith(`${extensionId}/`)) return all;
       return all.filter((contribution) => contribution.extensionId === extensionId);
-    }),
-  contribute: (point, contribution) =>
-    Effect.gen(function* () {
-      const descriptor = frozenCopy(
-        Object.hasOwn(owned, point.id)
-          ? { ...contribution.descriptor, extensionId }
-          : contribution.descriptor,
-      );
-      const validate = Object.hasOwn(kernelPoints, point.id) ? kernelPoints[point.id] : undefined;
-      if (validate !== undefined) {
-        const refused = (reason: string) =>
-          new ExtensionPoint.ContributionRefused({ point: point.id, reason });
-        yield* validate(descriptor).pipe(Effect.mapError((error) => refused(error.message)));
-        const id = Predicate.hasProperty(descriptor, "id") ? String(descriptor.id) : "";
-        if (!id.startsWith(`${extensionId}.`)) {
-          return yield* refused(`its id must start with "${extensionId}."`);
+    };
+  return {
+    descriptors: registry.descriptors,
+    contributions: (point) => Effect.map(registry.contributions(point), readable(point)),
+    watch: (point) => EffectStream.map(registry.watch(point), readable(point)),
+    contribute: (point, contribution) =>
+      Effect.gen(function* () {
+        const descriptor = frozenCopy(
+          Object.hasOwn(owned, point.id)
+            ? { ...contribution.descriptor, extensionId }
+            : contribution.descriptor,
+        );
+        const validate = Object.hasOwn(kernelPoints, point.id) ? kernelPoints[point.id] : undefined;
+        if (validate !== undefined) {
+          const refused = (reason: string) =>
+            new ExtensionPoint.ContributionRefused({ point: point.id, reason });
+          yield* validate(descriptor).pipe(Effect.mapError((error) => refused(error.message)));
+          const id = Predicate.hasProperty(descriptor, "id") ? String(descriptor.id) : "";
+          if (!id.startsWith(`${extensionId}.`)) {
+            return yield* refused(`its id must start with "${extensionId}."`);
+          }
         }
-      }
-      yield* registry.contribute(
-        point,
-        Object.freeze({ ...contribution, extensionId, descriptor }),
-      );
-    }),
-});
+        yield* registry.contribute(
+          point,
+          Object.freeze({ ...contribution, extensionId, descriptor }),
+        );
+      }),
+  };
+};
 
 export const layer = Layer.sync(Registry, make);

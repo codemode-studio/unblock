@@ -306,6 +306,9 @@ importers:
       '@effect/sql-sqlite-node':
         specifier: 'catalog:'
         version: 4.2.1(effect@4.2.1)
+      '@types/node':
+        specifier: 'catalog:'
+        version: 24.12.4
       effect:
         specifier: 'catalog:'
         version: 4.2.1
@@ -313,9 +316,15 @@ importers:
         specifier: 'catalog:'
         version: 7.0.2
     devDependencies:
-      '@types/node':
-        specifier: 'catalog:'
-        version: 24.12.4
+      '@ade/extension-threads':
+        specifier: workspace:*
+        version: link:../../extensions/threads
+      '@ade/orchestration':
+        specifier: workspace:*
+        version: link:../../packages/orchestration
+      '@ade/orchestration-contracts':
+        specifier: workspace:*
+        version: link:../../packages/orchestration-contracts
       vite-plus:
         specifier: 'catalog:'
         version: 1.9.0(@types/node@24.12.4)(@vitest/ui@5.1.2)(typescript@7.0.2)
@@ -363,6 +372,37 @@ importers:
       '@ade/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
+      '@ade/sdk':
+        specifier: workspace:*
+        version: link:../../packages/sdk
+      effect:
+        specifier: 'catalog:'
+        version: 4.2.1
+    devDependencies:
+      '@types/node':
+        specifier: 'catalog:'
+        version: 24.12.4
+      typescript:
+        specifier: 'catalog:'
+        version: 7.0.2
+
+  extensions/threads:
+    dependencies:
+      '@ade/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+      '@ade/orchestration':
+        specifier: workspace:*
+        version: link:../../packages/orchestration
+      '@ade/orchestration-contracts':
+        specifier: workspace:*
+        version: link:../../packages/orchestration-contracts
+      '@ade/orchestration-shared':
+        specifier: workspace:*
+        version: link:../../packages/orchestration-shared
+      '@ade/provider-core':
+        specifier: workspace:*
+        version: link:../../packages/provider-core
       '@ade/sdk':
         specifier: workspace:*
         version: link:../../packages/sdk

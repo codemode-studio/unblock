@@ -5,7 +5,15 @@ import {
   type ExtensionSource,
   type ExtensionStatus,
 } from "@ade/contracts/extension";
-import { type Extension, ExtensionContext, Extensions, Registry, Setting, Store } from "@ade/sdk";
+import {
+  DataDirectory,
+  type Extension,
+  ExtensionContext,
+  Extensions,
+  Registry,
+  Setting,
+  Store,
+} from "@ade/sdk";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -36,6 +44,8 @@ export class ExtensionHostConfig extends Context.Service<
   {
     /** Later sources win: an extension in one replaces the same id in an earlier one. */
     readonly sources: ReadonlyArray<ExtensionSourceDirectory>;
+    /** Where each extension's `DataDirectory` is made, in a folder named after its id. */
+    readonly dataDirectory: string;
     /** How `Extensions.typechecker` runs the TypeScript compiler. */
     readonly typechecker: { readonly command: string; readonly args: ReadonlyArray<string> };
   }
@@ -79,7 +89,7 @@ const make = Effect.gen(function* () {
   const store = yield* KernelStore;
   const settings = yield* Settings;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  const { sources, typechecker } = yield* ExtensionHostConfig;
+  const { sources, typechecker, dataDirectory } = yield* ExtensionHostConfig;
   const hostScope = yield* Effect.scope;
 
   const loaded = new Map<ExtensionId, Loaded>();
@@ -127,17 +137,22 @@ const make = Effect.gen(function* () {
   const load = (root: string, manifest: ExtensionManifest) =>
     loader.load({ root, entry: entryOf(root, manifest), attempt: ++loads });
 
-  const live = (id: ExtensionId, manifest: ExtensionManifest) => ({
-    registry: KernelRegistry.forExtension(registry, id),
-    storage: store.forExtension(id),
-    settings: settings.forExtension({ id, manifest }),
+  const live = Effect.fnUntraced(function* (id: ExtensionId, manifest: ExtensionManifest) {
+    const data = path.join(dataDirectory, id);
+    yield* fs.makeDirectory(data, { recursive: true });
+    return {
+      registry: KernelRegistry.forExtension(registry, id),
+      storage: store.forExtension(id),
+      settings: settings.forExtension({ id, manifest }),
+      data,
+    };
   });
 
   /** Runs `activation` with its services. It cannot try an activation until it has finished. */
   const withServices = (
     id: ExtensionId,
     manifest: ExtensionManifest,
-    services: ReturnType<typeof live>,
+    services: Effect.Success<ReturnType<typeof live>>,
     activation: Extension.Extension["activate"],
   ) =>
     Effect.suspend(() => {
@@ -159,6 +174,7 @@ const make = Effect.gen(function* () {
         Effect.provideService(Registry, services.registry),
         Effect.provideService(Store.Storage, services.storage),
         Effect.provideService(Setting.Settings, services.settings),
+        Effect.provideService(DataDirectory, { path: services.data }),
         Effect.provideService(Extensions.Extensions, whileActivating),
         Effect.provideService(FileSystem.FileSystem, fs),
         Effect.provideService(Path.Path, path),
@@ -177,7 +193,8 @@ const make = Effect.gen(function* () {
     extension: Extension.Extension,
   ) {
     const scope = yield* Scope.fork(hostScope);
-    const exit = yield* withServices(id, manifest, live(id, manifest), extension.activate).pipe(
+    const exit = yield* live(id, manifest).pipe(
+      Effect.flatMap((services) => withServices(id, manifest, services, extension.activate)),
       Scope.provide(scope),
       Effect.exit,
     );
@@ -272,12 +289,21 @@ const make = Effect.gen(function* () {
       const manifest = yield* readManifest(location.root);
       const extension = yield* load(location.root, manifest);
       const trial = KernelRegistry.make();
-      const services = {
-        registry: KernelRegistry.forExtension(trial, id),
-        storage: memory(),
-        settings: (yield* settings.forTrial(trial))({ id, manifest }),
-      };
-      yield* withServices(id, manifest, services, extension.activate).pipe(
+      const trialSettings = (yield* settings.forTrial(trial))({ id, manifest });
+      yield* Effect.gen(function* () {
+        yield* fs.makeDirectory(dataDirectory, { recursive: true });
+        const data = yield* fs.makeTempDirectoryScoped({
+          directory: dataDirectory,
+          prefix: ".trial-",
+        });
+        const services = {
+          registry: KernelRegistry.forExtension(trial, id),
+          storage: memory(),
+          settings: trialSettings,
+          data,
+        };
+        yield* withServices(id, manifest, services, extension.activate);
+      }).pipe(
         Effect.scoped,
         Effect.catchCause((cause) =>
           Effect.fail(

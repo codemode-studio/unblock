@@ -16,11 +16,14 @@
     "@ade/sdk": "workspace:*",
     "@effect/platform-node": "catalog:",
     "@effect/sql-sqlite-node": "catalog:",
+    "@types/node": "catalog:",
     "effect": "catalog:",
     "typescript": "catalog:"
   },
   "devDependencies": {
-    "@types/node": "catalog:",
+    "@ade/extension-threads": "workspace:*",
+    "@ade/orchestration": "workspace:*",
+    "@ade/orchestration-contracts": "workspace:*",
     "vite-plus": "catalog:"
   }
 }

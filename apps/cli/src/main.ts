@@ -6,7 +6,9 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as Logger from "effect/Logger";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import { Argument, Command, Flag } from "effect/cli";
 
 import { KernelNotRunning, kernelClient } from "./kernel.ts";
@@ -40,6 +42,11 @@ const serveCommand = Command.make("serve").pipe(
   Command.withHandler(() => reported(serve)),
 );
 
+const parseInput = (input: string) =>
+  Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown))(input).pipe(
+    Effect.mapError(() => new InputNotJson()),
+  );
+
 const runCommand = Command.make("run", {
   id: Argument.String("command").pipe(
     Argument.withDescription("A command id, such as themes.list."),
@@ -52,12 +59,43 @@ const runCommand = Command.make("run", {
   Command.withDescription("Run a command and print its output as JSON."),
   Command.withHandler(({ id, input }) =>
     Effect.gen(function* () {
-      const parsed = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown))(
-        input,
-      ).pipe(Effect.mapError(() => new InputNotJson()));
+      const parsed = yield* parseInput(input);
       const kernel = yield* KernelClient.KernelClient;
       const output = yield* kernel["command.invoke"]({ id, input: parsed });
       yield* Console.log(JSON.stringify(output, null, 2));
+    }).pipe(
+      Effect.provide(kernelClient),
+      Effect.catchTag("RpcClientError", () => Effect.fail(new KernelNotRunning())),
+      reported,
+    ),
+  ),
+);
+
+const watchCommand = Command.make("watch", {
+  id: Argument.String("stream").pipe(
+    Argument.withDescription("A stream id, such as settings.changes."),
+  ),
+  input: Flag.String("input").pipe(
+    Flag.withDescription("The stream's input as JSON."),
+    Flag.withDefault("{}"),
+  ),
+  after: Flag.Int("after").pipe(
+    Flag.withDescription("Resume after this sequence, the last one you applied."),
+    Flag.optional,
+  ),
+}).pipe(
+  Command.withDescription(
+    "Subscribe to a stream and print each item as one line of JSON with its sequence.",
+  ),
+  Command.withHandler(({ id, input, after }) =>
+    Effect.gen(function* () {
+      const parsed = yield* parseInput(input);
+      const kernel = yield* KernelClient.KernelClient;
+      yield* kernel["stream.subscribe"]({
+        id,
+        input: parsed,
+        ...(Option.isSome(after) ? { after: after.value } : {}),
+      }).pipe(Stream.runForEach((item) => Console.log(JSON.stringify(item))));
     }).pipe(
       Effect.provide(kernelClient),
       Effect.catchTag("RpcClientError", () => Effect.fail(new KernelNotRunning())),
@@ -109,7 +147,7 @@ const extCommand = Command.make("ext").pipe(
 
 const cli = Command.make("ade").pipe(
   Command.withDescription("The ADE kernel and its command line."),
-  Command.withSubcommands([serveCommand, runCommand, mcpCommand, extCommand]),
+  Command.withSubcommands([serveCommand, runCommand, watchCommand, mcpCommand, extCommand]),
 );
 
 Command.run(cli, { version: VERSION }).pipe(

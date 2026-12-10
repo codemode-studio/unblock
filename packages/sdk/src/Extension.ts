@@ -4,6 +4,7 @@ import type * as Path from "effect/Path";
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import type * as Scope from "effect/Scope";
 
+import type { DataDirectory } from "./DataDirectory.ts";
 import type { ExtensionContext } from "./ExtensionContext.ts";
 import type { Extensions } from "./Extensions.ts";
 import type { Registry } from "./Registry.ts";
@@ -19,6 +20,7 @@ const TypeId = "~ade/sdk/Extension";
 export type Services =
   | Scope.Scope
   | ExtensionContext
+  | DataDirectory
   | Registry
   | Storage
   | Settings
