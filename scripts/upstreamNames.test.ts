@@ -34,13 +34,14 @@ const IN_FILES: { files: RegExp; allowed: RegExp[] }[] = [
   { files: /^pnpm-lock\.yaml$|^scripts\/(port|upstreamNames)\.test\.ts$/, allowed: [/.*/g] },
 ];
 
-it("names no part of the product after T3 Code outside its provenance and references", () => {
+it("names no file or part of the product after T3 Code outside its provenance and references", () => {
   const listed = spawnSync("git", ["ls-files", "-z", "-co", "--exclude-standard"], {
     cwd: root,
     encoding: "utf8",
   }).stdout;
   const found: string[] = [];
   for (const file of listed.split("\0").filter(Boolean)) {
+    if (UPSTREAM_NAME.test(file.replaceAll("LICENSE-T3CODE", ""))) found.push(file);
     const full = path.join(root, file);
     if (!fs.existsSync(full)) continue;
     const bytes = fs.readFileSync(full);

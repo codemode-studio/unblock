@@ -37,10 +37,13 @@ const USAGE = `Usage: vp run port <command>
   status --against <commit>                   list ported files and stand-in sources that changed upstream since their commit
   update <file>... --to <commit>              re-copy files at a newer commit and re-apply their patches
   patch <file> --reason <text>                record the file's difference from upstream as its patch
-Options: --clone <path> (or PORT_CLONE) points at the upstream clone.`;
+Options: --clone <path> (or PORT_CLONE) points at the upstream clone. Without either, verify looks
+in the main checkout too and fails when there is none, unless --skip-missing-clone
+(or PORT_SKIP_MISSING_CLONE=1) says to skip.`;
 
 const root = process.cwd();
 const MANIFEST = "port.json";
+const COMMIT = /^[0-9a-f]{40}$/;
 const PACKAGE_GROUPS = ["apps", "packages", "extensions"];
 
 const { values: flags, positionals } = parseArgs({
@@ -50,6 +53,7 @@ const { values: flags, positionals } = parseArgs({
     clone: { type: "string" },
     against: { type: "string" },
     reason: { type: "string" },
+    "skip-missing-clone": { type: "boolean" },
   },
 });
 
@@ -60,8 +64,24 @@ const patchPath = (l: Loaded, e: Entry) => path.join(l.dir, "patches", `${e.loca
 const isBarrel = (e: Entry) => e.upstream.endsWith("/index.ts");
 const isSource = (e: Entry) => /\.[cm]?[jt]sx?$/.test(e.upstream);
 
-const cloneOf = (m: Manifest) =>
-  path.resolve(root, flags.clone ?? process.env.PORT_CLONE ?? m.upstream.clone);
+/** The main checkout, when this is one of its Git worktrees. */
+const mainCheckout = () => {
+  const common = spawnSync(
+    "git",
+    ["-C", root, "rev-parse", "--path-format=absolute", "--git-common-dir"],
+    { encoding: "utf8" },
+  );
+  return common.status === 0 ? path.dirname(common.stdout.trim()) : undefined;
+};
+
+const cloneOf = (m: Manifest) => {
+  const chosen = flags.clone ?? process.env.PORT_CLONE;
+  if (chosen !== undefined) return path.resolve(root, chosen);
+  const here = path.resolve(root, m.upstream.clone);
+  const main = mainCheckout();
+  const there = main === undefined ? undefined : path.resolve(main, m.upstream.clone);
+  return !fs.existsSync(here) && there !== undefined && fs.existsSync(there) ? there : here;
+};
 
 const git = (cwd: string, args: string[]) => {
   const result = spawnSync("git", ["-C", cwd, ...args], { encoding: "utf8", maxBuffer: 1 << 28 });
@@ -70,7 +90,7 @@ const git = (cwd: string, args: string[]) => {
 };
 
 const resolveCommit = (clone: string, commit: string) =>
-  git(clone, ["rev-parse", "--verify", `${commit}^{commit}`]).trim();
+  git(clone, ["rev-parse", "--verify", "--end-of-options", `${commit}^{commit}`]).trim();
 
 const loadManifests = (): Loaded[] =>
   PACKAGE_GROUPS.flatMap((group) => {
@@ -80,7 +100,17 @@ const loadManifests = (): Loaded[] =>
       .readdirSync(groupDir)
       .map((name) => path.join(groupDir, name, MANIFEST))
       .filter((file) => fs.existsSync(file))
-      .map((file) => ({ file, dir: path.dirname(file), manifest: JSON.parse(read(file)) }));
+      .map((file) => {
+        const manifest: Manifest = JSON.parse(read(file));
+        for (const e of [...manifest.files, ...(manifest.standins ?? [])]) {
+          if (!COMMIT.test(e.commit)) {
+            throw new PortError(
+              `${rel(file)} records ${e.upstream} at ${JSON.stringify(e.commit)}, which is not a commit hash.`,
+            );
+          }
+        }
+        return { file, dir: path.dirname(file), manifest };
+      });
   });
 
 const saveManifest = (l: Loaded) => {
@@ -134,11 +164,23 @@ const BARREL_EXPORT = /^export .* from "(\.\/[^"]+)";?$/;
 const applyRenames = (text: string, renames: Rename[] = []) =>
   renames.reduce((out, rule) => out.replace(new RegExp(rule.from, "g"), rule.to), text);
 
+/** The file the renames give `upstreamPath` in `dir`, refused unless it is a file name in the package. */
+const renamedFile = (l: Loaded, dir: string, upstreamPath: string) => {
+  const name = applyRenames(path.posix.basename(upstreamPath), l.manifest.renames);
+  const file = path.resolve(dir, name);
+  if (/[/\\]/.test(name) || name === ".." || !file.startsWith(`${l.dir}${path.sep}`)) {
+    throw new PortError(
+      `The renames turn ${upstreamPath} into ${name}, which is not a file name inside ${rel(l.dir)}.`,
+    );
+  }
+  return file;
+};
+
 const renamedLocal = (l: Loaded, e: Entry) =>
-  path.posix.join(
-    path.posix.dirname(e.local),
-    applyRenames(path.posix.basename(e.upstream), l.manifest.renames),
-  );
+  path
+    .relative(l.dir, renamedFile(l, path.dirname(localPath(l, e)), e.upstream))
+    .split(path.sep)
+    .join("/");
 
 const filterBarrel = (text: string, barrel: Entry, m: Manifest) => {
   const ported = new Set(m.files.map((e) => e.upstream));
@@ -227,8 +269,7 @@ const add = (paths: string[]) => {
     const dir =
       flags.to === undefined ? inferDir(loaded, upstreamPath) : path.resolve(root, flags.to);
     const l = manifestFor(loaded, dir);
-    const name = applyRenames(path.posix.basename(upstreamPath), l.manifest.renames);
-    const local = path.relative(l.dir, path.join(dir, name));
+    const local = path.relative(l.dir, renamedFile(l, dir, upstreamPath));
     const e = {
       upstream: upstreamPath,
       local: local.split(path.sep).join("/"),
@@ -268,10 +309,13 @@ const verify = () => {
   for (const l of loadManifests()) {
     const clone = cloneOf(l.manifest);
     if (!fs.existsSync(clone)) {
-      console.log(
-        `port verify skipped ${rel(l.file)}: no upstream clone at ${rel(clone)}. Clone ${l.manifest.upstream.url} there or set PORT_CLONE.`,
+      if (flags["skip-missing-clone"] === true || process.env.PORT_SKIP_MISSING_CLONE === "1") {
+        console.log(`port verify skipped ${rel(l.file)}: no upstream clone at ${rel(clone)}.`);
+        continue;
+      }
+      throw new PortError(
+        `port verify: no upstream clone at ${rel(clone)}. Clone ${l.manifest.upstream.url} there (or in the main checkout), set PORT_CLONE, or skip with --skip-missing-clone.`,
       );
-      continue;
     }
     for (const e of l.manifest.files) {
       checked += 1;

@@ -42,14 +42,12 @@ const commitUpstream = (files: Record<string, string>) => {
   return gitIn(upstream, "rev-parse", "HEAD");
 };
 
-const port = (...args: string[]) => {
-  const result = spawnSync("node", [script, ...args], {
-    cwd: repo,
-    encoding: "utf8",
-    env: { ...process.env, PORT_CLONE: upstream },
-  });
+const portIn = (cwd: string, env: NodeJS.ProcessEnv, ...args: string[]) => {
+  const result = spawnSync("node", [script, ...args], { cwd, encoding: "utf8", env });
   return { code: result.status, out: `${result.stdout}${result.stderr}` };
 };
+
+const port = (...args: string[]) => portIn(repo, { ...process.env, PORT_CLONE: upstream }, ...args);
 
 const local = (file: string) => fs.readFileSync(path.join(repo, file), "utf8");
 
@@ -297,12 +295,61 @@ describe("port", () => {
     expect(port("verify").code).toBe(0);
   });
 
-  it("skips verify when the upstream clone is absent", () => {
+  it("fails verify when the upstream clone is absent, unless told to skip", () => {
     port("add", "packages/contracts/src/a.ts", "--to", "packages/demo/src/contract");
     fs.rmSync(upstream, { recursive: true });
 
-    const result = port("verify");
+    const failed = port("verify");
+    const skipped = port("verify", "--skip-missing-clone");
+    expect({ failed: failed.code, skipped: skipped.code }).toEqual({ failed: 1, skipped: 0 });
+    expect(failed.out).toContain("port verify: no upstream clone at");
+    expect(skipped.out).toContain("port verify skipped packages/demo/port.json: no upstream clone");
+  });
+
+  it("finds the clone in the main checkout when run from a worktree", () => {
+    port("add", "packages/contracts/src/a.ts", "--to", "packages/demo/src/contract");
+    write(path.join(repo, ".gitignore"), "missing-clone\n");
+    gitIn(repo, "init", "-q");
+    gitIn(repo, "add", "-A");
+    gitIn(repo, "commit", "-q", "-m", "ported");
+    const worktree = path.join(base, "worktree");
+    gitIn(repo, "worktree", "add", "-q", worktree);
+    fs.symlinkSync(upstream, path.join(repo, "missing-clone"), "dir");
+
+    const { PORT_CLONE: _, ...withoutClone } = process.env;
+    const result = portIn(worktree, withoutClone, "verify");
     expect(result.code).toBe(0);
-    expect(result.out).toContain("port verify skipped packages/demo/port.json: no upstream clone");
+    expect(result.out).toContain("port verify: 1 ported files and stand-ins match upstream.");
+  });
+
+  it("refuses a recorded commit that is not a hash, and a rename that leaves the package", () => {
+    port("add", "packages/contracts/src/a.ts", "--to", "packages/demo/src/contract");
+    const manifest = JSON.parse(local("packages/demo/port.json"));
+    const recorded = manifest.files[0].commit;
+    manifest.files[0].commit = "--output=/dev/null";
+    write(path.join(repo, "packages/demo/port.json"), JSON.stringify(manifest));
+    const notHash = port("verify");
+
+    manifest.files[0].commit = recorded;
+    manifest.renames = [{ from: "^c\\.ts$", to: "../../../outside.ts" }];
+    write(path.join(repo, "packages/demo/port.json"), JSON.stringify(manifest));
+    const outside = port(
+      "add",
+      "packages/contracts/src/c.ts",
+      "--to",
+      "packages/demo/src/contract",
+    );
+
+    expect({ notHash, outside }).toEqual({
+      notHash: {
+        code: 1,
+        out: `packages/demo/port.json records packages/contracts/src/a.ts at "--output=/dev/null", which is not a commit hash.\n`,
+      },
+      outside: {
+        code: 1,
+        out: "The renames turn packages/contracts/src/c.ts into ../../../outside.ts, which is not a file name inside packages/demo.\n",
+      },
+    });
+    expect(fs.existsSync(path.join(repo, "packages", "outside.ts"))).toBe(false);
   });
 });

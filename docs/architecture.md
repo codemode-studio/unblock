@@ -647,7 +647,8 @@ name: the header, the license, upstream links and package names in
 `port.json` listing every file and where it came from.
 
 - `port verify` rebuilds every file from the clone and fails on any
-  difference. It is part of `vp run check`.
+  difference, and on a missing clone unless told to skip. It is part of
+  `vp run check`.
 - `port status --against <commit>` lists what changed upstream since each
   file was copied, and `port update` carries a change over. This is the loop
   a bot runs.
