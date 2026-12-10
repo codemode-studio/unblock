@@ -1,0 +1,96 @@
+#!/usr/bin/env bash
+# Exports the app icon's PNGs from assets/app-icons/unblock.icon on macOS.
+# `--check` exports to a scratch folder and fails if the tracked PNGs differ.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+PROJECT=assets/app-icons/unblock.icon
+UNIVERSAL=assets/app-icons/unblock-1024.png
+FRAMED=assets/app-icons/unblock.png
+FRAMED_SIZE=512
+DESIGN_GENERATION=26
+
+check=false
+case "${1:-}" in
+  "") ;;
+  --check) check=true ;;
+  *) echo "usage: scripts/icons [--check]" >&2; exit 2 ;;
+esac
+
+probe() {
+  local version short bundle
+  [[ -x "$1" ]] || return 1
+  version=$("$1" --version 2>/dev/null) || return 1
+  short=$(plutil -extract short-bundle-version raw -o - - <<<"$version") || return 1
+  bundle=$(plutil -extract bundle-version raw -o - - <<<"$version") || return 1
+  (( ${short%%.*} >= 2 )) || return 1
+  echo "$bundle $1"
+}
+
+resolve_tool() {
+  if [[ -n "${ICON_COMPOSER_TOOL:-}" ]]; then
+    probe "$ICON_COMPOSER_TOOL" >/dev/null || {
+      echo "ICON_COMPOSER_TOOL isn't Icon Composer 2 or newer's ictool: $ICON_COMPOSER_TOOL" >&2
+      exit 1
+    }
+    echo "$ICON_COMPOSER_TOOL"
+    return
+  fi
+  local executable="Icon Composer.app/Contents/Executables/ictool"
+  local candidates=("/Applications/$executable")
+  local developer
+  if developer=$(xcode-select -p 2>/dev/null); then
+    candidates+=("${developer%/Contents/Developer}/Contents/Applications/$executable")
+  fi
+  for xcode in /Applications/Xcode*.app; do
+    candidates+=("$xcode/Contents/Applications/$executable")
+  done
+  local newest
+  newest=$(for tool in "${candidates[@]}"; do probe "$tool" || true; done | sort -rn | head -1)
+  if [[ -z "$newest" ]]; then
+    echo "No Icon Composer 2 or newer found. Install Xcode 26 or Icon Composer, or set ICON_COMPOSER_TOOL to its ictool." >&2
+    exit 1
+  fi
+  echo "${newest#* }"
+}
+
+if [[ "$(uname)" != Darwin ]]; then
+  echo "scripts/icons needs macOS: Icon Composer only runs there." >&2
+  exit 1
+fi
+
+tool=$(resolve_tool)
+scratch=$(mktemp -d "${TMPDIR:-/tmp}/unblock-icons.XXXXXX")
+trap 'rm -rf "$scratch"' EXIT
+
+"$tool" "$PROJECT" --export-image --output-file "$scratch/universal.png" \
+  --platform iOS --rendition Default --width 1024 --height 1024 --scale 1 \
+  --design-generation "$DESIGN_GENERATION" >/dev/null
+size=$(sips -g pixelWidth -g pixelHeight "$scratch/universal.png" | awk '/pixel/ { printf "%s ", $2 }')
+if [[ "$size" != "1024 1024 " ]]; then
+  echo "Icon Composer exported ${size% }, expected 1024 1024." >&2
+  exit 1
+fi
+
+body=$((FRAMED_SIZE * 824 / 1024))
+"$tool" "$PROJECT" --export-image --output-file "$scratch/body.png" \
+  --platform macOS --rendition Default --width "$body" --height "$body" --scale 1 \
+  --design-generation "$DESIGN_GENERATION" >/dev/null
+scripts/app-icon-frame.swift "$scratch/body.png" "$scratch/framed.png" "$FRAMED_SIZE"
+
+if $check; then
+  stale=0
+  for pair in "universal.png=$UNIVERSAL" "framed.png=$FRAMED"; do
+    if ! cmp -s "$scratch/${pair%%=*}" "${pair#*=}"; then
+      echo "${pair#*=} is stale. Run scripts/icons." >&2
+      stale=1
+    fi
+  done
+  (( stale == 0 )) || exit 1
+  echo "The exported icons match $PROJECT."
+  exit 0
+fi
+
+mv "$scratch/universal.png" "$UNIVERSAL"
+mv "$scratch/framed.png" "$FRAMED"
+echo "Wrote $UNIVERSAL and $FRAMED with $tool."

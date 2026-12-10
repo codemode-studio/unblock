@@ -97,4 +97,4 @@ is gone.
   what an extension imports, `packages/kernel` runs extensions, and
   `packages/client` speaks the protocol.
 - `extensions/` holds the built-in extensions. They use the same SDK as yours.
-- `ARCHITECTURE.md` holds the architecture. `assets/` holds provider and brand icons.
+- `ARCHITECTURE.md` holds the architecture. `assets/` holds provider and brand icons, and `assets/app-icons/` the app icon.
