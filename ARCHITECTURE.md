@@ -1182,14 +1182,21 @@ address.
   `ws://100.x.y.z:7300/ws`. It lists the machines on the tailnet and gives an
   approver a hint about who asks. It runs only four read-only `tailscale`
   calls, `status --json` and `debug prefs` when the setting changes and every
-  30 seconds while exposed, `status --json` for each search, `whois --json`
-  for a hint, kept five minutes, and `serve status --json` after a bind fails
+  30 seconds while exposed, one `status --json` shared by every search that
+  asks while it runs and for five seconds after, `whois --json` for a hint,
+  kept five minutes, and `serve status --json` after a bind fails
   as in use, to say whether another app's Serve entry holds the port; while
   exposure is off and nobody searches it runs nothing. Each state that keeps
   it from listening (not installed, daemon stopped, turned off, signed out,
   awaiting an admin, no permission, no address, Shields Up, port taken) is
   the route's `Unavailable` status, in words that say what to do. On macOS
   it finds the app's CLI inside the app when `tailscale` is not on PATH.
+  What `tailscale` prints is read as untrusted: at most 4 MiB, more is
+  unreadable; an address is kept only as an IP literal inside 100.64.0.0/10
+  or fd7a:115c:a1e0::/48, or loopback (which tests use), re-serialised, so
+  a status can never make it bind a wildcard or a LAN address; a DNS name
+  only when it matches `^[a-z0-9-]+(\.[a-z0-9-]+)*$` after lowercasing and
+  one trailing dot; and URLs are built from those parts, never pasted.
 - **Why not `tailscale serve`.** The channel is already TLS end to end
   between pinned keys, so serve's HTTPS adds nothing for the native client.
   Serve needs operator rights and HTTPS certificates on the tailnet, shares
@@ -1246,8 +1253,14 @@ export interface Implementation {
   where it listens and what it sees. `machines.listen` keeps its meaning,
   this computer or the local network; routes add their own binds beside it,
   and two binds may share a port on different addresses.
+- **Where a route may listen.** A route's bind must be one IP address of
+  this machine. A wildcard in any form (`0.0.0.0`, `::`, `0`) or a name is
+  refused and the route says so: a route says where it listens, and
+  listening everywhere is the user's own `machines.listen` choice.
 - **Shared and covered binds.** Identical binds share one listener, labelled
-  with the route. A route bind on the port of a wildcard `machines.listen`
+  with its first owner, so the `machines.listen` listener stays `direct` and
+  is never reopened because a route at the same address comes or goes; the
+  route is Ready on it. A route bind on the port of a wildcard `machines.listen`
   of its family (`0.0.0.0` for IPv4, `::` for both) is served by that
   listener, since a specific bind beside a wildcard on the same port fails
   on Linux. A bind on port 0 is never shared or covered, and the Ready
@@ -1256,7 +1269,8 @@ export interface Implementation {
   the addresses on a failed bind's host, so a machine without IPv6 still
   exposes IPv4. When every bind fails, the route is `Unavailable` in
   `machines`' words, naming the route's setting, or in the route's own when
-  `explain` gives them. A bind to an address the machine lacks fails as
+  `explain` gives them. While `explain` is asked (at most 15 seconds) the
+  route's last state stays, so the failure is published once. A bind to an address the machine lacks fails as
   `no-address`. A failed bind is tried again on the route's next exposure.
 - **A route that goes away** (its extension unloaded or failing) closes its
   listeners and their connections.
@@ -1271,8 +1285,14 @@ export interface Implementation {
   level a device.
 
 **Finding machines.** `machines.nearby { name?, refresh? }` (read) asks every
-route's `discover`, marks offline candidates without probing them, and probes
-each online one's `ws://` addresses in order until one answers. The probe is
+route's `discover`, keeps at most 256 candidates per route (`leftOut` says
+how many more), marks offline candidates without probing them, and probes
+each online one's addresses in order until one answers. Only an address that
+is exactly `ws://host:port/ws` is probed: another path, a query, a fragment
+or user info gets nothing sent. With `name`, it gives the candidates whose
+full DNS name it is, or when none is, those whose name or first label it is;
+`un connect <name>` refuses when that is more than one, listing their full
+names, and sends nothing. The probe is
 a bare WebSocket upgrade, `GET /ws` with only `Host`, `Connection`, `Upgrade`,
 `Sec-WebSocket-Version`, a random `Sec-WebSocket-Key` and
 `Sec-WebSocket-Protocol: unblock.1`, and it hangs up at the reply: `101` with
@@ -1283,7 +1303,8 @@ that the prober looks for Unblock, which any connection to a listener also
 tells, and the prober's key is never sent. Answering is a reason to ask to
 pair, never proof of whose kernel it is: trust still comes only from a
 code's fingerprint or the phrase. At most eight probes run at once, each
-URL's answer is kept a minute (`refresh` skips it), and a route that fails
+URL's answer is kept a minute (`refresh` skips it, only for a caller at full
+access on this machine; it is ignored for anyone else), and a route that fails
 or takes more than ten seconds to list shows as `Unavailable`. A search
 reveals the names, addresses and online state of the route's machines to
 anyone who may read, agents included.
@@ -1400,8 +1421,12 @@ handoff and computers are not.
   that is not a terminal, or from a prompt on stderr that does not echo.
   `un connect` first proves the kernel's key and writes nothing until it
   knows it: a key this home already paired with gets `Connect`, and its
-  record the new address, with no code; a code is read only for an unknown
-  key and sent on a second connection pinned to the code's fingerprint.
+  record the new address, when no code is given (`UNBLOCK_PAIRING_CODE` or
+  piped stdin) and `--request` is not; a code is sent only on a second
+  connection pinned to the code's fingerprint, and `--request` asks at
+  once. So widening a known device is pairing again with a code or a
+  request, and `un connect` says "now at <level> (was <old>)"; the prompt
+  for a code is shown only for an unknown key.
 - **A request** waits at most five minutes, at most eight at once, two per
   remote address and one per key; none is pushed out to make room. The
   phrase is base32 of eight bytes of the TLS exporter
@@ -1424,7 +1449,8 @@ handoff and computers are not.
 - **Limits.** The listener refuses any upgrade carrying an `Origin`, since
   only web pages send one. A connection counts as pending from its TCP
   accept until the kernel takes its stream or it closes, at most 32 in all
-  and 8 per remote address, across every listener. The address is for
+  and 8 per remote address, across every listener, an IPv4-mapped address
+  counting as its IPv4 one, here and in the per-address request limit. The address is for
   limiting, and shown to an approver beside the route's hint, never trust; a
   tunnel in front makes everyone one address, and a route that listens on
   its own address, as Tailscale does, keeps one per node without asking
@@ -1441,7 +1467,9 @@ handoff and computers are not.
   it moves past an address it can't reach and one where another machine
   answers, which it drops once a later one answers, and reports any other
   failure at once. When none answers it names them all and says that
-  `un connect <new address>` keeps the pairing.
+  `un connect <new address>` keeps the pairing. Dropping an address where
+  another key answers is deliberate: that address belongs to another
+  machine now.
 - **On disk.** `<home>/access/devices.json` holds the devices (0600 in a 0700
   folder, written only by `Devices`); one that does not decode, or that other
   users can reach, refuses every connection and is never overwritten. The
@@ -1450,9 +1478,14 @@ handoff and computers are not.
   `<home>/machines.json`: one record per machine, with its addresses in the
   order to try them (`addresses: [{ url, route, order }]`, `url` the first,
   so a file from before addresses loads). It saves the address it reached
-  first, then the machine's own from `machines.status`; an address saved
-  for another machine moves to the one that answers there now, and a record
-  left with none goes.
+  first, then the machine's own from `machines.status`, only as
+  `ws://host:port/ws` or `wss://host:port/ws` and at most 8. Only the
+  reached address, where the key was just proven, moves from another
+  record; an address the machine merely lists that another record holds
+  stays there. No record is removed and no alias moves to another key as a
+  side effect: an alias another key holds is refused, unless that record
+  has the reached address and the user re-pairs there under the same alias,
+  which replaces it and says so. A record can be left with no address.
 
 ### Kernel links
 
