@@ -32,6 +32,7 @@ import * as Identity from "../src/identity.ts";
 import * as NodeRemoteListener from "../src/NodeRemoteListener.ts";
 import * as Remote from "../src/remote.ts";
 import { dial } from "./channelClient.ts";
+import { foreignIdentity } from "./foreignCertificate.ts";
 
 const SCRATCH = NodeURL.fileURLToPath(new URL("../../../.scratch/tmp/", import.meta.url));
 
@@ -268,6 +269,32 @@ describe("the listener", () => {
     expect(result).toEqual({ downgraded: expect.any(String), handedOver: 0 });
   });
 
+  it("never hands over a client that shows no certificate, or one for an RSA or ECDSA P-256 key", async () => {
+    const tls13 = { minVersion: "TLSv1.3", maxVersion: "TLSv1.3", ecdhCurve: Tls.GROUP } as const;
+    const contexts = [
+      NodeTLS.createSecureContext(tls13),
+      NodeTLS.createSecureContext({ ...tls13, ...foreignIdentity("rsa") }),
+      NodeTLS.createSecureContext({ ...tls13, ...foreignIdentity("p-256") }),
+    ];
+    const result = await Effect.runPromise(
+      listening(({ url, kernel, accepted }) =>
+        Effect.gen(function* () {
+          const reachedKernel = yield* Effect.forEach(contexts, (context) =>
+            Effect.gen(function* () {
+              const channel = yield* Effect.orDie(dial(url, context));
+              yield* channel.send('{"_tag":"Connect"}\n');
+              yield* Effect.promise(() => channel.closed);
+              return channel.kernel === kernel.id;
+            }),
+          );
+          return { reachedKernel, handedOver: yield* Queue.size(accepted) };
+        }),
+      ),
+    );
+
+    expect(result).toEqual({ reachedKernel: [true, true, true], handedOver: 0 });
+  });
+
   it("delivers the last line it writes before it closes a connection", async () => {
     const result = await Effect.runPromise(
       listening(
@@ -405,7 +432,7 @@ describe("the listener", () => {
     },
   );
 
-  it("pairs a device with a code over the channel and serves it the kernel protocol", async () => {
+  it("pairs a device with a code over the channel, serves it the kernel protocol, and takes only the key a client proved, not a paired one it shows after its own", async () => {
     const kernelKey = keyAt("kernel.key");
     const devicesFile = NodePath.join(home, "access", "devices.json");
     const kernel = Kernel.Remote.layer.pipe(
@@ -446,6 +473,19 @@ describe("the listener", () => {
         const reply = Schema.decodeUnknownSync(Schema.fromJsonString(Reply))(
           yield* Effect.orDie(channel.reply),
         );
+        const impostor = keyAt("impostor.key");
+        const chained = NodeTLS.createSecureContext({
+          key: impostor.privateKey.export({ type: "pkcs8", format: "pem" }),
+          cert: `${certificate(impostor)}${certificate(client)}`,
+          minVersion: "TLSv1.3",
+          maxVersion: "TLSv1.3",
+          ecdhCurve: Tls.GROUP,
+        });
+        const posing = yield* Effect.orDie(dial(url, chained));
+        yield* posing.send('{"_tag":"Connect"}\n');
+        const posed = Schema.decodeUnknownSync(Schema.fromJsonString(Reply))(
+          yield* Effect.orDie(posing.reply),
+        );
         const socket = yield* NodeSocket.fromDuplex(Effect.succeed(channel.tls), {
           disableReconnects: true,
         });
@@ -458,6 +498,7 @@ describe("the listener", () => {
         const rpc = yield* RpcClient.make(KernelRpcs).pipe(Effect.provideContext(protocol));
         return {
           reply,
+          posed: posed._tag === "Refused" ? posed.reason : posed._tag,
           commands: yield* rpc["command.list"](),
           fileMode: NodeFS.statSync(devicesFile).mode & 0o777,
         };
@@ -471,6 +512,7 @@ describe("the listener", () => {
         device: keyAt("client.key").id,
         level: "read-only",
       },
+      posed: "unpaired",
       commands: [],
       fileMode: 0o600,
     });

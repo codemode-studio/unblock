@@ -83,17 +83,21 @@ export const forwarding = async (
 
 /**
  * Ends TLS on both sides with its own `key`, and passes the plaintext
- * between them, as someone in the middle who wants to read it would.
+ * between them, as someone in the middle who wants to read it would. It
+ * keeps the plaintext each device sent it.
  */
-export const terminating = (target: string, key: KeyPair) => {
+export const terminating = async (target: string, key: KeyPair) => {
   const context = Effect.runSync(Tls.secureContext(key));
-  return relay(target, async (device, kernel) => {
+  const fromDevice: Array<Buffer> = [];
+  const opened = await relay(target, async (device, kernel) => {
     const toDevice = Tls.serverSocket(createWebSocketStream(device), context);
     toDevice.on("error", () => device.terminate());
+    toDevice.on("data", (chunk: Buffer) => fromDevice.push(chunk));
     await once(kernel, "open");
     const toKernel: TLSSocket = Tls.clientSocket(createWebSocketStream(kernel), context);
     toKernel.on("error", () => kernel.terminate());
     toDevice.pipe(toKernel);
     toKernel.pipe(toDevice);
   });
+  return { ...opened, fromDevice };
 };

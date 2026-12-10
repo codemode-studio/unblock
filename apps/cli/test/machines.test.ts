@@ -837,6 +837,34 @@ describe("a relay in the middle", () => {
     }
   });
 
+  it("refuses a relay that ends TLS with its own key for a paired machine, before sending it anything", async () => {
+    const { b } = await paired("full-access");
+    const middle = Effect.runSync(
+      Identity.load(NodePath.join(newHome("middle"), "k", "relay.key")),
+    );
+    const file = NodePath.join(b, "machines.json");
+    const known = JSON.parse(NodeFS.readFileSync(file, "utf8")) as {
+      machines: Array<{ url: string; id: string }>;
+    };
+    const relay = await terminating(known.machines[0]!.url, middle);
+    try {
+      known.machines[0]!.url = relay.url;
+      NodeFS.writeFileSync(file, JSON.stringify(known), { mode: 0o600 });
+      const ran = await ade(b, "run", "--machine", "a", "themes.list");
+
+      expect({ ran, sent: relay.fromDevice.length }).toEqual({
+        ran: {
+          code: 1,
+          stdout: "",
+          stderr: `The machine at ${relay.url} is not the one you paired with (key ${middle.id}, expected ${known.machines[0]!.id}). Someone may be in the middle, or it was reinstalled.\n`,
+        },
+        sent: 0,
+      });
+    } finally {
+      await relay.close();
+    }
+  });
+
   it("shows the device a different phrase than the kernel when a relay ends TLS in the middle of a request", async () => {
     const { a, url } = await listeningWithCode("read-only");
     const middle = Effect.runSync(
