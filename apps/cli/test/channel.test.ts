@@ -1,6 +1,7 @@
 import * as NodeCrypto from "node:crypto";
 import { once } from "node:events";
 import * as NodeFS from "node:fs";
+import * as NodeNet from "node:net";
 import * as NodePath from "node:path";
 import { duplexPair } from "node:stream";
 import * as NodeTLS from "node:tls";
@@ -20,7 +21,7 @@ import * as Stream from "effect/Stream";
 import * as Queue from "effect/Queue";
 import type * as Scope from "effect/Scope";
 import * as TestClock from "effect/testing/TestClock";
-import { WebSocket } from "ws";
+import { type ClientOptions, WebSocket } from "ws";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 
 import { certificate } from "../src/channel/certificate.ts";
@@ -179,10 +180,10 @@ const listening = <A, E>(
   }).pipe(Effect.scoped);
 
 /** A WebSocket that never starts TLS: it opens, or fails with why it could not. */
-const raw = (url: string) =>
+const raw = (url: string, options?: ClientOptions) =>
   Effect.tryPromise({
     try: async () => {
-      const ws = new WebSocket(url, CHANNEL_SUBPROTOCOL);
+      const ws = new WebSocket(url, CHANNEL_SUBPROTOCOL, options);
       const closed = new Promise<void>((resolve) => ws.once("close", () => resolve()));
       await once(ws, "open");
       return { ws, closed };
@@ -265,7 +266,7 @@ describe("the listener", () => {
     expect(result).toBe("refused");
   });
 
-  it("refuses an upgrade to another path or without the channel's subprotocol", async () => {
+  it("refuses an upgrade to another path, without the channel's subprotocol, or from a web page", async () => {
     const result = await Effect.runPromise(
       listening(({ url }) =>
         Effect.gen(function* () {
@@ -273,6 +274,7 @@ describe("the listener", () => {
           return {
             path: yield* Effect.flip(dial(url.replace("/ws", "/other"), context)),
             protocol: yield* Effect.flip(dial(url, context, "ade.2")),
+            page: yield* Effect.flip(raw(url, { origin: "https://evil.example" })),
           };
         }),
       ),
@@ -281,31 +283,106 @@ describe("the listener", () => {
     expect(result).toEqual({
       path: "Unexpected server response: 404",
       protocol: "Unexpected server response: 400",
+      page: "Unexpected server response: 403",
     });
   });
 
-  it("closes the thirty-third connection still opening at once, and each whose opening has not come within ten seconds", async () => {
+  it("holds eight connections from one address still opening, from their TCP accept, and gives the handshake three seconds and the opening ten", async () => {
     const result = await Effect.runPromise(
-      listening(({ url }) =>
+      listening(({ url, accepted }) =>
         Effect.gen(function* () {
-          const waiting = yield* Effect.forEach(Array.from({ length: 32 }), () =>
+          const context = Effect.runSync(Tls.secureContext(keyAt("client.key")));
+          const secured = yield* Effect.orDie(dial(url, context));
+          const handshaking = yield* Effect.forEach(Array.from({ length: 7 }), () =>
             Effect.orDie(raw(url)),
           );
-          const thirtyThird = yield* Effect.flip(raw(url));
+          const ninth = yield* Effect.flip(raw(url));
+          yield* TestClock.adjust("3 seconds");
+          yield* Effect.promise(() =>
+            Promise.all(handshaking.map((connection) => connection.closed)),
+          );
+          yield* secured.send('{"_tag":"Connect"}\n');
+          const handedOver = (yield* Queue.take(accepted)).opening;
+
+          const silent = yield* Effect.orDie(dial(url, context));
           yield* TestClock.adjust("10 seconds");
-          yield* Effect.promise(() => Promise.all(waiting.map((connection) => connection.closed)));
-          const afterDeadline = yield* Effect.orDie(raw(url));
-          afterDeadline.ws.terminate();
-          return { thirtyThird, afterDeadline: afterDeadline.ws.protocol };
+          yield* Effect.promise(() => silent.closed);
+
+          const port = Number(new URL(url).port);
+          const bare = yield* Effect.forEach(Array.from({ length: 7 }), () =>
+            Effect.promise(async () => {
+              const socket = NodeNet.connect(port, "127.0.0.1");
+              await once(socket, "connect");
+              return socket;
+            }),
+          );
+          const afterBare = yield* Effect.flip(raw(url));
+          for (const socket of bare) socket.destroy();
+          secured.ws.terminate();
+          return { ninth, handedOver, afterBare };
         }),
       ).pipe(Effect.provide(TestClock.layer())),
     );
 
     expect(result).toEqual({
-      thirtyThird: expect.stringMatching(/socket hang up|ECONNRESET/),
-      afterDeadline: CHANNEL_SUBPROTOCOL,
+      ninth: expect.stringMatching(/socket hang up|ECONNRESET/),
+      handedOver: '{"_tag":"Connect"}',
+      afterBare: expect.stringMatching(/socket hang up|ECONNRESET/),
     });
   });
+
+  it("keeps a refused connection that stops reading counted until it is cut off a second later", async () => {
+    const result = await Effect.runPromise(
+      listening(
+        ({ url }) =>
+          Effect.gen(function* () {
+            const context = Effect.runSync(Tls.secureContext(keyAt("client.key")));
+            const refused = yield* Effect.forEach(Array.from({ length: 8 }), () =>
+              Effect.gen(function* () {
+                const channel = yield* Effect.orDie(dial(url, context));
+                yield* channel.send('{"_tag":"Connect"}\n');
+                yield* Effect.orDie(channel.reply);
+                channel.ws.pause();
+                return channel;
+              }),
+            );
+            const whileHeld = yield* Effect.flip(raw(url));
+            yield* TestClock.adjust("1 second");
+            for (const channel of refused) channel.ws.resume();
+            yield* Effect.promise(() => Promise.all(refused.map((channel) => channel.closed)));
+            const afterwards = yield* Effect.orDie(raw(url));
+            afterwards.ws.terminate();
+            return { whileHeld, afterwards: afterwards.ws.protocol };
+          }),
+        (connection) => connection.reply("refused"),
+      ).pipe(Effect.provide(TestClock.layer())),
+    );
+
+    expect(result).toEqual({
+      whileHeld: expect.stringMatching(/socket hang up|ECONNRESET/),
+      afterwards: CHANNEL_SUBPROTOCOL,
+    });
+  });
+
+  it.runIf(process.platform === "linux")(
+    "closes the thirty-third connection still opening at once, from whichever address",
+    async () => {
+      const result = await Effect.runPromise(
+        listening(({ url }) =>
+          Effect.gen(function* () {
+            const waiting = yield* Effect.forEach(Array.from({ length: 32 }), (_, index) =>
+              Effect.orDie(raw(url, { localAddress: `127.0.0.${2 + Math.floor(index / 8)}` })),
+            );
+            const thirtyThird = yield* Effect.flip(raw(url, { localAddress: "127.0.0.6" }));
+            for (const connection of waiting) connection.ws.terminate();
+            return thirtyThird;
+          }),
+        ),
+      );
+
+      expect(result).toMatch(/socket hang up|ECONNRESET/);
+    },
+  );
 
   it("pairs a device with a code over the channel and serves it the kernel protocol", async () => {
     const kernelKey = keyAt("kernel.key");

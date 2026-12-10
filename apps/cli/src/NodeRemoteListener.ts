@@ -1,5 +1,6 @@
 import type * as NodeHttp from "node:http";
 import { createServer } from "node:http";
+import type * as NodeNet from "node:net";
 import type { Duplex } from "node:stream";
 import type { TLSSocket } from "node:tls";
 
@@ -17,10 +18,23 @@ import { readLine } from "./channel/lines.ts";
 import * as Tls from "./channel/tls.ts";
 import type { KeyPair } from "./identity.ts";
 
-/** Connections still in their handshake or opening line, past which more are closed at once. */
+/**
+ * Connections not yet let in, from the TCP accept until the kernel takes the
+ * stream or the socket closes, past which more are closed at once.
+ */
 export const PENDING_LIMIT = 32;
+/** The part of `PENDING_LIMIT` one remote address may hold. */
+export const PENDING_PER_ADDRESS = 8;
+/** From the TCP accept to the end of the upgrade request's headers, and its whole request. */
+const REQUEST_DEADLINE_MS = 5_000;
+/** From the upgrade to the end of the TLS handshake. */
+export const HANDSHAKE_DEADLINE = "3 seconds";
 /** From the upgrade to a whole opening line. */
 export const OPENING_DEADLINE = "10 seconds";
+/** How long a closing connection may take to finish the WebSocket close handshake. */
+export const CLOSE_GRACE = "1 second";
+/** Sockets open at once: as many as the kernel lets in, and those still pending. */
+const OPEN_LIMIT = 256 + PENDING_LIMIT;
 const MAX_PAYLOAD = 256 * 1024;
 
 const offersChannel = (header: string | undefined) =>
@@ -66,23 +80,26 @@ const secured = (tls: TLSSocket) =>
   });
 
 /**
- * Ends a connection after what was written to it, such as a refusal, has
- * reached the peer: TLS says it is done, then the WebSocket closes with its
- * own handshake and timeout.
+ * Lets what was written to a connection, such as a refusal, reach the peer:
+ * TLS says it is done, then the WebSocket closes with its own handshake,
+ * given `CLOSE_GRACE` before the caller tears the socket down.
  */
 const closing = (ws: WebSocket, tls: TLSSocket) =>
   Effect.callback<void>((resume) => {
     if (ws.readyState === ws.CLOSED) return resume(Effect.void);
     ws.once("close", () => resume(Effect.void));
     tls.end(() => ws.close());
-  });
+  }).pipe(Effect.timeoutOrElse({ duration: CLOSE_GRACE, orElse: () => Effect.void }));
 
 /**
  * Listens for devices: a WebSocket at `/ws` with the `ade.1` subprotocol and
  * no compression, carrying TLS 1.3 with the kernel's key. Only the
- * subprotocol is read from the upgrade's headers. A connection that is still
- * in its handshake or opening line counts against `PENDING_LIMIT`, and is
- * closed when its line has not arrived `OPENING_DEADLINE` after the upgrade.
+ * subprotocol and whether there is an `Origin` are read from the upgrade's
+ * headers; any `Origin` is refused, since only web pages send one. A
+ * connection counts against `PENDING_LIMIT` and `PENDING_PER_ADDRESS` from
+ * its TCP accept until the kernel takes its stream or it closes, and is
+ * closed when its handshake has not finished `HANDSHAKE_DEADLINE`, or its
+ * opening line arrived `OPENING_DEADLINE`, after the upgrade.
  */
 export const layer = (key: KeyPair) =>
   Layer.succeed(RemoteListener.RemoteListener, {
@@ -103,15 +120,32 @@ export const layer = (key: KeyPair) =>
           handleProtocols: () => CHANNEL_SUBPROTOCOL,
         });
         let pending = 0;
+        const pendingFrom = new Map<string, number>();
+        const releases = new WeakMap<Duplex, () => void>();
+
+        const counted = (socket: NodeNet.Socket) => {
+          const from = socket.remoteAddress ?? "";
+          const mine = pendingFrom.get(from) ?? 0;
+          if (pending >= PENDING_LIMIT || mine >= PENDING_PER_ADDRESS) return false;
+          pending += 1;
+          pendingFrom.set(from, mine + 1);
+          let released = false;
+          const release = () => {
+            if (released) return;
+            released = true;
+            pending -= 1;
+            const left = (pendingFrom.get(from) ?? 1) - 1;
+            if (left === 0) pendingFrom.delete(from);
+            else pendingFrom.set(from, left);
+          };
+          releases.set(socket, release);
+          socket.once("close", release);
+          return true;
+        };
 
         const connection = (request: NodeHttp.IncomingMessage, socket: Duplex, head: Buffer) =>
           Effect.gen(function* () {
-            let released = false;
-            const release = () => {
-              if (released) return;
-              released = true;
-              pending -= 1;
-            };
+            const release = releases.get(socket) ?? (() => undefined);
             let ws: WebSocket | undefined;
             let tls: TLSSocket | undefined;
             const teardown = () => {
@@ -141,7 +175,12 @@ export const layer = (key: KeyPair) =>
               stream.on("error", teardown);
               secure.on("error", teardown);
               secure.on("close", teardown);
-              yield* secured(secure);
+              yield* secured(secure).pipe(
+                Effect.timeoutOrElse({
+                  duration: HANDSHAKE_DEADLINE,
+                  orElse: () => Effect.fail("closed" as const),
+                }),
+              );
               const peer = Tls.peerKey(secure);
               if (peer === undefined) return yield* Effect.fail("closed" as const);
               const opening = yield* readLine(secure, OPENING_LIMIT);
@@ -153,7 +192,7 @@ export const layer = (key: KeyPair) =>
                 opening,
                 binding: Tls.binding(secure),
               };
-            }).pipe(Effect.scoped, Effect.ensuring(Effect.sync(release)));
+            }).pipe(Effect.scoped);
 
             const closed = yield* Deferred.make<void>();
             const { tls: secure } = opened;
@@ -172,23 +211,34 @@ export const layer = (key: KeyPair) =>
               closed: Deferred.await(closed),
               socket: Effect.suspend(() => {
                 secure.off("readable", early);
+                release();
                 return NodeSocket.fromDuplex(Effect.succeed(secure), { disableReconnects: true });
               }),
             });
             yield* closing(opened.ws, secure);
           }).pipe(Effect.scoped, Effect.ignore);
 
-        const server = createServer((_, response) => {
-          response.writeHead(404).end();
+        const server = createServer(
+          {
+            headersTimeout: REQUEST_DEADLINE_MS,
+            requestTimeout: REQUEST_DEADLINE_MS,
+            connectionsCheckingInterval: 1_000,
+          },
+          (_, response) => {
+            response.writeHead(404, { Connection: "close" }).end();
+          },
+        );
+        server.maxConnections = OPEN_LIMIT;
+        server.on("connection", (socket: NodeNet.Socket) => {
+          if (!counted(socket)) socket.destroy();
         });
         server.on("upgrade", (request: NodeHttp.IncomingMessage, socket: Duplex, head: Buffer) => {
           socket.on("error", () => socket.destroy());
-          if (pending >= PENDING_LIMIT) return void socket.destroy();
           if (request.url !== "/ws") return refuseUpgrade(socket, "404 Not Found");
+          if (request.headers.origin !== undefined) return refuseUpgrade(socket, "403 Forbidden");
           if (!offersChannel(request.headers["sec-websocket-protocol"])) {
             return refuseUpgrade(socket, "400 Bad Request");
           }
-          pending += 1;
           run(connection(request, socket, head));
         });
         yield* Effect.addFinalizer(() =>
