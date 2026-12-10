@@ -1578,11 +1578,9 @@ code".
 
 - **Extensions that are the user's** run in the kernel's process with the
   whole SDK: the built-in ones, and the ones the user or their agent wrote in
-  their own or a space's folder. `extensions.check` still refuses whatever
-  the compiler pulls in from outside the extension and the three packages,
-  so that what an extension does goes through SDK services the kernel can
-  see. It guards against mistakes, not against intent: an import whose name
-  is computed while running is not caught.
+  their own or a space's folder. They may import Node. `extensions.check`
+  refuses the kernel's own package and files outside the extension's folder,
+  which guards against mistakes, not against intent.
 - **Extensions that arrive from somewhere else are asked about first.** A
   project's `.ade/extensions` comes with a cloned repository, and an imported
   space comes from another machine. Neither runs until the user approves it,
