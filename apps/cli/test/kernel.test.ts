@@ -11,11 +11,14 @@ import type { Caller } from "@ade/contracts/caller";
 import type { ExtensionStatus } from "@ade/contracts/extension";
 import { SettingsEvent, SettingState } from "@ade/contracts/setting";
 import type { StreamItem } from "@ade/contracts/stream";
+import { KernelRpcs, serialization } from "@ade/contracts/rpc";
 import * as NodeSocket from "@effect/platform-node/NodeSocket";
+import * as NodeSocketServer from "@effect/platform-node/NodeSocketServer";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
+import * as RpcServer from "effect/rpc/RpcServer";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -1849,5 +1852,69 @@ describe("the socket's folder", () => {
     } finally {
       NodeFS.rmSync(link);
     }
+  });
+});
+
+const crash = () => new Error("The stand-in kernel crashed.");
+const outcome = (ran: { code: number | null; stdout: string; stderr: string }) => ({
+  failed: ran.code !== 0,
+  stdout: ran.stdout,
+  saysWhy: ran.stderr.includes("The stand-in kernel crashed."),
+});
+
+describe("the command line", () => {
+  it("keeps stdout clean when a crash in the kernel's answer ends `ade run` or `ade watch`", async () => {
+    const runtime = NodePath.join(home, "crashing-runtime");
+    const runDirectory = NodePath.join(runtime, `ade-${NodeOS.userInfo().uid}`);
+    NodeFS.mkdirSync(runDirectory, { recursive: true, mode: 0o700 });
+    const env = { XDG_RUNTIME_DIR: runtime, ADE_HOME: NodePath.join(home, "crashing") };
+    const crashing = RpcServer.layer(KernelRpcs).pipe(
+      Layer.provide(
+        KernelRpcs.toLayer({
+          "command.list": () => Effect.die(crash()),
+          "command.invoke": () => Effect.die(crash()),
+          "stream.subscribe": () => Stream.die(crash()),
+          "extension.list": () => Effect.die(crash()),
+          "extension.watch": () => Stream.die(crash()),
+        }),
+      ),
+      Layer.provide(RpcServer.layerProtocolSocketServer),
+      Layer.provide(serialization),
+      Layer.provide(
+        NodeSocketServer.layer({
+          path: NodePath.join(runDirectory, NodePath.basename(socketPaths(env.ADE_HOME).socket)),
+        }),
+      ),
+    );
+    const cli = (...args: ReadonlyArray<string>) =>
+      new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve) => {
+        const child = NodeChildProcess.spawn(process.execPath, [MAIN, ...args], {
+          env: { ...process.env, ...env },
+          stdio: ["ignore", "pipe", "pipe"],
+        });
+        let stdout = "";
+        let stderr = "";
+        child.stdout!.on("data", (chunk) => {
+          stdout += String(chunk);
+        });
+        child.stderr!.on("data", (chunk) => {
+          stderr += String(chunk);
+        });
+        child.once("close", (code) => resolve({ code, stdout, stderr }));
+      });
+
+    const [ran, watched] = await Effect.runPromise(
+      Effect.gen(function* () {
+        yield* Layer.build(crashing);
+        return yield* Effect.promise(() =>
+          Promise.all([cli("run", "themes.list"), cli("watch", "settings.changes")]),
+        );
+      }).pipe(Effect.scoped),
+    );
+
+    expect({ run: outcome(ran), watch: outcome(watched) }).toEqual({
+      run: { failed: true, stdout: "", saysWhy: true },
+      watch: { failed: true, stdout: "", saysWhy: true },
+    });
   });
 });

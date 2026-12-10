@@ -3,10 +3,12 @@ import * as KernelClient from "@ade/client";
 import { AccessLevel } from "@ade/contracts/caller";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as Cause from "effect/Cause";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
+import * as Runtime from "effect/Runtime";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { Argument, Command, Flag } from "effect/cli";
@@ -153,5 +155,10 @@ const cli = Command.make("ade").pipe(
 Command.run(cli, { version: VERSION }).pipe(
   Effect.scoped,
   Effect.provide(NodeServices.layer),
-  NodeRuntime.runMain,
+  Effect.tapCause((cause) =>
+    Cause.hasInterruptsOnly(cause) || !Runtime.getErrorReported(Cause.squash(cause))
+      ? Effect.void
+      : Effect.logError(cause).pipe(Effect.provideService(Logger.LogToStderr, true)),
+  ),
+  NodeRuntime.runMain({ disableErrorReporting: true }),
 );
