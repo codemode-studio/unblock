@@ -2,7 +2,7 @@
 
 ADE is an agentic development environment for people who work through coding agents: threads, bots, automations, an inbox and machines in one app, where every feature is an extension and the user changes the app by asking an agent. A kernel in TypeScript on Effect 4 runs on each machine and hosts extensions. Clients (a native app in Rust for desktop and web, a separate minimal phone app, the `ade` command, agents over MCP) speak one protocol and hold no logic. macOS and Linux first; Windows is planned. `ade` is a working name, so keep it out of new folder names.
 
-The first two build steps exist: the extension host, commands with access levels, streams, the store, settings and secrets, themes, the protocol, the CLI, `ade mcp`, and the `extensions` extension that lets an agent create, check, record and undo extensions. Step 3 has begun: the `threads` extension serves the ported orchestrator as commands and two streams, with agents contributed through `threads/provider`. `docs/architecture.md` is the agreed design for the rest. Read it before writing code, and ask before departing from it.
+The first two build steps exist: the extension host, commands with access levels, streams, the store, settings and secrets, themes, the protocol, the CLI, `ade mcp`, and the `extensions` extension that lets an agent create, check, record and undo extensions. Step 3 has begun: the `threads` extension serves the ported orchestrator as commands and two streams, with agents contributed through `threads/provider`, and each thread's agent calls the kernel's commands over MCP on a loopback HTTP server with a credential of its own. `docs/architecture.md` is the agreed design for the rest. Read it before writing code, and ask before departing from it.
 
 ## Non-negotiables
 
@@ -44,7 +44,7 @@ Treat these as defaults. When one gets in the way of the task, say which and why
 
 A change usually breaks by working where you tried it and nowhere else. Before you call it done, go through this list and say which entries the change touched:
 
-- **Command, CLI, MCP, UI.** New behavior is a command. It is reachable from `ade run`, and as an MCP tool once the MCP server exists, before any button does.
+- **Command, CLI, MCP, UI.** New behavior is a command. It is reachable from `ade run`, and as an MCP tool when it is exposed to agents, before any button does.
 - **Built in and third party.** If a built-in extension needed it, a space extension can use it too: it goes in `@ade/sdk`.
 - **Unload and reload.** What an extension registers goes through its Scope. Reload the extension, then delete it, and check that nothing it registered is left.
 - **Failure paths.** A failing extension never takes down the kernel or another extension, and its last good version stays loaded.
@@ -58,9 +58,9 @@ A change usually breaks by working where you tried it and nowhere else. Before y
 
 - `packages/contracts` is Schemas only and depends on nothing but `effect`.
 - `packages/sdk` is everything an extension may import.
-- `packages/kernel` implements the SDK and must not import Node. It takes its file system, extension loader, SQL client, settings files, secret store and transport as services.
+- `packages/kernel` implements the SDK and must not import Node. It takes its file system, extension loader, SQL client, settings files, secret store, transport and HTTP server as services.
 - `packages/client` speaks the protocol; the CLI and tests use it.
-- `apps/cli` is the `ade` binary and the only place wired to Node: the module hooks that load extensions, the Unix socket, the command line.
+- `apps/cli` is the `ade` binary and the only place wired to Node: the module hooks that load extensions, the Unix socket, the HTTP server on 127.0.0.1, the command line.
 - `extensions/` holds built-in extensions. They never import `@ade/kernel` (non-negotiable 1); Node and workspace packages are allowed. `extensions/threads` runs the ported orchestrator in its own data folder and defines the `threads/provider` point; an agent's extension imports `@ade/extension-threads/Provider` to contribute to it. `extensions/agent-claude` contributes Claude Code through the ported Claude adapter, on the user's own `claude` program and sign-in.
 - Packages ported from T3 Code, one per upstream package, each with its own `port.json`, `patches/` and `LICENSE-T3CODE`: `packages/orchestration-contracts` (upstream `packages/contracts`), `packages/orchestration-shared` (`packages/shared`), `packages/provider-core` (`packages/provider-core`), `packages/provider-testing` (`packages/provider-testing`, test support), `packages/effect-acp`, `packages/effect-codex-app-server` and `packages/source-control-definitions` (so far only a stand-in or a single file each), and `packages/orchestration` (`apps/server/src`, whose `src/` mirrors upstream's paths so ported files' relative imports resolve unchanged). Where a ported file imports upstream code we don't port, a hand-written stand-in sits at the mirrored path, listed under `standins` in `port.json`. Dependencies point one way: contracts ← shared ← provider-core ← orchestration; effect-acp, effect-codex-app-server and source-control-definitions depend only on `effect`, and provider-testing only on contracts and shared. Some of their files import `node:*`, so they are not kernel code.
 - `packages/orchestration/src/host/` is hand-written, not ported: `OrchestrationRuntime.ts` composes the ported services into one layer for a host (it stands in for upstream's `runtimeLayer.ts`), builds the adapters a host hands it with the runtime's services, and keeps the set of adapters a host adds and withdraws while it runs (`Adapters`), `testing/ScriptedProvider.ts` is a provider adapter tests script, and `testing/liveClaude.ts` is the live Claude smoke run.

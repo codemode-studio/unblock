@@ -110,12 +110,20 @@ export interface OrchestrationRuntimeOptions<E> {
   /** Runs while the runtime starts, before it recovers runs; returns adapters to keep for its lifetime. */
   readonly adapters: Effect.Effect<ReadonlyArray<Adapter>, E, AdapterHost | Adapters>;
   readonly settings: Effect.Effect<ServerSettingsValue, ServerSettingsError>;
-  readonly mcp?: Pick<McpSessionRegistry.McpSessionRegistryShape, "issue" | "resolve">;
+  /** Built once while the runtime starts: how each provider session gets its MCP credential. */
+  readonly mcp?: Effect.Effect<
+    McpSessionRegistry.McpCredentials,
+    never,
+    ProjectionStore.ProjectionStoreV2
+  >;
 }
 
-const noMcpServer: Pick<McpSessionRegistry.McpSessionRegistryShape, "issue" | "resolve"> = {
+const noMcpServer: McpSessionRegistry.McpCredentials = {
   issue: () => Effect.die(new Error("This runtime gives agents no MCP server.")),
   resolve: () => Effect.undefined,
+  revokeProviderSession: () => Effect.void,
+  revokeThread: () => Effect.void,
+  revokeAll: Effect.void,
 };
 
 const makeAdapters = Effect.sync(() => {
@@ -270,7 +278,9 @@ export const layer = <E>(options: OrchestrationRuntimeOptions<E>) => {
         ProviderInstallationGate.layer,
         ThreadCommandExecutor.layer,
         McpProviderSessions.layer,
-        McpSessionRegistry.layer(options.mcp ?? noMcpServer),
+        McpSessionRegistry.layer(options.mcp ?? Effect.succeed(noMcpServer)).pipe(
+          Layer.provide(ProjectionStore.layer),
+        ),
       ),
     ),
   );

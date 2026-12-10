@@ -89,6 +89,7 @@ import * as McpProviderSession from "@ade/provider-core/server/mcpSession";
 import {
   ADE_BROWSER_TOOL_INSTRUCTIONS,
   ADE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
+  ADE_ORCHESTRATION_INSTRUCTIONS,
 } from "@ade/provider-core/server/orchestrationInstructions";
 import * as McpProviderSessions from "@ade/provider-core/server/McpProviderSessions";
 import { ClaudeExecutableFileCheck } from "../../provider/Drivers/ClaudeExecutable.ts";
@@ -684,8 +685,8 @@ describe("ClaudeAdapterV2 native protocol logging", () => {
     };
     assert.equal(systemPrompt.type, "preset");
     assert.equal(systemPrompt.preset, "claude_code");
-    assert.include(systemPrompt.append ?? "", "Use `delegate_task`");
-    assert.include(systemPrompt.append ?? "", "call `ade_background_wait`");
+    assert.include(systemPrompt.append ?? "", ADE_ORCHESTRATION_INSTRUCTIONS.trim());
+    assert.notInclude(systemPrompt.append ?? "", "ade_background_wait");
     assert.notInclude(systemPrompt.append ?? "", "## ADE devices");
     const logged = ClaudeAdapterV2.loggedClaudeQueryOptions(options);
     assert.equal(logged.hasMcpServers, true);
@@ -737,7 +738,7 @@ describe("ClaudeAdapterV2 ADE tool instructions", () => {
   it("gives a session with device or browser access that block, and the ToolSearch line for devices", () => {
     const text = append({ mcp: true, deviceToolsAvailable: true });
     assert.include(text, ADE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH);
-    assert.include(text, "Use `delegate_task`");
+    assert.include(text, ADE_ORCHESTRATION_INSTRUCTIONS.trim());
     assert.include(
       append({ mcp: true, deviceToolsAvailable: false, browserToolsAvailable: true }),
       `${ADE_BROWSER_TOOL_INSTRUCTIONS.trim()} ${NOT_INSTALLED_BROWSER_RULE}`,

@@ -7,15 +7,19 @@ import {
   OrchestrationV2ThreadStreamItem,
   ResponseStreamingMode,
   ServerSettingsError,
+  type ThreadId,
 } from "@ade/orchestration-contracts";
 import * as OrchestrationRuntime from "@ade/orchestration/host/OrchestrationRuntime";
 import type { McpThreadInvocationScope } from "@ade/orchestration/mcp/McpInvocationContext";
+import type * as McpSessionRegistry from "@ade/orchestration/mcp/McpSessionRegistry";
+import * as ProjectionStore from "@ade/orchestration/orchestration-v2/ProjectionStore";
 import * as ProjectStore from "@ade/orchestration/orchestration-v2/ProjectStore";
 import * as OrchestrationEventStore from "@ade/orchestration/persistence/OrchestrationEventStore";
-import { DataDirectory, Extension, Registry, Setting, Stream } from "@ade/sdk";
+import { Credentials, DataDirectory, Extension, Registry, Setting, Stream } from "@ade/sdk";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
 
 import { register } from "./commands.ts";
 import { keepInSync } from "./providers.ts";
@@ -54,41 +58,75 @@ const Thread = Stream.make("threads.thread", {
 });
 
 const MACHINE = EnvironmentId.make("machine:local");
-const MCP_SERVER_NOT_BUILT = "http://ade-mcp.invalid/mcp";
 
-const mcpCredentials = () => {
-  const issued = new Map<string, McpThreadInvocationScope>();
-  return {
-    issue: ({ threadId, providerInstanceId, subagent }) =>
-      Effect.sync(() => {
-        const token = NodeCrypto.randomBytes(32).toString("base64url");
-        const providerSessionId = `mcp:${threadId}:${NodeCrypto.randomUUID()}`;
-        issued.set(token, {
-          capabilities: new Set(),
-          issuedAt: Date.now(),
-          requestNamespace: providerSessionId,
-          thread: {
-            threadId,
-            providerSessionId,
-            providerInstanceId,
-            ...(subagent === undefined ? {} : { subagent }),
-          },
-        });
-        return {
-          config: {
-            environmentId: MACHINE,
-            threadId,
-            providerSessionId,
-            providerInstanceId,
-            endpoint: MCP_SERVER_NOT_BUILT,
-            authorizationHeader: `Bearer ${token}`,
-            browserToolsAvailable: false,
-          },
-        };
-      }),
-    resolve: (token) => Effect.sync(() => issued.get(token)),
-  } satisfies OrchestrationRuntime.OrchestrationRuntimeOptions<never>["mcp"];
-};
+/**
+ * One credential per provider session, revoked with the session or the
+ * extension. Its caller is read on every request, so a call sees the thread's
+ * access mode as it is now.
+ */
+const mcpCredentials = (credentials: Credentials.Credentials["Service"], scope: Scope.Scope) =>
+  Effect.gen(function* () {
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const issued = new Map<
+      string,
+      { readonly scope: McpThreadInvocationScope; readonly revoke: Effect.Effect<void> }
+    >();
+    const callerOf = (threadId: ThreadId) =>
+      Effect.map(projections.getThread(threadId), (thread) => ({
+        who: "agent" as const,
+        thread: threadId,
+        machine: MACHINE,
+        level: thread.runtimeMode,
+      }));
+    const revokeWhere = (matches: (scope: McpThreadInvocationScope) => boolean) =>
+      Effect.forEach(
+        [...issued].filter(([, entry]) => matches(entry.scope)),
+        ([token, entry]) => {
+          issued.delete(token);
+          return entry.revoke;
+        },
+        { discard: true },
+      );
+    return {
+      issue: ({ threadId, providerInstanceId, capabilities, subagent }) =>
+        Effect.gen(function* () {
+          const credential = yield* credentials
+            .issue(callerOf(threadId))
+            .pipe(Scope.provide(scope), Effect.orDie);
+          const providerSessionId = `mcp:${threadId}:${NodeCrypto.randomUUID()}`;
+          issued.set(credential.token, {
+            revoke: credential.revoke,
+            scope: {
+              capabilities: capabilities ?? new Set(),
+              issuedAt: Date.now(),
+              requestNamespace: providerSessionId,
+              thread: {
+                threadId,
+                providerSessionId,
+                providerInstanceId,
+                ...(subagent === undefined ? {} : { subagent }),
+              },
+            },
+          });
+          return {
+            config: {
+              environmentId: MACHINE,
+              threadId,
+              providerSessionId,
+              providerInstanceId,
+              endpoint: credential.url,
+              authorizationHeader: `Bearer ${credential.token}`,
+              browserToolsAvailable: false,
+            },
+          };
+        }),
+      resolve: (token) => Effect.sync(() => issued.get(token)?.scope),
+      revokeProviderSession: (providerSessionId) =>
+        revokeWhere((entry) => entry.thread.providerSessionId === providerSessionId),
+      revokeThread: (threadId) => revokeWhere((entry) => entry.thread.threadId === threadId),
+      revokeAll: revokeWhere(() => true),
+    } satisfies McpSessionRegistry.McpCredentials;
+  });
 
 export default Extension.make({
   activate: Effect.gen(function* () {
@@ -97,6 +135,8 @@ export default Extension.make({
     const settings = yield* Setting.Settings;
     const registry = yield* Registry;
     const { path: folder } = yield* DataDirectory;
+    const credentials = yield* Credentials.Credentials;
+    const scope = yield* Effect.scope;
 
     const runtime = OrchestrationRuntime.layer({
       baseDir: folder,
@@ -114,7 +154,7 @@ export default Extension.make({
             new ServerSettingsError({ settingsPath: "threads", operation: "normalize", cause }),
         ),
       ),
-      mcp: mcpCredentials(),
+      mcp: mcpCredentials(credentials, scope),
     });
     const services = yield* Layer.build(
       Layer.mergeAll(OrchestrationEventStore.layer, ProjectStore.layer).pipe(

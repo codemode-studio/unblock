@@ -99,7 +99,10 @@ These are the whole kernel. Everything else is an extension built on them.
 8. **Scheduler.** Durable timers with a missed-run policy.
 9. **Protocol.** The fixed set of RPCs every client speaks.
 10. **HTTP routes.** An extension can add a route to the kernel's HTTP server:
-    a webhook, a file download, another app's protocol.
+    a webhook, a file download, another app's protocol. Only the kernel's own
+    `/mcp` route is built; the `http/route` point needs routes that come and
+    go with their extension (one catch-all route that looks contributions up
+    per request), and a rule for who a request on such a route is.
 11. **MCP server.** Commands marked for agents, served as tools.
 12. **Themes.** A value for every design token, contributed by extensions.
 13. **Views.** The kernel does not draw. It serves each extension's view files
@@ -122,7 +125,9 @@ cost-on-rows/
 The folder name is the extension's id. `extension.json` is data so the host
 can list, validate and, later, ask for permissions without running code. An
 icon and an SDK range join it when something enforces them. `capabilities`
-exists with one entry so far, `secrets`.
+lists what an extension may do beyond the defaults: `secrets` (read its own
+secrets), `settings` (reach other extensions' settings) and `credentials`
+(issue bearer tokens that call the kernel as a caller it names).
 
 Rules:
 
@@ -511,6 +516,22 @@ export class KernelRpcs extends RpcGroup.make(
   The Unix socket's is the local user at full access. A caller sent by a
   client can only lower the level, and the identity a client claims counts
   only on the local user's transport.
+- **The kernel's HTTP server** listens on 127.0.0.1 only, on a free port
+  chosen at start, and is a service the host provides (`apps/cli` gives it
+  Node's). Its ceiling for a request is the caller of the bearer token the
+  request carries, and MCP over HTTP has no field for sending another. A
+  request is checked in this order before MCP reads it: its `Host` must name
+  this server (127.0.0.1 or localhost with its port), it must carry no
+  `Origin` (web pages are refused, and no CORS header is ever sent), and its
+  `Authorization` must hold a live token; the first two fail with 403, the
+  last with 401.
+- **Credentials.** `Credentials.issue(caller)` in the SDK, behind the
+  `credentials` capability, returns a random 256-bit token and the address
+  to send it to. The token lives in the kernel's memory only, is compared in
+  constant time, and stops working when the issuing Scope closes or its
+  `revoke` runs. `caller` may be an Effect the kernel runs on every request,
+  so a bearer's level can follow something that changes, such as a thread's
+  access mode.
 - **The kernel owns its points.** For `command`, `stream`, `setting` and
   `theme` it takes the owner from the extension that contributed, checks the
   descriptor against its contract, and requires the id to start with that
@@ -525,13 +546,23 @@ export class KernelRpcs extends RpcGroup.make(
 
 - The kernel serves MCP over HTTP at `/mcp` and over stdio through `ade mcp`,
   using `effect/ai/McpServer`. Tools are the commands exposed to agents, named
-  by the command id with each `.` as `_`. Only stdio is built.
+  by the command id with each `.` as `_`, from one definition both transports
+  use (`McpTools` in the kernel). Over stdio a client is told when the tool
+  list changes. Over HTTP the protocols both share have no stream for the
+  server to push on, so a client sees a new tool on its next `tools/list`,
+  and can call a tool by name as soon as its extension loads.
 - `ade mcp --level <level>` sets the level every call is made with, and
   defaults to read only. The user grants a level by writing it in their
   agent's MCP config.
-- Each thread gets its own bearer credential, injected into the agent's MCP
-  config under the name `ade`. A tool call arrives with the thread as its
-  `Caller`.
+- Each provider session of a thread gets its own credential, issued by
+  `threads` and injected into the agent's MCP config under the name `ade`. A
+  tool call arrives with the caller `{ who: "agent", thread, machine }` at the
+  level of the thread's access mode as it is at that call. The credential is
+  revoked with the session or the extension. Claude Code puts servers it is
+  given ahead of its own config files, so a thread's `ade` replaces one the
+  user added by hand: inside a thread the agent acts as that thread, never at
+  the fixed level of a hand-added `ade mcp`. What the agent is told says only
+  that it works in a thread and that `ade` gives it the app's commands.
 - `ade` is a plain command, not a terminal interface: `ade serve`,
   `ade run <command>`, `ade ext list`, `ade open`. It lists and calls commands,
   so it never falls behind the app or MCP. No terminal interface is planned.
@@ -545,6 +576,9 @@ export class KernelRpcs extends RpcGroup.make(
   takes full access: those commands declare `access: "admin"`.
 - **Inside a thread** the same rule holds with the thread's access mode as the
   level, and a child thread can never have a broader one than its parent.
+  A command that takes a thread id decides whether a thread's agent may name
+  another thread: `threads.get` and `threads.list` read any thread, while
+  `threads.send`, `interrupt` and `respond` take only the caller's own.
 - **The Unix socket is the user.** `ade run` typed in a terminal acts with the
   user's full rights, as anything in their terminal already can.
 - Managing extensions is itself an extension, `extensions`. Its commands are
@@ -703,8 +737,9 @@ replay too: 39 of 40 cases pass.
 
 **Not there yet in step 3:**
 
-- A thread's agent cannot call our tools: it is given a placeholder MCP
-  address until the kernel serves MCP over HTTP.
+- A thread's agent calls our commands, but the upstream tools its
+  instructions used to name (delegation, schedules, pull-request links, the
+  preview browser) are not served.
 - Worktrees and checkpoints: the Git pieces are stand-ins, so a thread runs
   in the folder it is given and nothing is captured.
 - An agent whose extension loads after `threads` misses the recovery of

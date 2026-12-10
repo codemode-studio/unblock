@@ -4,6 +4,7 @@ import type * as Path from "effect/Path";
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import type * as Scope from "effect/Scope";
 
+import type { Credentials } from "./Credentials.ts";
 import type { DataDirectory } from "./DataDirectory.ts";
 import type { ExtensionContext } from "./ExtensionContext.ts";
 import type { Extensions } from "./Extensions.ts";
@@ -24,6 +25,7 @@ export type Services =
   | Registry
   | Storage
   | Settings
+  | Credentials
   | Extensions
   | FileSystem.FileSystem
   | Path.Path

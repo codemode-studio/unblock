@@ -17,6 +17,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 
 import { socketPaths } from "../src/paths.ts";
 import { breakClaude } from "./fakeClaude.ts";
+import { connect } from "./httpMcp.ts";
 
 const REPO = NodeURL.fileURLToPath(new URL("../../../", import.meta.url));
 const MAIN = NodePath.join(REPO, "apps/cli/src/main.ts");
@@ -169,20 +170,29 @@ const runEnded = (runId: string, status: string) =>
 const threadStatus = (threadId: string, status: string) => (item: Item) =>
   item.kind === "thread.updated" && item.thread?.id === threadId && item.thread.status === status;
 
-const createThread = Effect.suspend(() =>
-  invoke<{ threadId: string }>("threads.create", {
-    folder: folder(),
-    modelSelection: { instanceId: "scripted", model: "scripted-model" },
-    accessMode: "full-access",
-  }),
-).pipe(Effect.map(({ threadId }) => threadId));
+const createThreadIn = (accessMode: string, title?: string) =>
+  Effect.suspend(() =>
+    invoke<{ threadId: string }>("threads.create", {
+      folder: folder(),
+      modelSelection: { instanceId: "scripted", model: "scripted-model" },
+      accessMode,
+      ...(title === undefined ? {} : { title }),
+    }),
+  ).pipe(Effect.map(({ threadId }) => threadId));
+const createThread = createThreadIn("full-access");
 const send = (threadId: string, text: string, dispatchMode?: object) =>
   invoke("threads.send", {
     threadId,
     text,
     ...(dispatchMode === undefined ? {} : { dispatchMode }),
   });
-const nextTurn = invoke<{ turn: number; runId: string; text: string }>("scripted.next-turn", {});
+const nextTurn = invoke<{
+  turn: number;
+  runId: string;
+  text: string;
+  instructions: string;
+  mcp?: { url: string; authorization: string };
+}>("scripted.next-turn", {});
 const complete = (turn: number) => invoke("scripted.complete", { turn });
 
 /** A thread whose first run streamed a text and a tool item, and the sequence it ended on. */
@@ -527,6 +537,100 @@ describe("the threads extension", () => {
         writer.kill();
         reader.kill();
       }
+    },
+  );
+
+  it(
+    "gives a thread's agent the kernel's MCP server as that thread, and tells it only what is served",
+    SLOW,
+    async () => {
+      const turnOf = (accessMode: string, title: string) =>
+        run(
+          Effect.gen(function* () {
+            const threadId = yield* createThreadIn(accessMode, title);
+            yield* send(threadId, "Look around");
+            return { threadId, ...(yield* nextTurn) };
+          }),
+        );
+      const own = await turnOf("auto-accept-edits", "Own thread");
+      const other = await turnOf("full-access", "Other thread");
+      const reading = await turnOf("approval-required", "Reading thread");
+      if (own.mcp === undefined || reading.mcp === undefined) throw new Error("No MCP session.");
+
+      const agent = await connect(own.mcp.url, own.mcp.authorization);
+      const tools = await agent.tools();
+      const listed = JSON.parse((await agent.call("threads_list", {})).text) as {
+        threads: ReadonlyArray<{ id: string }>;
+      };
+      const read = JSON.parse(
+        (await agent.call("threads_get", { threadId: own.threadId })).text,
+      ) as { projection: { thread: { title: string } } };
+      const sent = await agent.call("threads_send", {
+        threadId: own.threadId,
+        text: "From my own agent",
+        dispatchMode: { type: "queue_after_active" },
+      });
+      const elsewhere = await agent.call("threads_send", {
+        threadId: other.threadId,
+        text: "From another thread's agent",
+      });
+      const readOnly = await (
+        await connect(reading.mcp.url, reading.mcp.authorization)
+      ).call("threads_send", { threadId: reading.threadId, text: "Hello" });
+      const queued = await run(
+        Effect.gen(function* () {
+          yield* complete(own.turn);
+          const next = yield* nextTurn;
+          yield* complete(next.turn);
+          yield* complete(other.turn);
+          yield* complete(reading.turn);
+          return next.text;
+        }),
+      );
+
+      const unserved = [
+        "delegate_task",
+        "schedule_task",
+        "orchestrator_capabilities",
+        "ade_thread_read",
+        "ade_background_wait",
+        "send_to_user",
+        "link_pull_request",
+        "request_secret",
+        "ade_feedback",
+        "preview_",
+        "device_",
+        "html_render",
+      ];
+      expect({
+        tools: tools.filter((name) => name.startsWith("threads_")).length,
+        listed: [own, other, reading].every((turn) =>
+          listed.threads.some((thread) => thread.id === turn.threadId),
+        ),
+        title: read.projection.thread.title,
+        sent: sent.isError,
+        queued: queued.endsWith("From my own agent"),
+        elsewhere,
+        readOnly,
+        names: own.instructions.includes("The `ade` MCP server in this session"),
+        unserved: unserved.filter((name) => own.instructions.includes(name)),
+      }).toEqual({
+        tools: 7,
+        listed: true,
+        title: "Own thread",
+        sent: false,
+        queued: true,
+        elsewhere: {
+          text: `threads.send failed: The agent of thread ${own.threadId} can act only on its own thread, not on ${other.threadId}.`,
+          isError: true,
+        },
+        readOnly: {
+          text: "threads.send needs the auto-accept-edits level; this caller has approval-required. Approvals are not available yet.",
+          isError: true,
+        },
+        names: true,
+        unserved: [],
+      });
     },
   );
 

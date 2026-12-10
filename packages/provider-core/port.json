@@ -308,7 +308,8 @@
     {
       "upstream": "packages/provider-core/src/server/orchestrationInstructions.ts",
       "local": "src/server/orchestrationInstructions.ts",
-      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136",
+      "patch": "Replaces upstream's orchestration guidance with a short note on what ADE serves: it names tools (delegate_task, schedule_task, ade_thread_read, request_secret, linked environments) this build does not serve."
     },
     {
       "upstream": "packages/provider-core/src/server/pathExpansion.ts",

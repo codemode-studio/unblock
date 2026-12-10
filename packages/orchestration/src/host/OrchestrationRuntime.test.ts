@@ -90,9 +90,9 @@ const withRuntime = <A, E>(
       baseDir,
       cwd: baseDir,
       environmentId,
-      adapters: Effect.succeed([provider.adapter]),
+      adapters: Effect.map(provider.adapter, (adapter) => [adapter]),
       settings: Effect.succeed(DEFAULT_SERVER_SETTINGS),
-      mcp: {
+      mcp: Effect.succeed({
         issue: (request) =>
           Effect.succeed({
             config: {
@@ -106,7 +106,10 @@ const withRuntime = <A, E>(
             },
           }),
         resolve: () => Effect.undefined,
-      },
+        revokeProviderSession: () => Effect.void,
+        revokeThread: () => Effect.void,
+        revokeAll: Effect.void,
+      }),
     });
     return yield* Effect.gen(function* () {
       const thread = yield* threadStream;

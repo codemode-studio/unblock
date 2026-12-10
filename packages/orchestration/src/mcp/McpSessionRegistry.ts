@@ -37,11 +37,10 @@ export class McpSessionRegistry extends Context.Service<
 
 export const touchActiveMcpThread = (_threadId: ThreadId): Effect.Effect<void> => Effect.void;
 
-export const layer = (credentials: Pick<McpSessionRegistryShape, "issue" | "resolve">) =>
-  Layer.succeed(McpSessionRegistry, {
-    ...credentials,
-    touch: () => Effect.void,
-    revokeProviderSession: () => Effect.void,
-    revokeThread: () => Effect.void,
-    revokeAll: Effect.void,
-  });
+export type McpCredentials = Omit<McpSessionRegistryShape, "touch">;
+
+export const layer = <R>(credentials: Effect.Effect<McpCredentials, never, R>) =>
+  Layer.effect(
+    McpSessionRegistry,
+    Effect.map(credentials, (issued) => ({ ...issued, touch: () => Effect.void })),
+  );

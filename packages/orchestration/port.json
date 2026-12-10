@@ -207,7 +207,7 @@
       "upstream": "apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts",
       "local": "src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts",
       "commit": "c3c0c17bf48d490379badcf65b8960048fc29136",
-      "patch": "Drops the read-only allowlist case (1 case): it reads upstream's MCP toolkits, which are not in this build."
+      "patch": "Drops the read-only allowlist case (1 case): it reads upstream's MCP toolkits, which are not in this build. Expects ADE's own instruction text where upstream's names delegate_task and ade_background_wait."
     },
     {
       "upstream": "apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.testkit.ts",
@@ -217,7 +217,8 @@
     {
       "upstream": "apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts",
       "local": "src/orchestration-v2/Adapters/ClaudeAdapterV2.ts",
-      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136",
+      "patch": "Drops the ade_background_wait and send_to_user blocks and the pull-request linking text from Claude's system prompt: this build serves none of those tools."
     },
     {
       "upstream": "apps/server/src/orchestration-v2/Adapters/ClaudeAgentSdkQueryRunner.test.ts",

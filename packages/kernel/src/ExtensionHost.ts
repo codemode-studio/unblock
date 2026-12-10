@@ -6,6 +6,7 @@ import {
   type ExtensionStatus,
 } from "@ade/contracts/extension";
 import {
+  Credentials,
   DataDirectory,
   type Extension,
   ExtensionContext,
@@ -29,6 +30,7 @@ import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
+import { Credentials as KernelCredentials } from "./Credentials.ts";
 import { ExtensionLoadError, ExtensionLoader } from "./ExtensionLoader.ts";
 import * as KernelRegistry from "./Registry.ts";
 import { Settings } from "./Settings.ts";
@@ -88,6 +90,7 @@ const make = Effect.gen(function* () {
   const registry = yield* Registry;
   const store = yield* KernelStore;
   const settings = yield* Settings;
+  const credentials = yield* KernelCredentials;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const { sources, typechecker, dataDirectory } = yield* ExtensionHostConfig;
   const hostScope = yield* Effect.scope;
@@ -144,6 +147,7 @@ const make = Effect.gen(function* () {
       registry: KernelRegistry.forExtension(registry, id),
       storage: store.forExtension(id),
       settings: settings.forExtension({ id, manifest }),
+      credentials: credentials.forExtension({ id, manifest }),
       data,
     };
   });
@@ -174,6 +178,7 @@ const make = Effect.gen(function* () {
         Effect.provideService(Registry, services.registry),
         Effect.provideService(Store.Storage, services.storage),
         Effect.provideService(Setting.Settings, services.settings),
+        Effect.provideService(Credentials.Credentials, services.credentials),
         Effect.provideService(DataDirectory, { path: services.data }),
         Effect.provideService(Extensions.Extensions, whileActivating),
         Effect.provideService(FileSystem.FileSystem, fs),
@@ -300,6 +305,7 @@ const make = Effect.gen(function* () {
           registry: KernelRegistry.forExtension(trial, id),
           storage: memory(),
           settings: trialSettings,
+          credentials: credentials.forTrial({ id, manifest }),
           data,
         };
         yield* withServices(id, manifest, services, extension.activate);

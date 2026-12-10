@@ -13,9 +13,12 @@ export const ExtensionManifest = Schema.Struct({
   entry: Schema.optional(Schema.String),
   /**
    * What the extension may do beyond the defaults. `secrets` lets it read its
-   * own secrets; `settings` lets it reach other extensions' settings.
+   * own secrets; `settings` lets it reach other extensions' settings;
+   * `credentials` lets it issue bearer tokens that act on the kernel as a caller.
    */
-  capabilities: Schema.optional(Schema.Array(Schema.Literals(["secrets", "settings"]))),
+  capabilities: Schema.optional(
+    Schema.Array(Schema.Literals(["secrets", "settings", "credentials"])),
+  ),
 });
 export type ExtensionManifest = typeof ExtensionManifest.Type;
 

@@ -1,5 +1,5 @@
 // Stand-in for T3 Code's apps/server/src/mcp/McpInvocationContext.ts at commit c3c0c17bf48d490379badcf65b8960048fc29136.
-// What a session's MCP credential names: its thread and capabilities. ADE's MCP server is not in this build.
+// What a session's MCP credential names: its thread and capabilities.
 
 import type { ProviderInstanceId, ThreadId } from "@ade/orchestration-contracts";
 

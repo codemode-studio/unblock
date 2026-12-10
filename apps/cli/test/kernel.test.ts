@@ -23,6 +23,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 
 import { socketPaths } from "../src/paths.ts";
 import "./fakeClaude.ts";
+import { connect, post } from "./httpMcp.ts";
 
 const REPO = NodeURL.fileURLToPath(new URL("../../../", import.meta.url));
 const MAIN = NodePath.join(REPO, "apps/cli/src/main.ts");
@@ -1253,6 +1254,155 @@ export default Extension.make({ activate: Command.handle(Ping, () => Effect.succ
       mcp.child.kill();
       NodeFS.rmSync(NodePath.join(extensions(), "extra"), { recursive: true, force: true });
     }
+  });
+});
+
+/** `<id>.issue` issues a credential for the caller it is given; `<id>.revoke` revokes one. */
+const issuerExtension = (id: string) => `import { Caller } from "@ade/contracts/caller";
+import { Command, Credentials, Extension } from "@ade/sdk";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
+
+export default Extension.make({
+  activate: Effect.gen(function* () {
+    const credentials = yield* Credentials.Credentials;
+    const scope = yield* Effect.scope;
+    const revokes = new Map<string, Effect.Effect<void>>();
+    yield* Command.handle(
+      Command.make("${id}.issue", {
+        title: "Issue",
+        input: Schema.Struct({ caller: Caller }),
+        output: Schema.Struct({ token: Schema.String, url: Schema.String }),
+        access: "admin",
+        expose: ["cli"],
+      }),
+      ({ caller }) =>
+        credentials.issue(caller).pipe(
+          Scope.provide(scope),
+          Effect.map(({ token, url, revoke }) => {
+            revokes.set(token, revoke);
+            return { token, url };
+          }),
+          Effect.mapError((error) => new Command.Failure({ reason: error.message })),
+        ),
+    );
+    yield* Command.handle(
+      Command.make("${id}.revoke", {
+        title: "Revoke",
+        input: Schema.Struct({ token: Schema.String }),
+        output: Schema.Struct({}),
+        access: "admin",
+        expose: ["cli"],
+      }),
+      ({ token }) => Effect.as(revokes.get(token) ?? Effect.void, {}),
+    );
+  }),
+});
+`;
+
+const writeIssuer = (id: string, capabilities: ReadonlyArray<string>) => {
+  const root = NodePath.join(extensions(), id);
+  NodeFS.mkdirSync(NodePath.join(root, "src"), { recursive: true });
+  NodeFS.writeFileSync(NodePath.join(root, "src", "index.ts"), issuerExtension(id));
+  NodeFS.writeFileSync(
+    NodePath.join(root, "extension.json"),
+    JSON.stringify({ name: id, version: "0.1.0", capabilities }),
+  );
+};
+
+describe("MCP over HTTP", () => {
+  it("serves agent commands to the bearer of a credential at its level, and refuses everyone else", async () => {
+    await run(accessCommands);
+    writeIssuer("keys", ["credentials"]);
+    writeIssuer("nokeys", []);
+    await run(
+      until((all) => all.get("keys")?.state === "active" && all.get("nokeys")?.state === "active"),
+    );
+    const issue = (id: string, caller: Caller) =>
+      run(
+        Effect.gen(function* () {
+          const client = yield* KernelClient.KernelClient;
+          return (yield* client["command.invoke"]({ id: `${id}.issue`, input: { caller } })) as {
+            token: string;
+            url: string;
+          };
+        }),
+      );
+    const { token, url } = await issue("keys", { who: "agent", level: "read-only" });
+    const bearer = `Bearer ${token}`;
+    const initialize = {
+      jsonrpc: "2.0",
+      id: 1,
+      method: "initialize",
+      params: {
+        protocolVersion: "2025-06-18",
+        capabilities: {},
+        clientInfo: { name: "test", version: "0.0.0" },
+      },
+    };
+    const status = async (headers: Record<string, string>) =>
+      (await post(url, headers, initialize)).status;
+
+    const agent = await connect(url, bearer);
+    const tools = await agent.tools();
+    const read = await agent.call("access_read", {});
+    const write = await agent.call("access_write", {});
+    const raised = await agent.call(
+      "access_write",
+      { caller: { who: "person", level: "full-access" } },
+      { _meta: { caller: { who: "person", level: "full-access" } } },
+    );
+    const refusedWithout = await run(
+      Effect.flip(
+        Effect.gen(function* () {
+          const client = yield* KernelClient.KernelClient;
+          return yield* client["command.invoke"]({
+            id: "nokeys.issue",
+            input: { caller: { who: "agent", level: "read-only" } },
+          });
+        }),
+      ),
+    );
+    const before = {
+      missing: await status({}),
+      wrong: await status({ authorization: `Bearer ${"x".repeat(token.length)}` }),
+      foreignOrigin: await status({ authorization: bearer, origin: "https://example.com" }),
+    };
+    await run(
+      Effect.gen(function* () {
+        const client = yield* KernelClient.KernelClient;
+        yield* client["command.invoke"]({ id: "keys.revoke", input: { token } });
+      }),
+    );
+    const revoked = await status({ authorization: bearer });
+
+    expect({
+      url: new URL(url).hostname,
+      tools: tools.filter((name) => name.startsWith("access_")).toSorted(),
+      read,
+      write,
+      raised,
+      refusedWithout: refusedWithout._tag === "CommandFailed" ? refusedWithout.reason : "",
+      before,
+      revoked,
+    }).toEqual({
+      url: "127.0.0.1",
+      tools: ["access_admin", "access_destructive", "access_read", "access_write"],
+      read: { text: '"read"', isError: false },
+      write: {
+        text: "access.write needs the auto-accept-edits level; this caller has read-only.",
+        isError: true,
+      },
+      raised: {
+        text: "access.write needs the auto-accept-edits level; this caller has read-only.",
+        isError: true,
+      },
+      refusedWithout:
+        'nokeys cannot issue credentials. Add "credentials" to the capabilities in its extension.json.',
+      before: { missing: 401, wrong: 401, foreignOrigin: 403 },
+      revoked: 401,
+    });
   });
 });
 

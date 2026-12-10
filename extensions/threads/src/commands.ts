@@ -145,6 +145,16 @@ const provenance = (caller: Caller) =>
       ? ({ createdBy: "user", creationSource: "web" } as const)
       : ({ createdBy: "system", creationSource: "server" } as const);
 
+/** A thread's agent acts only on its own thread; other callers name the thread they mean. */
+const ownThread = (caller: Caller, threadId: ThreadId) =>
+  caller.thread === undefined || caller.thread === threadId
+    ? Effect.void
+    : Effect.fail(
+        new Command.Failure({
+          reason: `The agent of thread ${caller.thread} can act only on its own thread, not on ${threadId}.`,
+        }),
+      );
+
 const failure = (cause: unknown) =>
   new Command.Failure({
     reason:
@@ -183,29 +193,41 @@ export const register = Effect.gen(function* () {
   });
 
   yield* Command.handle(Send, (input, caller) =>
-    dispatch({
-      type: "message.dispatch",
-      ...provenance(caller),
-      commandId: CommandId.make(newId("command")),
-      threadId: input.threadId,
-      messageId: MessageId.make(newId("message")),
-      text: input.text,
-      attachments: [],
-      ...(input.modelSelection === undefined ? {} : { modelSelection: input.modelSelection }),
-      dispatchMode: input.dispatchMode ?? { type: "start_immediately" },
-    }),
+    ownThread(caller, input.threadId).pipe(
+      Effect.andThen(
+        dispatch({
+          type: "message.dispatch",
+          ...provenance(caller),
+          commandId: CommandId.make(newId("command")),
+          threadId: input.threadId,
+          messageId: MessageId.make(newId("message")),
+          text: input.text,
+          attachments: [],
+          ...(input.modelSelection === undefined ? {} : { modelSelection: input.modelSelection }),
+          dispatchMode: input.dispatchMode ?? { type: "start_immediately" },
+        }),
+      ),
+    ),
   );
 
-  yield* Command.handle(Interrupt, (input) =>
-    dispatch({ type: "run.interrupt", commandId: CommandId.make(newId("command")), ...input }),
+  yield* Command.handle(Interrupt, (input, caller) =>
+    ownThread(caller, input.threadId).pipe(
+      Effect.andThen(
+        dispatch({ type: "run.interrupt", commandId: CommandId.make(newId("command")), ...input }),
+      ),
+    ),
   );
 
-  yield* Command.handle(Respond, (input) =>
-    dispatch({
-      type: "runtime-request.respond",
-      commandId: CommandId.make(newId("command")),
-      ...input,
-    }),
+  yield* Command.handle(Respond, (input, caller) =>
+    ownThread(caller, input.threadId).pipe(
+      Effect.andThen(
+        dispatch({
+          type: "runtime-request.respond",
+          commandId: CommandId.make(newId("command")),
+          ...input,
+        }),
+      ),
+    ),
   );
 
   yield* Command.handle(List, () =>

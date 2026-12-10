@@ -1,8 +1,10 @@
+import * as NodeHttp from "node:http";
 import * as NodeNet from "node:net";
 import * as NodePath from "node:path";
 
 import { serialization } from "@ade/contracts/rpc";
 import * as Kernel from "@ade/kernel";
+import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeSocketServer from "@effect/platform-node/NodeSocketServer";
 import * as SqliteClient from "@effect/sql-sqlite-node/SqliteClient";
@@ -68,6 +70,7 @@ export const serve = Effect.gen(function* () {
           Layer.tap(() => Effect.logInfo(`Kernel listening on ${paths.socket}`)),
         ),
       ),
+      Layer.provide(NodeHttpServer.layer(NodeHttp.createServer, { host: "127.0.0.1", port: 0 })),
       Layer.provide(
         Layer.succeed(Kernel.ExtensionHost.ExtensionHostConfig, {
           sources: [

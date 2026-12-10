@@ -33,6 +33,7 @@ import { afterEach, describe, expect, it } from "vite-plus/test";
 
 import {
   Commands,
+  Credentials,
   ExtensionHost,
   ExtensionLoader,
   Registry,
@@ -237,7 +238,13 @@ const settings = () =>
 
 const kernel = () =>
   Layer.mergeAll(Commands.layer, Streams.layer, ExtensionHost.layer).pipe(
-    Layer.provideMerge(Layer.mergeAll(Store.layer, settings())),
+    Layer.provideMerge(
+      Layer.mergeAll(
+        Store.layer,
+        settings(),
+        Layer.succeed(Credentials.Credentials, Credentials.make("http://127.0.0.1:0/mcp")),
+      ),
+    ),
     Layer.provide(
       SqliteClient.layer({
         filename: ":memory:",

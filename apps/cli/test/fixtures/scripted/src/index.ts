@@ -33,7 +33,7 @@ export default Extension.make({
         capabilities: CodexProviderCapabilitiesV2,
         available: true,
       },
-      implementation: { adapter: Effect.succeed(provider.adapter) },
+      implementation: { adapter: provider.adapter },
     });
 
     const turns = new Map<number, ScriptedProvider.ScriptedTurn>();
@@ -48,12 +48,26 @@ export default Extension.make({
       command(
         "next-turn",
         Schema.Struct({}),
-        Schema.Struct({ turn: Schema.Number, runId: Schema.String, text: Schema.String }),
+        Schema.Struct({
+          turn: Schema.Number,
+          runId: Schema.String,
+          text: Schema.String,
+          instructions: Schema.String,
+          mcp: Schema.optional(Schema.Struct({ url: Schema.String, authorization: Schema.String })),
+        }),
       ),
       () =>
         Effect.map(Queue.take(provider.turns), (turn) => {
           turns.set(turns.size + 1, turn);
-          return { turn: turns.size, runId: turn.input.runId, text: turn.input.message.text };
+          return {
+            turn: turns.size,
+            runId: turn.input.runId,
+            text: turn.input.message.text,
+            instructions: turn.instructions,
+            ...(turn.mcp === undefined
+              ? {}
+              : { mcp: { url: turn.mcp.endpoint, authorization: turn.mcp.authorizationHeader } }),
+          };
         }),
     );
     yield* Command.handle(
