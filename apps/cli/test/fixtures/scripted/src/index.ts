@@ -1,3 +1,6 @@
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
+
 import * as Provider from "@ade/extension-threads/Provider";
 import { CodexProviderCapabilitiesV2 } from "@ade/orchestration/orchestration-v2/Adapters/CodexAdapterV2";
 import * as ScriptedProvider from "@ade/orchestration/host/testing/ScriptedProvider";
@@ -73,6 +76,7 @@ export default Extension.make({
           runId: Schema.String,
           text: Schema.String,
           accessMode: Schema.String,
+          cwd: Schema.NullOr(Schema.String),
           instructions: Schema.String,
           mcp: Schema.optional(Schema.Struct({ url: Schema.String, authorization: Schema.String })),
         }),
@@ -85,6 +89,7 @@ export default Extension.make({
             runId: turn.input.runId,
             text: turn.input.message.text,
             accessMode: turn.input.runtimePolicy.runtimeMode,
+            cwd: turn.cwd,
             instructions: turn.instructions,
             ...(turn.mcp === undefined
               ? {}
@@ -130,6 +135,36 @@ export default Extension.make({
         Effect.flatMap(turnOf(input), (turn) => turn.requestApproval(input.nativeId)).pipe(
           Effect.map((requestId) => ({ requestId })),
         ),
+    );
+    yield* Command.handle(
+      command(
+        "write",
+        Schema.Struct({
+          ...Turn.fields,
+          path: Schema.String,
+          content: Schema.NullOr(Schema.String),
+        }),
+        Schema.Struct({}),
+      ),
+      (input) =>
+        Effect.flatMap(turnOf(input), (turn) => {
+          const cwd = turn.cwd;
+          const file = cwd === null ? undefined : NodePath.resolve(cwd, input.path);
+          if (cwd === null || file === undefined || !file.startsWith(`${cwd}${NodePath.sep}`)) {
+            return Effect.fail(
+              new Command.Failure({ reason: `${input.path} is not inside the turn's folder.` }),
+            );
+          }
+          return Effect.sync(() => {
+            if (input.content === null) {
+              NodeFS.rmSync(file, { force: true });
+            } else {
+              NodeFS.mkdirSync(NodePath.dirname(file), { recursive: true });
+              NodeFS.writeFileSync(file, input.content);
+            }
+            return {};
+          });
+        }),
     );
     yield* Command.handle(command("complete", Turn, Schema.Struct({})), (input) =>
       Effect.flatMap(turnOf(input), (turn) => turn.complete).pipe(Effect.as({})),

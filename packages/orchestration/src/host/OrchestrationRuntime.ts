@@ -24,6 +24,7 @@ import type * as Path from "effect/Path";
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import type * as Scope from "effect/Scope";
 
+import * as CheckpointDiffQuery from "../checkpointing/CheckpointDiffQuery.ts";
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -76,6 +77,7 @@ import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as ThreadWorkspaces from "./ThreadWorkspaces.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsAutomaticFetchInterval from "../vcs/VcsAutomaticFetchInterval.ts";
@@ -472,7 +474,23 @@ export const layer = <E>(options: OrchestrationRuntimeOptions<E>) => {
       Layer.mergeAll(layerEffectWorker, layerStores, layerEventSink, IdAllocator.layer),
     ),
   );
+  const layerThreadWorkspaces = ThreadWorkspaces.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        layerGitWorkflow,
+        layerVcs,
+        layerCheckpointStore,
+        layerEventSink,
+        IdAllocator.layer,
+        ProjectionStore.layer,
+      ),
+    ),
+  );
   const layerServices = Layer.mergeAll(
+    layerThreadWorkspaces,
+    CheckpointDiffQuery.layer.pipe(
+      Layer.provide(Layer.merge(layerThreadManagement, layerCheckpointStore)),
+    ),
     layerOrchestrator,
     layerThreadManagement,
     layerEffectWorker,

@@ -28,6 +28,8 @@ type AdapterEvent = ProviderAdapter.ProviderAdapterV2Event;
 
 export interface ScriptedTurn {
   readonly input: TurnInput;
+  /** The folder the turn works in, as a real agent would be started in it. */
+  readonly cwd: string | null;
   /** The thread's MCP session when the turn started, as a real agent is given it. */
   readonly mcp: McpProviderSessionConfig | undefined;
   /** The instructions a real agent would be given beside its prompt. */
@@ -183,6 +185,7 @@ export const make = Effect.fn("ScriptedProvider.make")(function* (options: {
 
           return {
             input: turn,
+            cwd: turn.runtimePolicy.cwd,
             mcp,
             instructions: [
               buildRuntimeInstructions({ harness: "Scripted agent", pullRequestLinking: false }),
@@ -357,7 +360,8 @@ export const make = Effect.fn("ScriptedProvider.make")(function* (options: {
           respondToRuntimeRequest: (response) =>
             Queue.offer(responses, response).pipe(Effect.asVoid),
           readThreadSnapshot: () => Effect.die("The scripted provider keeps no thread snapshots."),
-          rollbackThread: () => Effect.die("The scripted provider cannot roll back."),
+          rollbackThread: ({ providerThread }) =>
+            Effect.succeed({ providerThread, messages: [], runtimeRequests: [] }),
           forkThread: () => Effect.die("The scripted provider cannot fork."),
         } satisfies ProviderAdapter.ProviderAdapterV2SessionRuntime;
       });

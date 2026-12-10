@@ -118,6 +118,8 @@ interface Payload {
   readonly createdBy?: string;
   readonly creationSource?: string;
   readonly failure?: { readonly message: string };
+  readonly appRunOrdinal?: number | null;
+  readonly files?: ReadonlyArray<{ readonly path: string }>;
 }
 
 /** The parts of `threads.thread` and `threads.shell` items these tests read. */
@@ -235,6 +237,7 @@ const nextTurn = invoke<{
   runId: string;
   text: string;
   accessMode: string;
+  cwd: string | null;
   instructions: string;
   mcp?: { url: string; authorization: string };
 }>("scripted.next-turn", {});
@@ -640,11 +643,14 @@ describe("the threads extension", () => {
         }).toEqual({
           tools: [
             "threads_create",
+            "threads_diff",
             "threads_get",
             "threads_interrupt",
             "threads_list",
             "threads_providers",
+            "threads_removeWorktree",
             "threads_respond",
+            "threads_rollback",
             "threads_send",
           ],
           listed: false,
@@ -842,7 +848,7 @@ describe("the threads extension", () => {
         names: own.instructions.includes("The `ade` MCP server in this session"),
         unserved: unserved.filter((name) => own.instructions.includes(name)),
       }).toEqual({
-        tools: 7,
+        tools: 10,
         listed: true,
         title: "Own thread",
         sent: false,
@@ -1103,6 +1109,277 @@ describe("the threads extension", () => {
 
     expect(result).toEqual({ checking: "Checking whether Claude Code can run.", checked: true });
   });
+});
+
+/** Runs git in a scratch repository the way the user would, with the tests' isolated Git setup. */
+const gitIn = (cwd: string, ...args: Array<string>) =>
+  NodeChildProcess.execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
+
+/** A repository with two committed files, whose post-checkout hook leaves a marker. */
+const scratchRepository = (name: string) => {
+  const repo = NodePath.join(home, "repos", name);
+  const markers = NodePath.join(home, "markers", name);
+  NodeFS.mkdirSync(repo, { recursive: true });
+  NodeFS.mkdirSync(markers, { recursive: true });
+  gitIn(repo, "init", "-q");
+  NodeFS.writeFileSync(NodePath.join(repo, "README.md"), "# readme\n");
+  NodeFS.writeFileSync(NodePath.join(repo, "app.txt"), "zero\n");
+  gitIn(repo, "add", ".");
+  gitIn(repo, "commit", "-q", "-m", "first");
+  const hook = (hookName: string) =>
+    NodeFS.writeFileSync(
+      NodePath.join(repo, ".git", "hooks", hookName),
+      `#!/bin/sh\ntouch "${markers}/${hookName}"\n`,
+      { mode: 0o755 },
+    );
+  hook("post-checkout");
+  return {
+    repo,
+    hook,
+    markers: () => NodeFS.readdirSync(markers).toSorted(),
+    state: () => ({
+      head: gitIn(repo, "rev-parse", "HEAD"),
+      status: gitIn(repo, "status", "--porcelain"),
+      branches: gitIn(repo, "for-each-ref", "--format=%(refname:short)", "refs/heads"),
+    }),
+    checkpointRefs: () =>
+      gitIn(repo, "for-each-ref", "--format=%(refname)", "refs/ade").split("\n").filter(Boolean),
+  };
+};
+
+const read = (directory: string, file: string) =>
+  NodeFS.existsSync(NodePath.join(directory, file))
+    ? NodeFS.readFileSync(NodePath.join(directory, file), "utf8")
+    : null;
+
+interface Created {
+  readonly threadId: string;
+  readonly worktreePath: string | null;
+  readonly branch: string | null;
+}
+
+const createIn = (repo: string, workspace?: object) =>
+  invoke<Created>("threads.create", {
+    folder: repo,
+    modelSelection: { instanceId: "scripted", model: "scripted-model" },
+    accessMode: "full-access",
+    ...(workspace === undefined ? {} : { workspace }),
+  });
+
+/** Runs one turn that writes `files` in the thread's folder, and waits for its checkpoint. */
+const turnWriting = (
+  thread: Effect.Success<ReturnType<typeof watchThread>>,
+  threadId: string,
+  ordinal: number,
+  files: Readonly<Record<string, string | null>>,
+) =>
+  Effect.gen(function* () {
+    yield* send(threadId, `Turn ${ordinal}`);
+    const turn = yield* nextTurn;
+    for (const [path, content] of Object.entries(files)) {
+      yield* invoke("scripted.write", { turn: turn.turn, path, content });
+    }
+    yield* complete(turn.turn);
+    const captured = yield* thread.waitFor(
+      event(
+        "checkpoint.captured",
+        (checkpoint) => checkpoint.appRunOrdinal === ordinal && checkpoint.status === "ready",
+      ),
+    );
+    return { ...turn, checkpoint: captured.item.event?.payload };
+  });
+
+const refusalOf = <A, E extends { readonly _tag: string }, R>(effect: Effect.Effect<A, E, R>) =>
+  Effect.map(Effect.flip(effect), (error) =>
+    "reason" in error && typeof error.reason === "string" ? error.reason : error._tag,
+  );
+
+describe("a thread in a Git repository", () => {
+  it(
+    "works in its own worktree, checkpoints each turn without the repository's hooks, and reads, rolls back and removes it",
+    SLOW,
+    async () => {
+      const scratch = scratchRepository("worktree");
+      const before = scratch.state();
+      const result = await run(
+        Effect.gen(function* () {
+          const created = yield* createIn(scratch.repo);
+          const worktree = created.worktreePath ?? "";
+          const hooksAtCreation = scratch.markers();
+          for (const hookName of ["reference-transaction", "post-index-change", "post-commit"]) {
+            scratch.hook(hookName);
+          }
+          const thread = yield* watchThread(created.threadId);
+          const first = yield* turnWriting(thread, created.threadId, 1, {
+            "notes.txt": "one\n",
+            "app.txt": "first turn\n",
+          });
+          const firstDiff = yield* invoke<{ diff: string }>("threads.diff", {
+            threadId: created.threadId,
+            turn: 1,
+          });
+          const afterFirst = {
+            cwd: first.cwd,
+            refs: scratch.checkpointRefs().length,
+            files: (first.checkpoint?.files ?? []).map((file) => file.path).toSorted(),
+            diff: ["notes.txt", "app.txt"].filter((file) => firstDiff.diff.includes(`b/${file}`)),
+            // The worktree's creation may still be refreshing its index, a user operation whose hooks run.
+            hooks: scratch.markers().filter((marker) => marker !== "post-index-change"),
+            main: scratch.state(),
+          };
+
+          const second = yield* turnWriting(thread, created.threadId, 2, {
+            "notes.txt": "two\n",
+            "added.txt": "added in the second turn\n",
+          });
+          const sinceStart = yield* invoke<{ diff: string }>("threads.diff", {
+            threadId: created.threadId,
+          });
+          yield* invoke("threads.rollback", { threadId: created.threadId, turn: 1 });
+          yield* thread.waitFor(runEnded(second.runId, "rolled_back"));
+          const rolledBack = {
+            notes: read(worktree, "notes.txt"),
+            app: read(worktree, "app.txt"),
+            added: read(worktree, "added.txt"),
+            readme: read(worktree, "README.md"),
+          };
+
+          const inFolder = yield* createIn(scratch.repo, { type: "folder" });
+          const folderRollback = yield* refusalOf(
+            invoke("threads.rollback", { threadId: inFolder.threadId, turn: 0 }),
+          );
+          const keepsChanges = yield* refusalOf(
+            invoke("threads.removeWorktree", { threadId: created.threadId }),
+          );
+          const removed = yield* invoke("threads.removeWorktree", {
+            threadId: created.threadId,
+            discardChanges: true,
+          });
+          return {
+            created,
+            hooksAtCreation,
+            afterFirst,
+            sinceStart: ["notes.txt", "app.txt", "added.txt"].filter((file) =>
+              sinceStart.diff.includes(`b/${file}`),
+            ),
+            rolledBack,
+            inFolder: { worktreePath: inFolder.worktreePath, branch: inFolder.branch },
+            folderRollback,
+            keepsChanges,
+            removed,
+          };
+        }),
+      );
+
+      const worktreesFolder = NodePath.join(
+        home,
+        "spaces",
+        "default",
+        "data",
+        "threads",
+        "worktrees",
+      );
+      expect({
+        ...result,
+        created: {
+          ...result.created,
+          threadId: undefined,
+          inWorktreesFolder: result.created.worktreePath?.startsWith(`${worktreesFolder}/`),
+        },
+        afterFirst: {
+          ...result.afterFirst,
+          cwd: result.afterFirst.cwd === result.created.worktreePath,
+        },
+        worktreeGone: NodeFS.existsSync(result.created.worktreePath ?? ""),
+        afterRemoval: {
+          main: scratch.state(),
+          refs: scratch.checkpointRefs(),
+          worktrees: gitIn(scratch.repo, "worktree", "list", "--porcelain")
+            .split("\n")
+            .filter((line) => line.startsWith("worktree ")).length,
+        },
+      }).toEqual({
+        created: {
+          threadId: undefined,
+          sequence: expect.any(Number),
+          worktreePath: expect.any(String),
+          branch: expect.stringMatching(/^ade\/[0-9a-f]{8}$/),
+          inWorktreesFolder: true,
+        },
+        hooksAtCreation: ["post-checkout"],
+        afterFirst: {
+          cwd: true,
+          refs: 2,
+          files: ["app.txt", "notes.txt"],
+          diff: ["notes.txt", "app.txt"],
+          hooks: ["post-checkout"],
+          main: {
+            ...before,
+            branches: [...before.branches.split("\n"), result.created.branch].toSorted().join("\n"),
+          },
+        },
+        sinceStart: ["notes.txt", "app.txt", "added.txt"],
+        rolledBack: { notes: "one\n", app: "first turn\n", added: null, readme: "# readme\n" },
+        inFolder: { worktreePath: null, branch: null },
+        folderRollback: expect.stringMatching(
+          /^Thread thread:[0-9a-f-]+ works in its project folder, not in a worktree ADE made for it, so its files cannot be rolled back\.$/,
+        ),
+        keepsChanges: expect.stringMatching(/has changes that are not committed/),
+        removed: {
+          worktreePath: result.created.worktreePath,
+          branch: result.created.branch,
+          branchDeleted: true,
+          checkpointRefsDeleted: 2,
+        },
+        worktreeGone: false,
+        afterRemoval: { main: before, refs: [], worktrees: 1 },
+      });
+    },
+  );
+
+  it(
+    "keeps a thread in its worktree across a restart, and makes the worktree again when it was deleted by hand",
+    SLOW,
+    async () => {
+      const scratch = scratchRepository("restart");
+      const created = await run(
+        Effect.gen(function* () {
+          const made = yield* createIn(scratch.repo);
+          const thread = yield* watchThread(made.threadId);
+          yield* turnWriting(thread, made.threadId, 1, { "notes.txt": "one\n" });
+          return made;
+        }),
+      );
+      await stopKernel();
+      await startKernel();
+      const worktree = created.worktreePath ?? "";
+      NodeFS.rmSync(worktree, { recursive: true, force: true });
+
+      const result = await run(
+        Effect.gen(function* () {
+          yield* bothActive;
+          const detail = yield* invoke<{
+            projection: { thread: { worktreePath: string | null; branch: string | null } };
+          }>("threads.get", { threadId: created.threadId });
+          yield* send(created.threadId, "Still there?");
+          const turn = yield* nextTurn;
+          const recreated = {
+            cwd: turn.cwd === worktree,
+            exists: NodeFS.existsSync(NodePath.join(worktree, "README.md")),
+            branch: gitIn(worktree, "branch", "--show-current"),
+          };
+          yield* complete(turn.turn);
+          const { worktreePath, branch } = detail.projection.thread;
+          return { thread: { worktreePath, branch }, recreated };
+        }),
+      );
+
+      expect(result).toEqual({
+        thread: { worktreePath: created.worktreePath, branch: created.branch },
+        recreated: { cwd: true, exists: true, branch: created.branch },
+      });
+    },
+  );
 });
 
 /** Starts `ade mcp` at `level` and speaks newline-delimited JSON-RPC to it. */

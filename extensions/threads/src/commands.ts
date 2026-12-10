@@ -6,15 +6,19 @@ import { AccessLevel, type Caller } from "@ade/contracts/caller";
 import {
   CommandId,
   MessageId,
+  NonNegativeInt,
+  OrchestrationGetTurnDiffResult,
   OrchestrationV2Command,
   OrchestrationV2DispatchCommandResult,
   OrchestrationV2ThreadDetailSnapshot,
   OrchestrationV2ThreadShellSnapshot,
-  ProjectId,
+  PositiveInt,
   type RuntimeMode,
   ThreadId,
   TrimmedNonEmptyString,
 } from "@ade/orchestration-contracts";
+import * as CheckpointDiffQuery from "@ade/orchestration/checkpointing/CheckpointDiffQuery";
+import * as ThreadWorkspaces from "@ade/orchestration/host/ThreadWorkspaces";
 import * as ProjectionStore from "@ade/orchestration/orchestration-v2/ProjectionStore";
 import * as ThreadManagementService from "@ade/orchestration/orchestration-v2/ThreadManagementService";
 import { THREAD_HISTORY_SNAPSHOT_ROW_LIMIT } from "@ade/orchestration/orchestration-v2/threadHistoryPaging";
@@ -56,7 +60,7 @@ const RuntimeRequestRespond = fieldsOf(
 const Create = Command.make("threads.create", {
   title: "Start a thread",
   description:
-    "Creates a thread that works in a folder with an agent and model. Send it a message with threads.send.",
+    "Creates a thread that works on a folder with an agent and model. In a Git repository it gets its own worktree on a new branch unless workspace says folder. Send it a message with threads.send.",
   access: "write",
   expose: ["palette", "cli", "agent"],
   input: Schema.Struct({
@@ -64,10 +68,52 @@ const Create = Command.make("threads.create", {
     modelSelection: ThreadCreate.modelSelection,
     accessMode: ThreadCreate.runtimeMode,
     title: Schema.optional(ThreadCreate.title),
+    workspace: Schema.optional(ThreadWorkspaces.Workspace),
   }),
   output: Schema.Struct({
     threadId: ThreadId,
     sequence: OrchestrationV2DispatchCommandResult.fields.sequence,
+    worktreePath: Schema.NullOr(Schema.String),
+    branch: Schema.NullOr(Schema.String),
+  }),
+});
+
+const Diff = Command.make("threads.diff", {
+  title: "Read a thread's changes",
+  description:
+    "The patch one turn made, or with no turn, everything the thread changed since it started.",
+  access: "read",
+  expose: ["palette", "cli", "agent"],
+  input: Schema.Struct({ threadId: ThreadId, turn: Schema.optional(PositiveInt) }),
+  output: OrchestrationGetTurnDiffResult,
+});
+
+const Rollback = Command.make("threads.rollback", {
+  title: "Roll a thread back to a turn",
+  description:
+    "Restores the thread's worktree to how it was after a turn (0 is the thread's start) and rewinds the conversation to it. Only for a thread in a worktree ADE made.",
+  access: "destructive",
+  expose: ["palette", "cli", "agent"],
+  input: Schema.Struct({ threadId: ThreadId, turn: NonNegativeInt }),
+  output: OrchestrationV2DispatchCommandResult,
+});
+
+const RemoveWorktree = Command.make("threads.removeWorktree", {
+  title: "Remove a thread's worktree",
+  description:
+    "Deletes the worktree ADE made for a thread, its branch when that is merged, and its checkpoints. A later message to the thread makes the worktree again.",
+  access: "destructive",
+  expose: ["palette", "cli", "agent"],
+  input: Schema.Struct({
+    threadId: ThreadId,
+    discardChanges: Schema.optional(Schema.Boolean),
+  }),
+  output: Schema.Struct({
+    worktreePath: Schema.String,
+    branch: Schema.String,
+    branchDeleted: Schema.Boolean,
+    branchKept: Schema.optional(Schema.String),
+    checkpointRefsDeleted: Schema.Number,
   }),
 });
 
@@ -149,6 +195,9 @@ const provenance = (caller: Caller) =>
       ? ({ createdBy: "user", creationSource: "web" } as const)
       : ({ createdBy: "system", creationSource: "server" } as const);
 
+const explain = (error: { readonly message: string }) =>
+  new Command.Failure({ reason: error.message });
+
 const refuse = (reason: string) => Effect.fail(new Command.Failure({ reason }));
 
 /** A thread's agent acts only on its own thread; other callers name the thread they mean. */
@@ -196,6 +245,27 @@ export const register = Effect.fnUntraced(function* (agents: Agents) {
     });
   const threads = yield* ThreadManagementService.ThreadManagementService;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
+  const workspaces = yield* ThreadWorkspaces.ThreadWorkspaces;
+  const diffs = yield* CheckpointDiffQuery.CheckpointDiffQuery;
+  /** The checkpoints of the thread's own folder, by the turn each was taken after (0: its start). */
+  const turnCheckpoints = (threadId: ThreadId) =>
+    threads.getThreadSnapshotWindow(threadId, { rowLimit: THREAD_HISTORY_SNAPSHOT_ROW_LIMIT }).pipe(
+      Effect.mapError(failure),
+      Effect.map(({ projection }) => {
+        const roots = new Set(
+          projection.checkpointScopes
+            .filter((scope) => scope.kind === "root_run" && scope.repositoryPath === undefined)
+            .map((scope) => scope.id),
+        );
+        return projection.checkpoints.flatMap((checkpoint) =>
+          roots.has(checkpoint.scopeId) &&
+          checkpoint.status === "ready" &&
+          (checkpoint.appRunOrdinal !== null || checkpoint.ordinalWithinScope === 0)
+            ? [{ turn: checkpoint.appRunOrdinal ?? 0, checkpoint }]
+            : [],
+        );
+      }),
+    );
   const modeOf = (threadId: ThreadId) =>
     projections.getThread(threadId).pipe(
       Effect.map((thread) => thread.runtimeMode),
@@ -220,20 +290,23 @@ export const register = Effect.fnUntraced(function* (agents: Agents) {
       yield* atLeast(caller, input.accessMode, `Starting a thread at ${input.accessMode}`);
       const folder = yield* realFolder(input.folder);
       const threadId = ThreadId.make(newId("thread"));
+      const prepared = yield* workspaces
+        .prepare({ folder, workspace: input.workspace })
+        .pipe(Effect.mapError(explain));
       const { sequence } = yield* dispatch({
         type: "thread.create",
         ...provenance(caller),
         commandId: CommandId.make(newId("command")),
         threadId,
-        projectId: ProjectId.make(`project:${folder}`),
+        projectId: prepared.projectId,
         title: input.title ?? TrimmedNonEmptyString.make("New thread"),
         modelSelection: input.modelSelection,
         runtimeMode: input.accessMode,
         interactionMode: "default",
-        branch: null,
-        worktreePath: folder,
-      });
-      return { threadId, sequence };
+        branch: prepared.branch,
+        worktreePath: prepared.worktreePath,
+      }).pipe(Effect.onError(() => workspaces.discard({ folder, prepared })));
+      return { threadId, sequence, worktreePath: prepared.worktreePath, branch: prepared.branch };
     }),
   );
 
@@ -294,4 +367,58 @@ export const register = Effect.fnUntraced(function* (agents: Agents) {
   );
 
   yield* Command.handle(Providers, () => agents.list);
+
+  yield* Command.handle(Diff, ({ threadId, turn }) =>
+    Effect.gen(function* () {
+      if (turn !== undefined) {
+        return yield* diffs.getTurnDiff({
+          threadId,
+          fromTurnCount: turn - 1,
+          toTurnCount: turn,
+          ignoreWhitespace: false,
+        });
+      }
+      const latest = Math.max(0, ...(yield* turnCheckpoints(threadId)).map((entry) => entry.turn));
+      return yield* diffs.getFullThreadDiff({
+        threadId,
+        toTurnCount: latest,
+        ignoreWhitespace: false,
+      });
+    }).pipe(
+      Effect.mapError((error) => (error instanceof Command.Failure ? error : explain(error))),
+    ),
+  );
+
+  yield* Command.handle(Rollback, ({ threadId, turn }, caller) =>
+    Effect.gen(function* () {
+      yield* mayDrive(caller, threadId, "rolling it back");
+      const thread = yield* projections.getThread(threadId).pipe(Effect.mapError(failure));
+      if (!(yield* workspaces.ownsWorktree(thread))) {
+        return yield* refuse(
+          `Thread ${threadId} works in its project folder, not in a worktree ADE made for it, so its files cannot be rolled back.`,
+        );
+      }
+      const target = (yield* turnCheckpoints(threadId)).find((entry) => entry.turn === turn);
+      if (target === undefined) {
+        return yield* refuse(`Thread ${threadId} has no checkpoint after turn ${turn}.`);
+      }
+      return yield* dispatch({
+        type: "checkpoint.rollback",
+        commandId: CommandId.make(newId("command")),
+        threadId,
+        scopeId: target.checkpoint.scopeId,
+        checkpointId: target.checkpoint.id,
+        restoreFiles: true,
+      });
+    }),
+  );
+
+  yield* Command.handle(RemoveWorktree, ({ threadId, discardChanges }, caller) =>
+    mayDrive(caller, threadId, "removing its worktree").pipe(
+      Effect.andThen(
+        workspaces.removeWorktree({ threadId, discardChanges: discardChanges === true }),
+      ),
+      Effect.mapError((error) => (error instanceof Command.Failure ? error : explain(error))),
+    ),
+  );
 });
