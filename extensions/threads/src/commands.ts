@@ -1,6 +1,8 @@
 import * as NodeCrypto from "node:crypto";
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
 
-import type { Caller } from "@ade/contracts/caller";
+import { AccessLevel, type Caller } from "@ade/contracts/caller";
 import {
   CommandId,
   MessageId,
@@ -9,9 +11,11 @@ import {
   OrchestrationV2ThreadDetailSnapshot,
   OrchestrationV2ThreadShellSnapshot,
   ProjectId,
+  type RuntimeMode,
   ThreadId,
   TrimmedNonEmptyString,
 } from "@ade/orchestration-contracts";
+import * as ProjectionStore from "@ade/orchestration/orchestration-v2/ProjectionStore";
 import * as ThreadManagementService from "@ade/orchestration/orchestration-v2/ThreadManagementService";
 import { THREAD_HISTORY_SNAPSHOT_ROW_LIMIT } from "@ade/orchestration/orchestration-v2/threadHistoryPaging";
 import { buildBoundedThreadStreamSnapshot } from "@ade/orchestration/orchestration-v2/ThreadStream";
@@ -145,15 +149,35 @@ const provenance = (caller: Caller) =>
       ? ({ createdBy: "user", creationSource: "web" } as const)
       : ({ createdBy: "system", creationSource: "server" } as const);
 
+const refuse = (reason: string) => Effect.fail(new Command.Failure({ reason }));
+
 /** A thread's agent acts only on its own thread; other callers name the thread they mean. */
 const ownThread = (caller: Caller, threadId: ThreadId) =>
   caller.thread === undefined || caller.thread === threadId
     ? Effect.void
-    : Effect.fail(
-        new Command.Failure({
-          reason: `The agent of thread ${caller.thread} can act only on its own thread, not on ${threadId}.`,
-        }),
+    : refuse(
+        `The agent of thread ${caller.thread} can act only on its own thread, not on ${threadId}.`,
       );
+
+const rank = (level: AccessLevel) => AccessLevel.literals.indexOf(level);
+
+/** Nobody hands an agent more access than they have themselves. */
+const atLeast = (caller: Caller, mode: RuntimeMode, doing: string) =>
+  rank(caller.level) >= rank(mode)
+    ? Effect.void
+    : refuse(`${doing} needs the ${mode} level; this caller has ${caller.level}.`);
+
+/** The folder as one real, absolute directory, so every spelling of it is one project. */
+const realFolder = (folder: string) =>
+  Effect.suspend(() => {
+    if (!NodePath.isAbsolute(folder)) {
+      return refuse(`The folder must be an absolute path, not ${folder}.`);
+    }
+    const real = NodeFS.realpathSync.native(folder, { encoding: "utf8" });
+    return NodeFS.statSync(real).isDirectory()
+      ? Effect.succeed(TrimmedNonEmptyString.make(real))
+      : refuse(`${folder} is a file, not a folder.`);
+  }).pipe(Effect.catchDefect(() => refuse(`There is no folder at ${folder}.`)));
 
 const failure = (cause: unknown) =>
   new Command.Failure({
@@ -166,38 +190,55 @@ const failure = (cause: unknown) =>
 
 export const register = Effect.gen(function* () {
   const threads = yield* ThreadManagementService.ThreadManagementService;
+  const projections = yield* ProjectionStore.ProjectionStoreV2;
+  const modeOf = (threadId: ThreadId) =>
+    projections.getThread(threadId).pipe(
+      Effect.map((thread) => thread.runtimeMode),
+      Effect.mapError(failure),
+    );
+  /** Driving a thread's agent takes at least the access the thread gives it. */
+  const mayDrive = (caller: Caller, threadId: ThreadId, doing: string) =>
+    ownThread(caller, threadId).pipe(
+      Effect.andThen(modeOf(threadId)),
+      Effect.flatMap((mode) =>
+        atLeast(caller, mode, `Thread ${threadId} runs at ${mode}, so ${doing}`),
+      ),
+    );
   const dispatch = (command: Parameters<typeof threads.dispatch>[0]) =>
     threads.dispatch(command).pipe(
       Effect.map(({ sequence }) => ({ sequence })),
       Effect.mapError(failure),
     );
 
-  yield* Command.handle(Create, (input, caller) => {
-    const threadId = ThreadId.make(newId("thread"));
-    return Effect.map(
-      dispatch({
+  yield* Command.handle(Create, (input, caller) =>
+    Effect.gen(function* () {
+      yield* atLeast(caller, input.accessMode, `Starting a thread at ${input.accessMode}`);
+      const folder = yield* realFolder(input.folder);
+      const threadId = ThreadId.make(newId("thread"));
+      const { sequence } = yield* dispatch({
         type: "thread.create",
         ...provenance(caller),
         commandId: CommandId.make(newId("command")),
         threadId,
-        projectId: ProjectId.make(`project:${input.folder}`),
+        projectId: ProjectId.make(`project:${folder}`),
         title: input.title ?? TrimmedNonEmptyString.make("New thread"),
         modelSelection: input.modelSelection,
         runtimeMode: input.accessMode,
         interactionMode: "default",
         branch: null,
-        worktreePath: input.folder,
-      }),
-      ({ sequence }) => ({ threadId, sequence }),
-    );
-  });
+        worktreePath: folder,
+      });
+      return { threadId, sequence };
+    }),
+  );
 
   yield* Command.handle(Send, (input, caller) =>
-    ownThread(caller, input.threadId).pipe(
+    mayDrive(caller, input.threadId, "sending to it").pipe(
       Effect.andThen(
         dispatch({
           type: "message.dispatch",
           ...provenance(caller),
+          ...(caller.thread === undefined ? {} : { senderThreadId: ThreadId.make(caller.thread) }),
           commandId: CommandId.make(newId("command")),
           threadId: input.threadId,
           messageId: MessageId.make(newId("message")),
@@ -219,7 +260,10 @@ export const register = Effect.gen(function* () {
   );
 
   yield* Command.handle(Respond, (input, caller) =>
-    ownThread(caller, input.threadId).pipe(
+    (caller.thread === input.threadId
+      ? refuse(`An agent cannot answer its own thread's requests; the person using ADE does.`)
+      : mayDrive(caller, input.threadId, "answering its requests")
+    ).pipe(
       Effect.andThen(
         dispatch({
           type: "runtime-request.respond",

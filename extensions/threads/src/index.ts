@@ -157,7 +157,7 @@ export default Extension.make({
       mcp: mcpCredentials(credentials, scope),
     });
     const services = yield* Layer.build(
-      Layer.mergeAll(OrchestrationEventStore.layer, ProjectStore.layer).pipe(
+      Layer.mergeAll(OrchestrationEventStore.layer, ProjectStore.layer, ProjectionStore.layer).pipe(
         Layer.provideMerge(runtime),
       ),
     );

@@ -170,6 +170,25 @@ const runEnded = (runId: string, status: string) =>
 const threadStatus = (threadId: string, status: string) => (item: Item) =>
   item.kind === "thread.updated" && item.thread?.id === threadId && item.thread.status === status;
 
+const createAt = (path: string) =>
+  invoke<{ threadId: string }>("threads.create", {
+    folder: path,
+    modelSelection: { instanceId: "scripted", model: "scripted-model" },
+    accessMode: "full-access",
+  });
+const refusal = (path: string) =>
+  Effect.map(Effect.flip(createAt(path)), (error) =>
+    error._tag === "CommandFailed" ? error.reason : error._tag,
+  );
+const projectOf = (path: string) =>
+  Effect.flatMap(createAt(path), ({ threadId }) =>
+    Effect.map(
+      invoke<{ projection: { thread: { projectId: string } } }>("threads.get", {
+        threadId,
+      }),
+      (detail) => detail.projection.thread.projectId,
+    ),
+  );
 const createThreadIn = (accessMode: string, title?: string) =>
   Effect.suspend(() =>
     invoke<{ threadId: string }>("threads.create", {
@@ -490,7 +509,7 @@ describe("the threads extension", () => {
     "serves the commands over `ade mcp`, records an agent as the author, and refuses a message at read only",
     SLOW,
     async () => {
-      const { threadId } = streamedThread();
+      const threadId = await run(createThreadIn("auto-accept-edits"));
       const writer = await agent("auto-accept-edits");
       const reader = await agent("read-only");
       try {
@@ -539,6 +558,111 @@ describe("the threads extension", () => {
       }
     },
   );
+
+  it(
+    "refuses a caller that would start or drive an agent with more access than it has",
+    SLOW,
+    async () => {
+      const { threadId: fullAccess } = streamedThread();
+      const writer = await agent("auto-accept-edits");
+      const approver = await agent("auto");
+      try {
+        const create = (accessMode: string) =>
+          writer.call("threads_create", {
+            folder: folder(),
+            modelSelection: { instanceId: "scripted", model: "scripted-model" },
+            accessMode,
+          });
+        const created = await create("auto-accept-edits");
+        const tooHigh = await create("full-access");
+        const sent = await writer.call("threads_send", { threadId: fullAccess, text: "Hello" });
+
+        const { threadId, turn, runId, mcp } = await run(
+          Effect.gen(function* () {
+            const approving = yield* createThread;
+            yield* send(approving, "Delete the build folder");
+            return { threadId: approving, ...(yield* nextTurn) };
+          }),
+        );
+        if (mcp === undefined) throw new Error("No MCP session.");
+        const { requestId } = await run(
+          invoke<{ requestId: string }>("scripted.approval", { turn, nativeId: "approve-rm" }),
+        );
+        const answer = { threadId, requestId, decision: "accept" };
+        const byOwnAgent = await (
+          await connect(mcp.url, mcp.authorization)
+        ).call("threads_respond", answer);
+        const byLowerLevel = await approver.call("threads_respond", answer);
+        const response = await run(
+          Effect.gen(function* () {
+            yield* invoke("threads.respond", answer);
+            const answered = yield* invoke("scripted.next-response", {});
+            yield* complete(turn);
+            const thread = yield* watchThread(threadId);
+            yield* thread.waitFor(runEnded(runId, "completed"));
+            return answered;
+          }),
+        );
+
+        expect({
+          created: created.isError,
+          tooHigh,
+          sent,
+          byOwnAgent,
+          byLowerLevel,
+          response,
+        }).toEqual({
+          created: false,
+          tooHigh: {
+            text: "threads.create failed: Starting a thread at full-access needs the full-access level; this caller has auto-accept-edits.",
+            isError: true,
+          },
+          sent: {
+            text: `threads.send failed: Thread ${fullAccess} runs at full-access, so sending to it needs the full-access level; this caller has auto-accept-edits.`,
+            isError: true,
+          },
+          byOwnAgent: {
+            text: "threads.respond failed: An agent cannot answer its own thread's requests; the person using ADE does.",
+            isError: true,
+          },
+          byLowerLevel: {
+            text: `threads.respond failed: Thread ${threadId} runs at full-access, so answering its requests needs the full-access level; this caller has auto.`,
+            isError: true,
+          },
+          response: { requestId: expect.any(String), decision: "accept" },
+        });
+      } finally {
+        writer.kill();
+        approver.kill();
+      }
+    },
+  );
+
+  it("takes a thread's folder only as an absolute path to a folder, one project however it is spelled", async () => {
+    const result = await run(
+      Effect.gen(function* () {
+        const file = NodePath.join(home, "notes.txt");
+        NodeFS.writeFileSync(file, "");
+        return {
+          relative: yield* refusal("project"),
+          missing: yield* refusal(NodePath.join(home, "missing")),
+          file: yield* refusal(file),
+          projects: new Set([
+            yield* projectOf(folder()),
+            yield* projectOf(`${folder()}/`),
+            yield* projectOf(`${folder()}/../project`),
+          ]).size,
+        };
+      }),
+    );
+
+    expect(result).toEqual({
+      relative: "The folder must be an absolute path, not project.",
+      missing: `There is no folder at ${NodePath.join(home, "missing")}.`,
+      file: `${NodePath.join(home, "notes.txt")} is a file, not a folder.`,
+      projects: 1,
+    });
+  });
 
   it(
     "gives a thread's agent the kernel's MCP server as that thread, and tells it only what is served",

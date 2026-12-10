@@ -579,6 +579,10 @@ export class KernelRpcs extends RpcGroup.make(
   A command that takes a thread id decides whether a thread's agent may name
   another thread: `threads.get` and `threads.list` read any thread, while
   `threads.send`, `interrupt` and `respond` take only the caller's own.
+- **No caller hands an agent more access than it has.** For every caller,
+  `threads.create` refuses an access mode above the caller's level, and
+  `threads.send` and `threads.respond` refuse a thread whose access mode is
+  above it. A thread's own agent never answers its own requests.
 - **The Unix socket is the user.** `ade run` typed in a terminal acts with the
   user's full rights, as anything in their terminal already can.
 - Managing extensions is itself an extension, `extensions`. Its commands are
