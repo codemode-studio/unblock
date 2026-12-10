@@ -16,12 +16,13 @@ import * as Stream from "effect/Stream";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 
 import { socketPaths } from "../src/paths.ts";
-import { breakClaude } from "./fakeClaude.ts";
+import { breakClaude, holdClaude } from "./fakeClaude.ts";
 import { connect } from "./httpMcp.ts";
 
 const REPO = NodeURL.fileURLToPath(new URL("../../../", import.meta.url));
 const MAIN = NodePath.join(REPO, "apps/cli/src/main.ts");
 const SCRIPTED = NodeURL.fileURLToPath(new URL("./fixtures/scripted", import.meta.url));
+const TWIN = NodeURL.fileURLToPath(new URL("./fixtures/scripted-twin", import.meta.url));
 const CLAUDE_OFF = NodeURL.fileURLToPath(new URL("./fixtures/agent-claude-off", import.meta.url));
 const SLOW = { timeout: 30_000 };
 
@@ -167,6 +168,20 @@ const event =
     item.kind === "event" && item.event?.type === type && payload(item.event.payload);
 const runEnded = (runId: string, status: string) =>
   event("run.updated", (ended) => ended.id === runId && ended.status === status);
+const runSettled = (runId: string) =>
+  event(
+    "run.updated",
+    (updated) =>
+      updated.id === runId &&
+      ["completed", "failed", "interrupted", "cancelled"].includes(updated.status ?? ""),
+  );
+const listedClaude = Effect.map(
+  invoke<ReadonlyArray<{ id: string; available: boolean; reason?: string }>>(
+    "threads.providers",
+    {},
+  ),
+  (all) => all.find((agent) => agent.id === "claudeAgent"),
+);
 const threadStatus = (threadId: string, status: string) => (item: Item) =>
   item.kind === "thread.updated" && item.thread?.id === threadId && item.thread.status === status;
 
@@ -209,6 +224,7 @@ const nextTurn = invoke<{
   turn: number;
   runId: string;
   text: string;
+  accessMode: string;
   instructions: string;
   mcp?: { url: string; authorization: string };
 }>("scripted.next-turn", {});
@@ -805,6 +821,104 @@ describe("the threads extension", () => {
   );
 
   it(
+    "runs a thread in an access mode its agent does not support as approval-required",
+    SLOW,
+    async () => {
+      const accessMode = await run(
+        Effect.gen(function* () {
+          const threadId = yield* createThreadIn("auto");
+          yield* send(threadId, "Look around");
+          const turn = yield* nextTurn;
+          yield* complete(turn.turn);
+          return turn.accessMode;
+        }),
+      );
+
+      expect(accessMode).toBe("approval-required");
+    },
+  );
+
+  it(
+    "keeps a running turn when its extension offers the agent again, and refuses new sessions with its reason while it is unavailable",
+    SLOW,
+    async () => {
+      const result = await run(
+        Effect.gen(function* () {
+          const running = yield* createThread;
+          const idle = yield* createThread;
+          const thread = yield* watchThread(running);
+          yield* send(running, "List the files");
+          const { turn, runId } = yield* nextTurn;
+
+          yield* invoke("scripted.offer-again", { unavailable: "It is being rebuilt." });
+          const refused = yield* Effect.flip(send(idle, "Hello"));
+          yield* complete(turn);
+          const first = yield* thread.waitFor(runSettled(runId));
+
+          yield* invoke("scripted.offer-again", {});
+          yield* send(idle, "Hello again");
+          const again = yield* nextTurn;
+          yield* complete(again.turn);
+          return {
+            refused: refused._tag === "CommandFailed" ? refused.reason : refused._tag,
+            first: first.item.event?.payload.status,
+            again: again.text,
+          };
+        }),
+      );
+
+      expect(result).toEqual({
+        refused: "Scripted agent is not available: It is being rebuilt.",
+        first: "completed",
+        again: "Hello again",
+      });
+    },
+  );
+
+  it(
+    "keeps the first agent with an id, reports a second one on its extension, and still runs the first once the second is gone",
+    SLOW,
+    async () => {
+      const twin = NodePath.join(extensions(), "scripted-twin");
+      const result = await run(
+        Effect.gen(function* () {
+          const threadId = yield* createThread;
+          NodeFS.symlinkSync(TWIN, twin, "dir");
+          yield* until((all) => all.get("scripted-twin")?.state === "active");
+          const listed = yield* invoke<
+            ReadonlyArray<{ id: string; name: string; available: boolean; reason?: string }>
+          >("threads.providers", {});
+
+          NodeFS.rmSync(twin);
+          yield* until((all) => !all.has("scripted-twin"));
+          yield* send(threadId, "Still you?");
+          const turn = yield* nextTurn;
+          yield* complete(turn.turn);
+          return {
+            listed: listed
+              .filter((agent) => agent.id === "scripted")
+              .map(({ name, available, reason }) => ({ name, available, reason })),
+            text: turn.text,
+          };
+        }),
+      );
+
+      expect(result).toEqual({
+        listed: [
+          { name: "Scripted agent", available: true, reason: undefined },
+          {
+            name: "Scripted agent's twin",
+            available: false,
+            reason:
+              "scripted-twin offers an agent with the id scripted, which scripted already offers, so it is not used.",
+          },
+        ],
+        text: "Still you?",
+      });
+    },
+  );
+
+  it(
     "offers Claude Code while its program runs, withdraws it when the program fails or the extension is off, and offers it again",
     SLOW,
     async () => {
@@ -822,6 +936,7 @@ describe("the threads extension", () => {
       const override = NodePath.join(extensions(), "agent-claude");
       const result = await run(
         Effect.gen(function* () {
+          yield* invoke("agent-claude.refresh", {});
           const loaded = yield* claude;
           const { threadId } = yield* invoke<{ threadId: string }>("threads.create", {
             folder: folder(),
@@ -848,6 +963,7 @@ describe("the threads extension", () => {
               all.get("agent-claude")?.source === "builtin" &&
               all.get("agent-claude")?.state === "active",
           );
+          yield* invoke("agent-claude.refresh", {});
           return {
             loaded: {
               listed: brief(loaded),
@@ -868,7 +984,7 @@ describe("the threads extension", () => {
         refreshed: failing,
         broken: {
           listed: failing,
-          send: "No agent named claudeAgent is available. Turn on the extension that provides it, or choose an agent from threads.providers.",
+          send: `Claude Code is not available: ${failing}`,
         },
         mended: "available",
         off: "none",
@@ -876,6 +992,30 @@ describe("the threads extension", () => {
       });
     },
   );
+
+  it("activates Claude Code at once while its program is still being checked", SLOW, async () => {
+    const override = NodePath.join(extensions(), "agent-claude");
+    const result = await run(
+      Effect.gen(function* () {
+        NodeFS.symlinkSync(CLAUDE_OFF, override, "dir");
+        yield* until((all) => all.get("agent-claude")?.source === "space");
+        const release = holdClaude();
+        NodeFS.rmSync(override);
+        yield* until(
+          (all) =>
+            all.get("agent-claude")?.source === "builtin" &&
+            all.get("agent-claude")?.state === "active",
+        );
+        const checking = yield* listedClaude;
+        release();
+        yield* invoke("agent-claude.refresh", {});
+        const checked = yield* listedClaude;
+        return { checking: checking?.reason, checked: checked?.available };
+      }),
+    );
+
+    expect(result).toEqual({ checking: "Checking whether Claude Code can run.", checked: true });
+  });
 });
 
 /** Starts `ade mcp` at `level` and speaks newline-delimited JSON-RPC to it. */

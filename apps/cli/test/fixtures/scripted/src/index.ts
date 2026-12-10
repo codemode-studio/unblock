@@ -4,8 +4,10 @@ import * as ScriptedProvider from "@ade/orchestration/host/testing/ScriptedProvi
 import { ProviderDriverKind, ProviderInstanceId } from "@ade/orchestration-contracts";
 import { Command, Extension, ExtensionPoint } from "@ade/sdk";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
 
 const Turn = Schema.Struct({ turn: Schema.Number });
 
@@ -25,16 +27,34 @@ export default Extension.make({
       driver,
       capabilities: CodexProviderCapabilitiesV2,
     });
-    yield* ExtensionPoint.contribute(Provider.point, {
-      descriptor: {
-        id,
-        name: "Scripted agent",
-        driver,
-        capabilities: CodexProviderCapabilitiesV2,
-        available: true,
-      },
-      implementation: { adapter: provider.adapter },
-    });
+    const outer = yield* Effect.scope;
+    let offered: Scope.Closeable | undefined;
+    const offer = (unavailable?: string) =>
+      Effect.gen(function* () {
+        if (offered !== undefined) yield* Scope.close(offered, Exit.void);
+        offered = yield* Scope.fork(outer);
+        yield* ExtensionPoint.contribute(Provider.point, {
+          descriptor: {
+            id,
+            name: "Scripted agent",
+            driver,
+            capabilities: CodexProviderCapabilitiesV2,
+            available: unavailable === undefined,
+            ...(unavailable === undefined ? {} : { reason: unavailable }),
+            supportedRuntimeModes: ["approval-required", "auto-accept-edits", "full-access"],
+          },
+          implementation: { adapter: provider.adapter },
+        }).pipe(Scope.provide(offered));
+      }).pipe(Effect.orDie);
+    yield* offer();
+    yield* Command.handle(
+      command(
+        "offer-again",
+        Schema.Struct({ unavailable: Schema.optional(Schema.String) }),
+        Schema.Struct({}),
+      ),
+      ({ unavailable }) => offer(unavailable).pipe(Effect.as({})),
+    );
 
     const turns = new Map<number, ScriptedProvider.ScriptedTurn>();
     const turnOf = ({ turn }: { readonly turn: number }) => {
@@ -52,6 +72,7 @@ export default Extension.make({
           turn: Schema.Number,
           runId: Schema.String,
           text: Schema.String,
+          accessMode: Schema.String,
           instructions: Schema.String,
           mcp: Schema.optional(Schema.Struct({ url: Schema.String, authorization: Schema.String })),
         }),
@@ -63,6 +84,7 @@ export default Extension.make({
             turn: turns.size,
             runId: turn.input.runId,
             text: turn.input.message.text,
+            accessMode: turn.input.runtimePolicy.runtimeMode,
             instructions: turn.instructions,
             ...(turn.mcp === undefined
               ? {}

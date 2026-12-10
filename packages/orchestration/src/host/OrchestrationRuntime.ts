@@ -5,6 +5,7 @@ import type {
   EnvironmentId,
   ProviderDriverKind,
   ProviderInstanceId,
+  RuntimeMode,
   ServerSettings as ServerSettingsValue,
   ServerSettingsError,
 } from "@ade/orchestration-contracts";
@@ -98,8 +99,14 @@ type Adapter = ProviderAdapter.ProviderAdapterV2["Service"];
 export class Adapters extends Context.Service<
   Adapters,
   {
-    /** Offers the adapter to threads until the scope closes. */
-    readonly add: (adapter: Adapter) => Effect.Effect<void, never, Scope.Scope>;
+    /**
+     * Offers the adapter to threads until the scope closes. A thread in an
+     * access mode the adapter does not support runs as approval-required.
+     */
+    readonly add: (
+      adapter: Adapter,
+      options?: { readonly supportedRuntimeModes?: ReadonlyArray<RuntimeMode> | undefined },
+    ) => Effect.Effect<void, never, Scope.Scope>;
   }
 >()("ade/orchestration/host/Adapters") {}
 
@@ -129,11 +136,13 @@ const noMcpServer: McpSessionRegistry.McpCredentials = {
 const makeAdapters = Effect.sync(() => {
   const live = new Map<ProviderInstanceId, Adapter>();
   const left = new Map<ProviderInstanceId, ProviderDriverKind>();
+  const modes = new Map<ProviderInstanceId, ReadonlyArray<RuntimeMode> | undefined>();
   const adapters = Adapters.of({
-    add: (adapter) =>
+    add: (adapter, options) =>
       Effect.acquireRelease(
         Effect.sync(() => {
           live.set(adapter.instanceId, adapter);
+          modes.set(adapter.instanceId, options?.supportedRuntimeModes);
           left.delete(adapter.instanceId);
         }),
         () =>
@@ -175,7 +184,8 @@ const makeAdapters = Effect.sync(() => {
       ]),
     },
   });
-  return { adapters, registry, withInstances };
+  const supportedRuntimeModes = (instanceId: ProviderInstanceId) => modes.get(instanceId);
+  return { adapters, registry, withInstances, supportedRuntimeModes };
 });
 
 class LiveAdapters extends Context.Service<LiveAdapters, Effect.Success<typeof makeAdapters>>()(
@@ -206,7 +216,7 @@ export const layer = <E>(options: OrchestrationRuntimeOptions<E>) => {
     Effect.gen(function* () {
       const live = yield* makeAdapters;
       const initial = yield* options.adapters.pipe(Effect.provideService(Adapters, live.adapters));
-      yield* Effect.forEach(initial, live.adapters.add, { discard: true });
+      yield* Effect.forEach(initial, (adapter) => live.adapters.add(adapter), { discard: true });
       return live;
     }),
   ).pipe(Layer.provide(layerAdapterHost));
@@ -240,9 +250,26 @@ export const layer = <E>(options: OrchestrationRuntimeOptions<E>) => {
     Layer.provide(Layer.merge(layerStores, ThreadViewers.layer)),
   );
   const layerWorkspaceFolders = WorkspaceFolders.layer;
-  const layerRuntimePolicy = RuntimePolicy.layerEnforcingCeiling.pipe(
+  const layerRuntimePolicy = Layer.effect(
+    RuntimePolicy.RuntimePolicyV2,
+    Effect.gen(function* () {
+      const base = yield* RuntimePolicy.RuntimePolicyV2;
+      const { supportedRuntimeModes } = yield* LiveAdapters;
+      return RuntimePolicy.RuntimePolicyV2.of({
+        resolve: (input) =>
+          Effect.map(base.resolve(input), (policy) => ({
+            ...policy,
+            runtimeMode: RuntimePolicy.providerRuntimeMode(
+              policy.runtimeMode,
+              supportedRuntimeModes(input.modelSelection.instanceId),
+            ),
+          })),
+      });
+    }),
+  ).pipe(
+    Layer.provide(RuntimePolicy.layerEnforcingCeiling),
     Layer.provide(RuntimePolicy.layerFromProjectStore),
-    Layer.provide(Layer.mergeAll(layerWorkspaceFolders, ProjectStore.layer)),
+    Layer.provide(Layer.mergeAll(layerWorkspaceFolders, ProjectStore.layer, layerLiveAdapters)),
   );
   const layerProviderEventIngestor = ProviderEventIngestor.layer.pipe(
     Layer.provide(

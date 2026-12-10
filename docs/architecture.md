@@ -722,11 +722,18 @@ Upstream's own tests for the ported files run beside it.
   wire modules, with sequences that survive a restart. `ade watch <stream>`
   prints any stream in a terminal.
 - A contribution to `threads/provider` is a descriptor (name, driver,
-  capabilities, whether it is available and why not, its models) and an
-  Effect that builds the adapter with the runtime's services. Agents come
-  and go while the kernel runs: the runtime keeps a live set of adapters and
-  serves upstream's registry interface from it. A run on an agent whose
-  extension unloads fails with a message that says so.
+  capabilities, whether it is available and why not, its models, the access
+  modes it supports) and an Effect that builds the adapter with the runtime's
+  services. Agents come and go while the kernel runs: the runtime keeps a
+  live set of adapters and serves upstream's registry interface from it. A
+  run on an agent whose extension unloads fails with a message that says so.
+- The first extension to offer an agent id keeps it; another offering the
+  same id is listed by `threads.providers` as unavailable, with why. A new
+  contribution from the same extension replaces the offer for new sessions
+  and leaves running ones alone, and an unavailable one refuses new sessions
+  with its reason. An adapter that fails or takes over 30 seconds to build is
+  listed as unavailable. A thread in an access mode its agent does not list
+  runs as approval-required, as upstream's registry does.
 - `extensions/agent-claude` contributes Claude Code through the ported
   adapter. It finds the `claude` program, asks it whether it is signed in,
   never reads its credential files, and lists the bundled models that fit

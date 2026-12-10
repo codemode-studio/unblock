@@ -1,0 +1,5 @@
+{
+  "name": "Scripted agent's twin",
+  "version": "0.1.0",
+  "description": "Offers a second agent with the scripted agent's id."
+}

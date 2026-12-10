@@ -20,7 +20,7 @@ import * as ThreadManagementService from "@ade/orchestration/orchestration-v2/Th
 import { THREAD_HISTORY_SNAPSHOT_ROW_LIMIT } from "@ade/orchestration/orchestration-v2/threadHistoryPaging";
 import { buildBoundedThreadStreamSnapshot } from "@ade/orchestration/orchestration-v2/ThreadStream";
 import { userFacingDispatchErrorMessage } from "@ade/orchestration/orchestration-v2/UserFacingErrors";
-import { Command, ExtensionPoint } from "@ade/sdk";
+import { Command } from "@ade/sdk";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
@@ -179,16 +179,21 @@ const realFolder = (folder: string) =>
       : refuse(`${folder} is a file, not a folder.`);
   }).pipe(Effect.catchDefect(() => refuse(`There is no folder at ${folder}.`)));
 
-const failure = (cause: unknown) =>
-  new Command.Failure({
-    reason:
-      cause instanceof ThreadManagementService.ThreadManagementProviderInstanceDisabledError
-        ? `No agent named ${cause.instanceId} is available. Turn on the extension that provides it, or choose an agent from threads.providers.`
-        : (userFacingDispatchErrorMessage(cause) ??
-          (cause instanceof Error ? cause.message : "The orchestrator refused the command.")),
-  });
+interface Agents {
+  readonly list: Effect.Effect<ReadonlyArray<Provider.Descriptor>>;
+  readonly reasonFor: (id: string) => string | undefined;
+}
 
-export const register = Effect.gen(function* () {
+export const register = Effect.fnUntraced(function* (agents: Agents) {
+  const failure = (cause: unknown) =>
+    new Command.Failure({
+      reason:
+        cause instanceof ThreadManagementService.ThreadManagementProviderInstanceDisabledError
+          ? (agents.reasonFor(cause.instanceId) ??
+            `No agent named ${cause.instanceId} is available. Turn on the extension that provides it, or choose an agent from threads.providers.`)
+          : (userFacingDispatchErrorMessage(cause) ??
+            (cause instanceof Error ? cause.message : "The orchestrator refused the command.")),
+    });
   const threads = yield* ThreadManagementService.ThreadManagementService;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const modeOf = (threadId: ThreadId) =>
@@ -288,11 +293,5 @@ export const register = Effect.gen(function* () {
     ),
   );
 
-  yield* Command.handle(Providers, () =>
-    Effect.map(ExtensionPoint.descriptors(Provider.point), (listed) =>
-      listed.flatMap(({ descriptor }) =>
-        Schema.is(Provider.Descriptor)(descriptor) ? [descriptor] : [],
-      ),
-    ),
-  );
+  yield* Command.handle(Providers, () => agents.list);
 });

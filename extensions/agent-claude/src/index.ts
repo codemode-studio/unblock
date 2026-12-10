@@ -1,4 +1,5 @@
 import * as Provider from "@ade/extension-threads/Provider";
+import type { ClaudeSettings } from "@ade/orchestration-contracts";
 import { Command, Extension, ExtensionPoint, Setting } from "@ade/sdk";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -51,26 +52,37 @@ export default Extension.make({
     const lock = yield* Semaphore.make(1);
     let current: { readonly key: string; readonly scope: Scope.Closeable } | undefined;
 
-    const refresh = Effect.gen(function* () {
-      const settings = settingsFor({
-        program: yield* Setting.get(Program),
-        launchArguments: yield* Setting.get(LaunchArguments),
-        home: yield* Setting.get(Home),
+    const chosen = Effect.map(
+      Effect.all({
+        program: Setting.get(Program),
+        launchArguments: Setting.get(LaunchArguments),
+        home: Setting.get(Home),
+      }),
+      settingsFor,
+    );
+    const offer = (descriptor: Provider.Descriptor, settings: ClaudeSettings) =>
+      Effect.gen(function* () {
+        const key = JSON.stringify({ descriptor, settings });
+        if (current?.key === key) return descriptor;
+        if (current !== undefined) yield* Scope.close(current.scope, Exit.void);
+        const scope = yield* Scope.fork(outer);
+        current = { key, scope };
+        yield* ExtensionPoint.contribute(Provider.point, {
+          descriptor,
+          implementation: { adapter: adapterFor(settings) },
+        }).pipe(Scope.provide(scope));
+        return descriptor;
       });
-      const descriptor = descriptorFor(yield* probe(settings));
-      const key = JSON.stringify({ descriptor, settings });
-      if (current?.key === key) return descriptor;
-      if (current !== undefined) yield* Scope.close(current.scope, Exit.void);
-      const scope = yield* Scope.fork(outer);
-      current = { key, scope };
-      yield* ExtensionPoint.contribute(Provider.point, {
-        descriptor,
-        implementation: { adapter: adapterFor(settings) },
-      }).pipe(Scope.provide(scope));
-      return descriptor;
+    const refresh = Effect.gen(function* () {
+      const settings = yield* chosen;
+      return yield* offer(descriptorFor(yield* probe(settings)), settings);
     }).pipe(Semaphore.withPermit(lock), Effect.provideContext(context));
 
-    yield* refresh;
+    yield* offer(
+      descriptorFor({ version: null, reason: "Checking whether Claude Code can run." }),
+      yield* chosen,
+    );
+    yield* refresh.pipe(Effect.ignore, Effect.forkScoped);
     yield* Command.handle(Refresh, () =>
       refresh.pipe(Effect.mapError((cause) => new Command.Failure({ reason: cause.message }))),
     );

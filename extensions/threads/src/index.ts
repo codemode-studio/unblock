@@ -22,7 +22,7 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 
 import { register } from "./commands.ts";
-import { keepInSync } from "./providers.ts";
+import * as Providers from "./providers.ts";
 import * as ShellStream from "./shellStream.ts";
 import * as ThreadStream from "./threadStream.ts";
 
@@ -137,12 +137,13 @@ export default Extension.make({
     const { path: folder } = yield* DataDirectory;
     const credentials = yield* Credentials.Credentials;
     const scope = yield* Effect.scope;
+    const agents = yield* Providers.make;
 
     const runtime = OrchestrationRuntime.layer({
       baseDir: folder,
       cwd: folder,
       environmentId: MACHINE,
-      adapters: keepInSync.pipe(Effect.provideService(Registry, registry), Effect.as([])),
+      adapters: agents.keepInSync.pipe(Effect.provideService(Registry, registry), Effect.as([])),
       settings: Effect.all({
         responseStreamingMode: Setting.get(ResponseStreaming),
         continueThreadsAfterServerUpdate: Setting.get(ContinueAfterRestart),
@@ -162,7 +163,7 @@ export default Extension.make({
       ),
     );
 
-    yield* register.pipe(Effect.provideContext(services));
+    yield* register(agents).pipe(Effect.provideContext(services));
     yield* Stream.handle(Shell, (input, { after }) => ShellStream.subscribe(input, after)).pipe(
       Effect.provideContext(services),
     );

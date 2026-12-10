@@ -1,13 +1,14 @@
 import { type ProviderSessionId, ProviderSetupError } from "@ade/orchestration-contracts";
 import * as OrchestrationRuntime from "@ade/orchestration/host/OrchestrationRuntime";
 import * as ProviderAdapter from "@ade/provider-core/server/ProviderAdapter";
-import { ExtensionPoint } from "@ade/sdk";
+import { ExtensionPoint, Registry } from "@ade/sdk";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
 import * as Provider from "./Provider.ts";
@@ -16,6 +17,7 @@ type Adapter = ProviderAdapter.ProviderAdapterV2["Service"];
 type Contribution = ExtensionPoint.Contribution<Provider.Descriptor, Provider.Implementation>;
 
 const isDescriptor = Schema.is(Provider.Descriptor);
+const BUILD_TIMEOUT = "30 seconds";
 
 const endingSessionsWhenGone = (
   contribution: Contribution,
@@ -58,61 +60,145 @@ const endingSessionsWhenGone = (
   };
 };
 
-export const keepInSync = Effect.gen(function* () {
-  const host = yield* Effect.context<OrchestrationRuntime.AdapterHost>();
-  const adapters = yield* OrchestrationRuntime.Adapters;
-  const outer = yield* Effect.scope;
-  const live = new Map<
-    Contribution,
-    { readonly gone: Deferred.Deferred<void>; readonly scope: Scope.Closeable }
-  >();
+/**
+ * The extension that first offered an agent id owns it until it withdraws it.
+ * Its later contributions replace the offer for new sessions; the adapters of
+ * earlier ones stay open for the sessions they run, until the id is withdrawn.
+ */
+interface Owner {
+  readonly extensionId: string;
+  readonly gone: Deferred.Deferred<void>;
+  readonly lifetime: Scope.Closeable;
+  contribution: Contribution;
+  shown: Provider.Descriptor;
+  offered: Scope.Closeable | undefined;
+}
 
-  const start = (contribution: Contribution) =>
-    Effect.gen(function* () {
-      const { descriptor, implementation } = contribution;
-      const scope = yield* Scope.fork(outer);
-      const gone = yield* Deferred.make<void>();
-      live.set(contribution, { gone, scope });
-      const adapter = yield* implementation.adapter.pipe(
-        Effect.provideContext(host),
-        Scope.provide(scope),
-      );
-      if (adapter.instanceId !== descriptor.id || adapter.driver !== descriptor.driver) {
-        return yield* Effect.fail(
-          `its adapter's instanceId and driver are ${adapter.instanceId} and ${adapter.driver}, not the descriptor's`,
-        );
-      }
-      yield* adapters
-        .add(endingSessionsWhenGone(contribution, adapter, gone))
-        .pipe(Scope.provide(scope));
-    }).pipe(
-      Effect.catchCause((cause) =>
-        Effect.logWarning(
-          `Ignoring ${contribution.descriptor.name} from ${contribution.extensionId}: ${Cause.pretty(cause)}`,
-        ),
-      ),
-    );
+/** The agents as they are: what is offered to threads, and why anything else is not. */
+export const make = Effect.gen(function* () {
+  const lock = yield* Semaphore.make(1);
+  let listed: ReadonlyArray<Provider.Descriptor> = [];
+  let catchUp: Effect.Effect<void> = Effect.void;
+  return {
+    /** Catches up with the point first, so a contribution made just before is listed as it is. */
+    list: Effect.suspend(() => catchUp).pipe(Effect.andThen(Effect.sync(() => listed))),
+    /** Why no agent with this id can start a session, as the agent's extension put it. */
+    reasonFor: (id: string) => {
+      const withId = listed.filter((descriptor) => descriptor.id === id);
+      const first = withId[0];
+      return first?.reason === undefined || withId.some((descriptor) => descriptor.available)
+        ? undefined
+        : `${first.name} is not available: ${first.reason}`;
+    },
+    keepInSync: Effect.gen(function* () {
+      const host = yield* Effect.context<OrchestrationRuntime.AdapterHost>();
+      const adapters = yield* OrchestrationRuntime.Adapters;
+      const outer = yield* Effect.scope;
+      const owners = new Map<string, Owner>();
 
-  const sync = (contributions: ReadonlyArray<Contribution>) =>
-    Effect.gen(function* () {
-      for (const [contribution, { gone, scope }] of live) {
-        if (contributions.includes(contribution)) continue;
-        live.delete(contribution);
-        yield* Deferred.succeed(gone, undefined);
-        yield* Scope.close(scope, Exit.void);
-      }
-      for (const contribution of contributions) {
-        if (live.has(contribution)) continue;
-        if (!isDescriptor(contribution.descriptor)) {
-          yield* Effect.logWarning(
-            `Ignoring an agent from ${contribution.extensionId}: its descriptor is invalid.`,
+      const offer = (owner: Owner) =>
+        Effect.gen(function* () {
+          const { descriptor, implementation, extensionId } = owner.contribution;
+          if (owner.offered !== undefined) yield* Scope.close(owner.offered, Exit.void);
+          owner.offered = undefined;
+          owner.shown = descriptor;
+          if (!descriptor.available) return;
+          const scope = yield* Scope.fork(owner.lifetime);
+          const built = yield* Effect.exit(
+            implementation.adapter.pipe(
+              Effect.provideContext(host),
+              Scope.provide(scope),
+              Effect.timeoutOption(BUILD_TIMEOUT),
+            ),
           );
-          continue;
-        }
-        if (contribution.descriptor.available) yield* start(contribution);
-      }
-    });
+          const adapter =
+            Exit.isSuccess(built) && built.value._tag === "Some" ? built.value.value : undefined;
+          const problem = Exit.isFailure(built)
+            ? Cause.pretty(built.cause)
+            : adapter === undefined
+              ? `its adapter did not finish building within ${BUILD_TIMEOUT}`
+              : adapter.instanceId !== descriptor.id || adapter.driver !== descriptor.driver
+                ? `its adapter's instanceId and driver are ${adapter.instanceId} and ${adapter.driver}, not the descriptor's`
+                : undefined;
+          if (adapter === undefined || problem !== undefined) {
+            yield* Scope.close(scope, Exit.void);
+            const reason = `${extensionId} could not start ${descriptor.name}: ${problem}.`;
+            yield* Effect.logWarning(reason);
+            owner.shown = { ...descriptor, available: false, reason };
+            return;
+          }
+          const offered = yield* Scope.fork(scope);
+          yield* adapters
+            .add(endingSessionsWhenGone(owner.contribution, adapter, owner.gone), {
+              supportedRuntimeModes: descriptor.supportedRuntimeModes,
+            })
+            .pipe(Scope.provide(offered));
+          owner.offered = offered;
+        });
 
-  yield* sync(yield* ExtensionPoint.contributions(Provider.point));
-  yield* ExtensionPoint.watch(Provider.point).pipe(Stream.runForEach(sync), Effect.forkScoped);
+      const sync = (contributions: ReadonlyArray<Contribution>) =>
+        Effect.gen(function* () {
+          const valid: Array<Contribution> = [];
+          for (const contribution of contributions) {
+            if (isDescriptor(contribution.descriptor)) valid.push(contribution);
+            else
+              yield* Effect.logWarning(
+                `Ignoring an agent from ${contribution.extensionId}: its descriptor is invalid.`,
+              );
+          }
+          for (const [id, owner] of owners) {
+            const kept = valid.some(
+              ({ extensionId, descriptor }) =>
+                extensionId === owner.extensionId && descriptor.id === id,
+            );
+            if (kept) continue;
+            owners.delete(id);
+            yield* Deferred.succeed(owner.gone, undefined);
+            yield* Scope.close(owner.lifetime, Exit.void);
+          }
+
+          const shown: Array<Provider.Descriptor> = [];
+          for (const contribution of valid) {
+            const { descriptor, extensionId } = contribution;
+            const owner = owners.get(descriptor.id);
+            if (owner === undefined) {
+              const created: Owner = {
+                extensionId,
+                gone: yield* Deferred.make<void>(),
+                lifetime: yield* Scope.fork(outer),
+                contribution,
+                shown: descriptor,
+                offered: undefined,
+              };
+              owners.set(descriptor.id, created);
+              yield* offer(created);
+              shown.push(created.shown);
+            } else if (owner.contribution === contribution) {
+              shown.push(owner.shown);
+            } else if (owner.extensionId === extensionId && !valid.includes(owner.contribution)) {
+              owner.contribution = contribution;
+              yield* offer(owner);
+              shown.push(owner.shown);
+            } else {
+              const reason = `${extensionId} offers an agent with the id ${descriptor.id}, which ${owner.extensionId} already offers, so it is not used.`;
+              yield* Effect.logWarning(reason);
+              shown.push({ ...descriptor, available: false, reason });
+            }
+          }
+          listed = shown;
+        });
+
+      const registry = yield* Registry;
+      catchUp = ExtensionPoint.contributions(Provider.point).pipe(
+        Effect.flatMap(sync),
+        Semaphore.withPermit(lock),
+        Effect.provideService(Registry, registry),
+      );
+      yield* catchUp;
+      yield* ExtensionPoint.watch(Provider.point).pipe(
+        Stream.runForEach((contributions) => Semaphore.withPermit(lock)(sync(contributions))),
+        Effect.forkScoped,
+      );
+    }),
+  };
 });
