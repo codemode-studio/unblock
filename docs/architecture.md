@@ -630,7 +630,9 @@ about 128,000 lines without tests: `Orchestrator.ts` 19,000 in one function,
 the Claude adapter 17,000, `ProjectionStore.ts` 12,000. Its big files hold
 every feature interleaved, so none can be cut down without editing it in
 dozens of places. They are ported whole, and what we have not built (forks,
-checkpoints, delegation, pull requests) is simply not exposed as commands.
+delegation, pull requests) is simply not exposed as commands. The Git driver
+is ported the same way: status, review diffs, commit and push sit in its files
+unreachable from any command.
 
 **A ported file starts as upstream's file plus a header, and may then be
 changed.** Staying close to upstream keeps its fixes cheap to carry over, but
@@ -750,6 +752,21 @@ Upstream's own tests for the ported files run beside it.
 - The machine id recorded in sessions is made once per installation and kept
   in `threads`' data folder. When machines exist it becomes the machine's id
   in the `machines` extension, and the stored one is its first value.
+- A thread in a Git repository gets its own worktree from `threads.create`:
+  in `threads`' `worktrees` folder, on a new `ade/<hex>` branch from the
+  project's current branch or a named one, optionally fetched first. The
+  folder is recorded as a project, so a deleted worktree is made again before
+  the next turn, from its branch. A folder that is not a repository, or
+  workspace `folder`, runs in the folder itself, as upstream's root launch
+  does. The hand-written `host/ThreadWorkspaces.ts` follows upstream's launch
+  service for this; branch names written by a model, setup scripts and task
+  folders are not there yet. Checkpoints are taken at the thread's start and
+  after each turn under `refs/ade/`; `threads.diff` reads a turn's patch or
+  the thread's since it started, `threads.rollback` restores a turn's files
+  and rewinds the conversation, refused for a thread in its project folder,
+  and `threads.removeWorktree` removes the worktree, its branch when merged,
+  and its checkpoint refs. There is no cleanup sweeper: a thread removed
+  without it leaves its worktree, branch and refs in the repository.
 - `extensions/agent-claude` contributes Claude Code through the ported
   adapter. It finds the `claude` program, asks it whether it is signed in,
   never reads its credential files, and lists the bundled models that fit
@@ -768,8 +785,8 @@ replay too: 39 of 40 cases pass.
 - A thread's agent calls our commands, but the upstream tools its
   instructions used to name (delegation, schedules, pull-request links, the
   preview browser) are not served.
-- Worktrees and checkpoints: the Git pieces are stand-ins, so a thread runs
-  in the folder it is given and nothing is captured.
+- Git status, pull requests, setup scripts, generated branch names, task
+  folders, the cleanup sweeper and the copy-on-write worktree cache.
 - An agent whose extension loads after `threads` misses the recovery of
   runs interrupted by a restart.
 - `agent-codex` and `agent-acp`.
@@ -883,7 +900,9 @@ Ported from T3 Code, like orchestration and with the same rules: its `vcs`,
 
 ### Git
 
-The `git` extension owns everything local.
+The `git` extension owns everything local. It does not exist yet: the
+ported driver runs inside `threads`' orchestration runtime, and `threads`
+serves the worktree and checkpoint commands.
 
 - **A worktree per thread.** It lives outside the project, on a branch named
   by the thread, and starts from the remote's branch after a fetch, not from
@@ -895,8 +914,10 @@ The `git` extension owns everything local.
   keeps a few prepared checkouts per repository and makes a new worktree by
   cloning one with the file system's copy-on-write, then fixes the index so
   git trusts the files. It falls back to a normal checkout on any failure.
-  Upstream does this on macOS only, as an opt-in. We add the same for Linux
-  file systems that can clone files (Btrfs, XFS).
+  Upstream does this on macOS only, as an opt-in, through the native
+  `ffi-rs`; the port leaves that call out, so the cache is off everywhere
+  until a clone primitive without a native dependency exists. We add one for
+  Linux file systems that can clone files (Btrfs, XFS).
 - **Setup.** A project names a script to run in each new worktree (install
   dependencies, copy `.env`). Ignored files are not copied by ADE. The script
   runs in a terminal the user can watch, and an agent below full access cannot
@@ -909,10 +930,15 @@ The `git` extension owns everything local.
 - **Cleanup** is the user's rule: after the pull request merges, after days
   idle, or when the thread is deleted. A worktree with uncommitted or unpushed
   work, or one another thread uses, is kept.
-- **The user's git stays theirs.** Commits and pushes use the user's own git
-  config, author, keys and credential helper. ADE's own identity is used only
-  for checkpoint commits and for the repository of a space's extensions,
-  which never reads the user's Git config, hooks or signing setup.
+- **The user's git stays theirs.** Commits, pushes and worktree creation use
+  the user's own git config, author, keys, credential helper and hooks, and
+  ADE never writes their global or system config. ADE's own bookkeeping,
+  checkpoint capture, restore and the reads around them, runs with hooks and
+  signing off as `ADE <ade@localhost>`, as does the repository of a space's
+  extensions. In a user's repository ADE writes only under its own names:
+  refs under `refs/ade/`, branches named `ade/…`, worktrees in its own folder,
+  and the `branch.<name>.ade-merge-base` keys recording where a branch
+  started. Deleting or cleaning files is refused outside a worktree ADE made.
 
 ### Code hosts
 
