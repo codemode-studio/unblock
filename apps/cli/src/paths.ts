@@ -34,6 +34,7 @@ export const resolvePaths = () => {
     ...socketPaths(home),
     spaceExtensions: NodePath.join(space, "extensions"),
     spacePackages: NodePath.join(space, "node_modules"),
+    spaceData: NodePath.join(space, "data"),
     database: NodePath.join(space, "data.db"),
     userSettings: NodePath.join(home, "settings.json"),
     userSecrets: NodePath.join(home, "secrets"),

@@ -1,0 +1,232 @@
+import * as NodeCrypto from "node:crypto";
+
+import type { Caller } from "@ade/contracts/caller";
+import {
+  CommandId,
+  MessageId,
+  OrchestrationV2Command,
+  OrchestrationV2DispatchCommandResult,
+  OrchestrationV2ThreadDetailSnapshot,
+  OrchestrationV2ThreadShellSnapshot,
+  ProjectId,
+  ThreadId,
+  TrimmedNonEmptyString,
+} from "@ade/orchestration-contracts";
+import * as ThreadManagementService from "@ade/orchestration/orchestration-v2/ThreadManagementService";
+import { THREAD_HISTORY_SNAPSHOT_ROW_LIMIT } from "@ade/orchestration/orchestration-v2/threadHistoryPaging";
+import { buildBoundedThreadStreamSnapshot } from "@ade/orchestration/orchestration-v2/ThreadStream";
+import { userFacingDispatchErrorMessage } from "@ade/orchestration/orchestration-v2/UserFacingErrors";
+import { Command, ExtensionPoint } from "@ade/sdk";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+
+import * as Provider from "./Provider.ts";
+
+type Member = (typeof OrchestrationV2Command.members)[number];
+type MemberOf<T extends string> = Extract<
+  Member,
+  { readonly fields: { readonly type: { readonly literal: T } } }
+>;
+
+const fieldsOf = <M extends Member>(isType: (member: Member) => member is M): M["fields"] => {
+  const found = OrchestrationV2Command.members.find(isType);
+  if (found === undefined) throw new Error("The orchestration contract lost a command.");
+  return found.fields;
+};
+
+const ThreadCreate = fieldsOf(
+  (member): member is MemberOf<"thread.create"> => member.fields.type.literal === "thread.create",
+);
+const MessageDispatch = fieldsOf(
+  (member): member is MemberOf<"message.dispatch"> =>
+    member.fields.type.literal === "message.dispatch",
+);
+const RunInterrupt = fieldsOf(
+  (member): member is MemberOf<"run.interrupt"> => member.fields.type.literal === "run.interrupt",
+);
+const RuntimeRequestRespond = fieldsOf(
+  (member): member is MemberOf<"runtime-request.respond"> =>
+    member.fields.type.literal === "runtime-request.respond",
+);
+
+const Create = Command.make("threads.create", {
+  title: "Start a thread",
+  description:
+    "Creates a thread that works in a folder with an agent and model. Send it a message with threads.send.",
+  access: "write",
+  expose: ["palette", "cli", "agent"],
+  input: Schema.Struct({
+    folder: TrimmedNonEmptyString,
+    modelSelection: ThreadCreate.modelSelection,
+    accessMode: ThreadCreate.runtimeMode,
+    title: Schema.optional(ThreadCreate.title),
+  }),
+  output: Schema.Struct({
+    threadId: ThreadId,
+    sequence: OrchestrationV2DispatchCommandResult.fields.sequence,
+  }),
+});
+
+const Send = Command.make("threads.send", {
+  title: "Send a message to a thread",
+  description:
+    "Starts a run, or queues behind the active one. A dispatchMode of steer_active or restart_active names the run to steer or restart.",
+  access: "write",
+  expose: ["palette", "cli", "agent"],
+  input: Schema.Struct({
+    threadId: MessageDispatch.threadId,
+    text: MessageDispatch.text,
+    modelSelection: MessageDispatch.modelSelection,
+    dispatchMode: Schema.optional(MessageDispatch.dispatchMode),
+  }),
+  output: OrchestrationV2DispatchCommandResult,
+});
+
+const Interrupt = Command.make("threads.interrupt", {
+  title: "Stop a run",
+  access: "write",
+  expose: ["palette", "cli", "agent"],
+  input: Schema.Struct({
+    threadId: RunInterrupt.threadId,
+    runId: RunInterrupt.runId,
+    reason: RunInterrupt.reason,
+  }),
+  output: OrchestrationV2DispatchCommandResult,
+});
+
+const Respond = Command.make("threads.respond", {
+  title: "Answer an agent's request",
+  description:
+    "Approves or declines a request, or answers a question, that an agent is waiting on.",
+  access: "destructive",
+  expose: ["palette", "cli", "agent"],
+  input: Schema.Struct({
+    threadId: RuntimeRequestRespond.threadId,
+    requestId: RuntimeRequestRespond.requestId,
+    decision: RuntimeRequestRespond.decision,
+    feedback: RuntimeRequestRespond.feedback,
+    answers: RuntimeRequestRespond.answers,
+  }),
+  output: OrchestrationV2DispatchCommandResult,
+});
+
+const List = Command.make("threads.list", {
+  title: "List threads",
+  access: "read",
+  expose: ["palette", "cli", "agent"],
+  input: Schema.Struct({}),
+  output: OrchestrationV2ThreadShellSnapshot,
+});
+
+const Get = Command.make("threads.get", {
+  title: "Read a thread",
+  description: "The thread with its latest history; the threads.thread stream follows it live.",
+  access: "read",
+  expose: ["palette", "cli", "agent"],
+  input: Schema.Struct({ threadId: ThreadId }),
+  output: OrchestrationV2ThreadDetailSnapshot,
+});
+
+const Providers = Command.make("threads.providers", {
+  title: "List agents",
+  description: "The agents a thread can run, and why one that is not available cannot.",
+  access: "read",
+  expose: ["palette", "cli", "agent"],
+  input: Schema.Struct({}),
+  output: Schema.Array(Provider.Descriptor),
+});
+
+const newId = (prefix: string) => `${prefix}:${NodeCrypto.randomUUID()}`;
+
+const provenance = (caller: Caller) =>
+  caller.who === "agent"
+    ? ({ createdBy: "agent", creationSource: "mcp" } as const)
+    : caller.who === undefined || caller.who === "person"
+      ? ({ createdBy: "user", creationSource: "web" } as const)
+      : ({ createdBy: "system", creationSource: "server" } as const);
+
+const failure = (cause: unknown) =>
+  new Command.Failure({
+    reason:
+      cause instanceof ThreadManagementService.ThreadManagementProviderInstanceDisabledError
+        ? `No agent named ${cause.instanceId} is available. Turn on the extension that provides it, or choose an agent from threads.providers.`
+        : (userFacingDispatchErrorMessage(cause) ??
+          (cause instanceof Error ? cause.message : "The orchestrator refused the command.")),
+  });
+
+export const register = Effect.gen(function* () {
+  const threads = yield* ThreadManagementService.ThreadManagementService;
+  const dispatch = (command: Parameters<typeof threads.dispatch>[0]) =>
+    threads.dispatch(command).pipe(
+      Effect.map(({ sequence }) => ({ sequence })),
+      Effect.mapError(failure),
+    );
+
+  yield* Command.handle(Create, (input, caller) => {
+    const threadId = ThreadId.make(newId("thread"));
+    return Effect.map(
+      dispatch({
+        type: "thread.create",
+        ...provenance(caller),
+        commandId: CommandId.make(newId("command")),
+        threadId,
+        projectId: ProjectId.make(`project:${input.folder}`),
+        title: input.title ?? TrimmedNonEmptyString.make("New thread"),
+        modelSelection: input.modelSelection,
+        runtimeMode: input.accessMode,
+        interactionMode: "default",
+        branch: null,
+        worktreePath: input.folder,
+      }),
+      ({ sequence }) => ({ threadId, sequence }),
+    );
+  });
+
+  yield* Command.handle(Send, (input, caller) =>
+    dispatch({
+      type: "message.dispatch",
+      ...provenance(caller),
+      commandId: CommandId.make(newId("command")),
+      threadId: input.threadId,
+      messageId: MessageId.make(newId("message")),
+      text: input.text,
+      attachments: [],
+      ...(input.modelSelection === undefined ? {} : { modelSelection: input.modelSelection }),
+      dispatchMode: input.dispatchMode ?? { type: "start_immediately" },
+    }),
+  );
+
+  yield* Command.handle(Interrupt, (input) =>
+    dispatch({ type: "run.interrupt", commandId: CommandId.make(newId("command")), ...input }),
+  );
+
+  yield* Command.handle(Respond, (input) =>
+    dispatch({
+      type: "runtime-request.respond",
+      commandId: CommandId.make(newId("command")),
+      ...input,
+    }),
+  );
+
+  yield* Command.handle(List, () =>
+    threads.getShellSnapshot({ location: "active" }).pipe(Effect.mapError(failure)),
+  );
+
+  yield* Command.handle(Get, ({ threadId }) =>
+    threads.getThreadSnapshotWindow(threadId, { rowLimit: THREAD_HISTORY_SNAPSHOT_ROW_LIMIT }).pipe(
+      Effect.map((snapshot) => {
+        const { kind: _kind, ...detail } = buildBoundedThreadStreamSnapshot(snapshot);
+        return detail;
+      }),
+      Effect.mapError(failure),
+    ),
+  );
+
+  yield* Command.handle(Providers, () =>
+    Effect.map(ExtensionPoint.descriptors(Provider.point), (listed) =>
+      listed.flatMap(({ descriptor }) =>
+        Schema.is(Provider.Descriptor)(descriptor) ? [descriptor] : [],
+      ),
+    ),
+  );
+});

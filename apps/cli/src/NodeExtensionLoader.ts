@@ -11,6 +11,7 @@ import * as Layer from "effect/Layer";
 // An extension must share the kernel's copy of these packages: service keys
 // and Schema classes only match within one module instance.
 const HOST_PACKAGES = ["effect", "@ade/sdk", "@ade/contracts"];
+const LINKED_PACKAGES = [...HOST_PACKAGES, "@types/node"];
 const ATTEMPT = "ade-attempt";
 
 const isHostPackage = (specifier: string) =>
@@ -28,13 +29,13 @@ const packageFolder = (name: string): string => {
 };
 
 /**
- * Links the packages an extension imports into `directory`, a `node_modules`
- * above the extensions, so a type checker or an editor resolves them to the
- * same files the loader gives the extension.
+ * Links the packages an extension imports, and Node's types, into
+ * `directory`, a `node_modules` above the extensions, so a type checker or an
+ * editor resolves them to the same files the loader gives the extension.
  */
 export const linkHostPackages = (directory: string) =>
   Effect.sync(() => {
-    for (const name of HOST_PACKAGES) {
+    for (const name of LINKED_PACKAGES) {
       const link = NodePath.join(directory, name);
       NodeFS.mkdirSync(NodePath.dirname(link), { recursive: true });
       NodeFS.rmSync(link, { force: true, recursive: true });

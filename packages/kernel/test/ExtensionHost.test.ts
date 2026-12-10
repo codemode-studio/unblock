@@ -255,6 +255,7 @@ const kernel = () =>
           { source: "space", directory: space() },
         ],
         typechecker: { command: "tsc", args: [] },
+        dataDirectory: NodePath.join(home, "data"),
       }),
     ),
     Layer.provide(loader),

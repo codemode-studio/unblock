@@ -1,5 +1,6 @@
 export * as Collection from "./Collection.ts";
 export * as Command from "./Command.ts";
+export { DataDirectory } from "./DataDirectory.ts";
 export * as Extension from "./Extension.ts";
 export { ExtensionContext } from "./ExtensionContext.ts";
 export * as ExtensionPoint from "./ExtensionPoint.ts";

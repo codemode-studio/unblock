@@ -1,6 +1,7 @@
 import type { ExtensionId } from "@ade/contracts/extension";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 
 import { ExtensionContext } from "./ExtensionContext.ts";
 import { Registry } from "./Registry.ts";
@@ -55,3 +56,11 @@ export const contributions = Effect.fnUntraced(function* <Descriptor, Implementa
   const registry = yield* Registry;
   return yield* registry.contributions(point);
 });
+
+/**
+ * The contributions to a point that this extension may call, now and after
+ * each change, so it can follow extensions as they load and unload.
+ */
+export const watch = <Descriptor, Implementation>(
+  point: ExtensionPoint<Descriptor, Implementation>,
+) => Stream.unwrap(Registry.useSync((registry) => registry.watch(point)));

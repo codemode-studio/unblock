@@ -3,6 +3,8 @@
 
 import type {
   EnvironmentId,
+  ProviderDriverKind,
+  ProviderInstanceId,
   ServerSettings as ServerSettingsValue,
   ServerSettingsError,
 } from "@ade/orchestration-contracts";
@@ -12,6 +14,7 @@ import type * as ProviderAdapter from "@ade/provider-core/server/ProviderAdapter
 import * as ProviderEventLoggers from "@ade/provider-core/server/ProviderEventLoggers";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as Context from "effect/Context";
 import type * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";
@@ -89,15 +92,23 @@ export type AdapterHost =
   | ServerConfig.ServerConfig
   | Scope.Scope;
 
+type Adapter = ProviderAdapter.ProviderAdapterV2["Service"];
+
+/** The adapters threads can run, which a host may add to and take from while the runtime runs. */
+export class Adapters extends Context.Service<
+  Adapters,
+  {
+    /** Offers the adapter to threads until the scope closes. */
+    readonly add: (adapter: Adapter) => Effect.Effect<void, never, Scope.Scope>;
+  }
+>()("ade/orchestration/host/Adapters") {}
+
 export interface OrchestrationRuntimeOptions<E> {
   readonly baseDir: string;
   readonly cwd: string;
   readonly environmentId: EnvironmentId;
-  readonly adapters: Effect.Effect<
-    ReadonlyArray<ProviderAdapter.ProviderAdapterV2["Service"]>,
-    E,
-    AdapterHost
-  >;
+  /** Runs while the runtime starts, before it recovers runs; returns adapters to keep for its lifetime. */
+  readonly adapters: Effect.Effect<ReadonlyArray<Adapter>, E, AdapterHost | Adapters>;
   readonly settings: Effect.Effect<ServerSettingsValue, ServerSettingsError>;
   readonly mcp?: Pick<McpSessionRegistry.McpSessionRegistryShape, "issue" | "resolve">;
 }
@@ -106,6 +117,62 @@ const noMcpServer: Pick<McpSessionRegistry.McpSessionRegistryShape, "issue" | "r
   issue: () => Effect.die(new Error("This runtime gives agents no MCP server.")),
   resolve: () => Effect.undefined,
 };
+
+const makeAdapters = Effect.sync(() => {
+  const live = new Map<ProviderInstanceId, Adapter>();
+  const left = new Map<ProviderInstanceId, ProviderDriverKind>();
+  const adapters = Adapters.of({
+    add: (adapter) =>
+      Effect.acquireRelease(
+        Effect.sync(() => {
+          live.set(adapter.instanceId, adapter);
+          left.delete(adapter.instanceId);
+        }),
+        () =>
+          Effect.sync(() => {
+            if (live.get(adapter.instanceId) !== adapter) return;
+            live.delete(adapter.instanceId);
+            left.set(adapter.instanceId, adapter.driver);
+          }),
+      ),
+  });
+  const registry = ProviderAdapterRegistry.ProviderAdapterRegistryV2.of({
+    get: (instanceId) => {
+      const adapter = live.get(instanceId);
+      return adapter === undefined
+        ? Effect.fail(
+            new ProviderAdapterRegistry.ProviderAdapterRegistryLookupError({ instanceId }),
+          )
+        : Effect.succeed(adapter);
+    },
+    list: () => Effect.sync(() => [...live.keys()]),
+  });
+  const withInstances = (settings: ServerSettingsValue): ServerSettingsValue => ({
+    ...settings,
+    providerInstances: {
+      ...settings.providerInstances,
+      ...Object.fromEntries([
+        ...[...left].map(([instanceId, driver]) => [
+          instanceId,
+          { ...settings.providerInstances[instanceId], driver, enabled: false },
+        ]),
+        ...[...live.values()].map((adapter) => [
+          adapter.instanceId,
+          {
+            ...settings.providerInstances[adapter.instanceId],
+            driver: adapter.driver,
+            enabled: true,
+          },
+        ]),
+      ]),
+    },
+  });
+  return { adapters, registry, withInstances };
+});
+
+class LiveAdapters extends Context.Service<LiveAdapters, Effect.Success<typeof makeAdapters>>()(
+  "ade/orchestration/host/LiveAdapters",
+) {}
 
 export const layer = <E>(options: OrchestrationRuntimeOptions<E>) => {
   const layerPlatform = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
@@ -116,9 +183,6 @@ export const layer = <E>(options: OrchestrationRuntimeOptions<E>) => {
       return SqlitePersistence.layerFromPath(dbPath);
     }),
   );
-  const layerSettings = Layer.succeed(ServerSettings.ServerSettingsService, {
-    getSettings: options.settings,
-  });
   const layerAdapterHost = Layer.mergeAll(
     IdAllocator.layer,
     McpProviderSessions.layer,
@@ -129,9 +193,25 @@ export const layer = <E>(options: OrchestrationRuntimeOptions<E>) => {
     ),
     PortScanner.layer,
   );
-  const layerRegistry = ProviderAdapterRegistry.layerFromAdaptersEffect(options.adapters).pipe(
-    Layer.provide(layerAdapterHost),
-  );
+  const layerLiveAdapters = Layer.effect(
+    LiveAdapters,
+    Effect.gen(function* () {
+      const live = yield* makeAdapters;
+      const initial = yield* options.adapters.pipe(Effect.provideService(Adapters, live.adapters));
+      yield* Effect.forEach(initial, live.adapters.add, { discard: true });
+      return live;
+    }),
+  ).pipe(Layer.provide(layerAdapterHost));
+  const layerRegistry = Layer.effect(
+    ProviderAdapterRegistry.ProviderAdapterRegistryV2,
+    Effect.map(LiveAdapters, ({ registry }) => registry),
+  ).pipe(Layer.provide(layerLiveAdapters));
+  const layerSettings = Layer.effect(
+    ServerSettings.ServerSettingsService,
+    Effect.map(LiveAdapters, ({ withInstances }) => ({
+      getSettings: Effect.map(options.settings, withInstances),
+    })),
+  ).pipe(Layer.provide(layerLiveAdapters));
 
   const layerEventInfrastructure = Layer.mergeAll(
     OrchestrationEventStore.layer,

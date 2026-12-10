@@ -107,10 +107,16 @@ export const make = Effect.fn("ScriptedProvider.make")(function* (options: {
       const scriptTurn = (turn: TurnInput): ScriptedTurn => {
         const providerTurnId = providerTurnIdOf(turn);
         let ordinal = 0;
+        const firstSeen = new Map<string, { ordinal: number; startedAt: DateTime.Utc }>();
         const itemBase = (itemId: string, completed: boolean) =>
           Effect.gen(function* () {
             const now = yield* DateTime.now;
-            ordinal += 1;
+            let first = firstSeen.get(itemId);
+            if (first === undefined) {
+              ordinal += 1;
+              first = { ordinal: turn.providerTurnOrdinal * 100 + ordinal, startedAt: now };
+              firstSeen.set(itemId, first);
+            }
             return {
               id: IdAllocator.derive.turnItemFromProviderItem({ driver, nativeItemId: itemId }),
               threadId: turn.threadId,
@@ -120,10 +126,10 @@ export const make = Effect.fn("ScriptedProvider.make")(function* (options: {
               providerTurnId,
               nativeItemRef: nativeRef(itemId),
               parentItemId: null,
-              ordinal: turn.providerTurnOrdinal * 100 + ordinal,
+              ordinal: first.ordinal,
               status: completed ? ("completed" as const) : ("running" as const),
               title: null,
-              startedAt: now,
+              startedAt: first.startedAt,
               completedAt: completed ? now : null,
               updatedAt: now,
             };
@@ -181,7 +187,7 @@ export const make = Effect.fn("ScriptedProvider.make")(function* (options: {
                   text,
                   attachments: [],
                   streaming: !completed,
-                  createdAt: base.updatedAt,
+                  createdAt: base.startedAt,
                   updatedAt: base.updatedAt,
                 },
               });

@@ -1,3 +1,5 @@
+import * as NodeModule from "node:module";
+
 import { ExtensionManifest } from "@ade/contracts/extension";
 import { Extensions } from "@ade/sdk";
 import * as Effect from "effect/Effect";
@@ -15,8 +17,9 @@ export const Problem = Schema.Struct({
 export type Problem = typeof Problem.Type;
 
 const IMPORTABLE = ["effect", "@ade/sdk", "@ade/contracts"];
+const TYPES = [...IMPORTABLE, "@types/node"];
 const IMPORT_RULE =
-  "An extension imports only @ade/sdk, @ade/contracts, effect and its own files, and reaches files, processes and the network through the services the SDK gives it.";
+  "An extension imports only Node's built-in modules, @ade/sdk, @ade/contracts, effect and its own files. It never imports the kernel.";
 const DIAGNOSTIC = /^(.+?)\((\d+),\d+\): error (TS\d+: .*)$/;
 const MODULE_NOT_FOUND = /^TS(?:2307|2591): Cannot find (?:module|name) '([^']+)'/;
 const PULLED_IN_BY = /^\s+(?:Imported|Referenced) via (["'])(.+?)\1 from file '(.+)'/;
@@ -35,6 +38,8 @@ const COMPILER_OPTIONS = [
   "nodenext",
   "--moduleDetection",
   "force",
+  "--types",
+  "node",
   "--allowImportingTsExtensions",
   "--verbatimModuleSyntax",
   "--erasableSyntaxOnly",
@@ -47,6 +52,7 @@ const COMPILER_OPTIONS = [
 const decodeManifest = Schema.decodeUnknownEffect(Schema.fromJsonString(ExtensionManifest));
 
 const isImportable = (specifier: string) =>
+  NodeModule.isBuiltin(specifier) ||
   specifier.startsWith("./") ||
   specifier.startsWith("../") ||
   IMPORTABLE.some((name) => specifier === name || specifier.startsWith(`${name}/`));
@@ -100,7 +106,7 @@ export const check = Effect.fnUntraced(function* (id: string, root: string) {
   }
 
   const packageFolders: Array<string> = [];
-  for (const name of IMPORTABLE) {
+  for (const name of TYPES) {
     for (let directory = realRoot; ; directory = path.dirname(directory)) {
       const candidate = path.join(directory, "node_modules", name);
       if (yield* fs.exists(candidate)) {

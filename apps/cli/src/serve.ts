@@ -75,6 +75,7 @@ export const serve = Effect.gen(function* () {
             { source: "space", directory: paths.spaceExtensions },
           ],
           typechecker: NodeExtensionLoader.typechecker(),
+          dataDirectory: paths.spaceData,
         }),
       ),
       Layer.provide(NodeExtensionLoader.layer),
