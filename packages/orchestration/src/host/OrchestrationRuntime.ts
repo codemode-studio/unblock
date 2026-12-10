@@ -57,6 +57,7 @@ import * as RuntimePolicy from "../orchestration-v2/RuntimePolicy.ts";
 import * as RuntimeRequestService from "../orchestration-v2/RuntimeRequestService.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ThreadForkService from "../orchestration-v2/ThreadForkService.ts";
+import * as LegacyV1ThreadImporter from "../orchestration-v2/legacy/LegacyV1ThreadImporter.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ThreadTitleRegenerationService from "../orchestration-v2/ThreadTitleRegenerationService.ts";
 import * as ThreadViewers from "../orchestration-v2/ThreadViewers.ts";
@@ -67,6 +68,7 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as PreviewAgentActivity from "../preview/PreviewAgentActivity.ts";
 import * as PortScanner from "../preview/PortScanner.ts";
 import * as ProviderProcesses from "../process/providerProcesses.ts";
+import * as GitManager from "../git/GitManager.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
@@ -79,7 +81,7 @@ import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsAutomaticFetchInterval from "../vcs/VcsAutomaticFetchInterval.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
-import { layerThreadWorktreeRestore } from "../workspace/restoreMissingWorktree.ts";
+import * as ThreadWorktreeRestore from "../workspace/restoreMissingWorktree.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
@@ -136,6 +138,13 @@ const noMcpServer: McpSessionRegistry.McpCredentials = {
   revokeThread: () => Effect.void,
   revokeAll: Effect.void,
 };
+
+const noLegacyThreads = LegacyV1ThreadImporter.LegacyV1ThreadImporter.of({
+  pendingThreadCount: Effect.succeed(0),
+  reconcileShells: Effect.succeed({ importedThreadCount: 0, importedMessageCount: 0 }),
+  ensureTranscript: () => Effect.succeed({ importedThreadCount: 0, importedMessageCount: 0 }),
+  importPendingTranscripts: Effect.succeed({ importedThreadCount: 0, importedMessageCount: 0 }),
+});
 
 const makeAdapters = Effect.sync(() => {
   const live = new Map<ProviderInstanceId, Adapter>();
@@ -241,6 +250,13 @@ export const layer = <E>(options: OrchestrationRuntimeOptions<E>) => {
     Layer.provide(VcsAutomaticFetchInterval.layer.pipe(Layer.provide(layerSettings))),
   );
   const layerCheckpointStore = CheckpointStore.layer.pipe(Layer.provide(layerVcs));
+  const layerGitWorkflow = GitWorkflowService.layer.pipe(
+    Layer.provide(GitManager.layer.pipe(Layer.provide(layerSettings))),
+    Layer.provide(layerVcs),
+  );
+  const layerWorktreeRestore = ThreadWorktreeRestore.layerThreadWorktreeRestore.pipe(
+    Layer.provide(layerGitWorkflow),
+  );
 
   const layerEventInfrastructure = Layer.mergeAll(
     OrchestrationEventStore.layer,
@@ -348,7 +364,7 @@ export const layer = <E>(options: OrchestrationRuntimeOptions<E>) => {
         layerRunExecutionService,
         layerRuntimePolicy,
         TurnItemPositionStore.layer,
-        layerThreadWorktreeRestore,
+        layerWorktreeRestore,
       ),
     ),
   );
@@ -415,9 +431,15 @@ export const layer = <E>(options: OrchestrationRuntimeOptions<E>) => {
       ),
     ),
   );
-  const layerThreadManagement = ThreadManagementService.layer.pipe(
+  const layerThreadManagement = ThreadManagementService.layerWithLegacyImporter.pipe(
     Layer.provide(
-      Layer.mergeAll(layerOrchestrator, layerCommandReceiptStore, layerProviderSessionManager),
+      Layer.mergeAll(
+        layerOrchestrator,
+        layerCommandReceiptStore,
+        layerProviderSessionManager,
+        layerWorktreeRestore,
+        Layer.succeed(LegacyV1ThreadImporter.LegacyV1ThreadImporter, noLegacyThreads),
+      ),
     ),
   );
   const layerEffectWorker = EffectWorker.layer.pipe(
@@ -485,7 +507,7 @@ export const layer = <E>(options: OrchestrationRuntimeOptions<E>) => {
         ProviderInstanceRegistry.layer([]),
         ProjectService.layer,
         ProjectSetupScriptRunner.layer,
-        GitWorkflowService.layer,
+        layerGitWorkflow,
         TaskFolders.layer,
         ServerEnvironment.layerIdentity(options.environmentId),
         layerSettings,

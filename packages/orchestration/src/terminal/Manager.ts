@@ -1,9 +1,14 @@
 // Stand-in for T3 Code's apps/server/src/terminal/Manager.ts at commit c3c0c17bf48d490379badcf65b8960048fc29136.
-// Terminals are not in this build, so a thread has none to close.
+// Terminals are not in this build, so a thread has none to close, and a missing working folder is not recovered.
 
+import type { TerminalCwdNotFoundError } from "@ade/orchestration-contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+
+export class TerminalCwdRecovery extends Context.Reference<
+  (error: TerminalCwdNotFoundError) => Effect.Effect<void, TerminalCwdNotFoundError>
+>("ade/terminal/TerminalCwdRecovery", { defaultValue: () => (error) => Effect.fail(error) }) {}
 
 export class TerminalManager extends Context.Service<
   TerminalManager,

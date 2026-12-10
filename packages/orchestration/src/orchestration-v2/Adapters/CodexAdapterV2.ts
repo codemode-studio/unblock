@@ -1,7 +1,15 @@
 // Stand-in for T3 Code's apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts at commit c3c0c17bf48d490379badcf65b8960048fc29136.
-// Only the Codex capability set, which upstream's store tests use as a fully capable provider.
+// Only the Codex capability set, which upstream's store tests use as a fully capable provider, and how many
+// provider turns a rollback discards, which upstream's rollback tests count with; copied unchanged.
 
-import type { OrchestrationV2ProviderCapabilities } from "@ade/orchestration-contracts";
+import {
+  type OrchestrationV2ProviderCapabilities,
+  type OrchestrationV2ProviderTurn,
+  ProviderDriverKind,
+  type ProviderTurnId,
+} from "@ade/orchestration-contracts";
+import * as ProviderAdapter from "@ade/provider-core/server/ProviderAdapter";
+import * as Effect from "effect/Effect";
 
 export const CodexProviderCapabilitiesV2 = {
   sessions: {
@@ -99,3 +107,61 @@ export const CodexProviderCapabilitiesV2 = {
     enforcement: "native",
   },
 } satisfies OrchestrationV2ProviderCapabilities;
+
+const CODEX_PROVIDER = ProviderDriverKind.make("codex");
+
+const isTerminalProviderTurn = (turn: OrchestrationV2ProviderTurn): boolean =>
+  turn.nativeTurnRef !== null &&
+  (turn.status === "completed" ||
+    turn.status === "interrupted" ||
+    turn.status === "failed" ||
+    turn.status === "cancelled");
+
+const terminalTurnsAfterBoundary = (
+  providerTurns: ReadonlyArray<OrchestrationV2ProviderTurn>,
+  providerTurnId: ProviderTurnId,
+): ReadonlyArray<OrchestrationV2ProviderTurn> | null => {
+  const boundaryTurn = providerTurns.find((turn) => turn.id === providerTurnId);
+  if (boundaryTurn === undefined) {
+    return null;
+  }
+
+  return providerTurns.filter(
+    (turn) => turn.ordinal > boundaryTurn.ordinal && isTerminalProviderTurn(turn),
+  );
+};
+
+const resolveCodexRollbackTurns = Effect.fn("CodexAdapterV2.resolveRollbackTurns")(function* (
+  input: ProviderAdapter.ProviderAdapterV2RollbackThreadInput,
+) {
+  const providerTurns = input.providerThreadTurns;
+  switch (input.target.type) {
+    case "thread_start":
+      return providerTurns.filter(isTerminalProviderTurn);
+    case "provider_turn": {
+      if (input.target.providerTurn.providerThreadId !== input.providerThread.id) {
+        return yield* new ProviderAdapter.ProviderAdapterRollbackThreadError({
+          driver: CODEX_PROVIDER,
+          providerThreadId: input.providerThread.id,
+          cause: `Cannot roll back Codex thread ${input.providerThread.id} to provider turn ${input.target.providerTurn.id}: target turn belongs to provider thread ${input.target.providerTurn.providerThreadId}.`,
+        });
+      }
+
+      const rollbackTurns = terminalTurnsAfterBoundary(providerTurns, input.target.providerTurn.id);
+      if (rollbackTurns === null) {
+        return yield* new ProviderAdapter.ProviderAdapterRollbackThreadError({
+          driver: CODEX_PROVIDER,
+          providerThreadId: input.providerThread.id,
+          cause: `Cannot roll back Codex thread ${input.providerThread.id} to provider turn ${input.target.providerTurn.id}: target turn was not found in durable provider turn history.`,
+        });
+      }
+
+      return rollbackTurns;
+    }
+  }
+});
+
+export const resolveCodexRollbackTurnCount = Effect.fn("CodexAdapterV2.resolveRollbackTurnCount")(
+  (input: ProviderAdapter.ProviderAdapterV2RollbackThreadInput) =>
+    resolveCodexRollbackTurns(input).pipe(Effect.map((turns) => turns.length)),
+);

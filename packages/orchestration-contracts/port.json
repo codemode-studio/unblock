@@ -464,6 +464,11 @@
       "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
     },
     {
+      "upstream": "packages/contracts/src/terminal.ts",
+      "local": "src/terminal.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
       "upstream": "packages/contracts/src/threadPullRequest.ts",
       "local": "src/threadPullRequest.ts",
       "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"

@@ -11,10 +11,25 @@ import {
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
 
 interface TaskFolderCheckout {
   readonly worktreePath: string;
   readonly repositoryPath: string;
+}
+
+export class TaskFolderCheckoutBlockedError extends Schema.TaggedError<TaskFolderCheckoutBlockedError>()(
+  "TaskFolderCheckoutBlockedError",
+  {
+    worktreePath: Schema.String,
+    /** The folder as the user knows it: relative to the thread's folder, empty for that folder itself. */
+    folder: Schema.String,
+  },
+) {
+  override get message(): string {
+    const folder = this.folder === "" ? "The thread's folder" : `The ${this.folder} folder`;
+    return `${folder} holds a separate checkout instead of the thread's worktree. Move it away and try again.`;
+  }
 }
 
 export type ProjectCommands = "permitted" | "request-not-permitted" | "agent-below-full-access";
@@ -34,7 +49,7 @@ export class TaskFolders extends Context.Service<
       readonly projectCommands: ProjectCommandsNow;
       readonly branch: string;
       readonly recreate: (checkout: TaskFolderCheckout) => Effect.Effect<void, E>;
-    }) => Effect.Effect<void, TaskFolderError | E>;
+    }) => Effect.Effect<void, TaskFolderError | TaskFolderCheckoutBlockedError | E>;
   }
 >()("ade/workspace/TaskFolders") {}
 

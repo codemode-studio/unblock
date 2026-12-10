@@ -1,0 +1,13 @@
+--- a/src/workspace/restoreMissingWorktree.ts
++++ b/src/workspace/restoreMissingWorktree.ts
+@@ -182,9 +182,7 @@ export const makeRestoreMissingWorktree = Effect.gen(function* () {
+     cwd: string,
+     remoteName: string | null,
+   ) {
+-    // Recovery can follow an external checkout, before the status cache expires.
+-    yield* gitWorkflow.invalidateLocalStatus(cwd);
+-    const { refName: currentBranch } = yield* gitWorkflow.localStatus({ cwd });
++    const currentBranch = yield* gitWorkflow.currentBranch(cwd);
+     if (currentBranch !== null) {
+       const refName = `refs/heads/${currentBranch}`;
+       return { refName, baseRefName: refName };

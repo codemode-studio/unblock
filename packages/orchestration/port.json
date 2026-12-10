@@ -175,6 +175,17 @@
       "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
     },
     {
+      "upstream": "apps/server/src/git/GitWorkflowService.test.ts",
+      "local": "src/git/GitWorkflowService.test.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/git/GitWorkflowService.ts",
+      "local": "src/git/GitWorkflowService.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136",
+      "patch": "Cut edge: drops the pull-request and remote-status members (runStackedAction, resolvePullRequest, preparePullRequestThread, remoteStatus, upstreamDivergence) and the helper only they used: pull requests and code hosts are not in this build."
+    },
+    {
       "upstream": "apps/server/src/git/remoteRefs.ts",
       "local": "src/git/remoteRefs.ts",
       "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
@@ -319,6 +330,11 @@
     {
       "upstream": "apps/server/src/orchestration-v2/CheckpointRestoreSafety.ts",
       "local": "src/orchestration-v2/CheckpointRestoreSafety.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/CheckpointRollbackService.test.ts",
+      "local": "src/orchestration-v2/CheckpointRollbackService.test.ts",
       "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
     },
     {
@@ -612,8 +628,7 @@
     {
       "upstream": "apps/server/src/orchestration-v2/ProviderTurnStartService.test.ts",
       "local": "src/orchestration-v2/ProviderTurnStartService.test.ts",
-      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136",
-      "patch": "Skips 8 worktree-recreation tests (18 cases): ThreadWorktreeRestore and Git worktrees are not in this build."
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
     },
     {
       "upstream": "apps/server/src/orchestration-v2/ProviderTurnStartService.testkit.ts",
@@ -3441,6 +3456,12 @@
       "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
     },
     {
+      "upstream": "apps/server/src/workspace/restoreMissingWorktree.ts",
+      "local": "src/workspace/restoreMissingWorktree.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136",
+      "patch": "Cut edge: reads the project's current branch with currentBranch instead of the status cache, which is not in this build."
+    },
+    {
       "upstream": "apps/server/src/workspace/workspaceLease.ts",
       "local": "src/workspace/workspaceLease.ts",
       "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
@@ -3470,11 +3491,6 @@
     {
       "upstream": "apps/server/src/git/GitManager.ts",
       "local": "src/git/GitManager.ts",
-      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
-    },
-    {
-      "upstream": "apps/server/src/git/GitWorkflowService.ts",
-      "local": "src/git/GitWorkflowService.ts",
       "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
     },
     {
@@ -3530,6 +3546,11 @@
     {
       "upstream": "apps/server/src/process/providerProcesses.ts",
       "local": "src/process/providerProcesses.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/project/ManagedProjectFolders.ts",
+      "local": "src/project/ManagedProjectFolders.ts",
       "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
     },
     {
@@ -3645,11 +3666,6 @@
     {
       "upstream": "apps/server/src/workspace/WorkspaceFolders.ts",
       "local": "src/workspace/WorkspaceFolders.ts",
-      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
-    },
-    {
-      "upstream": "apps/server/src/workspace/restoreMissingWorktree.ts",
-      "local": "src/workspace/restoreMissingWorktree.ts",
       "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
     }
   ]

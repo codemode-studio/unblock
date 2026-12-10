@@ -4,7 +4,7 @@
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { expect, it, vi } from "vite-plus/test";
 import { it as effectIt } from "@effect/vitest";
 import {
   CheckpointScopeId,
@@ -284,7 +284,6 @@ function startWithMissingWorktree(
   };
 }
 
-describe.skip("Needs worktree recreation (ThreadWorktreeRestore, Git), which is not in this build.", () => {
 it.each([
   {
     label: "<managed>/<repo>/<branch>",
@@ -326,7 +325,6 @@ it.each([
   const harness = startWithMissingWorktree(input.worktreePath, input.realPaths);
   await harness.start;
   expect(harness.createWorktree).toHaveBeenCalledTimes(input.recreated ? 1 : 0);
-});
 });
 
 const restoreLeaseExists = vi.fn(() => Effect.succeed(false));
@@ -370,7 +368,6 @@ const layerRestoreLeaseTest = () =>
     ),
   );
 
-describe.skip("Needs worktree recreation (ThreadWorktreeRestore, Git), which is not in this build.", () => {
 effectIt.effect("restores a missing worktree before a send only under the workspace lease", () =>
   Effect.gen(function* () {
     const worktreePath = `${managedWorktreesDir}/project/feature-restore`;
@@ -401,9 +398,7 @@ effectIt.effect("restores a missing worktree before a send only under the worksp
     expect(yield* pendingSetup({ projectId, worktreePath })).toBeUndefined();
   }).pipe(Effect.provide(layerRestoreLeaseTest())),
 );
-});
 
-describe.skip("Needs worktree recreation (ThreadWorktreeRestore, Git), which is not in this build.", () => {
 effectIt.effect("hands a checkout left by a failed recreate to the next restore for setup", () => {
   const worktreePath = `${managedWorktreesDir}/project/feature-restore`;
   let checkedOut = false;
@@ -480,9 +475,7 @@ effectIt.effect("hands a checkout left by a failed recreate to the next restore 
     ),
   );
 });
-});
 
-describe.skip("Needs worktree recreation (ThreadWorktreeRestore, Git), which is not in this build.", () => {
 it.each([
   { label: "directly in the scratch root", folder: "/tmp/ade-home/scratch/notes", recreated: true },
   {
@@ -533,7 +526,6 @@ it.each([
     Effect.runPromise,
   );
   expect(makeDirectory).toHaveBeenCalledTimes(input.recreated ? 1 : 0);
-});
 });
 
 function makeLocalCommandHarness(input: {
@@ -1695,7 +1687,6 @@ effectIt.effect(
   },
 );
 
-describe.skip("Needs worktree recreation (ThreadWorktreeRestore, Git), which is not in this build.", () => {
 effectIt.effect(
   "recovers the local or newest pushed thread tip, else the current branch, remote default, or detached HEAD",
   () =>
@@ -1894,7 +1885,6 @@ effectIt.effect(
       }
     }).pipe(Effect.scoped, Effect.provide(layerRealGit)),
 );
-});
 
 effectIt.effect("leaves a managed worktree folder without .git that holds user files", () =>
   Effect.gen(function* () {
@@ -1917,7 +1907,6 @@ effectIt.effect("leaves a managed worktree folder without .git that holds user f
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
-describe.skip("Needs worktree recreation (ThreadWorktreeRestore, Git), which is not in this build.", () => {
 effectIt.effect.each<{ async: boolean; exitCode: number | null; clearFails?: boolean }>([
   { async: false, exitCode: 0 },
   { async: false, exitCode: 1 },
@@ -2007,7 +1996,6 @@ effectIt.effect.each<{ async: boolean; exitCode: number | null; clearFails?: boo
     }
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
-});
 
 effectIt.effect("runs setup for a worktree a send recreated before dispatch", () =>
   Effect.gen(function* () {
@@ -2033,7 +2021,6 @@ effectIt.effect("runs setup for a worktree a send recreated before dispatch", ()
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
-describe.skip("Needs worktree recreation (ThreadWorktreeRestore, Git), which is not in this build.", () => {
 effectIt.effect(
   "preserves recreation interrupts and retries, then fails the final attempt before provider start",
   () =>
@@ -2096,7 +2083,6 @@ effectIt.effect(
       expect(JSON.stringify(harness.events)).not.toContain("private git diagnostic");
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
-});
 
 effectIt.effect("recovers an abandoned failed turn before continuing its native conversation", () =>
   Effect.gen(function* () {
@@ -2468,7 +2454,6 @@ effectIt.effect("does not start another turn when abandoned-turn cleanup fails",
   }),
 );
 
-describe.skip("Needs worktree recreation (ThreadWorktreeRestore, Git), which is not in this build.", () => {
 effectIt.effect.each(["cleanup-first", "startup-first"])(
   "coordinates provider startup with %s",
   (order) =>
@@ -2554,7 +2539,6 @@ effectIt.effect.each(["cleanup-first", "startup-first"])(
       );
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
-});
 
 // regression: #12341 a turn start overlapping a checkpoint restore wrote into the checkout
 // The filesystem is synchronous so the turn start either reaches the provider or parks on the
