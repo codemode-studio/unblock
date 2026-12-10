@@ -2,6 +2,7 @@ import * as NodeHttp from "node:http";
 import * as NodeNet from "node:net";
 import * as NodePath from "node:path";
 
+import { MachineId } from "@ade/contracts/machine";
 import { serialization } from "@ade/contracts/rpc";
 import * as Kernel from "@ade/kernel";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
@@ -15,6 +16,7 @@ import * as Schema from "effect/Schema";
 import * as RpcServer from "effect/rpc/RpcServer";
 
 import * as FileSecretStore from "./FileSecretStore.ts";
+import * as Identity from "./identity.ts";
 import * as NodeExtensionLoader from "./NodeExtensionLoader.ts";
 import { resolvePaths, runDirectoryExists } from "./paths.ts";
 import * as RecursiveWatch from "./RecursiveWatch.ts";
@@ -59,10 +61,16 @@ export const serve = Effect.gen(function* () {
   yield* claimSocket(paths);
   yield* fs.makeDirectory(NodePath.dirname(paths.database), { recursive: true });
   yield* NodeExtensionLoader.linkHostPackages(paths.spacePackages, paths.builtinExtensions);
+  const key = yield* Identity.load(paths.kernelKey);
 
   return yield* Layer.launch(
     Kernel.layer.pipe(
       Layer.provide(Layer.succeed(Kernel.Rpc.TransportCaller, Kernel.Rpc.localUser)),
+      Layer.provide(
+        Layer.succeed(Kernel.MachineIdentity.MachineIdentity, {
+          id: Schema.decodeSync(MachineId)(key.id),
+        }),
+      ),
       Layer.provide(RpcServer.layerProtocolSocketServer),
       Layer.provide(serialization),
       Layer.provide(

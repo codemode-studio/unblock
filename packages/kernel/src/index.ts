@@ -15,6 +15,7 @@ export * as Credentials from "./Credentials.ts";
 export * as ExtensionHost from "./ExtensionHost.ts";
 export * as ExtensionLoader from "./ExtensionLoader.ts";
 export * as Http from "./Http.ts";
+export * as MachineIdentity from "./MachineIdentity.ts";
 export * as McpTools from "./McpTools.ts";
 export * as Registry from "./Registry.ts";
 export * as Rpc from "./Rpc.ts";
