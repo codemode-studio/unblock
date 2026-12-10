@@ -18,6 +18,7 @@ import * as RpcServer from "effect/rpc/RpcServer";
 import * as FileSecretStore from "./FileSecretStore.ts";
 import * as Identity from "./identity.ts";
 import * as NodeExtensionLoader from "./NodeExtensionLoader.ts";
+import * as NodeRemoteListener from "./NodeRemoteListener.ts";
 import { resolvePaths, runDirectoryExists } from "./paths.ts";
 import * as RecursiveWatch from "./RecursiveWatch.ts";
 
@@ -72,6 +73,7 @@ export const serve = Effect.gen(function* () {
         }),
       ),
       Layer.provide(Layer.succeed(Kernel.Devices.DevicesConfig, { file: paths.devices })),
+      Layer.provide(NodeRemoteListener.layer(key)),
       Layer.provide(RpcServer.layerProtocolSocketServer),
       Layer.provide(serialization),
       Layer.provide(

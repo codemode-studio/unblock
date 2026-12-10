@@ -40,6 +40,7 @@ import {
   ExtensionLoader,
   MachineIdentity,
   Registry,
+  RemoteListener,
   Rpc,
   Settings,
   Store,
@@ -246,6 +247,11 @@ const devices = Devices.layer.pipe(
     }),
   ),
   Layer.provide(Layer.succeed(Devices.DevicesConfig, { file: "devices.json" })),
+  Layer.provide(
+    Layer.succeed(RemoteListener.RemoteListener, {
+      listen: () => Effect.die("This test does not listen."),
+    }),
+  ),
   Layer.provide(
     Layer.succeed(Settings.SecretStore, {
       read: () => Effect.undefined,

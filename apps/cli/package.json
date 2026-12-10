@@ -17,8 +17,10 @@
     "@effect/platform-node": "catalog:",
     "@effect/sql-sqlite-node": "catalog:",
     "@types/node": "catalog:",
+    "@types/ws": "catalog:",
     "effect": "catalog:",
-    "typescript": "catalog:"
+    "typescript": "catalog:",
+    "ws": "catalog:"
   },
   "devDependencies": {
     "@ade/extension-threads": "workspace:*",

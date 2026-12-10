@@ -25,6 +25,7 @@ import {
   MachineIdentity,
   Registry,
   Remote,
+  RemoteListener,
   Settings,
   Streams,
 } from "../src/index.ts";
@@ -35,7 +36,19 @@ const MACHINE = Schema.decodeSync(MachineId)(newKey());
 const owner: Caller = { who: "person", level: "full-access" };
 const echo = Schema.decodeSync(ExtensionId)("echo");
 
-const kernel = Layer.mergeAll(Commands.layer, Streams.layer, Devices.layer).pipe(
+/** What the kernel's listener was told to hand each connection to. */
+let handOver: Devices.Accept = () => Effect.die("Nothing is listening.");
+
+const listener = Layer.succeed(RemoteListener.RemoteListener, {
+  listen: (_, accept) =>
+    Effect.sync(() => {
+      handOver = accept;
+      return { url: "ws://127.0.0.1:7300/ws" };
+    }),
+});
+
+const kernel = Remote.layer.pipe(
+  Layer.provideMerge(Layer.mergeAll(Commands.layer, Streams.layer, Devices.layer)),
   Layer.provideMerge(Registry.layer),
   Layer.provideMerge(
     Layer.succeed(ExtensionHost.ExtensionHost, {
@@ -45,6 +58,7 @@ const kernel = Layer.mergeAll(Commands.layer, Streams.layer, Devices.layer).pipe
   ),
   Layer.provideMerge(Layer.succeed(MachineIdentity.MachineIdentity, { id: MACHINE })),
   Layer.provide(Layer.succeed(Devices.DevicesConfig, { file: "devices.json" })),
+  Layer.provide(listener),
   Layer.provide(
     Layer.succeed(Settings.SecretStore, {
       read: () => Effect.undefined,
@@ -112,8 +126,9 @@ const readLine = (stream: Duplex) =>
   });
 
 /**
- * A connection the way a transport hands it over after TLS: the kernel's end
- * runs `Remote.accept` and is destroyed when it returns, as the listener does.
+ * A connection the way a transport hands it over after TLS, to what the
+ * kernel gave its listener. The kernel's end is destroyed when that returns,
+ * as the listener does.
  */
 const connect = (open: Open | string, key = newKey()) =>
   Effect.gen(function* () {
@@ -122,7 +137,7 @@ const connect = (open: Open | string, key = newKey()) =>
     for (const event of ["end", "close"]) {
       kernelSide.once(event, () => Deferred.doneUnsafe(closed, Effect.void));
     }
-    const connection: Remote.RemoteConnection = {
+    const connection: RemoteListener.RemoteConnection = {
       peer: key,
       binding: NodeCrypto.randomBytes(5),
       route: "direct",
@@ -131,7 +146,7 @@ const connect = (open: Open | string, key = newKey()) =>
       closed: Deferred.await(closed),
       socket: NodeSocket.fromDuplex(Effect.succeed(kernelSide), { disableReconnects: true }),
     };
-    const served = yield* Remote.accept(connection).pipe(
+    const served = yield* Effect.suspend(() => handOver(connection)).pipe(
       Effect.scoped,
       Effect.ensuring(Effect.sync(() => kernelSide.destroy())),
       Effect.forkChild,
@@ -174,9 +189,14 @@ const redeemAt = (level: Caller["level"]) =>
     return yield* connect({ _tag: "Redeem", code, name: "laptop" });
   });
 
+/** Runs `effect` with echo registered and the kernel listening through `Machine.listen`. */
 const run = <A, E>(effect: Effect.Effect<A, E, Layer.Success<typeof kernel> | Scope.Scope>) =>
   Effect.runPromise(
-    Effect.andThen(registerEcho, effect).pipe(Effect.scoped, Effect.provide(kernel)),
+    Effect.gen(function* () {
+      yield* registerEcho;
+      yield* (yield* machine).listen({ enabled: true, host: "127.0.0.1", port: 7300 });
+      return yield* effect;
+    }).pipe(Effect.scoped, Effect.provide(kernel)),
   );
 
 describe("Remote", () => {

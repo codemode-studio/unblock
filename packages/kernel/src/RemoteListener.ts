@@ -1,0 +1,42 @@
+import type { KeyId, ListenAddress, ListenFailed } from "@ade/contracts/machine";
+import * as Context from "effect/Context";
+import type * as Effect from "effect/Effect";
+import type * as Scope from "effect/Scope";
+import type * as Socket from "effect/socket/Socket";
+
+/**
+ * One connection a transport has authenticated with TLS and read the opening
+ * line of. Nothing in it comes from what the peer said about itself, except
+ * `opening`.
+ */
+export interface RemoteConnection {
+  /** The key the peer proved it holds in the TLS handshake. */
+  readonly peer: KeyId;
+  /** Exporter output of this connection's TLS session, for the pairing phrase. */
+  readonly binding: Uint8Array;
+  /** How the connection arrived, said by the transport, such as "direct". */
+  readonly route: string;
+  /** The peer's opening line, without its newline. */
+  readonly opening: string;
+  /** Writes one line, newline added, before the protocol starts. */
+  readonly reply: (line: string) => Effect.Effect<void>;
+  /** Completes when the peer goes away, or sends anything before it is let in. */
+  readonly closed: Effect.Effect<void>;
+  /** The stream after the opening. Taking it stops `closed` watching for early bytes. */
+  readonly socket: Effect.Effect<Socket.Socket>;
+}
+
+/**
+ * Accepts remote connections on an address and hands each to `accept`, which
+ * owns it until its scope closes. Closing the listener's scope closes every
+ * connection it accepted.
+ */
+export class RemoteListener extends Context.Service<
+  RemoteListener,
+  {
+    readonly listen: (
+      address: ListenAddress,
+      accept: (connection: RemoteConnection) => Effect.Effect<void, never, Scope.Scope>,
+    ) => Effect.Effect<{ readonly url: string }, ListenFailed, Scope.Scope>;
+  }
+>()("ade/kernel/RemoteListener") {}

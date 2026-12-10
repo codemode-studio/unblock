@@ -15,7 +15,7 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { describe, expect, it } from "vite-plus/test";
 
-import { Devices, MachineIdentity, Settings } from "../src/index.ts";
+import { Devices, MachineIdentity, RemoteListener, Settings } from "../src/index.ts";
 
 const newKey = () =>
   Schema.decodeSync(DeviceId)(`ed25519:${NodeCrypto.randomBytes(32).toString("base64url")}`);
@@ -28,6 +28,11 @@ const machines = Schema.decodeSync(ExtensionId)("machines");
 const devicesIn = (files: Map<string, string>) =>
   Devices.layer.pipe(
     Layer.provide(Layer.succeed(MachineIdentity.MachineIdentity, { id: MACHINE })),
+    Layer.provide(
+      Layer.succeed(RemoteListener.RemoteListener, {
+        listen: () => Effect.die("This test does not listen."),
+      }),
+    ),
     Layer.provide(Layer.succeed(Devices.DevicesConfig, { file: "devices.json" })),
     Layer.provide(
       Layer.succeed(Settings.SecretStore, {

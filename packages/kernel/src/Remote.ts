@@ -1,13 +1,5 @@
-import {
-  DeviceId,
-  type KeyId,
-  type ListenAddress,
-  type ListenFailed,
-  Open,
-  type Reply,
-} from "@ade/contracts/machine";
+import { DeviceId, Open, type Reply } from "@ade/contracts/machine";
 import { serialization } from "@ade/contracts/rpc";
-import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -16,50 +8,16 @@ import * as NetAddress from "effect/net/NetAddress";
 import * as Result from "effect/Result";
 import * as RpcServer from "effect/rpc/RpcServer";
 import * as Schema from "effect/Schema";
-import type * as Scope from "effect/Scope";
 import type * as Socket from "effect/socket/Socket";
 import * as SocketServer from "effect/socket/SocketServer";
 
+import type { Commands } from "./Commands.ts";
 import { Devices, refused } from "./Devices.ts";
+import type { ExtensionHost } from "./ExtensionHost.ts";
 import { MachineIdentity } from "./MachineIdentity.ts";
+import type { RemoteConnection } from "./RemoteListener.ts";
 import * as Rpc from "./Rpc.ts";
-
-/**
- * One connection a transport has authenticated with TLS and read the opening
- * line of. Nothing in it comes from what the peer said about itself, except
- * `opening`.
- */
-export interface RemoteConnection {
-  /** The key the peer proved it holds in the TLS handshake. */
-  readonly peer: KeyId;
-  /** Exporter output of this connection's TLS session, for the pairing phrase. */
-  readonly binding: Uint8Array;
-  /** How the connection arrived, said by the transport, such as "direct". */
-  readonly route: string;
-  /** The peer's opening line, without its newline. */
-  readonly opening: string;
-  /** Writes one line, newline added, before the protocol starts. */
-  readonly reply: (line: string) => Effect.Effect<void>;
-  /** Completes when the peer goes away, or sends anything before it is let in. */
-  readonly closed: Effect.Effect<void>;
-  /** The stream after the opening. Taking it stops `closed` watching for early bytes. */
-  readonly socket: Effect.Effect<Socket.Socket>;
-}
-
-/**
- * Accepts remote connections on an address and hands each to `accept`, which
- * owns it until its scope closes. Closing the listener's scope closes every
- * connection it accepted.
- */
-export class RemoteListener extends Context.Service<
-  RemoteListener,
-  {
-    readonly listen: (
-      address: ListenAddress,
-      accept: (connection: RemoteConnection) => Effect.Effect<void, never, Scope.Scope>,
-    ) => Effect.Effect<{ readonly url: string }, ListenFailed, Scope.Scope>;
-  }
->()("ade/kernel/RemoteListener") {}
+import type { Streams } from "./Streams.ts";
 
 const decodeOpen = Schema.decodeUnknownExit(Schema.fromJsonString(Open));
 const isDeviceId = Schema.is(DeviceId);
@@ -111,3 +69,14 @@ export const accept = Effect.fnUntraced(function* (connection: RemoteConnection)
     Effect.raceFirst(ended),
   );
 });
+
+/** Hands the connections that listeners opened through `Machine.listen` accept to `accept`. */
+export const layer = Layer.effectDiscard(
+  Effect.gen(function* () {
+    const devices = yield* Devices;
+    const context = yield* Effect.context<
+      Devices | MachineIdentity | Commands | Streams | ExtensionHost
+    >();
+    yield* devices.serveWith((connection) => accept(connection).pipe(Effect.provide(context)));
+  }),
+);

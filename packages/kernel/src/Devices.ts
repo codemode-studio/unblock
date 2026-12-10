@@ -36,6 +36,7 @@ import * as Stream from "effect/Stream";
 import { rank } from "./Commands.ts";
 import { sameSecret } from "./Credentials.ts";
 import { MachineIdentity } from "./MachineIdentity.ts";
+import { type RemoteConnection, RemoteListener } from "./RemoteListener.ts";
 import { SecretStore } from "./Settings.ts";
 
 const MINUTE = 60_000;
@@ -96,6 +97,9 @@ export class DevicesConfig extends Context.Service<
   }
 >()("ade/kernel/DevicesConfig") {}
 
+/** What serves a remote connection once its transport has authenticated it. */
+export type Accept = (connection: RemoteConnection) => Effect.Effect<void, never, Scope.Scope>;
+
 interface ExtensionIdentity {
   readonly id: ExtensionId;
   readonly manifest: ExtensionManifest;
@@ -119,6 +123,11 @@ export class Devices extends Context.Service<
       open: Open,
       waiting: (reply: Waiting) => Effect.Effect<void>,
     ) => Effect.Effect<Admitted, Refused, Scope.Scope>;
+    /**
+     * Sets what serves the connections `Machine.listen` accepts. Until it is
+     * set, they wait.
+     */
+    readonly serveWith: (accept: Accept) => Effect.Effect<void>;
     /** The SDK service one extension gets: all but `id` need the `devices` capability. */
     readonly forExtension: (extension: ExtensionIdentity) => Machine.Machine["Service"];
     /** For a trial activation: it reads, and changes nothing. */
@@ -153,6 +162,8 @@ const make = Effect.gen(function* () {
   const { id: machine } = yield* MachineIdentity;
   const { file } = yield* DevicesConfig;
   const store = yield* SecretStore;
+  const listener = yield* RemoteListener;
+  const acceptor = yield* Deferred.make<Accept>();
   const changes = yield* PubSub.unbounded<AccessEvent>();
   const writing = yield* Semaphore.make(1);
 
@@ -398,6 +409,10 @@ const make = Effect.gen(function* () {
 
   const service: Machine.Machine["Service"] = {
     id: machine,
+    listen: (address) =>
+      listener.listen(address, (connection) =>
+        Effect.flatMap(Deferred.await(acceptor), (accept) => accept(connection)),
+      ),
     devices,
     requests: pending,
     access: Stream.unwrap(
@@ -539,6 +554,7 @@ const make = Effect.gen(function* () {
       devices: no,
       requests: no,
       access: Stream.fromEffect(no),
+      listen: () => no,
       pair: () => no,
       approve: () => no,
       deny: () => no,
@@ -549,6 +565,7 @@ const make = Effect.gen(function* () {
 
   return Devices.of({
     admit,
+    serveWith: (accept) => Effect.asVoid(Deferred.succeed(acceptor, accept)),
     forExtension: (extension) => (allows(extension) ? service : forbidden(extension)),
     forTrial: (extension) =>
       allows(extension)
@@ -561,6 +578,8 @@ const make = Effect.gen(function* () {
                 const secret = base32(crypto.getRandomValues(new Uint8Array(10)));
                 return { code: `ade1-${fingerprint}-${secret}`, level, expiresAt: now + CODE_LIFE };
               }),
+            listen: ({ host, port }) =>
+              Effect.succeed({ url: `ws://${host.includes(":") ? `[${host}]` : host}:${port}/ws` }),
             approve: (id) => Effect.fail(new RequestNotWaiting({ id })),
             deny: (id) => Effect.fail(new RequestNotWaiting({ id })),
             narrow: (id) => Effect.fail(new DeviceNotFound({ id })),

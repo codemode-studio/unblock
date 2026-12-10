@@ -6,6 +6,8 @@ import type {
   DevicesUnavailable,
   DeviceState,
   LevelTooHigh,
+  ListenAddress,
+  ListenFailed,
   MachineId,
   NotNarrower,
   PairingCode,
@@ -16,6 +18,7 @@ import type {
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import type * as Scope from "effect/Scope";
 import type * as Stream from "effect/Stream";
 
 export class MachineNotAllowed extends Schema.TaggedError<MachineNotAllowed>()(
@@ -43,6 +46,14 @@ export class Machine extends Context.Service<
   Machine,
   {
     readonly id: MachineId;
+    /**
+     * Listens for devices on `address` until the scope closes, which also
+     * ends every connection it accepted. Port 0 picks a free port; the URL
+     * says which.
+     */
+    readonly listen: (
+      address: ListenAddress,
+    ) => Effect.Effect<{ readonly url: string }, MachineNotAllowed | ListenFailed, Scope.Scope>;
     readonly devices: Effect.Effect<
       ReadonlyArray<DeviceState>,
       MachineNotAllowed | DevicesUnavailable

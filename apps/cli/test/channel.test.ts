@@ -6,12 +6,29 @@ import { duplexPair } from "node:stream";
 import * as NodeTLS from "node:tls";
 import * as NodeURL from "node:url";
 
+import { ExtensionId } from "@ade/contracts/extension";
+import { CHANNEL_SUBPROTOCOL, MachineId, Reply } from "@ade/contracts/machine";
+import { KernelRpcs, serialization } from "@ade/contracts/rpc";
+import * as Kernel from "@ade/kernel";
+import * as NodeSocket from "@effect/platform-node/NodeSocket";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as RpcClient from "effect/rpc/RpcClient";
+import * as Schema from "effect/Schema";
+import * as Socket from "effect/socket/Socket";
+import * as Stream from "effect/Stream";
+import * as Queue from "effect/Queue";
+import type * as Scope from "effect/Scope";
+import * as TestClock from "effect/testing/TestClock";
+import { WebSocket } from "ws";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 
 import { certificate } from "../src/channel/certificate.ts";
 import * as Tls from "../src/channel/tls.ts";
+import * as FileSecretStore from "../src/FileSecretStore.ts";
 import * as Identity from "../src/identity.ts";
+import * as NodeRemoteListener from "../src/NodeRemoteListener.ts";
+import { dial } from "./channelClient.ts";
 
 const SCRATCH = NodeURL.fileURLToPath(new URL("../../../.scratch/tmp/", import.meta.url));
 
@@ -123,5 +140,218 @@ describe("the channel's keys and TLS", () => {
 
     expect(String(kernelError)).toContain("no suitable key share");
     expect(String(clientError)).toContain("handshake failure");
+  });
+});
+
+type Connection = Kernel.RemoteListener.RemoteConnection;
+
+/**
+ * Runs `test` with a kernel listening on a free port, whose connections are
+ * put on `accepted`, answered with their own opening line and then held open.
+ */
+const listening = <A, E>(
+  test: (listener: {
+    readonly url: string;
+    readonly kernel: Identity.KeyPair;
+    readonly accepted: Queue.Queue<Connection>;
+  }) => Effect.Effect<A, E, Scope.Scope>,
+) =>
+  Effect.gen(function* () {
+    const kernel = keyAt("kernel.key");
+    const accepted = yield* Queue.unbounded<Connection>();
+    const remote = yield* Kernel.RemoteListener.RemoteListener.pipe(
+      Effect.provide(NodeRemoteListener.layer(kernel)),
+    );
+    const { url } = yield* Effect.orDie(
+      remote.listen({ enabled: true, host: "127.0.0.1", port: 0 }, (connection) =>
+        Effect.gen(function* () {
+          yield* Queue.offer(accepted, connection);
+          yield* connection.reply(connection.opening);
+          yield* connection.closed;
+        }),
+      ),
+    );
+    return yield* test({ url, kernel, accepted });
+  }).pipe(Effect.scoped);
+
+/** A WebSocket that never starts TLS: it opens, or fails with why it could not. */
+const raw = (url: string) =>
+  Effect.tryPromise({
+    try: async () => {
+      const ws = new WebSocket(url, CHANNEL_SUBPROTOCOL);
+      const closed = new Promise<void>((resolve) => ws.once("close", () => resolve()));
+      await once(ws, "open");
+      return { ws, closed };
+    },
+    catch: (error) => (error instanceof Error ? error.message : String(error)),
+  });
+
+describe("the listener", () => {
+  it("hands over a connection with the key TLS proved, its exporter and its opening line, uncompressed", async () => {
+    const result = await Effect.runPromise(
+      listening(({ url, kernel, accepted }) =>
+        Effect.gen(function* () {
+          const client = keyAt("client.key");
+          const channel = yield* Effect.orDie(dial(url, Effect.runSync(Tls.secureContext(client))));
+          yield* channel.send('{"_tag":"Connect"}\n');
+          const connection = yield* Queue.take(accepted);
+          return {
+            kernelSeen: channel.kernel === kernel.id,
+            peer: connection.peer === client.id,
+            route: connection.route,
+            opening: connection.opening,
+            sameBinding: Buffer.from(connection.binding).equals(channel.binding),
+            reply: yield* Effect.orDie(channel.reply),
+            protocol: channel.ws.protocol,
+            extensions: channel.ws.extensions,
+          };
+        }),
+      ),
+    );
+
+    expect(result).toEqual({
+      kernelSeen: true,
+      peer: true,
+      route: "direct",
+      opening: '{"_tag":"Connect"}',
+      sameBinding: true,
+      reply: '{"_tag":"Connect"}',
+      protocol: CHANNEL_SUBPROTOCOL,
+      extensions: "",
+    });
+  });
+
+  it("refuses a client that offers only X25519, an opening past 4 KiB and bytes sent after the opening", async () => {
+    const result = await Effect.runPromise(
+      listening(({ url, accepted }) =>
+        Effect.gen(function* () {
+          const client = keyAt("client.key");
+          const context = Effect.runSync(Tls.secureContext(client));
+          const downgraded = yield* Effect.flip(dial(url, classical(client)));
+          const long = yield* Effect.orDie(dial(url, context));
+          yield* long.send("a".repeat(5000));
+          yield* Effect.promise(() => long.closed);
+          const eager = yield* Effect.orDie(dial(url, context));
+          yield* eager.send('{"_tag":"Connect"}\n{"_tag":"Connect"}\n');
+          yield* Effect.promise(() => eager.closed);
+          return { downgraded, handedOver: yield* Queue.size(accepted) };
+        }),
+      ),
+    );
+
+    expect(result).toEqual({ downgraded: expect.any(String), handedOver: 0 });
+  });
+
+  it("refuses an upgrade to another path or without the channel's subprotocol", async () => {
+    const result = await Effect.runPromise(
+      listening(({ url }) =>
+        Effect.gen(function* () {
+          const context = Effect.runSync(Tls.secureContext(keyAt("client.key")));
+          return {
+            path: yield* Effect.flip(dial(url.replace("/ws", "/other"), context)),
+            protocol: yield* Effect.flip(dial(url, context, "ade.2")),
+          };
+        }),
+      ),
+    );
+
+    expect(result).toEqual({
+      path: "Unexpected server response: 404",
+      protocol: "Unexpected server response: 400",
+    });
+  });
+
+  it("closes the thirty-third connection still opening at once, and each whose opening has not come within ten seconds", async () => {
+    const result = await Effect.runPromise(
+      listening(({ url }) =>
+        Effect.gen(function* () {
+          const waiting = yield* Effect.forEach(Array.from({ length: 32 }), () =>
+            Effect.orDie(raw(url)),
+          );
+          const thirtyThird = yield* Effect.flip(raw(url));
+          yield* TestClock.adjust("10 seconds");
+          yield* Effect.promise(() => Promise.all(waiting.map((connection) => connection.closed)));
+          const afterDeadline = yield* Effect.orDie(raw(url));
+          afterDeadline.ws.terminate();
+          return { thirtyThird, afterDeadline: afterDeadline.ws.protocol };
+        }),
+      ).pipe(Effect.provide(TestClock.layer())),
+    );
+
+    expect(result).toEqual({
+      thirtyThird: expect.stringMatching(/socket hang up|ECONNRESET/),
+      afterDeadline: CHANNEL_SUBPROTOCOL,
+    });
+  });
+
+  it("pairs a device with a code over the channel and serves it the kernel protocol", async () => {
+    const kernelKey = keyAt("kernel.key");
+    const devicesFile = NodePath.join(home, "access", "devices.json");
+    const kernel = Kernel.Remote.layer.pipe(
+      Layer.provideMerge(
+        Layer.mergeAll(Kernel.Commands.layer, Kernel.Streams.layer, Kernel.Devices.layer),
+      ),
+      Layer.provideMerge(Kernel.Registry.layer),
+      Layer.provideMerge(
+        Layer.succeed(Kernel.ExtensionHost.ExtensionHost, {
+          list: Effect.succeed([]),
+          watch: Stream.empty,
+        }),
+      ),
+      Layer.provideMerge(
+        Layer.succeed(Kernel.MachineIdentity.MachineIdentity, {
+          id: Schema.decodeSync(MachineId)(kernelKey.id),
+        }),
+      ),
+      Layer.provide(Layer.succeed(Kernel.Devices.DevicesConfig, { file: devicesFile })),
+      Layer.provide(NodeRemoteListener.layer(kernelKey)),
+      Layer.provide(FileSecretStore.layer),
+    );
+
+    const result = await Effect.runPromise(
+      Effect.gen(function* () {
+        const machine = (yield* Kernel.Devices.Devices).forExtension({
+          id: Schema.decodeSync(ExtensionId)("machines"),
+          manifest: { name: "machines", version: "1", capabilities: ["devices"] },
+        });
+        const { url } = yield* machine.listen({ enabled: true, host: "127.0.0.1", port: 0 });
+        const { code } = yield* machine.pair({
+          level: "read-only",
+          by: { who: "person", level: "full-access" },
+        });
+        const client = keyAt("client.key");
+        const channel = yield* Effect.orDie(dial(url, Effect.runSync(Tls.secureContext(client))));
+        yield* channel.send(`${JSON.stringify({ _tag: "Redeem", code, name: "laptop" })}\n`);
+        const reply = Schema.decodeUnknownSync(Schema.fromJsonString(Reply))(
+          yield* Effect.orDie(channel.reply),
+        );
+        const socket = yield* NodeSocket.fromDuplex(Effect.succeed(channel.tls), {
+          disableReconnects: true,
+        });
+        const protocol = yield* Layer.build(
+          RpcClient.layerProtocolSocket().pipe(
+            Layer.provide(serialization),
+            Layer.provide(Layer.succeed(Socket.Socket, socket)),
+          ),
+        );
+        const rpc = yield* RpcClient.make(KernelRpcs).pipe(Effect.provideContext(protocol));
+        return {
+          reply,
+          commands: yield* rpc["command.list"](),
+          fileMode: NodeFS.statSync(devicesFile).mode & 0o777,
+        };
+      }).pipe(Effect.scoped, Effect.provide(kernel)),
+    );
+
+    expect(result).toEqual({
+      reply: {
+        _tag: "Accepted",
+        machine: keyAt("kernel.key").id,
+        device: keyAt("client.key").id,
+        level: "read-only",
+      },
+      commands: [],
+      fileMode: 0o600,
+    });
   });
 });
