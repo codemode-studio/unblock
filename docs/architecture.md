@@ -522,7 +522,10 @@ export class KernelRpcs extends RpcGroup.make(
   ceiling is per connection: the device's level, as
   `{ who: "person", level, device }`, and changing it ends the connection. A
   caller sent by a client can only lower the level, and the identity a client
-  claims counts only on the local user's transport.
+  claims counts only on the local user's transport. On the WebSocket a client
+  may only narrow `who` from a person to an agent, never set `thread`,
+  `space` or `device`; `ade mcp --machine` does, so the kernel holds a remote
+  MCP session to the commands exposed to agents.
 - **The kernel's HTTP server** listens on 127.0.0.1 only, on a free port
   chosen at start, and is a service the host provides (`apps/cli` gives it
   Node's). Its ceiling for a request is the caller of the bearer token the
@@ -1205,7 +1208,7 @@ How a device gets paired, easiest first:
 - **Approve it from a device you already use.** A new device that can see the
   machine (on the tailnet or the local network) asks to connect, and the
   request appears in an app that is already linked, or in `ade approve` on the
-  machine. Both screens show a short phrase, and the person approves only when
+  machine. Both screens show a phrase, and the person approves only when
   they match: without it, anyone in the middle on the local network could be
   approved. No code to type. Being signed in to the same Tailscale account
   makes the request possible; it is never enough by itself.
@@ -1241,19 +1244,47 @@ handoff and computers are not.
   bytes. It lives in memory for five minutes, is compared in constant time
   and deleted on first use, and every invalid code gets the same refusal. The
   client sends a code only to a kernel whose key matches its fingerprint.
-- **A request** waits at most five minutes, at most four at once and one per
-  key. The phrase is base32 of five bytes of the TLS exporter
-  `EXPORTER-ade-pairing-phrase`, shown as `XXXX-XXXX`; each side derives it
-  from its own session and the kernel never sends it, so someone in the middle
-  runs two sessions and shows two phrases.
-- **Limits.** At most 32 connections in their handshake or opening at once,
-  ten seconds to a whole opening line, 256 KiB WebSocket messages with no
-  compression, 16 connections per device and 256 in all.
+  A code never goes on a command line, where another local user could read
+  it: `ade pair` prints it on its own line and the command without it, and
+  `ade connect <address>` takes it from `ADE_PAIRING_CODE`, from stdin when
+  that is not a terminal, or from a prompt on stderr that does not echo.
+- **A request** waits at most five minutes, at most eight at once, two per
+  remote address and one per key; none is pushed out to make room. The
+  phrase is base32 of eight bytes of the TLS exporter
+  `EXPORTER-ade-pairing-phrase`, shown as `XXXX-XXXX-XXXX-X` (the last letter
+  holds four bits); each side derives it from its own session and the kernel
+  never sends it, so someone in the middle runs two sessions and shows two
+  phrases, and 64 bits leave no phrase to grind for. `machines.devices` and
+  `machines.access` show a waiting request to every reader, and its phrase
+  only to a caller at full access, the only one who may approve it. An
+  approval takes the request out of the waiting set before it is saved, so
+  a request ends one way.
+- **Names.** A device's or machine's name holds no control, format
+  (bidirectional or invisible) or separator characters, at the opening and
+  in `devices.json`, and the `ade` command escapes those characters in
+  anything it prints from another machine.
+- **Who granted.** A device keeps `grantedBy` (`local` or the approving
+  device) and `granter { who, device, thread }`, so a device an agent paired
+  names that agent's thread.
+- **Limits.** The listener refuses any upgrade carrying an `Origin`, since
+  only web pages send one. A connection counts as pending from its TCP
+  accept until the kernel takes its stream or it closes, at most 32 in all
+  and 8 per remote address; the address is for limiting only, and a tunnel
+  in front makes everyone one address. Five seconds for the upgrade request,
+  three from the upgrade to the end of the TLS handshake, ten to a whole
+  opening line, one for a closing connection's close handshake. At most 288
+  sockets, 256 KiB WebSocket messages with no compression, 16 connections
+  per device and 256 in all. A `machines.access` subscriber has 256 events
+  of buffer, and one that falls behind gets a fresh snapshot instead. The
+  client gives a machine ten seconds to take the WebSocket, finish TLS and
+  answer the opening (the wait for a person after `Waiting` is longer), and
+  Ctrl-C or SIGTERM ends it at any point.
 - **On disk.** `<home>/access/devices.json` holds the devices (0600 in a 0700
-  folder, written only by `Devices`); one that does not decode refuses every
-  connection and is never overwritten. The `ade` client keeps its own key in
-  `<home>/identity/client.key`, apart from the kernel's, and the machines it
-  paired with, each pinned to its key, in `<home>/machines.json`.
+  folder, written only by `Devices`); one that does not decode, or that other
+  users can reach, refuses every connection and is never overwritten. The
+  `ade` client keeps its own key in `<home>/identity/client.key`, apart from
+  the kernel's, and the machines it paired with, each pinned to its key, in
+  `<home>/machines.json`, one record per machine and per address.
 
 ### Kernel links
 
