@@ -48,6 +48,7 @@ export * from "./adeProjectFile.ts";
 export * from "./editor.ts";
 export * from "./project.ts";
 export * from "./workspaceFolders.ts";
+export * from "./review.ts";
 export * from "./browserImport.ts";
 export * from "./browserProfile.ts";
 export * from "./device.ts";

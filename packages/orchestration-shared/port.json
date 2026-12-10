@@ -151,6 +151,16 @@
       "patch": "Reads a bare ade_* tool name before stripping an ade prefix: the renamed server and tool prefix are both ade."
     },
     {
+      "upstream": "packages/shared/src/t3ProjectFile.test.ts",
+      "local": "src/adeProjectFile.test.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "packages/shared/src/t3ProjectFile.ts",
+      "local": "src/adeProjectFile.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
       "upstream": "packages/shared/src/agentAwareness.test.ts",
       "local": "src/agentAwareness.test.ts",
       "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
@@ -311,6 +321,16 @@
       "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
     },
     {
+      "upstream": "packages/shared/src/filePreview.test.ts",
+      "local": "src/filePreview.test.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "packages/shared/src/filePreview.ts",
+      "local": "src/filePreview.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
       "upstream": "packages/shared/src/git.test.ts",
       "local": "src/git.test.ts",
       "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
@@ -378,6 +398,11 @@
     {
       "upstream": "packages/shared/src/keybindings.ts",
       "local": "src/keybindings.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "packages/shared/src/legacyTextEncoding.ts",
+      "local": "src/legacyTextEncoding.ts",
       "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
     },
     {

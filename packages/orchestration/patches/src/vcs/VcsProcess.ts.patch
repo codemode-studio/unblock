@@ -1,0 +1,69 @@
+--- a/src/vcs/VcsProcess.ts
++++ b/src/vcs/VcsProcess.ts
+@@ -24,7 +24,6 @@ import {
+   VcsProcessTimeoutError,
+ } from "@ade/orchestration-contracts";
+ import * as HostProcess from "@ade/orchestration-shared/HostProcess";
+-import type { SourceControlProcessInput } from "@ade/source-control-core/server/SourceControlHost";
+ 
+ import { gitCommandDuration, gitCommandsTotal, withMetrics } from "../observability/Metrics.ts";
+ import * as ProcessRunner from "../processRunner.ts";
+@@ -44,9 +43,9 @@ export interface VcsProcessInput {
+   readonly maxOutputBytes?: number;
+   readonly outputMode?: ProcessRunner.ProcessRunInput["outputMode"];
+   readonly appendTruncationMarker?: boolean;
+-  readonly classifyFailure?: SourceControlProcessInput["classifyFailure"];
++  readonly classifyFailure?: (stderr: string) => VcsProcessExitFailureKind | null;
+   readonly notFoundDetail?: string;
+-  readonly concurrency?: SourceControlProcessInput["concurrency"];
++  readonly concurrency?: { readonly key: string; readonly limit: number };
+ }
+ 
+ export interface VcsProcessOutput {
+@@ -170,6 +169,29 @@ export const serverGitConfigEnv = (env: NodeJS.ProcessEnv, platform: NodeJS.Plat
+   return added;
+ };
+ 
++/**
++ * Every Git command this service runs is ADE's own bookkeeping: checkpoints and the reads around
++ * them. It starts none of the repository's hooks, file or configured, and signs nothing.
++ */
++const BOOKKEEPING_GIT_CONFIG = [
++  ["core.hooksPath", "/dev/null"],
++  ["core.fsmonitor", "false"],
++  ["hook.reference-transaction.enabled", "false"],
++  ["hook.post-index-change.enabled", "false"],
++  ["hook.post-checkout.enabled", "false"],
++  ["hook.pre-auto-gc.enabled", "false"],
++  ["commit.gpgSign", "false"],
++  ["tag.gpgSign", "false"],
++] as const;
++
++export const bookkeepingGitConfigEnv = (env: NodeJS.ProcessEnv, platform: NodeJS.Platform) => {
++  const added: NodeJS.ProcessEnv = {};
++  for (const [key, value] of BOOKKEEPING_GIT_CONFIG) {
++    Object.assign(added, gitConfigEnv({ ...env, ...added }, key, value, platform));
++  }
++  return added;
++};
++
+ const REPOSITORY_SELECTORS = new Set([
+   "GIT_DIR",
+   "GIT_WORK_TREE",
+@@ -279,6 +301,16 @@ export const make = Effect.gen(function* () {
+           ...(input.command === "git" ? { LANGUAGE: "C" } : {}),
+           ...input.env,
+           ...serverGitConfigEnv({ ...process.env, ...input.env }, hostPlatform),
++          ...(input.command === "git"
++            ? bookkeepingGitConfigEnv(
++                {
++                  ...process.env,
++                  ...input.env,
++                  ...serverGitConfigEnv({ ...process.env, ...input.env }, hostPlatform),
++                },
++                hostPlatform,
++              )
++            : {}),
+         },
+         timeout: input.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+         maxOutputBytes: input.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES,

@@ -13,7 +13,8 @@
     "@t3tools/source-control-definitions": "@ade/source-control-definitions",
     "effect-acp": "@ade/effect-acp",
     "@t3tools/provider-testing": "@ade/provider-testing",
-    "effect-codex-app-server": "@ade/effect-codex-app-server"
+    "effect-codex-app-server": "@ade/effect-codex-app-server",
+    "@t3tools/source-control-core": "@ade/source-control-core"
   },
   "renames": [
     {
@@ -114,6 +115,11 @@
       "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
     },
     {
+      "upstream": "apps/server/src/auth/serverInternalPaths.ts",
+      "local": "src/auth/serverInternalPaths.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
       "upstream": "apps/server/src/checkpointing/Diffs.test.ts",
       "local": "src/checkpointing/Diffs.test.ts",
       "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
@@ -146,6 +152,11 @@
     {
       "upstream": "apps/server/src/claudeModelOptions.ts",
       "local": "src/claudeModelOptions.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/git/remoteRefs.ts",
+      "local": "src/git/remoteRefs.ts",
       "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
     },
     {
@@ -516,8 +527,7 @@
     {
       "upstream": "apps/server/src/orchestration-v2/ProviderEventIngestor.test.ts",
       "local": "src/orchestration-v2/ProviderEventIngestor.test.ts",
-      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136",
-      "patch": "Skips two worktree-branch cases: they need a real Git driver."
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
     },
     {
       "upstream": "apps/server/src/orchestration-v2/ProviderEventIngestor.ts",
@@ -3277,6 +3287,126 @@
       "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
     },
     {
+      "upstream": "apps/server/src/vcs/CheckoutCloner.ts",
+      "local": "src/vcs/CheckoutCloner.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136",
+      "patch": "No native dependency: drops the macOS clonefile branch through ffi-rs, so there is no cloner and the copy-on-write worktree cache stays off."
+    },
+    {
+      "upstream": "apps/server/src/vcs/GitVcsDriver.test.ts",
+      "local": "src/vcs/GitVcsDriver.test.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136",
+      "patch": "Drops the process-launcher case: the server's process launcher is not in this build."
+    },
+    {
+      "upstream": "apps/server/src/vcs/GitVcsDriver.ts",
+      "local": "src/vcs/GitVcsDriver.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136",
+      "patch": "Cut edge: inlines isMissingExecutable from source-control-core (code hosts are not in this build)."
+    },
+    {
+      "upstream": "apps/server/src/vcs/GitVcsDriverCore.test.ts",
+      "local": "src/vcs/GitVcsDriverCore.test.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/vcs/GitVcsDriverCore.ts",
+      "local": "src/vcs/GitVcsDriverCore.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/vcs/VcsAutomaticFetchInterval.ts",
+      "local": "src/vcs/VcsAutomaticFetchInterval.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/vcs/VcsDriver.ts",
+      "local": "src/vcs/VcsDriver.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/vcs/VcsDriverRegistry.test.ts",
+      "local": "src/vcs/VcsDriverRegistry.test.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/vcs/VcsDriverRegistry.ts",
+      "local": "src/vcs/VcsDriverRegistry.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/vcs/VcsProcess.test.ts",
+      "local": "src/vcs/VcsProcess.test.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/vcs/VcsProcess.ts",
+      "local": "src/vcs/VcsProcess.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136",
+      "patch": "Safety: every Git command this service runs is ADE's bookkeeping, so it runs with hooks off (hooks path, the events it can fire, fsmonitor) and signing off. Cut edge: inlines the two option types it named from source-control-core."
+    },
+    {
+      "upstream": "apps/server/src/vcs/VcsProjectConfig.ts",
+      "local": "src/vcs/VcsProjectConfig.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/vcs/checkpointCaptureIndex.ts",
+      "local": "src/vcs/checkpointCaptureIndex.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/vcs/gitIndexStat.test.ts",
+      "local": "src/vcs/gitIndexStat.test.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/vcs/gitIndexStat.ts",
+      "local": "src/vcs/gitIndexStat.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/vcs/gitRefs.ts",
+      "local": "src/vcs/gitRefs.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/vcs/removeEmptyDirectory.ts",
+      "local": "src/vcs/removeEmptyDirectory.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/vcs/testing/GitVcsDriverCore.fixture.sh",
+      "local": "src/vcs/testing/GitVcsDriverCore.fixture.sh",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136",
+      "patch": "Names: reads the log path from ADE_TEST_SSH_ASKPASS_LOG, as the renamed test sets it."
+    },
+    {
+      "upstream": "apps/server/src/vcs/testing/VcsDriverContractHarness.ts",
+      "local": "src/vcs/testing/VcsDriverContractHarness.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/vcs/worktreeCheckoutCache.test.ts",
+      "local": "src/vcs/worktreeCheckoutCache.test.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/vcs/worktreeCheckoutCache.ts",
+      "local": "src/vcs/worktreeCheckoutCache.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/vcs/worktreeRemoval.ts",
+      "local": "src/vcs/worktreeRemoval.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/workspace/KnownWorkspaces.ts",
+      "local": "src/workspace/KnownWorkspaces.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
       "upstream": "apps/server/src/workspace/TaskFolderStore.ts",
       "local": "src/workspace/TaskFolderStore.ts",
       "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
@@ -3444,6 +3574,11 @@
       "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
     },
     {
+      "upstream": "apps/server/src/sourceControl/sourceControlDefinitions.ts",
+      "local": "src/sourceControl/sourceControlDefinitions.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
       "upstream": "apps/server/src/sourceControl/threadPullRequests.ts",
       "local": "src/sourceControl/threadPullRequests.ts",
       "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
@@ -3466,31 +3601,6 @@
     {
       "upstream": "apps/server/src/usage/UsageLimitSources.ts",
       "local": "src/usage/UsageLimitSources.ts",
-      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
-    },
-    {
-      "upstream": "apps/server/src/vcs/GitVcsDriver.ts",
-      "local": "src/vcs/GitVcsDriver.ts",
-      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
-    },
-    {
-      "upstream": "apps/server/src/vcs/VcsDriver.ts",
-      "local": "src/vcs/VcsDriver.ts",
-      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
-    },
-    {
-      "upstream": "apps/server/src/vcs/VcsDriverRegistry.ts",
-      "local": "src/vcs/VcsDriverRegistry.ts",
-      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
-    },
-    {
-      "upstream": "apps/server/src/vcs/VcsProcess.ts",
-      "local": "src/vcs/VcsProcess.ts",
-      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
-    },
-    {
-      "upstream": "apps/server/src/vcs/VcsProjectConfig.ts",
-      "local": "src/vcs/VcsProjectConfig.ts",
       "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
     },
     {

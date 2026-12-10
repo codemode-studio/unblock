@@ -147,6 +147,7 @@ export default defineConfig({
         files: PORTED.filter((file) => file.startsWith("packages/orchestration/")),
         rules: {
           "eslint/no-await-in-loop": "off",
+          "eslint/no-control-regex": "off",
           "eslint/no-shadow": "off",
           "eslint/no-underscore-dangle": "off",
           "oxc/no-map-spread": "off",
@@ -156,6 +157,7 @@ export default defineConfig({
           "unicorn/no-array-sort": "off",
           "unicorn/prefer-array-find": "off",
           "unicorn/prefer-set-has": "off",
+          "unicorn/prefer-string-starts-ends-with": "off",
         },
       },
     ],

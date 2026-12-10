@@ -12,9 +12,11 @@ export interface ServerDerivedPaths {
   readonly dbPath: string;
   readonly settingsPath: string;
   readonly worktreesDir: string;
+  readonly worktreeCheckoutCacheDir: string;
   readonly attachmentsDir: string;
   readonly logsDir: string;
   readonly providerLogsDir: string;
+  readonly secretsDir: string;
 }
 
 export class ServerConfig extends Context.Service<
@@ -31,9 +33,11 @@ export const deriveServerPaths = Effect.fn(function* (baseDir: string) {
     dbPath: join(stateDir, "statev2.sqlite"),
     settingsPath: join(stateDir, "settings.json"),
     worktreesDir: join(baseDir, "worktrees"),
+    worktreeCheckoutCacheDir: join(baseDir, "caches", "worktree-checkouts"),
     attachmentsDir: join(stateDir, "attachments"),
     logsDir,
     providerLogsDir: join(logsDir, "provider"),
+    secretsDir: join(stateDir, "secrets"),
   } satisfies ServerDerivedPaths;
 });
 

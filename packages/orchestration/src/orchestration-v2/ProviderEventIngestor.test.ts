@@ -2,7 +2,7 @@
 // at commit c3c0c17bf48d490379badcf65b8960048fc29136.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
-import { assert, describe, it } from "@effect/vitest";
+import { assert, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
@@ -1535,7 +1535,6 @@ layer("ProviderEventIngestorV2", (it) => {
     }),
   );
 
-  describe.skip("Needs a real Git driver for worktree branches, which is not in this build.", () => {
   it.effect.each([{ parentMoved: false, failure: null, temporaryBranch: "ade/abcd1234" }])(
     "rechecks a pending native child's branch after the rename scan: %j",
     ({ parentMoved, failure, temporaryBranch }) =>
@@ -1665,10 +1664,8 @@ layer("ProviderEventIngestorV2", (it) => {
         assert.deepEqual(yield* ingestor.ingestNormalized(creationInput), []);
       }),
   );
-  });
 
   // regression: #20079 the renamed-branch correction must not rewrite a child that needs none
-  describe.skip("Needs a real Git driver for worktree branches, which is not in this build.", () => {
   it.effect.each(["explicit"])(
     "preserves a native child's branch when the checkout needs no correction: %s",
     (scenario) =>
@@ -1732,7 +1729,6 @@ layer("ProviderEventIngestorV2", (it) => {
         assert.equal(gitReads, 1);
       }),
   );
-  });
 
   it.effect("updates provider child metadata without recreating its saved thread", () =>
     Effect.gen(function* () {

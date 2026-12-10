@@ -1,0 +1,42 @@
+--- a/src/vcs/GitVcsDriver.ts
++++ b/src/vcs/GitVcsDriver.ts
+@@ -14,6 +14,7 @@ import * as FileSystem from "effect/FileSystem";
+ import * as Layer from "effect/Layer";
+ import * as Option from "effect/Option";
+ import * as Path from "effect/Path";
++import * as PlatformError from "effect/PlatformError";
+ import * as Schema from "effect/Schema";
+ import { ChildProcessSpawner } from "effect/process";
+ 
+@@ -21,6 +22,7 @@ import {
+   GitCommandError,
+   VcsCheckpointStorageError,
+   VcsProcessExitError,
++  VcsProcessSpawnError,
+   VcsRepositoryDetectionError,
+   VcsUnsupportedOperationError,
+   type VcsSwitchRefInput,
+@@ -45,7 +47,6 @@ import {
+   type VcsStatusResult,
+   type WorktreeSubmodules,
+ } from "@ade/orchestration-contracts";
+-import { isMissingExecutable } from "@ade/source-control-core/server/discovery";
+ import * as HostProcess from "@ade/orchestration-shared/HostProcess";
+ import { quoteGitPatchPath } from "@ade/orchestration-shared/gitPatchPath";
+ import {
+@@ -711,6 +712,15 @@ const hasStderrLine = (stderr: string, prefixes: ReadonlyArray<string>) =>
+ /** Operation of the error raised when Git cannot say whether a cwd is a work tree. */
+ export const WORK_TREE_PROBE_OPERATION = "GitVcsDriver.probeWorkTree";
+ 
++const isVcsProcessSpawnError = Schema.is(VcsProcessSpawnError);
++
++/** The spawner checks cwd first, so ChildProcess NotFound identifies the executable. */
++const isMissingExecutable = (error: unknown): boolean =>
++  isVcsProcessSpawnError(error) &&
++  PlatformError.isPlatformError(error.cause) &&
++  error.cause.reason._tag === "NotFound" &&
++  error.cause.reason.module === "ChildProcess";
++
+ const gitCommand = Effect.fn("GitVcsDriver.gitCommand")(
+   (
+     process: VcsProcess.VcsProcess["Service"],
