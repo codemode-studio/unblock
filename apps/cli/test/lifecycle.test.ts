@@ -364,6 +364,35 @@ export default Extension.make({
     }).toEqual({ last: 2, warningsOnly: true, followed: true, exited: 130 });
   });
 
+  it("logs a local client that goes away mid-stream at debug, and keeps serving", async () => {
+    const follow = spawnUn(a, ["logs", "--follow", "--lines", "0"]);
+    const followed = new Promise<string>((resolve) =>
+      NodeReadline.createInterface({ input: follow.stdout! }).on("line", (line) => {
+        if (line.includes('message="Local connection ended" reason=') || /level=ERROR/.test(line))
+          resolve(line);
+      }),
+    );
+    const followExited = new Promise((resolve) => follow.once("close", resolve));
+    const watch = spawnUn(a, ["watch", "machines.access"]);
+    const watchExited = new Promise((resolve) => watch.once("close", resolve));
+    await new Promise((resolve) =>
+      NodeReadline.createInterface({ input: watch.stdout! }).once("line", resolve),
+    );
+    process.kill(watch.pid!, "SIGTERM");
+    await watchExited;
+    const line = await followed;
+    follow.kill("SIGINT");
+    await followExited;
+    const after = await un(a, "run", "themes.list");
+    const errors = (await un(a, "logs", "--level", "error")).stdout.split("\n").filter(Boolean);
+
+    expect({ line: line.replace(/^.*level=(\w+).*$/, "$1"), errors, after: after.code }).toEqual({
+      line: "DEBUG",
+      errors: [],
+      after: 0,
+    });
+  });
+
   it("lets only a person at full access on this machine stop the kernel: never a paired device, a thread's agent, an agent or a lower level", async () => {
     const local = await run(
       a,

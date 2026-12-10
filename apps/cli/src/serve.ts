@@ -14,9 +14,12 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
+import * as Predicate from "effect/Predicate";
 import * as References from "effect/References";
 import * as Schema from "effect/Schema";
 import * as RpcServer from "effect/rpc/RpcServer";
+import * as Socket from "effect/socket/Socket";
+import * as SocketServer from "effect/socket/SocketServer";
 
 import * as FileSecretStore from "./FileSecretStore.ts";
 import * as Identity from "./identity.ts";
@@ -58,6 +61,39 @@ const claimSocket = Effect.fnUntraced(function* (paths: ReturnType<typeof resolv
   }
   yield* fs.remove(paths.socket, { force: true });
 });
+
+const clientWentAway = (defect: unknown) => {
+  if (!Socket.isSocketError(defect)) return undefined;
+  const { reason } = defect;
+  if (reason._tag !== "SocketReadError" && reason._tag !== "SocketWriteError") return undefined;
+  const code = Predicate.hasProperty(reason.cause, "code") ? reason.cause.code : undefined;
+  return code === "ECONNRESET" || code === "EPIPE" ? code : undefined;
+};
+
+const localSocketServer = (path: string) =>
+  Layer.effect(
+    SocketServer.SocketServer,
+    Effect.gen(function* () {
+      const server = yield* NodeSocketServer.make({ path });
+      yield* Effect.logInfo(`Kernel listening on ${path}`);
+      return SocketServer.SocketServer.of({
+        ...server,
+        run: (handler) =>
+          server.run((socket) =>
+            handler(socket).pipe(
+              Effect.as("closed"),
+              Effect.catchDefect((defect) => {
+                const code = clientWentAway(defect);
+                return code === undefined ? Effect.die(defect) : Effect.succeed(code);
+              }),
+              Effect.flatMap((reason) =>
+                Effect.logDebug("Local connection ended").pipe(Effect.annotateLogs({ reason })),
+              ),
+            ),
+          ),
+      });
+    }),
+  );
 
 /** What `serve --detach` hears from the kernel it started once that kernel answers on its socket. */
 export const READY = "unblock-kernel-ready";
@@ -123,11 +159,7 @@ export const serve = (options: { readonly version: string; readonly level: Level
       Layer.provide(RecursiveWatch.layer),
       Layer.provide(RpcServer.layerProtocolSocketServer),
       Layer.provide(serialization),
-      Layer.provide(
-        NodeSocketServer.layer({ path: paths.socket }).pipe(
-          Layer.tap(() => Effect.logInfo(`Kernel listening on ${paths.socket}`)),
-        ),
-      ),
+      Layer.provide(localSocketServer(paths.socket)),
     );
 
     yield* Effect.gen(function* () {
