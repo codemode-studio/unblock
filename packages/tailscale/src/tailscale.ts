@@ -6,6 +6,7 @@ import { ExecutionEnvironmentDescriptor } from "@unblock/orchestration-contracts
 import * as HostProcess from "@unblock/orchestration-shared/HostProcess";
 import * as NetService from "@unblock/orchestration-shared/Net";
 import { isLocalLoopbackHost, normalizeHostname } from "@unblock/orchestration-shared/hostClassification";
+import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -36,9 +37,15 @@ const TAILSCALE_PROBE_TIMEOUT = Duration.millis(2_500);
 const tailscaleCommandForPlatform = (platform: NodeJS.Platform): "tailscale" | "tailscale.exe" =>
   platform === "win32" ? "tailscale.exe" : "tailscale";
 
+/** The `tailscale` program to run, when it is not the platform's default name on PATH. */
+export const TailscaleProgram = Context.Reference<string | undefined>(
+  "@unblock/tailscale/TailscaleProgram",
+  { defaultValue: () => undefined },
+);
+
 const TailscaleCommandContext = {
   executable: Schema.Literals(["tailscale", "tailscale.exe"]),
-  subcommand: Schema.Literals(["status", "serve", "debug"]),
+  subcommand: Schema.Literals(["status", "serve", "debug", "whois"]),
   argumentCount: Schema.Number,
 };
 
@@ -246,20 +253,21 @@ export const parseTailscaleStatus = (
     }),
   );
 
-const readTailscaleOutput = Effect.fn("tailscale.readTailscaleOutput")(function* (
-  subcommand: "status" | "serve" | "debug",
+export const readTailscaleOutput = Effect.fn("tailscale.readTailscaleOutput")(function* (
+  subcommand: "status" | "serve" | "debug" | "whois",
   args: readonly string[],
   timeout: Duration.Duration = TAILSCALE_STATUS_TIMEOUT,
 ) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const hostPlatform = yield* HostProcess.Platform;
   const executable = tailscaleCommandForPlatform(hostPlatform);
+  const program = (yield* TailscaleProgram) ?? executable;
   const commandContext = {
     executable,
     subcommand,
     argumentCount: args.length,
   };
-  const command = ChildProcess.make(executable, [...args], {
+  const command = ChildProcess.make(program, [...args], {
     forceKillAfter: TAILSCALE_KILL_GRACE,
   });
   return yield* Effect.gen(function* () {
@@ -408,6 +416,7 @@ const runTailscaleCommand = Effect.fn("tailscale.runTailscaleCommand")(function*
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const hostPlatform = yield* HostProcess.Platform;
   const executable = tailscaleCommandForPlatform(hostPlatform);
+  const program = (yield* TailscaleProgram) ?? executable;
   const commandContext = {
     executable,
     subcommand: "serve" as const,
@@ -416,7 +425,7 @@ const runTailscaleCommand = Effect.fn("tailscale.runTailscaleCommand")(function*
   const timeout = Duration.fromInputUnsafe(timeoutInput);
   return yield* Effect.gen(function* () {
     const child = yield* spawner
-      .spawn(ChildProcess.make(executable, args, { forceKillAfter: TAILSCALE_KILL_GRACE }))
+      .spawn(ChildProcess.make(program, args, { forceKillAfter: TAILSCALE_KILL_GRACE }))
       .pipe(
         Effect.mapError((cause) => new TailscaleCommandSpawnError({ ...commandContext, cause })),
         Effect.catchDefect((cause) =>
