@@ -1,0 +1,415 @@
+import * as NodeChildProcess from "node:child_process";
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
+import * as NodeReadline from "node:readline";
+import * as NodeURL from "node:url";
+
+import * as KernelClient from "@unblock/client";
+import type { Caller } from "@unblock/contracts/caller";
+import * as NodeSocket from "@effect/platform-node/NodeSocket";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import type * as Scope from "effect/Scope";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vite-plus/test";
+
+import * as Identity from "../src/identity.ts";
+import * as KnownMachines from "../src/knownMachines.ts";
+import { socketPaths } from "../src/paths.ts";
+import * as Remote from "../src/remote.ts";
+import "./fakeClaude.ts";
+import "./fakeTailscale.ts";
+
+const REPO = NodeURL.fileURLToPath(new URL("../../../", import.meta.url));
+const MAIN = NodePath.join(REPO, "apps/cli/src/main.ts");
+const SCRATCH = NodePath.join(REPO, ".scratch", "tmp");
+
+interface Ran {
+  readonly code: number | null;
+  readonly stdout: string;
+  readonly stderr: string;
+}
+
+const homes: Array<string> = [];
+
+/** An empty home under `.scratch/tmp`, its kernel stopped and the folder removed after the test. */
+const newHome = (name: string) => {
+  NodeFS.mkdirSync(SCRATCH, { recursive: true });
+  const home = NodeFS.mkdtempSync(NodePath.join(SCRATCH, `lifecycle-${name}-`));
+  homes.push(home);
+  return home;
+};
+
+const spawnUn = (home: string, args: ReadonlyArray<string>, input?: string) => {
+  const child = NodeChildProcess.spawn(process.execPath, [MAIN, ...args], {
+    env: { ...process.env, UNBLOCK_HOME: home, UNBLOCK_MACHINE: "", UNBLOCK_LOG_LEVEL: "" },
+    stdio: [input === undefined ? "ignore" : "pipe", "pipe", "pipe"],
+  });
+  if (input !== undefined) child.stdin!.end(input);
+  return child;
+};
+
+const un = (home: string, ...args: ReadonlyArray<string>) => unWith(home, undefined, ...args);
+
+const unWith = (home: string, input: string | undefined, ...args: ReadonlyArray<string>) =>
+  new Promise<Ran>((resolve) => {
+    const child = spawnUn(home, args, input);
+    let stdout = "";
+    let stderr = "";
+    child.stdout!.on("data", (chunk: Buffer) => (stdout += chunk.toString()));
+    child.stderr!.on("data", (chunk: Buffer) => (stderr += chunk.toString()));
+    child.once("close", (code) => resolve({ code, stdout, stderr }));
+  });
+
+const stopAll = () =>
+  Promise.all(
+    homes.splice(0).map(async (home) => {
+      const stopped = await un(home, "stop");
+      expect(stopped.code, stopped.stderr).toBe(0);
+      NodeFS.rmSync(home, { recursive: true, force: true });
+    }),
+  );
+
+interface Detached {
+  readonly pid: number;
+  readonly home: string;
+  readonly socket: string;
+  readonly log: string;
+}
+
+const detach = async (home: string, ...flags: ReadonlyArray<string>) => {
+  const started = await un(home, "serve", "--detach", ...flags);
+  expect(started.code, started.stderr).toBe(0);
+  return JSON.parse(started.stdout) as Detached;
+};
+
+const writeExtension = (home: string, id: string, source: string, capabilities?: string[]) => {
+  const root = NodePath.join(home, "spaces", "default", "extensions", id);
+  NodeFS.mkdirSync(NodePath.join(root, "src"), { recursive: true });
+  NodeFS.writeFileSync(NodePath.join(root, "src", "index.ts"), source);
+  NodeFS.writeFileSync(
+    NodePath.join(root, "extension.json"),
+    JSON.stringify({ name: id, version: "0.1.0", ...(capabilities && { capabilities }) }),
+  );
+};
+
+const run = <A, E>(
+  home: string,
+  effect: Effect.Effect<A, E, KernelClient.KernelClient | Scope.Scope>,
+) =>
+  Effect.runPromise(
+    effect.pipe(
+      Effect.provide(
+        KernelClient.layerSocket.pipe(
+          Layer.provide(NodeSocket.layerNet({ path: socketPaths(home).socket })),
+        ),
+      ),
+      Effect.scoped,
+    ),
+  );
+
+/**
+ * Opens an MCP session over `un mcp --level full-access` on `home`'s
+ * kernel, runs `use` with a way to make requests, and closes it. A request
+ * answers its result, or undefined when the server answered an error.
+ */
+const overMcp = async <A>(
+  home: string,
+  use: (request: (method: string, params?: object) => Promise<unknown>) => Promise<A>,
+) => {
+  const child = NodeChildProcess.spawn(process.execPath, [MAIN, "mcp", "--level", "full-access"], {
+    env: { ...process.env, UNBLOCK_HOME: home, UNBLOCK_MACHINE: "" },
+    stdio: ["pipe", "pipe", "inherit"],
+  });
+  const exited = new Promise((resolve) => child.once("close", resolve));
+  const replies = new Map<number, (message: { result?: unknown }) => void>();
+  NodeReadline.createInterface({ input: child.stdout! }).on("line", (line) => {
+    const message = JSON.parse(line) as { id?: number; result?: unknown };
+    if (message.id !== undefined) replies.get(message.id)?.(message);
+  });
+  let nextId = 0;
+  const request = (method: string, params: object = {}) =>
+    new Promise<unknown>((resolve) => {
+      nextId += 1;
+      replies.set(nextId, (message) => resolve(message.result));
+      child.stdin!.write(`${JSON.stringify({ jsonrpc: "2.0", id: nextId, method, params })}\n`);
+    });
+  try {
+    await request("initialize", {
+      protocolVersion: "2025-06-18",
+      capabilities: {},
+      clientInfo: { name: "test", version: "0.0.0" },
+    });
+    child.stdin!.write(
+      `${JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" })}\n`,
+    );
+    return await use(request);
+  } finally {
+    child.stdin!.end();
+    child.kill();
+    await exited;
+  }
+};
+
+const stopAs = (caller: Caller) =>
+  Effect.gen(function* () {
+    const kernel = yield* KernelClient.KernelClient;
+    const refused = yield* Effect.flip(kernel["kernel.stop"]({ caller }));
+    return refused._tag === "StopRefused" ? refused.message : refused._tag;
+  });
+
+describe("a kernel in the background", () => {
+  afterEach(stopAll);
+
+  it("starts, reports itself, stops in order through its extensions' scopes, and leaves the home free for the next", async () => {
+    const home = newHome("cycle");
+    const unloaded = NodePath.join(home, "unloaded");
+    writeExtension(
+      home,
+      "parting",
+      `import { Extension } from "@unblock/sdk";
+import * as Effect from "effect/Effect";
+import * as NodeFS from "node:fs";
+
+export default Extension.make({
+  activate: Effect.addFinalizer(() =>
+    Effect.sync(() => NodeFS.writeFileSync(${JSON.stringify(unloaded)}, "unloaded")),
+  ),
+});
+`,
+    );
+
+    const started = await detach(home);
+    const again = await un(home, "serve", "--detach");
+    const running = await un(home, "status", "--json");
+    const report = JSON.parse(running.stdout) as {
+      running: boolean;
+      pid: number;
+      extensions: { active: ReadonlyArray<string> };
+    };
+    const stopped = await un(home, "stop");
+    const unloadedBeforeStopReturned = NodeFS.existsSync(unloaded);
+    const after = await un(home, "status", "--json");
+    const stoppedAgain = await un(home, "stop");
+    const restarted = await detach(home);
+
+    expect({
+      started: { home: started.home, socket: started.socket, log: started.log },
+      again: { code: again.code, stderr: again.stderr },
+      running: {
+        code: running.code,
+        running: report.running,
+        samePid: report.pid === started.pid,
+        parting: report.extensions.active.includes("parting"),
+      },
+      stopped: stopped.code,
+      stoppedSays: stopped.stdout,
+      unloadedBeforeStopReturned,
+      after: { code: after.code, report: JSON.parse(after.stdout) },
+      stoppedAgain: { code: stoppedAgain.code, stdout: stoppedAgain.stdout },
+      restartedElsewhere: restarted.pid !== started.pid,
+    }).toEqual({
+      started: {
+        home,
+        socket: socketPaths(home).socket,
+        log: NodePath.join(home, "logs", "kernel.log"),
+      },
+      again: { code: 1, stderr: `A kernel is already running on ${socketPaths(home).socket}.\n` },
+      running: { code: 0, running: true, samePid: true, parting: true },
+      stopped: 0,
+      stoppedSays: `Stopped the kernel (pid ${started.pid}) on ${home}.\n`,
+      unloadedBeforeStopReturned: true,
+      after: {
+        code: 3,
+        report: {
+          running: false,
+          home,
+          socket: socketPaths(home).socket,
+          log: NodePath.join(home, "logs", "kernel.log"),
+        },
+      },
+      stoppedAgain: { code: 0, stdout: `No kernel is running on ${home}.\n` },
+      restartedElsewhere: true,
+    });
+  });
+
+  it("fails with the kernel's own startup error, and leaves nothing running", async () => {
+    const home = newHome("broken");
+    NodeFS.mkdirSync(NodePath.join(home, "identity"), { mode: 0o755 });
+    NodeFS.chmodSync(NodePath.join(home, "identity"), 0o755);
+
+    const started = await un(home, "serve", "--detach");
+    const status = await un(home, "status");
+
+    expect({ code: started.code, stdout: started.stdout, status: status.code }).toEqual({
+      code: 1,
+      stdout: "",
+      status: 3,
+    });
+    expect(started.stderr).toMatch(
+      /^The kernel didn't start: .*identity can be reached by other users .* Its log is .*kernel\.log\.\n$/,
+    );
+  });
+});
+
+describe("a kernel's log and who may stop it", () => {
+  const SECRET = "vault-token-that-must-stay-out-of-logs";
+  let a: string;
+  let b: string;
+  let code: string;
+  let url: string;
+
+  beforeAll(async () => {
+    a = newHome("a");
+    b = newHome("b");
+    writeExtension(
+      a,
+      "vault",
+      `import { Extension, Setting } from "@unblock/sdk";
+import * as Schema from "effect/Schema";
+
+export default Extension.make({
+  activate: Setting.declare(
+    Setting.make("vault.account", {
+      title: "Account",
+      schema: Schema.Struct({ token: Schema.optional(Setting.Secret) }),
+      default: {},
+    }),
+  ),
+});
+`,
+      ["secrets"],
+    );
+    await detach(a, "--log-level", "debug");
+    const listen = await un(
+      a,
+      "run",
+      "settings.set",
+      "--input",
+      JSON.stringify({
+        id: "machines.listen",
+        value: { enabled: true, host: "127.0.0.1", port: 0 },
+      }),
+    );
+    expect(listen.code, listen.stderr).toBe(0);
+    const secret = await un(
+      a,
+      "run",
+      "settings.set",
+      "--input",
+      JSON.stringify({ id: "vault.account", value: { token: SECRET } }),
+    );
+    expect(secret.code, secret.stderr).toBe(0);
+    const pairing = await un(a, "pair", "--level", "full-access");
+    const [first = "", , ready = ""] = pairing.stdout.trim().split("\n");
+    code = first;
+    url = ready.split(" ").at(-1) ?? "";
+    const connected = await unWith(b, `${code}\n`, "connect", url, "--as", "a");
+    expect(connected.code, connected.stderr).toBe(0);
+    const remote = await un(b, "run", "--machine", "a", "themes.list");
+    expect(remote.code, remote.stderr).toBe(0);
+  });
+
+  afterAll(stopAll);
+
+  it("follows commands, extensions and remote connections at debug, never with a secret or a pairing code", async () => {
+    const log = NodeFS.readFileSync(NodePath.join(a, "logs", "kernel.log"), "utf8");
+    const lines = log.split("\n");
+    const has = (...parts: ReadonlyArray<string>) =>
+      lines.some((line) => parts.every((part) => line.includes(part)));
+
+    expect({
+      secret: log.includes(SECRET),
+      code: log.includes(code),
+      settingsSet: has('message="Command ended"', "command=settings.set", "outcome=ok"),
+      remoteCommand: has('message="Command ended"', "command=themes.list", "device="),
+      vaultLoaded: has('message="Extension loaded"', "extension=vault"),
+      admitted: has('message="Remote connection admitted"', "level=full-access"),
+      ended: has('message="Remote connection ended"'),
+    }).toEqual({
+      secret: false,
+      code: false,
+      settingsSet: true,
+      remoteCommand: true,
+      vaultLoaded: true,
+      admitted: true,
+      ended: true,
+    });
+  });
+
+  it("prints the log's last lines at a level, and follows it until Ctrl-C", async () => {
+    const last = await un(a, "logs", "--lines", "2");
+    const warnings = await un(a, "logs", "--level", "warn");
+
+    const follow = spawnUn(a, ["logs", "--follow", "--lines", "0"]);
+    const exited = new Promise<number | null>((resolve) => follow.once("close", resolve));
+    const lines = NodeReadline.createInterface({ input: follow.stdout! });
+    const followed = new Promise<string>((resolve) =>
+      lines.on("line", (line) => {
+        if (line.includes("command=machines.devices")) resolve(line);
+      }),
+    );
+    await un(a, "run", "machines.devices");
+    const line = await followed;
+    follow.kill("SIGINT");
+
+    expect({
+      last: last.stdout.trim().split("\n").length,
+      warningsOnly: warnings.stdout
+        .split("\n")
+        .filter(Boolean)
+        .every((each) => !/level=(INFO|DEBUG)/.test(each)),
+      followed: line.includes('message="Command'),
+      exited: await exited,
+    }).toEqual({ last: 2, warningsOnly: true, followed: true, exited: 130 });
+  });
+
+  it("lets only a person at full access on this machine stop the kernel: never a paired device, a thread's agent, an agent or a lower level", async () => {
+    const local = await run(
+      a,
+      Effect.all({
+        thread: stopAs({ who: "agent", level: "full-access", thread: "thread:t1" }),
+        agent: stopAs({ who: "agent", level: "full-access" }),
+        lower: stopAs({ who: "person", level: "auto" }),
+      }),
+    );
+    const remote = await Effect.runPromise(
+      Effect.gen(function* () {
+        const machine = yield* KnownMachines.find(NodePath.join(b, "machines.json"), "a");
+        const { client } = yield* Remote.connect({
+          url,
+          key: yield* Identity.load(NodePath.join(b, "identity", "client.key")),
+          pin: { _tag: "Key", id: machine.id },
+          open: { _tag: "Connect" },
+        });
+        const kernel = Context.get(client, KernelClient.KernelClient);
+        const refused = yield* Effect.flip(kernel["kernel.stop"]({}));
+        return refused._tag === "StopRefused" ? refused.message : refused._tag;
+      }).pipe(Effect.scoped),
+    );
+    const mcp = await overMcp(a, async (request) => {
+      const listed = (await request("tools/list")) as { tools: ReadonlyArray<{ name: string }> };
+      const called = (await request("tools/call", { name: "kernel_stop", arguments: {} })) as
+        | { isError?: boolean }
+        | undefined;
+      return {
+        stopTools: listed.tools.filter((tool) => /stop/.test(tool.name)).map((tool) => tool.name),
+        called: called?.isError === true ? "error" : called === undefined ? "refused" : "ran",
+      };
+    });
+    const status = await un(a, "status", "--json");
+
+    expect({ local, remote, stillRunning: status.code, mcp }).toEqual({
+      local: {
+        thread:
+          "A thread's agent cannot stop the kernel it runs in; the person using Unblock does, with `un stop`.",
+        agent: "Only a person can stop the kernel, not an agent; run `un stop`.",
+        lower: "Stopping the kernel needs the full-access level; this caller has auto.",
+      },
+      remote:
+        "A paired device cannot stop this machine's kernel; run `un stop` on the machine itself.",
+      stillRunning: 0,
+      mcp: { stopTools: [], called: "refused" },
+    });
+  });
+});

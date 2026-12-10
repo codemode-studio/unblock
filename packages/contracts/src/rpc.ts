@@ -5,6 +5,7 @@ import * as RpcSerialization from "effect/rpc/RpcSerialization";
 
 import { CommandDescriptor, CommandError, CommandInvocation } from "./command.ts";
 import { ExtensionEvent, ExtensionStatus } from "./extension.ts";
+import { KernelInfo, KernelStop, StopRefused } from "./kernel.ts";
 import { StreamError, StreamItem, StreamSubscription } from "./stream.ts";
 
 export class KernelRpcs extends RpcGroup.make(
@@ -22,6 +23,8 @@ export class KernelRpcs extends RpcGroup.make(
   }),
   Rpc.make("extension.list", { success: Schema.Array(ExtensionStatus) }),
   Rpc.make("extension.watch", { success: ExtensionEvent, stream: true }),
+  Rpc.make("kernel.status", { success: KernelInfo }),
+  Rpc.make("kernel.stop", { payload: KernelStop, error: StopRefused }),
 ) {}
 
 /** Newline-delimited JSON-RPC 2.0, so a client needs no Effect to speak it. */

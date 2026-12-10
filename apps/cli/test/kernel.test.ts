@@ -1887,6 +1887,8 @@ describe("the command line", () => {
           "stream.subscribe": () => Stream.die(crash()),
           "extension.list": () => Effect.die(crash()),
           "extension.watch": () => Stream.die(crash()),
+          "kernel.status": () => Effect.die(crash()),
+          "kernel.stop": () => Effect.die(crash()),
         }),
       ),
       Layer.provide(RpcServer.layerProtocolSocketServer),

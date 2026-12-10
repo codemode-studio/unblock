@@ -38,6 +38,7 @@ import {
   Devices,
   ExtensionHost,
   ExtensionLoader,
+  KernelProcess,
   MachineIdentity,
   Registry,
   RemoteListener,
@@ -628,6 +629,12 @@ describe("ExtensionHost", () => {
     const transport: Caller = { who: "bot", level: "auto", thread: "t1" };
     const served = Rpc.layer.pipe(
       Layer.provide(Layer.succeed(Rpc.TransportCaller, transport)),
+      Layer.provide(
+        Layer.succeed(KernelProcess.KernelProcess, {
+          info: Effect.succeed({ version: "0.0.0", pid: 1, startedAt: 0 }),
+          stop: Effect.void,
+        }),
+      ),
       Layer.provide(RpcServer.layerProtocolSocketServer),
       Layer.provide(serialization),
       Layer.provide(NodeSocketServer.layer({ path: socket })),

@@ -27,6 +27,7 @@ import {
   Commands,
   Devices,
   ExtensionHost,
+  KernelProcess,
   MachineIdentity,
   Registry,
   Remote,
@@ -62,6 +63,12 @@ const kernel = Remote.layer.pipe(
     }),
   ),
   Layer.provideMerge(Layer.succeed(MachineIdentity.MachineIdentity, { id: MACHINE })),
+  Layer.provide(
+    Layer.succeed(KernelProcess.KernelProcess, {
+      info: Effect.succeed({ version: "0.0.0", pid: 1, startedAt: 0 }),
+      stop: Effect.void,
+    }),
+  ),
   Layer.provide(Layer.succeed(Devices.DevicesConfig, { file: "devices.json" })),
   Layer.provide(listener),
   Layer.provide(

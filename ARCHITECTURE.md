@@ -536,11 +536,24 @@ export class KernelRpcs extends RpcGroup.make(
   Rpc.make("stream.subscribe", { payload: StreamSubscription, success: StreamItem, stream: true }),
   Rpc.make("extension.list", { success: Schema.Array(ExtensionStatus) }),
   Rpc.make("extension.watch", { success: ExtensionEvent, stream: true }),
+  Rpc.make("kernel.status", { success: KernelInfo }),
+  Rpc.make("kernel.stop", { payload: KernelStop, error: StopRefused }),
   Rpc.make("view.watch", { success: ViewEvent, stream: true }),
 ) {}
 ```
 
 - The set is fixed and small. Extensions add commands and streams, never RPCs.
+- **`kernel.status` and `kernel.stop` are the kernel's own,** so they answer
+  even when every extension failed to load. `kernel.status` gives the
+  version, pid and start time, which the host provides as `KernelProcess`
+  (`apps/cli` gives Node's). `kernel.stop` ends the kernel through the same
+  scope a stop signal closes: extensions unload in order, listeners close,
+  running threads are left for the next start to recover, and the Unix
+  socket, opened first, closes last, so a kernel that stopped answering has
+  finished stopping. Only a person at full access on the Unix socket may call
+  it: it refuses a remote device, any caller naming a `thread` or a
+  `device`, an agent and a lower level, each with its own sentence. It is not
+  a command, so no MCP session, local or over HTTP, can reach it.
 - Two transports carry it. A WebSocket at `/ws` serves the app on every
   platform, the `un` command on another computer and other kernels; it is a
   listener of its own, off until `machines.listen` turns it on, bound to
@@ -608,8 +621,8 @@ export class KernelRpcs extends RpcGroup.make(
   the fixed level of a hand-added `un mcp`. What the agent is told says only
   that it works in a thread and that `un` gives it the app's commands.
 - `un` is a plain command, not a terminal interface: `un serve`,
-  `un run <command>`, `un watch <stream>`, `un ext list`, `un pair`,
-  `un approve`, `un connect`, `un open`. `--machine <alias|address>` (or
+  `un stop`, `un status`, `un logs`, `un run <command>`, `un watch <stream>`,
+  `un ext list`, `un pair`, `un approve`, `un connect`, `un open`. `--machine <alias|address>` (or
   `UNBLOCK_MACHINE`) points `run`, `watch`, `ext list`, `mcp`, `pair` and `approve`
   at a paired machine, tried at each saved address in turn; what they print
   is the same. `un connect` with no address lists the machines this
@@ -618,6 +631,40 @@ export class KernelRpcs extends RpcGroup.make(
   as Unblock. `un pair` prints the best address for the device, and
   `un approve` each request's route, address and the route's hint. It lists and calls commands,
   so it never falls behind the app or MCP. No terminal interface is planned.
+- **A kernel is started, checked and stopped by its home, never by pid.**
+  `un serve` runs it in the terminal. `un serve --detach` starts it as a
+  process of its own, waits until it answers on its socket (or prints the
+  kernel's own startup error and exits 1), and prints one line of JSON:
+  `pid`, `home`, `socket`, `log`, `version`. A second start on a home whose
+  kernel runs exits 1 saying so. `un stop` calls `kernel.stop` and returns
+  once the socket stops answering; with no kernel running it says so and
+  exits 0, and a kernel still answering after 30 seconds is an error naming
+  its pid and log. `un status` prints one line, or with `--json` one object:
+  `running`, `home`, `socket`, `log`, and when running `pid`, `version`,
+  `startedAt`, `uptimeSeconds`, `extensions` (`active` ids, and `failed`
+  with each error and whether its last good version still runs), `machines`
+  (the listener, routes, and devices paired, connected and waiting) and
+  `threads` (runs in progress and threads waiting for input). Those two come
+  from `machines.status`, `machines.devices` and `threads.list`, and are
+  null when their extension is not loaded. These four act on this home only
+  and take no `--machine`.
+- **Exit codes.** Every `un` command exits 0 on success and 1 when it fails,
+  printing one line to stderr and no stack. Ctrl-C or SIGTERM ends any of
+  them with 130. `un status` exits 3 when no kernel runs on the home.
+- **Logs.** A kernel logs at `info` unless `--log-level` (error, warn, info,
+  debug) says otherwise, or `UNBLOCK_LOG_LEVEL` when the flag is not given.
+  At `debug` it logs each command's start and end with its id, the caller's
+  kind, level, thread and device, its outcome (`ok`, an error's tag,
+  `interrupted`) and duration; each extension's load, reload, removal and
+  failure; and each remote connection's admission or refusal and end. Never a
+  command's input or output, a secret, a pairing code or phrase, or an
+  error's message from a command. In a terminal `un serve` prints Effect's
+  readable format; piped, one logfmt line per entry. A detached kernel
+  appends logfmt lines, and its own stdout and stderr, to
+  `<home>/logs/kernel.log`; past 5 MB it is copied to `kernel.log.1` and
+  emptied in place. `UNBLOCK_LOG_FILE` names that file for the kernel
+  `--detach` starts. `un logs [--lines N] [--level L] [--follow]` prints the
+  end of it, both files read as one, and follows it until Ctrl-C.
 - An agent outside the app (Claude Code in a terminal) uses `un mcp` or
   `un run`. This is how "ask any agent to change Unblock" works.
 - **An outside agent signs in with a level,** which the user grants once:
@@ -1588,8 +1635,10 @@ None of this is built. It follows T3 Code except where noted.
   is a launchd agent on macOS, a systemd user unit on Linux and a scheduled
   task on Windows, managed by `un service install`, `status`, `restart` and
   `uninstall`.
-- **One kernel per home.** It holds an exclusive lock for its lifetime, and a
-  second start exits saying so.
+- **One kernel per home.** Its Unix socket is the lock: a start finds a socket
+  that answers and exits saying so, and removes one left by a kernel that died.
+  This, `un serve --detach`, `un stop`, `un status` and `un logs` are built
+  (see MCP and the `un` command); the service and everything below are not.
 - **It keeps the machine awake while a run is active,** and lets it sleep
   otherwise. Closing a laptop's lid still sleeps it.
 - **After a crash, a restart or an update,** threads pick up where they were
@@ -1612,8 +1661,9 @@ None of this is built. It follows T3 Code except where noted.
 - **No telemetry.** Nothing is sent anywhere, crash reports included; a
   service such as Sentry receiving our errors would be telemetry too. It is
   out of scope for now. What went wrong stays in the logs on the machine.
-- **Logs** are a rotating trace file per kernel with credentials scrubbed, and
-  a Diagnostics page shows live logs, processes and memory.
+- **Logs** are a file per kernel, rotated with one backup, at a level the
+  user chooses and never with a secret (see MCP and the `un` command). A
+  Diagnostics page that shows live logs, processes and memory is not built.
 
 ## Spaces and people
 

@@ -85,6 +85,23 @@ const decodeManifest = Schema.decodeUnknownEffect(Schema.fromJsonString(Extensio
 const deactivate = (active: Active | undefined) =>
   active === undefined ? Effect.void : Scope.close(active.scope, Exit.void);
 
+const logStatus = ({ id, source, state, generation, version, error }: ExtensionStatus) =>
+  (error === undefined
+    ? Effect.logDebug(generation > 1 ? "Extension reloaded" : "Extension loaded")
+    : Effect.logWarning(
+        state === "active"
+          ? `Extension ${id} kept its last good version: ${error}`
+          : `Extension ${id} failed to load: ${error}`,
+      )
+  ).pipe(
+    Effect.annotateLogs({
+      extension: id,
+      source,
+      generation,
+      ...(version === undefined ? {} : { version }),
+    }),
+  );
+
 const make = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -215,6 +232,7 @@ const make = Effect.gen(function* () {
 
   const publish = (id: ExtensionId, next: Loaded) =>
     Effect.sync(() => loaded.set(id, next)).pipe(
+      Effect.andThen(logStatus(next.status)),
       Effect.andThen(PubSub.publish(changes, { _tag: "Updated", status: next.status })),
     );
 
@@ -226,6 +244,7 @@ const make = Effect.gen(function* () {
       if (current === undefined) return;
       yield* deactivate(current.active);
       loaded.delete(id);
+      yield* Effect.logDebug("Extension removed").pipe(Effect.annotateLogs({ extension: id }));
       yield* PubSub.publish(changes, { _tag: "Removed", id });
       return;
     }

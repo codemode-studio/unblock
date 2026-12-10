@@ -34,6 +34,8 @@ import { Argument, Command, Flag } from "effect/cli";
 import * as Identity from "./identity.ts";
 import { chosenMachine, kernelClient, lost } from "./kernel.ts";
 import * as KnownMachines from "./knownMachines.ts";
+import * as Lifecycle from "./lifecycle.ts";
+import { chosenLevel, LEVELS } from "./logFile.ts";
 import { mcp } from "./mcp.ts";
 import { givenCode, typedCode } from "./pairingCode.ts";
 import { resolvePaths } from "./paths.ts";
@@ -119,9 +121,67 @@ const invoke = <A>(id: string, input: unknown, output: Schema.Codec<A, unknown>)
     return yield* Effect.orDie(Schema.decodeUnknownEffect(output)(answer));
   });
 
-const serveCommand = Command.make("serve").pipe(
+const serveCommand = Command.make("serve", {
+  detach: Flag.Boolean("detach").pipe(
+    Flag.withDescription(
+      "Run the kernel in the background, logging to the home's logs/kernel.log, and return once it answers, printing its pid, home, socket and log as JSON.",
+    ),
+    Flag.withDefault(false),
+  ),
+  level: Flag.Literals("log-level", LEVELS).pipe(
+    Flag.withDescription(
+      "The least severe log entries to keep. It wins over UNBLOCK_LOG_LEVEL; info by default.",
+    ),
+    Flag.optional,
+  ),
+}).pipe(
   Command.withDescription("Start the kernel on this machine."),
-  Command.withHandler(() => reported(serve)),
+  Command.withHandler(({ detach, level }) =>
+    Effect.gen(function* () {
+      const chosen = yield* chosenLevel(Option.getOrUndefined(level));
+      if (detach) return yield* Lifecycle.detach({ level: chosen, version: VERSION });
+      return yield* serve({ level: chosen, version: VERSION });
+    }).pipe(reported),
+  ),
+);
+
+const stopCommand = Command.make("stop").pipe(
+  Command.withDescription(
+    "Stop this machine's kernel in order, unloading its extensions, and return once it is gone. Says so when none is running.",
+  ),
+  Command.withHandler(() => reported(Lifecycle.stop)),
+);
+
+const statusCommand = Command.make("status", {
+  json: Flag.Boolean("json").pipe(
+    Flag.withDescription("Print one JSON object instead of a line."),
+    Flag.withDefault(false),
+  ),
+}).pipe(
+  Command.withDescription(
+    `Whether this machine's kernel runs, its pid, uptime, extensions, listeners, devices and runs in progress. Exits ${Lifecycle.NOT_RUNNING} when no kernel runs.`,
+  ),
+  Command.withHandler(({ json }) => reported(Lifecycle.status(json))),
+);
+
+const logsCommand = Command.make("logs", {
+  lines: Flag.Int("lines").pipe(
+    Flag.withDescription("How many of the last lines to print."),
+    Flag.withDefault(50),
+  ),
+  follow: Flag.Boolean("follow").pipe(
+    Flag.withDescription("Keep printing new lines until Ctrl-C."),
+    Flag.withDefault(false),
+  ),
+  level: Flag.Literals("level", LEVELS).pipe(
+    Flag.withDescription("Only lines at this level or more severe."),
+    Flag.withDefault("debug"),
+  ),
+}).pipe(
+  Command.withDescription(
+    "Print the log of this machine's kernel, started with `un serve --detach`.",
+  ),
+  Command.withHandler((options) => reported(Lifecycle.logs(options))),
 );
 
 const parseInput = (input: string) =>
@@ -692,6 +752,9 @@ const cli = Command.make("un").pipe(
   Command.withDescription("The Unblock kernel and its command line."),
   Command.withSubcommands([
     serveCommand,
+    stopCommand,
+    statusCommand,
+    logsCommand,
     runCommand,
     watchCommand,
     mcpCommand,

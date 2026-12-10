@@ -1,4 +1,5 @@
 import type { Caller } from "@unblock/contracts/caller";
+import { StopRefused } from "@unblock/contracts/kernel";
 import { KernelRpcs } from "@unblock/contracts/rpc";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -7,6 +8,7 @@ import * as RpcServer from "effect/rpc/RpcServer";
 
 import { Commands, rank } from "./Commands.ts";
 import { ExtensionHost } from "./ExtensionHost.ts";
+import { KernelProcess } from "./KernelProcess.ts";
 import { Streams } from "./Streams.ts";
 
 /**
@@ -30,12 +32,34 @@ const narrowed = (ceiling: Caller, sent: Caller | undefined): Caller => {
   return { ...ceiling, level, ...(asAgent ? { who: "agent" } : {}) };
 };
 
+/**
+ * Why `caller` may not stop the kernel, if it may not: only a person at full
+ * access on the local user's transport may. A paired device, a thread's agent
+ * and every MCP session (which reaches commands, never this) cannot.
+ */
+const stopRefusal = (ceiling: Caller, caller: Caller) => {
+  if (ceiling !== localUser || caller.device !== undefined) {
+    return "A paired device cannot stop this machine's kernel; run `un stop` on the machine itself.";
+  }
+  if (caller.thread !== undefined) {
+    return "A thread's agent cannot stop the kernel it runs in; the person using Unblock does, with `un stop`.";
+  }
+  if ((caller.who ?? "person") !== "person") {
+    return `Only a person can stop the kernel, not ${caller.who === "agent" ? "an agent" : `the ${caller.who}`}; run \`un stop\`.`;
+  }
+  if (caller.level !== "full-access") {
+    return `Stopping the kernel needs the full-access level; this caller has ${caller.level}.`;
+  }
+  return undefined;
+};
+
 const handlersFor = (ceiling: Caller) =>
   KernelRpcs.toLayer(
     Effect.gen(function* () {
       const commands = yield* Commands;
       const host = yield* ExtensionHost;
       const streams = yield* Streams;
+      const process = yield* KernelProcess;
 
       return KernelRpcs.of({
         "command.list": () => commands.list,
@@ -45,6 +69,11 @@ const handlersFor = (ceiling: Caller) =>
           streams.subscribe(subscription, narrowed(ceiling, caller)),
         "extension.list": () => host.list,
         "extension.watch": () => host.watch,
+        "kernel.status": () => process.info,
+        "kernel.stop": ({ caller }) => {
+          const reason = stopRefusal(ceiling, narrowed(ceiling, caller));
+          return reason === undefined ? process.stop : Effect.fail(new StopRefused({ reason }));
+        },
       });
     }),
   );

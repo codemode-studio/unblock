@@ -9,14 +9,18 @@ import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeSocketServer from "@effect/platform-node/NodeSocketServer";
 import * as SqliteClient from "@effect/sql-sqlite-node/SqliteClient";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
+import * as References from "effect/References";
 import * as Schema from "effect/Schema";
 import * as RpcServer from "effect/rpc/RpcServer";
 
 import * as FileSecretStore from "./FileSecretStore.ts";
 import * as Identity from "./identity.ts";
+import { fileLogger, type Level, toLogLevel } from "./logFile.ts";
 import * as NodeExtensionLoader from "./NodeExtensionLoader.ts";
 import * as NodeRemoteListener from "./NodeRemoteListener.ts";
 import { resolvePaths, runDirectoryExists } from "./paths.ts";
@@ -31,7 +35,7 @@ export class KernelAlreadyRunning extends Schema.TaggedError<KernelAlreadyRunnin
   }
 }
 
-const isListening = (socket: string) =>
+export const isListening = (socket: string) =>
   Effect.promise(
     () =>
       new Promise<boolean>((resolve) => {
@@ -55,18 +59,38 @@ const claimSocket = Effect.fnUntraced(function* (paths: ReturnType<typeof resolv
   yield* fs.remove(paths.socket, { force: true });
 });
 
-export const serve = Effect.gen(function* () {
-  const fs = yield* FileSystem.FileSystem;
-  yield* fs.makeDirectory(resolvePaths().home, { recursive: true });
-  const paths = resolvePaths();
-  yield* claimSocket(paths);
-  yield* fs.makeDirectory(NodePath.dirname(paths.database), { recursive: true });
-  yield* NodeExtensionLoader.linkHostPackages(paths.spacePackages, paths.builtinExtensions);
-  const key = yield* Identity.load(paths.kernelKey);
+/** What `serve --detach` hears from the kernel it started once that kernel answers on its socket. */
+export const READY = "unblock-kernel-ready";
 
-  return yield* Layer.launch(
-    Kernel.layer.pipe(
+/** The file a detached kernel logs to; `serve --detach` sets it for the kernel it starts. */
+export const LOG_FILE_ENV = "UNBLOCK_LOG_FILE";
+
+/**
+ * Runs the kernel until it is asked to stop, through `kernel.stop` or a
+ * signal; both close the same scope, so extensions unload in order. The
+ * socket is opened first and closed last, so a kernel that stopped
+ * answering has finished stopping.
+ */
+export const serve = (options: { readonly version: string; readonly level: Level }) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    yield* fs.makeDirectory(resolvePaths().home, { recursive: true });
+    const paths = resolvePaths();
+    yield* claimSocket(paths);
+    yield* fs.makeDirectory(NodePath.dirname(paths.database), { recursive: true });
+    yield* NodeExtensionLoader.linkHostPackages(paths.spacePackages, paths.builtinExtensions);
+    const key = yield* Identity.load(paths.kernelKey);
+    const stopping = yield* Deferred.make<void>();
+    const startedAt = Date.now();
+
+    const kernel = Kernel.layer.pipe(
       Layer.provide(Layer.succeed(Kernel.Rpc.TransportCaller, Kernel.Rpc.localUser)),
+      Layer.provide(
+        Layer.succeed(Kernel.KernelProcess.KernelProcess, {
+          info: Effect.succeed({ version: options.version, pid: process.pid, startedAt }),
+          stop: Deferred.succeed(stopping, undefined).pipe(Effect.asVoid),
+        }),
+      ),
       Layer.provide(
         Layer.succeed(Kernel.MachineIdentity.MachineIdentity, {
           id: Schema.decodeSync(MachineId)(key.id),
@@ -74,13 +98,6 @@ export const serve = Effect.gen(function* () {
       ),
       Layer.provide(Layer.succeed(Kernel.Devices.DevicesConfig, { file: paths.devices })),
       Layer.provide(NodeRemoteListener.layer(key)),
-      Layer.provide(RpcServer.layerProtocolSocketServer),
-      Layer.provide(serialization),
-      Layer.provide(
-        NodeSocketServer.layer({ path: paths.socket }).pipe(
-          Layer.tap(() => Effect.logInfo(`Kernel listening on ${paths.socket}`)),
-        ),
-      ),
       Layer.provide(NodeHttpServer.layer(NodeHttp.createServer, { host: "127.0.0.1", port: 0 })),
       Layer.provide(
         Layer.succeed(Kernel.ExtensionHost.ExtensionHostConfig, {
@@ -104,6 +121,34 @@ export const serve = Effect.gen(function* () {
       ),
       Layer.provide(FileSecretStore.layer),
       Layer.provide(RecursiveWatch.layer),
+      Layer.provide(RpcServer.layerProtocolSocketServer),
+      Layer.provide(serialization),
+      Layer.provide(
+        NodeSocketServer.layer({ path: paths.socket }).pipe(
+          Layer.tap(() => Effect.logInfo(`Kernel listening on ${paths.socket}`)),
+        ),
+      ),
+    );
+
+    yield* Effect.gen(function* () {
+      yield* Layer.build(kernel);
+      if (process.send !== undefined) {
+        process.send(READY);
+        process.disconnect();
+      }
+      yield* Deferred.await(stopping);
+      yield* Effect.logInfo("Kernel stopping");
+    }).pipe(Effect.scoped);
+  }).pipe(
+    Effect.provide(NodeServices.layer),
+    Effect.provideService(References.MinimumLogLevel, toLogLevel(options.level)),
+    Effect.provide(
+      Layer.unwrap(
+        Effect.sync(() => {
+          const file = process.env[LOG_FILE_ENV];
+          if (file !== undefined && file !== "") return Logger.layer([fileLogger(file)]);
+          return process.stdout.isTTY ? Layer.empty : Logger.layer([Logger.consoleLogFmt]);
+        }),
+      ),
     ),
   );
-}).pipe(Effect.provide(NodeServices.layer));

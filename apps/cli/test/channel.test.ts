@@ -487,6 +487,12 @@ describe("the listener", () => {
         }),
       ),
       Layer.provide(Layer.succeed(Kernel.Devices.DevicesConfig, { file: devicesFile })),
+      Layer.provide(
+        Layer.succeed(Kernel.KernelProcess.KernelProcess, {
+          info: Effect.succeed({ version: "0.0.0", pid: 1, startedAt: 0 }),
+          stop: Effect.void,
+        }),
+      ),
       Layer.provide(NodeRemoteListener.layer(kernelKey)),
       Layer.provide(FileSecretStore.layer),
     );

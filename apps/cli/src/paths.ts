@@ -44,6 +44,7 @@ export const resolvePaths = () => {
     clientKey: NodePath.join(home, "identity", "client.key"),
     knownMachines: NodePath.join(home, "machines.json"),
     devices: NodePath.join(home, "access", "devices.json"),
+    log: NodePath.join(home, "logs", "kernel.log"),
     builtinExtensions: NodeURL.fileURLToPath(new URL("../../../extensions", import.meta.url)),
   };
 };

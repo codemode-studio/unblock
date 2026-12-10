@@ -15,6 +15,7 @@ import * as SocketServer from "effect/socket/SocketServer";
 import { Commands } from "./Commands.ts";
 import { Devices, refused } from "./Devices.ts";
 import { ExtensionHost } from "./ExtensionHost.ts";
+import { KernelProcess } from "./KernelProcess.ts";
 import { MachineIdentity } from "./MachineIdentity.ts";
 import type { RemoteConnection } from "./RemoteListener.ts";
 import * as Rpc from "./Rpc.ts";
@@ -48,6 +49,9 @@ export const accept = Effect.fnUntraced(function* (connection: RemoteConnection)
 
   const open = decodeOpen(connection.opening);
   if (Exit.isFailure(open) || !isDeviceId(connection.peer)) {
+    yield* Effect.logDebug("Remote connection refused").pipe(
+      Effect.annotateLogs({ reason: "malformed" }),
+    );
     return yield* send(refused("malformed"));
   }
   const peer = {
@@ -60,9 +64,18 @@ export const accept = Effect.fnUntraced(function* (connection: RemoteConnection)
     Effect.result(devices.admit(peer, open.value, send)),
     Effect.as(connection.closed, undefined),
   );
-  if (outcome === undefined) return;
-  if (Result.isFailure(outcome)) return yield* send(outcome.failure);
+  if (outcome === undefined)
+    return yield* Effect.logDebug("Remote connection left before admission");
+  if (Result.isFailure(outcome)) {
+    yield* Effect.logDebug("Remote connection refused").pipe(
+      Effect.annotateLogs({ reason: outcome.failure.reason }),
+    );
+    return yield* send(outcome.failure);
+  }
   const { device, ended } = outcome.success;
+  yield* Effect.logDebug("Remote connection admitted").pipe(
+    Effect.annotateLogs({ device: device.id, level: device.level }),
+  );
 
   const socket = yield* connection.socket;
   yield* send({ _tag: "Accepted", machine, device: device.id, level: device.level });
@@ -78,6 +91,9 @@ export const accept = Effect.fnUntraced(function* (connection: RemoteConnection)
     ),
     Effect.raceFirst(Deferred.await(finished)),
     Effect.raceFirst(ended),
+    Effect.ensuring(
+      Effect.logDebug("Remote connection ended").pipe(Effect.annotateLogs({ device: device.id })),
+    ),
   );
 });
 
@@ -91,7 +107,21 @@ export const layer = Layer.effectDiscard(
       Commands,
       Streams,
       ExtensionHost,
-    )(yield* Effect.context<Devices | MachineIdentity | Commands | Streams | ExtensionHost>());
-    yield* devices.serveWith((connection) => accept(connection).pipe(Effect.provide(context)));
+      KernelProcess,
+    )(
+      yield* Effect.context<
+        Devices | MachineIdentity | Commands | Streams | ExtensionHost | KernelProcess
+      >(),
+    );
+    yield* devices.serveWith((connection) =>
+      accept(connection).pipe(
+        Effect.annotateLogs({
+          route: connection.route,
+          address: connection.address,
+          peer: connection.peer.slice(0, 16),
+        }),
+        Effect.provide(context),
+      ),
+    );
   }),
 );
