@@ -1,0 +1,573 @@
+import type { ExtensionId, ExtensionManifest } from "@ade/contracts/extension";
+import {
+  type AccessEvent,
+  base32,
+  codeFingerprint,
+  type Device,
+  type DeviceId,
+  DeviceNotFound,
+  DevicesFile,
+  DevicesUnavailable,
+  type DeviceState,
+  LevelTooHigh,
+  NotNarrower,
+  type Open,
+  type PendingRequest,
+  phraseOf,
+  type RefusalReason,
+  type Reply,
+  RequestId,
+  RequestNotWaiting,
+} from "@ade/contracts/machine";
+import { Machine } from "@ade/sdk";
+import * as Clock from "effect/Clock";
+import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Base64Url from "effect/encoding/Base64Url";
+import * as Layer from "effect/Layer";
+import * as PubSub from "effect/PubSub";
+import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
+import type * as Scope from "effect/Scope";
+import * as Semaphore from "effect/Semaphore";
+import * as Stream from "effect/Stream";
+
+import { rank } from "./Commands.ts";
+import { sameSecret } from "./Credentials.ts";
+import { MachineIdentity } from "./MachineIdentity.ts";
+import { SecretStore } from "./Settings.ts";
+
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
+const CODE_LIFE = 5 * MINUTE;
+const REQUEST_LIFE = 5 * MINUTE;
+const UNUSED_LIMIT = 30 * DAY;
+const KEPT_AFTER_EXPIRY = 30 * DAY;
+const WAITING_LIMIT = 4;
+const PER_DEVICE = 16;
+const IN_ALL = 256;
+
+export type Refused = Extract<Reply, { readonly _tag: "Refused" }>;
+export type Waiting = Extract<Reply, { readonly _tag: "Waiting" }>;
+
+const MESSAGES: Record<RefusalReason, string> = {
+  unpaired:
+    "This device isn't paired with this machine. Pair it with a code from `ade pair` there, or `ade connect <address> --request`.",
+  expired: "This device's link expired after thirty days unused. Pair it again.",
+  "code-invalid": "This pairing code isn't valid. Make a new one with `ade pair` on the machine.",
+  denied: "The machine's owner denied this request.",
+  "timed-out": "No one approved this request within five minutes. Ask again.",
+  busy: "Too many devices are waiting for approval on this machine. Try again later.",
+  self: "This is the machine's own key; a machine can't pair with itself.",
+  malformed: "The machine didn't understand this device's opening. Update ade on this device.",
+  unavailable:
+    "This machine can't check its paired devices right now. Its owner needs to look at the kernel's log.",
+};
+
+export const refused = (reason: RefusalReason, message = MESSAGES[reason]): Refused => ({
+  _tag: "Refused",
+  reason,
+  message,
+});
+
+/** Who is at the other end of a connection, as its transport proved. */
+export interface Peer {
+  readonly key: DeviceId;
+  /** Exporter output of this connection's TLS session, for the pairing phrase. */
+  readonly binding: Uint8Array;
+  /** How the connection arrived, such as "direct". */
+  readonly route: string;
+}
+
+/** A device let in, for as long as the scope it was admitted in stays open. */
+export interface Admitted {
+  readonly device: Device;
+  /** Completes when the device's grant changes, which ends the connection. */
+  readonly ended: Effect.Effect<void>;
+}
+
+export class DevicesConfig extends Context.Service<
+  DevicesConfig,
+  {
+    /** The paired devices, kept through the `SecretStore`. */
+    readonly file: string;
+  }
+>()("ade/kernel/DevicesConfig") {}
+
+interface ExtensionIdentity {
+  readonly id: ExtensionId;
+  readonly manifest: ExtensionManifest;
+}
+
+/**
+ * The devices paired with this machine, the codes and requests that pair
+ * more, and the connections each device has open. Every remote connection
+ * passes `admit`.
+ */
+export class Devices extends Context.Service<
+  Devices,
+  {
+    /**
+     * Decides on a connection's opening. A request calls `waiting` once it is
+     * listed, then waits for a person to decide. The device stays counted as
+     * connected until the scope closes.
+     */
+    readonly admit: (
+      peer: Peer,
+      open: Open,
+      waiting: (reply: Waiting) => Effect.Effect<void>,
+    ) => Effect.Effect<Admitted, Refused, Scope.Scope>;
+    /** The SDK service one extension gets: all but `id` need the `devices` capability. */
+    readonly forExtension: (extension: ExtensionIdentity) => Machine.Machine["Service"];
+    /** For a trial activation: it reads, and changes nothing. */
+    readonly forTrial: (extension: ExtensionIdentity) => Machine.Machine["Service"];
+  }
+>()("ade/kernel/Devices") {}
+
+interface Code {
+  readonly secret: Uint8Array;
+  readonly level: Device["level"];
+  readonly forDevice: DeviceId | undefined;
+  readonly expiresAt: number;
+  readonly grantedBy: string;
+}
+
+interface Request {
+  readonly request: PendingRequest;
+  readonly decision: Deferred.Deferred<void, Refused>;
+}
+
+const encoder = new TextEncoder();
+
+const notAbove = (level: Device["level"], granter: Device["level"]) =>
+  rank(level) > rank(granter) ? Effect.fail(new LevelTooHigh({ level, granter })) : Effect.void;
+
+const allows = (extension: ExtensionIdentity) =>
+  extension.manifest.capabilities?.includes("devices") === true;
+const decodeFile = Schema.decodeUnknownEffect(Schema.fromJsonString(DevicesFile));
+const newRequestId = () => Schema.decodeSync(RequestId)(crypto.randomUUID());
+
+const make = Effect.gen(function* () {
+  const { id: machine } = yield* MachineIdentity;
+  const { file } = yield* DevicesConfig;
+  const store = yield* SecretStore;
+  const changes = yield* PubSub.unbounded<AccessEvent>();
+  const writing = yield* Semaphore.make(1);
+
+  const rawKey = Uint8Array.from(
+    Result.getOrElse(Base64Url.decode(machine.slice("ed25519:".length)), () => Uint8Array.of()),
+  );
+  const fingerprint = codeFingerprint(
+    new Uint8Array(yield* Effect.promise(() => crypto.subtle.digest("SHA-256", rawKey))),
+  );
+
+  const unavailable = (reason: string) => new DevicesUnavailable({ file, reason });
+  const loaded = yield* store.read(file).pipe(
+    Effect.mapError((error) => unavailable(error.reason)),
+    Effect.flatMap((text) =>
+      text === undefined
+        ? Effect.succeed<DevicesFile>({ version: 1, devices: [] })
+        : decodeFile(text).pipe(Effect.mapError((error) => unavailable(error.message))),
+    ),
+    Effect.result,
+  );
+  const broken = Result.isFailure(loaded) ? loaded.failure : undefined;
+  if (broken !== undefined) {
+    yield* Effect.logError(`Refusing every remote connection. ${broken.message}`);
+  }
+  let records = new Map(
+    Result.isSuccess(loaded) ? loaded.success.devices.map((device) => [device.id, device]) : [],
+  );
+
+  const live = new Map<DeviceId, Set<Deferred.Deferred<void>>>();
+  let connections = 0;
+  const codes = new Set<Code>();
+  const requests = new Map<RequestId, Request>();
+  const announcedExpired = new Set<DeviceId>();
+
+  const ready = broken === undefined ? Effect.void : Effect.fail(broken);
+
+  const stateOf = (device: Device, now: number): DeviceState => {
+    const count = live.get(device.id)?.size ?? 0;
+    const expired = count === 0 && now - device.lastUsedAt > UNUSED_LIMIT;
+    return { ...device, status: expired ? "expired" : "active", connections: count };
+  };
+
+  const changed = (device: Device) =>
+    Effect.flatMap(Clock.currentTimeMillis, (now) =>
+      PubSub.publish(changes, { _tag: "DeviceChanged", device: stateOf(device, now) }),
+    );
+
+  /** Writes the device list `change` makes, then makes it current, one change at a time. */
+  const save = (change: (next: Map<DeviceId, Device>) => void) =>
+    writing.withPermit(
+      Effect.gen(function* () {
+        yield* ready;
+        const next = new Map(records);
+        change(next);
+        const contents: DevicesFile = { version: 1, devices: [...next.values()] };
+        yield* store
+          .write(file, `${JSON.stringify(contents, null, 2)}\n`)
+          .pipe(Effect.mapError((error) => unavailable(error.reason)));
+        records = next;
+      }),
+    );
+
+  const revoke = (id: DeviceId) =>
+    Effect.sync(() => {
+      for (const ended of live.get(id) ?? []) Deferred.doneUnsafe(ended, Effect.void);
+    });
+
+  /** Records `device`, ending any connection it had at its previous grant. */
+  const pairDevice = (device: Device) =>
+    Effect.gen(function* () {
+      yield* save((next) => next.set(device.id, device));
+      announcedExpired.delete(device.id);
+      yield* revoke(device.id);
+      yield* changed(device);
+    });
+
+  const touch = (id: DeviceId, route: string) =>
+    Effect.gen(function* () {
+      const now = yield* Clock.currentTimeMillis;
+      const device = records.get(id);
+      if (device === undefined) return;
+      if (now - device.lastUsedAt < HOUR && device.lastRoute === route) return;
+      yield* save((next) => {
+        const current = next.get(id);
+        if (current !== undefined) next.set(id, { ...current, lastUsedAt: now, lastRoute: route });
+      });
+    }).pipe(Effect.catch((error) => Effect.logWarning(error.message)));
+
+  const register = (id: DeviceId, route: string) =>
+    Effect.gen(function* () {
+      const ended = yield* Deferred.make<void>();
+      const device = yield* Effect.acquireRelease(
+        Effect.suspend(() => {
+          const current = records.get(id);
+          if (current === undefined) return Effect.fail(refused("unpaired"));
+          const own = live.get(id) ?? new Set();
+          if (own.size >= PER_DEVICE) {
+            return Effect.fail(
+              refused(
+                "busy",
+                "This device has too many connections to this machine. Close some and try again.",
+              ),
+            );
+          }
+          if (connections >= IN_ALL) {
+            return Effect.fail(
+              refused("busy", "This machine has too many connections. Try again later."),
+            );
+          }
+          own.add(ended);
+          live.set(id, own);
+          connections += 1;
+          return Effect.as(changed(current), current);
+        }),
+        () =>
+          Effect.suspend(() => {
+            const own = live.get(id);
+            own?.delete(ended);
+            if (own?.size === 0) live.delete(id);
+            connections -= 1;
+            const current = records.get(id);
+            return current === undefined ? Effect.void : changed(current);
+          }),
+      );
+      yield* touch(id, route);
+      return { device, ended: Deferred.await(ended) } satisfies Admitted;
+    });
+
+  const endRequest = (
+    id: RequestId,
+    outcome: Extract<AccessEvent, { _tag: "RequestEnded" }>["outcome"],
+    decision?: Effect.Effect<void, Refused>,
+  ) =>
+    Effect.suspend(() => {
+      const entry = requests.get(id);
+      if (entry === undefined) return Effect.void;
+      requests.delete(id);
+      return PubSub.publish(changes, { _tag: "RequestEnded", id, outcome }).pipe(
+        Effect.andThen(
+          Effect.sync(() => {
+            if (decision !== undefined) Deferred.doneUnsafe(entry.decision, decision);
+          }),
+        ),
+      );
+    });
+
+  const redeem = (peer: Peer, code: string, name: Device["name"]) =>
+    Effect.gen(function* () {
+      const now = yield* Clock.currentTimeMillis;
+      const [, mark, secret = ""] = code.split("-");
+      const given = encoder.encode(secret);
+      let found: Code | undefined;
+      for (const entry of codes) {
+        if (sameSecret(entry.secret, given)) found = entry;
+      }
+      if (found !== undefined) codes.delete(found);
+      if (
+        found === undefined ||
+        mark !== fingerprint ||
+        found.expiresAt <= now ||
+        (found.forDevice !== undefined && found.forDevice !== peer.key)
+      ) {
+        return yield* Effect.fail(refused("code-invalid"));
+      }
+      yield* pairDevice({
+        id: peer.key,
+        name,
+        level: found.level,
+        pairedAt: now,
+        pairedBy: "code",
+        grantedBy: found.grantedBy,
+        lastUsedAt: now,
+        lastRoute: peer.route,
+      }).pipe(Effect.mapError(() => refused("unavailable")));
+    });
+
+  const request = (
+    peer: Peer,
+    name: Device["name"],
+    waiting: (reply: Waiting) => Effect.Effect<void>,
+  ) =>
+    Effect.gen(function* () {
+      const now = yield* Clock.currentTimeMillis;
+      for (const [id, entry] of requests) {
+        if (entry.request.device === peer.key) {
+          yield* endRequest(
+            id,
+            "withdrawn",
+            Effect.fail(refused("busy", "A newer request from this device replaced this one.")),
+          );
+        }
+      }
+      if (requests.size >= WAITING_LIMIT) return yield* Effect.fail(refused("busy"));
+      const id = newRequestId();
+      const pending: PendingRequest = {
+        id,
+        device: peer.key,
+        name,
+        phrase: phraseOf(peer.binding),
+        route: peer.route,
+        expiresAt: now + REQUEST_LIFE,
+      };
+      const decision = yield* Deferred.make<void, Refused>();
+      requests.set(id, { request: pending, decision });
+      yield* PubSub.publish(changes, { _tag: "RequestAdded", request: pending });
+      yield* Effect.gen(function* () {
+        yield* Effect.forkScoped(
+          Effect.andThen(
+            Effect.sleep(REQUEST_LIFE),
+            endRequest(id, "expired", Effect.fail(refused("timed-out"))),
+          ),
+          { startImmediately: true },
+        );
+        yield* waiting({ _tag: "Waiting", request: id, expiresAt: pending.expiresAt });
+        yield* Deferred.await(decision);
+      }).pipe(Effect.scoped, Effect.ensuring(endRequest(id, "withdrawn")));
+    });
+
+  const admit: Devices["Service"]["admit"] = (peer, open, waiting) =>
+    Effect.gen(function* () {
+      if (broken !== undefined) return yield* Effect.fail(refused("unavailable"));
+      if (peer.key === `${machine}`) return yield* Effect.fail(refused("self"));
+      if (open._tag === "Connect") {
+        const device = records.get(peer.key);
+        if (device === undefined) return yield* Effect.fail(refused("unpaired"));
+        const now = yield* Clock.currentTimeMillis;
+        if (stateOf(device, now).status === "expired") {
+          return yield* Effect.fail(refused("expired"));
+        }
+      }
+      if (open._tag === "Redeem") yield* redeem(peer, open.code, open.name);
+      if (open._tag === "Request") yield* request(peer, open.name, waiting);
+      return yield* register(peer.key, peer.route);
+    });
+
+  const devices = Effect.andThen(ready, Clock.currentTimeMillis).pipe(
+    Effect.map((now) => [...records.values()].map((device) => stateOf(device, now))),
+  );
+  const pending = Effect.andThen(
+    ready,
+    Effect.sync(() => [...requests.values()].map((entry) => entry.request)),
+  );
+
+  const service: Machine.Machine["Service"] = {
+    id: machine,
+    devices,
+    requests: pending,
+    access: Stream.unwrap(
+      Effect.gen(function* () {
+        yield* ready;
+        const subscription = yield* PubSub.subscribe(changes);
+        const snapshot: AccessEvent = {
+          _tag: "Snapshot",
+          machine,
+          devices: yield* devices,
+          requests: yield* pending,
+        };
+        return Stream.concat(Stream.succeed(snapshot), Stream.fromSubscription(subscription));
+      }),
+    ),
+    pair: ({ level, by, forDevice }) =>
+      Effect.gen(function* () {
+        yield* notAbove(level, by.level);
+        yield* ready;
+        const now = yield* Clock.currentTimeMillis;
+        for (const code of codes) {
+          if (code.expiresAt <= now) codes.delete(code);
+        }
+        const secret = base32(crypto.getRandomValues(new Uint8Array(10)));
+        const expiresAt = now + CODE_LIFE;
+        codes.add({
+          secret: encoder.encode(secret),
+          level,
+          forDevice,
+          expiresAt,
+          grantedBy: by.device ?? "local",
+        });
+        return { code: `ade1-${fingerprint}-${secret}`, level, expiresAt };
+      }),
+    approve: (id, { level, by }) =>
+      Effect.gen(function* () {
+        yield* notAbove(level, by.level);
+        yield* ready;
+        const entry = requests.get(id);
+        if (entry === undefined) return yield* new RequestNotWaiting({ id });
+        const now = yield* Clock.currentTimeMillis;
+        const device: Device = {
+          id: entry.request.device,
+          name: entry.request.name,
+          level,
+          pairedAt: now,
+          pairedBy: "approval",
+          grantedBy: by.device ?? "local",
+          lastUsedAt: now,
+          lastRoute: entry.request.route,
+        };
+        yield* pairDevice(device);
+        yield* endRequest(id, "approved", Effect.void);
+        return stateOf(device, now);
+      }),
+    deny: (id) =>
+      requests.has(id)
+        ? endRequest(id, "denied", Effect.fail(refused("denied")))
+        : Effect.fail(new RequestNotWaiting({ id })),
+    narrow: (id, level) =>
+      Effect.gen(function* () {
+        yield* ready;
+        const device = records.get(id);
+        if (device === undefined) return yield* new DeviceNotFound({ id });
+        if (rank(level) >= rank(device.level)) {
+          return yield* new NotNarrower({ id, level, current: device.level });
+        }
+        yield* save((next) => {
+          const current = next.get(id);
+          if (current !== undefined && rank(level) < rank(current.level)) {
+            next.set(id, { ...current, level });
+          }
+        });
+        yield* revoke(id);
+        const narrowed = records.get(id) ?? { ...device, level };
+        yield* changed(narrowed);
+        return stateOf(narrowed, yield* Clock.currentTimeMillis);
+      }),
+    forget: (id) =>
+      Effect.gen(function* () {
+        yield* ready;
+        if (!records.has(id)) return yield* new DeviceNotFound({ id });
+        yield* save((next) => next.delete(id));
+        announcedExpired.delete(id);
+        yield* revoke(id);
+        yield* PubSub.publish(changes, { _tag: "DeviceRemoved", id });
+      }),
+  };
+
+  /**
+   * Hourly: a connected device counts as used, an unused one expires after
+   * thirty days and is removed thirty days after that.
+   */
+  const sweep = Effect.gen(function* () {
+    const now = yield* Clock.currentTimeMillis;
+    const used: Array<DeviceId> = [];
+    const expired: Array<Device> = [];
+    const removed: Array<DeviceId> = [];
+    for (const device of records.values()) {
+      const unused = now - device.lastUsedAt;
+      if (live.has(device.id)) {
+        if (unused >= HOUR) used.push(device.id);
+      } else if (unused > UNUSED_LIMIT + KEPT_AFTER_EXPIRY) {
+        removed.push(device.id);
+      } else if (unused > UNUSED_LIMIT && !announcedExpired.has(device.id)) {
+        expired.push(device);
+      }
+    }
+    if (used.length > 0 || removed.length > 0) {
+      yield* save((next) => {
+        for (const id of used) {
+          const current = next.get(id);
+          if (current !== undefined) next.set(id, { ...current, lastUsedAt: now });
+        }
+        for (const id of removed) next.delete(id);
+      });
+    }
+    for (const device of expired) {
+      announcedExpired.add(device.id);
+      yield* revoke(device.id);
+      yield* changed(device);
+    }
+    for (const id of removed) {
+      announcedExpired.delete(id);
+      yield* PubSub.publish(changes, { _tag: "DeviceRemoved", id });
+    }
+  }).pipe(Effect.catch((error) => Effect.logWarning(error.message)));
+
+  if (broken === undefined) {
+    yield* Effect.forkScoped(Effect.forever(Effect.andThen(Effect.sleep(HOUR), sweep)), {
+      startImmediately: true,
+    });
+  }
+
+  const forbidden = (extension: ExtensionIdentity): Machine.Machine["Service"] => {
+    const no = Effect.fail(new Machine.MachineNotAllowed({ id: extension.id }));
+    return {
+      id: machine,
+      devices: no,
+      requests: no,
+      access: Stream.fromEffect(no),
+      pair: () => no,
+      approve: () => no,
+      deny: () => no,
+      narrow: () => no,
+      forget: () => no,
+    };
+  };
+
+  return Devices.of({
+    admit,
+    forExtension: (extension) => (allows(extension) ? service : forbidden(extension)),
+    forTrial: (extension) =>
+      allows(extension)
+        ? {
+            ...service,
+            pair: ({ level, by }) =>
+              Effect.gen(function* () {
+                yield* notAbove(level, by.level);
+                const now = yield* Clock.currentTimeMillis;
+                const secret = base32(crypto.getRandomValues(new Uint8Array(10)));
+                return { code: `ade1-${fingerprint}-${secret}`, level, expiresAt: now + CODE_LIFE };
+              }),
+            approve: (id) => Effect.fail(new RequestNotWaiting({ id })),
+            deny: (id) => Effect.fail(new RequestNotWaiting({ id })),
+            narrow: (id) => Effect.fail(new DeviceNotFound({ id })),
+            forget: (id) => Effect.fail(new DeviceNotFound({ id })),
+          }
+        : forbidden(extension),
+  });
+});
+
+export const layer = Layer.effect(Devices, make);

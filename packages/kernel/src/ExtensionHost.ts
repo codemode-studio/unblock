@@ -11,6 +11,7 @@ import {
   type Extension,
   ExtensionContext,
   Extensions,
+  Machine,
   Registry,
   Setting,
   Store,
@@ -31,6 +32,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
 import { Credentials as KernelCredentials } from "./Credentials.ts";
+import { Devices } from "./Devices.ts";
 import { ExtensionLoadError, ExtensionLoader } from "./ExtensionLoader.ts";
 import * as KernelRegistry from "./Registry.ts";
 import { Settings } from "./Settings.ts";
@@ -91,6 +93,7 @@ const make = Effect.gen(function* () {
   const store = yield* KernelStore;
   const settings = yield* Settings;
   const credentials = yield* KernelCredentials;
+  const devices = yield* Devices;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const { sources, typechecker, dataDirectory } = yield* ExtensionHostConfig;
   const hostScope = yield* Effect.scope;
@@ -148,6 +151,7 @@ const make = Effect.gen(function* () {
       storage: store.forExtension(id),
       settings: settings.forExtension({ id, manifest }),
       credentials: credentials.forExtension({ id, manifest }),
+      machine: devices.forExtension({ id, manifest }),
       data,
     };
   });
@@ -179,6 +183,7 @@ const make = Effect.gen(function* () {
         Effect.provideService(Store.Storage, services.storage),
         Effect.provideService(Setting.Settings, services.settings),
         Effect.provideService(Credentials.Credentials, services.credentials),
+        Effect.provideService(Machine.Machine, services.machine),
         Effect.provideService(DataDirectory, { path: services.data }),
         Effect.provideService(Extensions.Extensions, whileActivating),
         Effect.provideService(FileSystem.FileSystem, fs),
@@ -306,6 +311,7 @@ const make = Effect.gen(function* () {
           storage: memory(),
           settings: trialSettings,
           credentials: credentials.forTrial({ id, manifest }),
+          machine: devices.forTrial({ id, manifest }),
           data,
         };
         yield* withServices(id, manifest, services, extension.activate);

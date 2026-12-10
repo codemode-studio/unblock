@@ -1,0 +1,378 @@
+import * as NodeCrypto from "node:crypto";
+
+import type { Caller } from "@ade/contracts/caller";
+import { ExtensionId } from "@ade/contracts/extension";
+import { type AccessEvent, DeviceId, MachineId, type Open, phraseOf } from "@ade/contracts/machine";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
+import * as Queue from "effect/Queue";
+import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
+import { describe, expect, it } from "vite-plus/test";
+
+import { Devices, MachineIdentity, Settings } from "../src/index.ts";
+
+const newKey = () =>
+  Schema.decodeSync(DeviceId)(`ed25519:${NodeCrypto.randomBytes(32).toString("base64url")}`);
+const MACHINE = Schema.decodeSync(MachineId)(newKey());
+const owner: Caller = { who: "person", level: "full-access" };
+const manifest = { name: "machines", version: "1.0.0", capabilities: ["devices" as const] };
+const machines = Schema.decodeSync(ExtensionId)("machines");
+
+/** A kernel's device list kept in `files`, so a second run reads what the first wrote. */
+const devicesIn = (files: Map<string, string>) =>
+  Devices.layer.pipe(
+    Layer.provide(Layer.succeed(MachineIdentity.MachineIdentity, { id: MACHINE })),
+    Layer.provide(Layer.succeed(Devices.DevicesConfig, { file: "devices.json" })),
+    Layer.provide(
+      Layer.succeed(Settings.SecretStore, {
+        read: (path) => Effect.sync(() => files.get(path)),
+        write: (path, value) => Effect.sync(() => void files.set(path, value)),
+        remove: (path) => Effect.sync(() => void files.delete(path)),
+      }),
+    ),
+  );
+
+const run = <A, E>(
+  effect: Effect.Effect<A, E, Devices.Devices | Scope.Scope>,
+  files = new Map<string, string>(),
+) =>
+  Effect.runPromise(
+    effect.pipe(Effect.provide(devicesIn(files)), Effect.scoped, Effect.provide(TestClock.layer())),
+  );
+
+const machine = Effect.map(Devices.Devices, (devices) =>
+  devices.forExtension({ id: machines, manifest }),
+);
+
+const peer = (key = newKey()): Devices.Peer => ({
+  key,
+  binding: NodeCrypto.randomBytes(5),
+  route: "direct",
+});
+
+const settledLevel = (admitted: Devices.Admitted) => ({ accepted: admitted.device.level });
+
+/** The level a connection got, or the refusal it got, its scope closed again. */
+const tried = (at: Devices.Peer, open: Open) =>
+  Effect.flatMap(Devices.Devices, (devices) =>
+    devices
+      .admit(at, open, () => Effect.void)
+      .pipe(
+        Effect.match({ onSuccess: settledLevel, onFailure: (refusal) => refusal }),
+        Effect.scoped,
+      ),
+  );
+
+/** Admits `at` in a scope the test closes, as a connection that stays open. */
+const held = (at: Devices.Peer) =>
+  Effect.gen(function* () {
+    const scope = yield* Scope.make();
+    const devices = yield* Devices.Devices;
+    const admitted = yield* devices
+      .admit(at, { _tag: "Connect" }, () => Effect.void)
+      .pipe(Scope.provide(scope));
+    return { ...admitted, close: Scope.close(scope, Exit.void) };
+  });
+
+const paired = (at: Devices.Peer, level: Caller["level"] = "auto") =>
+  Effect.gen(function* () {
+    const { code } = yield* (yield* machine).pair({ level, by: owner });
+    return yield* tried(at, { _tag: "Redeem", code, name: "laptop" });
+  });
+
+/** Asks for approval from `at` and resolves once the request is listed. */
+const asking = (at: Devices.Peer) =>
+  Effect.gen(function* () {
+    const devices = yield* Devices.Devices;
+    const listed = yield* Deferred.make<Devices.Waiting>();
+    const fiber = yield* devices
+      .admit(at, { _tag: "Request", name: "phone" }, (reply) => Deferred.succeed(listed, reply))
+      .pipe(
+        Effect.match({ onSuccess: settledLevel, onFailure: (refusal) => refusal }),
+        Effect.scoped,
+        Effect.forkChild,
+      );
+    const waiting = yield* Effect.raceFirst(Deferred.await(listed), Fiber.join(fiber));
+    return { fiber, request: "request" in waiting ? waiting.request : undefined };
+  });
+
+/** The access feed from after its snapshot. */
+const feed = Effect.gen(function* () {
+  const events = yield* Queue.unbounded<AccessEvent>();
+  yield* (yield* machine).access.pipe(
+    Stream.runForEach((event) => Queue.offer(events, event)),
+    Effect.forkScoped,
+  );
+  yield* Queue.take(events);
+  const next = <Tag extends AccessEvent["_tag"]>(tag: Tag) =>
+    Effect.gen(function* () {
+      while (true) {
+        const event = yield* Queue.take(events);
+        if (event._tag === tag) return event as Extract<AccessEvent, { _tag: Tag }>;
+      }
+    });
+  return next;
+});
+
+const codeInvalid = Devices.refused("code-invalid");
+
+describe("Devices", () => {
+  it("pairs a device once per code, on the key TLS proved, and refuses every invalid code alike", async () => {
+    const laptop = peer();
+    const phone = peer();
+
+    const result = await run(
+      Effect.gen(function* () {
+        const service = yield* machine;
+        const { code } = yield* service.pair({ level: "auto", by: owner });
+        const fingerprint = code.split("-")[1];
+        const first = yield* tried(laptop, { _tag: "Redeem", code, name: "laptop" });
+        const listed = yield* service.devices;
+        const again = yield* tried(phone, { _tag: "Redeem", code, name: "phone" });
+        const unknown = yield* tried(phone, {
+          _tag: "Redeem",
+          code: `ade1-${fingerprint}-${"a".repeat(16)}`,
+          name: "phone",
+        });
+        const bound = yield* service.pair({ level: "auto", by: owner, forDevice: laptop.key });
+        const otherKey = yield* tried(phone, { _tag: "Redeem", code: bound.code, name: "phone" });
+        const boundAfter = yield* tried(laptop, {
+          _tag: "Redeem",
+          code: bound.code,
+          name: "laptop",
+        });
+        const late = yield* service.pair({ level: "auto", by: owner });
+        yield* TestClock.adjust("5 minutes");
+        const expired = yield* tried(phone, { _tag: "Redeem", code: late.code, name: "phone" });
+        return { first, listed, refusals: [again, unknown, otherKey, boundAfter, expired] };
+      }),
+    );
+
+    expect(result.first).toEqual({ accepted: "auto" });
+    expect(result.listed).toMatchObject([
+      { id: laptop.key, name: "laptop", level: "auto", pairedBy: "code", grantedBy: "local" },
+    ]);
+    expect(result.refusals).toEqual(Array(5).fill(codeInvalid));
+  });
+
+  it("never lets a code or an approval grant more than its granter has", async () => {
+    const result = await run(
+      Effect.gen(function* () {
+        const service = yield* machine;
+        const by: Caller = { who: "person", level: "auto", device: newKey() };
+        const code = yield* Effect.flip(service.pair({ level: "full-access", by }));
+        const { request } = yield* asking(peer());
+        const approval = yield* Effect.flip(
+          service.approve(request!, { level: "full-access", by }),
+        );
+        return { code: code._tag, approval: approval._tag };
+      }),
+    );
+
+    expect(result).toEqual({ code: "LevelTooHigh", approval: "LevelTooHigh" });
+  });
+
+  it("ends a request when it is approved, denied, left for five minutes or its connection closes", async () => {
+    const first = peer();
+
+    const result = await run(
+      Effect.gen(function* () {
+        const service = yield* machine;
+        const next = yield* feed;
+
+        const approved = yield* asking(first);
+        const added = yield* next("RequestAdded");
+        yield* service.approve(approved.request!, { level: "read-only", by: owner });
+        const approval = {
+          admitted: yield* Fiber.join(approved.fiber),
+          outcome: (yield* next("RequestEnded")).outcome,
+        };
+
+        const denied = yield* asking(peer());
+        yield* service.deny(denied.request!);
+        const denial = {
+          admitted: yield* Fiber.join(denied.fiber),
+          outcome: (yield* next("RequestEnded")).outcome,
+        };
+
+        const forgotten = yield* asking(peer());
+        yield* TestClock.adjust("5 minutes");
+        const timeout = {
+          admitted: yield* Fiber.join(forgotten.fiber),
+          outcome: (yield* next("RequestEnded")).outcome,
+        };
+
+        const closed = yield* asking(peer());
+        yield* Fiber.interrupt(closed.fiber);
+        const withdrawal = {
+          outcome: (yield* next("RequestEnded")).outcome,
+          approveLater: (yield* Effect.flip(
+            service.approve(closed.request!, { level: "read-only", by: owner }),
+          )).message,
+        };
+
+        return { phrase: added.request.phrase, approval, denial, timeout, withdrawal };
+      }),
+    );
+
+    expect(result).toEqual({
+      phrase: phraseOf(first.binding),
+      approval: { admitted: { accepted: "read-only" }, outcome: "approved" },
+      denial: { admitted: Devices.refused("denied"), outcome: "denied" },
+      timeout: { admitted: Devices.refused("timed-out"), outcome: "expired" },
+      withdrawal: { outcome: "withdrawn", approveLater: "That request is no longer waiting." },
+    });
+  });
+
+  it("lets four requests wait, refuses a fifth, and lets a device replace its own", async () => {
+    const repeated = peer();
+
+    const result = await run(
+      Effect.gen(function* () {
+        const service = yield* machine;
+        const original = yield* asking(repeated);
+        for (let index = 0; index < 3; index++) yield* asking(peer());
+        const fifth = yield* asking(peer());
+        const replacement = yield* asking(repeated);
+        return {
+          fifth: yield* Fiber.join(fifth.fiber),
+          original: yield* Fiber.join(original.fiber),
+          waiting: (yield* service.requests).length,
+          replaced: replacement.request !== undefined,
+        };
+      }),
+    );
+
+    expect(result).toEqual({
+      fifth: Devices.refused("busy"),
+      original: Devices.refused("busy", "A newer request from this device replaced this one."),
+      waiting: 4,
+      replaced: true,
+    });
+  });
+
+  it("refuses an unknown key, the machine's own key and a device unused for thirty days, but not one that stays connected", async () => {
+    const laptop = peer();
+    const phone = peer();
+
+    const result = await run(
+      Effect.gen(function* () {
+        const unpaired = yield* tried(peer(), { _tag: "Connect" });
+        const self = yield* tried(
+          { ...peer(), key: Schema.decodeSync(DeviceId)(MACHINE) },
+          { _tag: "Connect" },
+        );
+        yield* paired(laptop);
+        yield* paired(phone);
+        const connection = yield* held(laptop);
+        yield* TestClock.adjust("31 days");
+        yield* connection.close;
+        return {
+          unpaired,
+          self,
+          unused: yield* tried(phone, { _tag: "Connect" }),
+          connected: yield* tried(laptop, { _tag: "Connect" }),
+        };
+      }),
+    );
+
+    expect(result).toEqual({
+      unpaired: Devices.refused("unpaired"),
+      self: Devices.refused("self"),
+      unused: Devices.refused("expired"),
+      connected: { accepted: "auto" },
+    });
+  });
+
+  it("narrows only downward, and narrowing or forgetting ends the device's connections", async () => {
+    const laptop = peer();
+
+    const result = await run(
+      Effect.gen(function* () {
+        const service = yield* machine;
+        yield* paired(laptop);
+        const before = yield* held(laptop);
+        const wider = (yield* Effect.flip(service.narrow(laptop.key, "full-access")))._tag;
+        yield* service.narrow(laptop.key, "read-only");
+        yield* before.ended;
+        const narrowed = yield* held(laptop);
+        yield* service.forget(laptop.key);
+        yield* narrowed.ended;
+        return {
+          wider,
+          narrowedTo: narrowed.device.level,
+          afterForget: yield* tried(laptop, { _tag: "Connect" }),
+        };
+      }),
+    );
+
+    expect(result).toEqual({
+      wider: "NotNarrower",
+      narrowedTo: "read-only",
+      afterForget: Devices.refused("unpaired"),
+    });
+  });
+
+  it("keeps each device to sixteen connections", async () => {
+    const laptop = peer();
+
+    const seventeenth = await run(
+      Effect.gen(function* () {
+        yield* paired(laptop);
+        for (let index = 0; index < 16; index++) yield* held(laptop);
+        return yield* tried(laptop, { _tag: "Connect" });
+      }),
+    );
+
+    expect(seventeenth).toMatchObject({ _tag: "Refused", reason: "busy" });
+  });
+
+  it("keeps paired devices across a restart, and refuses everyone without writing when the file is unreadable", async () => {
+    const laptop = peer();
+    const files = new Map<string, string>();
+    await run(paired(laptop), files);
+    const afterRestart = await run(tried(laptop, { _tag: "Connect" }), files);
+    files.set("devices.json", "{ not json");
+
+    const broken = await run(
+      Effect.gen(function* () {
+        const service = yield* machine;
+        return {
+          connect: yield* tried(laptop, { _tag: "Connect" }),
+          pair: (yield* Effect.flip(service.pair({ level: "read-only", by: owner })))._tag,
+          forget: (yield* Effect.flip(service.forget(laptop.key)))._tag,
+        };
+      }),
+      files,
+    );
+
+    expect(afterRestart).toEqual({ accepted: "auto" });
+    expect(broken).toEqual({
+      connect: Devices.refused("unavailable"),
+      pair: "DevicesUnavailable",
+      forget: "DevicesUnavailable",
+    });
+    expect(files.get("devices.json")).toBe("{ not json");
+  });
+
+  it("tells an extension its machine's id but nothing else without the devices capability", async () => {
+    const result = await run(
+      Effect.gen(function* () {
+        const devices = yield* Devices.Devices;
+        const service = devices.forExtension({
+          id: machines,
+          manifest: { name: "machines", version: "1.0.0" },
+        });
+        return { id: service.id, devices: (yield* Effect.flip(service.devices))._tag };
+      }),
+    );
+
+    expect(result).toEqual({ id: MACHINE, devices: "MachineNotAllowed" });
+  });
+});

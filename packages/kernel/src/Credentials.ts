@@ -17,7 +17,8 @@ interface Issued {
 
 const encoder = new TextEncoder();
 
-const sameSecret = (a: Uint8Array, b: Uint8Array) => {
+/** Whether two secrets are equal, taking the same time wherever they differ. */
+export const sameSecret = (a: Uint8Array, b: Uint8Array) => {
   if (a.length !== b.length) return false;
   let difference = 0;
   for (let index = 0; index < a.length; index++) difference |= a[index]! ^ b[index]!;

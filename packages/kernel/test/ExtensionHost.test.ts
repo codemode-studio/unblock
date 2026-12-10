@@ -4,6 +4,7 @@ import * as NodeURL from "node:url";
 
 import type { Caller } from "@ade/contracts/caller";
 import { ExtensionId, type ExtensionStatus } from "@ade/contracts/extension";
+import { MachineId } from "@ade/contracts/machine";
 import { KernelRpcs, serialization } from "@ade/contracts/rpc";
 import {
   Command,
@@ -34,8 +35,10 @@ import { afterEach, describe, expect, it } from "vite-plus/test";
 import {
   Commands,
   Credentials,
+  Devices,
   ExtensionHost,
   ExtensionLoader,
+  MachineIdentity,
   Registry,
   Rpc,
   Settings,
@@ -236,6 +239,22 @@ const settings = () =>
     ),
   );
 
+const devices = Devices.layer.pipe(
+  Layer.provide(
+    Layer.succeed(MachineIdentity.MachineIdentity, {
+      id: Schema.decodeSync(MachineId)(`ed25519:${"A".repeat(43)}`),
+    }),
+  ),
+  Layer.provide(Layer.succeed(Devices.DevicesConfig, { file: "devices.json" })),
+  Layer.provide(
+    Layer.succeed(Settings.SecretStore, {
+      read: () => Effect.undefined,
+      write: () => Effect.void,
+      remove: () => Effect.void,
+    }),
+  ),
+);
+
 const kernel = () =>
   Layer.mergeAll(Commands.layer, Streams.layer, ExtensionHost.layer).pipe(
     Layer.provideMerge(
@@ -243,6 +262,7 @@ const kernel = () =>
         Store.layer,
         settings(),
         Layer.succeed(Credentials.Credentials, Credentials.make("http://127.0.0.1:0/mcp")),
+        devices,
       ),
     ),
     Layer.provide(

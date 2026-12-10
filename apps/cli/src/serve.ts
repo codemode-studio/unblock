@@ -71,6 +71,7 @@ export const serve = Effect.gen(function* () {
           id: Schema.decodeSync(MachineId)(key.id),
         }),
       ),
+      Layer.provide(Layer.succeed(Kernel.Devices.DevicesConfig, { file: paths.devices })),
       Layer.provide(RpcServer.layerProtocolSocketServer),
       Layer.provide(serialization),
       Layer.provide(
