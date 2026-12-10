@@ -24,6 +24,7 @@
     "ws": "catalog:"
   },
   "devDependencies": {
+    "@unblock/extension-machines": "workspace:*",
     "@unblock/extension-threads": "workspace:*",
     "@unblock/orchestration": "workspace:*",
     "@unblock/orchestration-contracts": "workspace:*",

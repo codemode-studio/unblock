@@ -352,6 +352,9 @@ importers:
         specifier: 'catalog:'
         version: 8.23.1
     devDependencies:
+      '@unblock/extension-machines':
+        specifier: workspace:*
+        version: link:../../extensions/machines
       '@unblock/extension-threads':
         specifier: workspace:*
         version: link:../../extensions/threads
@@ -439,6 +442,9 @@ importers:
       typescript:
         specifier: 'catalog:'
         version: 7.0.2
+      vite-plus:
+        specifier: 'catalog:'
+        version: 1.9.0(@types/node@24.12.4)(@vitest/ui@5.1.2)(typescript@7.0.2)(yaml@2.9.0)
 
   extensions/settings:
     dependencies:

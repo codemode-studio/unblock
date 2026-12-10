@@ -164,6 +164,82 @@ export const ListenStatus = Schema.Union([
 ]);
 export type ListenStatus = typeof ListenStatus.Type;
 
+/** A route's id: its extension's id, or that id and a dotted suffix. */
+export const RouteId = Schema.String.pipe(
+  Schema.check(Schema.isPattern(/^[a-z0-9-]+(\.[a-z0-9-]+)*$/)),
+);
+export type RouteId = typeof RouteId.Type;
+
+/** Why a route can't make this machine reachable, or can't look for others. */
+export const RouteProblem = Schema.Literals([
+  "missing",
+  "stopped",
+  "not-running",
+  "logged-out",
+  "needs-approval",
+  "no-permission",
+  "no-address",
+  "port-taken",
+  "shields-up",
+  "other",
+]);
+export type RouteProblem = typeof RouteProblem.Type;
+
+/** Where a client can dial this machine; clients try them in ascending `order`. */
+export const RouteAddress = Schema.Struct({
+  route: RouteId,
+  url: Schema.String,
+  order: Schema.Int,
+});
+export type RouteAddress = typeof RouteAddress.Type;
+
+export const RouteStatus = Schema.Union([
+  Schema.TaggedStruct("Off", {}),
+  Schema.TaggedStruct("Unavailable", { reason: RouteProblem, message: Schema.String }),
+  Schema.TaggedStruct("Ready", {
+    addresses: Schema.Array(RouteAddress),
+    note: Schema.optional(Schema.String),
+  }),
+]);
+export type RouteStatus = typeof RouteStatus.Type;
+
+export const RouteState = Schema.Struct({
+  id: RouteId,
+  title: Schema.String,
+  /** The setting that turns the route on. */
+  setting: Schema.optional(Schema.String),
+  status: RouteStatus,
+});
+export type RouteState = typeof RouteState.Type;
+
+/**
+ * What a machine's address answered to a bare WebSocket upgrade. "unblock"
+ * means it accepted the `unblock.1` subprotocol, which proves nothing about
+ * whose kernel it is.
+ */
+export const ProbeResult = Schema.Literals([
+  "unblock",
+  "other",
+  "none",
+  "no-answer",
+  "offline",
+  "not-probed",
+]);
+export type ProbeResult = typeof ProbeResult.Type;
+
+/** A machine a route can see, and what its addresses answered. */
+export const NearbyMachine = Schema.Struct({
+  route: RouteId,
+  name: Schema.String,
+  dnsName: Schema.optional(Schema.String),
+  addresses: Schema.Array(Schema.String),
+  answers: ProbeResult,
+  lastSeen: Schema.optional(Schema.Int),
+  /** What the route says about the machine, for display, such as "your Tailscale account". */
+  hint: Schema.optional(Schema.String),
+});
+export type NearbyMachine = typeof NearbyMachine.Type;
+
 /** Sent in the clear in the WebSocket upgrade; it names the version and nothing else. */
 export const CHANNEL_SUBPROTOCOL = "unblock.1";
 

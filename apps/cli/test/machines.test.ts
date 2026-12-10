@@ -232,6 +232,309 @@ describe("the machines extension", () => {
   });
 });
 
+const LOOPBACK_ROUTE = NodeURL.fileURLToPath(new URL("./fixtures/loopback-route", import.meta.url));
+const routeFolder = (home: string) =>
+  NodePath.join(home, "spaces", "default", "extensions", "loopback-route");
+
+/** Copies the loopback route into `home`'s space as a user's extension, its manifest last. */
+const installRoute = (home: string) => {
+  const target = routeFolder(home);
+  NodeFS.cpSync(NodePath.join(LOOPBACK_ROUTE, "src"), NodePath.join(target, "src"), {
+    recursive: true,
+  });
+  NodeFS.copyFileSync(
+    NodePath.join(LOOPBACK_ROUTE, "extension.json"),
+    NodePath.join(target, "extension.json"),
+  );
+};
+
+interface RouteAddress {
+  readonly route: string;
+  readonly url: string;
+  readonly order: number;
+}
+
+interface RouteState {
+  readonly id: string;
+  readonly status:
+    | { readonly _tag: "Off" }
+    | { readonly _tag: "Unavailable"; readonly reason: string; readonly message: string }
+    | { readonly _tag: "Ready"; readonly addresses: ReadonlyArray<RouteAddress> };
+}
+
+/** The routes `machines.routes` reports once they satisfy `predicate`. */
+const routesWhen = (predicate: (routes: ReadonlyArray<RouteState>) => boolean) =>
+  Effect.gen(function* () {
+    const client = yield* KernelClient.KernelClient;
+    const found = yield* client["stream.subscribe"]({ id: "machines.routes", input: {} }).pipe(
+      Stream.map(({ item }) => item as ReadonlyArray<RouteState>),
+      Stream.filter(predicate),
+      Stream.runHead,
+    );
+    return Option.getOrThrow(found);
+  });
+
+const loopback = (routes: ReadonlyArray<RouteState>) =>
+  routes.find((route) => route.id === "loopback-route")?.status;
+
+const exposeLoopback = (port: number, enabled = true) =>
+  invoke("settings.set", { id: "loopback-route.expose", value: { enabled, port } });
+
+/** The URL the loopback route listens on, once it is Ready. */
+const loopbackUrl = Effect.gen(function* () {
+  const ready = loopback(yield* routesWhen((routes) => loopback(routes)?._tag === "Ready"));
+  return ready?._tag === "Ready" ? (ready.addresses[0]?.url ?? "") : "";
+});
+
+interface Listed {
+  readonly devices: ReadonlyArray<{ readonly id: string; readonly lastRoute?: string }>;
+  readonly requests: ReadonlyArray<Record<string, unknown>>;
+}
+
+const freePort = async () => {
+  const server = NodeNet.createServer();
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address() as NodeNet.AddressInfo;
+  await new Promise<void>((resolve) => server.close(() => resolve()));
+  return port;
+};
+
+describe("routes to the machine", () => {
+  it("listens where a route says, labels what arrives with the route, hints only to full access, and closes the route's listeners with its extension", async () => {
+    const a = await startKernel("a");
+    const key = (name: string) =>
+      Effect.runSync(
+        Tls.secureContext(
+          Effect.runSync(Identity.load(NodePath.join(a.home, "device", `${name}.key`))),
+        ),
+      );
+    installRoute(a.home);
+
+    const loaded = await a.run(
+      Effect.gen(function* () {
+        const before = loopback(yield* routesWhen((routes) => loopback(routes) !== undefined));
+        yield* exposeLoopback(0);
+        const url = yield* loopbackUrl;
+        const shown = (yield* status) as Status & { addresses: ReadonlyArray<RouteAddress> };
+
+        const { code } = (yield* invoke("machines.pair")) as { code: string };
+        const device = yield* Effect.orDie(dial(url, key("client")));
+        yield* device.send(`${JSON.stringify({ _tag: "Redeem", code, name: "fsearch" })}\n`);
+        const paired = decodeReply(yield* Effect.orDie(device.reply))._tag;
+
+        const asking = yield* Effect.orDie(dial(url, key("asking")));
+        yield* asking.send('{"_tag":"Request","name":"vorea"}\n');
+        const waiting = decodeReply(yield* Effect.orDie(asking.reply))._tag;
+        const listed = (yield* invoke("machines.devices")) as Listed;
+        asking.ws.terminate();
+        return { before, url, shown, device, paired, waiting, listed };
+      }),
+    );
+    const { code: readOnly } = (await a.run(invoke("machines.pair", { level: "read-only" }))) as {
+      code: string;
+    };
+    const b = newHome("b");
+    const connected = await connectWith(b, loaded.url, readOnly, "--as", "a");
+    const asRemote = JSON.parse(
+      (await un(b, "run", "--machine", "a", "machines.status")).stdout,
+    ) as {
+      addresses: ReadonlyArray<RouteAddress>;
+    };
+
+    NodeFS.rmSync(routeFolder(a.home), { recursive: true });
+    const unloaded = await a.run(
+      Effect.gen(function* () {
+        const routes = yield* routesWhen((all) => all.length === 0);
+        yield* Effect.promise(() => loaded.device.closed);
+        return { listening: yield* Effect.promise(() => accepts(portOf(loaded.url))), routes };
+      }),
+    );
+
+    installRoute(a.home);
+    const reloaded = await a.run(
+      Effect.gen(function* () {
+        const url = yield* loopbackUrl;
+        const again = yield* Effect.orDie(dial(url, key("client")));
+        yield* again.send('{"_tag":"Connect"}\n');
+        const reply = decodeReply(yield* Effect.orDie(again.reply))._tag;
+        again.ws.terminate();
+        return reply;
+      }),
+    );
+
+    expect({
+      before: loaded.before,
+      shown: { listen: loaded.shown.listen, addresses: loaded.shown.addresses },
+      paired: loaded.paired,
+      waiting: loaded.waiting,
+      lastRoute: loaded.listed.devices.map((device) => device.lastRoute),
+      request: loaded.listed.requests.map(({ route, address, hint }) => ({ route, address, hint })),
+      connected: connected.code,
+      remoteAddresses: asRemote.addresses,
+      unloaded,
+      reloaded,
+    }).toEqual({
+      before: { _tag: "Off" },
+      shown: {
+        listen: { _tag: "Off" },
+        addresses: [{ route: "loopback-route", url: loaded.url, order: 5 }],
+      },
+      paired: "Accepted",
+      waiting: "Waiting",
+      lastRoute: ["loopback-route"],
+      request: [{ route: "loopback-route", address: "127.0.0.1", hint: "loopback says 127.0.0.1" }],
+      connected: 0,
+      remoteAddresses: [],
+      unloaded: { listening: false, routes: [] },
+      reloaded: "Accepted",
+    });
+    expect(loaded.url).toMatch(/^ws:\/\/127\.0\.0\.1:[1-9]\d*\/ws$/);
+  });
+
+  it("reports a route's taken port in the route's words, shares one listener with machines.listen on the same address, and gives it back when the route goes off", async () => {
+    const a = await startKernel("a");
+    const taken = NodeNet.createServer();
+    await new Promise<void>((resolve) => taken.listen(0, "127.0.0.1", resolve));
+    const takenPort = (taken.address() as NodeNet.AddressInfo).port;
+    const shared = await freePort();
+    const client = Effect.runSync(
+      Tls.secureContext(Effect.runSync(Identity.load(NodePath.join(a.home, "device", "c.key")))),
+    );
+    installRoute(a.home);
+    const lastRoute = Effect.map(
+      invoke("machines.devices"),
+      (listed) => (listed as Listed).devices[0]?.lastRoute,
+    );
+
+    try {
+      const result = await a.run(
+        Effect.gen(function* () {
+          yield* routesWhen((routes) => loopback(routes) !== undefined);
+          yield* exposeLoopback(takenPort);
+          const blocked = loopback(
+            yield* routesWhen((routes) => {
+              const found = loopback(routes);
+              return found?._tag === "Unavailable" && found.message.startsWith("Loopback says");
+            }),
+          );
+
+          yield* listenOn(shared);
+          yield* exposeLoopback(shared);
+          const url = yield* loopbackUrl;
+          const listen = (yield* status).listen;
+          const { code } = (yield* invoke("machines.pair")) as { code: string };
+          const device = yield* Effect.orDie(dial(url, client));
+          yield* device.send(`${JSON.stringify({ _tag: "Redeem", code, name: "fsearch" })}\n`);
+          yield* Effect.orDie(device.reply);
+          const viaShared = yield* lastRoute;
+
+          yield* exposeLoopback(shared, false);
+          yield* routesWhen((routes) => loopback(routes)?._tag === "Off");
+          yield* Effect.promise(() => device.closed);
+          const again = yield* Effect.orDie(dial(url, client));
+          yield* again.send('{"_tag":"Connect"}\n');
+          yield* Effect.orDie(again.reply);
+          const afterwards = yield* lastRoute;
+          again.ws.terminate();
+          return { blocked, url, listen, viaShared, afterwards };
+        }),
+      );
+
+      expect(result).toEqual({
+        blocked: {
+          _tag: "Unavailable",
+          reason: "port-taken",
+          message: `Loopback says 127.0.0.1:${takenPort} belongs to another program.`,
+        },
+        url: `ws://127.0.0.1:${shared}/ws`,
+        listen: { _tag: "Listening", url: `ws://127.0.0.1:${shared}/ws` },
+        viaShared: "loopback-route",
+        afterwards: "direct",
+      });
+    } finally {
+      taken.close();
+    }
+  });
+
+  it("lists the machines a route sees with what each answered, probing each address once a minute", async () => {
+    const a = await startKernel("a");
+    const web = await new Promise<NodeNet.Server>((resolve) => {
+      const server = NodeNet.createServer((socket) => {
+        socket.once("data", () =>
+          socket.end("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n"),
+        );
+      });
+      server.listen(0, "127.0.0.1", () => resolve(server));
+    });
+    let webRequests = 0;
+    web.on("connection", () => {
+      webRequests += 1;
+    });
+    const webUrl = `ws://127.0.0.1:${(web.address() as NodeNet.AddressInfo).port}/ws`;
+    const closed = `ws://127.0.0.1:${await freePort()}/ws`;
+    installRoute(a.home);
+
+    try {
+      const result = await a.run(
+        Effect.gen(function* () {
+          yield* routesWhen((routes) => loopback(routes) !== undefined);
+          yield* exposeLoopback(0);
+          const url = yield* loopbackUrl;
+          yield* invoke("settings.set", {
+            id: "loopback-route.peers",
+            value: [
+              {
+                name: "self",
+                dnsName: "self.tailnet.ts.net.",
+                addresses: [url],
+                online: true,
+                hint: "your account",
+              },
+              { name: "gone", addresses: [closed], online: false, lastSeen: 1_700_000_000_000 },
+              { name: "web", addresses: [webUrl], online: true },
+              { name: "empty", addresses: [closed], online: true },
+            ],
+          });
+          const all = (yield* invoke("machines.nearby")) as {
+            routes: ReadonlyArray<{ id: string }>;
+            machines: ReadonlyArray<{ name: string; answers: string; hint?: string }>;
+          };
+          const again = (yield* invoke("machines.nearby", { name: "SELF" })) as typeof all;
+          return {
+            routes: all.routes.map((route) => route.id),
+            answers: all.machines.map(({ name, answers }) => [name, answers]),
+            self: again.machines,
+            url,
+          };
+        }),
+      );
+      expect({ ...result, webRequests }).toEqual({
+        routes: ["loopback-route"],
+        answers: [
+          ["self", "unblock"],
+          ["gone", "offline"],
+          ["web", "other"],
+          ["empty", "none"],
+        ],
+        self: [
+          {
+            route: "loopback-route",
+            name: "self",
+            dnsName: "self.tailnet.ts.net.",
+            addresses: [result.url],
+            answers: "unblock",
+            hint: "your account",
+          },
+        ],
+        url: result.url,
+        webRequests: 1,
+      });
+    } finally {
+      web.close();
+    }
+  });
+});
+
 interface Ran {
   readonly code: number | null;
   readonly stdout: string;

@@ -1,0 +1,5 @@
+{
+  "name": "Loopback route",
+  "version": "0.1.0",
+  "description": "A route for tests that listens on 127.0.0.1 and lists the machines its peers setting names."
+}

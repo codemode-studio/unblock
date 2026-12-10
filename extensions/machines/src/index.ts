@@ -9,18 +9,25 @@ import {
   ListenAddress,
   ListenStatus,
   MachineId,
+  NearbyMachine,
   PairingCode,
   PendingRequest,
+  type ProbeResult,
   RequestId,
+  RouteAddress,
+  RouteProblem,
+  RouteState,
 } from "@unblock/contracts/machine";
-import { Command, Extension, Machine, Setting, Stream } from "@unblock/sdk";
+import { Command, Extension, ExtensionPoint, Machine, Setting, Stream } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import * as Result from "effect/Result";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import * as Scope from "effect/Scope";
-import * as Semaphore from "effect/Semaphore";
 import * as EffectStream from "effect/Stream";
+
+import * as Listeners from "./listeners.ts";
+import * as Probe from "./probe.ts";
+import * as Route from "./Route.ts";
 
 const Listen = Setting.make("machines.listen", {
   title: "Listen for devices",
@@ -43,7 +50,30 @@ const Status = Command.make("machines.status", {
   access: "read",
   expose: ["palette", "cli", "agent"],
   input: Schema.Struct({}),
-  output: Schema.Struct({ machine: MachineId, name: Schema.String, listen: ListenStatus }),
+  output: Schema.Struct({
+    machine: MachineId,
+    name: Schema.String,
+    listen: ListenStatus,
+    routes: Schema.Array(RouteState),
+    /** Where a device can dial this machine, best first; a remote caller gets no loopback ones. */
+    addresses: Schema.Array(RouteAddress),
+  }),
+});
+
+const Nearby = Command.make("machines.nearby", {
+  title: "Find nearby machines",
+  description:
+    "Machines the routes can see, and whether each answers as Unblock. Answering is a reason to ask to pair, never proof of whose kernel it is.",
+  access: "read",
+  expose: ["palette", "cli", "agent"],
+  input: Schema.Struct({
+    name: Schema.optional(Schema.String),
+    refresh: Schema.optional(Schema.Boolean),
+  }),
+  output: Schema.Struct({
+    routes: Schema.Array(RouteState),
+    machines: Schema.Array(NearbyMachine),
+  }),
 });
 
 const Devices = Command.make("machines.devices", {
@@ -73,6 +103,7 @@ const Pair = Command.make("machines.pair", {
     level: AccessLevel,
     expiresAt: Schema.Int,
     url: Schema.optional(Schema.String),
+    addresses: Schema.optional(Schema.Array(RouteAddress)),
   }),
 });
 
@@ -120,6 +151,14 @@ const Access = Stream.make("machines.access", {
   access: "read",
 });
 
+const Routes = Stream.make("machines.routes", {
+  title: "Routes to this machine",
+  description: "Each route's state once, then again each time one changes.",
+  input: Schema.Struct({}),
+  item: Schema.Array(RouteState),
+  access: "read",
+});
+
 const failure = (error: { readonly message: string }) =>
   new Command.Failure({ reason: error.message });
 
@@ -130,21 +169,19 @@ const withoutApproverFields = ({
   ...request
 }: PendingRequest): PendingRequest => request;
 
-/** A waiting request's phrase, address and hint are for those who may approve it. */
-const requestFor = (caller: Caller) =>
-  caller.level === "full-access" ? (request: PendingRequest) => request : withoutApproverFields;
+const DISCOVER_DEADLINE = "10 seconds";
+const decodeCandidate = Schema.decodeUnknownOption(Route.Candidate);
+const decodeProblem = Schema.decodeUnknownOption(
+  Schema.Struct({ reason: RouteProblem, message: Schema.String }),
+);
 
-const eventFor = (caller: Caller) => {
-  const shown = requestFor(caller);
-  return (event: AccessEvent): AccessEvent => {
-    switch (event._tag) {
-      case "Snapshot":
-        return { ...event, requests: event.requests.map(shown) };
-      case "RequestAdded":
-        return { ...event, request: shown(event.request) };
-      default:
-        return event;
-    }
+const named = (name: string) => {
+  const wanted = name.toLowerCase().replace(/\.$/, "");
+  return (candidate: Route.Candidate) => {
+    const dns = candidate.dnsName?.toLowerCase().replace(/\.$/, "");
+    return (
+      candidate.name.toLowerCase() === wanted || dns === wanted || dns?.split(".")[0] === wanted
+    );
   };
 };
 
@@ -154,45 +191,99 @@ export default Extension.make({
     yield* Setting.declare(Name);
     const machine = yield* Machine.Machine;
     const context = yield* Effect.context<Extension.Services>();
-    const outer = yield* Effect.scope;
-    const lock = yield* Semaphore.make(1);
-    let listener: { readonly address: string; readonly scope: Scope.Closeable } | undefined;
-    let status: ListenStatus = { _tag: "Off" };
+    const listeners = yield* Listeners.make(
+      machine,
+      Setting.get(Listen).pipe(Effect.provideContext(context)),
+    );
+    const prober = yield* Probe.make;
+    const follow = listeners.follow;
 
-    const listen = (address: ListenAddress, scope: Scope.Scope) =>
-      machine.listen(address).pipe(
-        Scope.provide(scope),
-        Effect.map(({ url }): ListenStatus => ({ _tag: "Listening", url })),
-        Effect.catchTags({
-          ListenFailed: (error) =>
-            Effect.as(Effect.logError(error.message), {
-              _tag: "Failed",
-              reason: error.reason,
-              message: error.message,
-            } satisfies ListenStatus),
-          MachineNotAllowed: (error) =>
-            Effect.succeed<ListenStatus>({
-              _tag: "Failed",
-              reason: "other",
-              message: error.message,
-            }),
-        }),
-      );
+    /** A waiting request's phrase, address and hint are for those who may approve it. */
+    const requestFor = (caller: Caller) => (request: PendingRequest) =>
+      caller.level !== "full-access"
+        ? Effect.succeed(withoutApproverFields(request))
+        : request.address === undefined
+          ? Effect.succeed(request)
+          : Effect.map(listeners.hint(request.route, request.address), (hint) =>
+              hint === undefined ? request : { ...request, hint },
+            );
 
-    /** Opens, moves or closes the listener to match the setting. */
-    const follow = Effect.gen(function* () {
-      const chosen = yield* Effect.result(Setting.get(Listen));
-      const key = Result.isSuccess(chosen) ? JSON.stringify(chosen.success) : "";
-      if (listener?.address === key) return;
-      if (listener !== undefined) yield* Scope.close(listener.scope, Exit.void);
-      const scope = yield* Scope.fork(outer);
-      listener = { address: key, scope };
-      status = Result.isFailure(chosen)
-        ? { _tag: "Failed", reason: "other", message: chosen.failure.message }
-        : chosen.success.enabled
-          ? yield* listen(chosen.success, scope)
-          : { _tag: "Off" };
-    }).pipe(Semaphore.withPermit(lock), Effect.provideContext(context));
+    const eventFor = (caller: Caller) => {
+      const shown = requestFor(caller);
+      return (event: AccessEvent): Effect.Effect<AccessEvent> => {
+        switch (event._tag) {
+          case "Snapshot":
+            return Effect.map(
+              Effect.forEach(event.requests, shown, { concurrency: "unbounded" }),
+              (requests) => ({ ...event, requests }),
+            );
+          case "RequestAdded":
+            return Effect.map(shown(event.request), (request) => ({ ...event, request }));
+          default:
+            return Effect.succeed(event);
+        }
+      };
+    };
+
+    const search = (refresh: boolean, name: string | undefined) =>
+      Effect.gen(function* () {
+        const found = yield* Effect.forEach(
+          yield* listeners.discoverers,
+          ({ state, discover }) =>
+            Effect.suspend(() => discover).pipe(
+              Effect.timeoutOption(DISCOVER_DEADLINE),
+              Effect.exit,
+              Effect.map((exit) => {
+                if (Exit.isSuccess(exit) && Option.isSome(exit.value)) {
+                  const candidates = exit.value.value.flatMap((candidate) =>
+                    Option.toArray(decodeCandidate(candidate)),
+                  );
+                  return { state, candidates };
+                }
+                const said = Exit.isFailure(exit)
+                  ? Option.flatMap(Exit.findErrorOption(exit), decodeProblem)
+                  : Option.none();
+                const problem = Option.getOrElse(said, () => ({
+                  reason: "other" as const,
+                  message: Exit.isSuccess(exit)
+                    ? `${state.title} didn't list machines within ${DISCOVER_DEADLINE}.`
+                    : `${state.title} couldn't list machines.`,
+                }));
+                return {
+                  state: { ...state, status: { _tag: "Unavailable" as const, ...problem } },
+                  candidates: [],
+                };
+              }),
+            ),
+          { concurrency: "unbounded" },
+        );
+        const wanted = found.flatMap(({ state, candidates }) =>
+          (name === undefined ? candidates : candidates.filter(named(name))).map((candidate) => ({
+            route: state.id,
+            candidate,
+          })),
+        );
+        const machines = yield* Effect.forEach(
+          wanted,
+          ({ route, candidate }) =>
+            Effect.map(
+              candidate.online
+                ? prober.first(candidate.addresses, refresh)
+                : Effect.succeed<ProbeResult>("offline"),
+              (answers): NearbyMachine => ({
+                route,
+                name: candidate.name,
+                ...(candidate.dnsName === undefined ? {} : { dnsName: candidate.dnsName }),
+                addresses: candidate.addresses,
+                answers,
+                ...(candidate.lastSeen === undefined ? {} : { lastSeen: candidate.lastSeen }),
+                ...(candidate.hint === undefined ? {} : { hint: candidate.hint }),
+              }),
+            ),
+          { concurrency: Probe.PROBES_AT_ONCE },
+        );
+        return { routes: found.map(({ state }) => state), machines };
+      });
 
     yield* follow;
     yield* EffectStream.unwrap(Setting.changes()).pipe(
@@ -200,27 +291,49 @@ export default Extension.make({
       EffectStream.runForEach(() => follow),
       Effect.forkScoped,
     );
+    yield* ExtensionPoint.watch(Route.point).pipe(
+      EffectStream.runForEach(listeners.sync),
+      Effect.forkScoped,
+    );
 
-    yield* Command.handle(Status, () =>
+    yield* Command.handle(Status, (_, caller) =>
       Effect.gen(function* () {
         yield* follow;
-        return { machine: machine.id, name: yield* Setting.get(Name), listen: status };
+        return {
+          machine: machine.id,
+          name: yield* Setting.get(Name),
+          listen: yield* listeners.listenStatus,
+          routes: yield* listeners.routes,
+          addresses: yield* listeners.addresses(caller.device !== undefined),
+        };
       }).pipe(Effect.mapError(failure)),
     );
+    yield* Command.handle(Nearby, ({ name, refresh }) => search(refresh === true, name));
     yield* Command.handle(Devices, (_, caller) =>
-      Effect.all({ devices: machine.devices, requests: machine.requests }).pipe(
-        Effect.map(({ devices, requests }) => ({
+      Effect.gen(function* () {
+        const { devices, requests } = yield* Effect.all({
+          devices: machine.devices,
+          requests: machine.requests,
+        });
+        return {
           devices,
-          requests: requests.map(requestFor(caller)),
-        })),
-        Effect.mapError(failure),
-      ),
+          requests: yield* Effect.forEach(requests, requestFor(caller), {
+            concurrency: "unbounded",
+          }),
+        };
+      }).pipe(Effect.mapError(failure)),
     );
     yield* Command.handle(Pair, ({ level, forDevice }, by) =>
       Effect.gen(function* () {
         const pairing = yield* machine.pair({ level: level ?? "read-only", by, forDevice });
         yield* follow;
-        return status._tag === "Listening" ? { ...pairing, url: status.url } : pairing;
+        const listen = yield* listeners.listenStatus;
+        const addresses = yield* listeners.addresses(by.device !== undefined);
+        return {
+          ...pairing,
+          ...(listen._tag === "Listening" ? { url: listen.url } : {}),
+          addresses,
+        };
       }).pipe(Effect.mapError(failure)),
     );
     yield* Command.handle(Approve, ({ request, level }, by) =>
@@ -235,9 +348,15 @@ export default Extension.make({
     yield* Command.handle(Forget, ({ device }) =>
       machine.forget(device).pipe(Effect.as({}), Effect.mapError(failure)),
     );
+    yield* Stream.handle(Routes, () =>
+      listeners.routeChanges.pipe(
+        EffectStream.zipWithIndex,
+        EffectStream.map(([item, index]) => ({ sequence: index + 1, item })),
+      ),
+    );
     yield* Stream.handle(Access, (_, { caller }) =>
       machine.access.pipe(
-        EffectStream.map(eventFor(caller)),
+        EffectStream.mapEffect(eventFor(caller)),
         EffectStream.zipWithIndex,
         EffectStream.map(([item, index]) => ({ sequence: index + 1, item })),
       ),
