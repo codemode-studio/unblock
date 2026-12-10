@@ -117,4 +117,4 @@ Most changes need no documentation. Agents can read the code. `ARCHITECTURE.md` 
 
 ## Design
 
-The UI is prototyped in the Paper file "ADE", the Unblock prototype. Its Components page is the source for the view contract's nodes, and its tokens are the default theme in `extensions/themes`. Use the real provider and brand icons from `assets/`, never drawn stand-ins.
+The UI is prototyped in the Paper file "Unblock". Its Components page is the source for the view contract's nodes, and its tokens are the default theme in `extensions/themes`. Use the real provider and brand icons from `assets/`, never drawn stand-ins.
