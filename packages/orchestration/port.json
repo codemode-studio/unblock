@@ -357,7 +357,8 @@
     {
       "upstream": "apps/server/src/orchestration-v2/CheckpointService.ts",
       "local": "src/orchestration-v2/CheckpointService.ts",
-      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136",
+      "patch": "Keep what the folder held before a successful rollback under its scope's before-rollback ref, so the rollback can be undone."
     },
     {
       "upstream": "apps/server/src/orchestration-v2/CommandOutputHub.test.ts",

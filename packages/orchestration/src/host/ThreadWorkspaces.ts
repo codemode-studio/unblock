@@ -24,13 +24,16 @@ import * as Schema from "effect/Schema";
 
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
-import { checkpointRefForScopeOrdinal } from "../orchestration-v2/CheckpointService.ts";
+import {
+  beforeRollbackRefForScope,
+  checkpointRefForScopeOrdinal,
+} from "../orchestration-v2/CheckpointService.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import { planProjectCommand } from "../orchestration-v2/ProjectCommands.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
-import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { CHECKPOINT_REFS_PREFIX } from "../vcs/VcsDriver.ts";
+import * as VcsProcess from "../vcs/VcsProcess.ts";
 import { makeIsManagedWorktreePath } from "../worktreesDirectory.ts";
 
 /** How a new thread gets the folder it works in. */
@@ -92,6 +95,18 @@ export class ThreadWorkspaces extends Context.Service<
       readonly threadId: ThreadId;
       readonly discardChanges: boolean;
     }) => Effect.Effect<RemovedWorktree, ThreadWorkspaceError>;
+    readonly refuseWhileRunning: (
+      threadId: ThreadId,
+      doing: string,
+    ) => Effect.Effect<void, ThreadWorkspaceError>;
+    /** The ref a rollback of the thread leaves holding what its worktree had just before. */
+    readonly beforeRollbackRef: (
+      threadId: ThreadId,
+    ) => Effect.Effect<CheckpointRef, ThreadWorkspaceError>;
+    /** Puts back what the worktree had before the last rollback, keeping what it has now in its place. */
+    readonly restoreBeforeRollback: (
+      threadId: ThreadId,
+    ) => Effect.Effect<CheckpointRef, ThreadWorkspaceError>;
   }
 >()("ade/orchestration/host/ThreadWorkspaces") {}
 
@@ -114,7 +129,7 @@ export const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const git = yield* GitWorkflowService.GitWorkflowService;
-  const driver = yield* GitVcsDriver.GitVcsDriver;
+  const vcsProcess = yield* VcsProcess.VcsProcess;
   const checkpoints = yield* CheckpointStore.CheckpointStore;
   const projects = yield* ProjectStore.ProjectStoreV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -237,10 +252,15 @@ export const make = Effect.gen(function* () {
           .removeWorktree({ cwd: folder, path: prepared.worktreePath, force: true })
           .pipe(
             Effect.andThen(
-              git.deleteLocalBranch({ cwd: folder, refName: prepared.branch, force: true }),
+              bookkeeping("deleteBranch", folder, ["branch", "-D", "--", prepared.branch]),
             ),
             Effect.ignoreCause({ log: true }),
           );
+
+  const bookkeeping = (operation: string, cwd: string, args: ReadonlyArray<string>) =>
+    vcsProcess
+      .run({ operation: `ThreadWorkspaces.${operation}`, command: "git", cwd, args })
+      .pipe(Effect.map((output) => output.stdout.trim()));
 
   const ownsWorktree: ThreadWorkspaces["Service"]["ownsWorktree"] = (thread) =>
     thread.worktreePath === null || thread.branch === null
@@ -261,17 +281,31 @@ export const make = Effect.gen(function* () {
       }).pipe(Effect.provideService(Digest.Digest, digest));
       const prefix = first.slice(0, -"ordinal/0".length);
       if (!prefix.startsWith(`${CHECKPOINT_REFS_PREFIX}/`)) continue;
-      const listed = yield* driver.execute({
-        operation: "ThreadWorkspaces.listCheckpointRefs",
-        cwd,
-        args: ["for-each-ref", "--format=%(refname)", prefix],
-      });
-      for (const ref of listed.stdout.split("\n")) {
+      const listed = yield* bookkeeping("listCheckpointRefs", cwd, [
+        "for-each-ref",
+        "--format=%(refname)",
+        prefix,
+      ]);
+      for (const ref of listed.split("\n")) {
         if (ref.startsWith(prefix)) refs.push(CheckpointRef.make(ref));
       }
     }
     return refs;
   });
+
+  const refuseWhileRunning: ThreadWorkspaces["Service"]["refuseWhileRunning"] = Effect.fn(
+    "ThreadWorkspaces.refuseWhileRunning",
+  )(
+    function* (threadId, doing) {
+      const context = yield* projections.getCheckpointContext(threadId);
+      if (context.runs.some((run) => !TERMINAL_RUNS.has(run.status))) {
+        return yield* fail(
+          `Thread ${threadId} has a run that has not finished. Stop it before ${doing}.`,
+        );
+      }
+    },
+    (effect, threadId) => explained(`Could not read the runs of thread ${threadId}.`)(effect),
+  );
 
   const removeWorktree: ThreadWorkspaces["Service"]["removeWorktree"] = Effect.fn(
     "ThreadWorkspaces.removeWorktree",
@@ -284,12 +318,7 @@ export const make = Effect.gen(function* () {
           `Thread ${threadId} works in its project folder, not in a worktree ADE made for it, so there is no worktree to remove.`,
         );
       }
-      const context = yield* projections.getCheckpointContext(threadId);
-      if (context.runs.some((run) => !TERMINAL_RUNS.has(run.status))) {
-        return yield* fail(
-          `Thread ${threadId} has a run that has not finished. Stop it before removing the worktree.`,
-        );
-      }
+      yield* refuseWhileRunning(threadId, "removing the worktree");
       const project = yield* projects.get(thread.projectId);
       if (Option.isNone(project)) {
         return yield* fail(
@@ -298,15 +327,31 @@ export const make = Effect.gen(function* () {
       }
       const cwd = project.value.workspaceRoot;
       if (yield* fileSystem.exists(worktreePath)) {
-        const status = yield* driver.execute({
-          operation: "ThreadWorkspaces.worktreeStatus",
-          cwd: worktreePath,
-          args: ["status", "--porcelain", "--untracked-files=normal"],
-        });
-        if (status.stdout.trim() !== "" && !discardChanges) {
-          return yield* fail(
-            `The worktree of thread ${threadId} has changes that are not committed. Commit them, or pass discardChanges to remove them with it.`,
+        if (!discardChanges) {
+          const status = yield* bookkeeping("worktreeStatus", worktreePath, [
+            "status",
+            "--porcelain",
+            "--untracked-files=normal",
+          ]);
+          if (status !== "") {
+            return yield* fail(
+              `The worktree of thread ${threadId} has changes that are not committed. Commit them, or pass discardChanges to remove them with it.`,
+            );
+          }
+          const unreachable = Number(
+            yield* bookkeeping("countUnreachableCommits", worktreePath, [
+              "rev-list",
+              "--count",
+              "HEAD",
+              "--not",
+              "--branches",
+            ]),
           );
+          if (unreachable > 0) {
+            return yield* fail(
+              `The worktree of thread ${threadId} has ${unreachable} commit${unreachable === 1 ? "" : "s"} on no branch, which removing it would lose. Put them on a branch, or pass discardChanges to discard them.`,
+            );
+          }
         }
         yield* git.removeWorktree({ cwd, path: worktreePath, force: discardChanges });
       } else {
@@ -318,7 +363,7 @@ export const make = Effect.gen(function* () {
       }
       const kept = !isTemporaryWorktreeBranch(branch)
         ? `${branch} is not a branch ADE named.`
-        : yield* git.deleteLocalBranch({ cwd, refName: branch, force: false }).pipe(
+        : yield* bookkeeping("deleteBranch", cwd, ["branch", "-d", "--", branch]).pipe(
             Effect.as(undefined),
             Effect.catch(() =>
               Effect.succeed(
@@ -338,7 +383,74 @@ export const make = Effect.gen(function* () {
       explained(`Could not remove the worktree of thread ${threadId}.`)(effect),
   );
 
-  return ThreadWorkspaces.of({ prepare, discard, ownsWorktree, removeWorktree });
+  const rootScope = Effect.fn("ThreadWorkspaces.rootScope")(function* (threadId: ThreadId) {
+    const context = yield* projections.getCheckpointContext(threadId);
+    const scope = context.checkpointScopes.find(
+      (candidate) => candidate.kind === "root_run" && candidate.repositoryPath == null,
+    );
+    if (scope === undefined) {
+      return yield* fail(`Thread ${threadId} has no checkpoints yet.`);
+    }
+    return scope;
+  });
+
+  const beforeRollbackRef: ThreadWorkspaces["Service"]["beforeRollbackRef"] = Effect.fn(
+    "ThreadWorkspaces.beforeRollbackRef",
+  )(
+    function* (threadId) {
+      const scope = yield* rootScope(threadId);
+      return yield* beforeRollbackRefForScope(scope.id).pipe(
+        Effect.provideService(Digest.Digest, digest),
+      );
+    },
+    (effect, threadId) =>
+      explained(`Could not read the checkpoints of thread ${threadId}.`)(effect),
+  );
+
+  const restoreBeforeRollback: ThreadWorkspaces["Service"]["restoreBeforeRollback"] = Effect.fn(
+    "ThreadWorkspaces.restoreBeforeRollback",
+  )(
+    function* (threadId) {
+      yield* refuseWhileRunning(threadId, "restoring it");
+      const { cwd } = yield* rootScope(threadId);
+      const saved = yield* beforeRollbackRef(threadId);
+      if (!(yield* checkpoints.hasCheckpointRef({ cwd, checkpointRef: saved }))) {
+        return yield* fail(
+          `Thread ${threadId} has not been rolled back, so there is nothing from before a rollback to restore.`,
+        );
+      }
+      const current = CheckpointRef.make(`${saved}-swap`);
+      yield* checkpoints.deleteCheckpointRefs({ cwd, checkpointRefs: [current] });
+      yield* checkpoints.captureCheckpoint({ cwd, checkpointRef: current });
+      const restored = yield* checkpoints.restoreCheckpoint({
+        cwd,
+        checkpointRef: saved,
+        fallbackToHead: false,
+      });
+      if (!restored)
+        return yield* fail(`The state of thread ${threadId} before its rollback is gone.`);
+      yield* checkpoints.deleteCheckpointRefs({ cwd, checkpointRefs: [saved] });
+      yield* checkpoints.copyCheckpointRef({
+        cwd,
+        fromCheckpointRef: current,
+        toCheckpointRef: saved,
+      });
+      yield* checkpoints.deleteCheckpointRefs({ cwd, checkpointRefs: [current] });
+      return saved;
+    },
+    (effect, threadId) =>
+      explained(`Could not restore thread ${threadId} to how it was before its rollback.`)(effect),
+  );
+
+  return ThreadWorkspaces.of({
+    prepare,
+    discard,
+    ownsWorktree,
+    removeWorktree,
+    refuseWhileRunning,
+    beforeRollbackRef,
+    restoreBeforeRollback,
+  });
 });
 
 export const layer = Layer.effect(ThreadWorkspaces, make);

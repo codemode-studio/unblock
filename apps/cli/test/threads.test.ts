@@ -1256,6 +1256,7 @@ describe("a thread in a Git repository", () => {
             discardChanges: true,
           });
           return {
+            hooksAtRemoval: scratch.markers().filter((marker) => marker !== "post-index-change"),
             created,
             hooksAtCreation,
             afterFirst,
@@ -1329,9 +1330,10 @@ describe("a thread in a Git repository", () => {
           worktreePath: result.created.worktreePath,
           branch: result.created.branch,
           branchDeleted: true,
-          checkpointRefsDeleted: 2,
+          checkpointRefsDeleted: 3,
         },
         worktreeGone: false,
+        hooksAtRemoval: ["post-checkout"],
         afterRemoval: { main: before, refs: [], worktrees: 1 },
       });
     },
@@ -1463,6 +1465,133 @@ describe("a thread in a Git repository", () => {
         ),
         lib: NodeFS.readdirSync(NodePath.join(created.worktreePath ?? "", "lib")),
       }).toEqual({ config, lib: [] });
+    },
+  );
+
+  it(
+    "refuses to roll back or remove a worktree while a run works in it, and never lets a thread's own agent do either",
+    SLOW,
+    async () => {
+      const scratch = scratchRepository("busy");
+      const result = await run(
+        Effect.gen(function* () {
+          const created = yield* createIn(scratch.repo);
+          const thread = yield* watchThread(created.threadId);
+          yield* turnWriting(thread, created.threadId, 1, { "notes.txt": "one\n" });
+          yield* send(created.threadId, "Turn 2");
+          const turn = yield* nextTurn;
+          yield* invoke("scripted.write", { turn: turn.turn, path: "notes.txt", content: "two\n" });
+          const rollback = yield* refusalOf(
+            invoke("threads.rollback", { threadId: created.threadId, turn: 1 }),
+          );
+          const removal = yield* refusalOf(
+            invoke("threads.removeWorktree", { threadId: created.threadId }),
+          );
+          if (turn.mcp === undefined) throw new Error("No MCP session.");
+          const { url, authorization } = turn.mcp;
+          const agent = yield* Effect.promise(() => connect(url, authorization));
+          const byOwnAgent = {
+            rollback: yield* Effect.promise(() =>
+              agent.call("threads_rollback", { threadId: created.threadId, turn: 1 }),
+            ),
+            removal: yield* Effect.promise(() =>
+              agent.call("threads_removeWorktree", {
+                threadId: created.threadId,
+                discardChanges: true,
+              }),
+            ),
+          };
+          const notes = read(created.worktreePath ?? "", "notes.txt");
+          yield* complete(turn.turn);
+          yield* thread.waitFor(runEnded(turn.runId, "completed"));
+          return { threadId: created.threadId, rollback, removal, byOwnAgent, notes };
+        }),
+      );
+
+      const { threadId } = result;
+      expect(result).toEqual({
+        threadId,
+        rollback: `Thread ${threadId} has a run that has not finished. Stop it before rolling it back.`,
+        removal: `Thread ${threadId} has a run that has not finished. Stop it before removing the worktree.`,
+        byOwnAgent: {
+          rollback: {
+            text: "threads.rollback failed: A thread's agent cannot roll back its own thread; the person using ADE does.",
+            isError: true,
+          },
+          removal: {
+            text: "threads.removeWorktree failed: A thread's agent cannot remove the worktree of its own thread; the person using ADE does.",
+            isError: true,
+          },
+        },
+        notes: "two\n",
+      });
+    },
+  );
+
+  it(
+    "keeps what a rollback replaced and puts it back, and keeps a worktree whose commits are on no branch",
+    SLOW,
+    async () => {
+      const scratch = scratchRepository("undo");
+      const result = await run(
+        Effect.gen(function* () {
+          const created = yield* createIn(scratch.repo);
+          const worktree = created.worktreePath ?? "";
+          const thread = yield* watchThread(created.threadId);
+          yield* turnWriting(thread, created.threadId, 1, { "notes.txt": "one\n" });
+          const second = yield* turnWriting(thread, created.threadId, 2, { "notes.txt": "two\n" });
+          NodeFS.writeFileSync(NodePath.join(worktree, "notes.txt"), "edited by hand\n");
+          NodeFS.writeFileSync(NodePath.join(worktree, "late.txt"), "after the last turn\n");
+
+          const rolledBack = yield* invoke<{ beforeRollback: string }>("threads.rollback", {
+            threadId: created.threadId,
+            turn: 1,
+          });
+          yield* thread.waitFor(runEnded(second.runId, "rolled_back"));
+          const afterRollback = {
+            notes: read(worktree, "notes.txt"),
+            late: read(worktree, "late.txt"),
+            kept: scratch.checkpointRefs().includes(rolledBack.beforeRollback),
+          };
+          const restored = yield* invoke<{ beforeRollback: string }>("threads.rollback", {
+            threadId: created.threadId,
+            turn: "beforeRollback",
+          });
+          const afterRestore = {
+            notes: read(worktree, "notes.txt"),
+            late: read(worktree, "late.txt"),
+            sameRef: restored.beforeRollback === rolledBack.beforeRollback,
+          };
+
+          gitIn(worktree, "checkout", "-q", "--detach");
+          gitIn(worktree, "add", "-A");
+          gitIn(worktree, "commit", "-q", "-m", "on no branch");
+          const detached = yield* refusalOf(
+            invoke("threads.removeWorktree", { threadId: created.threadId }),
+          );
+          const removed = yield* invoke<{ checkpointRefsDeleted: number }>(
+            "threads.removeWorktree",
+            { threadId: created.threadId, discardChanges: true },
+          );
+          return {
+            threadId: created.threadId,
+            afterRollback,
+            afterRestore,
+            detached,
+            removed: removed.checkpointRefsDeleted,
+          };
+        }),
+      );
+
+      const { threadId } = result;
+      expect({ ...result, refs: scratch.checkpointRefs() }).toEqual({
+        threadId,
+        afterRollback: { notes: "one\n", late: null, kept: true },
+        afterRestore: { notes: "edited by hand\n", late: "after the last turn\n", sameRef: true },
+        detached: `The worktree of thread ${threadId} has 1 commit on no branch, which removing it would lose. Put them on a branch, or pass discardChanges to discard them.`,
+        removed: 3,
+        refs: [],
+      });
     },
   );
 });

@@ -760,13 +760,27 @@ Upstream's own tests for the ported files run beside it.
   workspace `folder`, runs in the folder itself, as upstream's root launch
   does. The hand-written `host/ThreadWorkspaces.ts` follows upstream's launch
   service for this; branch names written by a model, setup scripts and task
-  folders are not there yet. Checkpoints are taken at the thread's start and
+  folders are not there yet. A worktree never initialises submodules. A
+  `folder` below a repository's root still gets a worktree of the whole
+  repository, and the agent works at its root, not in the matching
+  subfolder: the agent's folder and the checkpoint scope's folder are one
+  value in the ported code. Checkpoints are taken at the thread's start and
   after each turn under `refs/ade/`; `threads.diff` reads a turn's patch or
   the thread's since it started, `threads.rollback` restores a turn's files
   and rewinds the conversation, refused for a thread in its project folder,
   and `threads.removeWorktree` removes the worktree, its branch when merged,
-  and its checkpoint refs. There is no cleanup sweeper: a thread removed
-  without it leaves its worktree, branch and refs in the repository.
+  and its checkpoint refs, and says how many refs it removed. A rollback
+  keeps what the worktree held just before it under the thread's
+  `before-rollback` ref, which its output names and the next rollback
+  replaces, and `threads.rollback` with turn `beforeRollback` puts those
+  files back, keeping what it replaces in the same ref. Both commands are
+  refused while a run of the thread is unfinished and to the thread's own
+  agent; removal is refused while the worktree has uncommitted changes or
+  commits on no branch, unless `discardChanges` says to drop them. Reading
+  is by level, acting is own-thread: any caller at `read` can read any
+  thread's diff, as with `threads.get`. There is no cleanup sweeper: a
+  thread removed without it leaves its worktree, branch and refs in the
+  repository.
 - `extensions/agent-claude` contributes Claude Code through the ported
   adapter. It finds the `claude` program, asks it whether it is signed in,
   never reads its credential files, and lists the bundled models that fit
@@ -927,6 +941,12 @@ serves the worktree and checkpoint commands.
   ahead or behind without polling the files.
 - **Checkpoints** are commits on hidden refs, taken at each turn, so a turn's
   edits can be reviewed or undone without touching the user's branch or stash.
+  A checkpoint holds every file of the worktree that Git does not ignore,
+  untracked ones included, so a secret dropped into a worktree between turns
+  is in the repository's object store. Ignored files are not captured. The
+  refs live under `refs/ade/`, which a `git push --mirror` by the user would
+  publish. Removing a thread's worktree deletes its refs and leaves the
+  objects to Git's own garbage collection.
 - **Cleanup** is the user's rule: after the pull request merges, after days
   idle, or when the thread is deleted. A worktree with uncommitted or unpushed
   work, or one another thread uses, is kept.
@@ -935,10 +955,17 @@ serves the worktree and checkpoint commands.
   ADE never writes their global or system config. ADE's own bookkeeping,
   checkpoint capture, restore and the reads around them, runs with hooks and
   signing off as `ADE <ade@localhost>`, as does the repository of a space's
-  extensions. In a user's repository ADE writes only under its own names:
-  refs under `refs/ade/`, branches named `ade/…`, worktrees in its own folder,
-  and the `branch.<name>.ade-merge-base` keys recording where a branch
-  started. Deleting or cleaning files is refused outside a worktree ADE made.
+  extensions, and so does deleting its own branches and refs. In a user's
+  repository ADE writes only under its own names: refs under `refs/ade/`,
+  branches named `ade/…`, worktrees in its own folder, and the
+  `branch.<name>.ade-merge-base` keys recording where a branch started. Git
+  itself adds one more: a worktree of a repository that uses sparse checkout
+  can turn on `extensions.worktreeConfig` in the shared config, which some
+  older Git tools refuse. Deleting or cleaning files is refused outside a
+  worktree ADE made. ADE never prunes a repository's worktrees: when its own
+  worktree's folder is gone it removes only that worktree's record, after
+  checking the record points into its worktrees folder, so a worktree on an
+  unmounted drive or moved away by the user keeps its record.
 
 ### Code hosts
 

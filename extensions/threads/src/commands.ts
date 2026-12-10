@@ -91,11 +91,17 @@ const Diff = Command.make("threads.diff", {
 const Rollback = Command.make("threads.rollback", {
   title: "Roll a thread back to a turn",
   description:
-    "Restores the thread's worktree to how it was after a turn (0 is the thread's start) and rewinds the conversation to it. Only for a thread in a worktree ADE made.",
+    "Restores the thread's worktree to how it was after a turn (0 is the thread's start) and rewinds the conversation to it. What the worktree had just before is kept under beforeRollback, and turn beforeRollback puts those files back without changing the conversation. Only for a thread in a worktree ADE made.",
   access: "destructive",
   expose: ["palette", "cli", "agent"],
-  input: Schema.Struct({ threadId: ThreadId, turn: NonNegativeInt }),
-  output: OrchestrationV2DispatchCommandResult,
+  input: Schema.Struct({
+    threadId: ThreadId,
+    turn: Schema.Union([NonNegativeInt, Schema.Literal("beforeRollback")]),
+  }),
+  output: Schema.Struct({
+    sequence: Schema.optional(OrchestrationV2DispatchCommandResult.fields.sequence),
+    beforeRollback: Schema.String,
+  }),
 });
 
 const RemoveWorktree = Command.make("threads.removeWorktree", {
@@ -199,6 +205,11 @@ const explain = (error: { readonly message: string }) =>
   new Command.Failure({ reason: error.message });
 
 const refuse = (reason: string) => Effect.fail(new Command.Failure({ reason }));
+
+const notOwnAgent = (caller: Caller, threadId: ThreadId, doing: string) =>
+  caller.thread === threadId
+    ? refuse(`A thread's agent cannot ${doing} its own thread; the person using ADE does.`)
+    : Effect.void;
 
 /** A thread's agent acts only on its own thread; other callers name the thread they mean. */
 const ownThread = (caller: Caller, threadId: ThreadId) =>
@@ -391,6 +402,7 @@ export const register = Effect.fnUntraced(function* (agents: Agents) {
 
   yield* Command.handle(Rollback, ({ threadId, turn }, caller) =>
     Effect.gen(function* () {
+      yield* notOwnAgent(caller, threadId, "roll back");
       yield* mayDrive(caller, threadId, "rolling it back");
       const thread = yield* projections.getThread(threadId).pipe(Effect.mapError(failure));
       if (!(yield* workspaces.ownsWorktree(thread))) {
@@ -398,11 +410,16 @@ export const register = Effect.fnUntraced(function* (agents: Agents) {
           `Thread ${threadId} works in its project folder, not in a worktree ADE made for it, so its files cannot be rolled back.`,
         );
       }
+      yield* workspaces.refuseWhileRunning(threadId, "rolling it back");
+      if (turn === "beforeRollback") {
+        return { beforeRollback: yield* workspaces.restoreBeforeRollback(threadId) };
+      }
       const target = (yield* turnCheckpoints(threadId)).find((entry) => entry.turn === turn);
       if (target === undefined) {
         return yield* refuse(`Thread ${threadId} has no checkpoint after turn ${turn}.`);
       }
-      return yield* dispatch({
+      const beforeRollback = yield* workspaces.beforeRollbackRef(threadId);
+      const { sequence } = yield* dispatch({
         type: "checkpoint.rollback",
         commandId: CommandId.make(newId("command")),
         threadId,
@@ -410,11 +427,15 @@ export const register = Effect.fnUntraced(function* (agents: Agents) {
         checkpointId: target.checkpoint.id,
         restoreFiles: true,
       });
-    }),
+      return { sequence, beforeRollback };
+    }).pipe(
+      Effect.mapError((error) => (error instanceof Command.Failure ? error : explain(error))),
+    ),
   );
 
   yield* Command.handle(RemoveWorktree, ({ threadId, discardChanges }, caller) =>
-    mayDrive(caller, threadId, "removing its worktree").pipe(
+    notOwnAgent(caller, threadId, "remove the worktree of").pipe(
+      Effect.andThen(mayDrive(caller, threadId, "removing its worktree")),
       Effect.andThen(
         workspaces.removeWorktree({ threadId, discardChanges: discardChanges === true }),
       ),
