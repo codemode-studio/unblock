@@ -1,0 +1,295 @@
+import * as NodeCrypto from "node:crypto";
+import { type Duplex, duplexPair } from "node:stream";
+
+import type { Caller } from "@ade/contracts/caller";
+import { ExtensionId } from "@ade/contracts/extension";
+import { DeviceId, MachineId, type Open } from "@ade/contracts/machine";
+import { KernelRpcs, serialization } from "@ade/contracts/rpc";
+import { Command, ExtensionContext, Registry as SdkRegistry, Stream as SdkStream } from "@ade/sdk";
+import * as NodeSocket from "@effect/platform-node/NodeSocket";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
+import * as RpcClient from "effect/rpc/RpcClient";
+import * as Schema from "effect/Schema";
+import type * as Scope from "effect/Scope";
+import * as Socket from "effect/socket/Socket";
+import * as Stream from "effect/Stream";
+import { describe, expect, it } from "vite-plus/test";
+
+import {
+  Commands,
+  Devices,
+  ExtensionHost,
+  MachineIdentity,
+  Registry,
+  Remote,
+  Settings,
+  Streams,
+} from "../src/index.ts";
+
+const newKey = () =>
+  Schema.decodeSync(DeviceId)(`ed25519:${NodeCrypto.randomBytes(32).toString("base64url")}`);
+const MACHINE = Schema.decodeSync(MachineId)(newKey());
+const owner: Caller = { who: "person", level: "full-access" };
+const echo = Schema.decodeSync(ExtensionId)("echo");
+
+const kernel = Layer.mergeAll(Commands.layer, Streams.layer, Devices.layer).pipe(
+  Layer.provideMerge(Registry.layer),
+  Layer.provideMerge(
+    Layer.succeed(ExtensionHost.ExtensionHost, {
+      list: Effect.succeed([]),
+      watch: Stream.empty,
+    }),
+  ),
+  Layer.provideMerge(Layer.succeed(MachineIdentity.MachineIdentity, { id: MACHINE })),
+  Layer.provide(Layer.succeed(Devices.DevicesConfig, { file: "devices.json" })),
+  Layer.provide(
+    Layer.succeed(Settings.SecretStore, {
+      read: () => Effect.undefined,
+      write: () => Effect.void,
+      remove: () => Effect.void,
+    }),
+  ),
+);
+
+const callerOf = Command.make("echo.caller", {
+  title: "Caller",
+  input: Schema.Struct({}),
+  output: Schema.String,
+  access: "read",
+  expose: ["cli"],
+});
+const write = Command.make("echo.write", {
+  title: "Write",
+  input: Schema.Struct({}),
+  output: Schema.String,
+  access: "write",
+  expose: ["cli"],
+});
+const ticks = SdkStream.make("echo.ticks", {
+  title: "Ticks",
+  input: Schema.Struct({}),
+  item: Schema.Number,
+  access: "read",
+});
+
+/** Registers echo's commands and stream for the rest of the test. */
+const registerEcho = Effect.gen(function* () {
+  const registry = yield* SdkRegistry;
+  yield* Effect.gen(function* () {
+    yield* Command.handle(callerOf, (_, caller) => Effect.succeed(JSON.stringify(caller)));
+    yield* Command.handle(write, () => Effect.succeed("written"));
+    yield* SdkStream.handle(ticks, () =>
+      Stream.concat(Stream.succeed({ sequence: 1, item: 1 }), Stream.never),
+    );
+  }).pipe(
+    Effect.provideService(ExtensionContext, { id: echo, manifest: { name: "echo", version: "1" } }),
+    Effect.provideService(SdkRegistry, Registry.forExtension(registry, echo)),
+  );
+});
+
+/** Reads one line from `stream` and leaves what follows it unread. */
+const readLine = (stream: Duplex) =>
+  Effect.callback<string>((resume) => {
+    let buffered = Buffer.alloc(0);
+    const onReadable = () => {
+      let chunk: Buffer | null;
+      while ((chunk = stream.read() as Buffer | null) !== null) {
+        buffered = Buffer.concat([buffered, chunk]);
+        const end = buffered.indexOf(10);
+        if (end === -1) continue;
+        stream.off("readable", onReadable);
+        if (end + 1 < buffered.length) stream.unshift(buffered.subarray(end + 1));
+        resume(Effect.succeed(buffered.subarray(0, end).toString()));
+        return;
+      }
+    };
+    stream.on("readable", onReadable);
+    onReadable();
+    return Effect.sync(() => void stream.off("readable", onReadable));
+  });
+
+/**
+ * A connection the way a transport hands it over after TLS: the kernel's end
+ * runs `Remote.accept` and is destroyed when it returns, as the listener does.
+ */
+const connect = (open: Open | string, key = newKey()) =>
+  Effect.gen(function* () {
+    const [kernelSide, clientSide] = duplexPair();
+    const closed = yield* Deferred.make<void>();
+    for (const event of ["end", "close"]) {
+      kernelSide.once(event, () => Deferred.doneUnsafe(closed, Effect.void));
+    }
+    const connection: Remote.RemoteConnection = {
+      peer: key,
+      binding: NodeCrypto.randomBytes(5),
+      route: "direct",
+      opening: typeof open === "string" ? open : JSON.stringify(open),
+      reply: (line) => Effect.sync(() => void kernelSide.write(`${line}\n`)),
+      closed: Deferred.await(closed),
+      socket: NodeSocket.fromDuplex(Effect.succeed(kernelSide), { disableReconnects: true }),
+    };
+    const served = yield* Remote.accept(connection).pipe(
+      Effect.scoped,
+      Effect.ensuring(Effect.sync(() => kernelSide.destroy())),
+      Effect.forkChild,
+    );
+    const reply = () => Effect.map(readLine(clientSide), (line) => JSON.parse(line) as unknown);
+    const client = Effect.gen(function* () {
+      const socket = yield* NodeSocket.fromDuplex(Effect.succeed(clientSide), {
+        disableReconnects: true,
+      });
+      const protocol = yield* Layer.build(
+        RpcClient.layerProtocolSocket().pipe(
+          Layer.provide(serialization),
+          Layer.provide(Layer.succeed(Socket.Socket, socket)),
+        ),
+      );
+      return yield* RpcClient.make(KernelRpcs).pipe(Effect.provideContext(protocol));
+    });
+    return {
+      key,
+      served,
+      reply,
+      client,
+      leave: Effect.sync(() => {
+        clientSide.destroy();
+        kernelSide.destroy();
+      }),
+    };
+  });
+
+const machine = Effect.map(Devices.Devices, (devices) =>
+  devices.forExtension({
+    id: Schema.decodeSync(ExtensionId)("machines"),
+    manifest: { name: "machines", version: "1", capabilities: ["devices"] },
+  }),
+);
+
+const redeemAt = (level: Caller["level"]) =>
+  Effect.gen(function* () {
+    const { code } = yield* (yield* machine).pair({ level, by: owner });
+    return yield* connect({ _tag: "Redeem", code, name: "laptop" });
+  });
+
+const run = <A, E>(effect: Effect.Effect<A, E, Layer.Success<typeof kernel> | Scope.Scope>) =>
+  Effect.runPromise(
+    Effect.andThen(registerEcho, effect).pipe(Effect.scoped, Effect.provide(kernel)),
+  );
+
+describe("Remote", () => {
+  it("serves a paired device at its own level, whatever caller it sends", async () => {
+    const result = await run(
+      Effect.gen(function* () {
+        const laptop = yield* redeemAt("read-only");
+        const accepted = yield* laptop.reply();
+        const client = yield* laptop.client;
+        const claimed = yield* client["command.invoke"]({
+          id: "echo.caller",
+          input: {},
+          caller: { who: "agent", level: "full-access", thread: "t1", device: newKey() },
+        });
+        const writing = yield* Effect.flip(
+          client["command.invoke"]({ id: "echo.write", input: {} }),
+        );
+        return {
+          accepted,
+          caller: JSON.parse(String(claimed)) as unknown,
+          writing,
+          key: laptop.key,
+        };
+      }),
+    );
+
+    expect(result.accepted).toEqual({
+      _tag: "Accepted",
+      machine: MACHINE,
+      device: result.key,
+      level: "read-only",
+    });
+    expect(result.caller).toEqual({ who: "person", level: "read-only", device: result.key });
+    expect(result.writing).toMatchObject({ _tag: "CommandNotAllowed", needs: "auto-accept-edits" });
+  });
+
+  it("ends a device's subscribed stream and its connection when it is forgotten", async () => {
+    const result = await run(
+      Effect.gen(function* () {
+        const laptop = yield* redeemAt("auto");
+        yield* laptop.reply();
+        const client = yield* laptop.client;
+        const first = yield* Deferred.make<void>();
+        const watching = yield* client["stream.subscribe"]({ id: "echo.ticks", input: {} }).pipe(
+          Stream.tap(() => Deferred.succeed(first, undefined)),
+          Stream.runDrain,
+          Effect.exit,
+          Effect.forkChild,
+        );
+        yield* Deferred.await(first);
+        yield* (yield* machine).forget(laptop.key);
+        const stream = yield* Fiber.join(watching);
+        yield* Fiber.join(laptop.served);
+        const again = yield* connect({ _tag: "Connect" }, laptop.key);
+        return { streamEnded: stream._tag, again: yield* again.reply() };
+      }),
+    );
+
+    expect(result.streamEnded).toBe("Failure");
+    expect(result.again).toMatchObject({ _tag: "Refused", reason: "unpaired" });
+  });
+
+  it("answers a request's approval on the same connection, then serves it", async () => {
+    const result = await run(
+      Effect.gen(function* () {
+        const phone = yield* connect({ _tag: "Request", name: "phone" });
+        const waiting = yield* phone.reply();
+        const { request } = Schema.decodeUnknownSync(Schema.Struct({ request: Schema.String }))(
+          waiting,
+        );
+        const service = yield* machine;
+        const [pending] = yield* service.requests;
+        yield* service.approve(pending!.id, { level: "auto", by: owner });
+        const accepted = yield* phone.reply();
+        const client = yield* phone.client;
+        const written = yield* client["command.invoke"]({ id: "echo.write", input: {} });
+        return { sameRequest: request === pending?.id, accepted, written };
+      }),
+    );
+
+    expect(result).toEqual({
+      sameRequest: true,
+      accepted: expect.objectContaining({ _tag: "Accepted", level: "auto" }),
+      written: "written",
+    });
+  });
+
+  it("withdraws a waiting request when its connection closes", async () => {
+    const result = await run(
+      Effect.gen(function* () {
+        const phone = yield* connect({ _tag: "Request", name: "phone" });
+        yield* phone.reply();
+        yield* phone.leave;
+        yield* Fiber.join(phone.served);
+        return yield* (yield* machine).requests;
+      }),
+    );
+
+    expect(result).toEqual([]);
+  });
+
+  it("refuses an unpaired key and an opening it cannot read, each with a line", async () => {
+    const result = await run(
+      Effect.gen(function* () {
+        const stranger = yield* connect({ _tag: "Connect" });
+        const garbled = yield* connect(`{"_tag":"Connect"`);
+        return { stranger: yield* stranger.reply(), garbled: yield* garbled.reply() };
+      }),
+    );
+
+    expect(result).toEqual({
+      stranger: Devices.refused("unpaired"),
+      garbled: Devices.refused("malformed"),
+    });
+  });
+});

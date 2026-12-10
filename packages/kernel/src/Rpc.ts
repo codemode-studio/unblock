@@ -27,27 +27,38 @@ const narrowed = (ceiling: Caller, sent: Caller | undefined): Caller => {
   return ceiling === localUser ? { ...sent, level } : { ...ceiling, level };
 };
 
-const handlers = KernelRpcs.toLayer(
-  Effect.gen(function* () {
-    const commands = yield* Commands;
-    const host = yield* ExtensionHost;
-    const streams = yield* Streams;
-    const ceiling = yield* TransportCaller;
+const handlersFor = (ceiling: Caller) =>
+  KernelRpcs.toLayer(
+    Effect.gen(function* () {
+      const commands = yield* Commands;
+      const host = yield* ExtensionHost;
+      const streams = yield* Streams;
 
-    return KernelRpcs.of({
-      "command.list": () => commands.list,
-      "command.invoke": ({ id, input, caller }) =>
-        commands.invoke(id, input, narrowed(ceiling, caller)),
-      "stream.subscribe": ({ caller, ...subscription }) =>
-        streams.subscribe(subscription, narrowed(ceiling, caller)),
-      "extension.list": () => host.list,
-      "extension.watch": () => host.watch,
-    });
-  }),
-);
+      return KernelRpcs.of({
+        "command.list": () => commands.list,
+        "command.invoke": ({ id, input, caller }) =>
+          commands.invoke(id, input, narrowed(ceiling, caller)),
+        "stream.subscribe": ({ caller, ...subscription }) =>
+          streams.subscribe(subscription, narrowed(ceiling, caller)),
+        "extension.list": () => host.list,
+        "extension.watch": () => host.watch,
+      });
+    }),
+  );
 
 /**
  * Serves the kernel protocol on whatever `RpcServer.Protocol` the caller
  * provides, to clients no more trusted than its `TransportCaller`.
  */
-export const layer = RpcServer.layer(KernelRpcs).pipe(Layer.provide(handlers));
+export const layer = Layer.unwrap(
+  Effect.map(TransportCaller, (ceiling) =>
+    RpcServer.layer(KernelRpcs).pipe(Layer.provide(handlersFor(ceiling))),
+  ),
+);
+
+/**
+ * Serves the kernel protocol on the current `RpcServer.Protocol` to clients
+ * no more trusted than `ceiling`, until interrupted.
+ */
+export const serve = (ceiling: Caller) =>
+  RpcServer.make(KernelRpcs).pipe(Effect.provide(handlersFor(ceiling)));

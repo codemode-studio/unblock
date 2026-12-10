@@ -20,6 +20,7 @@ export * as Http from "./Http.ts";
 export * as MachineIdentity from "./MachineIdentity.ts";
 export * as McpTools from "./McpTools.ts";
 export * as Registry from "./Registry.ts";
+export * as Remote from "./Remote.ts";
 export * as Rpc from "./Rpc.ts";
 export * as Settings from "./Settings.ts";
 export * as Store from "./Store.ts";
