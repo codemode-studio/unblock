@@ -887,4 +887,47 @@ describe("the un command on a tailnet", () => {
     });
     expect(received[0]).toContain("Sec-WebSocket-Protocol: unblock.1");
   });
+
+  it("refuses a name several machines share, listing their full names, sends nothing, and takes an exact full name over a first label", async () => {
+    const { a, b, url } = await tailnetOfTwo();
+    const shared = { ...fsearch, HostName: "unblock", Online: true };
+    tailnet(b.home, {
+      "status.json": status({
+        Self: { HostName: "monodrive", TailscaleIPs: ["127.0.0.1"], UserID: USER },
+        CurrentTailnet: { MagicDNSEnabled: false },
+        Peer: {
+          "nodekey:a": { ...shared, ID: "n-a", DNSName: "unblock.example.ts.net." },
+          "nodekey:shared": { ...shared, ID: "n-s", DNSName: "unblock.friend.ts.net.", UserID: 9 },
+        },
+      }),
+    });
+    const ambiguous = await un(b.home, "connect", "unblock", "--request");
+    const exact = (await b.run(invoke("machines.nearby", { name: "unblock.example.ts.net" }))) as {
+      machines: ReadonlyArray<{ dnsName?: string }>;
+    };
+    const requests = (await a.run(invoke("machines.devices"))) as {
+      requests: ReadonlyArray<unknown>;
+    };
+
+    expect({
+      ambiguous,
+      exact: exact.machines.map((machine) => machine.dnsName),
+      requests: requests.requests.length,
+    }).toEqual({
+      ambiguous: {
+        code: 1,
+        stdout: "",
+        stderr: [
+          "Several machines are called unblock:",
+          "  unblock.example.ts.net  Tailscale  runs Unblock",
+          "  unblock.friend.ts.net  Tailscale  runs Unblock",
+          "Give its full name or an address: `un connect <full name>` or `un connect host:port`.",
+          "",
+        ].join("\n"),
+      },
+      exact: ["unblock.example.ts.net"],
+      requests: 0,
+    });
+    expect(portOf(url)).toBeGreaterThan(0);
+  });
 });

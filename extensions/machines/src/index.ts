@@ -63,7 +63,7 @@ const Status = Command.make("machines.status", {
 const Nearby = Command.make("machines.nearby", {
   title: "Find nearby machines",
   description:
-    "Machines the routes can see, and whether each answers as Unblock. Answering is a reason to ask to pair, never proof of whose kernel it is.",
+    "Machines the routes can see, and whether each answers as Unblock. With name, those whose full DNS name it is, or else whose name or first label it is. Answering is a reason to ask to pair, never proof of whose kernel it is.",
   access: "read",
   expose: ["palette", "cli", "agent"],
   input: Schema.Struct({
@@ -175,14 +175,24 @@ const decodeProblem = Schema.decodeUnknownOption(
   Schema.Struct({ reason: RouteProblem, message: Schema.String }),
 );
 
-const named = (name: string) => {
+const dnsOf = (candidate: Route.Candidate) => candidate.dnsName?.toLowerCase().replace(/\.$/, "");
+
+/**
+ * The candidates `name` names: those whose full DNS name it is, or when none
+ * is, those whose name or first label it is.
+ */
+const named = <A extends { readonly candidate: Route.Candidate }>(
+  found: ReadonlyArray<A>,
+  name: string,
+) => {
   const wanted = name.toLowerCase().replace(/\.$/, "");
-  return (candidate: Route.Candidate) => {
-    const dns = candidate.dnsName?.toLowerCase().replace(/\.$/, "");
-    return (
-      candidate.name.toLowerCase() === wanted || dns === wanted || dns?.split(".")[0] === wanted
-    );
-  };
+  const exact = found.filter(({ candidate }) => dnsOf(candidate) === wanted);
+  return exact.length > 0
+    ? exact
+    : found.filter(
+        ({ candidate }) =>
+          candidate.name.toLowerCase() === wanted || dnsOf(candidate)?.split(".")[0] === wanted,
+      );
 };
 
 export default Extension.make({
@@ -257,12 +267,10 @@ export default Extension.make({
             ),
           { concurrency: "unbounded" },
         );
-        const wanted = found.flatMap(({ state, candidates }) =>
-          (name === undefined ? candidates : candidates.filter(named(name))).map((candidate) => ({
-            route: state.id,
-            candidate,
-          })),
+        const all = found.flatMap(({ state, candidates }) =>
+          candidates.map((candidate) => ({ route: state.id, candidate })),
         );
+        const wanted = name === undefined ? all : named(all, name);
         const machines = yield* Effect.forEach(
           wanted,
           ({ route, candidate }) =>

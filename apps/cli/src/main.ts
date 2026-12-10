@@ -465,9 +465,10 @@ const typed = (url: string) => ({ urls: [url], route: "given" });
 
 /**
  * Where to dial `target`: its URL when it has a port, or the addresses of the
- * machine of that name a route sees, when it answers as Unblock. One that
- * doesn't answer gets nothing sent. A name no route knows, or any name while
- * no kernel runs here, is tried on the default port.
+ * one machine of that name a route sees, when it answers as Unblock. Several
+ * of that name are listed and refused; one that doesn't answer gets nothing
+ * sent. A name no route knows, or any name while no kernel runs here, is
+ * tried on the default port.
  */
 const urlsFor = (target: string) =>
   Effect.gen(function* () {
@@ -478,24 +479,29 @@ const urlsFor = (target: string) =>
       onKernel(Option.none()),
       Effect.option,
     );
-    const machines = Option.match(found, { onNone: () => [], onSome: (nearby) => nearby.machines });
-    const answering = machines.find((machine) => machine.answers === "unblock");
-    if (answering !== undefined) {
-      return {
-        urls: answering.addresses.filter((address) => address.startsWith("ws://")),
-        route: answering.route,
-      };
+    const { routes, machines } = Option.getOrElse(found, () => ({ routes: [], machines: [] }));
+    const [machine, ...more] = machines;
+    if (machine === undefined) {
+      return typed(yield* KnownMachines.urlOf(`${target}:${DEFAULT_PORT}`));
     }
-    const first = machines[0];
-    if (first !== undefined && Option.isSome(found)) {
+    const routeOf = (each: NearbyMachine) => routes.find((route) => route.id === each.route);
+    if (more.length > 0) {
       return yield* usage(
-        notAnswering(
-          first,
-          found.value.routes.find((route) => route.id === first.route),
-        ),
+        [
+          `Several machines are called ${target}:`,
+          ...machines.map(
+            (each) =>
+              `  ${each.dnsName ?? each.name}  ${routeOf(each)?.title ?? each.route}  ${stateOf(each)}`,
+          ),
+          "Give its full name or an address: `un connect <full name>` or `un connect host:port`.",
+        ].join("\n"),
       );
     }
-    return typed(yield* KnownMachines.urlOf(`${target}:${DEFAULT_PORT}`));
+    if (machine.answers !== "unblock") return yield* usage(notAnswering(machine, routeOf(machine)));
+    return {
+      urls: machine.addresses.filter((address) => address.startsWith("ws://")),
+      route: machine.route,
+    };
   });
 
 const waiting = (phrase: string) =>
