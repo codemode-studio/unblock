@@ -2,9 +2,13 @@ import * as KernelClient from "@ade/client";
 import * as NodeSocket from "@effect/platform-node/NodeSocket";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import * as Identity from "./identity.ts";
+import * as KnownMachines from "./knownMachines.ts";
 import { resolvePaths, runDirectoryExists } from "./paths.ts";
+import * as Remote from "./remote.ts";
 
 export class KernelNotRunning extends Schema.TaggedError<KernelNotRunning>()(
   "KernelNotRunning",
@@ -15,10 +19,63 @@ export class KernelNotRunning extends Schema.TaggedError<KernelNotRunning>()(
   }
 }
 
-export const kernelClient = Layer.unwrap(
+export class ConnectionEnded extends Schema.TaggedError<ConnectionEnded>()("ConnectionEnded", {
+  machine: Schema.String,
+  level: Schema.String,
+}) {
+  override get message() {
+    return `The connection to ${this.machine} ended. This device now has ${this.level} there; run the command again.`;
+  }
+}
+
+/** The paired machine `--machine` or `ADE_MACHINE` names, if either does. */
+export const chosenMachine = (flag: Option.Option<string>) =>
+  Option.orElse(flag, () => Option.fromUndefinedOr(process.env.ADE_MACHINE || undefined));
+
+const local = Layer.unwrap(
   Effect.gen(function* () {
     const { runDirectory, socket } = resolvePaths();
     if (!(yield* runDirectoryExists(runDirectory))) return yield* new KernelNotRunning();
     return KernelClient.layerSocket.pipe(Layer.provide(NodeSocket.layerNet({ path: socket })));
   }),
 );
+
+/** Connects as this home's device to the paired machine called `target`, checking its pin. */
+const connectTo = (target: string) =>
+  Effect.gen(function* () {
+    const paths = resolvePaths();
+    const machine = yield* KnownMachines.find(paths.knownMachines, target);
+    const key = yield* Identity.load(paths.clientKey);
+    const connected = yield* Remote.connect({
+      url: machine.url,
+      key,
+      pin: { _tag: "Key", id: machine.id },
+      open: { _tag: "Connect" },
+    });
+    return { machine, ...connected };
+  });
+
+/** A client for this machine's kernel, or for the paired machine `target` names. */
+export const kernelClient = (
+  target: Option.Option<string>,
+): Layer.Layer<
+  KernelClient.KernelClient,
+  Layer.Error<typeof local> | Effect.Error<ReturnType<typeof connectTo>>
+> =>
+  Option.isNone(target)
+    ? local
+    : Layer.unwrap(
+        Effect.map(connectTo(target.value), ({ client }) => Layer.succeedContext(client)),
+      );
+
+/**
+ * Why the kernel stopped answering. A paired machine ends a connection when
+ * the device's access changes, so it is asked once more to learn the new
+ * level or why it refuses.
+ */
+export const lost = (target: Option.Option<string>) =>
+  Effect.gen(function* () {
+    if (Option.isNone(target)) return yield* new KernelNotRunning();
+    const { machine, accepted } = yield* connectTo(target.value);
+    return yield* new ConnectionEnded({ machine: machine.alias, level: accepted.level });
+  }).pipe(Effect.scoped);

@@ -1,6 +1,7 @@
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeNet from "node:net";
+import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeReadline from "node:readline";
 import * as NodeURL from "node:url";
@@ -11,6 +12,7 @@ import { Reply } from "@ade/contracts/machine";
 import * as NodeSocket from "@effect/platform-node/NodeSocket";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -26,29 +28,36 @@ const REPO = NodeURL.fileURLToPath(new URL("../../../", import.meta.url));
 const MAIN = NodePath.join(REPO, "apps/cli/src/main.ts");
 const SCRATCH = NodePath.join(REPO, ".scratch", "tmp");
 
-const started: Array<{ readonly process: NodeChildProcess.ChildProcess; readonly home: string }> =
-  [];
+const children: Array<NodeChildProcess.ChildProcess> = [];
+const homes: Array<string> = [];
 
 afterEach(async () => {
-  for (const { process: kernel, home } of started.splice(0)) {
-    if (kernel.exitCode === null && kernel.signalCode === null) {
-      const exited = new Promise((resolve) => kernel.once("exit", resolve));
-      kernel.kill();
-      await exited;
-    }
-    NodeFS.rmSync(home, { recursive: true, force: true });
-  }
+  await Promise.all(
+    children.splice(0).map((child) => {
+      if (child.exitCode !== null || child.signalCode !== null) return undefined;
+      const exited = new Promise((resolve) => child.once("exit", resolve));
+      child.kill();
+      return exited;
+    }),
+  );
+  for (const home of homes.splice(0)) NodeFS.rmSync(home, { recursive: true, force: true });
 });
 
-/** A kernel on a fresh home under `.scratch/tmp`, stopped and removed after the test. */
-const startKernel = async (name: string) => {
+/** An empty home under `.scratch/tmp`, removed after the test. */
+const newHome = (name: string) => {
   NodeFS.mkdirSync(SCRATCH, { recursive: true });
   const home = NodeFS.mkdtempSync(NodePath.join(SCRATCH, `machines-${name}-`));
+  homes.push(home);
+  return home;
+};
+
+/** A kernel on `home`, stopped after the test. */
+const startKernel = async (name: string, home = newHome(name)) => {
   const kernel = NodeChildProcess.spawn(process.execPath, [MAIN, "serve"], {
     env: { ...process.env, ADE_HOME: home },
     stdio: ["ignore", "pipe", "inherit"],
   });
-  started.push({ process: kernel, home });
+  children.push(kernel);
   const lines = NodeReadline.createInterface({ input: kernel.stdout! });
   await new Promise<void>((resolve, reject) => {
     lines.on("line", (line) => {
@@ -213,6 +222,286 @@ describe("the machines extension", () => {
       paired: "Accepted",
       unloaded: { statusCommand: "CommandNotFound", listening: false },
       reconnected: "Accepted",
+    });
+  });
+});
+
+interface Ran {
+  readonly code: number | null;
+  readonly stdout: string;
+  readonly stderr: string;
+}
+
+const spawnAde = (home: string, args: ReadonlyArray<string>) => {
+  const child = NodeChildProcess.spawn(process.execPath, [MAIN, ...args], {
+    env: { ...process.env, ADE_HOME: home, ADE_MACHINE: "" },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  children.push(child);
+  return child;
+};
+
+/** Runs `ade` on `home` to its end. */
+const ade = (home: string, ...args: ReadonlyArray<string>) =>
+  new Promise<Ran>((resolve) => {
+    const child = spawnAde(home, args);
+    let stdout = "";
+    let stderr = "";
+    child.stdout!.on("data", (chunk) => {
+      stdout += String(chunk);
+    });
+    child.stderr!.on("data", (chunk) => {
+      stderr += String(chunk);
+    });
+    child.once("close", (code) => resolve({ code, stdout, stderr }));
+  });
+
+/** The lines a stream prints, each read once, in order. */
+const linesOf = (stream: NodeJS.ReadableStream) => {
+  const lines: Array<string> = [];
+  const waiting: Array<(line: string) => void> = [];
+  NodeReadline.createInterface({ input: stream }).on("line", (line) => {
+    const next = waiting.shift();
+    if (next === undefined) lines.push(line);
+    else next(line);
+  });
+  return () =>
+    new Promise<string>((resolve) => {
+      const line = lines.shift();
+      if (line === undefined) waiting.push(resolve);
+      else resolve(line);
+    });
+};
+
+/** Starts `ade` on `home`, to read its lines while it runs and its exit with what it said last. */
+const running = (home: string, ...args: ReadonlyArray<string>) => {
+  const child = spawnAde(home, args);
+  const stdout = linesOf(child.stdout!);
+  const stderr = linesOf(child.stderr!);
+  const exited = new Promise<number | null>((resolve) => child.once("close", resolve));
+  return { stdout, stderr, exited };
+};
+
+/** Kernel `a` listening, and a home `b` paired with it as `a` at `level`. */
+const paired = async (level: string) => {
+  const a = await startKernel("a");
+  await a.run(listenOn(0));
+  const pairing = await ade(a.home, "pair", "--level", level);
+  const [code = "", , ready = ""] = pairing.stdout.trim().split("\n");
+  const url = ready.split(" ").at(-3) ?? "";
+  const b = newHome("b");
+  const connected = await ade(b, "connect", url, "--code", code, "--as", "a");
+  return { a, b, url, code, pairing, connected };
+};
+
+const firstAccess = Effect.gen(function* () {
+  const client = yield* KernelClient.KernelClient;
+  return yield* client["stream.subscribe"]({ id: "machines.access", input: {} }).pipe(
+    Stream.runHead,
+  );
+});
+
+const UNPAIRED =
+  "This device isn't paired with this machine. Pair it with a code from `ade pair` there, or `ade connect <address> --request`.\n";
+const modeOf = (path: string) => NodeFS.statSync(path).mode & 0o777;
+
+describe("the ade command as a remote client", () => {
+  it("pairs with a code, then runs and watches the machine's commands as a local run prints them", async () => {
+    const { a, b, url, code, pairing, connected } = await paired("auto");
+    const local = await ade(a.home, "run", "themes.list");
+    const remote = await ade(b, "run", "--machine", "a", "themes.list");
+    const byAddress = await ade(b, "ext", "list", "--machine", url);
+    const watch = running(b, "watch", "--machine", "a", "settings.changes");
+    const first = JSON.parse(await watch.stdout()) as { item: { _tag: string } };
+
+    expect({
+      pairing: pairing.stdout.split("\n")[1],
+      connected,
+      remote,
+      byAddress: byAddress.stdout.includes("machines 0.1.0  active  builtin"),
+      watched: first.item._tag,
+      known: JSON.parse(NodeFS.readFileSync(NodePath.join(b, "machines.json"), "utf8")),
+      modes: {
+        known: modeOf(NodePath.join(b, "machines.json")),
+        home: modeOf(b),
+        key: modeOf(NodePath.join(b, "identity", "client.key")),
+        identity: modeOf(NodePath.join(b, "identity")),
+      },
+    }).toEqual({
+      pairing: expect.stringMatching(/^Pairs one device at auto until \d\d:\d\d:\d\d\.$/),
+      connected: {
+        code: 0,
+        stdout: `Paired with ${NodeOS.hostname()} as a, at auto. Use it with --machine a.\n`,
+        stderr: "",
+      },
+      remote: { code: 0, stdout: local.stdout, stderr: "" },
+      byAddress: true,
+      watched: "Snapshot",
+      known: {
+        version: 1,
+        machines: [
+          {
+            alias: "a",
+            id: expect.stringMatching(/^ed25519:/),
+            url,
+            level: "auto",
+            pairedAt: expect.any(Number),
+          },
+        ],
+      },
+      modes: { known: 0o600, home: 0o700, key: 0o600, identity: 0o700 },
+    });
+    expect(code).toMatch(/^ade1-/);
+  });
+
+  it("gives a device the machine never paired the machine's own refusal", async () => {
+    const { b } = await paired("read-only");
+    const c = newHome("c");
+    NodeFS.copyFileSync(NodePath.join(b, "machines.json"), NodePath.join(c, "machines.json"));
+
+    expect(await ade(c, "run", "--machine", "a", "themes.list")).toEqual({
+      code: 1,
+      stdout: "",
+      stderr: UNPAIRED,
+    });
+  });
+
+  it("pairs a device on request when someone with full access compares its phrase and approves it from another device", async () => {
+    const { a, b, url } = await paired("full-access");
+    const c = newHome("c");
+    const asking = running(c, "connect", url, "--request", "--as", "a", "--name", "vorea");
+    const shown = await asking.stderr();
+    const listed = await a.run(firstAccess);
+    const waiting = await ade(b, "approve", "--machine", "a");
+    const [request = ""] = waiting.stdout.split("  ");
+    const approved = await ade(b, "approve", "--machine", "a", request, "--level", "full-access");
+    const exit = await asking.exited;
+    const ran = await ade(c, "run", "--machine", "a", "machines.status");
+
+    const snapshot = Option.getOrThrow(listed).item as {
+      requests: ReadonlyArray<{ phrase: string; name: string }>;
+    };
+    expect({
+      shown,
+      listed: snapshot.requests.map(({ name, phrase }) => ({ name, phrase })),
+      approved: approved.stdout,
+      exit,
+      ran: ran.code,
+    }).toEqual({
+      shown: expect.stringMatching(/^Compare this phrase on the machine: [A-Z2-7]{4}-[A-Z2-7]{4}$/),
+      listed: [{ name: "vorea", phrase: shown.split(": ")[1] }],
+      approved: "Approved vorea at full-access.\n",
+      exit: 0,
+      ran: 0,
+    });
+    expect(waiting.stdout).toContain(`  vorea  ${shown.split(": ")[1]}  ed25519:`);
+  });
+
+  it("ends a device's watch when its access is narrowed or it is forgotten, and says why", async () => {
+    const { a, b } = await paired("full-access");
+    const devices = (await a.run(invoke("machines.devices"))) as {
+      devices: ReadonlyArray<{ id: string }>;
+    };
+    const device = devices.devices[0]?.id;
+
+    const first = running(b, "watch", "--machine", "a", "settings.changes");
+    await first.stdout();
+    await a.run(invoke("machines.narrow", { device, level: "read-only" }));
+    const narrowed = { code: await first.exited, said: await first.stderr() };
+    const write = await ade(
+      b,
+      "run",
+      "--machine",
+      "a",
+      "settings.set",
+      "--input",
+      '{"id":"themes.selected","value":"dark"}',
+    );
+
+    const second = running(b, "watch", "--machine", "a", "settings.changes");
+    await second.stdout();
+    await a.run(invoke("machines.forget", { device }));
+    const forgotten = { code: await second.exited, said: await second.stderr() };
+    const after = await ade(b, "run", "--machine", "a", "themes.list");
+
+    expect({ narrowed, write, forgotten, after }).toEqual({
+      narrowed: {
+        code: 1,
+        said: "The connection to a ended. This device now has read-only there; run the command again.",
+      },
+      write: {
+        code: 1,
+        stdout: "",
+        stderr: "settings.set needs the full-access level; this caller has read-only.\n",
+      },
+      forgotten: { code: 1, said: UNPAIRED.trim() },
+      after: { code: 1, stdout: "", stderr: UNPAIRED },
+    });
+  });
+
+  it("tells a device unused for thirty days that its link expired", async () => {
+    const day = 24 * 60 * 60 * 1000;
+    const d = newHome("d");
+    const e = newHome("e");
+    const kernelKey = Effect.runSync(Identity.load(NodePath.join(d, "identity", "kernel.key")));
+    const deviceKey = Effect.runSync(Identity.load(NodePath.join(e, "identity", "client.key")));
+    NodeFS.mkdirSync(NodePath.join(d, "access"), { mode: 0o700 });
+    NodeFS.writeFileSync(
+      NodePath.join(d, "access", "devices.json"),
+      JSON.stringify({
+        version: 1,
+        devices: [
+          {
+            id: deviceKey.id,
+            name: "bot-box",
+            level: "read-only",
+            pairedAt: Date.now() - 40 * day,
+            pairedBy: "code",
+            grantedBy: "local",
+            lastUsedAt: Date.now() - 31 * day,
+          },
+        ],
+      }),
+      { mode: 0o600 },
+    );
+    const kernel = await startKernel("d", d);
+    await kernel.run(listenOn(0));
+    const { listen } = await kernel.run(status);
+    NodeFS.writeFileSync(
+      NodePath.join(e, "machines.json"),
+      JSON.stringify({
+        version: 1,
+        machines: [
+          {
+            alias: "d",
+            id: kernelKey.id,
+            url: listen._tag === "Listening" ? listen.url : "",
+            level: "read-only",
+            pairedAt: Date.now() - 40 * day,
+          },
+        ],
+      }),
+      { mode: 0o600 },
+    );
+
+    expect(await ade(e, "run", "--machine", "d", "themes.list")).toEqual({
+      code: 1,
+      stdout: "",
+      stderr: "This device's link expired after thirty days unused. Pair it again.\n",
+    });
+  });
+
+  it("says it can't reach a closed port, not that the device isn't paired", async () => {
+    const closed = NodeNet.createServer();
+    await new Promise<void>((resolve) => closed.listen(0, "127.0.0.1", resolve));
+    const port = (closed.address() as NodeNet.AddressInfo).port;
+    await new Promise((resolve) => closed.close(resolve));
+    const code = `ade1-${"a".repeat(26)}-${"a".repeat(16)}`;
+
+    expect(await ade(newHome("c"), "connect", `127.0.0.1:${port}`, "--code", code)).toEqual({
+      code: 1,
+      stdout: "",
+      stderr: `Can't reach ws://127.0.0.1:${port}/ws.\n`,
     });
   });
 });

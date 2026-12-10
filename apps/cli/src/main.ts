@@ -1,11 +1,15 @@
 #!/usr/bin/env node
+import * as NodeOS from "node:os";
+
 import * as KernelClient from "@ade/client";
 import { AccessLevel } from "@ade/contracts/caller";
+import { DeviceName, DeviceState, PairingCode, PendingRequest } from "@ade/contracts/machine";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Cause from "effect/Cause";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import * as Runtime from "effect/Runtime";
@@ -13,8 +17,12 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { Argument, Command, Flag } from "effect/cli";
 
-import { KernelNotRunning, kernelClient } from "./kernel.ts";
+import * as Identity from "./identity.ts";
+import { chosenMachine, kernelClient, lost } from "./kernel.ts";
+import * as KnownMachines from "./knownMachines.ts";
 import { mcp } from "./mcp.ts";
+import { resolvePaths } from "./paths.ts";
+import * as Remote from "./remote.ts";
 import { serve } from "./serve.ts";
 
 const VERSION = "0.0.0";
@@ -24,6 +32,16 @@ class InputNotJson extends Schema.TaggedError<InputNotJson>()("InputNotJson", {}
     return "--input must be JSON.";
   }
 }
+
+class UsageError extends Schema.TaggedError<UsageError>()("UsageError", {
+  detail: Schema.String,
+}) {
+  override get message() {
+    return this.detail;
+  }
+}
+
+const usage = (detail: string) => new UsageError({ detail });
 
 /** A command that failed says why in one line and sets the exit code. */
 const reported = <A, R>(self: Effect.Effect<A, { readonly message: string }, R>) =>
@@ -38,6 +56,44 @@ const reported = <A, R>(self: Effect.Effect<A, { readonly message: string }, R>)
       ),
     ),
   );
+
+const machineFlag = Flag.String("machine").pipe(
+  Flag.withDescription(
+    "A paired machine to talk to, by its alias or address, instead of this one. ADE_MACHINE sets it too.",
+  ),
+  Flag.optional,
+);
+
+/** Runs `self` against this machine's kernel, or the paired machine `machine` names. */
+const withKernel =
+  (machine: Option.Option<string>) =>
+  <A, E extends { readonly _tag: string; readonly message: string }, R>(
+    self: Effect.Effect<A, E, R>,
+  ) => {
+    const target = chosenMachine(machine);
+    return self.pipe(
+      Effect.provide(kernelClient(target)),
+      Effect.scoped,
+      Effect.catchIf(
+        (error): error is Extract<E, { readonly _tag: "RpcClientError" }> =>
+          error._tag === "RpcClientError",
+        () => lost(target),
+      ),
+      Effect.catchCause((cause) =>
+        Option.isSome(target) && Cause.hasInterruptsOnly(cause)
+          ? lost(target)
+          : Effect.failCause(cause),
+      ),
+      reported,
+    );
+  };
+
+const invoke = <A>(id: string, input: unknown, output: Schema.Codec<A, unknown>) =>
+  Effect.gen(function* () {
+    const kernel = yield* KernelClient.KernelClient;
+    const answer = yield* kernel["command.invoke"]({ id, input });
+    return yield* Effect.orDie(Schema.decodeUnknownEffect(output)(answer));
+  });
 
 const serveCommand = Command.make("serve").pipe(
   Command.withDescription("Start the kernel on this machine."),
@@ -57,19 +113,16 @@ const runCommand = Command.make("run", {
     Flag.withDescription("The command's input as JSON."),
     Flag.withDefault("{}"),
   ),
+  machine: machineFlag,
 }).pipe(
   Command.withDescription("Run a command and print its output as JSON."),
-  Command.withHandler(({ id, input }) =>
+  Command.withHandler(({ id, input, machine }) =>
     Effect.gen(function* () {
       const parsed = yield* parseInput(input);
       const kernel = yield* KernelClient.KernelClient;
       const output = yield* kernel["command.invoke"]({ id, input: parsed });
       yield* Console.log(JSON.stringify(output, null, 2));
-    }).pipe(
-      Effect.provide(kernelClient),
-      Effect.catchTag("RpcClientError", () => Effect.fail(new KernelNotRunning())),
-      reported,
-    ),
+    }).pipe(withKernel(machine)),
   ),
 );
 
@@ -85,11 +138,12 @@ const watchCommand = Command.make("watch", {
     Flag.withDescription("Resume after this sequence, the last one you applied."),
     Flag.optional,
   ),
+  machine: machineFlag,
 }).pipe(
   Command.withDescription(
     "Subscribe to a stream and print each item as one line of JSON with its sequence.",
   ),
-  Command.withHandler(({ id, input, after }) =>
+  Command.withHandler(({ id, input, after, machine }) =>
     Effect.gen(function* () {
       const parsed = yield* parseInput(input);
       const kernel = yield* KernelClient.KernelClient;
@@ -98,17 +152,13 @@ const watchCommand = Command.make("watch", {
         input: parsed,
         ...(Option.isSome(after) ? { after: after.value } : {}),
       }).pipe(Stream.runForEach((item) => Console.log(JSON.stringify(item))));
-    }).pipe(
-      Effect.provide(kernelClient),
-      Effect.catchTag("RpcClientError", () => Effect.fail(new KernelNotRunning())),
-      reported,
-    ),
+    }).pipe(withKernel(machine)),
   ),
 );
 
-const extListCommand = Command.make("list").pipe(
+const extListCommand = Command.make("list", { machine: machineFlag }).pipe(
   Command.withDescription("List extensions and whether each one loaded."),
-  Command.withHandler(() =>
+  Command.withHandler(({ machine }) =>
     Effect.gen(function* () {
       const kernel = yield* KernelClient.KernelClient;
       const extensions = yield* kernel["extension.list"]();
@@ -117,11 +167,7 @@ const extListCommand = Command.make("list").pipe(
         yield* Console.log(`${extension.id}${version}  ${extension.state}  ${extension.source}`);
         if (extension.error !== undefined) yield* Console.log(`  ${extension.error}`);
       }
-    }).pipe(
-      Effect.provide(kernelClient),
-      Effect.catchTag("RpcClientError", () => Effect.fail(new KernelNotRunning())),
-      reported,
-    ),
+    }).pipe(withKernel(machine)),
   ),
 );
 
@@ -130,15 +176,11 @@ const mcpCommand = Command.make("mcp", {
     Flag.withDescription("The access level every tool call is made with."),
     Flag.withDefault("read-only"),
   ),
+  machine: machineFlag,
 }).pipe(
   Command.withDescription("Serve the kernel's commands to an agent as MCP tools over stdio."),
-  Command.withHandler(({ level }) =>
-    mcp(level).pipe(
-      Effect.provide(kernelClient),
-      Effect.catchTag("RpcClientError", () => Effect.fail(new KernelNotRunning())),
-      reported,
-      Effect.provideService(Logger.LogToStderr, true),
-    ),
+  Command.withHandler(({ level, machine }) =>
+    mcp(level).pipe(withKernel(machine), Effect.provideService(Logger.LogToStderr, true)),
   ),
 );
 
@@ -147,9 +189,210 @@ const extCommand = Command.make("ext").pipe(
   Command.withSubcommands([extListCommand]),
 );
 
+const timeOf = (epochMs: number) => new Date(epochMs).toTimeString().slice(0, 8);
+
+const Pairing = Schema.Struct({
+  code: PairingCode,
+  level: AccessLevel,
+  expiresAt: Schema.Number,
+  url: Schema.optional(Schema.String),
+});
+
+const pairCommand = Command.make("pair", {
+  level: Flag.Literals("level", AccessLevel.literals).pipe(
+    Flag.withDescription("The most the device may do."),
+    Flag.withDefault("read-only"),
+  ),
+  forDevice: Flag.String("for").pipe(
+    Flag.withDescription("Only the device with this key may use the code."),
+    Flag.optional,
+  ),
+  machine: machineFlag,
+}).pipe(
+  Command.withDescription("Make a code that pairs one device with this machine."),
+  Command.withHandler(({ level, forDevice, machine }) =>
+    Effect.gen(function* () {
+      const pairing = yield* invoke(
+        "machines.pair",
+        { level, ...(Option.isSome(forDevice) ? { forDevice: forDevice.value } : {}) },
+        Pairing,
+      );
+      yield* Console.log(pairing.code);
+      yield* Console.log(
+        `Pairs one device at ${pairing.level} until ${timeOf(pairing.expiresAt)}.`,
+      );
+      if (pairing.url === undefined) {
+        yield* Console.error(
+          "This machine isn't listening for devices. Turn it on in the machines.listen setting.",
+        );
+      } else {
+        yield* Console.log(`On the device: ade connect ${pairing.url} --code ${pairing.code}`);
+      }
+    }).pipe(withKernel(machine)),
+  ),
+);
+
+const Waiting = Schema.Struct({ requests: Schema.Array(PendingRequest) });
+
+const approveCommand = Command.make("approve", {
+  request: Argument.String("request").pipe(
+    Argument.withDescription("The request to answer. Without it, list the waiting ones."),
+    Argument.optional,
+  ),
+  level: Flag.Literals("level", AccessLevel.literals).pipe(
+    Flag.withDescription("The most the device may do."),
+    Flag.optional,
+  ),
+  deny: Flag.Boolean("deny").pipe(
+    Flag.withDescription("Refuse the request."),
+    Flag.withDefault(false),
+  ),
+  machine: machineFlag,
+}).pipe(
+  Command.withDescription(
+    "List the devices waiting for approval, or approve or deny one. Approve only when the device shows the same phrase.",
+  ),
+  Command.withHandler(({ request, level, deny, machine }) =>
+    Effect.gen(function* () {
+      if (Option.isNone(request)) {
+        const { requests } = yield* invoke("machines.devices", {}, Waiting);
+        if (requests.length === 0) yield* Console.error("No device is waiting for approval.");
+        for (const waiting of requests) {
+          yield* Console.log(
+            `${waiting.id}  ${waiting.name}  ${waiting.phrase}  ${waiting.device}  ${waiting.route}  until ${timeOf(waiting.expiresAt)}`,
+          );
+        }
+        return;
+      }
+      if (deny) {
+        yield* invoke("machines.deny", { request: request.value }, Schema.Unknown);
+        return yield* Console.log("Denied.");
+      }
+      if (Option.isNone(level)) {
+        return yield* usage("Say the level to approve at with --level, or refuse with --deny.");
+      }
+      const device = yield* invoke(
+        "machines.approve",
+        { request: request.value, level: level.value },
+        DeviceState,
+      );
+      yield* Console.log(`Approved ${device.name} at ${device.level}.`);
+    }).pipe(withKernel(machine)),
+  ),
+);
+
+const Status = Schema.Struct({ name: Schema.String });
+
+const aliasFrom = (name: string) =>
+  name
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 63) || "machine";
+
+const connectCommand = Command.make("connect", {
+  address: Argument.String("address").pipe(
+    Argument.withDescription("The machine's address: host:port or ws://host:port/ws."),
+  ),
+  code: Flag.String("code").pipe(
+    Flag.withDescription("A code from `ade pair` on the machine."),
+    Flag.optional,
+  ),
+  request: Flag.Boolean("request").pipe(
+    Flag.withDescription("Ask the machine's owner to approve this device."),
+    Flag.withDefault(false),
+  ),
+  alias: Flag.String("as").pipe(
+    Flag.withDescription("What to call the machine here. Its own name by default."),
+    Flag.optional,
+  ),
+  name: Flag.String("name").pipe(
+    Flag.withDescription("What the machine calls this device. Its host name by default."),
+    Flag.optional,
+  ),
+}).pipe(
+  Command.withDescription("Pair this device with another machine."),
+  Command.withHandler(({ address, code, request, alias, name }) =>
+    Effect.gen(function* () {
+      if (Option.isSome(code) === request) {
+        return yield* usage(
+          "Pair with --code <code> from `ade pair` on the machine, or ask its owner with --request.",
+        );
+      }
+      const url = yield* KnownMachines.urlOf(address);
+      const device = yield* Schema.decodeUnknownEffect(DeviceName)(
+        Option.getOrElse(name, () => NodeOS.hostname()),
+      ).pipe(Effect.mapError(() => usage("--name must be 1 to 64 characters.")));
+      const chosenAlias = yield* Option.match(alias, {
+        onNone: () => Effect.succeed(undefined),
+        onSome: (given) =>
+          Schema.decodeUnknownEffect(KnownMachines.Alias)(given).pipe(
+            Effect.mapError(() =>
+              usage("--as must be lowercase letters, digits and dashes, such as monodrive."),
+            ),
+          ),
+      });
+      const paths = resolvePaths();
+      const key = yield* Identity.load(paths.clientKey);
+      const connected = Option.isSome(code)
+        ? yield* Schema.decodeUnknownEffect(PairingCode)(code.value).pipe(
+            Effect.mapError(() =>
+              usage("That isn't a pairing code. Copy it whole from `ade pair` on the machine."),
+            ),
+            Effect.flatMap((valid) =>
+              Remote.connect({
+                url,
+                key,
+                pin: { _tag: "Code", fingerprint: valid.split("-")[1] ?? "" },
+                open: { _tag: "Redeem", code: valid, name: device },
+              }),
+            ),
+          )
+        : yield* Remote.connect({
+            url,
+            key,
+            pin: { _tag: "Phrase" },
+            open: { _tag: "Request", name: device },
+            waiting: (phrase) =>
+              Console.error(
+                `Compare this phrase on the machine: ${phrase}\nWaiting for its owner to approve this device.`,
+              ),
+          });
+      const status = yield* invoke("machines.status", {}, Status).pipe(
+        Effect.provide(Layer.succeedContext(connected.client)),
+        Effect.option,
+      );
+      const machineName = Option.match(status, {
+        onNone: () => new URL(url).hostname,
+        onSome: (answer) => answer.name,
+      });
+      const saved = chosenAlias ?? aliasFrom(machineName);
+      yield* KnownMachines.save(paths.knownMachines, {
+        alias: saved,
+        id: connected.kernel,
+        url,
+        level: connected.accepted.level,
+        pairedAt: Date.now(),
+      });
+      yield* Console.log(
+        `Paired with ${machineName} as ${saved}, at ${connected.accepted.level}. Use it with --machine ${saved}.`,
+      );
+    }).pipe(Effect.scoped, reported),
+  ),
+);
+
 const cli = Command.make("ade").pipe(
   Command.withDescription("The ADE kernel and its command line."),
-  Command.withSubcommands([serveCommand, runCommand, watchCommand, mcpCommand, extCommand]),
+  Command.withSubcommands([
+    serveCommand,
+    runCommand,
+    watchCommand,
+    mcpCommand,
+    extCommand,
+    pairCommand,
+    approveCommand,
+    connectCommand,
+  ]),
 );
 
 Command.run(cli, { version: VERSION }).pipe(
