@@ -611,7 +611,12 @@ export class KernelRpcs extends RpcGroup.make(
   `un run <command>`, `un watch <stream>`, `un ext list`, `un pair`,
   `un approve`, `un connect`, `un open`. `--machine <alias|address>` (or
   `UNBLOCK_MACHINE`) points `run`, `watch`, `ext list`, `mcp`, `pair` and `approve`
-  at a paired machine; what they print is the same. It lists and calls commands,
+  at a paired machine, tried at each saved address in turn; what they print
+  is the same. `un connect` with no address lists the machines this
+  machine's routes see, with the command to run for each one running
+  Unblock, and takes a name a route sees, dialling it only when it answered
+  as Unblock. `un pair` prints the best address for the device, and
+  `un approve` each request's route, address and the route's hint. It lists and calls commands,
   so it never falls behind the app or MCP. No terminal interface is planned.
 - An agent outside the app (Claude Code in a terminal) uses `un mcp` or
   `un run`. This is how "ask any agent to change Unblock" works.
@@ -1149,9 +1154,10 @@ Who does what:
   and requests, the decision to accept or refuse each connection, and every
   live connection, in `Devices` (`packages/kernel`). The gate holds when no
   extension is loaded or one fails to reload.
-- **The `machines` extension** owns the commands, the `machines.access`
-  stream, the `machines.listen` and `machines.name` settings, and the listener's
-  lifetime. It reaches the kernel through the SDK's `Machine` service, whose
+- **The `machines` extension** owns the commands, the `machines.access` and
+  `machines.routes` streams, the `machines.listen` and `machines.name`
+  settings, the `machines/route` point, every listener's lifetime and the
+  probe. It reaches the kernel through the SDK's `Machine` service, whose
   `id` is free to every extension and whose `listen`, `devices`, `requests`,
   `access`, `pair`, `approve`, `deny`, `narrow` and `forget` need the
   `devices` capability; a trial activation never listens and changes nothing.
@@ -1161,21 +1167,126 @@ Who does what:
 
 ### Reaching a machine
 
-The app connects to every machine directly, as in T3 Code, and tries routes in
-order: this computer, the local network, Tailscale, another VPN, a public
-address, SSH.
+The app connects to every machine directly, as in T3 Code, and tries a
+machine's addresses in order: this computer, the local network, Tailscale,
+another VPN, a public address, SSH. The order is each route's
+`Descriptor.order` (0, 10, 20, 30, 40, 50), and the client saves it with each
+address.
 
-- Routes come from the `machines/route` point. Built in: `tailscale` and `ssh`.
-- **`tailscale`** is ported from T3 Code's `packages/tailscale`, which only
-  calls the `tailscale` command. It lists the machines on the tailnet and finds
-  the ones running a kernel, exposes this kernel over the tailnet with HTTPS
-  (`tailscale serve`), and lets a new cloud computer join unattended with a
-  short-lived key.
+- Routes come from the `machines/route` point. Built in: `tailscale`; `ssh`
+  and a LAN route are to come.
+- **`tailscale`** (`extensions/tailscale`, on `packages/tailscale` ported from
+  T3 Code) makes this kernel reachable on the tailnet by listening on the
+  machine's own Tailscale addresses while `tailscale.expose` is on:
+  `ws://<MagicDNS name>:7300/ws` first when MagicDNS is on, then
+  `ws://100.x.y.z:7300/ws`. It lists the machines on the tailnet and gives an
+  approver a hint about who asks. It runs only four read-only `tailscale`
+  calls, `status --json` and `debug prefs` when the setting changes and every
+  30 seconds while exposed, `status --json` for each search, `whois --json`
+  for a hint, kept five minutes, and `serve status --json` after a bind fails
+  as in use, to say whether another app's Serve entry holds the port; while
+  exposure is off and nobody searches it runs nothing. Each state that keeps
+  it from listening (not installed, daemon stopped, turned off, signed out,
+  awaiting an admin, no permission, no address, Shields Up, port taken) is
+  the route's `Unavailable` status, in words that say what to do. On macOS
+  it finds the app's CLI inside the app when `tailscale` is not on PATH.
+- **Why not `tailscale serve`.** The channel is already TLS end to end
+  between pinned keys, so serve's HTTPS adds nothing for the native client.
+  Serve needs operator rights and HTTPS certificates on the tailnet, shares
+  ports with other apps' Serve entries (T3 Code's is on 443), has to be
+  verified and cleaned up after a crash, and makes every connection arrive
+  from 127.0.0.1, one address for the whole tailnet in the per-address
+  limits. Listening on the tailnet address changes nothing on the machine,
+  so turning it off, unloading the extension or killing the kernel leaves
+  nothing behind. It fails on a node in userspace networking mode, which has
+  no interface with the address; that is reported as `no-address`. HTTPS
+  through serve or Funnel is a later route, which the browser build needs
+  (see Open decisions).
 - **No service of ours sits in the path.** For a machine that shares no network
   with the app, the user brings their own: Tailscale Funnel, or a tunnel on
   their own Cloudflare account. Each is a route extension. A relay the user
   deploys to their own account is a later extension, built only if those two
   prove not to be enough.
+
+### Routes
+
+```ts
+// @unblock/extension-machines/Route, contributed to `machines/route`
+export interface Descriptor {
+  readonly id: RouteId; // "<extension id>" or "<extension id>.<name>", never "direct"
+  readonly title: string; // "Tailscale"
+  readonly order: number; // 0 this computer, 10 LAN, 20 Tailscale, 30 VPN, 40 public, 50 SSH
+  readonly setting?: string; // the setting that turns it on, named in its texts
+}
+
+export interface Implementation {
+  /** Where this route makes the kernel reachable: a status, and the binds machines opens while it is Ready. */
+  readonly exposure: Stream.Stream<{
+    readonly status: RouteStatus;
+    readonly binds: ReadonlyArray<Bind>;
+  }>;
+  /** Machines this route can see that might run a kernel; machines probes them. */
+  readonly discover: Effect.Effect<ReadonlyArray<Candidate>, RouteUnavailable>;
+  /** What the route can say about a connection's source address. Display only. */
+  readonly hint?: (address: string) => Effect.Effect<string | undefined>;
+  /** Why a bind failed, in the route's words, after machines failed to open it. */
+  readonly explain?: (
+    bind: Bind,
+    failure: ListenFailure,
+  ) => Effect.Effect<RouteUnavailable | undefined>;
+}
+```
+
+`RouteStatus` is `Off`, `Unavailable { reason, message }` or
+`Ready { addresses, note? }`, where each address is `{ route, url, order }`.
+
+- **`machines` owns every listener**, one per distinct bind: `machines.listen`
+  when it is on, plus the binds of each route that is Ready. A route never has
+  the `devices` capability, so it cannot pair or forget a device; it reports
+  where it listens and what it sees. `machines.listen` keeps its meaning,
+  this computer or the local network; routes add their own binds beside it,
+  and two binds may share a port on different addresses.
+- **Shared and covered binds.** Identical binds share one listener, labelled
+  with the route. A route bind on the port of a wildcard `machines.listen`
+  of its family (`0.0.0.0` for IPv4, `::` for both) is served by that
+  listener, since a specific bind beside a wildcard on the same port fails
+  on Linux. A bind on port 0 is never shared or covered, and the Ready
+  addresses on port 0 get the port that was chosen.
+- **Failures.** A route stays Ready while one of its binds listens, without
+  the addresses on a failed bind's host, so a machine without IPv6 still
+  exposes IPv4. When every bind fails, the route is `Unavailable` in
+  `machines`' words, naming the route's setting, or in the route's own when
+  `explain` gives them. A bind to an address the machine lacks fails as
+  `no-address`. A failed bind is tried again on the route's next exposure.
+- **A route that goes away** (its extension unloaded or failing) closes its
+  listeners and their connections.
+- **What clients see.** `machines.status` gives each route's state and the
+  addresses a device can dial, best first, leaving out loopback ones for a
+  remote caller; `machines.pair` gives the same addresses with its code; the
+  `machines.routes` stream gives the routes' states once and again on each
+  change.
+- **Hints are display only.** `machines` asks a request's route for a hint
+  only for a reader at full access, and nothing in `machines` or the kernel
+  uses a hint, a route's label or a request's address to accept, approve or
+  level a device.
+
+**Finding machines.** `machines.nearby { name?, refresh? }` (read) asks every
+route's `discover`, marks offline candidates without probing them, and probes
+each online one's `ws://` addresses in order until one answers. The probe is
+a bare WebSocket upgrade, `GET /ws` with only `Host`, `Connection`, `Upgrade`,
+`Sec-WebSocket-Version`, a random `Sec-WebSocket-Key` and
+`Sec-WebSocket-Protocol: unblock.1`, and it hangs up at the reply: `101` with
+`unblock.1` is `unblock`, any other reply `other`, a refusal `none`, two
+seconds of silence or a name that doesn't resolve `no-answer`. It sends no
+`Origin`, credential, TLS or opening, so all it tells anyone on the route is
+that the prober looks for Unblock, which any connection to a listener also
+tells, and the prober's key is never sent. Answering is a reason to ask to
+pair, never proof of whose kernel it is: trust still comes only from a
+code's fingerprint or the phrase. At most eight probes run at once, each
+URL's answer is kept a minute (`refresh` skips it), and a route that fails
+or takes more than ten seconds to list shows as `Unavailable`. A search
+reveals the names, addresses and online state of the route's machines to
+anyone who may read, agents included.
 
 ### Getting access
 
@@ -1244,22 +1355,27 @@ How a device gets paired, easiest first:
   request appears in an app that is already linked, or in `un approve` on the
   machine. Both screens show a phrase, and the person approves only when
   they match: without it, anyone in the middle on the local network could be
-  approved. No code to type. Being signed in to the same Tailscale account
-  makes the request possible; it is never enough by itself.
+  approved. No code to type. Being on the same tailnet, where its access
+  rules allow the port, makes the request possible; it is never enough by
+  itself. The approver sees the request's route and address, and the
+  route's hint, such as "Tailscale says: fsearch, your Tailscale account (a
+  hint, not proof; compare the phrase)". There is no option to approve by
+  Tailscale account, now or later.
 - **A pairing code or QR code** when no linked device is at hand: one use,
   five minutes. A phone scans the code the desktop app shows.
 - **A cloud computer** is paired by the kernel that created it, through the
   provider's `exec`, with a code bound to the creating kernel's key
   (`machines.pair { forDevice }`).
 
-**What is built.** Listening, codes, requests, narrowing and forgetting, and
-the `un` command as a client; routes, Tailscale, links, the installer,
+**What is built.** Listening, codes, requests, narrowing and forgetting, the
+`un` command as a client, routes and Tailscale; links, the installer,
 handoff and computers are not.
 
 - **Listening** is off by default. `machines.listen` is
   `{ enabled, host, port }`, by default `false`, `127.0.0.1` and `7300`; the
-  local network takes `0.0.0.0` or an interface address chosen on purpose, and
-  Tailscale and tunnels front 127.0.0.1. A taken port is reported by
+  local network takes `0.0.0.0` or an interface address chosen on purpose.
+  Tunnels front 127.0.0.1; Tailscale listens on its own addresses (see
+  Routes). A taken port is reported by
   `machines.status` as `Failed` with the setting to change; there is no
   fallback port, and the kernel and its Unix socket keep working.
 - **The wire.** `GET /ws` with the subprotocol `unblock.1`, the only thing in the
@@ -1282,6 +1398,10 @@ handoff and computers are not.
   it: `un pair` prints it on its own line and the command without it, and
   `un connect <address>` takes it from `UNBLOCK_PAIRING_CODE`, from stdin when
   that is not a terminal, or from a prompt on stderr that does not echo.
+  `un connect` first proves the kernel's key and writes nothing until it
+  knows it: a key this home already paired with gets `Connect`, and its
+  record the new address, with no code; a code is read only for an unknown
+  key and sent on a second connection pinned to the code's fingerprint.
 - **A request** waits at most five minutes, at most eight at once, two per
   remote address and one per key; none is pushed out to make room. The
   phrase is base32 of eight bytes of the TLS exporter
@@ -1289,8 +1409,9 @@ handoff and computers are not.
   holds four bits); each side derives it from its own session and the kernel
   never sends it, so someone in the middle runs two sessions and shows two
   phrases, and 64 bits leave no phrase to grind for. `machines.devices` and
-  `machines.access` show a waiting request to every reader, and its phrase
-  only to a caller at full access, the only one who may approve it. An
+  `machines.access` show a waiting request to every reader, and its phrase,
+  source address and route hint only to a caller at full access, the only
+  one who may approve it. An
   approval takes the request out of the waiting set before it is saved, so
   a request ends one way.
 - **Names.** A device's or machine's name holds no control, format
@@ -1303,8 +1424,11 @@ handoff and computers are not.
 - **Limits.** The listener refuses any upgrade carrying an `Origin`, since
   only web pages send one. A connection counts as pending from its TCP
   accept until the kernel takes its stream or it closes, at most 32 in all
-  and 8 per remote address; the address is for limiting only, and a tunnel
-  in front makes everyone one address. Five seconds for the upgrade request,
+  and 8 per remote address, across every listener. The address is for
+  limiting, and shown to an approver beside the route's hint, never trust; a
+  tunnel in front makes everyone one address, and a route that listens on
+  its own address, as Tailscale does, keeps one per node without asking
+  `whois`. Five seconds for the upgrade request,
   three from the upgrade to the end of the TLS handshake, ten to a whole
   opening line, one for a closing connection's close handshake. At most 288
   sockets, 256 KiB WebSocket messages with no compression, 16 connections
@@ -1312,13 +1436,23 @@ handoff and computers are not.
   of buffer, and one that falls behind gets a fresh snapshot instead. The
   client gives a machine ten seconds to take the WebSocket, finish TLS and
   answer the opening (the wait for a person after `Waiting` is longer), and
-  Ctrl-C or SIGTERM ends it at any point.
+  Ctrl-C or SIGTERM ends it at any point. With several saved addresses each
+  but the last gets three seconds to take the WebSocket, all within thirty;
+  it moves past an address it can't reach and one where another machine
+  answers, which it drops once a later one answers, and reports any other
+  failure at once. When none answers it names them all and says that
+  `un connect <new address>` keeps the pairing.
 - **On disk.** `<home>/access/devices.json` holds the devices (0600 in a 0700
   folder, written only by `Devices`); one that does not decode, or that other
   users can reach, refuses every connection and is never overwritten. The
   `un` client keeps its own key in `<home>/identity/client.key`, apart from
   the kernel's, and the machines it paired with, each pinned to its key, in
-  `<home>/machines.json`, one record per machine and per address.
+  `<home>/machines.json`: one record per machine, with its addresses in the
+  order to try them (`addresses: [{ url, route, order }]`, `url` the first,
+  so a file from before addresses loads). It saves the address it reached
+  first, then the machine's own from `machines.status`; an address saved
+  for another machine moves to the one that answers there now, and a record
+  left with none goes.
 
 ### Kernel links
 
@@ -1394,6 +1528,13 @@ export interface ComputerProvider {
 - **Getting the work back.** Push a branch, hand the thread back to a machine
   you own, or fetch its changes into a local checkout as a branch. Mirroring
   changes live into a checkout is not planned yet.
+- **Joining the tailnet unattended** belongs here, not to the route: the
+  computer runs `tailscale up --auth-key=…` through the provider's `exec`,
+  with a short-lived key in the environment (`TS_AUTHKEY`) or a file, never
+  on a command line, and `tailscale.expose` is set through `settings.set`
+  over `exec`. The `tailscale` extension never runs `up` or `login`. A
+  computer in userspace networking mode needs a later route that forwards
+  a Tailscale port to the loopback listener (`tailscale.forward`).
 - **`boat`** is the first provider: Linux VMs with create, stop, resume, fork
   and exec, billed by the second. **`railway`** follows for an always-on
   kernel; it runs a container, not a VM.
@@ -2120,6 +2261,7 @@ unblock/
 │   ├── client/           typed protocol client for the CLI, tests and links
 │   ├── orchestration/    ported from T3 Code, with its contract
 │   ├── provider-core/    driver and adapter contract (ported)
+│   ├── tailscale/        reads Tailscale's state; serve, unused for now (ported)
 │   ├── effect-acp/       Agent Client Protocol in Effect (ported)
 │   └── testing/          in-memory kernel, extension harness, fake provider
 ├── extensions/           built in, same SDK as everyone else
@@ -2128,7 +2270,7 @@ unblock/
 │   ├── threads/          orchestration as commands, streams and tools; its views
 │   ├── agent-*/          one per agent: claude, codex, acp
 │   ├── machines/         routes, access, links, handoff, computers
-│   ├── tailscale/        a route
+│   ├── tailscale/        the first route: listens on the tailnet, finds kernels there
 │   ├── boat/             a computer provider
 │   ├── extensions/       create, check, undo and keep; on and off; the catalog
 │   ├── git/              worktrees, status, checkpoints, cleanup
@@ -2174,8 +2316,13 @@ not do before.
    listener with TLS inside, pairing by code and by approval, narrowing and
    forgetting, and the `un` command on another computer, proven by
    `apps/cli/test/machines.test.ts` against real kernels and a relay in the
-   middle. Routes, Tailscale, links, the installer, handoff and computers
-   are not built.
+   middle. Routes and Tailscale are built: the `machines/route` point, the
+   probe and `machines.nearby`, the `tailscale` extension, and `un connect`
+   by name with each machine's addresses in order, proven by
+   `apps/cli/test/tailscale.test.ts` against a fake `tailscale`; binding a
+   real tailnet address, MagicDNS from Node, the macOS CLI path and `whois`
+   across a tailnet wait for a hand test on two machines. Links, the
+   installer, handoff and computers are not built.
 5. **Code hosts.** Accounts per space and project, the `source-control`
    point, GitHub pull requests, checks and issues. Proof: an agent in a Work
    thread opens a pull request with the Work account while a Personal thread
@@ -2206,7 +2353,14 @@ Waiting on a spike:
 1. **The encrypted channel in the browser build.** Native is settled; see
    Getting access. The browser build needs a crypto library that compiles for
    it, and the candidate is young and unaudited. Compiling it needs the
-   WebAssembly target installed on the dev machine.
+   WebAssembly target installed on the dev machine. It also has to
+   reach a kernel: the listener refuses any upgrade with an `Origin`, which
+   every browser sends, and a page served over HTTPS can neither open `ws://`
+   nor count `http://100.x` as a secure context. So the browser needs `wss`,
+   a listener with an `Origin` policy, and over a tailnet a route through
+   `tailscale serve` or Funnel. That route never runs `reset`, uses only its
+   own port with `--set-path`, records its entry and checks it again after
+   `off`, which can exit 0 and leave it.
 2. **The view engine in the browser build.** The desktop half is settled: a
    spike ran a shell with a 500-row sidebar under 20 updates a second and
    measured 0.7 ms for a typical frame's work, and a script that loops or
