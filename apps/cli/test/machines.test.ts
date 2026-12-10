@@ -10,7 +10,9 @@ import * as KernelClient from "@ade/client";
 import type { ExtensionStatus } from "@ade/contracts/extension";
 import { Reply } from "@ade/contracts/machine";
 import * as NodeSocket from "@effect/platform-node/NodeSocket";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -354,6 +356,33 @@ describe("the ade command as a remote client", () => {
       modes: { known: 0o600, home: 0o700, key: 0o600, identity: 0o700 },
     });
     expect(code).toMatch(/^ade1-/);
+  });
+
+  it("stops counting a device's connection once its command has ended", async () => {
+    const { a, b } = await paired("read-only");
+    const result = await a.run(
+      Effect.gen(function* () {
+        const client = yield* KernelClient.KernelClient;
+        const subscribed = yield* Deferred.make<void>();
+        const released = yield* client["stream.subscribe"]({
+          id: "machines.access",
+          input: {},
+        }).pipe(
+          Stream.tap(() => Deferred.succeed(subscribed, undefined)),
+          Stream.map(({ item }) => item as { _tag: string; device?: { connections: number } }),
+          Stream.filter((event) => event._tag === "DeviceChanged"),
+          Stream.dropWhile((event) => event.device?.connections === 0),
+          Stream.filter((event) => event.device?.connections === 0),
+          Stream.runHead,
+          Effect.forkScoped,
+        );
+        yield* Deferred.await(subscribed);
+        const ran = yield* Effect.promise(() => ade(b, "run", "--machine", "a", "themes.list"));
+        return { ran: ran.code, released: Option.isSome(yield* Fiber.join(released)) };
+      }),
+    );
+
+    expect(result).toEqual({ ran: 0, released: true });
   });
 
   it("gives a device the machine never paired the machine's own refusal", async () => {

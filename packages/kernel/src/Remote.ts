@@ -1,5 +1,6 @@
 import { DeviceId, Open, type Reply } from "@ade/contracts/machine";
 import { serialization } from "@ade/contracts/rpc";
+import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -11,13 +12,13 @@ import * as Schema from "effect/Schema";
 import type * as Socket from "effect/socket/Socket";
 import * as SocketServer from "effect/socket/SocketServer";
 
-import type { Commands } from "./Commands.ts";
+import { Commands } from "./Commands.ts";
 import { Devices, refused } from "./Devices.ts";
-import type { ExtensionHost } from "./ExtensionHost.ts";
+import { ExtensionHost } from "./ExtensionHost.ts";
 import { MachineIdentity } from "./MachineIdentity.ts";
 import type { RemoteConnection } from "./RemoteListener.ts";
 import * as Rpc from "./Rpc.ts";
-import type { Streams } from "./Streams.ts";
+import { Streams } from "./Streams.ts";
 
 const decodeOpen = Schema.decodeUnknownExit(Schema.fromJsonString(Open));
 const isDeviceId = Schema.is(DeviceId);
@@ -79,9 +80,13 @@ export const accept = Effect.fnUntraced(function* (connection: RemoteConnection)
 export const layer = Layer.effectDiscard(
   Effect.gen(function* () {
     const devices = yield* Devices;
-    const context = yield* Effect.context<
-      Devices | MachineIdentity | Commands | Streams | ExtensionHost
-    >();
+    const context = Context.pick(
+      Devices,
+      MachineIdentity,
+      Commands,
+      Streams,
+      ExtensionHost,
+    )(yield* Effect.context<Devices | MachineIdentity | Commands | Streams | ExtensionHost>());
     yield* devices.serveWith((connection) => accept(connection).pipe(Effect.provide(context)));
   }),
 );
