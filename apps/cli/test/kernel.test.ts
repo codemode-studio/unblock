@@ -26,6 +26,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 
 import { socketPaths } from "../src/paths.ts";
 import "./fakeClaude.ts";
+import "./fakeTailscale.ts";
 import { connect, post } from "./httpMcp.ts";
 
 const REPO = NodeURL.fileURLToPath(new URL("../../../", import.meta.url));
@@ -657,6 +658,8 @@ describe("an extension's data, streams and settings", () => {
         "machines.listen",
         "machines.name",
         "notes.account",
+        "tailscale.expose",
+        "tailscale.program",
         "themes.selected",
         "threads.continueAfterRestart",
         "threads.responseStreaming",
@@ -748,6 +751,8 @@ describe("an extension's data, streams and settings", () => {
       "agent-claude.program",
       "machines.listen",
       "machines.name",
+      "tailscale.expose",
+      "tailscale.program",
       "themes.selected",
       "threads.continueAfterRestart",
       "threads.responseStreaming",

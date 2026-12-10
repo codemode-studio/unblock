@@ -29,6 +29,7 @@ import { socketPaths } from "../src/paths.ts";
 import { dial } from "./channelClient.ts";
 import { forwarding, terminating } from "./relay.ts";
 import "./fakeClaude.ts";
+import "./fakeTailscale.ts";
 
 const REPO = NodeURL.fileURLToPath(new URL("../../../", import.meta.url));
 const MAIN = NodePath.join(REPO, "apps/cli/src/main.ts");
@@ -344,9 +345,12 @@ describe("routes to the machine", () => {
     NodeFS.rmSync(routeFolder(a.home), { recursive: true });
     const unloaded = await a.run(
       Effect.gen(function* () {
-        const routes = yield* routesWhen((all) => all.length === 0);
+        const routes = yield* routesWhen((all) => loopback(all) === undefined);
         yield* Effect.promise(() => loaded.device.closed);
-        return { listening: yield* Effect.promise(() => accepts(portOf(loaded.url))), routes };
+        return {
+          listening: yield* Effect.promise(() => accepts(portOf(loaded.url))),
+          routes: routes.map((route) => route.id),
+        };
       }),
     );
 
@@ -385,7 +389,7 @@ describe("routes to the machine", () => {
       request: [{ route: "loopback-route", address: "127.0.0.1", hint: "loopback says 127.0.0.1" }],
       connected: 0,
       remoteAddresses: [],
-      unloaded: { listening: false, routes: [] },
+      unloaded: { listening: false, routes: ["tailscale"] },
       reloaded: "Accepted",
     });
     expect(loaded.url).toMatch(/^ws:\/\/127\.0\.0\.1:[1-9]\d*\/ws$/);
@@ -509,7 +513,7 @@ describe("routes to the machine", () => {
         }),
       );
       expect({ ...result, webRequests }).toEqual({
-        routes: ["loopback-route"],
+        routes: ["loopback-route", "tailscale"],
         answers: [
           ["self", "unblock"],
           ["gone", "offline"],

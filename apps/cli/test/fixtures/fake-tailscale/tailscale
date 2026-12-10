@@ -1,0 +1,52 @@
+#!/bin/sh
+state="${UNBLOCK_HOME:?}/fake-tailscale"
+mkdir -p "$state"
+printf '%s\n' "$*" >> "$state/calls.log"
+
+forbidden() {
+  printf '%s\n' "$*" >> "$state/forbidden.log"
+  if [ -n "$FAKE_TAILSCALE_LOG" ]; then printf '%s: %s\n' "$UNBLOCK_HOME" "$*" >> "$FAKE_TAILSCALE_LOG/forbidden.log"; fi
+  echo "fake tailscale: refused" >&2
+  exit 1
+}
+
+failing() {
+  if [ -f "$state/fail-$1" ]; then
+    code=$(head -n 1 "$state/fail-$1")
+    tail -n +2 "$state/fail-$1" >&2
+    exit "$code"
+  fi
+}
+
+answer() {
+  if [ -f "$1" ]; then cat "$1"; else printf '%s\n' "$2"; fi
+}
+
+case "$#:$*" in
+  "2:status --json")
+    failing status
+    if [ ! -f "$state/status.json" ]; then
+      echo "failed to connect to local tailscaled; it doesn't appear to be running" >&2
+      exit 1
+    fi
+    cat "$state/status.json"
+    ;;
+  "3:serve status --json")
+    failing serve
+    answer "$state/serve.json" null
+    ;;
+  "2:debug prefs")
+    failing debug
+    answer "$state/prefs.json" "{}"
+    ;;
+  "3:whois --json "*)
+    case "$3" in *[!0-9a-fA-F.:]* | "") forbidden "$@" ;; esac
+    failing whois
+    if [ ! -f "$state/whois/$3.json" ]; then
+      echo "no match for IP:port" >&2
+      exit 1
+    fi
+    cat "$state/whois/$3.json"
+    ;;
+  *) forbidden "$@" ;;
+esac

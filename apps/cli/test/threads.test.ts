@@ -19,6 +19,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 
 import { socketPaths } from "../src/paths.ts";
 import { breakClaude, holdClaude } from "./fakeClaude.ts";
+import "./fakeTailscale.ts";
 import { connect } from "./httpMcp.ts";
 
 const REPO = NodeURL.fileURLToPath(new URL("../../../", import.meta.url));
