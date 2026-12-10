@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# Exports the app icon's PNGs from assets/app-icons/unblock.icon on macOS.
+# Exports the app icon's PNGs from its Icon Composer projects on macOS.
 # `--check` exports to a scratch folder and fails if the tracked PNGs differ.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-PROJECT=assets/app-icons/unblock.icon
+PROJECT=assets/app-icons/classic.icon
 UNIVERSAL=assets/app-icons/unblock-1024.png
-FRAMED=assets/app-icons/unblock.png
-FRAMED_SIZE=512
+CHOICES=(classic daylight)
+CHOICE_SIZE=512
 DESIGN_GENERATION=26
 
 check=false
@@ -72,25 +72,33 @@ if [[ "$size" != "1024 1024 " ]]; then
   exit 1
 fi
 
-body=$((FRAMED_SIZE * 824 / 1024))
-"$tool" "$PROJECT" --export-image --output-file "$scratch/body.png" \
-  --platform macOS --rendition Default --width "$body" --height "$body" --scale 1 \
-  --design-generation "$DESIGN_GENERATION" >/dev/null
-scripts/app-icon-frame.swift "$scratch/body.png" "$scratch/framed.png" "$FRAMED_SIZE"
+body=$((CHOICE_SIZE * 824 / 1024))
+for name in "${CHOICES[@]}"; do
+  "$tool" "assets/app-icons/$name.icon" --export-image --output-file "$scratch/$name-body.png" \
+    --platform macOS --rendition Default --width "$body" --height "$body" --scale 1 \
+    --design-generation "$DESIGN_GENERATION" >/dev/null
+  scripts/app-icon-frame.swift "$scratch/$name-body.png" "$scratch/$name.png" "$CHOICE_SIZE"
+done
 
 if $check; then
   stale=0
-  for pair in "universal.png=$UNIVERSAL" "framed.png=$FRAMED"; do
-    if ! cmp -s "$scratch/${pair%%=*}" "${pair#*=}"; then
-      echo "${pair#*=} is stale. Run scripts/icons." >&2
+  if ! cmp -s "$scratch/universal.png" "$UNIVERSAL"; then
+    echo "$UNIVERSAL is stale. Run scripts/icons." >&2
+    stale=1
+  fi
+  for name in "${CHOICES[@]}"; do
+    if ! cmp -s "$scratch/$name.png" "assets/app-icons/$name.png"; then
+      echo "assets/app-icons/$name.png is stale. Run scripts/icons." >&2
       stale=1
     fi
   done
   (( stale == 0 )) || exit 1
-  echo "The exported icons match $PROJECT."
+  echo "The exported icons match their projects."
   exit 0
 fi
 
 mv "$scratch/universal.png" "$UNIVERSAL"
-mv "$scratch/framed.png" "$FRAMED"
-echo "Wrote $UNIVERSAL and $FRAMED with $tool."
+for name in "${CHOICES[@]}"; do
+  mv "$scratch/$name.png" "assets/app-icons/$name.png"
+done
+echo "Wrote $UNIVERSAL and assets/app-icons with $tool."
