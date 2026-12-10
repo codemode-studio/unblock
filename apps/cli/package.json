@@ -1,8 +1,9 @@
 {
-  "name": "@ade/cli",
+  "name": "@unblock/cli",
   "private": true,
   "bin": {
-    "ade": "./src/main.ts"
+    "un": "./src/main.ts",
+    "unblock": "./src/main.ts"
   },
   "type": "module",
   "scripts": {
@@ -10,22 +11,22 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@ade/client": "workspace:*",
-    "@ade/contracts": "workspace:*",
-    "@ade/kernel": "workspace:*",
-    "@ade/sdk": "workspace:*",
     "@effect/platform-node": "catalog:",
     "@effect/sql-sqlite-node": "catalog:",
     "@types/node": "catalog:",
     "@types/ws": "catalog:",
+    "@unblock/client": "workspace:*",
+    "@unblock/contracts": "workspace:*",
+    "@unblock/kernel": "workspace:*",
+    "@unblock/sdk": "workspace:*",
     "effect": "catalog:",
     "typescript": "catalog:",
     "ws": "catalog:"
   },
   "devDependencies": {
-    "@ade/extension-threads": "workspace:*",
-    "@ade/orchestration": "workspace:*",
-    "@ade/orchestration-contracts": "workspace:*",
+    "@unblock/extension-threads": "workspace:*",
+    "@unblock/orchestration": "workspace:*",
+    "@unblock/orchestration-contracts": "workspace:*",
     "vite-plus": "catalog:"
   }
 }

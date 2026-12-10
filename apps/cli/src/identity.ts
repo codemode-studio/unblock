@@ -2,7 +2,7 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
-import type { KeyId } from "@ade/contracts/machine";
+import type { KeyId } from "@unblock/contracts/machine";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 

@@ -1,5 +1,5 @@
 {
-  "name": "@ade/extension-threads",
+  "name": "@unblock/extension-threads",
   "private": true,
   "type": "module",
   "exports": {
@@ -9,12 +9,12 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@ade/contracts": "workspace:*",
-    "@ade/orchestration": "workspace:*",
-    "@ade/orchestration-contracts": "workspace:*",
-    "@ade/orchestration-shared": "workspace:*",
-    "@ade/provider-core": "workspace:*",
-    "@ade/sdk": "workspace:*",
+    "@unblock/contracts": "workspace:*",
+    "@unblock/orchestration": "workspace:*",
+    "@unblock/orchestration-contracts": "workspace:*",
+    "@unblock/orchestration-shared": "workspace:*",
+    "@unblock/provider-core": "workspace:*",
+    "@unblock/sdk": "workspace:*",
     "effect": "catalog:"
   },
   "devDependencies": {

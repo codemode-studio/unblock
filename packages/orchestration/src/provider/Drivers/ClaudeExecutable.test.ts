@@ -9,8 +9,8 @@ import * as NodePath from "node:path";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import * as FileSystem from "effect/FileSystem";
-import * as HostProcess from "@ade/orchestration-shared/HostProcess";
-import { SpawnExecutableResolution } from "@ade/orchestration-shared/shell";
+import * as HostProcess from "@unblock/orchestration-shared/HostProcess";
+import { SpawnExecutableResolution } from "@unblock/orchestration-shared/shell";
 import * as Effect from "effect/Effect";
 
 import {

@@ -22,7 +22,7 @@ export interface ServerDerivedPaths {
 export class ServerConfig extends Context.Service<
   ServerConfig,
   ServerDerivedPaths & { readonly cwd: string; readonly baseDir: string }
->()("ade/config/ServerConfig") {
+>()("un/config/ServerConfig") {
   static readonly layerTest = (
     cwd: string,
     baseDirOrPrefix: string | { readonly prefix: string },

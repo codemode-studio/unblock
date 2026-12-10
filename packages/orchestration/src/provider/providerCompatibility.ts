@@ -6,7 +6,7 @@ import type {
   ProviderInstanceId,
   ProviderSetupError,
   ServerProviderCompatibilityAdvisory,
-} from "@ade/orchestration-contracts";
+} from "@unblock/orchestration-contracts";
 import * as Schema from "effect/Schema";
 
 export const ProviderCompatibilityPolicy = Schema.Unknown;

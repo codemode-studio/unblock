@@ -12,15 +12,15 @@ import {
   type OrchestrationV2ThreadTextDelta,
   type PlanId,
   type TurnItemId,
-} from "@ade/orchestration-contracts";
+} from "@unblock/orchestration-contracts";
 import type * as Arr from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
-import { omitLocalVisibleTurnItems } from "@ade/orchestration-shared/orchestrationV2BoundedSnapshot";
-import { dedupeSnapshotBodies } from "@ade/orchestration-shared/orchestrationV2DedupedBodies";
+import { omitLocalVisibleTurnItems } from "@unblock/orchestration-shared/orchestrationV2BoundedSnapshot";
+import { dedupeSnapshotBodies } from "@unblock/orchestration-shared/orchestrationV2DedupedBodies";
 
 import {
   buildBoundedThreadProjection,

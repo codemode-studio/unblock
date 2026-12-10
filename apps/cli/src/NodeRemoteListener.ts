@@ -4,8 +4,8 @@ import type * as NodeNet from "node:net";
 import type { Duplex } from "node:stream";
 import type { TLSSocket } from "node:tls";
 
-import { CHANNEL_SUBPROTOCOL, ListenFailed, OPENING_LIMIT } from "@ade/contracts/machine";
-import { RemoteListener } from "@ade/kernel";
+import { CHANNEL_SUBPROTOCOL, ListenFailed, OPENING_LIMIT } from "@unblock/contracts/machine";
+import { RemoteListener } from "@unblock/kernel";
 import * as NodeSocket from "@effect/platform-node/NodeSocket";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -92,7 +92,7 @@ const closing = (ws: WebSocket, tls: TLSSocket) =>
   }).pipe(Effect.timeoutOrElse({ duration: CLOSE_GRACE, orElse: () => Effect.void }));
 
 /**
- * Listens for devices: a WebSocket at `/ws` with the `ade.1` subprotocol and
+ * Listens for devices: a WebSocket at `/ws` with the `unblock.1` subprotocol and
  * no compression, carrying TLS 1.3 with the kernel's key. Only the
  * subprotocol and whether there is an `Origin` are read from the upgrade's
  * headers; any `Origin` is refused, since only web pages send one. A

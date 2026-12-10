@@ -2,15 +2,15 @@
 // at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/provider-core/LICENSE-T3CODE.
 
-import type { AgentFeedbackMode } from "@ade/orchestration-contracts";
+import type { AgentFeedbackMode } from "@unblock/orchestration-contracts";
 
 import type { ProviderAdapterV2RuntimePolicy } from "./ProviderAdapter.ts";
 
 /** None while agent feedback is off, so users who never opt in pay no context for it. */
 const AGENT_FEEDBACK_INSTRUCTIONS = {
   off: "",
-  "on-request": "Use `ade_feedback` only when the user asks you to send ADE feedback.",
-  auto: "`ade_feedback` reports are wanted and cheap. Send one, then continue, when an ADE tool or `ade` command fails or gives a wrong result, the user corrects how you use ADE, or an ADE capability you looked for is missing. Once per problem; also when the user asks. Only about ADE, never the user's code or other tools.",
+  "on-request": "Use `un_feedback` only when the user asks you to send Unblock feedback.",
+  auto: "`un_feedback` reports are wanted and cheap. Send one, then continue, when an Unblock tool or `un` command fails or gives a wrong result, the user corrects how you use Unblock, or an Unblock capability you looked for is missing. Once per problem; also when the user asks. Only about Unblock, never the user's code or other tools.",
 } satisfies Record<AgentFeedbackMode, string>;
 
 /** Session-invariant; harnesses with a native system-prompt append can carry it once per session. */
@@ -39,7 +39,7 @@ export function buildRuntimeInstructions(runtime: {
     modelName && modelName !== model ? `${modelName} (model slug: ${model})` : model;
   const modelInfo = model && model !== "auto" && model !== "default" ? `, as ${modelLabel}` : "";
   const effortInfo = effort ? ` with ${effort} reasoning effort` : "";
-  const runtimeInfo = `<runtime_info>In case you're asked: you are running in ADE through the ${harness} harness${modelInfo}${effortInfo}. No need to mention this otherwise. You can embed images, video, and audio using Markdown image syntax with absolute file paths. Link every other file you cite or produce by its absolute path, as in [http.ts:42](/abs/path/http.ts:42), so the user can open it in ADE's files viewer.</runtime_info>`;
+  const runtimeInfo = `<runtime_info>In case you're asked: you are running in Unblock through the ${harness} harness${modelInfo}${effortInfo}. No need to mention this otherwise. You can embed images, video, and audio using Markdown image syntax with absolute file paths. Link every other file you cite or produce by its absolute path, as in [http.ts:42](/abs/path/http.ts:42), so the user can open it in Unblock's files viewer.</runtime_info>`;
   const feedbackLine = AGENT_FEEDBACK_INSTRUCTIONS[runtime.agentFeedback ?? "off"];
   const feedback = feedbackLine ? `\n${feedbackLine}` : "";
   const workspace =

@@ -11,11 +11,11 @@ import type {
   VcsListRemotesResult,
   VcsListWorkspaceFilesResult,
   VcsRepositoryIdentity,
-} from "@ade/orchestration-contracts";
-import { CheckpointRef } from "@ade/orchestration-contracts";
+} from "@unblock/orchestration-contracts";
+import { CheckpointRef } from "@unblock/orchestration-contracts";
 import * as VcsProcess from "./VcsProcess.ts";
 
-export const CHECKPOINT_REFS_PREFIX = "refs/ade/orchestration-v2/checkpoints";
+export const CHECKPOINT_REFS_PREFIX = "refs/un/orchestration-v2/checkpoints";
 
 export interface VcsCaptureCheckpointInput {
   readonly cwd: string;
@@ -165,4 +165,4 @@ export class VcsDriver extends Context.Service<
     ) => Effect.Effect<ReadonlyArray<string>, VcsError>;
     readonly initRepository: (input: VcsInitInput) => Effect.Effect<void, VcsError>;
   }
->()("ade/vcs/VcsDriver") {}
+>()("un/vcs/VcsDriver") {}

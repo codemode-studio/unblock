@@ -1,12 +1,12 @@
-import type { Caller } from "@ade/contracts/caller";
+import type { Caller } from "@unblock/contracts/caller";
 import {
   type StreamError,
   type StreamItem,
   StreamNotAllowed,
   StreamNotFound,
   type StreamSubscription,
-} from "@ade/contracts/stream";
-import { Registry, Stream } from "@ade/sdk";
+} from "@unblock/contracts/stream";
+import { Registry, Stream } from "@unblock/sdk";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -22,7 +22,7 @@ export class Streams extends Context.Service<
       caller: Caller,
     ) => EffectStream.Stream<StreamItem, StreamError>;
   }
->()("ade/kernel/Streams") {}
+>()("unblock/kernel/Streams") {}
 
 export const layer = Layer.effect(
   Streams,

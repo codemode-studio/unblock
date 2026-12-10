@@ -6,7 +6,7 @@ import {
   MessageId,
   ProviderInstanceId,
   type OrchestrationV2ThreadProjection,
-} from "@ade/orchestration-contracts";
+} from "@unblock/orchestration-contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import { modelSwitchSince } from "./modelSwitch.ts";

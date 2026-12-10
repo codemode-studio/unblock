@@ -3,7 +3,7 @@
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
 import { assert } from "@effect/vitest";
-import type { ProviderReplayTranscript } from "@ade/orchestration-contracts";
+import type { ProviderReplayTranscript } from "@unblock/orchestration-contracts";
 
 import type { OrchestratorV2ScenarioResult } from "../../OrchestratorScenario.ts";
 import {
@@ -42,7 +42,7 @@ export function assertKiroMessageSteeringOutput(
   ]);
   assertUserMessageInputIntents(projection, ["turn_start", "steer"]);
   assertAssistantTextIncludes(projection, "steering fixture observed");
-  // Kiro's model appends a `[STEERING steer-…]` note for Kiro's own UI; ADE drops it.
+  // Kiro's model appends a `[STEERING steer-…]` note for Kiro's own UI; Unblock drops it.
   assert.notInclude(
     projection.turnItems
       .map((item) => (item.type === "assistant_message" ? item.text : ""))

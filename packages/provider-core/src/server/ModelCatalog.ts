@@ -6,7 +6,7 @@ import type {
   ModelCapabilities,
   ProviderDriverKind,
   ServerProviderModel,
-} from "@ade/orchestration-contracts";
+} from "@unblock/orchestration-contracts";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 
@@ -39,7 +39,7 @@ export class ModelCatalog extends Context.Service<
     readonly bundled: (driverKind: ProviderDriverKind) => ProviderCatalog | undefined;
     readonly refreshInBackground: Effect.Effect<void>;
   }
->()("@ade/provider-core/server/ModelCatalog") {}
+>()("@unblock/provider-core/server/ModelCatalog") {}
 
 export const catalogServerModel = (
   catalog: ProviderCatalog,

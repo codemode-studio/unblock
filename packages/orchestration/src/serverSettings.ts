@@ -6,8 +6,8 @@ import {
   type ManagedPolicySummary,
   type ServerSettings,
   type ServerSettingsError,
-} from "@ade/orchestration-contracts";
-import { type DeepPartial, deepMerge } from "@ade/orchestration-shared/Struct";
+} from "@unblock/orchestration-contracts";
+import { type DeepPartial, deepMerge } from "@unblock/orchestration-shared/Struct";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -19,7 +19,7 @@ export class ServerSettingsService extends Context.Service<
     readonly managedPolicy?: ManagedPolicySummary | undefined;
     readonly getSettings: Effect.Effect<ServerSettings, ServerSettingsError>;
   }
->()("ade/serverSettings/ServerSettingsService") {}
+>()("un/serverSettings/ServerSettingsService") {}
 
 export const layerTest = (
   overrides: DeepPartial<ServerSettings> = {},

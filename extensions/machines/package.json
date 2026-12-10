@@ -1,13 +1,13 @@
 {
-  "name": "@ade/extension-machines",
+  "name": "@unblock/extension-machines",
   "private": true,
   "type": "module",
   "scripts": {
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@ade/contracts": "workspace:*",
-    "@ade/sdk": "workspace:*",
+    "@unblock/contracts": "workspace:*",
+    "@unblock/sdk": "workspace:*",
     "effect": "catalog:"
   },
   "devDependencies": {

@@ -7,10 +7,10 @@ import { duplexPair } from "node:stream";
 import * as NodeTLS from "node:tls";
 import * as NodeURL from "node:url";
 
-import { ExtensionId } from "@ade/contracts/extension";
-import { CHANNEL_SUBPROTOCOL, MachineId, Reply } from "@ade/contracts/machine";
-import { KernelRpcs, serialization } from "@ade/contracts/rpc";
-import * as Kernel from "@ade/kernel";
+import { ExtensionId } from "@unblock/contracts/extension";
+import { CHANNEL_SUBPROTOCOL, MachineId, Reply } from "@unblock/contracts/machine";
+import { KernelRpcs, serialization } from "@unblock/contracts/rpc";
+import * as Kernel from "@unblock/kernel";
 import * as NodeSocket from "@effect/platform-node/NodeSocket";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -321,7 +321,7 @@ describe("the listener", () => {
           const context = Effect.runSync(Tls.secureContext(keyAt("client.key")));
           return {
             path: yield* Effect.flip(dial(url.replace("/ws", "/other"), context)),
-            protocol: yield* Effect.flip(dial(url, context, "ade.2")),
+            protocol: yield* Effect.flip(dial(url, context, "unblock.2")),
             page: yield* Effect.flip(raw(url, { origin: "https://evil.example" })),
           };
         }),

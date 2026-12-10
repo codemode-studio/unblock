@@ -2,7 +2,7 @@
 // at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
-import { resolveProjectSettings } from "@ade/orchestration-shared/projectSettings";
+import { resolveProjectSettings } from "@unblock/orchestration-shared/projectSettings";
 import {
   CommandId,
   isProviderNativeSubagentThread,
@@ -14,7 +14,7 @@ import {
   type OrchestrationV2ThreadProjection,
   isOrchestrationV2WorkActive,
   ThreadId,
-} from "@ade/orchestration-contracts";
+} from "@unblock/orchestration-contracts";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -25,7 +25,7 @@ import * as Schema from "effect/Schema";
 
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
-import * as IdAllocator from "@ade/provider-core/server/IdAllocator";
+import * as IdAllocator from "@unblock/provider-core/server/IdAllocator";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import {
@@ -38,7 +38,7 @@ import { queuedRunsInDeliveryOrder } from "./QueuedRunOrder.ts";
 import {
   endOrphanedNativeSubagent,
   endRunlessRootTurns,
-} from "@ade/provider-core/server/subagentProjection";
+} from "@unblock/provider-core/server/subagentProjection";
 import {
   awaitingProviderThreadId,
   cancelledRosterTaskWork,
@@ -90,7 +90,7 @@ export class ProviderRuntimeRecoveryService extends Context.Service<
     readonly prepareForShutdown: Effect.Effect<void, ProviderRuntimeRecoveryError>;
     readonly recover: Effect.Effect<ProviderRuntimeRecoverySummary, ProviderRuntimeRecoveryError>;
   }
->()("ade/orchestration-v2/ProviderRuntimeRecoveryService") {}
+>()("un/orchestration-v2/ProviderRuntimeRecoveryService") {}
 
 function nonterminalRuns(projection: ProjectionStore.ProjectionRuntimeRecoveryState) {
   return projection.runs.filter((run) => {

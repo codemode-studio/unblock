@@ -6,9 +6,9 @@ import type {
   ThreadLinkedPullRequest,
   ThreadPullRequestKey,
   ThreadPullRequestLink,
-} from "@ade/orchestration-contracts";
+} from "@unblock/orchestration-contracts";
 
-export { visibleThreadPullRequests } from "@ade/orchestration-shared/threadPullRequests";
+export { visibleThreadPullRequests } from "@unblock/orchestration-shared/threadPullRequests";
 
 type ThreadPullRequestKeySource = ThreadPullRequestKey & {
   readonly authority?: string;

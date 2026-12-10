@@ -8,7 +8,7 @@ import {
   type OrchestrationV2CommandOutputFrame,
   type OrchestrationV2SubscribeCommandOutputInput,
   type OrchestrationV2TurnItem,
-} from "@ade/orchestration-contracts";
+} from "@unblock/orchestration-contracts";
 import {
   appendTerminalOutputScreen,
   EMPTY_TERMINAL_OUTPUT_SCREEN,
@@ -17,8 +17,8 @@ import {
   type TerminalOutputScreenState,
   TERMINAL_OUTPUT_TAIL_CHARS,
   terminalOutputResumeText,
-} from "@ade/orchestration-shared/terminalOutput";
-import { commandItemOutput } from "@ade/orchestration-shared/commandOutput";
+} from "@unblock/orchestration-shared/terminalOutput";
+import { commandItemOutput } from "@unblock/orchestration-shared/commandOutput";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -65,7 +65,7 @@ export interface CommandOutputHubShape {
 }
 
 export class CommandOutputHub extends Context.Service<CommandOutputHub, CommandOutputHubShape>()(
-  "ade/orchestration-v2/CommandOutputHub",
+  "un/orchestration-v2/CommandOutputHub",
 ) {}
 
 const isCommandOutputError = Schema.is(OrchestrationV2CommandOutputError);

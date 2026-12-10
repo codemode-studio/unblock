@@ -7,7 +7,7 @@ import type {
   OrchestrationV2RunAttempt,
   OrchestrationV2TurnItem,
   OrchestrationV2UserMessageInputIntent,
-} from "@ade/orchestration-contracts";
+} from "@unblock/orchestration-contracts";
 
 type TimelineRun = Pick<OrchestrationV2Run, "id" | "status"> &
   Partial<Pick<OrchestrationV2Run, "startedAt">>;

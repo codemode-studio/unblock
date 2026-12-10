@@ -1,4 +1,4 @@
-import type { KeyId, ListenAddress, ListenFailed } from "@ade/contracts/machine";
+import type { KeyId, ListenAddress, ListenFailed } from "@unblock/contracts/machine";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 import type * as Scope from "effect/Scope";
@@ -45,4 +45,4 @@ export class RemoteListener extends Context.Service<
       accept: (connection: RemoteConnection) => Effect.Effect<void, never, Scope.Scope>,
     ) => Effect.Effect<{ readonly url: string }, ListenFailed, Scope.Scope>;
   }
->()("ade/kernel/RemoteListener") {}
+>()("unblock/kernel/RemoteListener") {}

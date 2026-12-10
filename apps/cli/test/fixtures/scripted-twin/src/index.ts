@@ -1,8 +1,8 @@
-import * as Provider from "@ade/extension-threads/Provider";
-import { CodexProviderCapabilitiesV2 } from "@ade/orchestration/orchestration-v2/Adapters/CodexAdapterV2";
-import * as ScriptedProvider from "@ade/orchestration/host/testing/ScriptedProvider";
-import { ProviderDriverKind, ProviderInstanceId } from "@ade/orchestration-contracts";
-import { Extension, ExtensionPoint } from "@ade/sdk";
+import * as Provider from "@unblock/extension-threads/Provider";
+import { CodexProviderCapabilitiesV2 } from "@unblock/orchestration/orchestration-v2/Adapters/CodexAdapterV2";
+import * as ScriptedProvider from "@unblock/orchestration/host/testing/ScriptedProvider";
+import { ProviderDriverKind, ProviderInstanceId } from "@unblock/orchestration-contracts";
+import { Extension, ExtensionPoint } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
 
 export default Extension.make({

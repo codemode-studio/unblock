@@ -21,7 +21,7 @@ import {
   RunId,
   type RuntimeRequestId,
   ThreadId,
-} from "@ade/orchestration-contracts";
+} from "@unblock/orchestration-contracts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -29,8 +29,8 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as SqlError from "effect/sql/SqlError";
 
-import { AgentScope } from "@ade/orchestration-shared/AgentScope";
-import { modelSelectionsEqual } from "@ade/orchestration-shared/model";
+import { AgentScope } from "@unblock/orchestration-shared/AgentScope";
+import { modelSelectionsEqual } from "@unblock/orchestration-shared/model";
 import {
   ProviderTurnAnalytics,
   type ProviderTurnAnalyticsContext,
@@ -40,9 +40,9 @@ import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.
 import { UsageLimitResetFallback } from "../usage/UsageLimitSources.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
-import * as IdAllocator from "@ade/provider-core/server/IdAllocator";
-import * as ProviderAdapter from "@ade/provider-core/server/ProviderAdapter";
-import { makeProviderFailureTurnItem } from "@ade/provider-core/server/failure";
+import * as IdAllocator from "@unblock/provider-core/server/IdAllocator";
+import * as ProviderAdapter from "@unblock/provider-core/server/ProviderAdapter";
+import { makeProviderFailureTurnItem } from "@unblock/provider-core/server/failure";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import { stripUnservedToolOutputImageBytes } from "./toolOutputImageBytes.ts";
 import { boundFileChangeForStorage } from "./WireProjection.ts";
@@ -233,7 +233,7 @@ export interface ProviderEventIngestorV2Shape {
 export class ProviderEventIngestorV2 extends Context.Service<
   ProviderEventIngestorV2,
   ProviderEventIngestorV2Shape
->()("ade/orchestration-v2/ProviderEventIngestor/ProviderEventIngestorV2") {}
+>()("un/orchestration-v2/ProviderEventIngestor/ProviderEventIngestorV2") {}
 
 function compactUndefined<T extends Record<string, unknown>>(record: T): T {
   return Object.fromEntries(Object.entries(record).filter(([, value]) => value !== undefined)) as T;

@@ -12,8 +12,8 @@ fs.writeFileSync(
   TEST_GIT_CONFIG,
   [
     "[user]",
-    "\tname = ADE Tests",
-    "\temail = tests@ade.invalid",
+    "\tname = Unblock Tests",
+    "\temail = tests@unblock.invalid",
     "[credential]",
     "\thelper =",
     "",

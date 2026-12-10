@@ -10,7 +10,7 @@ import {
   requiredScopesForServerSettingsPatch,
   ServerSettings,
   type McpServerConfig,
-} from "@ade/orchestration-contracts";
+} from "@unblock/orchestration-contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import { applyThreadToolOverrides } from "./agentTools.ts";

@@ -14,79 +14,87 @@
     },
     {
       "from": "@t3tools/contracts\\b",
-      "to": "@ade/orchestration-contracts"
+      "to": "@unblock/orchestration-contracts"
     },
     {
       "from": "@t3tools/shared\\b",
-      "to": "@ade/orchestration-shared"
+      "to": "@unblock/orchestration-shared"
     },
     {
       "from": "@t3tools/provider-core\\b",
-      "to": "@ade/provider-core"
+      "to": "@unblock/provider-core"
     },
     {
       "from": "\\bt3(\\\\?\\.)codes\\b",
-      "to": "ade$1invalid"
+      "to": "unblock$1invalid"
     },
     {
       "from": "T3[- ]Code",
-      "to": "ADE"
+      "to": "Unblock"
     },
     {
       "from": "T3[-_]code",
-      "to": "ADE"
+      "to": "Unblock"
     },
     {
       "from": "(?<![A-Za-z0-9])t3\\[-_ ?\\]\\??code",
-      "to": "ade"
+      "to": "un(?:block)?"
     },
     {
       "from": "(?<![A-Za-z0-9])t3[-_]code",
-      "to": "ade"
+      "to": "un"
     },
     {
       "from": "(?<![A-Za-z0-9])T3Tools(?=/)",
-      "to": "Ade"
+      "to": "Unblock"
     },
     {
       "from": "(?<![A-Za-z0-9@])t3tools(?=/)",
-      "to": "ade"
+      "to": "unblock"
     },
     {
       "from": "T3Code",
-      "to": "Ade"
+      "to": "Unblock"
     },
     {
       "from": "(?<![A-Za-z0-9])t3Code",
-      "to": "ade"
+      "to": "unblock"
+    },
+    {
+      "from": "(?<=refs/)t3code|(?<![A-Za-z0-9/])t3code(?=\\)?/|\\(\\?:\\[-/\\])",
+      "to": "un"
     },
     {
       "from": "(?<!pingdotgg/)t3code",
-      "to": "ade"
+      "to": "unblock"
     },
     {
       "from": "(?<![A-Za-z0-9])T3CODE_|(?<![A-Za-z0-9])T3_CODE_|(?<![A-Za-z0-9])T3_",
-      "to": "ADE_"
+      "to": "UNBLOCK_"
     },
     {
       "from": "(?<![A-Za-z0-9])t3(?=[A-Z])",
-      "to": "ade"
+      "to": "unblock"
     },
     {
       "from": "(?<=[a-z])T3(?![a-z0-9])",
-      "to": "Ade"
+      "to": "Unblock"
     },
     {
       "from": "(?<![A-Za-z0-9])T3(?=[A-Z][a-z])",
-      "to": "Ade"
+      "to": "Unblock"
     },
     {
       "from": "(?<![A-Za-z0-9_])T3(?! Tools)(?![A-Za-z0-9_])",
-      "to": "ADE"
+      "to": "Unblock"
+    },
+    {
+      "from": "(?<![A-Za-z0-9])t3(?=\\\\?\\.json(?![A-Za-z0-9]))",
+      "to": "unblock"
     },
     {
       "from": "(?<![A-Za-z0-9])t3(?![A-Za-z0-9])",
-      "to": "ade"
+      "to": "un"
     }
   ],
   "files": [

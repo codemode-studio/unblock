@@ -3,7 +3,7 @@
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration-shared/LICENSE-T3CODE.
 
 /**
- * The vendors' own install scripts for the CLIs ADE can set up on first run. The server runs
+ * The vendors' own install scripts for the CLIs Unblock can set up on first run. The server runs
  * these and the clients show them, so both read this one table. None needs Node or sudo.
  */
 const VENDOR_CLI_INSTALL_COMMANDS = {

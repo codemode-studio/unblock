@@ -7,8 +7,8 @@ import {
   type OrchestrationV2ProviderTurn,
   ProviderDriverKind,
   type ProviderTurnId,
-} from "@ade/orchestration-contracts";
-import * as ProviderAdapter from "@ade/provider-core/server/ProviderAdapter";
+} from "@unblock/orchestration-contracts";
+import * as ProviderAdapter from "@unblock/provider-core/server/ProviderAdapter";
 import * as Effect from "effect/Effect";
 
 export const CodexProviderCapabilitiesV2 = {

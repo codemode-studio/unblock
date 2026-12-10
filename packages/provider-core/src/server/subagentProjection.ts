@@ -21,13 +21,13 @@ import type {
   ProviderTurnId,
   ThreadId,
   TurnItemId,
-} from "@ade/orchestration-contracts";
-import { backgroundWorkHoldsCompletion } from "@ade/orchestration-shared/orchestrationV2PendingBackgroundWork";
-import { runRanAfter } from "@ade/orchestration-shared/orchestrationV2ThreadError";
+} from "@unblock/orchestration-contracts";
+import { backgroundWorkHoldsCompletion } from "@unblock/orchestration-shared/orchestrationV2PendingBackgroundWork";
+import { runRanAfter } from "@unblock/orchestration-shared/orchestrationV2ThreadError";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import { derive } from "./IdAllocator.ts";
-import { isOrchestrationV2WorkActive, latestProviderTurnForAttempt } from "@ade/orchestration-contracts";
+import { isOrchestrationV2WorkActive, latestProviderTurnForAttempt } from "@unblock/orchestration-contracts";
 
 const titleGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 

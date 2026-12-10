@@ -1,7 +1,7 @@
 // Stand-in for T3 Code's apps/server/src/project/ProjectSetupScriptRunner.ts at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
 // Setup scripts need a terminal, which is not in this build, so a thread's setup reports no script.
 
-import type { ProjectId, ProjectScript } from "@ade/orchestration-contracts";
+import type { ProjectId, ProjectScript } from "@unblock/orchestration-contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -51,7 +51,7 @@ export class ProjectSetupScriptRunner extends Context.Service<
       input: ProjectSetupScriptRunnerInput,
     ) => Effect.Effect<ProjectSetupScriptRunnerResult>;
   }
->()("ade/project/ProjectSetupScriptRunner") {}
+>()("un/project/ProjectSetupScriptRunner") {}
 
 export const layer = Layer.succeed(ProjectSetupScriptRunner, {
   runForThread: () => Effect.succeed({ status: "no-script" }),

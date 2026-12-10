@@ -11,8 +11,8 @@ import * as PlatformError from "effect/PlatformError";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import { ChildProcessSpawner } from "effect/process";
-import * as HostProcess from "@ade/orchestration-shared/HostProcess";
-import { SpawnExecutableResolution } from "@ade/orchestration-shared/shell";
+import * as HostProcess from "@unblock/orchestration-shared/HostProcess";
+import { SpawnExecutableResolution } from "@unblock/orchestration-shared/shell";
 
 import * as ProcessRunner from "./processRunner.ts";
 

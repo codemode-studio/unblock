@@ -2,9 +2,9 @@
 // at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
-import type { ProviderDriverKind, ProviderReplayTranscript } from "@ade/orchestration-contracts";
+import type { ProviderDriverKind, ProviderReplayTranscript } from "@unblock/orchestration-contracts";
 
-import { buildRuntimeInstructions } from "@ade/provider-core/server/runtimeInstructions";
+import { buildRuntimeInstructions } from "@unblock/provider-core/server/runtimeInstructions";
 
 export function materializeReplayTranscriptRuntimeInstructions(
   transcript: ProviderReplayTranscript,

@@ -3,7 +3,7 @@
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration-shared/LICENSE-T3CODE.
 
 import { describe, expect, it } from "vite-plus/test";
-import { ProviderInstanceId, ProviderThreadId } from "@ade/orchestration-contracts";
+import { ProviderInstanceId, ProviderThreadId } from "@unblock/orchestration-contracts";
 import {
   backgroundWorkHoldsCompletion,
   derivePendingBackgroundWork,

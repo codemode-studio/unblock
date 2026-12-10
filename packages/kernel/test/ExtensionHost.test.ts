@@ -2,10 +2,10 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 
-import type { Caller } from "@ade/contracts/caller";
-import { ExtensionId, type ExtensionStatus } from "@ade/contracts/extension";
-import { MachineId } from "@ade/contracts/machine";
-import { KernelRpcs, serialization } from "@ade/contracts/rpc";
+import type { Caller } from "@unblock/contracts/caller";
+import { ExtensionId, type ExtensionStatus } from "@unblock/contracts/extension";
+import { MachineId } from "@unblock/contracts/machine";
+import { KernelRpcs, serialization } from "@unblock/contracts/rpc";
 import {
   Command,
   Extension,
@@ -13,7 +13,7 @@ import {
   Setting,
   Store as SdkStore,
   Stream as SdkStream,
-} from "@ade/sdk";
+} from "@unblock/sdk";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeSocket from "@effect/platform-node/NodeSocket";
 import * as NodeSocketServer from "@effect/platform-node/NodeSocketServer";

@@ -6,8 +6,8 @@
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
-import * as HostProcess from "@ade/orchestration-shared/HostProcess";
-import { SpawnExecutableResolution } from "@ade/orchestration-shared/shell";
+import * as HostProcess from "@unblock/orchestration-shared/HostProcess";
+import { SpawnExecutableResolution } from "@unblock/orchestration-shared/shell";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 

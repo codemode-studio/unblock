@@ -1,6 +1,6 @@
-import * as Provider from "@ade/extension-threads/Provider";
-import type { ClaudeSettings } from "@ade/orchestration-contracts";
-import { Command, Extension, ExtensionPoint, Setting } from "@ade/sdk";
+import * as Provider from "@unblock/extension-threads/Provider";
+import type { ClaudeSettings } from "@unblock/orchestration-contracts";
+import { Command, Extension, ExtensionPoint, Setting } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";

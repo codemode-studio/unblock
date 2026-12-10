@@ -6,7 +6,7 @@ import * as NodePath from "node:path";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { CheckpointRef } from "@ade/orchestration-contracts";
+import { CheckpointRef } from "@unblock/orchestration-contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
@@ -54,7 +54,7 @@ const trappedRepository = () => {
   return { root, repo, markers };
 };
 
-it.layer(layer)("ADE's own Git bookkeeping", (test) => {
+it.layer(layer)("Unblock's own Git bookkeeping", (test) => {
   test.effect("captures checkpoints without running the repository's hooks or signing", () =>
     Effect.gen(function* () {
       const { root, repo, markers } = trappedRepository();
@@ -91,7 +91,7 @@ it.layer(layer)("ADE's own Git bookkeeping", (test) => {
         },
         {
           quiet: [],
-          commit: "ADE <ade@localhost>|N",
+          commit: "Unblock <unblock@localhost>|N",
           diff: ["1\t1\tREADME.md", "1\t0\tadded.txt"],
           control: ["configured", "reference-transaction"],
         },

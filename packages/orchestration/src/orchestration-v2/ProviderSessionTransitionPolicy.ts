@@ -7,11 +7,11 @@ import type {
   ProviderDriverKind,
   ProviderInteractionMode,
   RuntimeMode,
-} from "@ade/orchestration-contracts";
-import { modelSelectionsEqual } from "@ade/orchestration-shared/model";
+} from "@unblock/orchestration-contracts";
+import { modelSelectionsEqual } from "@unblock/orchestration-shared/model";
 
-import type { ProviderContinuationIdentity } from "@ade/provider-core/server/driver";
-import type { ProviderSelectionTransitionPlan } from "@ade/provider-core/server/selectionTransition";
+import type { ProviderContinuationIdentity } from "@unblock/provider-core/server/driver";
+import type { ProviderSelectionTransitionPlan } from "@unblock/provider-core/server/selectionTransition";
 
 export type ProviderSessionTransition =
   | { readonly type: "reuse" }

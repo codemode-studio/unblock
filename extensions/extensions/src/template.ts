@@ -13,7 +13,7 @@ export const template = (options: {
     null,
     2,
   )}\n`,
-  entry: `import { Command, Extension } from "@ade/sdk";
+  entry: `import { Command, Extension } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 

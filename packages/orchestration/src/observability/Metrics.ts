@@ -11,33 +11,33 @@ import { dual } from "effect/Function";
 
 import { compactMetricAttributes, outcomeFromExit } from "./Attributes.ts";
 
-export const rpcRequestsTotal = Metric.counter("ade_rpc_requests_total", {
+export const rpcRequestsTotal = Metric.counter("un_rpc_requests_total", {
   description: "Total RPC requests handled by the websocket RPC server.",
   incremental: true,
 });
 
-export const rpcRequestDuration = Metric.timer("ade_rpc_request_duration", {
+export const rpcRequestDuration = Metric.timer("un_rpc_request_duration", {
   description: "RPC request handling duration.",
 });
 
-const orchestrationCommandsTotal = Metric.counter("ade_orchestration_commands_total", {
+const orchestrationCommandsTotal = Metric.counter("un_orchestration_commands_total", {
   description: "Total orchestration commands dispatched, by outcome.",
   incremental: true,
 });
 
-const orchestrationCommandDuration = Metric.timer("ade_orchestration_command_duration", {
+const orchestrationCommandDuration = Metric.timer("un_orchestration_command_duration", {
   description: "Orchestration command handling duration, excluding thread dispatch lock wait.",
 });
 
 export const orchestrationEffectClaimsTotal = Metric.counter(
-  "ade_orchestration_effect_claims_total",
+  "un_orchestration_effect_claims_total",
   {
     description: "Total completed orchestration effect outbox claim attempts by result.",
     incremental: true,
   },
 );
 
-export const orchestrationEffectQueueWait = Metric.timer("ade_orchestration_effect_queue_wait", {
+export const orchestrationEffectQueueWait = Metric.timer("un_orchestration_effect_queue_wait", {
   description:
     "Time from an orchestration effect's temporal availability until claim, including same-thread blocking.",
 });
@@ -45,7 +45,7 @@ export const orchestrationEffectQueueWait = Metric.timer("ade_orchestration_effe
 // A failed batch (transport errors and 408/429/500/502/503/504 after 3 retries) is dropped with
 // every push for the next 60 s, logged only at Debug. Incremental exports it as a monotonic counter.
 export const otlpExportAttemptFailuresTotal = Metric.counter(
-  "ade_otlp_export_attempt_failures_total",
+  "un_otlp_export_attempt_failures_total",
   {
     description:
       "Failed OTLP export attempts by signal and reason. Retries count too, so a dropped batch counts up to four.",
@@ -53,96 +53,96 @@ export const otlpExportAttemptFailuresTotal = Metric.counter(
   },
 );
 
-export const providerSessionsTotal = Metric.counter("ade_provider_sessions_total", {
+export const providerSessionsTotal = Metric.counter("un_provider_sessions_total", {
   description: "Total provider session lifecycle operations.",
   incremental: true,
 });
 
-export const providerTurnsTotal = Metric.counter("ade_provider_turns_total", {
+export const providerTurnsTotal = Metric.counter("un_provider_turns_total", {
   description: "Total provider turn lifecycle operations.",
   incremental: true,
 });
 
-export const providerTurnDuration = Metric.timer("ade_provider_turn_duration", {
+export const providerTurnDuration = Metric.timer("un_provider_turn_duration", {
   description: "Time for the provider adapter to start a turn, not how long the turn runs.",
 });
 
 // OTLP carries the unit, and Prometheus names the series by it: a unitless gauge gains `_ratio`.
-export const serverResidentBytes = Metric.gauge("ade_server_resident_bytes", {
+export const serverResidentBytes = Metric.gauge("un_server_resident_bytes", {
   description: "Resident memory of the server process.",
   attributes: { unit: "By" },
 });
 
-export const serverHeapUsedBytes = Metric.gauge("ade_server_heap_used_bytes", {
+export const serverHeapUsedBytes = Metric.gauge("un_server_heap_used_bytes", {
   description: "JavaScript heap in use by the server process.",
   attributes: { unit: "By" },
 });
 
-export const serverCpuUtilization = Metric.gauge("ade_server_cpu_utilization", {
+export const serverCpuUtilization = Metric.gauge("un_server_cpu_utilization", {
   description: "CPU time the server used per second over the last sample; 1 is one full core.",
 });
 
-export const serverEventLoopUtilization = Metric.gauge("ade_server_event_loop_utilization", {
+export const serverEventLoopUtilization = Metric.gauge("un_server_event_loop_utilization", {
   description: "Share of the last sample the server's event loop spent busy.",
 });
 
-export const serverEventLoopDelayMax = Metric.gauge("ade_server_event_loop_delay_max", {
+export const serverEventLoopDelayMax = Metric.gauge("un_server_event_loop_delay_max", {
   description: "Longest event loop delay over the last sample.",
   attributes: { unit: "ms" },
 });
 
-export const runsTotal = Metric.counter("ade_runs_total", {
+export const runsTotal = Metric.counter("un_runs_total", {
   description: "Runs that finished, by outcome. A later rollback does not count again.",
   incremental: true,
 });
 
-export const runDuration = Metric.timer("ade_run_duration", {
+export const runDuration = Metric.timer("un_run_duration", {
   description: "Wall time of a run, from when it started to its terminal status.",
 });
 
-export const runQueueWait = Metric.timer("ade_run_queue_wait", {
+export const runQueueWait = Metric.timer("un_run_queue_wait", {
   description: "Time a run waited between being requested and starting.",
 });
 
-export const gitCommandsTotal = Metric.counter("ade_git_commands_total", {
+export const gitCommandsTotal = Metric.counter("un_git_commands_total", {
   description: "Total git commands executed by the server runtime.",
   incremental: true,
 });
 
-export const gitCommandDuration = Metric.timer("ade_git_command_duration", {
+export const gitCommandDuration = Metric.timer("un_git_command_duration", {
   description: "Git command execution duration.",
 });
 
-export const terminalSessionsTotal = Metric.counter("ade_terminal_sessions_total", {
+export const terminalSessionsTotal = Metric.counter("un_terminal_sessions_total", {
   description: "Total terminal sessions started.",
   incremental: true,
 });
 
-export const webhookDeliveriesTotal = Metric.counter("ade_webhook_deliveries_total", {
+export const webhookDeliveriesTotal = Metric.counter("un_webhook_deliveries_total", {
   description: "Webhook requests handled, by outcome and source.",
   incremental: true,
 });
 
-export const webhookDeliveryDuration = Metric.timer("ade_webhook_delivery_duration", {
+export const webhookDeliveryDuration = Metric.timer("un_webhook_delivery_duration", {
   description: "Time to verify, log, and enqueue one webhook request.",
 });
 
-export const webhookHeldDelay = Metric.timer("ade_webhook_held_delay", {
+export const webhookHeldDelay = Metric.timer("un_webhook_held_delay", {
   description:
     "Time between the relay receiving a webhook request and the environment handling it.",
 });
 
-export const webhookRunsTotal = Metric.counter("ade_webhook_runs_total", {
+export const webhookRunsTotal = Metric.counter("un_webhook_runs_total", {
   description: "Runs started from webhook deliveries, by outcome.",
   incremental: true,
 });
 
-export const secretRequestsTotal = Metric.counter("ade_secret_requests_total", {
+export const secretRequestsTotal = Metric.counter("un_secret_requests_total", {
   description: "Secrets agents asked users for, by how each request ended.",
   incremental: true,
 });
 
-export const secretRefsConsumedTotal = Metric.counter("ade_secret_refs_consumed_total", {
+export const secretRefsConsumedTotal = Metric.counter("un_secret_refs_consumed_total", {
   description: "Secret refs tools tried to use, by result.",
   incremental: true,
 });

@@ -1,5 +1,5 @@
 {
-  "name": "@ade/sdk",
+  "name": "@unblock/sdk",
   "private": true,
   "type": "module",
   "exports": {
@@ -9,7 +9,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@ade/contracts": "workspace:*",
+    "@unblock/contracts": "workspace:*",
     "effect": "catalog:"
   },
   "devDependencies": {

@@ -13,16 +13,16 @@ import {
   NonNegativeInt,
   ProjectId,
   ThreadId,
-} from "@ade/orchestration-contracts";
+} from "@unblock/orchestration-contracts";
 import {
   buildTemporaryWorktreeBranchName,
   flattenTemporaryWorktreeBranchName,
   isTemporaryWorktreeBranch,
-} from "@ade/orchestration-shared/git";
-import * as HostProcess from "@ade/orchestration-shared/HostProcess";
-import { isSameOrInsideProjectPath } from "@ade/orchestration-shared/path";
-import * as IdAllocator from "@ade/provider-core/server/IdAllocator";
-import type { ProviderAdapterV2RuntimePolicy } from "@ade/provider-core/server/ProviderAdapter";
+} from "@unblock/orchestration-shared/git";
+import * as HostProcess from "@unblock/orchestration-shared/HostProcess";
+import { isSameOrInsideProjectPath } from "@unblock/orchestration-shared/path";
+import * as IdAllocator from "@unblock/provider-core/server/IdAllocator";
+import type { ProviderAdapterV2RuntimePolicy } from "@unblock/provider-core/server/ProviderAdapter";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
@@ -161,7 +161,7 @@ export class ThreadWorkspaces extends Context.Service<
       readonly folder: string;
       readonly prepared: PreparedWorkspace;
     }) => Effect.Effect<void>;
-    /** Whether the thread works in a worktree ADE made for it. */
+    /** Whether the thread works in a worktree Unblock made for it. */
     readonly ownsWorktree: (thread: WorkspaceThread) => Effect.Effect<boolean>;
     /** The folder the thread's agent works in: its project folder, or that folder inside its worktree. */
     readonly agentFolder: (
@@ -216,7 +216,7 @@ export class ThreadWorkspaces extends Context.Service<
       threadId: ThreadId,
     ) => Effect.Effect<CheckpointRef, ThreadWorkspaceError>;
   }
->()("ade/orchestration/host/ThreadWorkspaces") {}
+>()("unblock/orchestration/host/ThreadWorkspaces") {}
 
 const fail = (message: string, cause?: unknown) =>
   Effect.fail(new ThreadWorkspaceError({ message, ...(cause === undefined ? {} : { cause }) }));
@@ -388,7 +388,7 @@ export const make = Effect.gen(function* () {
     return { startRef: base, baseRefName: base };
   });
 
-  /** A temporary `ade/<hex>` name, flattened when a branch named like its prefix already exists. */
+  /** A temporary `un/<hex>` name, flattened when a branch named like its prefix already exists. */
   const newBranchName = Effect.fn("ThreadWorkspaces.newBranchName")(function* (folder: string) {
     const uuid = NodeCrypto.randomUUID();
     const branch = buildTemporaryWorktreeBranchName(() => uuid.replaceAll("-", ""));
@@ -748,7 +748,7 @@ export const make = Effect.gen(function* () {
       branch === null
         ? "The worktree had no branch checked out."
         : !isTemporaryWorktreeBranch(branch)
-          ? `${branch} is not a branch ADE named.`
+          ? `${branch} is not a branch Unblock named.`
           : yield* bookkeeping("deleteBranch", cwd, ["branch", "-d", "--", branch]).pipe(
               Effect.as(undefined),
               Effect.catch(() =>
@@ -772,7 +772,7 @@ export const make = Effect.gen(function* () {
       const { worktreePath, branch } = thread;
       if (worktreePath === null || branch === null || !(yield* ownsWorktree(thread))) {
         return yield* fail(
-          `Thread ${threadId} works in its project folder, not in a worktree ADE made for it, so there is no worktree to remove.`,
+          `Thread ${threadId} works in its project folder, not in a worktree Unblock made for it, so there is no worktree to remove.`,
         );
       }
       yield* refuseWhileRunning(threadId, "removing the worktree");
@@ -954,7 +954,7 @@ export const make = Effect.gen(function* () {
       const roots = yield* managedRoots;
       if (!(yield* isManagedWorktreePath(folder))) {
         return yield* fail(
-          `${asked} is not a worktree folder in ADE's worktrees folder (${roots.join(", ")}), so it is not ADE's to remove.`,
+          `${asked} is not a worktree folder in Unblock's worktrees folder (${roots.join(", ")}), so it is not Unblock's to remove.`,
         );
       }
       const linked = yield* linkedWorktree(folder);
@@ -972,7 +972,7 @@ export const make = Effect.gen(function* () {
       const [main] = registered;
       if (main === undefined || !registered.slice(1).includes(folder)) {
         return yield* fail(
-          `${asked} is not registered as a worktree of ${linked.repository}, so ADE leaves it alone.`,
+          `${asked} is not registered as a worktree of ${linked.repository}, so Unblock leaves it alone.`,
         );
       }
       const usedBy = threadsWorkingIn(yield* threadUses, folder);

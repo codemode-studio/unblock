@@ -4,7 +4,7 @@
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, expect, it } from "@effect/vitest";
-import * as HostProcess from "@ade/orchestration-shared/HostProcess";
+import * as HostProcess from "@unblock/orchestration-shared/HostProcess";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -20,7 +20,7 @@ import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 import { ChildProcessSpawner } from "effect/process";
 
-import { VcsProcessExitError, VcsProcessSpawnError } from "@ade/orchestration-contracts";
+import { VcsProcessExitError, VcsProcessSpawnError } from "@unblock/orchestration-contracts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as VcsProcess from "./VcsProcess.ts";
 
@@ -61,7 +61,7 @@ describe("VcsProcess.run", () => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "ade-index-lock-" });
+      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "un-index-lock-" });
       const git = (args: readonly string[]) =>
         run({ operation: "test.checkpoint.restore", command: "git", cwd, args });
       yield* git(["init"]);
@@ -209,13 +209,13 @@ describe("VcsProcess.run", () => {
     },
     {
       stderr:
-        "fatal: update_ref failed for ref 'refs/ade/checkpoints/x': cannot update ref 'refs/ade/checkpoints/x': couldn't write '/Volumes/share/.git/refs/ade/checkpoints/x.lock'",
+        "fatal: update_ref failed for ref 'refs/un/checkpoints/x': cannot update ref 'refs/un/checkpoints/x': couldn't write '/Volumes/share/.git/refs/un/checkpoints/x.lock'",
       fsyncMethods: ["fsync", "writeout-only"],
     },
     { stderr: "fatal: Operation not supported", fsyncMethods: ["fsync"] },
     {
       stderr:
-        "fatal: update_ref failed for ref 'refs/ade/checkpoints/x': cannot update ref 'refs/ade/checkpoints/x': couldn't write '/Volumes/share/.git/refs/ade/checkpoints/x.lock': Input/output error",
+        "fatal: update_ref failed for ref 'refs/un/checkpoints/x': cannot update ref 'refs/un/checkpoints/x': couldn't write '/Volumes/share/.git/refs/un/checkpoints/x.lock': Input/output error",
       fsyncMethods: ["fsync"],
     },
     {
@@ -239,7 +239,7 @@ describe("VcsProcess.run", () => {
     },
     {
       stderr:
-        "fatal: update_ref failed for ref 'refs/ade/checkpoints/x': cannot update ref 'refs/ade/checkpoints/x': couldn't write '/Volumes/share/.git/refs/ade/checkpoints/x.lock'",
+        "fatal: update_ref failed for ref 'refs/un/checkpoints/x': cannot update ref 'refs/un/checkpoints/x': couldn't write '/Volumes/share/.git/refs/un/checkpoints/x.lock'",
       fsyncMethods: ["batch", "writeout-only"],
     },
   ] as const)(
@@ -429,7 +429,7 @@ describe("VcsProcess.run", () => {
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "ade-vcs-bare-" });
+      const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "un-vcs-bare-" });
       yield* fileSystem.makeDirectory(path.join(cwd, "objects", "info"), { recursive: true });
       yield* fileSystem.makeDirectory(path.join(cwd, "refs", "heads"), { recursive: true });
       yield* fileSystem.writeFileString(path.join(cwd, "HEAD"), "ref: refs/heads/main\n");
@@ -506,7 +506,7 @@ describe("VcsProcess.run", () => {
       const secretArgument = "--token=super-secret-token";
       const error = yield* run({
         operation: "test.spawn",
-        command: "definitely-not-a-ade-executable",
+        command: "definitely-not-a-unblock-executable",
         args: [secretArgument],
         cwd: process.cwd(),
       }).pipe(Effect.flip);
@@ -514,7 +514,7 @@ describe("VcsProcess.run", () => {
       expect(error).toBeInstanceOf(VcsProcessSpawnError);
       expect(error).toMatchObject({
         operation: "test.spawn",
-        command: "definitely-not-a-ade-executable",
+        command: "definitely-not-a-unblock-executable",
         argumentCount: 1,
       });
       expect(error).toHaveProperty("cause");

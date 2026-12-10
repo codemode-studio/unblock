@@ -13,7 +13,7 @@ import {
   type OrchestrationV2ServerCommand,
   type ThreadGuestMessage,
   type ThreadGuestShare,
-} from "@ade/orchestration-contracts";
+} from "@unblock/orchestration-contracts";
 import * as DateTime from "effect/DateTime";
 import * as Result from "effect/Result";
 

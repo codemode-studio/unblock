@@ -2,7 +2,7 @@
 // at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
-import { projectComposerContextForProvider } from "@ade/orchestration-shared/composerContextReferences";
+import { projectComposerContextForProvider } from "@unblock/orchestration-shared/composerContextReferences";
 import {
   MessageId,
   type ModelSelection,
@@ -13,7 +13,7 @@ import {
   RunAttemptId,
   ThreadId,
   withMessageSenderNote,
-} from "@ade/orchestration-contracts";
+} from "@unblock/orchestration-contracts";
 import type * as DateTime from "effect/DateTime";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -22,7 +22,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
-import * as ProviderAdapter from "@ade/provider-core/server/ProviderAdapter";
+import * as ProviderAdapter from "@unblock/provider-core/server/ProviderAdapter";
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -113,7 +113,7 @@ export interface ProviderTurnControlServiceV2Shape {
 export class ProviderTurnControlServiceV2 extends Context.Service<
   ProviderTurnControlServiceV2,
   ProviderTurnControlServiceV2Shape
->()("ade/orchestration-v2/ProviderTurnControlService/ProviderTurnControlServiceV2") {}
+>()("un/orchestration-v2/ProviderTurnControlService/ProviderTurnControlServiceV2") {}
 
 export const layer: Layer.Layer<
   ProviderTurnControlServiceV2,

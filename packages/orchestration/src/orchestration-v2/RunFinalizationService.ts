@@ -2,7 +2,7 @@
 // at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
-import { CheckpointScopeId, ProjectId, RunId, ThreadId } from "@ade/orchestration-contracts";
+import { CheckpointScopeId, ProjectId, RunId, ThreadId } from "@unblock/orchestration-contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FiberMap from "effect/FiberMap";
@@ -49,7 +49,7 @@ export class RunFinalizationObserver extends Context.Reference<{
     readonly threadId: ThreadId;
     readonly cwds: ReadonlyArray<string>;
   }) => Effect.Effect<void>;
-}>("ade/orchestration-v2/RunFinalizationObserver", {
+}>("un/orchestration-v2/RunFinalizationObserver", {
   defaultValue: () => ({
     refresh: () => Effect.void,
     refreshAfterTurn: () => Effect.void,
@@ -66,7 +66,7 @@ export class RunFinalizationService extends Context.Service<
       readonly scopeId: CheckpointScopeId;
     }) => Effect.Effect<void, RunFinalizationError>;
   }
->()("ade/orchestration-v2/RunFinalizationService") {}
+>()("un/orchestration-v2/RunFinalizationService") {}
 
 const make = Effect.gen(function* () {
   const checkpointCapture = yield* CheckpointCapture.CheckpointCaptureServiceV2;

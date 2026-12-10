@@ -22,8 +22,8 @@ import {
   VcsProcessSpawnError,
   VcsProcessStdinWriteError,
   VcsProcessTimeoutError,
-} from "@ade/orchestration-contracts";
-import * as HostProcess from "@ade/orchestration-shared/HostProcess";
+} from "@unblock/orchestration-contracts";
+import * as HostProcess from "@unblock/orchestration-shared/HostProcess";
 
 import { gitCommandDuration, gitCommandsTotal, withMetrics } from "../observability/Metrics.ts";
 import * as ProcessRunner from "../processRunner.ts";
@@ -63,7 +63,7 @@ export class VcsProcess extends Context.Service<
   {
     readonly run: (input: VcsProcessInput) => Effect.Effect<VcsProcessOutput, VcsError>;
   }
->()("ade/vcs/VcsProcess") {}
+>()("un/vcs/VcsProcess") {}
 
 const DEFAULT_TIMEOUT_MS = 30_000;
 const DEFAULT_MAX_OUTPUT_BYTES = 1_000_000;
@@ -76,7 +76,7 @@ const NON_GIT_PROCESS_CONCURRENCY = VCS_PROCESS_CONCURRENCY / 2;
  * Background non-git calls, such as the pull request sync sweep's, get slots of their own and take
  * none from foreground reads or git.
  */
-export const Background = Context.Reference<boolean>("ade/vcs/VcsProcess/Background", {
+export const Background = Context.Reference<boolean>("un/vcs/VcsProcess/Background", {
   defaultValue: () => false,
 });
 
@@ -154,7 +154,7 @@ export const explicitBareRepositoryEnv = (env: NodeJS.ProcessEnv, platform: Node
   gitConfigEnv(env, "safe.bareRepository", "explicit", platform);
 
 // A failing `gc --auto` (say, missing objects) reruns after every fetch and strands a full-size
-// `tmp_pack_*` each time, so ADE's frequent background Git calls could fill the disk.
+// `tmp_pack_*` each time, so Unblock's frequent background Git calls could fill the disk.
 const SERVER_GIT_CONFIG = [
   ["safe.bareRepository", "explicit"],
   ["maintenance.auto", "false"],
@@ -170,7 +170,7 @@ export const serverGitConfigEnv = (env: NodeJS.ProcessEnv, platform: NodeJS.Plat
 };
 
 /**
- * Every Git command this service runs is ADE's own bookkeeping: checkpoints and the reads around
+ * Every Git command this service runs is Unblock's own bookkeeping: checkpoints and the reads around
  * them. It starts none of the repository's hooks, file or configured, and signs nothing.
  */
 const BOOKKEEPING_GIT_CONFIG = [

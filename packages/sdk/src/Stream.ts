@@ -1,5 +1,5 @@
-import type { Caller } from "@ade/contracts/caller";
-import { CommandAccess } from "@ade/contracts/command";
+import type { Caller } from "@unblock/contracts/caller";
+import { CommandAccess } from "@unblock/contracts/command";
 import {
   StreamEnded,
   StreamFailed,
@@ -7,7 +7,7 @@ import {
   StreamId,
   StreamInputInvalid,
   type StreamItem,
-} from "@ade/contracts/stream";
+} from "@unblock/contracts/stream";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";

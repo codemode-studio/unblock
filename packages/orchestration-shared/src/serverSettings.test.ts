@@ -12,7 +12,7 @@ import {
   ServerSettings,
   ServerSettingsPatch,
   type ServerProvider,
-} from "@ade/orchestration-contracts";
+} from "@unblock/orchestration-contracts";
 import * as Duration from "effect/Duration";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";

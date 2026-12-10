@@ -2,8 +2,8 @@
 // at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration-shared/LICENSE-T3CODE.
 
-import { SourceControlProviderKind } from "@ade/orchestration-contracts";
-import type { VcsStatusRemoteResult, VcsStatusResult } from "@ade/orchestration-contracts";
+import { SourceControlProviderKind } from "@unblock/orchestration-contracts";
+import type { VcsStatusRemoteResult, VcsStatusResult } from "@unblock/orchestration-contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -22,20 +22,20 @@ import {
 
 describe("normalizeGitRemoteUrl", () => {
   it("canonicalizes equivalent GitHub remotes across protocol variants", () => {
-    expect(normalizeGitRemoteUrl("git@github.com:Ade/Ade.git")).toBe(
-      "github.com/ade/ade",
+    expect(normalizeGitRemoteUrl("git@github.com:Unblock/Unblock.git")).toBe(
+      "github.com/unblock/unblock",
     );
-    expect(normalizeGitRemoteUrl("https://github.com/Ade/Ade.git")).toBe(
-      "github.com/ade/ade",
+    expect(normalizeGitRemoteUrl("https://github.com/Unblock/Unblock.git")).toBe(
+      "github.com/unblock/unblock",
     );
-    expect(normalizeGitRemoteUrl("ssh://git@github.com/Ade/Ade")).toBe(
-      "github.com/ade/ade",
+    expect(normalizeGitRemoteUrl("ssh://git@github.com/Unblock/Unblock")).toBe(
+      "github.com/unblock/unblock",
     );
-    expect(normalizeGitRemoteUrl("https://github.com/Ade/Ade.git?view=compact")).toBe(
-      "github.com/ade/ade",
+    expect(normalizeGitRemoteUrl("https://github.com/Unblock/Unblock.git?view=compact")).toBe(
+      "github.com/unblock/unblock",
     );
-    expect(normalizeGitRemoteUrl("https://github.com/Ade/Ade.git#section")).toBe(
-      "github.com/ade/ade",
+    expect(normalizeGitRemoteUrl("https://github.com/Unblock/Unblock.git#section")).toBe(
+      "github.com/unblock/unblock",
     );
     expect(normalizeGitRemoteUrl("https://code.example.test/team/%C3%84pp.git")).toBe(
       normalizeGitRemoteUrl("git@code.example.test:team/Äpp.git"),
@@ -46,11 +46,11 @@ describe("normalizeGitRemoteUrl", () => {
   });
 
   it("preserves nested group paths for providers like GitLab", () => {
-    expect(normalizeGitRemoteUrl("git@gitlab.com:Ade/platform/Ade.git")).toBe(
-      "gitlab.com/ade/platform/ade",
+    expect(normalizeGitRemoteUrl("git@gitlab.com:Unblock/platform/Unblock.git")).toBe(
+      "gitlab.com/unblock/platform/unblock",
     );
-    expect(normalizeGitRemoteUrl("https://gitlab.com/Ade/platform/Ade.git")).toBe(
-      "gitlab.com/ade/platform/ade",
+    expect(normalizeGitRemoteUrl("https://gitlab.com/Unblock/platform/Unblock.git")).toBe(
+      "gitlab.com/unblock/platform/unblock",
     );
   });
 
@@ -291,7 +291,7 @@ describe("formatGeneratedBranchName", () => {
     expect(
       formatGeneratedBranchName("feat/Add Search", {
         mode: "semantic",
-        prefix: "ade",
+        prefix: "unblock",
         instructions: "",
       }),
     ).toBe("feat/add-search");

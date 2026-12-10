@@ -2,7 +2,7 @@
 // at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
-import { ThreadId } from "@ade/orchestration-contracts";
+import { ThreadId } from "@unblock/orchestration-contracts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -32,7 +32,7 @@ export class PendingSettleScripts extends Context.Service<
     /** Clears the queued script once it started or has nothing left to run. */
     readonly settle: (threadId: ThreadId, settledAt: DateTime.Utc) => Effect.Effect<void>;
   }
->()("ade/orchestration-v2/PendingSettleScripts") {}
+>()("un/orchestration-v2/PendingSettleScripts") {}
 
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;

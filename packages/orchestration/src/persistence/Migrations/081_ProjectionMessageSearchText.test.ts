@@ -3,9 +3,9 @@
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
 import { assert, it } from "@effect/vitest";
-import { EnvironmentId, MessageId, ThreadId } from "@ade/orchestration-contracts";
-import { serializeAssistantCitation } from "@ade/orchestration-shared/assistantCitations";
-import * as NodeSqliteClient from "@ade/orchestration-shared/nodeSqliteClient";
+import { EnvironmentId, MessageId, ThreadId } from "@unblock/orchestration-contracts";
+import { serializeAssistantCitation } from "@unblock/orchestration-shared/assistantCitations";
+import * as NodeSqliteClient from "@unblock/orchestration-shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 
@@ -52,7 +52,7 @@ it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))(
         `;
         yield* insertMessage("quoted", `${quote} quiet silver lantern`);
         yield* insertMessage("plain", "quiet silver lantern");
-        yield* insertMessage("invalid", "[Assistant quote](ade-citation://v1/not-a-citation)");
+        yield* insertMessage("invalid", "[Assistant quote](un-citation://v1/not-a-citation)");
         yield* insertMessage("unreadable", 20261001);
         yield* insertMessage(
           "accented",

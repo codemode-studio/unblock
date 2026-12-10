@@ -16,7 +16,7 @@ import type {
   CommandId,
   ThreadId,
   TurnItemId,
-} from "@ade/orchestration-contracts";
+} from "@unblock/orchestration-contracts";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -30,7 +30,7 @@ import { TestClock } from "effect/testing";
 
 import * as Orchestrator from "../Orchestrator.ts";
 import type { RecordedCommandOutput } from "./CommandOutputRecorder.ts";
-import type { ProviderReplayGate } from "@ade/provider-testing/replayGate";
+import type { ProviderReplayGate } from "@unblock/provider-testing/replayGate";
 
 export type OrchestratorV2ScenarioStep =
   | {

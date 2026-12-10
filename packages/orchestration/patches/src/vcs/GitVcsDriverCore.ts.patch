@@ -1,6 +1,6 @@
 --- a/src/vcs/GitVcsDriverCore.ts
 +++ b/src/vcs/GitVcsDriverCore.ts
-@@ -9616,7 +9616,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function*
+@@ -9684,7 +9684,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function*
        isMissingWorktreeStderr(result.stderr) &&
        !(yield* fileSystem.exists(target).pipe(Effect.orElseSucceed(() => false)));
      if (alreadyGone) {
@@ -9,7 +9,7 @@
        return;
      }
      yield* Effect.logWarning(
-@@ -9638,10 +9638,44 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function*
+@@ -9706,10 +9706,44 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function*
    const pruneWorktrees: GitVcsDriver.GitVcsDriver["Service"]["pruneWorktrees"] = Effect.fn(
      "pruneWorktrees",
    )(function* (input) {

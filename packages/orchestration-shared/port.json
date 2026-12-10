@@ -7,9 +7,9 @@
     "clone": "refs/src/t3code"
   },
   "specifiers": {
-    "@t3tools/contracts": "@ade/orchestration-contracts",
-    "@t3tools/shared": "@ade/orchestration-shared",
-    "@t3tools/provider-core": "@ade/provider-core"
+    "@t3tools/contracts": "@unblock/orchestration-contracts",
+    "@t3tools/shared": "@unblock/orchestration-shared",
+    "@t3tools/provider-core": "@unblock/provider-core"
   },
   "renames": [
     {
@@ -18,79 +18,87 @@
     },
     {
       "from": "@t3tools/contracts\\b",
-      "to": "@ade/orchestration-contracts"
+      "to": "@unblock/orchestration-contracts"
     },
     {
       "from": "@t3tools/shared\\b",
-      "to": "@ade/orchestration-shared"
+      "to": "@unblock/orchestration-shared"
     },
     {
       "from": "@t3tools/provider-core\\b",
-      "to": "@ade/provider-core"
+      "to": "@unblock/provider-core"
     },
     {
       "from": "\\bt3(\\\\?\\.)codes\\b",
-      "to": "ade$1invalid"
+      "to": "unblock$1invalid"
     },
     {
       "from": "T3[- ]Code",
-      "to": "ADE"
+      "to": "Unblock"
     },
     {
       "from": "T3[-_]code",
-      "to": "ADE"
+      "to": "Unblock"
     },
     {
       "from": "(?<![A-Za-z0-9])t3\\[-_ ?\\]\\??code",
-      "to": "ade"
+      "to": "un(?:block)?"
     },
     {
       "from": "(?<![A-Za-z0-9])t3[-_]code",
-      "to": "ade"
+      "to": "un"
     },
     {
       "from": "(?<![A-Za-z0-9])T3Tools(?=/)",
-      "to": "Ade"
+      "to": "Unblock"
     },
     {
       "from": "(?<![A-Za-z0-9@])t3tools(?=/)",
-      "to": "ade"
+      "to": "unblock"
     },
     {
       "from": "T3Code",
-      "to": "Ade"
+      "to": "Unblock"
     },
     {
       "from": "(?<![A-Za-z0-9])t3Code",
-      "to": "ade"
+      "to": "unblock"
+    },
+    {
+      "from": "(?<=refs/)t3code|(?<![A-Za-z0-9/])t3code(?=\\)?/|\\(\\?:\\[-/\\])",
+      "to": "un"
     },
     {
       "from": "(?<!pingdotgg/)t3code",
-      "to": "ade"
+      "to": "unblock"
     },
     {
       "from": "(?<![A-Za-z0-9])T3CODE_|(?<![A-Za-z0-9])T3_CODE_|(?<![A-Za-z0-9])T3_",
-      "to": "ADE_"
+      "to": "UNBLOCK_"
     },
     {
       "from": "(?<![A-Za-z0-9])t3(?=[A-Z])",
-      "to": "ade"
+      "to": "unblock"
     },
     {
       "from": "(?<=[a-z])T3(?![a-z0-9])",
-      "to": "Ade"
+      "to": "Unblock"
     },
     {
       "from": "(?<![A-Za-z0-9])T3(?=[A-Z][a-z])",
-      "to": "Ade"
+      "to": "Unblock"
     },
     {
       "from": "(?<![A-Za-z0-9_])T3(?! Tools)(?![A-Za-z0-9_])",
-      "to": "ADE"
+      "to": "Unblock"
+    },
+    {
+      "from": "(?<![A-Za-z0-9])t3(?=\\\\?\\.json(?![A-Za-z0-9]))",
+      "to": "unblock"
     },
     {
       "from": "(?<![A-Za-z0-9])t3(?![A-Za-z0-9])",
-      "to": "ade"
+      "to": "un"
     }
   ],
   "files": [
@@ -137,27 +145,6 @@
     {
       "upstream": "packages/shared/src/Struct.ts",
       "local": "src/Struct.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
-    },
-    {
-      "upstream": "packages/shared/src/t3McpToolPresentation.test.ts",
-      "local": "src/adeMcpToolPresentation.test.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
-    },
-    {
-      "upstream": "packages/shared/src/t3McpToolPresentation.ts",
-      "local": "src/adeMcpToolPresentation.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169",
-      "patch": "Reads a bare ade_* tool name before stripping an ade prefix: the renamed server and tool prefix are both ade."
-    },
-    {
-      "upstream": "packages/shared/src/t3ProjectFile.test.ts",
-      "local": "src/adeProjectFile.test.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
-    },
-    {
-      "upstream": "packages/shared/src/t3ProjectFile.ts",
-      "local": "src/adeProjectFile.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
@@ -826,6 +813,27 @@
     {
       "upstream": "packages/shared/src/turnFoldReplies.ts",
       "local": "src/turnFoldReplies.ts",
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+    },
+    {
+      "upstream": "packages/shared/src/t3McpToolPresentation.test.ts",
+      "local": "src/unblockMcpToolPresentation.test.ts",
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+    },
+    {
+      "upstream": "packages/shared/src/t3McpToolPresentation.ts",
+      "local": "src/unblockMcpToolPresentation.ts",
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169",
+      "patch": "Reads a bare un_* tool name before stripping an un prefix: the renamed server and tool prefix are both un."
+    },
+    {
+      "upstream": "packages/shared/src/t3ProjectFile.test.ts",
+      "local": "src/unblockProjectFile.test.ts",
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+    },
+    {
+      "upstream": "packages/shared/src/t3ProjectFile.ts",
+      "local": "src/unblockProjectFile.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {

@@ -1,4 +1,4 @@
-import type { CommandDescriptor } from "@ade/contracts/command";
+import type { CommandDescriptor } from "@unblock/contracts/command";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -9,7 +9,7 @@ import * as McpServer from "effect/ai/McpServer";
 
 /** What every transport of the kernel's MCP server says about itself. */
 export const server = {
-  name: "ade",
+  name: "un",
   version: "0.0.0",
   protocols: [McpProtocol.v2025_11_25, McpProtocol.v2025_06_18, McpProtocol.v2025_03_26],
 } as const;

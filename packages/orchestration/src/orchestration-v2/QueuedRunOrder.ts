@@ -6,7 +6,7 @@ import type {
   OrchestrationV2ConversationMessage,
   OrchestrationV2Run,
   OrchestrationV2ThreadProjection,
-} from "@ade/orchestration-contracts";
+} from "@unblock/orchestration-contracts";
 import * as DateTime from "effect/DateTime";
 
 // Stored queue positions only order runs within one of these lanes; nothing keeps them comparable

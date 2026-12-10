@@ -3,7 +3,7 @@
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/provider-core/LICENSE-T3CODE.
 
 import { assert, describe, it } from "@effect/vitest";
-import type { ServerProviderModel } from "@ade/orchestration-contracts";
+import type { ServerProviderModel } from "@unblock/orchestration-contracts";
 
 import * as ModelCatalog from "./ModelCatalog.ts";
 

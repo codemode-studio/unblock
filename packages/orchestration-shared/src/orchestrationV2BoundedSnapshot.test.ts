@@ -9,7 +9,7 @@ import {
   type OrchestrationV2ProjectedTurnItem,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
-} from "@ade/orchestration-contracts";
+} from "@unblock/orchestration-contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

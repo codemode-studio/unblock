@@ -20,7 +20,7 @@ import {
   ProviderThreadId,
   RunId,
   ThreadId,
-} from "@ade/orchestration-contracts";
+} from "@unblock/orchestration-contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -35,11 +35,11 @@ import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
-import { VcsProcessTimeoutError } from "@ade/orchestration-contracts";
+import { VcsProcessTimeoutError } from "@unblock/orchestration-contracts";
 import * as CheckpointService from "./CheckpointService.ts";
 import * as CheckpointCaptureService from "./CheckpointCaptureService.ts";
 import * as EventSink from "./EventSink.ts";
-import * as IdAllocator from "@ade/provider-core/server/IdAllocator";
+import * as IdAllocator from "@unblock/provider-core/server/IdAllocator";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
@@ -1467,7 +1467,7 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
         ),
       ).pipe(
         Layer.provide(
-          ServerConfig.ServerConfig.layerTest(process.cwd(), { prefix: "ade-capture-test-" }),
+          ServerConfig.ServerConfig.layerTest(process.cwd(), { prefix: "un-capture-test-" }),
         ),
         Layer.provide(layerNode),
       );

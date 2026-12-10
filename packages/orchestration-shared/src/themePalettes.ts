@@ -2,9 +2,9 @@
 // at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration-shared/LICENSE-T3CODE.
 
-export const BUILT_IN_THEME_IDS = ["ade-chat", "grove", "ocean", "ember", "iris"] as const;
+export const BUILT_IN_THEME_IDS = ["un-chat", "grove", "ocean", "ember", "iris"] as const;
 
-export const MOBILE_DEFAULT_THEME_ID = "ade";
+export const MOBILE_DEFAULT_THEME_ID = "un";
 
 export const MOBILE_THEME_IDS = [MOBILE_DEFAULT_THEME_ID, ...BUILT_IN_THEME_IDS] as const;
 
@@ -14,11 +14,11 @@ export const RESERVED_THEME_IDS: ReadonlySet<string> = new Set([
   "light",
   "dark",
   ...BUILT_IN_THEME_IDS,
-  "ade-chat-dark",
-  "ade-grove",
-  "ade-ocean",
-  "ade-ember",
-  "ade-iris",
+  "un-chat-dark",
+  "un-grove",
+  "un-ocean",
+  "un-ember",
+  "un-iris",
 ]);
 
 /** The mobile default id is valid in saved themes but cannot be published because web/desktop cannot resolve it. */
@@ -119,7 +119,7 @@ export type ThemeDefinition = Readonly<{
   css?: string;
 }>;
 
-export const ADE_LIGHT_THEME_COLORS: ThemeColors = {
+export const UNBLOCK_LIGHT_THEME_COLORS: ThemeColors = {
   searchMatchBackground: "#ffde8b",
   searchMatchForeground: "#21180a",
   searchMatchActiveBackground: "#eea52b",
@@ -183,7 +183,7 @@ export const ADE_LIGHT_THEME_COLORS: ThemeColors = {
   terminalScrollbarHover: "#bdbdbd",
 };
 
-export const ADE_DARK_THEME_COLORS: ThemeColors = {
+export const UNBLOCK_DARK_THEME_COLORS: ThemeColors = {
   searchMatchBackground: "#8c6c1f",
   searchMatchForeground: "#f5f5f5",
   searchMatchActiveBackground: "#eea52b",
@@ -247,9 +247,9 @@ export const ADE_DARK_THEME_COLORS: ThemeColors = {
   terminalScrollbarHover: "#363636",
 };
 
-export const ADE_CHAT_THEME: ThemeDefinition = {
-  id: "ade-chat",
-  label: "ADE Chat",
+export const UNBLOCK_CHAT_THEME: ThemeDefinition = {
+  id: "un-chat",
+  label: "Unblock Chat",
   appearance: "light",
   colors: {
     canvas: "oklch(0.982446 0.010114 325.653)",
@@ -923,7 +923,7 @@ export const IRIS_THEME: ThemeDefinition = {
 };
 
 export const BUILT_IN_THEMES: ReadonlyArray<ThemeDefinition> = [
-  ADE_CHAT_THEME,
+  UNBLOCK_CHAT_THEME,
   GROVE_THEME,
   OCEAN_THEME,
   EMBER_THEME,

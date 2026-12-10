@@ -2,7 +2,7 @@
 // at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
-import type { ThreadLinkedPullRequest, ThreadPullRequestKey } from "@ade/orchestration-contracts";
+import type { ThreadLinkedPullRequest, ThreadPullRequestKey } from "@unblock/orchestration-contracts";
 
 /**
  * Frozen for migrations 050 and 064: the change request URL parsing and key normalization they

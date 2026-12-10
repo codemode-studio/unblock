@@ -1,5 +1,5 @@
-import { SettingLayer, SettingsEvent, SettingState } from "@ade/contracts/setting";
-import { Command, Extension, Setting, Stream } from "@ade/sdk";
+import { SettingLayer, SettingsEvent, SettingState } from "@unblock/contracts/setting";
+import { Command, Extension, Setting, Stream } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as EffectStream from "effect/Stream";

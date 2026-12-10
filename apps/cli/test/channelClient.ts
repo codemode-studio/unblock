@@ -1,7 +1,7 @@
 import { once } from "node:events";
 import type { SecureContext } from "node:tls";
 
-import { CHANNEL_SUBPROTOCOL, OPENING_LIMIT } from "@ade/contracts/machine";
+import { CHANNEL_SUBPROTOCOL, OPENING_LIMIT } from "@unblock/contracts/machine";
 import * as Effect from "effect/Effect";
 import { createWebSocketStream, WebSocket } from "ws";
 

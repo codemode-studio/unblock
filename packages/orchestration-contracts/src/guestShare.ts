@@ -15,7 +15,7 @@ import {
 } from "./baseSchemas.ts";
 
 /**
- * A guest share lets one unauthenticated browser watch a thread over ADE Connect and propose
+ * A guest share lets one unauthenticated browser watch a thread over Unblock Connect and propose
  * messages the owner must send or dismiss. The thread projection holds this public state; the
  * credentials are derived from the share id with a server key and never stored.
  */
@@ -46,7 +46,7 @@ export type ThreadGuestMessage = typeof ThreadGuestMessage.Type;
 
 export const ThreadGuestShare = Schema.Struct({
   id: GuestShareId,
-  /** The ADE Connect tunnel hostname the link points at. Guest routes require it to still serve. */
+  /** The Unblock Connect tunnel hostname the link points at. Guest routes require it to still serve. */
   host: TrimmedNonEmptyString,
   createdAt: IsoDateTime,
   expiresAt: IsoDateTime,
@@ -70,7 +70,7 @@ export type GuestShareCreateResult = typeof GuestShareCreateResult.Type;
 
 const GUEST_SHARE_CREATE_MESSAGES = {
   disabled: "Guest links are off. Turn them on in Settings > Labs.",
-  connect_unavailable: "Guest links need a relay, which ADE does not have yet.",
+  connect_unavailable: "Guest links need a relay, which Unblock does not have yet.",
   thread_unavailable: "This thread cannot be shared.",
   read_failed: "Failed to read the shared thread.",
   changed: "The guest link changed while it was being created.",
@@ -128,7 +128,7 @@ export const GUEST_SHARE_PARAM = "share";
  * One session cookie per share, so a guest keeps every link they joined on a host, and a page
  * for one share never acts with another share's session.
  */
-export const guestSessionCookieName = (shareId: string) => `ade_guest_${shareId}`;
+export const guestSessionCookieName = (shareId: string) => `un_guest_${shareId}`;
 /** Serves one HTML render in the shared thread: `?share=<share id>&item=<turn item id>`. */
 export const GUEST_RENDER_ROUTE = `${GUEST_ROUTE_PREFIX}/render`;
 /** One item of the shared thread, as an expanded row loads it: `?share=<share id>&item=<id>`. */

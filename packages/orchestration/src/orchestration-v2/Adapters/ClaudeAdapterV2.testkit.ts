@@ -2,7 +2,7 @@
 // at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
-import { ClaudeSettings } from "@ade/orchestration-contracts";
+import { ClaudeSettings } from "@unblock/orchestration-contracts";
 import {
   forkSession,
   query,
@@ -14,14 +14,14 @@ import {
 } from "@anthropic-ai/claude-agent-sdk";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import * as HostProcess from "@ade/orchestration-shared/HostProcess";
-import { SpawnExecutableResolution } from "@ade/orchestration-shared/shell";
+import * as HostProcess from "@unblock/orchestration-shared/HostProcess";
+import { SpawnExecutableResolution } from "@unblock/orchestration-shared/shell";
 import {
   ProviderReplayEntry,
   type ModelSelection,
   type ProviderApprovalDecision,
   type ProviderReplayTranscript,
-} from "@ade/orchestration-contracts";
+} from "@unblock/orchestration-contracts";
 import * as Cause from "effect/Cause";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Duration from "effect/Duration";
@@ -40,16 +40,16 @@ import {
 } from "../../provider/Drivers/ClaudeExecutable.ts";
 import * as ClaudeAdapterV2 from "./ClaudeAdapterV2.ts";
 import { claudeTaskOutputRoot } from "./ClaudeTaskOutputTail.ts";
-import * as IdAllocator from "@ade/provider-core/server/IdAllocator";
+import * as IdAllocator from "@unblock/provider-core/server/IdAllocator";
 import * as ProviderInstallationGate from "../../provider/ProviderInstallationGate.ts";
-import { ProviderAdapterDriverCreateError } from "@ade/provider-core/server/adapterDriver";
+import { ProviderAdapterDriverCreateError } from "@unblock/provider-core/server/adapterDriver";
 import * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
-import { randomUuidV4 } from "@ade/provider-core/server/randomUuid";
+import { randomUuidV4 } from "@unblock/provider-core/server/randomUuid";
 import {
   makeReplayServerConfig,
   type OrchestratorV2ProviderReplayHarness,
 } from "../testkit/ProviderReplayHarness.ts";
-import type { ProviderReplayGate } from "@ade/provider-testing/replayGate";
+import type { ProviderReplayGate } from "@unblock/provider-testing/replayGate";
 
 export const CLAUDE_AGENT_SDK_REPLAY_PROTOCOL = "claude-agent-sdk.query" as const;
 export const claudeBackgroundWakeResultLabel = (wakeNumber: number) =>

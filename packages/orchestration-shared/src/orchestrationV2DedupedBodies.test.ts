@@ -12,7 +12,7 @@ import {
   TurnItemId,
   type OrchestrationV2Subagent,
   type OrchestrationV2TurnItem,
-} from "@ade/orchestration-contracts";
+} from "@unblock/orchestration-contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

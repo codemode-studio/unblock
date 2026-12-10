@@ -1,5 +1,5 @@
-import type { Caller } from "@ade/contracts/caller";
-import { KernelRpcs } from "@ade/contracts/rpc";
+import type { Caller } from "@unblock/contracts/caller";
+import { KernelRpcs } from "@unblock/contracts/rpc";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -16,7 +16,7 @@ import { Streams } from "./Streams.ts";
  * kernel holds it to the commands exposed to agents.
  */
 export class TransportCaller extends Context.Service<TransportCaller, Caller>()(
-  "ade/kernel/TransportCaller",
+  "unblock/kernel/TransportCaller",
 ) {}
 
 /** The user at this machine, as the Unix socket's file permissions prove. */

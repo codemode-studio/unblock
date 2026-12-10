@@ -11,7 +11,7 @@ import {
   ProviderInstanceId,
   RuntimeMode,
   ThreadId,
-} from "@ade/orchestration-contracts";
+} from "@unblock/orchestration-contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -19,7 +19,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
-import * as ProviderAdapter from "@ade/provider-core/server/ProviderAdapter";
+import * as ProviderAdapter from "@unblock/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import * as ProjectStore from "./ProjectStore.ts";
@@ -80,7 +80,7 @@ export interface RuntimePolicyV2Shape {
 }
 
 export class RuntimePolicyV2 extends Context.Service<RuntimePolicyV2, RuntimePolicyV2Shape>()(
-  "ade/orchestration-v2/RuntimePolicy/RuntimePolicyV2",
+  "un/orchestration-v2/RuntimePolicy/RuntimePolicyV2",
 ) {}
 
 export function providerRuntimeMode(

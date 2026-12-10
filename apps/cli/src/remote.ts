@@ -1,7 +1,7 @@
 import * as NodeCrypto from "node:crypto";
 import type { SecureContext, TLSSocket } from "node:tls";
 
-import * as KernelClient from "@ade/client";
+import * as KernelClient from "@unblock/client";
 import {
   CHANNEL_SUBPROTOCOL,
   codeFingerprint,
@@ -12,7 +12,7 @@ import {
   type PairingPhrase,
   phraseOf,
   Reply,
-} from "@ade/contracts/machine";
+} from "@unblock/contracts/machine";
 import * as NodeSocket from "@effect/platform-node/NodeSocket";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

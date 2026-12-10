@@ -3,7 +3,7 @@
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
 import { assert } from "@effect/vitest";
-import type { ProviderReplayTranscript } from "@ade/orchestration-contracts";
+import type { ProviderReplayTranscript } from "@unblock/orchestration-contracts";
 
 import type { OrchestratorV2ScenarioResult } from "../../OrchestratorScenario.ts";
 import {
@@ -36,7 +36,7 @@ const effortOf = (configOptions: ReadonlyArray<ConfigOption> | undefined) =>
   configOptions?.find((option) => option.id === "effortLevel")?.currentValue;
 
 /**
- * The turn runs at the thread's effort: ADE writes `effortLevel` only after
+ * The turn runs at the thread's effort: Unblock writes `effortLevel` only after
  * Kiro has advertised it for the written model, and Kiro reports the level
  * back before the prompt goes out.
  */
@@ -81,7 +81,7 @@ export function assertKiroEffortOutput(
   assert.isAbove(effortWrite, modelWrite);
   assert.isBelow(effortWrite, prompt);
 
-  // Kiro advertised the option for the written model before ADE wrote to it.
+  // Kiro advertised the option for the written model before Unblock wrote to it.
   const advertised = frames
     .slice(modelWrite, effortWrite)
     .some(

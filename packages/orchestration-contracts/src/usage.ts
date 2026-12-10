@@ -162,12 +162,12 @@ export const UsageSummaryInput = Schema.Struct({
 });
 export type UsageSummaryInput = typeof UsageSummaryInput.Type;
 
-/** An enabled provider whose usage files ADE has not been allowed to read yet. Nothing was read. */
+/** An enabled provider whose usage files Unblock has not been allowed to read yet. Nothing was read. */
 export const UsageAccessRequest = Schema.Struct({
   instanceId: ProviderInstanceId,
   driver: ProviderDriverKind,
   provider: UsageProviderKind,
-  /** Folders a grant would let ADE read; empty when finding them would itself read the provider. */
+  /** Folders a grant would let Unblock read; empty when finding them would itself read the provider. */
   paths: Schema.Array(TrimmedNonEmptyString),
 });
 export type UsageAccessRequest = typeof UsageAccessRequest.Type;

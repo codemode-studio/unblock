@@ -2,9 +2,9 @@
 +++ b/src/vcs/VcsProcess.ts
 @@ -24,7 +24,6 @@ import {
    VcsProcessTimeoutError,
- } from "@ade/orchestration-contracts";
- import * as HostProcess from "@ade/orchestration-shared/HostProcess";
--import type { SourceControlProcessInput } from "@ade/source-control-core/server/SourceControlHost";
+ } from "@unblock/orchestration-contracts";
+ import * as HostProcess from "@unblock/orchestration-shared/HostProcess";
+-import type { SourceControlProcessInput } from "@unblock/source-control-core/server/SourceControlHost";
  
  import { gitCommandDuration, gitCommandsTotal, withMetrics } from "../observability/Metrics.ts";
  import * as ProcessRunner from "../processRunner.ts";
@@ -25,7 +25,7 @@
  };
  
 +/**
-+ * Every Git command this service runs is ADE's own bookkeeping: checkpoints and the reads around
++ * Every Git command this service runs is Unblock's own bookkeeping: checkpoints and the reads around
 + * them. It starts none of the repository's hooks, file or configured, and signs nothing.
 + */
 +const BOOKKEEPING_GIT_CONFIG = [

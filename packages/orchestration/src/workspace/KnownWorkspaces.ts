@@ -3,8 +3,8 @@
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
 // Client-supplied worktrees count only under managed folders or when Git lists them for the project.
-import * as HostProcess from "@ade/orchestration-shared/HostProcess";
-import * as NodeSqliteClient from "@ade/orchestration-shared/nodeSqliteClient";
+import * as HostProcess from "@unblock/orchestration-shared/HostProcess";
+import * as NodeSqliteClient from "@unblock/orchestration-shared/nodeSqliteClient";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -48,7 +48,7 @@ export class KnownWorkspaces extends Context.Service<
     /** Fails unless `cwd` exists and resolves inside a known workspace. */
     readonly assertContains: (cwd: string) => Effect.Effect<void, UnknownWorkspaceError>;
   }
->()("ade/workspace/KnownWorkspaces") {}
+>()("un/workspace/KnownWorkspaces") {}
 
 /** @public */
 export const make = Effect.gen(function* () {

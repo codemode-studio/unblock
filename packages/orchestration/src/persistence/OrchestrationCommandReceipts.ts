@@ -2,8 +2,8 @@
 // at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
-import { CommandId, IsoDateTime, NonNegativeInt, ProjectId, ThreadId } from "@ade/orchestration-contracts";
-import * as NodeSqliteClient from "@ade/orchestration-shared/nodeSqliteClient";
+import { CommandId, IsoDateTime, NonNegativeInt, ProjectId, ThreadId } from "@unblock/orchestration-contracts";
+import * as NodeSqliteClient from "@unblock/orchestration-shared/nodeSqliteClient";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlSchema from "effect/sql/SqlSchema";
 import * as Context from "effect/Context";
@@ -52,7 +52,7 @@ export class OrchestrationCommandReceiptRepository extends Context.Service<
       OrchestrationCommandReceiptRepositoryError
     >;
   }
->()("ade/persistence/OrchestrationCommandReceipts/OrchestrationCommandReceiptRepository") {}
+>()("un/persistence/OrchestrationCommandReceipts/OrchestrationCommandReceiptRepository") {}
 
 const makeOrchestrationCommandReceiptRepository = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;

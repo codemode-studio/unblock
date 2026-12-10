@@ -2,7 +2,7 @@
 // at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
-import { SourceControlProviderError, SourceControlProviderKind } from "@ade/orchestration-contracts";
+import { SourceControlProviderError, SourceControlProviderKind } from "@unblock/orchestration-contracts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as ServerConfig from "../config.ts";
@@ -75,6 +75,6 @@ export const layerRealGit = GitWorkflow.layer.pipe(
   Layer.provide(VcsDriverRegistry.layer.pipe(Layer.provide(VcsProjectConfig.layer))),
   Layer.provideMerge(GitVcsDriver.layer),
   Layer.provideMerge(VcsProcess.layer),
-  Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "ade-recreate-" })),
+  Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "un-recreate-" })),
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
 );

@@ -33,4 +33,4 @@
 -
    it("keeps a link whose title ends a drive path with a backslash", () => {
      for (const title of ["C:\\draft\\", "C:\\", "C:\\*draft\\"]) {
-       const link = relabelThreadLinks("<ade-thread://v2/there/t1>", local, () => title);
+       const link = relabelThreadLinks("<un-thread://v2/there/t1>", local, () => title);

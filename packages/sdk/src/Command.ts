@@ -1,4 +1,4 @@
-import type { Caller } from "@ade/contracts/caller";
+import type { Caller } from "@unblock/contracts/caller";
 import {
   CommandAccess,
   type CommandDescriptor,
@@ -6,7 +6,7 @@ import {
   CommandFailed,
   CommandId,
   CommandInputInvalid,
-} from "@ade/contracts/command";
+} from "@unblock/contracts/command";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SchemaAST from "effect/SchemaAST";

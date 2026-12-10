@@ -1,11 +1,16 @@
 import * as NodeCrypto from "node:crypto";
 import { type Duplex, duplexPair } from "node:stream";
 
-import type { Caller } from "@ade/contracts/caller";
-import { ExtensionId } from "@ade/contracts/extension";
-import { DeviceId, MachineId, type Open } from "@ade/contracts/machine";
-import { KernelRpcs, serialization } from "@ade/contracts/rpc";
-import { Command, ExtensionContext, Registry as SdkRegistry, Stream as SdkStream } from "@ade/sdk";
+import type { Caller } from "@unblock/contracts/caller";
+import { ExtensionId } from "@unblock/contracts/extension";
+import { DeviceId, MachineId, type Open } from "@unblock/contracts/machine";
+import { KernelRpcs, serialization } from "@unblock/contracts/rpc";
+import {
+  Command,
+  ExtensionContext,
+  Registry as SdkRegistry,
+  Stream as SdkStream,
+} from "@unblock/sdk";
 import * as NodeSocket from "@effect/platform-node/NodeSocket";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";

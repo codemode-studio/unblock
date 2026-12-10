@@ -1,4 +1,4 @@
-import { Command } from "@ade/sdk";
+import { Command } from "@unblock/sdk";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -6,8 +6,8 @@ import * as Path from "effect/Path";
 
 import { firstLine, run } from "./run.ts";
 
-const NAME = "ADE";
-const EMAIL = "ade@localhost";
+const NAME = "Unblock";
+const EMAIL = "unblock@localhost";
 
 const CONFIG = ["-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false"];
 
@@ -134,7 +134,7 @@ export const makeRepository = Effect.fnUntraced(function* (directory: string) {
     if (commit !== undefined) {
       return yield* git(["show", "--format=", "--patch", "--no-color", "--end-of-options", commit]);
     }
-    const scratchIndex = { GIT_INDEX_FILE: path.join(gitDirectory, "ade-diff-index") };
+    const scratchIndex = { GIT_INDEX_FILE: path.join(gitDirectory, "un-diff-index") };
     yield* git(["read-tree", "HEAD"], scratchIndex);
     yield* git(["add", "--all"], scratchIndex);
     return yield* git(["diff", "--cached", "--no-color", "HEAD"], scratchIndex);

@@ -11,14 +11,14 @@ import {
   ServerSettingsError,
   type ThreadId,
   WorktreeSubmodules,
-} from "@ade/orchestration-contracts";
-import * as OrchestrationRuntime from "@ade/orchestration/host/OrchestrationRuntime";
-import type { McpThreadInvocationScope } from "@ade/orchestration/mcp/McpInvocationContext";
-import type * as McpSessionRegistry from "@ade/orchestration/mcp/McpSessionRegistry";
-import * as ProjectionStore from "@ade/orchestration/orchestration-v2/ProjectionStore";
-import * as ProjectStore from "@ade/orchestration/orchestration-v2/ProjectStore";
-import * as OrchestrationEventStore from "@ade/orchestration/persistence/OrchestrationEventStore";
-import { Credentials, DataDirectory, Extension, Registry, Setting, Stream } from "@ade/sdk";
+} from "@unblock/orchestration-contracts";
+import * as OrchestrationRuntime from "@unblock/orchestration/host/OrchestrationRuntime";
+import type { McpThreadInvocationScope } from "@unblock/orchestration/mcp/McpInvocationContext";
+import type * as McpSessionRegistry from "@unblock/orchestration/mcp/McpSessionRegistry";
+import * as ProjectionStore from "@unblock/orchestration/orchestration-v2/ProjectionStore";
+import * as ProjectStore from "@unblock/orchestration/orchestration-v2/ProjectStore";
+import * as OrchestrationEventStore from "@unblock/orchestration/persistence/OrchestrationEventStore";
+import { Credentials, DataDirectory, Extension, Registry, Setting, Stream } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";

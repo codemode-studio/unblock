@@ -13,7 +13,7 @@ import type { Registry } from "./Registry.ts";
 import type { Settings } from "./Setting.ts";
 import type { Storage } from "./Store.ts";
 
-const TypeId = "~ade/sdk/Extension";
+const TypeId = "~unblock/sdk/Extension";
 
 /**
  * What the kernel gives every extension's `activate`. Files, paths and

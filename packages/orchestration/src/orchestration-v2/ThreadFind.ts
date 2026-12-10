@@ -10,20 +10,20 @@ import {
   type OrchestrationV2TurnItem,
   ThreadId,
   TurnItemId,
-} from "@ade/orchestration-contracts";
-import { searchableMessageSegments, searchablePlanSegments } from "@ade/orchestration-shared/threadFindText";
+} from "@unblock/orchestration-contracts";
+import { searchableMessageSegments, searchablePlanSegments } from "@unblock/orchestration-shared/threadFindText";
 import {
   countThreadSearchOccurrences,
   findThreadSearchOccurrences,
-} from "@ade/orchestration-shared/threadSearch";
-import { htmlRenderFromToolItem, mcpAppFromToolItem } from "@ade/orchestration-shared/toolOutput";
+} from "@unblock/orchestration-shared/threadSearch";
+import { htmlRenderFromToolItem, mcpAppFromToolItem } from "@unblock/orchestration-shared/toolOutput";
 import * as Cache from "effect/Cache";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as RcRef from "effect/RcRef";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import * as NodeSqliteClient from "@ade/orchestration-shared/nodeSqliteClient";
+import * as NodeSqliteClient from "@unblock/orchestration-shared/nodeSqliteClient";
 import * as SqlClient from "effect/sql/SqlClient";
 import { JAVASCRIPT_TRIM_WHITESPACE } from "./deferredCommandMessage.ts";
 import {

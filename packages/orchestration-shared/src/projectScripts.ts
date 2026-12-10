@@ -2,7 +2,7 @@
 // at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration-shared/LICENSE-T3CODE.
 
-import type { ProjectId, ProjectScript, ServerSettings } from "@ade/orchestration-contracts";
+import type { ProjectId, ProjectScript, ServerSettings } from "@unblock/orchestration-contracts";
 
 type ProjectScriptSettings = Pick<
   ServerSettings,
@@ -45,10 +45,10 @@ export function projectScriptRuntimeEnv(
   input: ProjectScriptRuntimeEnvInput,
 ): Record<string, string> {
   const env: Record<string, string> = {
-    ADE_PROJECT_ROOT: input.project.cwd,
+    UNBLOCK_PROJECT_ROOT: input.project.cwd,
   };
   if (input.worktreePath) {
-    env.ADE_WORKTREE_PATH = input.worktreePath;
+    env.UNBLOCK_WORKTREE_PATH = input.worktreePath;
   }
   if (input.extraEnv) {
     return { ...env, ...input.extraEnv };

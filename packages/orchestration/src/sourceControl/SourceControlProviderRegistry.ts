@@ -4,7 +4,7 @@
 import {
   SourceControlProviderError,
   SourceControlProviderKind,
-} from "@ade/orchestration-contracts";
+} from "@unblock/orchestration-contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -17,7 +17,7 @@ export class SourceControlProviderRegistry extends Context.Service<
       readonly cwd: string;
     }) => Effect.Effect<never, SourceControlProviderError>;
   }
->()("ade/sourceControl/SourceControlProviderRegistry") {}
+>()("un/sourceControl/SourceControlProviderRegistry") {}
 
 export const layer = Layer.succeed(SourceControlProviderRegistry, {
   resolveLink: () => Effect.undefined,

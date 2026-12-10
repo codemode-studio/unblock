@@ -10,8 +10,8 @@ import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import * as HostProcess from "@ade/orchestration-shared/HostProcess";
-import { unsetInheritedGitRepositoryEnv } from "@ade/orchestration-shared/testing/gitRepositoryEnv";
+import * as HostProcess from "@unblock/orchestration-shared/HostProcess";
+import { unsetInheritedGitRepositoryEnv } from "@unblock/orchestration-shared/testing/gitRepositoryEnv";
 
 class ReplayFixtureGitCommandError extends Schema.TaggedError<ReplayFixtureGitCommandError>()(
   "ReplayFixtureGitCommandError",
@@ -65,11 +65,11 @@ const makeCheckpointWorkspaceEffect = Effect.fn("makeCheckpointWorkspace")(funct
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const cwd = yield* fs.makeTempDirectory({
-    prefix: `ade-orchestrator-v2-${fixtureName}-`,
+    prefix: `un-orchestrator-v2-${fixtureName}-`,
   });
   yield* runGit(cwd, ["init"]);
-  yield* runGit(cwd, ["config", "user.name", "ADE Test"]);
-  yield* runGit(cwd, ["config", "user.email", "ade-test@example.com"]);
+  yield* runGit(cwd, ["config", "user.name", "Unblock Test"]);
+  yield* runGit(cwd, ["config", "user.email", "unblock-test@example.com"]);
   yield* fs.writeFileString(path.join(cwd, "README.md"), `# ${fixtureName}\n`);
   for (const [relativePath, contents] of Object.entries(files)) {
     const filePath = path.join(cwd, relativePath);

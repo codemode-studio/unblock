@@ -4,7 +4,7 @@ import {
   ExtensionManifest,
   type ExtensionSource,
   type ExtensionStatus,
-} from "@ade/contracts/extension";
+} from "@unblock/contracts/extension";
 import {
   Credentials,
   DataDirectory,
@@ -15,7 +15,7 @@ import {
   Registry,
   Setting,
   Store,
-} from "@ade/sdk";
+} from "@unblock/sdk";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -53,7 +53,7 @@ export class ExtensionHostConfig extends Context.Service<
     /** How `Extensions.typechecker` runs the TypeScript compiler. */
     readonly typechecker: { readonly command: string; readonly args: ReadonlyArray<string> };
   }
->()("ade/kernel/ExtensionHostConfig") {}
+>()("unblock/kernel/ExtensionHostConfig") {}
 
 export class ExtensionHost extends Context.Service<
   ExtensionHost,
@@ -62,7 +62,7 @@ export class ExtensionHost extends Context.Service<
     /** A snapshot of every extension, then each change. Nothing is missed in between. */
     readonly watch: Stream.Stream<ExtensionEvent>;
   }
->()("ade/kernel/ExtensionHost") {}
+>()("unblock/kernel/ExtensionHost") {}
 
 interface Active {
   readonly extension: Extension.Extension;

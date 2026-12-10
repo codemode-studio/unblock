@@ -7,7 +7,7 @@ import type {
   OrchestrationV2WorkflowAgent,
   OrchestrationV2WorkflowPhase,
   OrchestrationV2WorkflowRunHandles,
-} from "@ade/orchestration-contracts";
+} from "@unblock/orchestration-contracts";
 
 import { field, text } from "../unknownField.ts";
 

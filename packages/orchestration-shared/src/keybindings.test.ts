@@ -7,7 +7,7 @@ import {
   canonicalJsonDigest,
   type KeybindingRule,
   type ResolvedKeybindingsConfig,
-} from "@ade/orchestration-contracts";
+} from "@unblock/orchestration-contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

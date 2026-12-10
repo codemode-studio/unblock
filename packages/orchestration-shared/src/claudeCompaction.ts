@@ -43,7 +43,7 @@ export function claudeResumeCompactionAge(questionAnswer: {
 }
 
 /**
- * Context size below which ADE does not suggest or run a Claude compaction:
+ * Context size below which Unblock does not suggest or run a Claude compaction:
  * the stale-thread Compact chip and idle compaction. Matches Claude Code's
  * idleCompaction default of 200K.
  */

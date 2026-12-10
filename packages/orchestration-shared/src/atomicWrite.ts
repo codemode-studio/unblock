@@ -8,8 +8,8 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import type * as PlatformError from "effect/PlatformError";
 import * as Result from "effect/Result";
-import * as HostProcess from "@ade/orchestration-shared/HostProcess";
-import { resolveSymlinkTarget } from "@ade/orchestration-shared/symlink";
+import * as HostProcess from "@unblock/orchestration-shared/HostProcess";
+import { resolveSymlinkTarget } from "@unblock/orchestration-shared/symlink";
 
 /** Windows open-file locks block renames; the same codes can mean permanent denial, so bound retries. */
 export const isWindowsRenameLock = (error: PlatformError.PlatformError) => {
@@ -55,7 +55,7 @@ export const writeFileStringAtomically = (input: {
       const tempDirectory = yield* Effect.acquireRelease(
         fs.makeTempDirectory({
           directory: targetDirectory,
-          prefix: "ade-write-",
+          prefix: "un-write-",
         }),
         (directory) => fs.remove(directory, { recursive: true }).pipe(Effect.ignore({ log: true })),
       );

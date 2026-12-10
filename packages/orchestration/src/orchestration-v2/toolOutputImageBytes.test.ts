@@ -2,8 +2,8 @@
 // at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
-import { NodeId, ThreadId, TurnItemId, type OrchestrationV2TurnItem } from "@ade/orchestration-contracts";
-import { toolOutputImages } from "@ade/orchestration-shared/toolOutput";
+import { NodeId, ThreadId, TurnItemId, type OrchestrationV2TurnItem } from "@unblock/orchestration-contracts";
+import { toolOutputImages } from "@unblock/orchestration-shared/toolOutput";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -82,7 +82,7 @@ describe("stripUnservedToolOutputImageBytes", () => {
     const mcpImage = { type: "image", data: PADDED_BASE64, mimeType: "image/jpeg" };
     const item = toolItem(
       { content: [{ type: "text", text: "captured" }, claudeImage, mcpImage] },
-      "mcp__ade__device_screenshot",
+      "mcp__un__device_screenshot",
     );
 
     const stripped = stripUnservedToolOutputImageBytes(item);

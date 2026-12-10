@@ -2,7 +2,7 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
-import { AccessLevel, type Caller } from "@ade/contracts/caller";
+import { AccessLevel, type Caller } from "@unblock/contracts/caller";
 import {
   clampedPositiveInt,
   CommandId,
@@ -23,15 +23,15 @@ import {
   type RuntimeMode,
   ThreadId,
   TrimmedNonEmptyString,
-} from "@ade/orchestration-contracts";
-import * as CheckpointDiffQuery from "@ade/orchestration/checkpointing/CheckpointDiffQuery";
-import * as ThreadWorkspaces from "@ade/orchestration/host/ThreadWorkspaces";
-import * as ProjectionStore from "@ade/orchestration/orchestration-v2/ProjectionStore";
-import * as ThreadManagementService from "@ade/orchestration/orchestration-v2/ThreadManagementService";
-import { THREAD_HISTORY_SNAPSHOT_ROW_LIMIT } from "@ade/orchestration/orchestration-v2/threadHistoryPaging";
-import { buildBoundedThreadStreamSnapshot } from "@ade/orchestration/orchestration-v2/ThreadStream";
-import { userFacingDispatchErrorMessage } from "@ade/orchestration/orchestration-v2/UserFacingErrors";
-import { Command } from "@ade/sdk";
+} from "@unblock/orchestration-contracts";
+import * as CheckpointDiffQuery from "@unblock/orchestration/checkpointing/CheckpointDiffQuery";
+import * as ThreadWorkspaces from "@unblock/orchestration/host/ThreadWorkspaces";
+import * as ProjectionStore from "@unblock/orchestration/orchestration-v2/ProjectionStore";
+import * as ThreadManagementService from "@unblock/orchestration/orchestration-v2/ThreadManagementService";
+import { THREAD_HISTORY_SNAPSHOT_ROW_LIMIT } from "@unblock/orchestration/orchestration-v2/threadHistoryPaging";
+import { buildBoundedThreadStreamSnapshot } from "@unblock/orchestration/orchestration-v2/ThreadStream";
+import { userFacingDispatchErrorMessage } from "@unblock/orchestration/orchestration-v2/UserFacingErrors";
+import { Command } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
@@ -114,7 +114,7 @@ const Diff = Command.make("threads.diff", {
 const Rollback = Command.make("threads.rollback", {
   title: "Roll a thread back to a turn",
   description:
-    "Restores the thread's worktree to how it was after a turn (0 is the thread's start) and rewinds the conversation to it. What the worktree had just before is kept under beforeRollback, and turn beforeRollback puts those files back without changing the conversation. Only for a thread in a worktree ADE made.",
+    "Restores the thread's worktree to how it was after a turn (0 is the thread's start) and rewinds the conversation to it. What the worktree had just before is kept under beforeRollback, and turn beforeRollback puts those files back without changing the conversation. Only for a thread in a worktree Unblock made.",
   access: "destructive",
   expose: ["palette", "cli", "agent"],
   input: Schema.Struct({
@@ -130,7 +130,7 @@ const Rollback = Command.make("threads.rollback", {
 const RemoveWorktree = Command.make("threads.removeWorktree", {
   title: "Remove a worktree",
   description:
-    "Deletes the worktree ADE made for a thread, its branch when that is merged, and its checkpoints; a later message to the thread makes the worktree again. With path instead of threadId, deletes a worktree from threads.worktrees that no thread uses; only the person using ADE does that, never a thread's agent. Refused when it, or a submodule checked out in it, has uncommitted changes or commits no branch has (in a submodule, no branch or remote), unless discardChanges. Files Git ignores, such as node_modules or .env, are deleted with it either way; ignoredFiles says which.",
+    "Deletes the worktree Unblock made for a thread, its branch when that is merged, and its checkpoints; a later message to the thread makes the worktree again. With path instead of threadId, deletes a worktree from threads.worktrees that no thread uses; only the person using Unblock does that, never a thread's agent. Refused when it, or a submodule checked out in it, has uncommitted changes or commits no branch has (in a submodule, no branch or remote), unless discardChanges. Files Git ignores, such as node_modules or .env, are deleted with it either way; ignoredFiles says which.",
   access: "destructive",
   expose: ["palette", "cli", "agent"],
   input: Schema.Struct({
@@ -151,7 +151,7 @@ const RemoveWorktree = Command.make("threads.removeWorktree", {
 const Worktrees = Command.make("threads.worktrees", {
   title: "List worktrees",
   description:
-    "Every folder in ADE's worktrees folder, with its repository, branch, the threads that work in it, and whether it has uncommitted changes or commits no other branch has. unused means no thread works or is being started in it and it has not changed for an hour; threads.removeWorktree with its path removes it.",
+    "Every folder in Unblock's worktrees folder, with its repository, branch, the threads that work in it, and whether it has uncommitted changes or commits no other branch has. unused means no thread works or is being started in it and it has not changed for an hour; threads.removeWorktree with its path removes it.",
   access: "read",
   expose: ["palette", "cli", "agent"],
   input: Schema.Struct({}),
@@ -339,7 +339,7 @@ const refuse = (reason: string) => Effect.fail(new Command.Failure({ reason }));
 
 const notOwnAgent = (caller: Caller, threadId: ThreadId, doing: string) =>
   caller.thread === threadId
-    ? refuse(`A thread's agent cannot ${doing} its own thread; the person using ADE does.`)
+    ? refuse(`A thread's agent cannot ${doing} its own thread; the person using Unblock does.`)
     : Effect.void;
 
 /** A thread's agent acts only on its own thread; other callers name the thread they mean. */
@@ -527,7 +527,7 @@ export const register = Effect.fnUntraced(function* (agents: Agents) {
     Effect.gen(function* () {
       const threadId = yield* threadOf(caller, named);
       yield* caller.thread === threadId
-        ? refuse(`An agent cannot answer its own thread's requests; the person using ADE does.`)
+        ? refuse(`An agent cannot answer its own thread's requests; the person using Unblock does.`)
         : mayDrive(caller, threadId, "answering its requests");
       return yield* dispatch({
         type: "runtime-request.respond",
@@ -684,7 +684,7 @@ export const register = Effect.fnUntraced(function* (agents: Agents) {
       const thread = yield* mayDrive(caller, threadId, "rolling it back");
       if (!(yield* workspaces.ownsWorktree(thread))) {
         return yield* refuse(
-          `Thread ${threadId} works in its project folder, not in a worktree ADE made for it, so its files cannot be rolled back.`,
+          `Thread ${threadId} works in its project folder, not in a worktree Unblock made for it, so its files cannot be rolled back.`,
         );
       }
       yield* workspaces.refuseWhileRunning(threadId, "rolling it back");
@@ -716,7 +716,7 @@ export const register = Effect.fnUntraced(function* (agents: Agents) {
         if (threadId !== undefined) return yield* refuse("Pass threadId or path, not both.");
         if (caller.thread !== undefined) {
           return yield* refuse(
-            "A thread's agent cannot remove a worktree by its path; the person using ADE does.",
+            "A thread's agent cannot remove a worktree by its path; the person using Unblock does.",
           );
         }
         return yield* workspaces.removeWorktreeAt({ path, discardChanges });

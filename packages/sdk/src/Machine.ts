@@ -1,4 +1,4 @@
-import type { AccessLevel, Caller } from "@ade/contracts/caller";
+import type { AccessLevel, Caller } from "@unblock/contracts/caller";
 import type {
   AccessEvent,
   DeviceId,
@@ -14,7 +14,7 @@ import type {
   PendingRequest,
   RequestId,
   RequestNotWaiting,
-} from "@ade/contracts/machine";
+} from "@unblock/contracts/machine";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -97,4 +97,4 @@ export class Machine extends Context.Service<
       device: DeviceId,
     ) => Effect.Effect<void, MachineNotAllowed | DeviceNotFound | DevicesUnavailable>;
   }
->()("ade/sdk/Machine") {}
+>()("unblock/sdk/Machine") {}

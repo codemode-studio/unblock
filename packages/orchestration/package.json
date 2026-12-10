@@ -1,5 +1,5 @@
 {
-  "name": "@ade/orchestration",
+  "name": "@unblock/orchestration",
   "private": true,
   "type": "module",
   "exports": {
@@ -10,22 +10,22 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@ade/effect-acp": "workspace:*",
-    "@ade/effect-codex-app-server": "workspace:*",
-    "@ade/orchestration-contracts": "workspace:*",
-    "@ade/orchestration-shared": "workspace:*",
-    "@ade/provider-core": "workspace:*",
-    "@ade/source-control-definitions": "workspace:*",
     "@anthropic-ai/claude-agent-sdk": "catalog:",
+    "@unblock/effect-acp": "workspace:*",
+    "@unblock/effect-codex-app-server": "workspace:*",
+    "@unblock/orchestration-contracts": "workspace:*",
+    "@unblock/orchestration-shared": "workspace:*",
+    "@unblock/provider-core": "workspace:*",
+    "@unblock/source-control-definitions": "workspace:*",
     "diff": "catalog:",
     "effect": "catalog:",
     "yaml": "catalog:"
   },
   "devDependencies": {
-    "@ade/provider-testing": "workspace:*",
     "@effect/platform-node": "catalog:",
     "@effect/vitest": "catalog:",
     "@types/node": "catalog:",
+    "@unblock/provider-testing": "workspace:*",
     "typescript": "catalog:",
     "vite-plus": "catalog:"
   }

@@ -2,8 +2,8 @@
 // at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
-import { runRanAfter } from "@ade/orchestration-shared/orchestrationV2ThreadError";
-import { resolveProjectSettings } from "@ade/orchestration-shared/projectSettings";
+import { runRanAfter } from "@unblock/orchestration-shared/orchestrationV2ThreadError";
+import { resolveProjectSettings } from "@unblock/orchestration-shared/projectSettings";
 import {
   CommandId,
   isOrchestrationV2WorkActive,
@@ -12,7 +12,7 @@ import {
   type OrchestrationV2Run,
   type RunId,
   type ThreadId,
-} from "@ade/orchestration-contracts";
+} from "@unblock/orchestration-contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import type {
@@ -352,8 +352,8 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
             input.cause === "provider_exit"
               ? "The agent runtime exited and stopped background work"
               : note.settled
-                ? "ADE restarted and stopped background work"
-                : "ADE restarted and resumed this turn",
+                ? "Unblock restarted and stopped background work"
+                : "Unblock restarted and resumed this turn",
           detail: text,
         },
         attachments: [],

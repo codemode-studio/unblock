@@ -6,9 +6,9 @@ import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
-import { type ChatAttachment, type ModelSelection, TextGenerationError } from "@ade/orchestration-contracts";
-import { formatGeneratedBranchName, sanitizeFeatureBranchName } from "@ade/orchestration-shared/git";
-import { extractJsonObject } from "@ade/orchestration-shared/schemaJson";
+import { type ChatAttachment, type ModelSelection, TextGenerationError } from "@unblock/orchestration-contracts";
+import { formatGeneratedBranchName, sanitizeFeatureBranchName } from "@unblock/orchestration-shared/git";
+import { extractJsonObject } from "@unblock/orchestration-shared/schemaJson";
 
 import type { ProviderTextGeneration } from "./textGeneration.ts";
 import {

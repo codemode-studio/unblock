@@ -1,5 +1,5 @@
 {
-  "name": "@ade/orchestration-shared",
+  "name": "@unblock/orchestration-shared",
   "private": true,
   "type": "module",
   "exports": {
@@ -10,7 +10,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@ade/orchestration-contracts": "workspace:*",
+    "@unblock/orchestration-contracts": "workspace:*",
     "effect": "catalog:",
     "get-east-asian-width": "catalog:",
     "gt-i18n": "catalog:",

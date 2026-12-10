@@ -63,7 +63,7 @@ describe("tests' Git", () => {
       ),
     }).toEqual({
       home: true,
-      author: "ADE Tests <tests@ade.invalid>|ADE Tests <tests@ade.invalid>|N",
+      author: "Unblock Tests <tests@unblock.invalid>|Unblock Tests <tests@unblock.invalid>|N",
       hooksPath: "",
       ranOwnHook: true,
       origins: [

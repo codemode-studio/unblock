@@ -8,13 +8,13 @@ import type {
   ProviderAuthRespondInput,
   ProviderAuthState,
   ProviderSetupError,
-} from "@ade/orchestration-contracts";
+} from "@unblock/orchestration-contracts";
 import type * as Effect from "effect/Effect";
 import type * as Scope from "effect/Scope";
 import type * as Stream from "effect/Stream";
 
 export interface ProviderAuthController {
-  readonly credentialBinding?: { readonly owner: "provider" | "ade"; readonly key: string };
+  readonly credentialBinding?: { readonly owner: "provider" | "un"; readonly key: string };
   readonly reconnectProfile?: (
     methodId: string,
   ) => Effect.Effect<ChatGptReconnectProfile | null, ProviderSetupError>;

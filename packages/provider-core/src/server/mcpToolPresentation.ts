@@ -2,8 +2,8 @@
 // at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/provider-core/LICENSE-T3CODE.
 
-import type { ToolActivityIcon, ToolActivitySource } from "@ade/orchestration-contracts";
-import { resolveAdeMcpToolDefinition } from "@ade/orchestration-shared/adeMcpToolPresentation";
+import type { ToolActivityIcon, ToolActivitySource } from "@unblock/orchestration-contracts";
+import { resolveUnblockMcpToolDefinition } from "@unblock/orchestration-shared/unblockMcpToolPresentation";
 
 export function normalizeMcpText(value: unknown, maxLength = 160): string | undefined {
   if (typeof value !== "string") return undefined;
@@ -42,7 +42,7 @@ export function mcpToolPresentation(input: {
     typeof input.toolName === "string" ? /^mcp__(.+?)__(.+)$/i.exec(input.toolName) : null;
   const server = normalizeMcpText(input.serverName ?? qualified?.[1] ?? input.serverDisplayName);
   const tool = normalizeMcpText(qualified?.[2] ?? input.toolName);
-  if (server && tool && resolveAdeMcpToolDefinition(`${server}.${tool}`)) return {};
+  if (server && tool && resolveUnblockMcpToolDefinition(`${server}.${tool}`)) return {};
   const title =
     normalizeMcpText(input.title) ??
     (server && tool ? normalizeMcpText(tool.replace(/[_-]+/gu, " ")) : undefined);

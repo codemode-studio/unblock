@@ -28,7 +28,7 @@ import {
   RunId,
   RuntimeRequestId,
   TurnItemId,
-} from "@ade/orchestration-contracts";
+} from "@unblock/orchestration-contracts";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
@@ -41,19 +41,19 @@ import * as SqlError from "effect/sql/SqlError";
 import * as Stream from "effect/Stream";
 import * as Tracer from "effect/Tracer";
 
-import { toolOutputImages } from "@ade/orchestration-shared/toolOutput";
+import { toolOutputImages } from "@unblock/orchestration-shared/toolOutput";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerConfig from "../config.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as EventSink from "./EventSink.ts";
 import * as EventStore from "./EventStore.ts";
-import * as IdAllocator from "@ade/provider-core/server/IdAllocator";
+import * as IdAllocator from "@unblock/provider-core/server/IdAllocator";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
-import * as ProviderAdapter from "@ade/provider-core/server/ProviderAdapter";
-import { makeProviderFailure } from "@ade/provider-core/server/failure";
+import * as ProviderAdapter from "@unblock/provider-core/server/ProviderAdapter";
+import { makeProviderFailure } from "@unblock/provider-core/server/failure";
 import {
   makeProviderEventRoutingState,
   type ProviderEventRouteIdentity,
@@ -158,7 +158,7 @@ const makeSharedWorktree = Effect.gen(function* () {
     "-m",
     "initial",
   ]);
-  yield* command(repo, ["worktree", "add", "-b", "ade/abcd1234", worktreePath]);
+  yield* command(repo, ["worktree", "add", "-b", "un/abcd1234", worktreePath]);
   return { repo, worktreePath, command };
 });
 const modelSelection = {
@@ -514,7 +514,7 @@ layer("ProviderEventIngestorV2", (it) => {
                     parentCheckpointId: null,
                     ordinalWithinScope: input.ordinal,
                     appRunOrdinal: input.ordinal,
-                    ref: CheckpointRef.make(`refs/ade/checkpoints/rewound/${input.ordinal}`),
+                    ref: CheckpointRef.make(`refs/un/checkpoints/rewound/${input.ordinal}`),
                     status: "ready" as const,
                     files: [],
                     capturedAt: now,
@@ -592,7 +592,7 @@ layer("ProviderEventIngestorV2", (it) => {
             createdAt: now,
             updatedAt: now,
           },
-          retainedNativeTurnIds: ["turn-started-outside-ade", "kept-turn"],
+          retainedNativeTurnIds: ["turn-started-outside-un", "kept-turn"],
         },
       });
 
@@ -1219,7 +1219,7 @@ layer("ProviderEventIngestorV2", (it) => {
         type: "image",
         file: { base64: readBase64, type: "image/png", originalSize: 30_000 },
       });
-      const screenshot = toolItem("turn-item:screenshot", 2, "mcp__ade__device_screenshot", {
+      const screenshot = toolItem("turn-item:screenshot", 2, "mcp__un__device_screenshot", {
         content: [
           {
             type: "image",
@@ -1535,12 +1535,12 @@ layer("ProviderEventIngestorV2", (it) => {
     }),
   );
 
-  it.effect.each([{ parentMoved: false, failure: null, temporaryBranch: "ade/abcd1234" }])(
+  it.effect.each([{ parentMoved: false, failure: null, temporaryBranch: "un/abcd1234" }])(
     "rechecks a pending native child's branch after the rename scan: %j",
     ({ parentMoved, failure, temporaryBranch }) =>
       Effect.gen(function* () {
         const { worktreePath, command } = yield* makeSharedWorktree;
-        if (temporaryBranch !== "ade/abcd1234")
+        if (temporaryBranch !== "un/abcd1234")
           yield* command(worktreePath, ["branch", "-m", temporaryBranch]);
         const git = yield* GitVcsDriver.GitVcsDriver;
         const now = yield* DateTime.now;
@@ -1672,7 +1672,7 @@ layer("ProviderEventIngestorV2", (it) => {
       Effect.gen(function* () {
         const { worktreePath, command } = yield* makeSharedWorktree;
         const git = yield* GitVcsDriver.GitVcsDriver;
-        const branch = scenario === "explicit" ? "child-feature" : "ade/abcd1234";
+        const branch = scenario === "explicit" ? "child-feature" : "un/abcd1234";
         if (scenario === "explicit") yield* command(worktreePath, ["branch", "-m", branch]);
         if (scenario === "detached") yield* command(worktreePath, ["checkout", "--detach"]);
         const now = yield* DateTime.now;

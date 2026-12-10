@@ -3,7 +3,7 @@
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
 import { assert, describe, it } from "@effect/vitest";
-import { CommandId, EventId, ProjectId } from "@ade/orchestration-contracts";
+import { CommandId, EventId, ProjectId } from "@unblock/orchestration-contracts";
 import * as DateTime from "effect/DateTime";
 import * as Result from "effect/Result";
 

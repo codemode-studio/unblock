@@ -13,11 +13,11 @@ import {
   type ServerProvider,
   type ServerSettings,
   type ThreadToolOverrides,
-} from "@ade/orchestration-contracts";
-import { applyThreadToolOverrides, isSkillDisabled } from "@ade/orchestration-shared/agentTools";
-import { resolveProjectSettings } from "@ade/orchestration-shared/projectSettings";
+} from "@unblock/orchestration-contracts";
+import { applyThreadToolOverrides, isSkillDisabled } from "@unblock/orchestration-shared/agentTools";
+import { resolveProjectSettings } from "@unblock/orchestration-shared/projectSettings";
 
-import type { McpProviderSessionTools } from "@ade/provider-core/server/mcpSession";
+import type { McpProviderSessionTools } from "@unblock/provider-core/server/mcpSession";
 
 /**
  * A thread's tools from secret-materialized settings: project overrides, then
@@ -58,7 +58,7 @@ const byName = (left: { readonly name: string }, right: { readonly name: string 
 /**
  * What a thread's sessions get, for a client to show. Skills come from the
  * providers' own scans; one a provider's config already turns off is left out,
- * since ADE can only add "off" rules.
+ * since Unblock can only add "off" rules.
  */
 export function listAgentTools(input: {
   readonly settings: ServerSettings;

@@ -35,7 +35,7 @@ describe("remote", () => {
     expect(
       resolveRemotePairingTarget({
         pairingUrl:
-          "https://app.ade.invalid/pair?host=https%3A%2F%2Fdesktop.tailnet.ts.net%3A44342%2F#token=pairing-token",
+          "https://app.unblock.invalid/pair?host=https%3A%2F%2Fdesktop.tailnet.ts.net%3A44342%2F#token=pairing-token",
       }),
     ).toEqual({
       credential: "pairing-token",
@@ -73,13 +73,13 @@ describe("remote", () => {
   it("round-trips pairing urls through app links on every channel scheme", () => {
     const pairingUrl = "https://vps.example.com/pair#token=ABC123";
     const appLink = buildPairingAppLink(pairingUrl);
-    expect(appLink.startsWith("ade://pair?")).toBe(true);
+    expect(appLink.startsWith("unblock://pair?")).toBe(true);
     expect(readPairingAppLink(appLink)).toBe(pairingUrl);
-    expect(readPairingAppLink(appLink.replace("ade:", "ade-dev:"))).toBe(pairingUrl);
-    expect(readPairingAppLink("ade://pair")).toBeNull();
+    expect(readPairingAppLink(appLink.replace("unblock:", "unblock-dev:"))).toBe(pairingUrl);
+    expect(readPairingAppLink("unblock://pair")).toBeNull();
     expect(readPairingAppLink(appLink.replace("//pair?", "//pair/other?"))).toBeNull();
     expect(
-      readPairingAppLink(`ade://threads?pairingUrl=${encodeURIComponent(pairingUrl)}`),
+      readPairingAppLink(`unblock://threads?pairingUrl=${encodeURIComponent(pairingUrl)}`),
     ).toBeNull();
     expect(
       readPairingAppLink(`https://pair?pairingUrl=${encodeURIComponent(pairingUrl)}`),

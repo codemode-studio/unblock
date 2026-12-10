@@ -227,30 +227,30 @@ describe("scoreThreadSearch", () => {
   it("ranks a title holding the words above the app's own branch prefix and project name", () => {
     const busy = { activityAt: NOW, opens: { openedAt: NOW, score: 6, picks: [] } };
     expect(
-      rankTitles("ade connect", [
+      rankTitles("un connect", [
         thread("Diagnose Connect provisioning failures", {
           ...busy,
-          branch: "ade/diagnose-connect",
-          projectTitle: "ade",
+          branch: "un/diagnose-connect",
+          projectTitle: "unblock",
         }),
-        thread("ADE Connect Tunnel Lifecycle Review", { projectTitle: "ade" }),
+        thread("Unblock Connect Tunnel Lifecycle Review", { projectTitle: "unblock" }),
       ])[0],
-    ).toBe("ADE Connect Tunnel Lifecycle Review");
+    ).toBe("Unblock Connect Tunnel Lifecycle Review");
     expect(
-      rankTitles("ade", [
-        thread("Fix sidebar lag", { ...busy, projectTitle: "ade", branch: "ade/sidebar" }),
-        thread("ADE vs Gemini Token Volume", { projectTitle: "slophouse" }),
+      rankTitles("unblock", [
+        thread("Fix sidebar lag", { ...busy, projectTitle: "unblock", branch: "un/sidebar" }),
+        thread("Unblock vs Gemini Token Volume", { projectTitle: "slophouse" }),
       ])[0],
-    ).toBe("ADE vs Gemini Token Volume");
+    ).toBe("Unblock vs Gemini Token Volume");
   });
 
   it("matches pull request numbers, branches, and projects with every token somewhere", () => {
     const subject = thread("Trim model lists", {
-      branch: "ade/trim-mcp-models",
-      projectTitle: "ade",
+      branch: "un/trim-mcp-models",
+      projectTitle: "unblock",
       pullRequests: [{ number: 22889, title: "Smaller MCP payloads" }],
     });
-    for (const query of ["#22889", "22889", "trim mcp", "payloads ade", "models trim"]) {
+    for (const query of ["#22889", "22889", "trim mcp", "payloads unblock", "models trim"]) {
       expect(scoreThreadSearch(foldSearchQuery(query), subject, NOW), query).not.toBeNull();
     }
     expect(scoreThreadSearch("trim lakebed", subject, NOW)).toBeNull();
@@ -374,7 +374,7 @@ describe("scoreThreadSearch beyond Latin text and titles", () => {
     // A query folded elsewhere may hold stray spaces.
     expect(scoreThreadSearch('" lag"', thread("Fix sidebar lag"), NOW)).not.toBeNull();
     const subject = thread("Trim model lists", {
-      branch: "ade/cleanup-payloads",
+      branch: "un/cleanup-payloads",
       pullRequests: [{ number: 22889, title: "Smaller MCP payloads" }],
     });
     expect(
@@ -386,7 +386,7 @@ describe("scoreThreadSearch beyond Latin text and titles", () => {
     });
     expect(scoreThreadSearch(foldSearchQuery('"payloads mcp"'), subject, NOW)).toBeNull();
     // A branch or pull request pasted in quotes still finds its thread.
-    for (const query of ['"ade/cleanup-payloads"', '"#22889"', '"pr 22889"']) {
+    for (const query of ['"un/cleanup-payloads"', '"#22889"', '"pr 22889"']) {
       expect(scoreThreadSearch(foldSearchQuery(query), subject, NOW), query).not.toBeNull();
     }
     expect(scoreSearchTerms(foldSearchQuery('"pull requests"'), ["Open pull requests"])).not.toBe(
@@ -518,7 +518,7 @@ describe("scoreThreadSearch with heavy use and loose input", () => {
     }
     expect(scoreThreadSearch("github.com", subject, NOW)).toBeNull();
     // A number is never cut short.
-    for (const query of ["github.com/pingdotgg/t3code/pull/2288", "ade#2288"]) {
+    for (const query of ["github.com/pingdotgg/t3code/pull/2288", "unblock#2288"]) {
       expect(scoreThreadSearch(foldSearchQuery(query), subject, NOW), query).toBeNull();
     }
   });
@@ -594,9 +594,9 @@ describe("lifecycle, automated-thread demotion, and project path helpers", () =>
   });
 
   it("trims home directory prefixes from project search paths without leaking usernames or dropping middle folders", () => {
-    expect(projectSearchPathTerm("/Users/theo/code/ade")).toBe("code/ade");
+    expect(projectSearchPathTerm("/Users/theo/code/unblock")).toBe("code/unblock");
     expect(projectSearchPathTerm("/Users/theo")).toBe("");
-    expect(projectSearchPathTerm("/home/theo/ade")).toBe("ade");
+    expect(projectSearchPathTerm("/home/theo/unblock")).toBe("unblock");
     expect(projectSearchPathTerm("/home/theo")).toBe("");
     expect(projectSearchPathTerm("/var/home/theo/app")).toBe("app");
     expect(projectSearchPathTerm("/mnt/c/Users/theo/app")).toBe("app");

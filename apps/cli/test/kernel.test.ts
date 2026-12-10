@@ -6,12 +6,12 @@ import * as NodePath from "node:path";
 import * as NodeReadline from "node:readline";
 import * as NodeURL from "node:url";
 
-import * as KernelClient from "@ade/client";
-import type { Caller } from "@ade/contracts/caller";
-import type { ExtensionStatus } from "@ade/contracts/extension";
-import { SettingsEvent, SettingState } from "@ade/contracts/setting";
-import type { StreamItem } from "@ade/contracts/stream";
-import { KernelRpcs, serialization } from "@ade/contracts/rpc";
+import * as KernelClient from "@unblock/client";
+import type { Caller } from "@unblock/contracts/caller";
+import type { ExtensionStatus } from "@unblock/contracts/extension";
+import { SettingsEvent, SettingState } from "@unblock/contracts/setting";
+import type { StreamItem } from "@unblock/contracts/stream";
+import { KernelRpcs, serialization } from "@unblock/contracts/rpc";
 import * as NodeSocket from "@effect/platform-node/NodeSocket";
 import * as NodeSocketServer from "@effect/platform-node/NodeSocketServer";
 import * as Effect from "effect/Effect";
@@ -62,7 +62,7 @@ const startKernel = async () => {
   kernel = NodeChildProcess.spawn(process.execPath, [MAIN, "serve"], {
     env: {
       ...process.env,
-      ADE_HOME: home,
+      UNBLOCK_HOME: home,
       HOME: userHome(),
       XDG_CONFIG_HOME: NodePath.join(userHome(), ".config"),
       GIT_CONFIG_GLOBAL: NodePath.join(userHome(), ".gitconfig"),
@@ -159,7 +159,7 @@ const writeHello = (version: string, greeting: string) => {
   );
   NodeFS.writeFileSync(
     NodePath.join(root, "src", "index.ts"),
-    `import { Command, Extension } from "@ade/sdk";
+    `import { Command, Extension } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { greeting } from "./greeting.ts";
@@ -210,8 +210,8 @@ const LEVELS = [
  * access; `access.hidden`, not exposed to agents; and `access.caller`, a
  * stream that needs write access and sends its caller.
  */
-const accessExtension = `import { Caller } from "@ade/contracts/caller";
-import { Command, Extension, Stream } from "@ade/sdk";
+const accessExtension = `import { Caller } from "@unblock/contracts/caller";
+import { Command, Extension, Stream } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as EffectStream from "effect/Stream";
@@ -276,10 +276,10 @@ interface McpMessage {
   };
 }
 
-/** Starts `ade mcp` and speaks newline-delimited JSON-RPC to it. */
+/** Starts `un mcp` and speaks newline-delimited JSON-RPC to it. */
 const startMcp = (level = "read-only") => {
   const child = NodeChildProcess.spawn(process.execPath, [MAIN, "mcp", "--level", level], {
-    env: { ...process.env, ADE_HOME: home },
+    env: { ...process.env, UNBLOCK_HOME: home },
     stdio: ["pipe", "pipe", "inherit"],
   });
   const replies = new Map<number, (message: McpMessage) => void>();
@@ -315,7 +315,7 @@ const startMcp = (level = "read-only") => {
   };
 };
 
-describe("ade serve", () => {
+describe("un serve", () => {
   it("runs an extension dropped into the space, reloads its edits and forgets it when deleted", async () => {
     const result = await run(
       Effect.gen(function* () {
@@ -473,7 +473,7 @@ const writeNotes = (version: string, capabilities: ReadonlyArray<string>, id = "
   NodeFS.mkdirSync(NodePath.join(root, "src"), { recursive: true });
   NodeFS.writeFileSync(
     NodePath.join(root, "src", "index.ts"),
-    `import { Collection, Command, Extension, Setting, Store, Stream } from "@ade/sdk";
+    `import { Collection, Command, Extension, Setting, Store, Stream } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -774,7 +774,7 @@ describe("an extension's data, streams and settings", () => {
 });
 
 /** Declares secrets of every shape, and records which declarations were refused. */
-const VAULT = `import { Command, Extension, Setting } from "@ade/sdk";
+const VAULT = `import { Command, Extension, Setting } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
@@ -853,7 +853,7 @@ export default Extension.make({
  * Contributes straight to the kernel's points under other names, and reaches
  * for other extensions' settings without the settings capability.
  */
-const EVIL = `import { Command, Extension, ExtensionPoint, Registry, Setting, Theme } from "@ade/sdk";
+const EVIL = `import { Command, Extension, ExtensionPoint, Registry, Setting, Theme } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -964,7 +964,7 @@ export default Extension.make({
 `;
 
 /** Defines the point board/card and calls every card contributed to it. */
-const BOARD = `import { Command, Extension, ExtensionPoint } from "@ade/sdk";
+const BOARD = `import { Command, Extension, ExtensionPoint } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
@@ -1181,7 +1181,7 @@ describe("secrets and other extensions' settings", () => {
   });
 });
 
-describe("ade mcp", () => {
+describe("un mcp", () => {
   it("serves agent commands as tools at read only, and tells the client when the tools change", async () => {
     await run(accessCommands);
     const mcp = startMcp();
@@ -1207,7 +1207,7 @@ describe("ade mcp", () => {
       const changed = toolsOnceChanged();
       writeExtension(
         "extra",
-        `import { Command, Extension } from "@ade/sdk";
+        `import { Command, Extension } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
@@ -1236,7 +1236,7 @@ export default Extension.make({ activate: Command.handle(Ping, () => Effect.succ
         hidden: { result: hidden.result, error: hidden.error },
         added: afterChange.filter((name) => !listed.includes(name)),
       }).toEqual({
-        server: "ade",
+        server: "un",
         listChanged: true,
         listed: expect.arrayContaining([
           "access_admin",
@@ -1267,8 +1267,8 @@ export default Extension.make({ activate: Command.handle(Ping, () => Effect.succ
 });
 
 /** `<id>.issue` issues a credential for the caller it is given; `<id>.revoke` revokes one. */
-const issuerExtension = (id: string) => `import { Caller } from "@ade/contracts/caller";
-import { Command, Credentials, Extension } from "@ade/sdk";
+const issuerExtension = (id: string) => `import { Caller } from "@unblock/contracts/caller";
+import { Command, Credentials, Extension } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
@@ -1415,7 +1415,7 @@ describe("MCP over HTTP", () => {
   });
 });
 
-/** Starts `ade mcp` at `level` and initializes it. `call` answers a tool's text and whether it failed. */
+/** Starts `un mcp` at `level` and initializes it. `call` answers a tool's text and whether it failed. */
 const agent = async (level: string) => {
   const mcp = startMcp(level);
   await mcp.request("initialize", {
@@ -1442,7 +1442,7 @@ const agent = async (level: string) => {
   };
 };
 
-const FORECAST = `import { Command, Extension } from "@ade/sdk";
+const FORECAST = `import { Command, Extension } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
@@ -1498,7 +1498,7 @@ interface Change {
 }
 
 describe("the extensions extension", () => {
-  it("lets an agent over ade mcp create an extension, check it, record it, use it and undo it", async () => {
+  it("lets an agent over un mcp create an extension, check it, record it, use it and undo it", async () => {
     const weather = await agent("full-access");
     try {
       const beforeAnyChange = await weather.use<{ diff: string }>("extensions_diff", {});
@@ -1583,9 +1583,9 @@ describe("the extensions extension", () => {
         listedAfterUndo: false,
         folderAfterUndo: false,
         log: [
-          "ADE <ade@localhost>|Undo: Add a forecast|agent (full-access)",
-          "ADE <ade@localhost>|Add a forecast|agent (full-access)",
-          "ADE <ade@localhost>|Start recording changes|",
+          "Unblock <unblock@localhost>|Undo: Add a forecast|agent (full-access)",
+          "Unblock <unblock@localhost>|Add a forecast|agent (full-access)",
+          "Unblock <unblock@localhost>|Start recording changes|",
         ],
       });
     } finally {
@@ -1611,7 +1611,7 @@ describe("the extensions extension", () => {
           "broken",
           `/// <reference path="./shim.d.ts" />
 import * as NodeFS from "node:fs";
-import { Extension } from "@ade/sdk";
+import { Extension } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
 import "${kernelFile}";
 
@@ -1637,7 +1637,7 @@ export default Extension.make({ activate: Effect.sync(() => NodeFS.existsSync(St
 
     const entry = NodePath.join(root, "src", "index.ts");
     const importRule =
-      "An extension imports only Node's built-in modules, @ade/sdk, @ade/contracts, effect, what built-in extensions offer (@ade/extension-threads/Provider, @ade/orchestration-contracts, @ade/provider-core, @ade/orchestration) and its own files. It never imports the kernel.";
+      "An extension imports only Node's built-in modules, @unblock/sdk, @unblock/contracts, effect, what built-in extensions offer (@unblock/extension-threads/Provider, @unblock/orchestration-contracts, @unblock/provider-core, @unblock/orchestration) and its own files. It never imports the kernel.";
     expect(result).toEqual({
       problems: [
         {
@@ -1666,10 +1666,10 @@ export default Extension.make({ activate: Effect.sync(() => NodeFS.existsSync(St
     NodeFS.mkdirSync(NodePath.join(source, "src"), { recursive: true });
     NodeFS.writeFileSync(
       NodePath.join(source, "src", "index.ts"),
-      `import { Extension } from "@ade/sdk";
+      `import { Extension } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
-import "@ade/kernel";
-import "@ade/extension-threads/providers";
+import "@unblock/kernel";
+import "@unblock/extension-threads/providers";
 
 const count: number = "three";
 
@@ -1701,9 +1701,9 @@ export default Extension.make({ activate: Effect.sync(() => count) });
         message: message.split(".")[0],
       })),
     ).toEqual([
-      { file: entry, line: 3, message: `Imports "@ade/kernel"` },
+      { file: entry, line: 3, message: `Imports "@unblock/kernel"` },
       { file: entry, line: 6, message: "TS2322: Type 'string' is not assignable to type 'number'" },
-      { file: entry, line: undefined, message: `Imports "@ade/extension-threads/providers"` },
+      { file: entry, line: undefined, message: `Imports "@unblock/extension-threads/providers"` },
       { file: entry, line: undefined, message: "Could not load src/index" },
     ]);
   });
@@ -1718,11 +1718,11 @@ export default Extension.make({ activate: Effect.sync(() => count) });
     git("init", "--quiet", "--bare", elsewhere);
     NodeFS.writeFileSync(NodePath.join(folder, ".git"), `gitdir: ${elsewhere}\n`);
 
-    const served = await serveOnce({ ADE_HOME: other }, () =>
+    const served = await serveOnce({ UNBLOCK_HOME: other }, () =>
       NodeChildProcess.spawnSync(
         process.execPath,
         [MAIN, "run", "extensions.commit", "--input", `{"id":"weather"}`],
-        { env: { ...process.env, ADE_HOME: other }, encoding: "utf8" },
+        { env: { ...process.env, UNBLOCK_HOME: other }, encoding: "utf8" },
       ),
     );
 
@@ -1771,7 +1771,7 @@ export default Extension.make({ activate: Effect.sync(() => count) });
 });
 
 /**
- * Runs `ade serve` until it exits. If it starts listening, `whileListening`
+ * Runs `un serve` until it exits. If it starts listening, `whileListening`
  * runs and the kernel is stopped.
  */
 const serveOnce = <A = undefined>(
@@ -1811,11 +1811,11 @@ const runThemes = (env: Readonly<Record<string, string>>) => {
 describe("the socket's folder", () => {
   it("is refused by the kernel and its clients unless it is a folder only this user can reach", async () => {
     const runtime = NodePath.join(home, "runtime");
-    const folder = NodePath.join(runtime, `ade-${NodeOS.userInfo().uid}`);
+    const folder = NodePath.join(runtime, `un-${NodeOS.userInfo().uid}`);
     const elsewhere = NodePath.join(home, "elsewhere");
     NodeFS.mkdirSync(runtime);
     NodeFS.mkdirSync(elsewhere, { mode: 0o700 });
-    const env = { XDG_RUNTIME_DIR: runtime, ADE_HOME: NodePath.join(home, "other") };
+    const env = { XDG_RUNTIME_DIR: runtime, UNBLOCK_HOME: NodePath.join(home, "other") };
 
     NodeFS.symlinkSync(elsewhere, folder);
     const linked = { serve: await serveOnce(env), run: runThemes(env) };
@@ -1849,8 +1849,8 @@ describe("the socket's folder", () => {
     NodeFS.symlinkSync(home, link);
     try {
       expect({
-        serve: await serveOnce({ ADE_HOME: link }),
-        run: runThemes({ ADE_HOME: link }),
+        serve: await serveOnce({ UNBLOCK_HOME: link }),
+        run: runThemes({ UNBLOCK_HOME: link }),
       }).toEqual({
         serve: { listened: false, stderr: `A kernel is already running on ${socket()}.` },
         run: { status: 0, stderr: "" },
@@ -1869,11 +1869,11 @@ const outcome = (ran: { code: number | null; stdout: string; stderr: string }) =
 });
 
 describe("the command line", () => {
-  it("keeps stdout clean when a crash in the kernel's answer ends `ade run` or `ade watch`", async () => {
+  it("keeps stdout clean when a crash in the kernel's answer ends `un run` or `un watch`", async () => {
     const runtime = NodePath.join(home, "crashing-runtime");
-    const runDirectory = NodePath.join(runtime, `ade-${NodeOS.userInfo().uid}`);
+    const runDirectory = NodePath.join(runtime, `un-${NodeOS.userInfo().uid}`);
     NodeFS.mkdirSync(runDirectory, { recursive: true, mode: 0o700 });
-    const env = { XDG_RUNTIME_DIR: runtime, ADE_HOME: NodePath.join(home, "crashing") };
+    const env = { XDG_RUNTIME_DIR: runtime, UNBLOCK_HOME: NodePath.join(home, "crashing") };
     const crashing = RpcServer.layer(KernelRpcs).pipe(
       Layer.provide(
         KernelRpcs.toLayer({
@@ -1888,7 +1888,10 @@ describe("the command line", () => {
       Layer.provide(serialization),
       Layer.provide(
         NodeSocketServer.layer({
-          path: NodePath.join(runDirectory, NodePath.basename(socketPaths(env.ADE_HOME).socket)),
+          path: NodePath.join(
+            runDirectory,
+            NodePath.basename(socketPaths(env.UNBLOCK_HOME).socket),
+          ),
         }),
       ),
     );

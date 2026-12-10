@@ -4,10 +4,10 @@
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
-import { SecretProviderId } from "@ade/orchestration-contracts";
+import { SecretProviderId } from "@unblock/orchestration-contracts";
 import * as Effect from "effect/Effect";
 import * as Path from "effect/Path";
-import * as HostProcess from "@ade/orchestration-shared/HostProcess";
+import * as HostProcess from "@unblock/orchestration-shared/HostProcess";
 
 import {
   mergeProviderInstanceEnvironment,
@@ -80,7 +80,7 @@ describe("mergeProviderInstanceEnvironment", () => {
       }),
   );
 
-  const appDir = "/tmp/.mount_ADE-XXXXXX";
+  const appDir = "/tmp/.mount_UnblocXXXXXX";
   const systemLibraryPath = "/home/ada/lib:/home/ada/.local/lib";
   it.effect.each([
     {
@@ -100,9 +100,9 @@ describe("mergeProviderInstanceEnvironment", () => {
     ({ environment, libraryPath, keptLibraryPath }) =>
       Effect.gen(function* () {
         const merged = yield* mergeProviderInstanceEnvironment(environment, {
-          APPIMAGE: "/home/ada/ADE.AppImage",
+          APPIMAGE: "/home/ada/Unblock.AppImage",
           APPDIR: appDir,
-          ARGV0: "/home/ada/ADE.AppImage",
+          ARGV0: "/home/ada/Unblock.AppImage",
           OWD: "/home/ada",
           PATH: `${appDir}:${appDir}/usr/sbin::/usr/bin`,
           LD_LIBRARY_PATH: libraryPath,

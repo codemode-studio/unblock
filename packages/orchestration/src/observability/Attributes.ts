@@ -2,7 +2,7 @@
 // at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
-import { ANTIGRAVITY_DEFAULT_MODEL } from "@ade/orchestration-contracts";
+import { ANTIGRAVITY_DEFAULT_MODEL } from "@unblock/orchestration-contracts";
 import * as Cause from "effect/Cause";
 import * as Exit from "effect/Exit";
 

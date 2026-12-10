@@ -1,10 +1,10 @@
 --- a/src/orchestration-v2/Orchestrator.ts
 +++ b/src/orchestration-v2/Orchestrator.ts
-@@ -12232,7 +12232,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -12304,7 +12304,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
              : command.feedbackStatus === "sent"
                ? "completed"
                : "cancelled",
--          title: "Feedback for the ADE team",
+-          title: "Feedback for the Unblock team",
 +          title: "Feedback report",
            startedAt: existing?.startedAt ?? now,
            completedAt: pending ? null : now,

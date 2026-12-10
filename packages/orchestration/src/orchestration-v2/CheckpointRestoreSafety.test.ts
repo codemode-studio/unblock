@@ -12,7 +12,7 @@ import {
   ProviderSessionId,
   ProviderThreadId,
   ThreadId,
-} from "@ade/orchestration-contracts";
+} from "@unblock/orchestration-contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -25,7 +25,7 @@ import { isCheckpointRestoreIsolated } from "./CheckpointRestoreSafety.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import { CheckpointServiceV2 } from "./CheckpointService.ts";
 import { EventSinkV2 } from "./EventSink.ts";
-import * as IdAllocator from "@ade/provider-core/server/IdAllocator";
+import * as IdAllocator from "@unblock/provider-core/server/IdAllocator";
 import { ProjectionStoreV2, type ProjectionCheckpointRollbackContext } from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import { ProviderSessionManagerV2 } from "./ProviderSessionManager.ts";
@@ -43,7 +43,7 @@ it.effect.each([
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const parent = yield* fs.makeTempDirectoryScoped({ prefix: "ade-v2-restore-" });
+    const parent = yield* fs.makeTempDirectoryScoped({ prefix: "un-v2-restore-" });
     const cwd = path.join(parent, "worktree");
     const nested = path.join(cwd, "nested");
     const sibling = path.join(parent, "worktree2");
@@ -202,7 +202,7 @@ it.effect("lets rollback recreate a worktree storage cleanup removed", () =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const parent = yield* fileSystem.makeTempDirectoryScoped({ prefix: "ade-v2-restore-removed-" });
+    const parent = yield* fileSystem.makeTempDirectoryScoped({ prefix: "un-v2-restore-removed-" });
     const worktreePath = path.join(parent, "worktree");
     const isolated = yield* isCheckpointRestoreIsolated(
       { id: ThreadId.make("restore-removed"), worktreePath },
@@ -226,7 +226,7 @@ it.effect("counts a task folder's repository worktrees as part of what a restore
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const parent = yield* fileSystem.realPath(
-      yield* fileSystem.makeTempDirectoryScoped({ prefix: "ade-v2-restore-task-folder-" }),
+      yield* fileSystem.makeTempDirectoryScoped({ prefix: "un-v2-restore-task-folder-" }),
     );
     // The worktrees directory is reached through a symlink; the other thread holds the real path.
     const real = path.join(parent, "real", "task");
@@ -282,7 +282,7 @@ it.effect.each([
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const worktreePath = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "ade-v2-restore-side-chat-",
+        prefix: "un-v2-restore-side-chat-",
       });
       const parentId = ThreadId.make("restore-side-chat-parent");
       const sideChat = {
@@ -347,7 +347,7 @@ it.effect.each([
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const worktreePath = yield* fileSystem.makeTempDirectoryScoped({ prefix: "ade-restore-child-" });
+    const worktreePath = yield* fileSystem.makeTempDirectoryScoped({ prefix: "un-restore-child-" });
     const parentId = ThreadId.make("restore-parent");
     const childId = ThreadId.make("restore-child");
     const ancestorId = ThreadId.make("restore-ancestor");

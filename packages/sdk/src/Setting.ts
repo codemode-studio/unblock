@@ -10,7 +10,7 @@ import {
   type SettingsEvent,
   type SettingState,
   type SettingsUnavailable,
-} from "@ade/contracts/setting";
+} from "@unblock/contracts/setting";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
@@ -38,7 +38,7 @@ export interface Implementation {
 
 export const point = ExtensionPoint.make<SettingDescriptor, Implementation>("setting");
 
-const SECRET = "ade/secret";
+const SECRET = "unblock/secret";
 
 /** A field whose value is a secret: stored apart from the settings file and never shown. */
 export const Secret = Schema.String.annotate({ [SECRET]: true });
@@ -162,7 +162,7 @@ export class Settings extends Context.Service<
       SettingNotFound | SettingNotAllowed | SecretsNotDeclared | SettingsUnavailable
     >;
   }
->()("ade/sdk/Settings") {}
+>()("unblock/sdk/Settings") {}
 
 export class SettingNotRegistered extends Schema.TaggedError<SettingNotRegistered>()(
   "SettingNotRegistered",

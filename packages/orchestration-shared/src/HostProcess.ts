@@ -9,26 +9,26 @@ import * as NodeDns from "node:dns";
 import * as NodeOS from "node:os";
 import * as NodeSea from "node:sea";
 
-export const Platform = Context.Reference<NodeJS.Platform>("@ade/orchestration-shared/HostProcess/Platform", {
+export const Platform = Context.Reference<NodeJS.Platform>("@unblock/orchestration-shared/HostProcess/Platform", {
   defaultValue: () => process.platform,
 });
 
 export const Architecture = Context.Reference<NodeJS.Architecture>(
-  "@ade/orchestration-shared/HostProcess/Architecture",
+  "@unblock/orchestration-shared/HostProcess/Architecture",
   {
     defaultValue: () => process.arch,
   },
 );
 
 export const KernelRelease = Context.Reference<string>(
-  "@ade/orchestration-shared/HostProcess/KernelRelease",
+  "@unblock/orchestration-shared/HostProcess/KernelRelease",
   {
     defaultValue: () => NodeOS.release(),
   },
 );
 
 export const LinuxLibc = Context.Reference<"gnu" | "musl">(
-  "@ade/orchestration-shared/HostProcess/LinuxLibc",
+  "@unblock/orchestration-shared/HostProcess/LinuxLibc",
   {
     defaultValue: () => {
       try {
@@ -45,7 +45,7 @@ export const LinuxLibc = Context.Reference<"gnu" | "musl">(
 
 /** The running glibc, such as `2.39`; undefined off glibc. */
 export const GlibcVersion = Context.Reference<string | undefined>(
-  "@ade/orchestration-shared/HostProcess/GlibcVersion",
+  "@unblock/orchestration-shared/HostProcess/GlibcVersion",
   {
     defaultValue: () => {
       try {
@@ -61,11 +61,11 @@ export const GlibcVersion = Context.Reference<string | undefined>(
   },
 );
 
-export const Hostname = Context.Reference<string>("@ade/orchestration-shared/HostProcess/Hostname", {
+export const Hostname = Context.Reference<string>("@unblock/orchestration-shared/HostProcess/Hostname", {
   defaultValue: () => NodeOS.hostname(),
 });
 
-export const Username = Context.Reference<string | null>("@ade/orchestration-shared/HostProcess/Username", {
+export const Username = Context.Reference<string | null>("@unblock/orchestration-shared/HostProcess/Username", {
   defaultValue: () => {
     try {
       return NodeOS.userInfo().username.trim() || null;
@@ -76,46 +76,46 @@ export const Username = Context.Reference<string | null>("@ade/orchestration-sha
 });
 
 export const HomeDirectory = Context.Reference<string>(
-  "@ade/orchestration-shared/HostProcess/HomeDirectory",
+  "@unblock/orchestration-shared/HostProcess/HomeDirectory",
   {
     defaultValue: () => NodeOS.homedir(),
   },
 );
 
 export const Environment = Context.Reference<NodeJS.ProcessEnv>(
-  "@ade/orchestration-shared/HostProcess/Environment",
+  "@unblock/orchestration-shared/HostProcess/Environment",
   {
     defaultValue: () => process.env,
   },
 );
 
 export const WorkingDirectory = Context.Reference<string>(
-  "@ade/orchestration-shared/HostProcess/WorkingDirectory",
+  "@unblock/orchestration-shared/HostProcess/WorkingDirectory",
   {
     defaultValue: () => process.cwd(),
   },
 );
 
 export const ExecutablePath = Context.Reference<string>(
-  "@ade/orchestration-shared/HostProcess/ExecutablePath",
+  "@unblock/orchestration-shared/HostProcess/ExecutablePath",
   {
     defaultValue: () => process.execPath,
   },
 );
 
 export const Arguments = Context.Reference<ReadonlyArray<string>>(
-  "@ade/orchestration-shared/HostProcess/Arguments",
+  "@unblock/orchestration-shared/HostProcess/Arguments",
   {
     defaultValue: () => process.argv,
   },
 );
 
 /** Original shell command spelling; argv[0] and execPath instead identify the resolved binary. */
-export const InvokedAs = Context.Reference<string>("@ade/orchestration-shared/HostProcess/InvokedAs", {
+export const InvokedAs = Context.Reference<string>("@unblock/orchestration-shared/HostProcess/InvokedAs", {
   defaultValue: () => process.argv0,
 });
 
-export const IsExecutable = Context.Reference<boolean>("@ade/orchestration-shared/HostProcess/IsExecutable", {
+export const IsExecutable = Context.Reference<boolean>("@unblock/orchestration-shared/HostProcess/IsExecutable", {
   defaultValue: () => NodeSea.isSea(),
 });
 
@@ -130,7 +130,7 @@ export class HostnameLookupError extends Schema.TaggedError<HostnameLookupError>
 
 /** Includes hostname-resolved addresses absent from interfaces, such as Debian's 127.0.1.1 used by Firefox locks. */
 export const Addresses = Context.Reference<Effect.Effect<ReadonlySet<string>>>(
-  "@ade/orchestration-shared/HostProcess/Addresses",
+  "@unblock/orchestration-shared/HostProcess/Addresses",
   {
     // The enclosing operation owns the span for this inline handler.
     defaultValue: Effect.fnUntraced(function* () {
@@ -150,7 +150,7 @@ export const Addresses = Context.Reference<Effect.Effect<ReadonlySet<string>>>(
   },
 );
 
-export const UserId = Context.Reference<number | undefined>("@ade/orchestration-shared/HostProcess/UserId", {
+export const UserId = Context.Reference<number | undefined>("@unblock/orchestration-shared/HostProcess/UserId", {
   defaultValue: () => process.getuid?.(),
 });
 

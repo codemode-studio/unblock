@@ -3,7 +3,7 @@
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
 import { assert } from "@effect/vitest";
-import type { OrchestrationV2TurnItem, ProviderReplayTranscript } from "@ade/orchestration-contracts";
+import type { OrchestrationV2TurnItem, ProviderReplayTranscript } from "@unblock/orchestration-contracts";
 
 import type { OrchestratorV2ScenarioResult } from "../../OrchestratorScenario.ts";
 import {
@@ -78,7 +78,7 @@ function writtenContent(item: OrchestrationV2TurnItem): string | undefined {
 
 // Kiro gates the write with its own prompt and, Supervised under the explicit
 // approval policy, then asks the user to review the turn's changes. Its
-// prompts carry the tool call id but no kind, and only the choices ADE can
+// prompts carry the tool call id but no kind, and only the choices Unblock can
 // honour (no session-wide "always") reach the card.
 export function assertToolCallReadOnlyOnRequestKiroOutput(
   result: OrchestratorV2ScenarioResult,

@@ -2,7 +2,7 @@
 // at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/provider-core/LICENSE-T3CODE.
 
-import type { ProviderDriverKind } from "@ade/orchestration-contracts";
+import type { ProviderDriverKind } from "@unblock/orchestration-contracts";
 import type * as Schema from "effect/Schema";
 
 export type ProviderSettingsSchema = {

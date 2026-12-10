@@ -1,15 +1,15 @@
 #!/usr/bin/env node
 import * as NodeOS from "node:os";
 
-import * as KernelClient from "@ade/client";
-import { AccessLevel } from "@ade/contracts/caller";
+import * as KernelClient from "@unblock/client";
+import { AccessLevel } from "@unblock/contracts/caller";
 import {
   DeviceName,
   DeviceState,
   ListenAddress,
   PairingCode,
   PendingRequest,
-} from "@ade/contracts/machine";
+} from "@unblock/contracts/machine";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Cause from "effect/Cause";
@@ -67,7 +67,7 @@ const reported = <A, R>(self: Effect.Effect<A, { readonly message: string }, R>)
 
 const machineFlag = Flag.String("machine").pipe(
   Flag.withDescription(
-    "A paired machine to talk to, by its alias or address, instead of this one. ADE_MACHINE sets it too.",
+    "A paired machine to talk to, by its alias or address, instead of this one. UNBLOCK_MACHINE sets it too.",
   ),
   Flag.optional,
 );
@@ -241,8 +241,8 @@ const pairCommand = Command.make("pair", {
       const listening = new URL(pairing.url);
       yield* Console.log(
         listening.hostname === "0.0.0.0" || listening.hostname === "[::]"
-          ? `On the device: ade connect <this machine's address>:${listening.port}`
-          : `On the device: ade connect ${printable(pairing.url)}`,
+          ? `On the device: un connect <this machine's address>:${listening.port}`
+          : `On the device: un connect ${printable(pairing.url)}`,
       );
       const setting = yield* Effect.option(
         invoke("settings.get", { id: "machines.listen" }, Listening),
@@ -334,7 +334,7 @@ const connectCommand = Command.make("connect", {
   ),
 }).pipe(
   Command.withDescription(
-    "Pair this device with another machine, with a code from `ade pair` there (asked for, piped in, or in ADE_PAIRING_CODE) or by asking its owner.",
+    "Pair this device with another machine, with a code from `un pair` there (asked for, piped in, or in UNBLOCK_PAIRING_CODE) or by asking its owner.",
   ),
   Command.withHandler(({ address, request, alias, name }) =>
     Effect.gen(function* () {
@@ -373,7 +373,7 @@ const connectCommand = Command.make("connect", {
             Effect.mapError((error) =>
               error._tag === "CodeNotGiven"
                 ? error
-                : usage("That isn't a pairing code. Copy it whole from `ade pair` on the machine."),
+                : usage("That isn't a pairing code. Copy it whole from `un pair` on the machine."),
             ),
             Effect.flatMap((valid) =>
               Remote.connect({
@@ -413,8 +413,8 @@ const connectCommand = Command.make("connect", {
   ),
 );
 
-const cli = Command.make("ade").pipe(
-  Command.withDescription("The ADE kernel and its command line."),
+const cli = Command.make("un").pipe(
+  Command.withDescription("The Unblock kernel and its command line."),
   Command.withSubcommands([
     serveCommand,
     runCommand,

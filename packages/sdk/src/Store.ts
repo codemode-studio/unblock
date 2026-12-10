@@ -49,7 +49,7 @@ export class Storage extends Context.Service<
     readonly setValue: (key: string, value: unknown) => Effect.Effect<void, StoreError>;
     readonly deleteValue: (key: string) => Effect.Effect<void, StoreError>;
   }
->()("ade/sdk/Storage") {}
+>()("unblock/sdk/Storage") {}
 
 export type WhereOf<Document, Index extends keyof Document> = {
   readonly [K in Index]?: Extract<Document[K], string | number>;

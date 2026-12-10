@@ -3,9 +3,9 @@ import * as NodeModule from "node:module";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 
-import { ExtensionManifest } from "@ade/contracts/extension";
-import { ExtensionLoader } from "@ade/kernel";
-import { Extension } from "@ade/sdk";
+import { ExtensionManifest } from "@unblock/contracts/extension";
+import { ExtensionLoader } from "@unblock/kernel";
+import { Extension } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -13,9 +13,9 @@ import * as Schema from "effect/Schema";
 
 // An extension must share the kernel's copy of these packages: service keys
 // and Schema classes only match within one module instance.
-const HOST_PACKAGES = ["effect", "@ade/sdk", "@ade/contracts"];
+const HOST_PACKAGES = ["effect", "@unblock/sdk", "@unblock/contracts"];
 const LINKED_PACKAGES = [...HOST_PACKAGES, "@types/node"];
-const ATTEMPT = "ade-attempt";
+const ATTEMPT = "unblock-attempt";
 
 const isHostPackage = (specifier: string) =>
   HOST_PACKAGES.some((name) => specifier === name || specifier.startsWith(`${name}/`));

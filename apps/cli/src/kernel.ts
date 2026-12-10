@@ -1,4 +1,4 @@
-import * as KernelClient from "@ade/client";
+import * as KernelClient from "@unblock/client";
 import * as NodeSocket from "@effect/platform-node/NodeSocket";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -15,7 +15,7 @@ export class KernelNotRunning extends Schema.TaggedError<KernelNotRunning>()(
   {},
 ) {
   override get message() {
-    return "The kernel isn't running. Start it with `ade serve`.";
+    return "The kernel isn't running. Start it with `un serve`.";
   }
 }
 
@@ -28,9 +28,9 @@ export class ConnectionEnded extends Schema.TaggedError<ConnectionEnded>()("Conn
   }
 }
 
-/** The paired machine `--machine` or `ADE_MACHINE` names, if either does. */
+/** The paired machine `--machine` or `UNBLOCK_MACHINE` names, if either does. */
 export const chosenMachine = (flag: Option.Option<string>) =>
-  Option.orElse(flag, () => Option.fromUndefinedOr(process.env.ADE_MACHINE || undefined));
+  Option.orElse(flag, () => Option.fromUndefinedOr(process.env.UNBLOCK_MACHINE || undefined));
 
 const local = Layer.unwrap(
   Effect.gen(function* () {

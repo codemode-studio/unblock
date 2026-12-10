@@ -1,5 +1,5 @@
-import { DeviceId, Open, type Reply } from "@ade/contracts/machine";
-import { serialization } from "@ade/contracts/rpc";
+import { DeviceId, Open, type Reply } from "@unblock/contracts/machine";
+import { serialization } from "@unblock/contracts/rpc";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";

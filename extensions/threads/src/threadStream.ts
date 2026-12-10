@@ -1,17 +1,17 @@
 import {
   OrchestrationV2SubscribeThreadInput,
   type OrchestrationV2ThreadStreamItem,
-} from "@ade/orchestration-contracts";
-import * as OrchestrationEventStore from "@ade/orchestration/persistence/OrchestrationEventStore";
+} from "@unblock/orchestration-contracts";
+import * as OrchestrationEventStore from "@unblock/orchestration/persistence/OrchestrationEventStore";
 import {
   coalesceLiveUpdatedEvents,
   coalesceThreadLiveStream,
-} from "@ade/orchestration/orchestration-v2/ThreadLiveEventCoalescer";
-import * as ThreadManagementService from "@ade/orchestration/orchestration-v2/ThreadManagementService";
+} from "@unblock/orchestration/orchestration-v2/ThreadLiveEventCoalescer";
+import * as ThreadManagementService from "@unblock/orchestration/orchestration-v2/ThreadManagementService";
 import {
   THREAD_HISTORY_PAGE_POLICY,
   THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
-} from "@ade/orchestration/orchestration-v2/threadHistoryPaging";
+} from "@unblock/orchestration/orchestration-v2/threadHistoryPaging";
 import {
   buildBoundedThreadStreamSnapshot,
   decideThreadResume,
@@ -19,16 +19,16 @@ import {
   THREAD_RESUME_MAX_REPLAY_EVENTS,
   threadReplayEncodedBytes,
   withLiveTextDeltas,
-} from "@ade/orchestration/orchestration-v2/ThreadStream";
+} from "@unblock/orchestration/orchestration-v2/ThreadStream";
 import {
   compactThreadStreamItemForWire,
   makeLiveBodyDeduper,
   projectDomainEventForWire,
   projectThreadProjectionForWire,
   threadStreamEventItem,
-} from "@ade/orchestration/orchestration-v2/WireProjection";
-import { dedupeSnapshotBodies } from "@ade/orchestration-shared/orchestrationV2DedupedBodies";
-import { Stream as AdeStream } from "@ade/sdk";
+} from "@unblock/orchestration/orchestration-v2/WireProjection";
+import { dedupeSnapshotBodies } from "@unblock/orchestration-shared/orchestrationV2DedupedBodies";
+import { Stream as UnblockStream } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";
@@ -47,7 +47,7 @@ const failed = (message: string) => () => new ThreadStreamFailed({ message });
 
 const sequenced = (
   item: OrchestrationV2ThreadStreamItem,
-): ReadonlyArray<AdeStream.Sequenced<OrchestrationV2ThreadStreamItem>> => {
+): ReadonlyArray<UnblockStream.Sequenced<OrchestrationV2ThreadStreamItem>> => {
   if (item.kind === "snapshot") return [{ sequence: item.snapshotSequence, item }];
   return "sequence" in item && typeof item.sequence === "number"
     ? [{ sequence: item.sequence, item }]

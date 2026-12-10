@@ -5,11 +5,11 @@
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
-import { AdeProjectFileFromJson } from "./adeProjectFile.ts";
+import { UnblockProjectFileFromJson } from "./unblockProjectFile.ts";
 
-const decodeJson = Schema.decodeUnknownSync(AdeProjectFileFromJson);
+const decodeJson = Schema.decodeUnknownSync(UnblockProjectFileFromJson);
 
-describe("AdeProjectFileFromJson", () => {
+describe("UnblockProjectFileFromJson", () => {
   it("decodes lenient JSONC with comments and trailing commas", () => {
     const decoded = decodeJson(`{
       // team scripts

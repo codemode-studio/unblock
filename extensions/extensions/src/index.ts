@@ -1,7 +1,7 @@
-import { Caller } from "@ade/contracts/caller";
-import type { CommandExposure } from "@ade/contracts/command";
-import { ExtensionId, ExtensionStatus } from "@ade/contracts/extension";
-import { Collection, Command, Extension, Extensions, Store, Stream } from "@ade/sdk";
+import { Caller } from "@unblock/contracts/caller";
+import type { CommandExposure } from "@unblock/contracts/command";
+import { ExtensionId, ExtensionStatus } from "@unblock/contracts/extension";
+import { Collection, Command, Extension, Extensions, Store, Stream } from "@unblock/sdk";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -59,7 +59,7 @@ const Create = Command.make("extensions.create", {
 const Check = Command.make("extensions.check", {
   title: "Check an extension",
   description:
-    "Checks the manifest, typechecks against the SDK, refuses imports other than @ade/sdk, @ade/contracts and effect, and activates the extension apart from the live one.",
+    "Checks the manifest, typechecks against the SDK, refuses imports other than @unblock/sdk, @unblock/contracts and effect, and activates the extension apart from the live one.",
   access: "admin",
   expose,
   input: OneExtension,

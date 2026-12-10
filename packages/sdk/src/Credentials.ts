@@ -1,4 +1,4 @@
-import type { Caller } from "@ade/contracts/caller";
+import type { Caller } from "@unblock/contracts/caller";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -38,4 +38,4 @@ export class Credentials extends Context.Service<
       caller: Caller | Effect.Effect<Caller, unknown>,
     ) => Effect.Effect<Credential, CredentialsNotAllowed, Scope.Scope>;
   }
->()("ade/sdk/Credentials") {}
+>()("unblock/sdk/Credentials") {}

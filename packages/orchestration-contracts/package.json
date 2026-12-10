@@ -1,5 +1,5 @@
 {
-  "name": "@ade/orchestration-contracts",
+  "name": "@unblock/orchestration-contracts",
   "private": true,
   "type": "module",
   "exports": {

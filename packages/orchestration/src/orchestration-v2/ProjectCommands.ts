@@ -13,8 +13,8 @@ import {
   type ProjectTrackedFolder,
   SCRIPT_RUN_COMMAND_PATTERN,
   type ThreadEnvMode,
-} from "@ade/orchestration-contracts";
-import { countProjectMonogramGraphemes } from "@ade/orchestration-shared/projectMonogram";
+} from "@unblock/orchestration-contracts";
+import { countProjectMonogramGraphemes } from "@unblock/orchestration-shared/projectMonogram";
 import * as DateTime from "effect/DateTime";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";

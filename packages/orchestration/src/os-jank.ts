@@ -2,7 +2,7 @@
 // at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
-import * as HostProcess from "@ade/orchestration-shared/HostProcess";
+import * as HostProcess from "@unblock/orchestration-shared/HostProcess";
 import {
   buildEnvironmentCaptureCommand,
   extractEnvironmentValues,
@@ -15,7 +15,7 @@ import {
   resolveWindowsEnvironment,
   setWindowsPath,
   WindowsShellEnvironment,
-} from "@ade/orchestration-shared/shell";
+} from "@unblock/orchestration-shared/shell";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -42,7 +42,7 @@ const LOGIN_SHELL_ENV_NAMES = [
   "__MISE_DIFF",
   "FNM_MULTISHELL_PATH",
   "JAVA_HOME",
-  "ADE_FEATURE_FLAGS",
+  "UNBLOCK_FEATURE_FLAGS",
 ] as const;
 const LOGIN_SHELL_TIMEOUT = Duration.seconds(5);
 const SLOW_LOGIN_SHELL_TIMEOUT_MS = 20_000;
@@ -94,8 +94,8 @@ function applyLoginShellEnvironment(
     env.JAVA_HOME = shellEnvironment.JAVA_HOME;
   }
   // A headless server (systemd, launchd) reads no profile, yet flags belong where users export them.
-  if (env.ADE_FEATURE_FLAGS === undefined && shellEnvironment.ADE_FEATURE_FLAGS) {
-    env.ADE_FEATURE_FLAGS = shellEnvironment.ADE_FEATURE_FLAGS;
+  if (env.UNBLOCK_FEATURE_FLAGS === undefined && shellEnvironment.UNBLOCK_FEATURE_FLAGS) {
+    env.UNBLOCK_FEATURE_FLAGS = shellEnvironment.UNBLOCK_FEATURE_FLAGS;
   }
 }
 

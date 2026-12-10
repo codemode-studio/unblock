@@ -1,6 +1,6 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/mcp/OrchestratorMcpService.ts
 // at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169: its thread read's text, paging and byte budget,
-// copied by hand because the rest of that file serves tools ADE does not have.
+// copied by hand because the rest of that file serves tools Unblock does not have.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
 import {
@@ -22,7 +22,7 @@ import {
   RuntimeMode,
   RuntimeRequestId,
   ThreadId,
-} from "@ade/orchestration-contracts";
+} from "@unblock/orchestration-contracts";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";

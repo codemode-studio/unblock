@@ -2,7 +2,7 @@ import { once } from "node:events";
 import type { AddressInfo } from "node:net";
 import type { TLSSocket } from "node:tls";
 
-import { CHANNEL_SUBPROTOCOL } from "@ade/contracts/machine";
+import { CHANNEL_SUBPROTOCOL } from "@unblock/contracts/machine";
 import * as Effect from "effect/Effect";
 import { createWebSocketStream, WebSocket, WebSocketServer } from "ws";
 

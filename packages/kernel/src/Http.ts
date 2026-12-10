@@ -1,4 +1,4 @@
-import type { Caller } from "@ade/contracts/caller";
+import type { Caller } from "@unblock/contracts/caller";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as HttpRouter from "effect/http/HttpRouter";
@@ -15,7 +15,7 @@ import * as McpTools from "./McpTools.ts";
 
 /** Who sent the request, as its bearer token says. It is the ceiling for everything the request runs. */
 export class RequestCaller extends Context.Service<RequestCaller, Caller>()(
-  "ade/kernel/Http/RequestCaller",
+  "unblock/kernel/Http/RequestCaller",
 ) {}
 
 const forbidden = (message: string) => HttpServerResponse.text(message, { status: 403 });

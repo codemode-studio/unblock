@@ -15,16 +15,16 @@ import type {
   OrchestrationV2StoredEvent,
   ProjectId,
   ThreadId,
-} from "@ade/orchestration-contracts";
+} from "@unblock/orchestration-contracts";
 import {
   isListedThreadLineage,
   isLiveSubagentShell,
   isOlderSettledThreadShell,
   OrchestrationProjectShell as ProjectShellSchema,
   OrchestrationV2ThreadShell as ThreadShellSchema,
-} from "@ade/orchestration-contracts";
-import { turnItemCanChangeUserWait } from "@ade/orchestration-shared/agentAwareness";
-import * as NodeSqliteClient from "@ade/orchestration-shared/nodeSqliteClient";
+} from "@unblock/orchestration-contracts";
+import { turnItemCanChangeUserWait } from "@unblock/orchestration-shared/agentAwareness";
+import * as NodeSqliteClient from "@unblock/orchestration-shared/nodeSqliteClient";
 // @effect-diagnostics-next-line nodeBuiltinImport:off - a synchronous digest of a few project rows.
 import * as NodeCrypto from "node:crypto";
 import type * as Arr from "effect/Array";

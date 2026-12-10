@@ -1,4 +1,4 @@
-import type { ExtensionSource, ExtensionStatus } from "@ade/contracts/extension";
+import type { ExtensionSource, ExtensionStatus } from "@unblock/contracts/extension";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -33,4 +33,4 @@ export class Extensions extends Context.Service<
     /** Runs the TypeScript compiler with the SDK resolvable from every extension folder. */
     readonly typechecker: { readonly command: string; readonly args: ReadonlyArray<string> };
   }
->()("ade/sdk/Extensions") {}
+>()("unblock/sdk/Extensions") {}

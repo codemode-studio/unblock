@@ -3,7 +3,7 @@
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
 import { describe, expect, it } from "@effect/vitest";
-import type { ApplicationStoredEvent } from "@ade/orchestration-contracts";
+import type { ApplicationStoredEvent } from "@unblock/orchestration-contracts";
 import * as Effect from "effect/Effect";
 
 import { makeShellChangeLog, shellReplayFromChanges } from "./ShellChangeLog.ts";

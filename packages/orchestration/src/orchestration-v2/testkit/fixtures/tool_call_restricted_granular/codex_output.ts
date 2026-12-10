@@ -3,7 +3,7 @@
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
 import { assert } from "@effect/vitest";
-import type { ProviderReplayTranscript } from "@ade/orchestration-contracts";
+import type { ProviderReplayTranscript } from "@unblock/orchestration-contracts";
 
 import type { OrchestratorV2ScenarioResult } from "../../OrchestratorScenario.ts";
 import {
@@ -42,6 +42,6 @@ export function assertToolCallRestrictedGranularOutput(
   const approval = projection.turnItems.find((item) => item.type === "approval_request");
   assert.equal(
     approval?.prompt,
-    "add /home/replay-user/ade/packages/effect-codex-app-server/.codex-probe-write-action.txt",
+    "add /home/replay-user/unblock/packages/effect-codex-app-server/.codex-probe-write-action.txt",
   );
 }

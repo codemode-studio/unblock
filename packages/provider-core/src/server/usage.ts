@@ -9,7 +9,7 @@ import type {
   UsageReadError,
   UsageSource,
   UsageTokenTotals,
-} from "@ade/orchestration-contracts";
+} from "@unblock/orchestration-contracts";
 import type * as Effect from "effect/Effect";
 import type * as Schema from "effect/Schema";
 

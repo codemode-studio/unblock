@@ -22,7 +22,7 @@ import {
   ProviderInstanceId,
   RunId,
   ThreadId,
-} from "@ade/orchestration-contracts";
+} from "@unblock/orchestration-contracts";
 import * as Deferred from "effect/Deferred";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -35,7 +35,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
-import { AgentScope } from "@ade/orchestration-shared/AgentScope";
+import { AgentScope } from "@unblock/orchestration-shared/AgentScope";
 import * as ServerSettings from "../serverSettings.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { traceSqlRouting } from "../persistence/testkit/SqliteRouting.ts";
@@ -43,7 +43,7 @@ import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
-import * as ProviderAdapter from "@ade/provider-core/server/ProviderAdapter";
+import * as ProviderAdapter from "@unblock/provider-core/server/ProviderAdapter";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as LegacyV1ThreadImporter from "./legacy/LegacyV1ThreadImporter.ts";
@@ -252,7 +252,7 @@ it.effect.each([
           Effect.fail(
             new WorktreeRecreateError({
               worktreePath: "/worktrees/gone",
-              branch: "ade/gone",
+              branch: "un/gone",
               cause: new Error("branch_checked_out_in_worktree"),
             }),
           ),
@@ -274,7 +274,7 @@ it.effect.each([
               deletedAt: null,
               archivedAt: null,
               worktreePath: "/worktrees/gone",
-              branch: "ade/gone",
+              branch: "un/gone",
               modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "test" },
             },
             runs: running

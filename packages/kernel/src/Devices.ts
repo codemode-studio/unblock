@@ -1,5 +1,5 @@
-import type { Caller } from "@ade/contracts/caller";
-import type { ExtensionId, ExtensionManifest } from "@ade/contracts/extension";
+import type { Caller } from "@unblock/contracts/caller";
+import type { ExtensionId, ExtensionManifest } from "@unblock/contracts/extension";
 import {
   type AccessEvent,
   base32,
@@ -20,8 +20,8 @@ import {
   type Reply,
   RequestId,
   RequestNotWaiting,
-} from "@ade/contracts/machine";
-import { Machine } from "@ade/sdk";
+} from "@unblock/contracts/machine";
+import { Machine } from "@unblock/sdk";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -59,14 +59,14 @@ export type Waiting = Extract<Reply, { readonly _tag: "Waiting" }>;
 
 const MESSAGES: Record<RefusalReason, string> = {
   unpaired:
-    "This device isn't paired with this machine. Pair it with a code from `ade pair` there, or `ade connect <address> --request`.",
+    "This device isn't paired with this machine. Pair it with a code from `un pair` there, or `un connect <address> --request`.",
   expired: "This device's link expired after thirty days unused. Pair it again.",
-  "code-invalid": "This pairing code isn't valid. Make a new one with `ade pair` on the machine.",
+  "code-invalid": "This pairing code isn't valid. Make a new one with `un pair` on the machine.",
   denied: "The machine's owner denied this request.",
   "timed-out": "No one approved this request within five minutes. Ask again.",
   busy: "Too many devices are waiting for approval on this machine. Try again later.",
   self: "This is the machine's own key; a machine can't pair with itself.",
-  malformed: "The machine didn't understand this device's opening. Update ade on this device.",
+  malformed: "The machine didn't understand this device's opening. Update Unblock on this device.",
   unavailable:
     "This machine can't check its paired devices right now. Its owner needs to look at the kernel's log.",
 };
@@ -101,7 +101,7 @@ export class DevicesConfig extends Context.Service<
     /** The paired devices, kept through the `SecretStore`. */
     readonly file: string;
   }
->()("ade/kernel/DevicesConfig") {}
+>()("unblock/kernel/DevicesConfig") {}
 
 /** What serves a remote connection once its transport has authenticated it. */
 export type Accept = (connection: RemoteConnection) => Effect.Effect<void, never, Scope.Scope>;
@@ -139,7 +139,7 @@ export class Devices extends Context.Service<
     /** For a trial activation: it reads, and changes nothing. */
     readonly forTrial: (extension: ExtensionIdentity) => Machine.Machine["Service"];
   }
->()("ade/kernel/Devices") {}
+>()("unblock/kernel/Devices") {}
 
 interface Code {
   readonly secret: Uint8Array;
@@ -490,7 +490,7 @@ const make = Effect.gen(function* () {
         const secret = base32(crypto.getRandomValues(new Uint8Array(10)));
         const expiresAt = now + CODE_LIFE;
         codes.add({ secret: encoder.encode(secret), level, forDevice, expiresAt, by });
-        return { code: `ade1-${fingerprint}-${secret}`, level, expiresAt };
+        return { code: `un1-${fingerprint}-${secret}`, level, expiresAt };
       }),
     approve: (id, { level, by }) =>
       Effect.gen(function* () {
@@ -623,7 +623,7 @@ const make = Effect.gen(function* () {
                 yield* notAbove(level, by.level);
                 const now = yield* Clock.currentTimeMillis;
                 const secret = base32(crypto.getRandomValues(new Uint8Array(10)));
-                return { code: `ade1-${fingerprint}-${secret}`, level, expiresAt: now + CODE_LIFE };
+                return { code: `un1-${fingerprint}-${secret}`, level, expiresAt: now + CODE_LIFE };
               }),
             listen: ({ host, port }) =>
               Effect.succeed({ url: `ws://${host.includes(":") ? `[${host}]` : host}:${port}/ws` }),

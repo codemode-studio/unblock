@@ -9,11 +9,11 @@ import type {
   ServerSettings as ServerSettingsValue,
   ServerSettingsError,
   ThreadId,
-} from "@ade/orchestration-contracts";
-import * as IdAllocator from "@ade/provider-core/server/IdAllocator";
-import * as McpProviderSessions from "@ade/provider-core/server/McpProviderSessions";
-import type * as ProviderAdapter from "@ade/provider-core/server/ProviderAdapter";
-import * as ProviderEventLoggers from "@ade/provider-core/server/ProviderEventLoggers";
+} from "@unblock/orchestration-contracts";
+import * as IdAllocator from "@unblock/provider-core/server/IdAllocator";
+import * as McpProviderSessions from "@unblock/provider-core/server/McpProviderSessions";
+import type * as ProviderAdapter from "@unblock/provider-core/server/ProviderAdapter";
+import * as ProviderEventLoggers from "@unblock/provider-core/server/ProviderEventLoggers";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Context from "effect/Context";
@@ -119,7 +119,7 @@ export class Adapters extends Context.Service<
       options?: { readonly supportedRuntimeModes?: ReadonlyArray<RuntimeMode> | undefined },
     ) => Effect.Effect<void, never, Scope.Scope>;
   }
->()("ade/orchestration/host/Adapters") {}
+>()("un/orchestration/host/Adapters") {}
 
 export interface OrchestrationRuntimeOptions<E> {
   readonly baseDir: string;
@@ -324,7 +324,7 @@ const startingAgentsInTheirFolders = (
 };
 
 class LiveAdapters extends Context.Service<LiveAdapters, Effect.Success<typeof makeAdapters>>()(
-  "ade/orchestration/host/LiveAdapters",
+  "un/orchestration/host/LiveAdapters",
 ) {}
 
 export const layer = <E>(options: OrchestrationRuntimeOptions<E>) => {

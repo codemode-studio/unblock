@@ -7,14 +7,14 @@
     "clone": "refs/src/t3code"
   },
   "specifiers": {
-    "@t3tools/contracts": "@ade/orchestration-contracts",
-    "@t3tools/shared": "@ade/orchestration-shared",
-    "@t3tools/provider-core": "@ade/provider-core",
-    "@t3tools/source-control-definitions": "@ade/source-control-definitions",
-    "effect-acp": "@ade/effect-acp",
-    "@t3tools/provider-testing": "@ade/provider-testing",
-    "effect-codex-app-server": "@ade/effect-codex-app-server",
-    "@t3tools/source-control-core": "@ade/source-control-core"
+    "@t3tools/contracts": "@unblock/orchestration-contracts",
+    "@t3tools/shared": "@unblock/orchestration-shared",
+    "@t3tools/provider-core": "@unblock/provider-core",
+    "@t3tools/source-control-definitions": "@unblock/source-control-definitions",
+    "effect-acp": "@unblock/effect-acp",
+    "@t3tools/provider-testing": "@unblock/provider-testing",
+    "effect-codex-app-server": "@unblock/effect-codex-app-server",
+    "@t3tools/source-control-core": "@unblock/source-control-core"
   },
   "renames": [
     {
@@ -23,79 +23,87 @@
     },
     {
       "from": "@t3tools/contracts\\b",
-      "to": "@ade/orchestration-contracts"
+      "to": "@unblock/orchestration-contracts"
     },
     {
       "from": "@t3tools/shared\\b",
-      "to": "@ade/orchestration-shared"
+      "to": "@unblock/orchestration-shared"
     },
     {
       "from": "@t3tools/provider-core\\b",
-      "to": "@ade/provider-core"
+      "to": "@unblock/provider-core"
     },
     {
       "from": "\\bt3(\\\\?\\.)codes\\b",
-      "to": "ade$1invalid"
+      "to": "unblock$1invalid"
     },
     {
       "from": "T3[- ]Code",
-      "to": "ADE"
+      "to": "Unblock"
     },
     {
       "from": "T3[-_]code",
-      "to": "ADE"
+      "to": "Unblock"
     },
     {
       "from": "(?<![A-Za-z0-9])t3\\[-_ ?\\]\\??code",
-      "to": "ade"
+      "to": "un(?:block)?"
     },
     {
       "from": "(?<![A-Za-z0-9])t3[-_]code",
-      "to": "ade"
+      "to": "un"
     },
     {
       "from": "(?<![A-Za-z0-9])T3Tools(?=/)",
-      "to": "Ade"
+      "to": "Unblock"
     },
     {
       "from": "(?<![A-Za-z0-9@])t3tools(?=/)",
-      "to": "ade"
+      "to": "unblock"
     },
     {
       "from": "T3Code",
-      "to": "Ade"
+      "to": "Unblock"
     },
     {
       "from": "(?<![A-Za-z0-9])t3Code",
-      "to": "ade"
+      "to": "unblock"
+    },
+    {
+      "from": "(?<=refs/)t3code|(?<![A-Za-z0-9/])t3code(?=\\)?/|\\(\\?:\\[-/\\])",
+      "to": "un"
     },
     {
       "from": "(?<!pingdotgg/)t3code",
-      "to": "ade"
+      "to": "unblock"
     },
     {
       "from": "(?<![A-Za-z0-9])T3CODE_|(?<![A-Za-z0-9])T3_CODE_|(?<![A-Za-z0-9])T3_",
-      "to": "ADE_"
+      "to": "UNBLOCK_"
     },
     {
       "from": "(?<![A-Za-z0-9])t3(?=[A-Z])",
-      "to": "ade"
+      "to": "unblock"
     },
     {
       "from": "(?<=[a-z])T3(?![a-z0-9])",
-      "to": "Ade"
+      "to": "Unblock"
     },
     {
       "from": "(?<![A-Za-z0-9])T3(?=[A-Z][a-z])",
-      "to": "Ade"
+      "to": "Unblock"
     },
     {
       "from": "(?<![A-Za-z0-9_])T3(?! Tools)(?![A-Za-z0-9_])",
-      "to": "ADE"
+      "to": "Unblock"
+    },
+    {
+      "from": "(?<![A-Za-z0-9])t3(?=\\\\?\\.json(?![A-Za-z0-9]))",
+      "to": "unblock"
     },
     {
       "from": "(?<![A-Za-z0-9])t3(?![A-Za-z0-9])",
-      "to": "ade"
+      "to": "un"
     }
   ],
   "files": [
@@ -249,7 +257,7 @@
       "upstream": "apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts",
       "local": "src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169",
-      "patch": "Drops the read-only allowlist case (1 case): it reads upstream's MCP toolkits, which are not in this build. Expects ADE's own instruction text where upstream's names delegate_task and ade_background_wait."
+      "patch": "Drops the read-only allowlist case (1 case): it reads upstream's MCP toolkits, which are not in this build. Expects Unblock's own instruction text where upstream's names delegate_task and un_background_wait."
     },
     {
       "upstream": "apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.testkit.ts",
@@ -260,7 +268,7 @@
       "upstream": "apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts",
       "local": "src/orchestration-v2/Adapters/ClaudeAdapterV2.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169",
-      "patch": "Drops the ade_background_wait and send_to_user blocks and the pull-request linking text from Claude's system prompt: this build serves none of those tools."
+      "patch": "Drops the un_background_wait and send_to_user blocks and the pull-request linking text from Claude's system prompt: this build serves none of those tools."
     },
     {
       "upstream": "apps/server/src/orchestration-v2/Adapters/ClaudeAgentSdkQueryRunner.test.ts",
@@ -485,7 +493,7 @@
       "upstream": "apps/server/src/orchestration-v2/Orchestrator.ts",
       "local": "src/orchestration-v2/Orchestrator.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169",
-      "patch": "Titles a feedback request as a report: ADE has no team inbox it goes to."
+      "patch": "Titles a feedback request as a report: Unblock has no team inbox it goes to."
     },
     {
       "upstream": "apps/server/src/orchestration-v2/PendingSettleScripts.test.ts",
@@ -768,7 +776,7 @@
       "upstream": "apps/server/src/orchestration-v2/SteeringCompletion.integration.test.ts",
       "local": "src/orchestration-v2/SteeringCompletion.integration.test.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169",
-      "patch": "The refusal of a send into a run that waits on a question names threads_respond, ADE's command for answering it, instead of upstream's pending-request tool."
+      "patch": "The refusal of a send into a run that waits on a question names threads_respond, Unblock's command for answering it, instead of upstream's pending-request tool."
     },
     {
       "upstream": "apps/server/src/orchestration-v2/SubagentProjection.test.ts",
@@ -2305,7 +2313,7 @@
       "upstream": "apps/server/src/os-jank.ts",
       "local": "src/os-jank.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169",
-      "patch": "Drops resolveBaseDir: its default, ~/.ade after the renames, is the kernel's home; a host always passes the orchestration folder."
+      "patch": "Drops resolveBaseDir: its default, ~/.un after the renames, is the kernel's home; a host always passes the orchestration folder."
     },
     {
       "upstream": "apps/server/src/persistence/DatabaseMigrationProgress.ts",
@@ -3355,7 +3363,7 @@
       "upstream": "apps/server/src/vcs/GitVcsDriver.ts",
       "local": "src/vcs/GitVcsDriver.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169",
-      "patch": "Cut edge: inlines isMissingExecutable from source-control-core (code hosts are not in this build). Names: checkpoint commits are by ADE <ade@localhost>, not a GitHub noreply address the renames would give to someone else's account. Remove only the record of the app's own missing worktree, never prune every missing worktree of the user's repository."
+      "patch": "Cut edge: inlines isMissingExecutable from source-control-core (code hosts are not in this build). Names: checkpoint commits are by Unblock <unblock@localhost>, not a GitHub noreply address the renames would give to someone else's account. Remove only the record of the app's own missing worktree, never prune every missing worktree of the user's repository."
     },
     {
       "upstream": "apps/server/src/vcs/GitVcsDriverCore.test.ts",
@@ -3398,7 +3406,7 @@
       "upstream": "apps/server/src/vcs/VcsProcess.ts",
       "local": "src/vcs/VcsProcess.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169",
-      "patch": "Safety: every Git command this service runs is ADE's bookkeeping, so it runs with hooks off (hooks path, the events it can fire, fsmonitor) and signing off. Cut edge: inlines the two option types it named from source-control-core."
+      "patch": "Safety: every Git command this service runs is Unblock's bookkeeping, so it runs with hooks off (hooks path, the events it can fire, fsmonitor) and signing off. Cut edge: inlines the two option types it named from source-control-core."
     },
     {
       "upstream": "apps/server/src/vcs/VcsProjectConfig.ts",
@@ -3434,7 +3442,7 @@
       "upstream": "apps/server/src/vcs/testing/GitVcsDriverCore.fixture.sh",
       "local": "src/vcs/testing/GitVcsDriverCore.fixture.sh",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169",
-      "patch": "Names: reads the log path from ADE_TEST_SSH_ASKPASS_LOG, as the renamed test sets it."
+      "patch": "Names: reads the log path from UNBLOCK_TEST_SSH_ASKPASS_LOG, as the renamed test sets it."
     },
     {
       "upstream": "apps/server/src/vcs/testing/VcsDriverContractHarness.ts",

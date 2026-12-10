@@ -6,12 +6,12 @@ import type {
   OrchestrationV2Command,
   OrchestrationV2DomainEvent,
   OrchestrationV2ThreadProjection,
-} from "@ade/orchestration-contracts";
+} from "@unblock/orchestration-contracts";
 import type * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 
 import type { PendingOrchestrationEffectV2 } from "./EffectOutbox.ts";
-import type * as IdAllocator from "@ade/provider-core/server/IdAllocator";
+import type * as IdAllocator from "@unblock/provider-core/server/IdAllocator";
 
 export interface ThreadDeletionPlan {
   readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;

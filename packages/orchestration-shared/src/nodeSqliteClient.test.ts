@@ -59,7 +59,7 @@ const withReaderClient = <A, E>(
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "ade-sqlite-reader-" });
+    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "un-sqlite-reader-" });
     const filename = path.join(directory, "state.sqlite");
     return yield* Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
@@ -98,7 +98,7 @@ layer("NodeSqliteClient", (it) => {
 const makeTempDatabase = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const directory = yield* fs.makeTempDirectoryScoped({ prefix: "ade-sqlite-transaction-" });
+  const directory = yield* fs.makeTempDirectoryScoped({ prefix: "un-sqlite-transaction-" });
   const filename = path.join(directory, "state.sqlite");
   const other = yield* Effect.acquireRelease(
     Effect.sync(() => new NodeSqlite.DatabaseSync(filename)),
@@ -620,7 +620,7 @@ it.effect("finishes masked database cleanup after its caller is interrupted", ()
   }).pipe(Effect.provide(SqliteClient.layer({ filename: ":memory:" }))),
 );
 
-// oxlint-disable-next-line ade/no-real-time-wait-in-tests -- a zero-delay macrotask boundary that lets the worker's queued messages land, not a wait for time
+// oxlint-disable-next-line un/no-real-time-wait-in-tests -- a zero-delay macrotask boundary that lets the worker's queued messages land, not a wait for time
 const eventLoopTurn = Effect.promise(() => new Promise<void>((resolve) => setImmediate(resolve)));
 
 it.effect.each([
@@ -680,7 +680,7 @@ it.effect("keeps writes moving while an outside reader pins the WAL, then trims 
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "ade-sqlite-pinned-wal-" });
+    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "un-sqlite-pinned-wal-" });
     const filename = path.join(directory, "state.sqlite");
     // Stands in for `sqlite3 statev2.sqlite` or a backup script reading the database.
     const outside = yield* Effect.acquireRelease(

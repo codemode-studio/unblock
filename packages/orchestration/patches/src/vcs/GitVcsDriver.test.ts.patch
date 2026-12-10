@@ -1,7 +1,7 @@
 --- a/src/vcs/GitVcsDriver.test.ts
 +++ b/src/vcs/GitVcsDriver.test.ts
-@@ -25,7 +25,6 @@ import { CheckpointRef, GitCommandError, VcsProcessExitError } from "@ade/orches
- import * as HostProcess from "@ade/orchestration-shared/HostProcess";
+@@ -25,7 +25,6 @@ import { CheckpointRef, GitCommandError, VcsProcessExitError } from "@unblock/or
+ import * as HostProcess from "@unblock/orchestration-shared/HostProcess";
  import * as ServerConfig from "../config.ts";
  import { gitCommandDuration, gitCommandsTotal } from "../observability/Metrics.ts";
 -import * as ProcessLauncher from "../process/ProcessLauncher.ts";

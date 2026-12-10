@@ -1,4 +1,4 @@
-import type { ExtensionId, ExtensionManifest } from "@ade/contracts/extension";
+import type { ExtensionId, ExtensionManifest } from "@unblock/contracts/extension";
 import {
   SecretField,
   SecretsNotDeclared,
@@ -12,8 +12,8 @@ import {
   SettingsUnavailable,
   type SettingState,
   STORED,
-} from "@ade/contracts/setting";
-import { type ExtensionPoint, Registry, Setting, type Stream } from "@ade/sdk";
+} from "@unblock/contracts/setting";
+import { type ExtensionPoint, Registry, Setting, type Stream } from "@unblock/sdk";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -40,7 +40,7 @@ export class SettingsConfig extends Context.Service<
     /** Broadest first. A later layer's value wins. */
     readonly layers: ReadonlyArray<SettingsFile>;
   }
->()("ade/kernel/SettingsConfig") {}
+>()("unblock/kernel/SettingsConfig") {}
 
 /** Files only the user can read. */
 export class SecretStore extends Context.Service<
@@ -50,7 +50,7 @@ export class SecretStore extends Context.Service<
     readonly write: (path: string, value: string) => Effect.Effect<void, SettingsUnavailable>;
     readonly remove: (path: string) => Effect.Effect<void, SettingsUnavailable>;
   }
->()("ade/kernel/SecretStore") {}
+>()("unblock/kernel/SecretStore") {}
 
 interface ExtensionIdentity {
   readonly id: ExtensionId;
@@ -71,7 +71,7 @@ export class Settings extends Context.Service<
       registry: Registry["Service"],
     ) => Effect.Effect<(extension: ExtensionIdentity) => Setting.Settings["Service"]>;
   }
->()("ade/kernel/Settings") {}
+>()("unblock/kernel/Settings") {}
 
 type Declared = ExtensionPoint.Contribution<SettingDescriptor, Setting.Implementation>;
 type Values = Record<string, unknown>;

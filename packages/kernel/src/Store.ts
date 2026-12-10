@@ -1,5 +1,5 @@
-import type { ExtensionId } from "@ade/contracts/extension";
-import { type Collection, Store as SdkStore, type Stream } from "@ade/sdk";
+import type { ExtensionId } from "@unblock/contracts/extension";
+import { type Collection, Store as SdkStore, type Stream } from "@unblock/sdk";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -24,7 +24,7 @@ interface DocumentChange {
 export class Store extends Context.Service<
   Store,
   { readonly forExtension: (id: ExtensionId) => Storage }
->()("ade/kernel/Store") {}
+>()("unblock/kernel/Store") {}
 
 const NAME = /^[a-z][a-zA-Z0-9-]*$/;
 const FIELD = /^[A-Za-z_][A-Za-z0-9_]*$/;

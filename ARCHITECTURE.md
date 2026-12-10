@@ -1,29 +1,29 @@
 # Architecture
 
 Status: build step 1 is implemented (the extension host, extension points,
-commands, themes, the protocol over a local socket and the `ade` command), and
+commands, themes, the protocol over a local socket and the `un` command), and
 step 2 (access levels and callers, streams, the store, settings and secrets,
-`ade mcp` over stdio, the `extensions` extension). Step 3 is implemented too:
+`un mcp` over stdio, the `extensions` extension). Step 3 is implemented too:
 T3 Code's orchestration core is ported, the `threads` extension exposes it as
 commands and streams, `agent-claude` runs real Claude Code turns through it,
 a thread's agent calls our tools over MCP, and a thread in a Git repository
 runs in its own worktree with checkpoints. Of step 4, the first slice is
 implemented: a kernel's key, the listener for other devices, pairing and
-device levels, and the `ade` command as a remote client. Everything else is
+device levels, and the `un` command as a remote client. Everything else is
 the agreed design, not code. Interface sketches are not compiled; they show
 shape and naming.
 
 ## The shape
 
-ADE is three things that only meet through one protocol:
+Unblock is three things that only meet through one protocol:
 
-- **Kernel.** One long-lived process per machine (`ade serve`). It owns state,
+- **Kernel.** One long-lived process per machine (`un serve`). It owns state,
   runs agents, and hosts extensions. Effect 4, TypeScript, Node.
 - **Extensions.** Folders the kernel loads at runtime. Every feature is one,
   including the built-in ones: threads, agents, inbox, automations, bots,
   machines.
 - **Clients.** A native app for desktop and web; a separate, smaller phone
-  app; the `ade` command; agents over MCP; other kernels. A client holds no
+  app; the `un` command; agents over MCP; other kernels. A client holds no
   logic. It calls commands and subscribes to streams, and the desktop and web
   app also runs the views extensions ship.
 
@@ -33,26 +33,27 @@ what a thread, an inbox item or an automation is.
 
 ## Decisions
 
-| Decision                  | Choice                                                                                 | Why                                                                                                                                                        |
-| ------------------------- | -------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Language and core library | TypeScript, Effect 4.2.1                                                               | T3 Code (4.2.0) and OpenCode (4.1.0) both run on Effect 4. Scopes give unload and undo for free; Schema gives one contract for wire, storage, CLI and MCP. |
-| Orchestration             | T3 Code's orchestration-v2, ported file by file                                        | It is the baseline, and its fixes must stay easy to carry over. See Orchestration.                                                                         |
-| Agents                    | Built-in extensions, ported from T3 Code's provider adapters                           | One extension point for every agent, ours or a user's.                                                                                                     |
-| Runtime                   | Node, same as T3 Code                                                                  | Ported code and tests run unchanged. Node loads `.ts` files directly, which is what hot-loading extensions needs.                                          |
-| Packages and tasks        | Vite+ (`vp`) for every task, over pnpm workspaces with a catalog                       | One tool for install, run, test, lint and format, and the one T3 Code uses.                                                                                |
-| Package builds            | None. Packages export `src/*.ts`                                                       | Both references do this. Tests never wait on a build.                                                                                                      |
-| Wire protocol             | Effect RPC as JSON-RPC 2.0, over WebSocket, and over a Unix socket on the same machine | The app is Rust. JSON-RPC needs no Effect on the other end.                                                                                                |
-| Extension isolation       | In process, one Scope per extension                                                    | Same as OpenCode. Fast, simple, hot-reloadable. Not a sandbox; see Trust.                                                                                  |
-| Extension UI              | Views: JavaScript in the app, against one generated contract. They only draw           | opencode-rune does this on the same toolkit: instant interactions, hot reload, and the engine exists. Its plugins also act; ours don't. See Views.         |
-| The app                   | One Rune client for desktop and web; a separate, minimal phone app                     | The phone must stay small, so it does not carry the desktop's views and panels. It speaks the same protocol.                                               |
-| The client's structure    | opencode-rune's lanes, client kernel, guardrails and reusable crates, copied           | It keeps a large Rune app shallow and quick to build. A feature is a view until a view proves too slow. See The app.                                       |
-| The timeline              | Our own crate on Rune, its behavior ported from T3 Code's web client                   | T3 Code's is the best timeline we know, and our thread data is already its shape. See The app.                                                             |
-| Platforms                 | macOS and Linux first. Windows is planned                                              | Nothing in the kernel may assume a POSIX-only path without a platform module beside it.                                                                    |
-| Reaching machines         | The user's own network: Tailscale, SSH, LAN, or a tunnel on their own account          | We run no relay and no tunnel service. See Machines.                                                                                                       |
-| People                    | Spaces with members, hosted on the owner's machines                                    | Neither reference has members. It needs no server of ours.                                                                                                 |
-| Cloud computers           | Other companies' machines, created through an extension point                          | We orchestrate; we do not host. boat.dev first.                                                                                                            |
-| License                   | MIT, with a trademark notice, as T3 Code                                               | The code is free to fork; the name and marks, once there is a name, are not.                                                                               |
-| Storage                   | SQLite through `effect/sql`                                                            | Both references.                                                                                                                                           |
+| Decision                  | Choice                                                                                 | Why                                                                                                                                                                                                                                                                                                                                                                                                   |
+| ------------------------- | -------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Language and core library | TypeScript, Effect 4.2.1                                                               | T3 Code (4.2.0) and OpenCode (4.1.0) both run on Effect 4. Scopes give unload and undo for free; Schema gives one contract for wire, storage, CLI and MCP.                                                                                                                                                                                                                                            |
+| Orchestration             | T3 Code's orchestration-v2, ported file by file                                        | It is the baseline, and its fixes must stay easy to carry over. See Orchestration.                                                                                                                                                                                                                                                                                                                    |
+| Agents                    | Built-in extensions, ported from T3 Code's provider adapters                           | One extension point for every agent, ours or a user's.                                                                                                                                                                                                                                                                                                                                                |
+| Runtime                   | Node, same as T3 Code                                                                  | Ported code and tests run unchanged. Node loads `.ts` files directly, which is what hot-loading extensions needs.                                                                                                                                                                                                                                                                                     |
+| Packages and tasks        | Vite+ (`vp`) for every task, over pnpm workspaces with a catalog                       | One tool for install, run, test, lint and format, and the one T3 Code uses.                                                                                                                                                                                                                                                                                                                           |
+| Package builds            | None. Packages export `src/*.ts`                                                       | Both references do this. Tests never wait on a build.                                                                                                                                                                                                                                                                                                                                                 |
+| Wire protocol             | Effect RPC as JSON-RPC 2.0, over WebSocket, and over a Unix socket on the same machine | The app is Rust. JSON-RPC needs no Effect on the other end.                                                                                                                                                                                                                                                                                                                                           |
+| Extension isolation       | In process, one Scope per extension                                                    | Same as OpenCode. Fast, simple, hot-reloadable. Not a sandbox; see Trust.                                                                                                                                                                                                                                                                                                                             |
+| Extension UI              | Views: JavaScript in the app, against one generated contract. They only draw           | opencode-rune does this on the same toolkit: instant interactions, hot reload, and the engine exists. Its plugins also act; ours don't. See Views.                                                                                                                                                                                                                                                    |
+| The app                   | One Rune client for desktop and web; a separate, minimal phone app                     | The phone must stay small, so it does not carry the desktop's views and panels. It speaks the same protocol.                                                                                                                                                                                                                                                                                          |
+| The client's structure    | opencode-rune's lanes, client kernel, guardrails and reusable crates, copied           | It keeps a large Rune app shallow and quick to build. A feature is a view until a view proves too slow. See The app.                                                                                                                                                                                                                                                                                  |
+| The timeline              | Our own crate on Rune, its behavior ported from T3 Code's web client                   | T3 Code's is the best timeline we know, and our thread data is already its shape. See The app.                                                                                                                                                                                                                                                                                                        |
+| Platforms                 | macOS and Linux first. Windows is planned                                              | Nothing in the kernel may assume a POSIX-only path without a platform module beside it.                                                                                                                                                                                                                                                                                                               |
+| Reaching machines         | The user's own network: Tailscale, SSH, LAN, or a tunnel on their own account          | We run no relay and no tunnel service. See Machines.                                                                                                                                                                                                                                                                                                                                                  |
+| People                    | Spaces with members, hosted on the owner's machines                                    | Neither reference has members. It needs no server of ours.                                                                                                                                                                                                                                                                                                                                            |
+| Cloud computers           | Other companies' machines, created through an extension point                          | We orchestrate; we do not host. boat.dev first.                                                                                                                                                                                                                                                                                                                                                       |
+| Name                      | Unblock, at `unblock.build`. The short form is `un`                                    | `un` stands alone next to a separator: the command (`unblock` is a second name for it), `~/.un`, the MCP server `un` and its `un_*` tools, `un/` branches, `refs/un/`. `unblock` goes inside identifiers and wherever the name must be unmistakable: `@unblock/*`, `unblockFoo`, `UNBLOCK_*` variables, `unblock.json`, protocol strings and service tags. Glued to a word, `un` reads as a negation. |
+| License                   | MIT, with a trademark notice, as T3 Code                                               | The code is free to fork; the name and marks are not. The notice is still to be written.                                                                                                                                                                                                                                                                                                              |
+| Storage                   | SQLite through `effect/sql`                                                            | Both references.                                                                                                                                                                                                                                                                                                                                                                                      |
 
 ## What we take from each reference
 
@@ -99,7 +100,7 @@ These are the whole kernel. Everything else is an extension built on them.
 2. **Extension points.** Typed registries. An extension defines a point; others
    contribute to it.
 3. **Commands.** The one unit of "do something", reachable from the app, the
-   `ade` command, MCP and automations from a single definition.
+   `un` command, MCP and automations from a single definition.
 4. **Streams.** A typed subscription an extension defines: a snapshot, then
    changes in order. The thread and sidebar feeds are streams.
 5. **Store.** Typed collections and a key-value store per extension, with a
@@ -146,8 +147,8 @@ Rules:
   closes the Scope and every registration disappears. No extension writes
   cleanup code.
 - Sources, in order: built in (`extensions/` in this repo), the user's own
-  (`~/.ade/extensions`), a space's (`~/.ade/spaces/<space>/extensions`), a
-  project's (`.ade/extensions`). A later source with the same id replaces an
+  (`~/.un/extensions`), a space's (`~/.un/spaces/<space>/extensions`), a
+  project's (`.un/extensions`). A later source with the same id replaces an
   earlier one. That is how a user customizes a built-in extension: copy it
   and edit. Only the built-in and space sources are implemented.
 - A file change reloads that extension only, in both halves. If the new
@@ -156,7 +157,7 @@ Rules:
 - One load queue for the whole host, so two loads never interleave.
 - The user's extension folder, and each space's, is a Git repository. Edits
   are live as soon as they are saved; they become a change when they are
-  recorded, one commit per change (see MCP and the `ade` command). "Undo"
+  recorded, one commit per change (see MCP and the `un` command). "Undo"
   reverts it and reloads; "Keep" marks it reviewed. The change card's `+18 −2`
   is that commit's diff. What was already in the folder on first use is
   recorded as a starting point that cannot be undone. The repository's
@@ -216,7 +217,7 @@ comes from. Any of them can be modified.
 - **Modifying a built-in extension**, a required one included, is the copy
   that Extension host describes. The original stays in the app. If the copy
   fails to load, at start or on reload, the original loads and the error is
-  shown. `extensions.reset` deletes the copy, and `ade run extensions.reset`
+  shown. `extensions.reset` deletes the copy, and `un run extensions.reset`
   does it from a terminal when the window is what broke.
 - **A copy stops receiving the app's updates.** It records the version it was
   copied from. When the app ships a newer original, the Extensions page says
@@ -277,7 +278,7 @@ export const Greet = Command.make("hello.greet", {
 yield * Command.handle(Greet, ({ name }, caller) => Effect.succeed({ message: `Hello, ${name}` }));
 ```
 
-- One definition gives a palette entry, `ade run hello.greet --input '{"name":"Ana"}'`,
+- One definition gives a palette entry, `un run hello.greet --input '{"name":"Ana"}'`,
   an MCP tool, an automation action and a button target.
 - **A caller's level decides which commands it may run.** Read only and ask
   for approval run `read`; accept edits adds `write`; approve for me adds
@@ -364,7 +365,7 @@ Settings:
 - **The device** keeps what belongs to one screen (font size, sidebar width,
   which notifications). The app stores those itself and the kernel never sees
   them.
-- **They are readable files:** the user's in `~/.ade/`, a space's overrides in
+- **They are readable files:** the user's in `~/.un/`, a space's overrides in
   its folder, so both travel when they are brought to another machine.
 - **Changing a setting is a command,** so an agent can do it when its access
   allows, and every client hears the change on a stream.
@@ -411,7 +412,7 @@ app's native elements directly, so an interaction never waits on the kernel.
 
 ```js
 // extensions/threads/views/details.js (a sketch)
-const { view, ui } = require("@ade/view");
+const { view, ui } = require("@unblock/view");
 
 module.exports = view.define("threads.details", {
   fits: ["popover", "panel.right"],
@@ -541,10 +542,10 @@ export class KernelRpcs extends RpcGroup.make(
 
 - The set is fixed and small. Extensions add commands and streams, never RPCs.
 - Two transports carry it. A WebSocket at `/ws` serves the app on every
-  platform, the `ade` command on another computer and other kernels; it is a
+  platform, the `un` command on another computer and other kernels; it is a
   listener of its own, off until `machines.listen` turns it on, bound to
   127.0.0.1 by default, with TLS 1.3 inside it (see Getting access). The MCP
-  HTTP server never leaves loopback. A Unix socket serves the `ade` command
+  HTTP server never leaves loopback. A Unix socket serves the `un` command
   and local agents, with the file's permissions as the credential. It lives in the
   user's runtime folder under a name made from the home's real path, because a
   socket's path may be at most 107 bytes. That folder must be a real folder
@@ -557,7 +558,7 @@ export class KernelRpcs extends RpcGroup.make(
   caller sent by a client can only lower the level, and the identity a client
   claims counts only on the local user's transport. On the WebSocket a client
   may only narrow `who` from a person to an agent, never set `thread`,
-  `space` or `device`; `ade mcp --machine` does, so the kernel holds a remote
+  `space` or `device`; `un mcp --machine` does, so the kernel holds a remote
   MCP session to the commands exposed to agents.
 - **The kernel's HTTP server** listens on 127.0.0.1 only, on a free port
   chosen at start, and is a service the host provides (`apps/cli` gives it
@@ -579,41 +580,41 @@ export class KernelRpcs extends RpcGroup.make(
   `theme` it takes the owner from the extension that contributed, checks the
   descriptor against its contract, and requires the id to start with that
   extension's id. Theme ids are therefore `themes.dark`, not `dark`.
-- `command.list` returns JSON Schema for every command. The `ade` command
+- `command.list` returns JSON Schema for every command. The `un` command
   builds its help from it, and the MCP server its tool list.
 - `kernel.hello` exchanges versions. A kernel refuses a client it cannot serve
   and says which side to update.
 - Contracts only gain fields. Renaming or removing one needs a decision.
 
-### MCP and the `ade` command
+### MCP and the `un` command
 
-- The kernel serves MCP over HTTP at `/mcp` and over stdio through `ade mcp`,
+- The kernel serves MCP over HTTP at `/mcp` and over stdio through `un mcp`,
   using `effect/ai/McpServer`. Tools are the commands exposed to agents, named
   by the command id with each `.` as `_`, from one definition both transports
   use (`McpTools` in the kernel). Over stdio a client is told when the tool
   list changes. Over HTTP the protocols both share have no stream for the
   server to push on, so a client sees a new tool on its next `tools/list`,
   and can call a tool by name as soon as its extension loads.
-- `ade mcp --level <level>` sets the level every call is made with, and
+- `un mcp --level <level>` sets the level every call is made with, and
   defaults to read only. The user grants a level by writing it in their
   agent's MCP config.
 - Each provider session of a thread gets its own credential, issued by
-  `threads` and injected into the agent's MCP config under the name `ade`. A
+  `threads` and injected into the agent's MCP config under the name `un`. A
   tool call arrives with the caller `{ who: "agent", thread, machine }` at the
   level of the thread's access mode as it is at that call. The credential is
   revoked with the session or the extension. Claude Code puts servers it is
-  given ahead of its own config files, so a thread's `ade` replaces one the
+  given ahead of its own config files, so a thread's `un` replaces one the
   user added by hand: inside a thread the agent acts as that thread, never at
-  the fixed level of a hand-added `ade mcp`. What the agent is told says only
-  that it works in a thread and that `ade` gives it the app's commands.
-- `ade` is a plain command, not a terminal interface: `ade serve`,
-  `ade run <command>`, `ade watch <stream>`, `ade ext list`, `ade pair`,
-  `ade approve`, `ade connect`, `ade open`. `--machine <alias|address>` (or
-  `ADE_MACHINE`) points `run`, `watch`, `ext list`, `mcp`, `pair` and `approve`
+  the fixed level of a hand-added `un mcp`. What the agent is told says only
+  that it works in a thread and that `un` gives it the app's commands.
+- `un` is a plain command, not a terminal interface: `un serve`,
+  `un run <command>`, `un watch <stream>`, `un ext list`, `un pair`,
+  `un approve`, `un connect`, `un open`. `--machine <alias|address>` (or
+  `UNBLOCK_MACHINE`) points `run`, `watch`, `ext list`, `mcp`, `pair` and `approve`
   at a paired machine; what they print is the same. It lists and calls commands,
   so it never falls behind the app or MCP. No terminal interface is planned.
-- An agent outside the app (Claude Code in a terminal) uses `ade mcp` or
-  `ade run`. This is how "ask any agent to change the ADE" works.
+- An agent outside the app (Claude Code in a terminal) uses `un mcp` or
+  `un run`. This is how "ask any agent to change Unblock" works.
 - **An outside agent signs in with a level,** which the user grants once:
   read only, ask for approval, accept edits, approve for me, or full access,
   the same five T3 Code has. The level decides which commands it may call,
@@ -631,7 +632,7 @@ export class KernelRpcs extends RpcGroup.make(
   `threads.create` refuses an access mode above the caller's level, and
   `threads.send` and `threads.respond` refuse a thread whose access mode is
   above it. A thread's own agent never answers its own requests.
-- **The Unix socket is the user.** `ade run` typed in a terminal acts with the
+- **The Unix socket is the user.** `un run` typed in a terminal acts with the
   user's full rights, as anything in their terminal already can.
 - Managing extensions is itself an extension, `extensions`. Its commands are
   what an agent uses to change the app: `extensions.list`,
@@ -690,7 +691,7 @@ from the clone, adds the header naming the upstream path and commit,
 rewrites import specifiers that name upstream's packages, and applies the
 manifest's `renames`: ordered rules that replace T3 Code's names (the
 product, environment variables, constants, tool names, prefixes, folders)
-with `ADE` and `ade` in source files and file names. Data files, such as
+with `Unblock`, `unblock` and `un` in source files and file names. Data files, such as
 recorded provider transcripts, are copied unchanged. What keeps an upstream
 name: the header, the license, upstream links and package names in
 `port.json`, and strings another program defines. Each ported package has a
@@ -771,9 +772,9 @@ Upstream's own tests for the ported files run beside it.
 
 - A built-in extension can offer modules to every other extension through
   `offers` in its manifest; the loader resolves them to its own copies and
-  `check` allows them. `threads` offers `@ade/extension-threads/Provider` and
-  the packages its types name (`@ade/orchestration-contracts`,
-  `@ade/provider-core`, `@ade/orchestration`), so an agent in a space folder
+  `check` allows them. `threads` offers `@unblock/extension-threads/Provider` and
+  the packages its types name (`@unblock/orchestration-contracts`,
+  `@unblock/provider-core`, `@unblock/orchestration`), so an agent in a space folder
   contributes as `agent-claude` does.
 - `extensions/threads` runs the orchestrator in its own data folder and
   defines `threads/provider`. Its commands are `threads.create`, `send`,
@@ -781,7 +782,7 @@ Upstream's own tests for the ported files run beside it.
   `rollback`, `archive`, `unarchive`, `delete`, `worktrees` and
   `removeWorktree`; its streams are `threads.shell` and
   `threads.thread`, served through the ported stream and wire modules, with
-  sequences that survive a restart. `ade watch <stream>` prints any stream in
+  sequences that survive a restart. `un watch <stream>` prints any stream in
   a terminal.
 - `threads.send` goes through the ported `ThreadManagementService.sendToThread`
   with a mode of `auto`, `queue`, `steer` or `restart`, and answers with the
@@ -816,7 +817,7 @@ Upstream's own tests for the ported files run beside it.
   in `threads`' data folder. When machines exist it becomes the machine's id
   in the `machines` extension, and the stored one is its first value.
 - A thread in a Git repository gets its own worktree from `threads.create`:
-  in `threads`' `worktrees` folder, on a new `ade/<hex>` branch from the
+  in `threads`' `worktrees` folder, on a new `un/<hex>` branch from the
   project's current branch or a named one, optionally fetched first. The
   folder is recorded as a project, so a deleted worktree is made again before
   the next turn, from its branch. A folder that is not a repository, or
@@ -839,7 +840,7 @@ Upstream's own tests for the ported files run beside it.
   is not tracked in the base branch is refused before anything is made.
 - Submodules follow the `threads.worktreeSubmodules` setting, `none` by
   default, `top-level` or `recursive` as upstream's `worktreeSubmodules`,
-  read whenever a worktree is made or made again; a project's `ade.json` is
+  read whenever a worktree is made or made again; a project's `unblock.json` is
   never read for it. Turning it on fetches from the submodules' remotes and
   writes their URLs into the repository's shared Git config. A failure leaves
   the thread created and is reported in `threads.create`'s `submodules`.
@@ -848,7 +849,7 @@ Upstream's own tests for the ported files run beside it.
   remote-tracking ref has, then removes it with Git's `--force`, which Git
   otherwise needs for any worktree with submodules.
 - Checkpoints are taken at the thread's start and after each turn under
-  `refs/ade/`; `threads.diff` reads a turn's patch or the thread's since it
+  `refs/un/`; `threads.diff` reads a turn's patch or the thread's since it
   started, `threads.rollback` restores a turn's files and rewinds the
   conversation, refused for a thread in its project folder, and
   `threads.removeWorktree` removes the worktree, its branch when merged, and
@@ -890,7 +891,7 @@ Upstream's own tests for the ported files run beside it.
   no thread uses, after resolving links, only when it is a folder in the
   worktrees folder and a registered worktree of its repository, with the
   same refusals and no wait for that hour. Only a caller without a thread,
-  the person or `ade mcp`, removes by path, at the command's `destructive`
+  the person or `un mcp`, removes by path, at the command's `destructive`
   level; a thread's agent never does. The worker process that empties a
   removed worktree refuses any path that is not absolute and normalized or
   whose `.git` is not a file. Upstream's
@@ -901,7 +902,7 @@ Upstream's own tests for the ported files run beside it.
   the installed version. A thread is a normal Claude Code session: the
   user's login, settings and project instructions load.
 
-**Proven live** with the owner's own Claude Code, through the `ade` command
+**Proven live** with the owner's own Claude Code, through the `un` command
 only: a reply streamed, a steer and a queued message, an interrupt, an
 approval that created a file, after a kernel restart the same Claude
 session resumed with its context, and a thread's agent called `threads_list`
@@ -969,7 +970,7 @@ translates that agent's protocol. A user can have several instances of one
 driver, such as two Claude accounts, each pointed at its own config folder.
 Instances belong to a space, so Personal and Work keep separate sign-ins.
 
-- **Signing in uses the agent's own login.** ADE runs the agent's sign-in
+- **Signing in uses the agent's own login.** Unblock runs the agent's sign-in
   command and shows its link; it never reads or stores what that command
   saves. An API key the user pastes goes to secrets. Each instance reports
   whether it is installed and signed in, and says what to do when it is not.
@@ -989,12 +990,12 @@ Instances belong to a space, so Personal and Work keep separate sign-ins.
   waits and resumes when it resets.
 - **MCP servers for agents** are a space setting, with project overrides and a
   switch per thread. An entry is a command or a URL with variables, some of
-  them secrets. They are handed to each agent when its session starts; ADE
-  never edits an agent's own config files. ADE's own MCP server is added to
+  them secrets. They are handed to each agent when its session starts; Unblock
+  never edits an agent's own config files. Unblock's own MCP server is added to
   every session.
-- **Skills.** ADE lists the skills each agent reports and lets the user turn
+- **Skills.** Unblock lists the skills each agent reports and lets the user turn
   one off for a space, a project or a thread. It does not write them.
-- **The composer's menus** are assembled, not hard-coded: `/` offers ADE's
+- **The composer's menus** are assembled, not hard-coded: `/` offers Unblock's
   commands, the agent's commands and its skills; `@` offers threads, machines,
   models, projects and files; `#` offers pull requests.
 
@@ -1005,17 +1006,17 @@ A project is a folder on a machine that threads work in. It follows T3 Code.
 - **What it holds:** a title and icon, its folder, its repository identity when
   it is a repository, and its defaults (model, working in the folder or in a
   worktree, scripts).
-- **How one is made:** add a folder, create a new one (ADE makes the folder
+- **How one is made:** add a folder, create a new one (Unblock makes the folder
   and the repository), clone one, or keep a thread's work as a project. A
   thread with no project lives in a scratch folder.
-- **A project need not be a repository,** and can hold several: ADE finds the
+- **A project need not be a repository,** and can hold several: Unblock finds the
   repositories one level down, and a worktree thread gets one worktree per
   chosen repository on the thread's branch.
 - **The same project on two machines** is recognised by its repository
   identity. Nothing else is shared; each machine has its own record.
 - **Its settings** are overrides in the space's settings, keyed by project.
 - **What the repository itself should carry** lives in a checked-in file,
-  `.ade/project.json`, read and never written by ADE: the setup script for a
+  `.un/project.json`, read and never written by Unblock: the setup script for a
   new worktree, scripts to run when a thread settles, which sub-repositories
   to ignore, and a custom worktree layout.
 - **Commands from that file need the user's say.** An agent can edit a
@@ -1049,7 +1050,7 @@ serves the worktree and checkpoint commands.
   until a clone primitive without a native dependency exists. We add one for
   Linux file systems that can clone files (Btrfs, XFS).
 - **Setup.** A project names a script to run in each new worktree (install
-  dependencies, copy `.env`). Ignored files are not copied by ADE. The script
+  dependencies, copy `.env`). Ignored files are not copied by Unblock. The script
   runs in a terminal the user can watch, and an agent below full access cannot
   trigger it.
 - **Status** comes from watching the repository's `.git` folder and from a
@@ -1060,7 +1061,7 @@ serves the worktree and checkpoint commands.
   A checkpoint holds every file of the worktree that Git does not ignore,
   untracked ones included, so a secret dropped into a worktree between turns
   is in the repository's object store. Ignored files are not captured. The
-  refs live under `refs/ade/`, which a `git push --mirror` by the user would
+  refs live under `refs/un/`, which a `git push --mirror` by the user would
   publish. Removing a thread's worktree deletes its refs and leaves the
   objects to Git's own garbage collection.
 - **Cleanup** is the user's rule: after the pull request merges, after days
@@ -1070,18 +1071,18 @@ serves the worktree and checkpoint commands.
   is left and `threads.removeWorktree` takes a path to remove it.
 - **The user's git stays theirs.** Commits, pushes and worktree creation use
   the user's own git config, author, keys, credential helper and hooks, and
-  ADE never writes their global or system config. ADE's own bookkeeping,
+  Unblock never writes their global or system config. Unblock's own bookkeeping,
   checkpoint capture, restore and the reads around them, runs with hooks and
-  signing off as `ADE <ade@localhost>`, as does the repository of a space's
+  signing off as `Unblock <unblock@localhost>`, as does the repository of a space's
   extensions, and so does deleting its own branches and refs. In a user's
-  repository ADE writes only under its own names: refs under `refs/ade/`,
-  branches named `ade/…`, worktrees in its own folder, and the
-  `branch.<name>.ade-merge-base` keys recording where a branch started. With
+  repository Unblock writes only under its own names: refs under `refs/un/`,
+  branches named `un/…`, worktrees in its own folder, and the
+  `branch.<name>.un-merge-base` keys recording where a branch started. With
   `threads.worktreeSubmodules` on, `git submodule init` also records each
   submodule's URL in the shared config. Git itself adds one more: a worktree of a repository that uses sparse checkout
   can turn on `extensions.worktreeConfig` in the shared config, which some
   older Git tools refuse. Deleting or cleaning files is refused outside a
-  worktree ADE made. ADE never prunes a repository's worktrees: when its own
+  worktree Unblock made. Unblock never prunes a repository's worktrees: when its own
   worktree's folder is gone it removes only that worktree's record, after
   checking the record points into its worktrees folder, so a worktree on an
   unmounted drive or moved away by the user keeps its record.
@@ -1124,7 +1125,7 @@ spaces exist to keep those apart.
 - **The order is** the project's choice, then the space's, then whatever the
   host's command has active.
 - **Nothing global is switched.** The token is asked for by name
-  (`gh auth token --user <login>`), per request. ADE never runs
+  (`gh auth token --user <login>`), per request. Unblock never runs
   `gh auth switch`, so other terminals and tools keep the account they had.
 - **The agent gets the same account.** A thread's agent and terminal run with
   that account's token in their environment, so `gh` and pushes over HTTPS
@@ -1156,7 +1157,7 @@ Who does what:
   `devices` capability; a trial activation never listens and changes nothing.
 - **`apps/cli`** holds the private key, makes a self-signed certificate from it
   on every start (Node cannot make one, so it is about 40 lines of DER), runs
-  TLS, and is both ends of the channel: the listener and the `ade` client.
+  TLS, and is both ends of the channel: the listener and the `un` client.
 
 ### Reaching a machine
 
@@ -1234,13 +1235,13 @@ message. Noise was not needed.
 
 How a device gets paired, easiest first:
 
-- **On the same computer, nobody pairs.** The app and the `ade` command use the
+- **On the same computer, nobody pairs.** The app and the `un` command use the
   Unix socket, whose file permissions are the credential. The web app is
-  opened by the kernel (`ade open`, or "Open in browser" in the app) with a
-  one-time link, so a browser on a computer that already runs ADE just works.
+  opened by the kernel (`un open`, or "Open in browser" in the app) with a
+  one-time link, so a browser on a computer that already runs Unblock just works.
 - **Approve it from a device you already use.** A new device that can see the
   machine (on the tailnet or the local network) asks to connect, and the
-  request appears in an app that is already linked, or in `ade approve` on the
+  request appears in an app that is already linked, or in `un approve` on the
   machine. Both screens show a phrase, and the person approves only when
   they match: without it, anyone in the middle on the local network could be
   approved. No code to type. Being signed in to the same Tailscale account
@@ -1252,7 +1253,7 @@ How a device gets paired, easiest first:
   (`machines.pair { forDevice }`).
 
 **What is built.** Listening, codes, requests, narrowing and forgetting, and
-the `ade` command as a client; routes, Tailscale, links, the installer,
+the `un` command as a client; routes, Tailscale, links, the installer,
 handoff and computers are not.
 
 - **Listening** is off by default. `machines.listen` is
@@ -1261,7 +1262,7 @@ handoff and computers are not.
   Tailscale and tunnels front 127.0.0.1. A taken port is reported by
   `machines.status` as `Failed` with the setting to change; there is no
   fallback port, and the kernel and its Unix socket keep working.
-- **The wire.** `GET /ws` with the subprotocol `ade.1`, the only thing in the
+- **The wire.** `GET /ws` with the subprotocol `unblock.1`, the only thing in the
   clear besides the TLS ClientHello, which carries only the X25519MLKEM768
   share and no server name. Other paths get 404 and another subprotocol 400.
   After the handshake the client sends one opening line of at most 4 KiB, and
@@ -1272,19 +1273,19 @@ handoff and computers are not.
   `self`, `malformed` and `unavailable` (the device file can't be read). Then
   the same newline-delimited JSON protocol as the Unix socket runs on the same
   connection, one RPC server per connection.
-- **A code** is `ade1-<fingerprint>-<secret>`: the fingerprint is base32 of the
+- **A code** is `un1-<fingerprint>-<secret>`: the fingerprint is base32 of the
   first 16 bytes of the SHA-256 of the kernel's key, the secret 10 random
   bytes. It lives in memory for five minutes, is compared in constant time
   and deleted on first use, and every invalid code gets the same refusal. The
   client sends a code only to a kernel whose key matches its fingerprint.
   A code never goes on a command line, where another local user could read
-  it: `ade pair` prints it on its own line and the command without it, and
-  `ade connect <address>` takes it from `ADE_PAIRING_CODE`, from stdin when
+  it: `un pair` prints it on its own line and the command without it, and
+  `un connect <address>` takes it from `UNBLOCK_PAIRING_CODE`, from stdin when
   that is not a terminal, or from a prompt on stderr that does not echo.
 - **A request** waits at most five minutes, at most eight at once, two per
   remote address and one per key; none is pushed out to make room. The
   phrase is base32 of eight bytes of the TLS exporter
-  `EXPORTER-ade-pairing-phrase`, shown as `XXXX-XXXX-XXXX-X` (the last letter
+  `EXPORTER-unblock-pairing-phrase`, shown as `XXXX-XXXX-XXXX-X` (the last letter
   holds four bits); each side derives it from its own session and the kernel
   never sends it, so someone in the middle runs two sessions and shows two
   phrases, and 64 bits leave no phrase to grind for. `machines.devices` and
@@ -1294,7 +1295,7 @@ handoff and computers are not.
   a request ends one way.
 - **Names.** A device's or machine's name holds no control, format
   (bidirectional or invisible) or separator characters, at the opening and
-  in `devices.json`, and the `ade` command escapes those characters in
+  in `devices.json`, and the `un` command escapes those characters in
   anything it prints from another machine.
 - **Who granted.** A device keeps `grantedBy` (`local` or the approving
   device) and `granter { who, device, thread }`, so a device an agent paired
@@ -1315,7 +1316,7 @@ handoff and computers are not.
 - **On disk.** `<home>/access/devices.json` holds the devices (0600 in a 0700
   folder, written only by `Devices`); one that does not decode, or that other
   users can reach, refuses every connection and is never overwritten. The
-  `ade` client keeps its own key in `<home>/identity/client.key`, apart from
+  `un` client keeps its own key in `<home>/identity/client.key`, apart from
   the kernel's, and the machines it paired with, each pinned to its key, in
   `<home>/machines.json`, one record per machine and per address.
 
@@ -1332,7 +1333,7 @@ started. Links do not chain.
 Handoff follows T3 Code's `ThreadHandoff`, with one step added in front.
 
 1. **Find the project there** by its repository identity, a key made from the
-   git remote. If the machine has no checkout, ADE clones it from the remote
+   git remote. If the machine has no checkout, Unblock clones it from the remote
    first. T3 Code leaves that to a separate tool.
 2. **Pack the work**: a git bundle of the commits no remote has, plus a
    snapshot commit of the working tree, untracked files included. Over 50 MiB
@@ -1345,7 +1346,7 @@ Handoff follows T3 Code's `ThreadHandoff`, with one step added in front.
    failed move releases it.
 
 - **Git access.** A new machine cannot clone a private repository by itself.
-  ADE passes a short-lived token from the account chosen for that project, or
+  Unblock passes a short-lived token from the account chosen for that project, or
   uses the SSH agent on an SSH route.
 - **The space.** When a machine is linked, the user chooses whether to import
   their space there: the extensions repository and settings as one choice,
@@ -1355,11 +1356,11 @@ Handoff follows T3 Code's `ThreadHandoff`, with one step added in front.
 ### Cloud computers
 
 Some users would rather rent a computer than own a second one, and want
-short-lived ones for single threads. ADE orchestrates other companies'
+short-lived ones for single threads. Unblock orchestrates other companies'
 machines and runs none.
 
 ```ts
-// @ade/sdk, contributed to `machines/computer`
+// @unblock/sdk, contributed to `machines/computer`
 export interface ComputerProvider {
   readonly capabilities: {
     readonly fork: boolean;
@@ -1408,7 +1409,7 @@ None of this is built. It follows T3 Code except where noted.
   automations and a thread someone else is watching need it. T3 Code's default
   is the opposite: the desktop app owns the server and stops it. The service
   is a launchd agent on macOS, a systemd user unit on Linux and a scheduled
-  task on Windows, managed by `ade service install`, `status`, `restart` and
+  task on Windows, managed by `un service install`, `status`, `restart` and
   `uninstall`.
 - **One kernel per home.** It holds an exclusive lock for its lifetime, and a
   second start exits saying so.
@@ -1419,10 +1420,10 @@ None of this is built. It follows T3 Code except where noted.
   times in a row waits for a message.
 - **Install is one command and needs nothing on the machine.** It downloads a
   single self-contained program for that platform, checks it against a
-  published checksum, and puts it under `~/.ade/runtime/`. The app runs the
+  published checksum, and puts it under `~/.un/runtime/`. The app runs the
   same script over SSH, and a computer provider runs it through `exec`.
   Releases are files on GitHub, so there is no server of ours here either.
-- **Updates happen when the user asks,** from the app or `ade update`, never
+- **Updates happen when the user asks,** from the app or `un update`, never
   silently. The new version starts as a trial beside a snapshot of the
   database; it must finish its migrations and come up before it is committed,
   and a failed trial restores the snapshot and the old version. A small
@@ -1446,7 +1447,7 @@ links to a single thread and no identities, and OpenCode has one shared
 password.
 
 - **One kernel serves every space on its machine** and never mixes them. A
-  space is a folder, `~/.ade/spaces/<id>/`, with its database, its own
+  space is a folder, `~/.un/spaces/<id>/`, with its database, its own
   extensions, its setting overrides, its secrets, its attachments and its
   bots' memory.
 - **A space has one id on every machine that holds it.** Its extensions and
@@ -1590,7 +1591,7 @@ builds.
   channel, the same streams.
 - **How it is put together.** The screens and state are TypeScript and use
   `packages/contracts` and `packages/client`, the same Schemas and protocol
-  client the `ade` command uses. Only the encrypted channel is native: the
+  client the `un` command uses. Only the encrypted channel is native: the
   Rust that the desktop app uses, wrapped as a module, because React Native
   has no TLS it could run inside a WebSocket.
 - **Its screens are its own,** not views. It does not run extensions' views;
@@ -1769,7 +1770,7 @@ their threads.
 InboxItem {
   id, source,            // which extension and which account
   kind,                  // pull_request | issue | alert
-  ref, title, url,       // "ade#21"
+  ref, title, url,       // "unblock#21"
   project, repository,
   state,                 // open | closed | merged | draft
   reason,                // review_requested | assigned | mentioned | authored | new
@@ -1819,7 +1820,7 @@ Trigger =
   | { kind: "event", event, filters }        // from the bus: a pull request labeled, an issue assigned
   | { kind: "thread-finished", projectId }
   | { kind: "webhook", secret, filters }     // needs a public route to this machine
-  | { kind: "manual" }                       // `ade run`, a button, another agent
+  | { kind: "manual" }                       // `un run`, a button, another agent
 
 AutomationRun {
   id, automationId, triggerId,
@@ -1961,7 +1962,7 @@ must not be empty.
   personal history do not mix.
 - **Importing twice is safe.** Ids are derived from the source's, so a second
   run adds only what is new.
-- **It is a command,** so it can be run from the app, from `ade run`, or by an
+- **It is a command,** so it can be run from the app, from `un run`, or by an
   agent.
 
 ## Other apps' protocols
@@ -2003,7 +2004,7 @@ code".
   refuses the kernel's own package and files outside the extension's folder,
   which guards against mistakes, not against intent.
 - **Extensions that arrive from somewhere else are asked about first.** A
-  project's `.ade/extensions` comes with a cloned repository, and an imported
+  project's `.un/extensions` comes with a cloned repository, and an imported
   space comes from another machine. Neither runs until the user approves it,
   and the approval is for those exact files: a changed file asks again, as
   opencode-rune does for its plugins. An agent cannot give that approval.
@@ -2062,7 +2063,7 @@ repository on a code host, and the code host stores everything.
 - **Ids.** An installed extension never takes the id of a built-in one or of
   one already installed. Replacing an extension by id stays something only the
   user's own folders do.
-- **Where it lands.** Installed extensions live in `~/.ade/installed/`, apart
+- **Where it lands.** Installed extensions live in `~/.un/installed/`, apart
   from the folders the user edits. What is installed is a setting: id,
   version, hash and granted capabilities. A space can carry its own list, and
   another machine installs the same files from it.
@@ -2082,7 +2083,7 @@ repository on a code host, and the code host stores everything.
 
 Before the approval prompt for an extension the user did not write, an agent
 reads it and writes a report. This covers an install from a catalog or an
-address, a project's `.ade/extensions`, an imported space, and every update.
+address, a project's `.un/extensions`, an imported space, and every update.
 
 - **It runs on the user's machine with the user's own agent**, so it also
   covers what never went through the catalog. `extensions.audit` sets
@@ -2107,14 +2108,14 @@ address, a project's `.ade/extensions`, an imported space, and every update.
 ## Layout
 
 ```text
-ade/
+unblock/
 ├── apps/
-│   ├── cli/              the binary: `ade serve`, `mcp`, `run`, `ext`, `pair`, `connect`; the channel
+│   ├── cli/              the binary: `un serve`, `mcp`, `run`, `ext`, `pair`, `connect`; the channel
 │   ├── app/              the Rune client: desktop and web builds
 │   └── phone/            the phone app
 ├── packages/
 │   ├── contracts/        Schemas only: ids, RPCs, descriptors, tokens, the view contract
-│   ├── sdk/              @ade/sdk, what an extension's kernel half imports
+│   ├── sdk/              @unblock/sdk, what an extension's kernel half imports
 │   ├── kernel/           host, points, commands, streams, store, bus, MCP
 │   ├── client/           typed protocol client for the CLI, tests and links
 │   ├── orchestration/    ported from T3 Code, with its contract
@@ -2154,24 +2155,24 @@ Each step ends with something an extension or an agent can do that it could
 not do before.
 
 1. **Walking skeleton (done).** `contracts`, `sdk`, `kernel` with the host,
-   points, commands and themes; the protocol over a Unix socket; `ade serve`,
-   `ade run`, `ade ext list`. `apps/cli/test/kernel.test.ts` runs the proof
+   points, commands and themes; the protocol over a Unix socket; `un serve`,
+   `un run`, `un ext list`. `apps/cli/test/kernel.test.ts` runs the proof
    against a real kernel.
 2. **Agents can reach it.** MCP server from commands, streams, the store,
    settings and secrets, the `extensions` extension. Proof: Claude Code, through
-   `ade mcp`, writes an extension, checks it, and it is live; undo removes it.
+   `un mcp`, writes an extension, checks it, and it is live; undo removes it.
 3. **Threads.** The orchestration contract, the provider layer, the first agent
    extensions, the first orchestrator slice, the `git` extension with worktrees
    and checkpoints, browse. Proof: a thread in its own worktree streams a turn
    in the terminal, queues and steers, asks for approval, and its agent can
-   call ADE's tools.
+   call Unblock's tools.
 4. **Machines.** The WebSocket and HTTP server, access and onboarding, routes
    and Tailscale, kernel links, the installer, handoff with clone, computers
    with boat. Proof: a thread started here continues on a computer that did
    not exist a minute ago. Routes, access and Tailscale do not depend on
    threads and can be built beside step 3. The first slice is done: the
    listener with TLS inside, pairing by code and by approval, narrowing and
-   forgetting, and the `ade` command on another computer, proven by
+   forgetting, and the `un` command on another computer, proven by
    `apps/cli/test/machines.test.ts` against real kernels and a relay in the
    middle. Routes, Tailscale, links, the installer, handoff and computers
    are not built.
@@ -2200,28 +2201,23 @@ not do before.
 
 ## Open decisions
 
-Waiting on the user:
-
-1. **A name.** `ade` and `@ade/*` are placeholders, and the license's
-   trademark notice waits on it.
-
 Waiting on a spike:
 
-2. **The encrypted channel in the browser build.** Native is settled; see
+1. **The encrypted channel in the browser build.** Native is settled; see
    Getting access. The browser build needs a crypto library that compiles for
    it, and the candidate is young and unaudited. Compiling it needs the
    WebAssembly target installed on the dev machine.
-3. **The view engine in the browser build.** The desktop half is settled: a
+2. **The view engine in the browser build.** The desktop half is settled: a
    spike ran a shell with a 500-row sidebar under 20 updates a second and
    measured 0.7 ms for a typical frame's work, and a script that loops or
    allocates without end is cut off without harming the app (report in
    `.scratch/spikes/views/REPORT.md`). The browser build, real frame times on
    a GPU and ten or more extensions' scripts at once were not measured; the
    first needs the WebAssembly target on the dev machine.
-4. **The desktop helper.** That one capture library covers Xvfb, a wlroots
+3. **The desktop helper.** That one capture library covers Xvfb, a wlroots
    session and macOS at a usable frame rate, and that Cua Driver drives a
    program on an Xvfb display. See A computer of its own.
-5. **The timeline.** Before any client code: an inventory of what T3 Code's
+4. **The timeline.** Before any client code: an inventory of what T3 Code's
    timeline does, from `apps/web/src/components/chat/` and
    `apps/web/src/hooks/`, and a check of how each part maps to a virtualized
    list on Rune. T3 Code virtualizes with LegendList; opencode-rune's

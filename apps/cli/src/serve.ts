@@ -2,9 +2,9 @@ import * as NodeHttp from "node:http";
 import * as NodeNet from "node:net";
 import * as NodePath from "node:path";
 
-import { MachineId } from "@ade/contracts/machine";
-import { serialization } from "@ade/contracts/rpc";
-import * as Kernel from "@ade/kernel";
+import { MachineId } from "@unblock/contracts/machine";
+import { serialization } from "@unblock/contracts/rpc";
+import * as Kernel from "@unblock/kernel";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeSocketServer from "@effect/platform-node/NodeSocketServer";

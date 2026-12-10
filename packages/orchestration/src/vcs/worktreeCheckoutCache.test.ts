@@ -9,9 +9,9 @@ import * as NodePath from "node:path";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import * as HostProcess from "@ade/orchestration-shared/HostProcess";
+import * as HostProcess from "@unblock/orchestration-shared/HostProcess";
 import { assert, describe, it } from "@effect/vitest";
-import { symlinksSupported } from "@ade/orchestration-shared/testing/symlinks";
+import { symlinksSupported } from "@unblock/orchestration-shared/testing/symlinks";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -24,7 +24,7 @@ import { makeWorktreeCheckoutCache } from "./worktreeCheckoutCache.ts";
 
 // Tests close their own scope first, so background cache builds finish before the temp folder goes.
 const layerTest = ServerConfig.layerTest(process.cwd(), {
-  prefix: "ade-worktree-checkout-cache-test-",
+  prefix: "un-worktree-checkout-cache-test-",
 }).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
 
 // macOS clones for real; elsewhere `cp -a` stands in, keeping mtimes like a clone does.

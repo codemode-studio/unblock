@@ -7,7 +7,7 @@ import {
   type VcsRefreshStatusResult,
   type VcsStatusLocalResult,
   type VcsStatusRemoteResult,
-} from "@ade/orchestration-contracts";
+} from "@unblock/orchestration-contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -26,7 +26,7 @@ export class VcsStatusBroadcaster extends Context.Service<
       cwd: string,
     ) => Effect.Effect<VcsStatusRemoteResult | null, GitManagerServiceError>;
   }
->()("ade/vcs/VcsStatusBroadcaster") {}
+>()("un/vcs/VcsStatusBroadcaster") {}
 
 const unavailable = (operation: string, cwd: string) =>
   Effect.fail(

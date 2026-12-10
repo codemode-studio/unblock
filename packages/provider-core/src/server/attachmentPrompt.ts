@@ -9,7 +9,7 @@ import {
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   type SnapShotAccessibility,
   type SnapShotAccessibilityNode,
-} from "@ade/orchestration-contracts";
+} from "@unblock/orchestration-contracts";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 

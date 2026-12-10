@@ -1,9 +1,9 @@
-import { CommandDescriptor } from "@ade/contracts/command";
-import type { ExtensionId } from "@ade/contracts/extension";
-import { SettingDescriptor } from "@ade/contracts/setting";
-import { StreamDescriptor } from "@ade/contracts/stream";
-import { Theme as ThemeDescriptor } from "@ade/contracts/theme";
-import { Command, ExtensionPoint, Registry, Setting, Stream, Theme } from "@ade/sdk";
+import { CommandDescriptor } from "@unblock/contracts/command";
+import type { ExtensionId } from "@unblock/contracts/extension";
+import { SettingDescriptor } from "@unblock/contracts/setting";
+import { StreamDescriptor } from "@unblock/contracts/stream";
+import { Theme as ThemeDescriptor } from "@unblock/contracts/theme";
+import { Command, ExtensionPoint, Registry, Setting, Stream, Theme } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Predicate from "effect/Predicate";

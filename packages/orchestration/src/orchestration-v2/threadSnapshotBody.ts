@@ -6,7 +6,7 @@ import {
   OrchestrationV2ProjectedTurnItem,
   OrchestrationV2ThreadDetailSnapshot,
   OrchestrationV2ThreadProjection,
-} from "@ade/orchestration-contracts";
+} from "@unblock/orchestration-contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";

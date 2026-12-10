@@ -26,7 +26,7 @@ export function kiroSupervisedWriteInput(): OrchestratorFixtureInput {
   };
 }
 
-/** Full access: Kiro still asks before the write; ADE answers it by policy, never the user. */
+/** Full access: Kiro still asks before the write; Unblock answers it by policy, never the user. */
 export function kiroFullAccessWriteInput(): OrchestratorFixtureInput {
   return {
     runtimeMode: "full-access",

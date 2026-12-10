@@ -3,7 +3,7 @@
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
 import { assert, describe, it } from "@effect/vitest";
-import * as NodeSqliteClient from "@ade/orchestration-shared/nodeSqliteClient";
+import * as NodeSqliteClient from "@unblock/orchestration-shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Migrator from "effect/sql/Migrator";
 import * as SqlClient from "effect/sql/SqlClient";

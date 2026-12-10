@@ -12,10 +12,10 @@ import {
   ProjectScript,
   ProjectTrackedFolders,
   ThreadEnvMode,
-} from "@ade/orchestration-contracts";
+} from "@unblock/orchestration-contracts";
 import * as Context from "effect/Context";
-import * as NodeSqliteClient from "@ade/orchestration-shared/nodeSqliteClient";
-import { isWindowsAbsolutePath, normalizeProjectPathForComparison } from "@ade/orchestration-shared/path";
+import * as NodeSqliteClient from "@unblock/orchestration-shared/nodeSqliteClient";
+import { isWindowsAbsolutePath, normalizeProjectPathForComparison } from "@unblock/orchestration-shared/path";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -112,7 +112,7 @@ export class ProjectStoreV2 extends Context.Service<
       readonly workspaceRoots?: ReadonlyArray<string>;
     }) => Effect.Effect<ReadonlyArray<OrchestrationProjectShell>, ProjectStoreV2Error>;
   }
->()("ade/orchestration-v2/ProjectStore/ProjectStoreV2") {}
+>()("un/orchestration-v2/ProjectStore/ProjectStoreV2") {}
 
 /** @public */
 export const make = Effect.gen(function* () {

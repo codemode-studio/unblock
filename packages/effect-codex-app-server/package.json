@@ -1,5 +1,5 @@
 {
-  "name": "@ade/effect-codex-app-server",
+  "name": "@unblock/effect-codex-app-server",
   "private": true,
   "type": "module",
   "exports": {

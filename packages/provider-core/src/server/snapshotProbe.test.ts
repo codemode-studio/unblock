@@ -3,9 +3,9 @@
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/provider-core/LICENSE-T3CODE.
 
 import { describe, expect, it } from "@effect/vitest";
-import type { ModelCapabilities } from "@ade/orchestration-contracts";
-import * as HostProcess from "@ade/orchestration-shared/HostProcess";
-import { createModelCapabilities } from "@ade/orchestration-shared/model";
+import type { ModelCapabilities } from "@unblock/orchestration-contracts";
+import * as HostProcess from "@unblock/orchestration-shared/HostProcess";
+import { createModelCapabilities } from "@unblock/orchestration-shared/model";
 import * as Effect from "effect/Effect";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
@@ -121,11 +121,11 @@ describe("ProviderCommandNotFoundError", () => {
 
 describe("resolveProviderProbeTimeoutMs", () => {
   it.each(["codex"])("uses only %s's readiness override", (provider) => {
-    const key = `ADE_${provider.toUpperCase()}_PROBE_TIMEOUT_MS`;
+    const key = `UNBLOCK_${provider.toUpperCase()}_PROBE_TIMEOUT_MS`;
     expect(resolveProviderProbeTimeoutMs(provider, 25000, { [key]: "60000" })).toBe(60000);
     expect(resolveProviderProbeTimeoutMs(provider, 25000, { [key]: "1000" })).toBe(25000);
     expect(
-      resolveProviderProbeTimeoutMs(provider, 25000, { ADE_OTHER_PROBE_TIMEOUT_MS: "60000" }),
+      resolveProviderProbeTimeoutMs(provider, 25000, { UNBLOCK_OTHER_PROBE_TIMEOUT_MS: "60000" }),
     ).toBe(25000);
   });
 });

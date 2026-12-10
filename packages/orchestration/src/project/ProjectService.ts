@@ -1,7 +1,7 @@
 // Stand-in for T3 Code's apps/server/src/project/ProjectService.ts at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
 // Reads projects from the projection store; the rest of upstream's project service is not in this build.
 
-import { ProjectId, type Project } from "@ade/orchestration-contracts";
+import { ProjectId, type Project } from "@unblock/orchestration-contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -31,7 +31,7 @@ export class ProjectService extends Context.Service<
       options?: { readonly includeDeleted?: boolean },
     ) => Effect.Effect<Option.Option<Project>, ProjectOperationError>;
   }
->()("ade/project/ProjectService") {}
+>()("un/project/ProjectService") {}
 
 const toProject = (row: ProjectStore.ProjectRow): Project => ({
   id: row.projectId,

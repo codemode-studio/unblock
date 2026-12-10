@@ -1,7 +1,7 @@
 import * as NodeModule from "node:module";
 
-import { ExtensionManifest } from "@ade/contracts/extension";
-import { Extensions } from "@ade/sdk";
+import { ExtensionManifest } from "@unblock/contracts/extension";
+import { Extensions } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -16,9 +16,9 @@ export const Problem = Schema.Struct({
 });
 export type Problem = typeof Problem.Type;
 
-const IMPORTABLE = ["effect", "@ade/sdk", "@ade/contracts"];
+const IMPORTABLE = ["effect", "@unblock/sdk", "@unblock/contracts"];
 const importRule = (offered: ReadonlyArray<string>) =>
-  `An extension imports only Node's built-in modules, @ade/sdk, @ade/contracts, effect, ${offered.length === 0 ? "" : `what built-in extensions offer (${offered.join(", ")}) `}and its own files. It never imports the kernel.`;
+  `An extension imports only Node's built-in modules, @unblock/sdk, @unblock/contracts, effect, ${offered.length === 0 ? "" : `what built-in extensions offer (${offered.join(", ")}) `}and its own files. It never imports the kernel.`;
 const DIAGNOSTIC = /^(.+?)\((\d+),\d+\): error (TS\d+: .*)$/;
 const MODULE_NOT_FOUND =
   /^TS(?:2307|2591|2882): Cannot find (?:module|name|module or type declarations for side-effect import of) '([^']+)'/;

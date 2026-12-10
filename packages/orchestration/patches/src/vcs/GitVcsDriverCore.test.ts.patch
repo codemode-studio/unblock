@@ -1,6 +1,6 @@
 --- a/src/vcs/GitVcsDriverCore.test.ts
 +++ b/src/vcs/GitVcsDriverCore.test.ts
-@@ -7740,7 +7740,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
+@@ -7860,7 +7860,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
        }),
      );
  
@@ -9,7 +9,7 @@
        Effect.gen(function* () {
          const cwd = yield* makeTmpDir();
          const { initialBranch } = yield* initRepoWithCommit(cwd);
-@@ -7748,23 +7748,22 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
+@@ -7868,23 +7868,22 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
          const fileSystem = yield* FileSystem.FileSystem;
          const worktreesRoot = yield* makeTmpDir("git-worktrees-");
          const stalePath = pathService.join(worktreesRoot, "stale");

@@ -2,7 +2,7 @@
 // at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration-shared/LICENSE-T3CODE.
 
-import type { EnvironmentId, OrchestrationV2ThreadTranscript } from "@ade/orchestration-contracts";
+import type { EnvironmentId, OrchestrationV2ThreadTranscript } from "@unblock/orchestration-contracts";
 import * as DateTime from "effect/DateTime";
 
 export function threadTranscriptHeader(

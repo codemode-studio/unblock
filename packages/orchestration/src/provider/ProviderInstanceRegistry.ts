@@ -1,8 +1,8 @@
 // Stand-in for T3 Code's apps/server/src/provider/ProviderInstanceRegistry.ts at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
-// The provider instances the host hands in, looked up by id: the seam for ADE's provider extension point.
+// The provider instances the host hands in, looked up by id: the seam for Unblock's provider extension point.
 
-import type { ProviderInstanceId, ServerProvider } from "@ade/orchestration-contracts";
-import type { ProviderInstance } from "@ade/provider-core/server/driver";
+import type { ProviderInstanceId, ServerProvider } from "@unblock/orchestration-contracts";
+import type { ProviderInstance } from "@unblock/provider-core/server/driver";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -21,7 +21,7 @@ export class ProviderInstanceRegistry extends Context.Service<
     readonly streamChanges: Stream.Stream<void>;
     readonly subscribeChanges: Effect.Effect<PubSub.Subscription<void>, never, Scope.Scope>;
   }
->()("ade/provider/ProviderInstanceRegistry") {}
+>()("un/provider/ProviderInstanceRegistry") {}
 
 export const layer = (instances: ReadonlyArray<ProviderInstance>) =>
   Layer.effect(

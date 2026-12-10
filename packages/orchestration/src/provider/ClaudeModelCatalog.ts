@@ -9,7 +9,7 @@ import {
   ProviderDriverKind,
   type ServerProviderModel,
   type ServerProviderUpdateRequiredModel,
-} from "@ade/orchestration-contracts";
+} from "@unblock/orchestration-contracts";
 import type { ModelInfo as ClaudeModelInfo } from "@anthropic-ai/claude-agent-sdk";
 import * as Option from "effect/Option";
 import {
@@ -17,8 +17,8 @@ import {
   getProviderOptionCurrentValue,
   getProviderOptionDescriptors,
   readCustomModelEntries,
-} from "@ade/orchestration-shared/model";
-import { compareSemverVersions } from "@ade/orchestration-shared/semver";
+} from "@unblock/orchestration-shared/model";
+import { compareSemverVersions } from "@unblock/orchestration-shared/semver";
 
 import {
   type ClaudeCodeCompatibility,
@@ -26,7 +26,7 @@ import {
   decodeClaudeModelAdapter,
   decodeClaudeProfileAdapter,
 } from "./ClaudeModelManifest.ts";
-import * as ModelCatalog from "@ade/provider-core/server/ModelCatalog";
+import * as ModelCatalog from "@unblock/provider-core/server/ModelCatalog";
 import { BUNDLED_MODEL_MANIFEST, resolveProviderCatalog } from "./ModelManifest.ts";
 
 const CLAUDE = ProviderDriverKind.make("claudeAgent");

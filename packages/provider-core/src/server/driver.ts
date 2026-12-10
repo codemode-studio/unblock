@@ -15,7 +15,7 @@ import type {
   ProviderRuntimeModeLimit,
   ServerProvider,
   ServerProviderWorkspaceSnapshot,
-} from "@ade/orchestration-contracts";
+} from "@unblock/orchestration-contracts";
 import type * as Effect from "effect/Effect";
 import type * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
@@ -70,7 +70,7 @@ export interface ProviderInstance {
   readonly workspaceRescans?: Stream.Stream<string>;
   readonly refreshModels?: () => Effect.Effect<void, ProviderDriverError>;
   readonly invalidateCaches?: Effect.Effect<void>;
-  /** Stops idle processes ADE keeps running from the binary an update is about to replace. */
+  /** Stops idle processes Unblock keeps running from the binary an update is about to replace. */
   readonly beforeUpdate?: Effect.Effect<void>;
   /** Moves a long-lived service onto a newly updated binary before its version is read back. */
   readonly afterUpdate?: Effect.Effect<void, ProviderDriverError>;
@@ -127,7 +127,7 @@ export interface ProviderDriverCreateInput<Config> {
   readonly environment: ResolvedProviderInstanceEnvironment;
   readonly enabled: boolean;
   /**
-   * Whether the user lets ADE read this provider's usage files and sign-in. Absent means not
+   * Whether the user lets Unblock read this provider's usage files and sign-in. Absent means not
    * allowed. Read it on each probe: it changes without recreating the instance.
    */
   readonly usageAccess?: Effect.Effect<boolean>;

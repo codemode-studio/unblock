@@ -12,7 +12,7 @@ import {
   type OrchestrationV2ThreadHistoryPage,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
-} from "@ade/orchestration-contracts";
+} from "@unblock/orchestration-contracts";
 import * as Schema from "effect/Schema";
 
 /**

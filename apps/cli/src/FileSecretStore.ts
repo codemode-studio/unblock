@@ -1,8 +1,8 @@
 import * as NodeFS from "node:fs/promises";
 import * as NodePath from "node:path";
 
-import { SettingsUnavailable } from "@ade/contracts/setting";
-import { Settings } from "@ade/kernel";
+import { SettingsUnavailable } from "@unblock/contracts/setting";
+import { Settings } from "@unblock/kernel";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 

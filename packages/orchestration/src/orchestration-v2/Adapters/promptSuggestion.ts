@@ -2,7 +2,7 @@
 // at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
-import type { ProviderAdapterV2TurnInput } from "@ade/provider-core/server/ProviderAdapter";
+import type { ProviderAdapterV2TurnInput } from "@unblock/provider-core/server/ProviderAdapter";
 
 // Accepting a suggestion inserts only text, so repeating this prompt drops its attachments.
 export function repeatsAttachmentPrompt(

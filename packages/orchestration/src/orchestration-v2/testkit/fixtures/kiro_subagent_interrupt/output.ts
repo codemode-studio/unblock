@@ -3,12 +3,12 @@
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
 import { assert } from "@effect/vitest";
-import type { ProviderReplayTranscript } from "@ade/orchestration-contracts";
+import type { ProviderReplayTranscript } from "@unblock/orchestration-contracts";
 
 import type { OrchestratorV2ScenarioResult } from "../../OrchestratorScenario.ts";
 import { assertSemanticProjectionIntegrity, projectionFor } from "../shared.ts";
 
-/** Tool call ids Kiro reported `failed` after ADE's `session/cancel`. */
+/** Tool call ids Kiro reported `failed` after Unblock's `session/cancel`. */
 export function kiroFailedAfterCancel(transcript: ProviderReplayTranscript): Array<string> {
   const cancelIndex = transcript.entries.findIndex(
     (entry) => entry.type === "expect_outbound" && entry.label === "notification:session/cancel",
@@ -25,7 +25,7 @@ export function kiroFailedAfterCancel(transcript: ProviderReplayTranscript): Arr
   });
 }
 
-/** Kiro fails the sub-agent and its running command on cancel; ADE shows both interrupted. */
+/** Kiro fails the sub-agent and its running command on cancel; Unblock shows both interrupted. */
 export function assertKiroSubagentInterruptOutput(
   result: OrchestratorV2ScenarioResult,
   transcript: ProviderReplayTranscript,

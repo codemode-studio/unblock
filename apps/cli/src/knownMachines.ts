@@ -1,8 +1,8 @@
 import * as NodeFS from "node:fs/promises";
 import * as NodePath from "node:path";
 
-import { AccessLevel } from "@ade/contracts/caller";
-import { MachineId } from "@ade/contracts/machine";
+import { AccessLevel } from "@unblock/contracts/caller";
+import { MachineId } from "@unblock/contracts/machine";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
@@ -41,7 +41,7 @@ export class MachineNotKnown extends Schema.TaggedError<MachineNotKnown>()("Mach
   target: Schema.String,
 }) {
   override get message() {
-    return `No paired machine is called ${this.target}. Pair with it first: ade connect <address>.`;
+    return `No paired machine is called ${this.target}. Pair with it first: un connect <address>.`;
   }
 }
 

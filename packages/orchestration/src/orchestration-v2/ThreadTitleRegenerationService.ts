@@ -2,8 +2,8 @@
 // at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
-import { resolveProjectSettings } from "@ade/orchestration-shared/projectSettings";
-import { isAttachmentOnlyBootstrapPrompt } from "@ade/orchestration-shared/composerContextReferences";
+import { resolveProjectSettings } from "@unblock/orchestration-shared/projectSettings";
+import { isAttachmentOnlyBootstrapPrompt } from "@unblock/orchestration-shared/composerContextReferences";
 import {
   CommandId,
   type ChatAttachment,
@@ -14,7 +14,7 @@ import {
   type ServerSettingsError,
   TextGenerationError,
   type ThreadId,
-} from "@ade/orchestration-contracts";
+} from "@unblock/orchestration-contracts";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -32,7 +32,7 @@ import * as ProjectStore from "./ProjectStore.ts";
 import { forkInheritedRunOrdinals, ProjectionStoreThreadNotFoundError } from "./ProjectionStore.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 
-import { formatThreadTitleContext } from "@ade/provider-core/server/threadTitleContext";
+import { formatThreadTitleContext } from "@unblock/provider-core/server/threadTitleContext";
 
 export class ThreadTitleRegenerationService extends Context.Service<
   ThreadTitleRegenerationService,
@@ -51,7 +51,7 @@ export class ThreadTitleRegenerationService extends Context.Service<
       | ThreadManagementService.ThreadManagementProviderInstanceDisabledError
     >;
   }
->()("ade/orchestration-v2/ThreadTitleRegenerationService") {}
+>()("un/orchestration-v2/ThreadTitleRegenerationService") {}
 
 type Outcome =
   | { readonly status: "renamed"; readonly title: string }

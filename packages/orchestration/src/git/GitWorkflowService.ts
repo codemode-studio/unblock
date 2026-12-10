@@ -25,9 +25,9 @@ import {
   type VcsStatusInput,
   type VcsStatusLocalResult,
   type VcsStatusResult,
-} from "@ade/orchestration-contracts";
+} from "@unblock/orchestration-contracts";
 
-import { trimAsciiWhitespace } from "@ade/orchestration-contracts";
+import { trimAsciiWhitespace } from "@unblock/orchestration-contracts";
 import * as GitManager from "./GitManager.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
@@ -137,7 +137,7 @@ export class GitWorkflowService extends Context.Service<
       readonly newBranch: string;
     }) => Effect.Effect<{ readonly branch: string }, GitManagerServiceError>;
   }
->()("ade/git/GitWorkflowService") {}
+>()("un/git/GitWorkflowService") {}
 
 function nonRepositoryLocalStatus(): VcsStatusLocalResult {
   return {

@@ -10,7 +10,7 @@ import type * as Scope from "effect/Scope";
 import * as Tracer from "effect/Tracer";
 
 export class ServerActivation extends Context.Reference<Effect.Effect<void> | undefined>(
-  "ade/serverActivation",
+  "un/serverActivation",
   { defaultValue: () => undefined },
 ) {}
 

@@ -2,34 +2,34 @@
 // at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
-import type { ProjectThreadAwarenessV2Input } from "@ade/orchestration-shared/agentAwareness";
+import type { ProjectThreadAwarenessV2Input } from "@unblock/orchestration-shared/agentAwareness";
 import {
   isIntermediateCheckpointBaseline,
   findProviderHandoffAtRewindBoundary,
   applyOrchestrationV2ThreadVisit,
   pendingGuestMessageCount,
-} from "@ade/orchestration-contracts";
+} from "@unblock/orchestration-contracts";
 import { applyThreadPullRequestLinkUpdate } from "../sourceControl/threadPullRequests.ts";
 import { projectTurnItemForWire } from "./WireProjection.ts";
 import * as Digest from "effect/crypto/Digest";
 import * as Stream from "effect/Stream";
-import * as NodeSqliteClient from "@ade/orchestration-shared/nodeSqliteClient";
+import * as NodeSqliteClient from "@unblock/orchestration-shared/nodeSqliteClient";
 import { makeThreadFind } from "./ThreadFind.ts";
-import { unsentManualContinuationSource } from "@ade/orchestration-shared/orchestrationV2ManualContinuation";
-import { truncatedCommandNotificationPrefix } from "@ade/orchestration-shared/toolActivity";
+import { unsentManualContinuationSource } from "@unblock/orchestration-shared/orchestrationV2ManualContinuation";
+import { truncatedCommandNotificationPrefix } from "@unblock/orchestration-shared/toolActivity";
 import type {
   OrchestrationV2ThreadLinkMetadata,
   OrchestrationV2SearchThreadInput,
   OrchestrationV2SearchThreadResult,
   OrchestrationV2ThreadHistoryPage,
-} from "@ade/orchestration-contracts";
+} from "@unblock/orchestration-contracts";
 import {
   latestRootProviderFailure,
   latestUnheldRun,
   runRanAfter,
   threadErrorSummary,
   usageLimitRunPresentedAsLatest,
-} from "@ade/orchestration-shared/orchestrationV2ThreadError";
+} from "@unblock/orchestration-shared/orchestrationV2ThreadError";
 import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
 import {
   anchorsModelSwitch,
@@ -65,7 +65,7 @@ import type {
   ProviderThreadId,
   ProviderTurnId,
   RunAttemptId,
-} from "@ade/orchestration-contracts";
+} from "@unblock/orchestration-contracts";
 import {
   IDLE_COMPACTION_TEXT,
   idleCompactionOf,
@@ -99,13 +99,13 @@ import {
   NodeId,
   ProjectId,
   ProviderInstanceId,
-} from "@ade/orchestration-contracts";
-import { createOrchestrationV2TurnItemVisibility } from "@ade/orchestration-shared/orchestrationV2Timeline";
+} from "@unblock/orchestration-contracts";
+import { createOrchestrationV2TurnItemVisibility } from "@unblock/orchestration-shared/orchestrationV2Timeline";
 import {
   deriveBlockedOnThreadWait,
   derivePendingBackgroundWork,
   deriveRunningSubagentCount,
-} from "@ade/orchestration-shared/orchestrationV2PendingBackgroundWork";
+} from "@unblock/orchestration-shared/orchestrationV2PendingBackgroundWork";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -115,9 +115,9 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import type * as Statement from "effect/sql/Statement";
 
-import { MCP_APP_OUTPUT_KEY } from "@ade/orchestration-shared/mcpApp";
-import { isSameOrInsideProjectPath, normalizeProjectPathForComparison } from "@ade/orchestration-shared/path";
-import { TURN_FOLD_CLASSIFICATION_TEXT_MAX_CHARS } from "@ade/orchestration-shared/turnFoldReplies";
+import { MCP_APP_OUTPUT_KEY } from "@unblock/orchestration-shared/mcpApp";
+import { isSameOrInsideProjectPath, normalizeProjectPathForComparison } from "@unblock/orchestration-shared/path";
+import { TURN_FOLD_CLASSIFICATION_TEXT_MAX_CHARS } from "@unblock/orchestration-shared/turnFoldReplies";
 import { threadHtmlRenderAttachmentIds } from "../attachmentStore.ts";
 import { DELEGATED_TASK_MESSAGE_CONDITION } from "./delegatedTaskMessage.ts";
 import {
@@ -161,7 +161,7 @@ import {
   type ThreadHistoryPrefix,
   type TurnFoldCandidateRun,
 } from "./threadHistoryPaging.ts";
-import { routineSpan } from "@ade/orchestration-shared/observability";
+import { routineSpan } from "@unblock/orchestration-shared/observability";
 
 export class ProjectionStoreApplyEventError extends Schema.TaggedError<ProjectionStoreApplyEventError>()(
   "ProjectionStoreApplyEventError",
@@ -1053,7 +1053,7 @@ type ProjectionWindow = Omit<
 };
 
 export class ProjectionStoreV2 extends Context.Service<ProjectionStoreV2, ProjectionStoreV2Shape>()(
-  "ade/orchestration-v2/ProjectionStore/ProjectionStoreV2",
+  "un/orchestration-v2/ProjectionStore/ProjectionStoreV2",
 ) {}
 
 // The provider batch owns the writer, so no other write can change these rows before it commits.
@@ -1064,7 +1064,7 @@ export interface ProviderBatchProjection {
 }
 export class ProviderBatchProjectionState extends Context.Reference<
   ProviderBatchProjection | undefined
->("ade/orchestration-v2/ProjectionStore/ProviderBatchProjectionState", {
+>("un/orchestration-v2/ProjectionStore/ProviderBatchProjectionState", {
   defaultValue: () => undefined,
 }) {}
 
@@ -2067,7 +2067,7 @@ export function threadShellFromProjection(
         (left, right) =>
           DateTime.toEpochMillis(right.updatedAt) - DateTime.toEpochMillis(left.updatedAt),
       )[0] ?? null;
-  // ADE's own idle compactions stay out of the shell unless they fail, so thread lists,
+  // Unblock's own idle compactions stay out of the shell unless they fail, so thread lists,
   // notifications and the relay keep presenting the user's last turn.
   const runs = projection.runs.filter((run) => !isSilentRunForShell(run, projection));
   const latestRun =

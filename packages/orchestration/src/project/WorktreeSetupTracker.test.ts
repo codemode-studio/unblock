@@ -3,7 +3,7 @@
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
 import { describe, expect, it } from "@effect/vitest";
-import { ThreadId } from "@ade/orchestration-contracts";
+import { ThreadId } from "@unblock/orchestration-contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";

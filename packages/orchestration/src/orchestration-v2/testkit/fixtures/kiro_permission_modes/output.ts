@@ -3,7 +3,7 @@
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
 import { assert } from "@effect/vitest";
-import type { ProviderReplayTranscript } from "@ade/orchestration-contracts";
+import type { ProviderReplayTranscript } from "@unblock/orchestration-contracts";
 
 import type { OrchestratorV2ScenarioResult } from "../../OrchestratorScenario.ts";
 import {
@@ -103,7 +103,7 @@ export function assertKiroSupervisedWriteOutput(
 
 /**
  * Full access keeps Kiro's Autopilot on, so Kiro skips its review of changes.
- * It still asks the client before the write, and ADE answers that by policy
+ * It still asks the client before the write, and Unblock answers that by policy
  * without involving the user.
  */
 export function assertKiroFullAccessWriteOutput(

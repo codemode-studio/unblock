@@ -1,5 +1,5 @@
-import { Theme as ThemeSchema, ThemeId } from "@ade/contracts/theme";
-import { Command, Extension, Setting, Theme } from "@ade/sdk";
+import { Theme as ThemeSchema, ThemeId } from "@unblock/contracts/theme";
+import { Command, Extension, Setting, Theme } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 

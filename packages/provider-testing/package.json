@@ -1,5 +1,5 @@
 {
-  "name": "@ade/provider-testing",
+  "name": "@unblock/provider-testing",
   "private": true,
   "type": "module",
   "exports": {
@@ -10,9 +10,9 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@ade/orchestration-contracts": "workspace:*",
-    "@ade/orchestration-shared": "workspace:*",
     "@effect/platform-node": "catalog:",
+    "@unblock/orchestration-contracts": "workspace:*",
+    "@unblock/orchestration-shared": "workspace:*",
     "effect": "catalog:"
   },
   "devDependencies": {

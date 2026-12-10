@@ -312,18 +312,6 @@ importers:
 
   apps/cli:
     dependencies:
-      '@ade/client':
-        specifier: workspace:*
-        version: link:../../packages/client
-      '@ade/contracts':
-        specifier: workspace:*
-        version: link:../../packages/contracts
-      '@ade/kernel':
-        specifier: workspace:*
-        version: link:../../packages/kernel
-      '@ade/sdk':
-        specifier: workspace:*
-        version: link:../../packages/sdk
       '@effect/platform-node':
         specifier: 'catalog:'
         version: 4.2.1(effect@4.2.1)(redis@6.4.0)
@@ -336,6 +324,18 @@ importers:
       '@types/ws':
         specifier: 'catalog:'
         version: 8.18.2
+      '@unblock/client':
+        specifier: workspace:*
+        version: link:../../packages/client
+      '@unblock/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+      '@unblock/kernel':
+        specifier: workspace:*
+        version: link:../../packages/kernel
+      '@unblock/sdk':
+        specifier: workspace:*
+        version: link:../../packages/sdk
       effect:
         specifier: 'catalog:'
         version: 4.2.1
@@ -346,13 +346,13 @@ importers:
         specifier: 'catalog:'
         version: 8.23.1
     devDependencies:
-      '@ade/extension-threads':
+      '@unblock/extension-threads':
         specifier: workspace:*
         version: link:../../extensions/threads
-      '@ade/orchestration':
+      '@unblock/orchestration':
         specifier: workspace:*
         version: link:../../packages/orchestration
-      '@ade/orchestration-contracts':
+      '@unblock/orchestration-contracts':
         specifier: workspace:*
         version: link:../../packages/orchestration-contracts
       vite-plus:
@@ -361,22 +361,22 @@ importers:
 
   extensions/agent-claude:
     dependencies:
-      '@ade/extension-threads':
+      '@unblock/extension-threads':
         specifier: workspace:*
         version: link:../threads
-      '@ade/orchestration':
+      '@unblock/orchestration':
         specifier: workspace:*
         version: link:../../packages/orchestration
-      '@ade/orchestration-contracts':
+      '@unblock/orchestration-contracts':
         specifier: workspace:*
         version: link:../../packages/orchestration-contracts
-      '@ade/orchestration-shared':
+      '@unblock/orchestration-shared':
         specifier: workspace:*
         version: link:../../packages/orchestration-shared
-      '@ade/provider-core':
+      '@unblock/provider-core':
         specifier: workspace:*
         version: link:../../packages/provider-core
-      '@ade/sdk':
+      '@unblock/sdk':
         specifier: workspace:*
         version: link:../../packages/sdk
       effect:
@@ -398,10 +398,10 @@ importers:
 
   extensions/extensions:
     dependencies:
-      '@ade/contracts':
+      '@unblock/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
-      '@ade/sdk':
+      '@unblock/sdk':
         specifier: workspace:*
         version: link:../../packages/sdk
       effect:
@@ -417,10 +417,10 @@ importers:
 
   extensions/machines:
     dependencies:
-      '@ade/contracts':
+      '@unblock/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
-      '@ade/sdk':
+      '@unblock/sdk':
         specifier: workspace:*
         version: link:../../packages/sdk
       effect:
@@ -436,10 +436,10 @@ importers:
 
   extensions/settings:
     dependencies:
-      '@ade/contracts':
+      '@unblock/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
-      '@ade/sdk':
+      '@unblock/sdk':
         specifier: workspace:*
         version: link:../../packages/sdk
       effect:
@@ -455,10 +455,10 @@ importers:
 
   extensions/themes:
     dependencies:
-      '@ade/contracts':
+      '@unblock/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
-      '@ade/sdk':
+      '@unblock/sdk':
         specifier: workspace:*
         version: link:../../packages/sdk
       effect:
@@ -474,22 +474,22 @@ importers:
 
   extensions/threads:
     dependencies:
-      '@ade/contracts':
+      '@unblock/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
-      '@ade/orchestration':
+      '@unblock/orchestration':
         specifier: workspace:*
         version: link:../../packages/orchestration
-      '@ade/orchestration-contracts':
+      '@unblock/orchestration-contracts':
         specifier: workspace:*
         version: link:../../packages/orchestration-contracts
-      '@ade/orchestration-shared':
+      '@unblock/orchestration-shared':
         specifier: workspace:*
         version: link:../../packages/orchestration-shared
-      '@ade/provider-core':
+      '@unblock/provider-core':
         specifier: workspace:*
         version: link:../../packages/provider-core
-      '@ade/sdk':
+      '@unblock/sdk':
         specifier: workspace:*
         version: link:../../packages/sdk
       effect:
@@ -505,7 +505,7 @@ importers:
 
   packages/client:
     dependencies:
-      '@ade/contracts':
+      '@unblock/contracts':
         specifier: workspace:*
         version: link:../contracts
       effect:
@@ -563,10 +563,10 @@ importers:
 
   packages/kernel:
     dependencies:
-      '@ade/contracts':
+      '@unblock/contracts':
         specifier: workspace:*
         version: link:../contracts
-      '@ade/sdk':
+      '@unblock/sdk':
         specifier: workspace:*
         version: link:../sdk
       effect:
@@ -591,27 +591,27 @@ importers:
 
   packages/orchestration:
     dependencies:
-      '@ade/effect-acp':
-        specifier: workspace:*
-        version: link:../effect-acp
-      '@ade/effect-codex-app-server':
-        specifier: workspace:*
-        version: link:../effect-codex-app-server
-      '@ade/orchestration-contracts':
-        specifier: workspace:*
-        version: link:../orchestration-contracts
-      '@ade/orchestration-shared':
-        specifier: workspace:*
-        version: link:../orchestration-shared
-      '@ade/provider-core':
-        specifier: workspace:*
-        version: link:../provider-core
-      '@ade/source-control-definitions':
-        specifier: workspace:*
-        version: link:../source-control-definitions
       '@anthropic-ai/claude-agent-sdk':
         specifier: 'catalog:'
         version: 0.3.321(@anthropic-ai/sdk@0.93.0(zod@4.6.7))(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))(zod@4.6.7)
+      '@unblock/effect-acp':
+        specifier: workspace:*
+        version: link:../effect-acp
+      '@unblock/effect-codex-app-server':
+        specifier: workspace:*
+        version: link:../effect-codex-app-server
+      '@unblock/orchestration-contracts':
+        specifier: workspace:*
+        version: link:../orchestration-contracts
+      '@unblock/orchestration-shared':
+        specifier: workspace:*
+        version: link:../orchestration-shared
+      '@unblock/provider-core':
+        specifier: workspace:*
+        version: link:../provider-core
+      '@unblock/source-control-definitions':
+        specifier: workspace:*
+        version: link:../source-control-definitions
       diff:
         specifier: 'catalog:'
         version: 8.0.3
@@ -622,9 +622,6 @@ importers:
         specifier: 'catalog:'
         version: 2.9.0
     devDependencies:
-      '@ade/provider-testing':
-        specifier: workspace:*
-        version: link:../provider-testing
       '@effect/platform-node':
         specifier: 'catalog:'
         version: 4.2.1(effect@4.2.1)(redis@6.4.0)
@@ -634,6 +631,9 @@ importers:
       '@types/node':
         specifier: 'catalog:'
         version: 24.12.4
+      '@unblock/provider-testing':
+        specifier: workspace:*
+        version: link:../provider-testing
       typescript:
         specifier: 'catalog:'
         version: 7.0.2
@@ -662,7 +662,7 @@ importers:
 
   packages/orchestration-shared:
     dependencies:
-      '@ade/orchestration-contracts':
+      '@unblock/orchestration-contracts':
         specifier: workspace:*
         version: link:../orchestration-contracts
       effect:
@@ -753,10 +753,10 @@ importers:
 
   packages/provider-core:
     dependencies:
-      '@ade/orchestration-contracts':
+      '@unblock/orchestration-contracts':
         specifier: workspace:*
         version: link:../orchestration-contracts
-      '@ade/orchestration-shared':
+      '@unblock/orchestration-shared':
         specifier: workspace:*
         version: link:../orchestration-shared
       effect:
@@ -781,15 +781,15 @@ importers:
 
   packages/provider-testing:
     dependencies:
-      '@ade/orchestration-contracts':
-        specifier: workspace:*
-        version: link:../orchestration-contracts
-      '@ade/orchestration-shared':
-        specifier: workspace:*
-        version: link:../orchestration-shared
       '@effect/platform-node':
         specifier: 'catalog:'
         version: 4.2.1(effect@4.2.1)(redis@6.4.0)
+      '@unblock/orchestration-contracts':
+        specifier: workspace:*
+        version: link:../orchestration-contracts
+      '@unblock/orchestration-shared':
+        specifier: workspace:*
+        version: link:../orchestration-shared
       effect:
         specifier: 'catalog:'
         version: 4.2.1
@@ -809,7 +809,7 @@ importers:
 
   packages/sdk:
     dependencies:
-      '@ade/contracts':
+      '@unblock/contracts':
         specifier: workspace:*
         version: link:../contracts
       effect:

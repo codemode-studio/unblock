@@ -1,6 +1,6 @@
 import * as NodeOS from "node:os";
 
-import { AccessLevel, type Caller } from "@ade/contracts/caller";
+import { AccessLevel, type Caller } from "@unblock/contracts/caller";
 import {
   AccessEvent,
   DeviceId,
@@ -12,8 +12,8 @@ import {
   PairingCode,
   PendingRequest,
   RequestId,
-} from "@ade/contracts/machine";
-import { Command, Extension, Machine, Setting, Stream } from "@ade/sdk";
+} from "@unblock/contracts/machine";
+import { Command, Extension, Machine, Setting, Stream } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Result from "effect/Result";

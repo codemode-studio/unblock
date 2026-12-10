@@ -2,9 +2,9 @@
 // at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/provider-core/LICENSE-T3CODE.
 
-import type { ChatAttachment } from "@ade/orchestration-contracts";
-import { assistantCitationsToPlainText } from "@ade/orchestration-shared/assistantCitations";
-import { isAttachmentOnlyBootstrapPrompt } from "@ade/orchestration-shared/composerContextReferences";
+import type { ChatAttachment } from "@unblock/orchestration-contracts";
+import { assistantCitationsToPlainText } from "@unblock/orchestration-shared/assistantCitations";
+import { isAttachmentOnlyBootstrapPrompt } from "@unblock/orchestration-shared/composerContextReferences";
 
 export type ThreadTitleMessage = {
   readonly role: "user" | "assistant" | "system" | "reasoning";

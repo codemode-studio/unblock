@@ -6,7 +6,7 @@ import {
   type PullRequestCheck,
   PullRequestComment,
   ThreadPullRequestWatch,
-} from "@ade/orchestration-contracts";
+} from "@unblock/orchestration-contracts";
 import { assert, describe, it } from "@effect/vitest";
 
 import {

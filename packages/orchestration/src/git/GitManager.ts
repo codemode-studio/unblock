@@ -1,7 +1,7 @@
 // Stand-in for T3 Code's apps/server/src/git/GitManager.ts at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
 // Worktrees only: creation in the worktrees folder the settings name, without the copy-on-write cache or a
 // code host to tell the base branch to. Submodules follow the settings' worktreeSubmodules alone, never a
-// project's ade.json, and stay empty when it is unset. Status, commits, pushes and pull requests are not in this build.
+// project's unblock.json, and stay empty when it is unset. Status, commits, pushes and pull requests are not in this build.
 
 import {
   GitManagerError,
@@ -12,7 +12,7 @@ import {
   type VcsStatusInput,
   type VcsStatusLocalResult,
   type VcsStatusResult,
-} from "@ade/orchestration-contracts";
+} from "@unblock/orchestration-contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -46,7 +46,7 @@ export class GitManager extends Context.Service<
     readonly invalidateRemoteStatus: (cwd: string) => Effect.Effect<void, never>;
     readonly invalidateStatus: (cwd: string) => Effect.Effect<void, never>;
   }
->()("ade/git/GitManager") {}
+>()("un/git/GitManager") {}
 
 const noStatus = (operation: string, cwd: string) =>
   Effect.fail(

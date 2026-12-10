@@ -27,7 +27,7 @@ export class CheckoutCloneError extends Schema.TaggedError<CheckoutCloneError>()
  */
 export const CheckoutCloner = Context.Reference<
   ((source: string, destination: string) => Effect.Effect<void, CheckoutCloneError>) | undefined
->("ade/vcs/CheckoutCloner", { defaultValue: () => undefined });
+>("un/vcs/CheckoutCloner", { defaultValue: () => undefined });
 
 /** No folder clone in this build: upstream's is macOS `clonefile(2)` through the native `ffi-rs`. */
 export const layer = Layer.succeed(CheckoutCloner, undefined);

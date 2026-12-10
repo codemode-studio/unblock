@@ -1,8 +1,14 @@
 import * as NodeCrypto from "node:crypto";
 
-import type { Caller } from "@ade/contracts/caller";
-import { ExtensionId } from "@ade/contracts/extension";
-import { type AccessEvent, DeviceId, MachineId, type Open, phraseOf } from "@ade/contracts/machine";
+import type { Caller } from "@unblock/contracts/caller";
+import { ExtensionId } from "@unblock/contracts/extension";
+import {
+  type AccessEvent,
+  DeviceId,
+  MachineId,
+  type Open,
+  phraseOf,
+} from "@unblock/contracts/machine";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -155,7 +161,7 @@ describe("Devices", () => {
         const again = yield* tried(phone, { _tag: "Redeem", code, name: "phone" });
         const unknown = yield* tried(phone, {
           _tag: "Redeem",
-          code: `ade1-${fingerprint}-${"a".repeat(16)}`,
+          code: `un1-${fingerprint}-${"a".repeat(16)}`,
           name: "phone",
         });
         const bound = yield* service.pair({ level: "auto", by: owner, forDevice: laptop.key });

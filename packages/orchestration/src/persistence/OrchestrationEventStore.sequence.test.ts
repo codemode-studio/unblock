@@ -2,7 +2,7 @@
 // at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
-import { CommandId, EventId, ProviderSessionId, ThreadId } from "@ade/orchestration-contracts";
+import { CommandId, EventId, ProviderSessionId, ThreadId } from "@unblock/orchestration-contracts";
 import { assert, it } from "@effect/vitest";
 import * as Arr from "effect/Array";
 import * as DateTime from "effect/DateTime";

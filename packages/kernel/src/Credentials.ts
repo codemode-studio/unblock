@@ -1,6 +1,6 @@
-import type { Caller } from "@ade/contracts/caller";
-import type { ExtensionId, ExtensionManifest } from "@ade/contracts/extension";
-import { Credentials as Sdk } from "@ade/sdk";
+import type { Caller } from "@unblock/contracts/caller";
+import type { ExtensionId, ExtensionManifest } from "@unblock/contracts/extension";
+import { Credentials as Sdk } from "@unblock/sdk";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Base64Url from "effect/encoding/Base64Url";
@@ -46,7 +46,7 @@ export class Credentials extends Context.Service<
       readonly manifest: ExtensionManifest;
     }) => Sdk.Credentials["Service"];
   }
->()("ade/kernel/Credentials") {}
+>()("unblock/kernel/Credentials") {}
 
 const allowed = (
   extension: { readonly id: ExtensionId; readonly manifest: ExtensionManifest },

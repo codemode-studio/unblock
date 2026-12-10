@@ -12,7 +12,7 @@ import {
   ProviderInstanceId,
   type RunId,
   ThreadId,
-} from "@ade/orchestration-contracts";
+} from "@unblock/orchestration-contracts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -117,7 +117,7 @@ const withRuntime = <A, E>(
         type: "thread.create",
         commandId: CommandId.make("create"),
         threadId,
-        projectId: ProjectId.make("project:ade"),
+        projectId: ProjectId.make("project:un"),
         title: "First slice",
         modelSelection,
         runtimeMode: "full-access",

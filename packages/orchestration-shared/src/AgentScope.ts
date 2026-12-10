@@ -46,7 +46,7 @@ export interface AgentScopeShape {
 }
 
 export interface AgentControlGroups {
-  /** Relative to the cgroup root, such as `/user.slice/.../app-ade-agents.slice`. */
+  /** Relative to the cgroup root, such as `/user.slice/.../app-unblock-agents.slice`. */
   readonly slice: string;
   readonly scopes: ReadonlyArray<{
     readonly path: string;
@@ -66,7 +66,7 @@ export interface AgentScopeCommand {
   readonly shell?: string | undefined;
 }
 
-export const AgentScope = Context.Reference<AgentScopeShape>("@ade/orchestration-shared/AgentScope", {
+export const AgentScope = Context.Reference<AgentScopeShape>("@unblock/orchestration-shared/AgentScope", {
   defaultValue: () => ({
     wrap: ({ command, args }) => Effect.succeed({ command, args }),
     oomKilled: () => Effect.succeed(false),
@@ -78,7 +78,7 @@ export const AgentScope = Context.Reference<AgentScopeShape>("@ade/orchestration
 });
 
 export const AgentScopeThreadId = Context.Reference<string | undefined>(
-  "@ade/orchestration-shared/AgentScope/ThreadId",
+  "@unblock/orchestration-shared/AgentScope/ThreadId",
   { defaultValue: () => undefined },
 );
 
@@ -129,14 +129,14 @@ export function agentScopeCommand(input: {
 }): AgentScopeCommand {
   const { command, args, scope, shell = DEFAULT_SHELL } = input;
   if (scope === undefined) {
-    return { command: shell, args: ["-c", LAUNCH_SCRIPT, "ade-agent", command, ...args], shell };
+    return { command: shell, args: ["-c", LAUNCH_SCRIPT, "un-agent", command, ...args], shell };
   }
   return {
     command: shell,
     args: [
       "-c",
       SCOPED_LAUNCH_SCRIPT,
-      "ade-agent",
+      "un-agent",
       scope.runtimeDir,
       scope.systemdRun,
       "--user",

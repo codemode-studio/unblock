@@ -4,8 +4,8 @@
  
  const GUEST_SHARE_CREATE_MESSAGES = {
    disabled: "Guest links are off. Turn them on in Settings > Labs.",
--  connect_unavailable: "Guest links need a running ADE Connect tunnel.",
-+  connect_unavailable: "Guest links need a relay, which ADE does not have yet.",
+-  connect_unavailable: "Guest links need a running Unblock Connect tunnel.",
++  connect_unavailable: "Guest links need a relay, which Unblock does not have yet.",
    thread_unavailable: "This thread cannot be shared.",
    read_failed: "Failed to read the shared thread.",
    changed: "The guest link changed while it was being created.",

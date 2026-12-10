@@ -4,7 +4,7 @@
 
 /** Shared ranking keeps command palettes and MCP thread search consistent across surfaces. */
 
-import type { OrchestrationV2ThreadOpens } from "@ade/orchestration-contracts";
+import type { OrchestrationV2ThreadOpens } from "@unblock/orchestration-contracts";
 
 import { WORKTREE_BRANCH_PREFIX } from "./git.ts";
 
@@ -1412,16 +1412,16 @@ export interface SearchMatchHint {
   readonly ranges: ReadonlyArray<SearchRange>;
 }
 
-// Most threads' branches start with the app's own worktree prefix ("ade/", or
-// "ade-<hex>" when an "ade" branch blocks nested refs), so
-// "ade connect" would match nearly every thread.
-// Only before more text, so typing "ade/" does not empty the list for a keystroke.
+// Most threads' branches start with the app's own worktree prefix ("un/", or
+// "un-<hex>" when an "un" branch blocks nested refs), so
+// "un connect" would match nearly every thread.
+// Only before more text, so typing "un/" does not empty the list for a keystroke.
 const WORKTREE_BRANCH_PREFIX_PATTERN = new RegExp(
-  `^(?:(?:${WORKTREE_BRANCH_PREFIX}|ade)/(?=\\S)|${WORKTREE_BRANCH_PREFIX}-(?=[0-9a-f]{8}$))`,
+  `^(?:(?:${WORKTREE_BRANCH_PREFIX}|un)/(?=\\S)|${WORKTREE_BRANCH_PREFIX}-(?=[0-9a-f]{8}$))`,
 );
 
 // The flat prefix anywhere in a query, while its hex is still being typed, so
-// "ade-abcd" and "connect ade-abcd1234" still reach the stripped branch field.
+// "un-abcd" and "connect un-abcd1234" still reach the stripped branch field.
 const FLAT_BRANCH_QUERY_PREFIX_PATTERN = new RegExp(
   `(^| )${WORKTREE_BRANCH_PREFIX}-(?=[0-9a-f]{1,8}(?: |$))`,
   "g",

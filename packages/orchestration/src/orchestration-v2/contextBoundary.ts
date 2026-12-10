@@ -6,7 +6,7 @@ import type {
   OrchestrationV2Run,
   OrchestrationV2ThreadProjection,
   ScheduledTaskId,
-} from "@ade/orchestration-contracts";
+} from "@unblock/orchestration-contracts";
 
 import { cancelledBeforeStart } from "./RestartBackgroundNote.ts";
 

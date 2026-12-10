@@ -10,11 +10,11 @@ import type {
   OrchestrationV2TurnItem,
   ThreadId,
   ThreadPullRequestLink,
-} from "@ade/orchestration-contracts";
-import { isOrchestrationV2WorkActive } from "@ade/orchestration-contracts";
+} from "@unblock/orchestration-contracts";
+import { isOrchestrationV2WorkActive } from "@unblock/orchestration-contracts";
 import * as Predicate from "effect/Predicate";
 
-import { resolveAdeMcpToolId } from "./adeMcpToolPresentation.ts";
+import { resolveUnblockMcpToolId } from "./unblockMcpToolPresentation.ts";
 
 const BACKGROUND_TURN_ITEM_TYPES = new Set<OrchestrationV2TurnItem["type"]>([
   "command_execution",
@@ -75,9 +75,9 @@ export function deriveBlockedOnThreadWait(input: {
       continue;
     }
     if (item.type !== "dynamic_tool") return false;
-    const tool = resolveAdeMcpToolId(item.toolName);
+    const tool = resolveUnblockMcpToolId(item.toolName);
     if (
-      tool !== "ade_thread_wait" &&
+      tool !== "un_thread_wait" &&
       !(
         tool === "delegate_task" &&
         Predicate.isObject(item.input) &&

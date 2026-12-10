@@ -7,9 +7,9 @@ import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
-import { OrchestrationWorkflowFileError } from "@ade/orchestration-contracts";
+import { OrchestrationWorkflowFileError } from "@unblock/orchestration-contracts";
 import * as Effect from "effect/Effect";
-import * as HostProcess from "@ade/orchestration-shared/HostProcess";
+import * as HostProcess from "@unblock/orchestration-shared/HostProcess";
 
 export interface WorkflowFileIdentity {
   readonly dev: number;

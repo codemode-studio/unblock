@@ -7,12 +7,12 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
-import type { ChatAttachment } from "@ade/orchestration-contracts";
+import type { ChatAttachment } from "@unblock/orchestration-contracts";
 import {
   htmlRenderFromToolItem,
   mcpAppFromToolItem,
   previewRecordingIdFromToolItem,
-} from "@ade/orchestration-shared/toolOutput";
+} from "@unblock/orchestration-shared/toolOutput";
 
 import {
   normalizeAttachmentRelativePath,

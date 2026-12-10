@@ -3,7 +3,7 @@
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
 import { assert } from "@effect/vitest";
-import type { ProviderReplayTranscript } from "@ade/orchestration-contracts";
+import type { ProviderReplayTranscript } from "@unblock/orchestration-contracts";
 
 import type { OrchestratorV2ScenarioResult } from "../../OrchestratorScenario.ts";
 import {
@@ -16,7 +16,7 @@ import {
 } from "../shared.ts";
 import { kiroFailedAfterCancel } from "../kiro_subagent_interrupt/output.ts";
 
-/** Tool call ids Kiro reported `in_progress` before ADE's `session/cancel`. */
+/** Tool call ids Kiro reported `in_progress` before Unblock's `session/cancel`. */
 function kiroRunningBeforeCancel(transcript: ProviderReplayTranscript): Set<string> {
   const cancelIndex = transcript.entries.findIndex(
     (entry) => entry.type === "expect_outbound" && entry.label === "notification:session/cancel",
@@ -32,7 +32,7 @@ function kiroRunningBeforeCancel(transcript: ProviderReplayTranscript): Set<stri
   );
 }
 
-/** Stop reaches Kiro while its command runs; Kiro fails it and ADE shows it interrupted. */
+/** Stop reaches Kiro while its command runs; Kiro fails it and Unblock shows it interrupted. */
 export function assertTurnInterruptMidToolKiroOutput(
   result: OrchestratorV2ScenarioResult,
   transcript: ProviderReplayTranscript,

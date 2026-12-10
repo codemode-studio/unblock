@@ -32,7 +32,7 @@ import {
   ServerSettingsError,
   ThreadId,
   TurnItemId,
-} from "@ade/orchestration-contracts";
+} from "@unblock/orchestration-contracts";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Exit from "effect/Exit";
@@ -48,7 +48,7 @@ import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
-import { CodexAppServerRequestError } from "@ade/effect-codex-app-server/errors";
+import { CodexAppServerRequestError } from "@unblock/effect-codex-app-server/errors";
 import { SqlError, classifySqliteError } from "effect/sql/SqlError";
 
 import { toPersistenceSqlError } from "../persistence/Errors.ts";
@@ -56,8 +56,8 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as CheckpointService from "./CheckpointService.ts";
 import type { PendingOrchestrationEffectV2 } from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
-import * as IdAllocator from "@ade/provider-core/server/IdAllocator";
-import * as ProviderAdapter from "@ade/provider-core/server/ProviderAdapter";
+import * as IdAllocator from "@unblock/provider-core/server/IdAllocator";
+import * as ProviderAdapter from "@unblock/provider-core/server/ProviderAdapter";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderCommitBatch from "./ProviderCommitBatch.ts";
 import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
@@ -2901,7 +2901,7 @@ it.effect("fails the run when a released session's interrupt exits interrupted",
               new ProviderAdapter.ProviderAdapterEventStreamError({
                 driver,
                 providerSessionId: ProviderSessionId.make(`session:${key}`),
-                raisedByAde: true,
+                raisedByUnblock: true,
                 cause: "Provider sign-in changed.",
               }),
             ),
@@ -2917,13 +2917,13 @@ it.effect("fails the run when a released session's interrupt exits interrupted",
 
 it.effect.each([
   { ended: true },
-  // ADE ending the stream proves no dead runtime; Stop settles the work it releases.
-  { ended: false, raisedByAde: true },
+  // Unblock ending the stream proves no dead runtime; Stop settles the work it releases.
+  { ended: false, raisedByUnblock: true },
   // A Stop that already settled the subagent keeps its result.
   { ended: false, stopped: true },
 ] as const)(
   "ends a subagent that outlived its root when the provider stream fails (%o)",
-  ({ ended, raisedByAde, stopped }) =>
+  ({ ended, raisedByUnblock, stopped }) =>
     Effect.gen(function* () {
       const providerInstanceId = ProviderInstanceId.make("codex");
       const { finalEvents } = yield* captureRootRunTermination({
@@ -2962,7 +2962,7 @@ it.effect.each([
                   providerSessionId: ProviderSessionId.make(
                     "session:stream-error-outlived-subagent",
                   ),
-                  ...(raisedByAde === undefined ? {} : { raisedByAde }),
+                  ...(raisedByUnblock === undefined ? {} : { raisedByUnblock }),
                   cause: "provider process exited",
                 }),
               ),

@@ -1,5 +1,5 @@
 {
-  "name": "@ade/monorepo",
+  "name": "@unblock/monorepo",
   "private": true,
   "type": "module",
   "scripts": {
@@ -8,7 +8,7 @@
     "lint": "vp lint",
     "test": "vp run -r --cache test",
     "typecheck": "vp run -r --cache typecheck",
-    "ade": "ADE_HOME=${ADE_HOME:-$PWD/.scratch/home} node apps/cli/src/main.ts",
+    "un": "UNBLOCK_HOME=${UNBLOCK_HOME:-$PWD/.scratch/home} node apps/cli/src/main.ts",
     "port": "node scripts/port.ts"
   },
   "devDependencies": {

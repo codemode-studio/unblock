@@ -8,10 +8,10 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
-import type { ThreadId } from "@ade/orchestration-contracts";
-import type * as ProviderEventLoggers from "@ade/provider-core/server/ProviderEventLoggers";
-import { makeAsyncRotatingFileSink, rotationSidecarBase } from "@ade/orchestration-shared/logging";
-import { errorTag } from "@ade/orchestration-shared/observability";
+import type { ThreadId } from "@unblock/orchestration-contracts";
+import type * as ProviderEventLoggers from "@unblock/provider-core/server/ProviderEventLoggers";
+import { makeAsyncRotatingFileSink, rotationSidecarBase } from "@unblock/orchestration-shared/logging";
+import { errorTag } from "@unblock/orchestration-shared/observability";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

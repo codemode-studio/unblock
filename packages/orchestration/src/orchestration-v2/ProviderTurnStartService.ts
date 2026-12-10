@@ -2,11 +2,11 @@
 // at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
-import { WORKSPACE_MISSING_ERROR_CODE, missingWorkspaceMessage } from "@ade/orchestration-contracts";
+import { WORKSPACE_MISSING_ERROR_CODE, missingWorkspaceMessage } from "@unblock/orchestration-contracts";
 import { classifyCodexManagedError } from "../provider/CodexManagedErrors.ts";
-import { modelSelectionsEqual } from "@ade/orchestration-shared/model";
-import { projectComposerContextForProvider } from "@ade/orchestration-shared/composerContextReferences";
-import { expandAssistantCitationsForProvider } from "@ade/orchestration-shared/assistantCitations";
+import { modelSelectionsEqual } from "@unblock/orchestration-shared/model";
+import { projectComposerContextForProvider } from "@unblock/orchestration-shared/composerContextReferences";
+import { expandAssistantCitationsForProvider } from "@unblock/orchestration-shared/assistantCitations";
 import {
   CommandId,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
@@ -29,7 +29,7 @@ import {
   RunAttemptId,
   NodeId,
   ThreadId,
-} from "@ade/orchestration-contracts";
+} from "@unblock/orchestration-contracts";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -41,7 +41,7 @@ import * as Path from "effect/Path";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
-import * as EffectAcpErrors from "@ade/effect-acp/errors";
+import * as EffectAcpErrors from "@unblock/effect-acp/errors";
 
 import * as ServerConfig from "../config.ts";
 import {
@@ -73,23 +73,23 @@ import {
   contextUsageForHandoff,
   historicalMessage,
   latestNativeContextUsage,
-} from "@ade/provider-core/server/handoffBudget";
+} from "@unblock/provider-core/server/handoffBudget";
 import {
   deliverContextHandoffs,
   isSlashCommandMessage,
   withInlineContext,
 } from "./ContextHandoffDelivery.ts";
 import { isProviderCommand, outputInstructions } from "./runOutput.ts";
-import * as ProviderAdapter from "@ade/provider-core/server/ProviderAdapter";
-import * as IdAllocator from "@ade/provider-core/server/IdAllocator";
+import * as ProviderAdapter from "@unblock/provider-core/server/ProviderAdapter";
+import * as IdAllocator from "@unblock/provider-core/server/IdAllocator";
 import * as ProjectionStore from "./ProjectionStore.ts";
-import { unsentManualContinuationSource } from "@ade/orchestration-shared/orchestrationV2ManualContinuation";
+import { unsentManualContinuationSource } from "@unblock/orchestration-shared/orchestrationV2ManualContinuation";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import {
   ContextHandoffBackgroundWorkError,
   knownProviderFailureMessage,
   makeProviderFailure,
-} from "@ade/provider-core/server/failure";
+} from "@unblock/provider-core/server/failure";
 import * as RunExecutionService from "./RunExecutionService.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
@@ -369,7 +369,7 @@ export const isProviderTurnStartRunStateMissingError = Schema.is(
 const RESUME_PROMPT = "Continue where you left off.";
 
 const START_GAVE_UP_MESSAGE =
-  "ADE could not start this turn. Send the message again; if it keeps failing, check the server logs.";
+  "Unblock could not start this turn. Send the message again; if it keeps failing, check the server logs.";
 
 const startFailureMessage = (error: Error): string => {
   const nestedCause = "cause" in error ? error.cause : undefined;
@@ -401,7 +401,7 @@ export interface ProviderTurnStartServiceV2Shape {
 export class ProviderTurnStartServiceV2 extends Context.Service<
   ProviderTurnStartServiceV2,
   ProviderTurnStartServiceV2Shape
->()("ade/orchestration-v2/ProviderTurnStartService/ProviderTurnStartServiceV2") {}
+>()("un/orchestration-v2/ProviderTurnStartService/ProviderTurnStartServiceV2") {}
 
 export const layer: Layer.Layer<
   ProviderTurnStartServiceV2,

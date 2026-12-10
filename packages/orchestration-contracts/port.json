@@ -7,9 +7,9 @@
     "clone": "refs/src/t3code"
   },
   "specifiers": {
-    "@t3tools/contracts": "@ade/orchestration-contracts",
-    "@t3tools/shared": "@ade/orchestration-shared",
-    "@t3tools/provider-core": "@ade/provider-core"
+    "@t3tools/contracts": "@unblock/orchestration-contracts",
+    "@t3tools/shared": "@unblock/orchestration-shared",
+    "@t3tools/provider-core": "@unblock/provider-core"
   },
   "renames": [
     {
@@ -18,79 +18,87 @@
     },
     {
       "from": "@t3tools/contracts\\b",
-      "to": "@ade/orchestration-contracts"
+      "to": "@unblock/orchestration-contracts"
     },
     {
       "from": "@t3tools/shared\\b",
-      "to": "@ade/orchestration-shared"
+      "to": "@unblock/orchestration-shared"
     },
     {
       "from": "@t3tools/provider-core\\b",
-      "to": "@ade/provider-core"
+      "to": "@unblock/provider-core"
     },
     {
       "from": "\\bt3(\\\\?\\.)codes\\b",
-      "to": "ade$1invalid"
+      "to": "unblock$1invalid"
     },
     {
       "from": "T3[- ]Code",
-      "to": "ADE"
+      "to": "Unblock"
     },
     {
       "from": "T3[-_]code",
-      "to": "ADE"
+      "to": "Unblock"
     },
     {
       "from": "(?<![A-Za-z0-9])t3\\[-_ ?\\]\\??code",
-      "to": "ade"
+      "to": "un(?:block)?"
     },
     {
       "from": "(?<![A-Za-z0-9])t3[-_]code",
-      "to": "ade"
+      "to": "un"
     },
     {
       "from": "(?<![A-Za-z0-9])T3Tools(?=/)",
-      "to": "Ade"
+      "to": "Unblock"
     },
     {
       "from": "(?<![A-Za-z0-9@])t3tools(?=/)",
-      "to": "ade"
+      "to": "unblock"
     },
     {
       "from": "T3Code",
-      "to": "Ade"
+      "to": "Unblock"
     },
     {
       "from": "(?<![A-Za-z0-9])t3Code",
-      "to": "ade"
+      "to": "unblock"
+    },
+    {
+      "from": "(?<=refs/)t3code|(?<![A-Za-z0-9/])t3code(?=\\)?/|\\(\\?:\\[-/\\])",
+      "to": "un"
     },
     {
       "from": "(?<!pingdotgg/)t3code",
-      "to": "ade"
+      "to": "unblock"
     },
     {
       "from": "(?<![A-Za-z0-9])T3CODE_|(?<![A-Za-z0-9])T3_CODE_|(?<![A-Za-z0-9])T3_",
-      "to": "ADE_"
+      "to": "UNBLOCK_"
     },
     {
       "from": "(?<![A-Za-z0-9])t3(?=[A-Z])",
-      "to": "ade"
+      "to": "unblock"
     },
     {
       "from": "(?<=[a-z])T3(?![a-z0-9])",
-      "to": "Ade"
+      "to": "Unblock"
     },
     {
       "from": "(?<![A-Za-z0-9])T3(?=[A-Z][a-z])",
-      "to": "Ade"
+      "to": "Unblock"
     },
     {
       "from": "(?<![A-Za-z0-9_])T3(?! Tools)(?![A-Za-z0-9_])",
-      "to": "ADE"
+      "to": "Unblock"
+    },
+    {
+      "from": "(?<![A-Za-z0-9])t3(?=\\\\?\\.json(?![A-Za-z0-9]))",
+      "to": "unblock"
     },
     {
       "from": "(?<![A-Za-z0-9])t3(?![A-Za-z0-9])",
-      "to": "ade"
+      "to": "un"
     }
   ],
   "files": [
@@ -102,11 +110,6 @@
     {
       "upstream": "packages/contracts/src/acpRegistry.ts",
       "local": "src/acpRegistry.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
-    },
-    {
-      "upstream": "packages/contracts/src/t3ProjectFile.ts",
-      "local": "src/adeProjectFile.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
@@ -239,7 +242,7 @@
       "upstream": "packages/contracts/src/guestShare.ts",
       "local": "src/guestShare.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169",
-      "patch": "Says guest links need a relay ADE does not have yet, instead of naming upstream's Connect service."
+      "patch": "Says guest links need a relay Unblock does not have yet, instead of naming upstream's Connect service."
     },
     {
       "upstream": "packages/contracts/src/index.ts",
@@ -270,7 +273,7 @@
       "upstream": "packages/contracts/src/managedPolicy.ts",
       "local": "src/managedPolicy.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169",
-      "patch": "Names the relay a policy can turn off by what it does: ADE has no Connect service."
+      "patch": "Names the relay a policy can turn off by what it does: Unblock has no Connect service."
     },
     {
       "upstream": "packages/contracts/src/model.ts",
@@ -326,7 +329,7 @@
       "upstream": "packages/contracts/src/orchestratorMcp.ts",
       "local": "src/orchestratorMcp.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169",
-      "patch": "ADE's agents reach threads through the threads_* commands, so the refusal of a send into a run that waits on a question names threads_read and threads_respond instead of upstream's pending-request tool."
+      "patch": "Unblock's agents reach threads through the threads_* commands, so the refusal of a send into a run that waits on a question names threads_read and threads_respond instead of upstream's pending-request tool."
     },
     {
       "upstream": "packages/contracts/src/preview.ts",
@@ -517,6 +520,11 @@
     {
       "upstream": "packages/contracts/src/threadTitle.ts",
       "local": "src/threadTitle.ts",
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+    },
+    {
+      "upstream": "packages/contracts/src/t3ProjectFile.ts",
+      "local": "src/unblockProjectFile.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {

@@ -15,7 +15,7 @@ const ascii = (text: string) => Buffer.from(text, "ascii");
 
 const ED25519 = sequence(Buffer.from([0x06, 0x03, 0x2b, 0x65, 0x70]));
 const NAME = sequence(
-  node(0x31, sequence(Buffer.from([0x06, 0x03, 0x55, 0x04, 0x03]), node(0x0c, ascii("ade")))),
+  node(0x31, sequence(Buffer.from([0x06, 0x03, 0x55, 0x04, 0x03]), node(0x0c, ascii("unblock")))),
 );
 const VALIDITY = sequence(node(0x17, ascii("250101000000Z")), node(0x18, ascii("99991231235959Z")));
 const VERSION_3 = node(0xa0, Buffer.from([0x02, 0x01, 0x02]));

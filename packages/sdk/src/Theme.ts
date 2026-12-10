@@ -1,4 +1,4 @@
-import type { Theme } from "@ade/contracts/theme";
+import type { Theme } from "@unblock/contracts/theme";
 
 import * as ExtensionPoint from "./ExtensionPoint.ts";
 

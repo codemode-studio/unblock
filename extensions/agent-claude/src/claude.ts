@@ -1,21 +1,21 @@
-import type * as Provider from "@ade/extension-threads/Provider";
-import { ClaudeSettings } from "@ade/orchestration-contracts";
-import * as HostProcess from "@ade/orchestration-shared/HostProcess";
-import * as ClaudeAdapterV2 from "@ade/orchestration/orchestration-v2/Adapters/ClaudeAdapterV2";
+import type * as Provider from "@unblock/extension-threads/Provider";
+import { ClaudeSettings } from "@unblock/orchestration-contracts";
+import * as HostProcess from "@unblock/orchestration-shared/HostProcess";
+import * as ClaudeAdapterV2 from "@unblock/orchestration/orchestration-v2/Adapters/ClaudeAdapterV2";
 import {
   BUNDLED_CLAUDE_MODEL_CATALOG,
   resolveClaudeModelsForVersion,
-} from "@ade/orchestration/provider/ClaudeModelCatalog";
+} from "@unblock/orchestration/provider/ClaudeModelCatalog";
 import {
   makeClaudeEnvironment,
   mergeClaudeProcessEnvironment,
-} from "@ade/orchestration/provider/Drivers/ClaudeHome";
+} from "@unblock/orchestration/provider/Drivers/ClaudeHome";
 import {
   isCommandMissingCause,
   parseCliVersionResult,
   providerProbeEnvironment,
   spawnAndCollect,
-} from "@ade/provider-core/server/snapshotProbe";
+} from "@unblock/provider-core/server/snapshotProbe";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as ChildProcess from "effect/process/ChildProcess";

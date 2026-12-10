@@ -3,8 +3,8 @@
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/provider-core/LICENSE-T3CODE.
 
 import { describe, expect, it } from "vite-plus/test";
-import { ChatAttachmentId } from "@ade/orchestration-contracts";
-import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@ade/orchestration-shared/composerContextReferences";
+import { ChatAttachmentId } from "@unblock/orchestration-contracts";
+import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@unblock/orchestration-shared/composerContextReferences";
 import { formatThreadTitleContext } from "./threadTitleContext.ts";
 
 describe("thread title context", () => {

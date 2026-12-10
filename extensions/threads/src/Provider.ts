@@ -4,10 +4,10 @@ import {
   ProviderInstanceId,
   RuntimeMode,
   ServerProviderModel,
-} from "@ade/orchestration-contracts";
-import type * as OrchestrationRuntime from "@ade/orchestration/host/OrchestrationRuntime";
-import type * as ProviderAdapter from "@ade/provider-core/server/ProviderAdapter";
-import { ExtensionPoint } from "@ade/sdk";
+} from "@unblock/orchestration-contracts";
+import type * as OrchestrationRuntime from "@unblock/orchestration/host/OrchestrationRuntime";
+import type * as ProviderAdapter from "@unblock/provider-core/server/ProviderAdapter";
+import { ExtensionPoint } from "@unblock/sdk";
 import type * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 

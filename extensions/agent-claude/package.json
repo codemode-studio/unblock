@@ -1,5 +1,5 @@
 {
-  "name": "@ade/extension-agent-claude",
+  "name": "@unblock/extension-agent-claude",
   "private": true,
   "type": "module",
   "scripts": {
@@ -7,12 +7,12 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@ade/extension-threads": "workspace:*",
-    "@ade/orchestration": "workspace:*",
-    "@ade/orchestration-contracts": "workspace:*",
-    "@ade/orchestration-shared": "workspace:*",
-    "@ade/provider-core": "workspace:*",
-    "@ade/sdk": "workspace:*",
+    "@unblock/extension-threads": "workspace:*",
+    "@unblock/orchestration": "workspace:*",
+    "@unblock/orchestration-contracts": "workspace:*",
+    "@unblock/orchestration-shared": "workspace:*",
+    "@unblock/provider-core": "workspace:*",
+    "@unblock/sdk": "workspace:*",
     "effect": "catalog:"
   },
   "devDependencies": {

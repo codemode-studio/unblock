@@ -8,7 +8,7 @@ import remarkParse from "remark-parse";
 
 import { remarkKeepWindowsPaths } from "./markdownWindowsPaths.ts";
 
-it.each([[String.raw`C:\R&D folder\.ade\shot.png`, String.raw`C:\R&D folder\.ade\shot.png`]])(
+it.each([[String.raw`C:\R&D folder\.un\shot.png`, String.raw`C:\R&D folder\.un\shot.png`]])(
   "preserves separators and decodes references once in %s",
   (authored, expected) => {
     const parser = unified().use(remarkParse).use(remarkKeepWindowsPaths);
@@ -25,7 +25,7 @@ it.each([[String.raw`C:\R&D folder\.ade\shot.png`, String.raw`C:\R&D folder\.ade
 
 it("decodes prose escapes after an escaped drive colon, as copied chat text writes them", () => {
   const parser = unified().use(remarkParse).use(remarkKeepWindowsPaths);
-  expect(parser.parse(String.raw`C\:\proj\\\_\_init\_\_.py and C:\me\.ade\shot.png`)).toMatchObject({
-    children: [{ children: [{ value: String.raw`C:\proj\__init__.py and C:\me\.ade\shot.png` }] }],
+  expect(parser.parse(String.raw`C\:\proj\\\_\_init\_\_.py and C:\me\.un\shot.png`)).toMatchObject({
+    children: [{ children: [{ value: String.raw`C:\proj\__init__.py and C:\me\.un\shot.png` }] }],
   });
 });

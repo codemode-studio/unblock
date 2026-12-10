@@ -1,5 +1,5 @@
 {
-  "name": "@ade/contracts",
+  "name": "@unblock/contracts",
   "private": true,
   "type": "module",
   "exports": {

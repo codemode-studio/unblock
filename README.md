@@ -1,20 +1,20 @@
-# ADE
+# Unblock
 
 An agentic development environment where threads, bots and automations live in
 one place, and every feature is an extension. You change the app by asking an
 agent, from inside it or from any other agent.
 
-`ade` is a working name.
+The command is `un` (`unblock` also works), and its home is `~/.un`.
 
 ## Status
 
 The kernel loads extensions from folders, reloads them when their files
 change, and runs their commands from the CLI. Extensions have streams, a
-store, settings and secrets. `ade mcp` serves the commands to coding agents as
+store, settings and secrets. `un mcp` serves the commands to coding agents as
 MCP tools, and an agent can create, check, record and undo extensions through
 it. Threads run on T3 Code's orchestration core, ported file by file, and
 Claude Code is the first agent: `threads.create`, `threads.send` and
-`ade watch threads.thread` run a real session from a terminal. There is no
+`un watch threads.thread` run a real session from a terminal. There is no
 window yet. The plan is in
 [ARCHITECTURE.md](ARCHITECTURE.md).
 
@@ -25,7 +25,7 @@ window yet. The plan is in
 - **Everything is an extension.** Built-in features use the same SDK as the
   ones you add.
 - **Agents change the app.** Describe what you want in a thread, or from
-  another agent through the `ade` CLI or MCP. The change is live, and you can
+  another agent through the `un` CLI or MCP. The change is live, and you can
   undo it.
 - **Easy to use.**
 
@@ -34,7 +34,7 @@ window yet. The plan is in
 - A kernel runs on each machine. It owns state, runs agents and hosts
   extensions. TypeScript on Effect 4.
 - Extensions are TypeScript folders the kernel loads and reloads at runtime.
-- Clients (an app for desktop and web, a smaller phone app, the `ade` command,
+- Clients (an app for desktop and web, a smaller phone app, the `un` command,
   agents over MCP) speak one protocol and hold no logic.
 
 Agent orchestration follows [T3 Code](https://github.com/pingdotgg/t3code).
@@ -49,14 +49,14 @@ vp i
 vp run check    # format check, lint, typecheck, tests
 ```
 
-Run a kernel from source and talk to it. `vp run ade` keeps its state in
-`.scratch/home` unless `ADE_HOME` is set.
+Run a kernel from source and talk to it. `vp run un` keeps its state in
+`.scratch/home` unless `UNBLOCK_HOME` is set.
 
 ```sh
-vp run ade serve               # in one terminal
-vp run ade ext list            # in another
-vp run ade run themes.list
-vp run ade watch settings.changes   # follow any stream, one JSON item per line
+vp run un serve               # in one terminal
+vp run un ext list            # in another
+vp run un run themes.list
+vp run un watch settings.changes   # follow any stream, one JSON item per line
 ```
 
 An extension is a folder in `.scratch/home/spaces/default/extensions/`:
@@ -68,7 +68,7 @@ hello/
 ```
 
 ```ts
-import { Command, Extension } from "@ade/sdk";
+import { Command, Extension } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
@@ -85,13 +85,13 @@ export default Extension.make({
 });
 ```
 
-Save it and `vp run ade run hello.greet --input '{"name":"Ana"}'` answers.
+Save it and `vp run un run hello.greet --input '{"name":"Ana"}'` answers.
 Edit it and the next call uses the new code. Delete the folder and the command
 is gone.
 
 ## Layout
 
-- `apps/cli` is the `ade` binary: the kernel (`serve`) and the commands that
+- `apps/cli` is the `un` binary: the kernel (`serve`) and the commands that
   talk to it.
 - `packages/contracts` holds the Schemas every side shares, `packages/sdk` is
   what an extension imports, `packages/kernel` runs extensions, and

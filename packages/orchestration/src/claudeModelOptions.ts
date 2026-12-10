@@ -2,13 +2,13 @@
 // at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
-import type { ModelSelection } from "@ade/orchestration-contracts";
+import type { ModelSelection } from "@unblock/orchestration-contracts";
 import {
   getModelSelectionBooleanOptionValue,
   getModelSelectionStringOptionValue,
   getProviderOptionDescriptors,
   resolvePromptInjectedEffort,
-} from "@ade/orchestration-shared/model";
+} from "@unblock/orchestration-shared/model";
 
 import {
   BUNDLED_CLAUDE_MODEL_CATALOG,

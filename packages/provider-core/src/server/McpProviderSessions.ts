@@ -4,10 +4,10 @@
 
 // @effect-diagnostics nodeBuiltinImport:off -- Pure synchronous hashing keeps page matching bounded without a runtime dependency.
 import * as NodeCrypto from "node:crypto";
-import type { ProviderApprovalPushHooks, ProviderInstanceId, ThreadId } from "@ade/orchestration-contracts";
-import type { HtmlRenderReference } from "@ade/orchestration-shared/htmlRender";
-import { stableStringify } from "@ade/orchestration-shared/relaySigning";
-import { resolveAdeMcpToolId } from "@ade/orchestration-shared/adeMcpToolPresentation";
+import type { ProviderApprovalPushHooks, ProviderInstanceId, ThreadId } from "@unblock/orchestration-contracts";
+import type { HtmlRenderReference } from "@unblock/orchestration-shared/htmlRender";
+import { stableStringify } from "@unblock/orchestration-shared/relaySigning";
+import { resolveUnblockMcpToolId } from "@unblock/orchestration-shared/unblockMcpToolPresentation";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -46,8 +46,8 @@ interface KeptToolResult {
   readonly output: Record<string, unknown>;
 }
 
-/** What one of ADE's own MCP tools is asking the person behind a thread to approve. */
-export interface AdeApprovalRequest {
+/** What one of Unblock's own MCP tools is asking the person behind a thread to approve. */
+export interface UnblockApprovalRequest {
   /** The whole question, as the provider's client hands it on. */
   readonly message: string;
   readonly pushHooks?: ProviderApprovalPushHooks | undefined;
@@ -55,8 +55,8 @@ export interface AdeApprovalRequest {
   readonly state?: string | undefined;
 }
 
-/** A request ADE is waiting on, and what the person answered once an adapter has shown it. */
-export interface KeptApprovalRequest extends AdeApprovalRequest {
+/** A request Unblock is waiting on, and what the person answered once an adapter has shown it. */
+export interface KeptApprovalRequest extends UnblockApprovalRequest {
   readonly id: string;
   readonly approved?: boolean | undefined;
 }
@@ -117,24 +117,24 @@ export class McpProviderSessions extends Context.Service<
     ) => Effect.Effect<Record<string, unknown> | undefined>;
     readonly clearToolResults: (threadId: ThreadId) => Effect.Effect<void>;
     // The provider's client hands an adapter a server name and the message. This is how the
-    // adapter learns a request is ADE's own, and what it names, from ADE itself: kept from when
-    // ADE asks until it has the answer. Recording returns the request's own id, and only that id
+    // adapter learns a request is Unblock's own, and what it names, from Unblock itself: kept from when
+    // Unblock asks until it has the answer. Recording returns the request's own id, and only that id
     // forgets it: two calls may ask the same thing at once, and one may outlive its session.
     readonly recordApprovalRequest: (
       threadId: ThreadId,
-      request: AdeApprovalRequest,
+      request: UnblockApprovalRequest,
     ) => Effect.Effect<string>;
     readonly findApprovalRequest: (
       threadId: ThreadId,
       message: string,
     ) => Effect.Effect<KeptApprovalRequest | undefined>;
     readonly forgetApprovalRequest: (threadId: ThreadId, id: string) => Effect.Effect<void>;
-    // An adapter that shows ADE's own requests says so for its provider instance and passes on
+    // An adapter that shows Unblock's own requests says so for its provider instance and passes on
     // each answer the person gave in the app. It is handed the message and no id, so the answer
     // counts for every request of the thread asking `message` that has none yet. For those
-    // instances that answer, not the client's reply, is what ADE goes by.
+    // instances that answer, not the client's reply, is what Unblock goes by.
     readonly showsApprovalRequests: (providerInstanceId: ProviderInstanceId) => Effect.Effect<void>;
-    // An adapter that recovers ADE tool results says so for its provider instance, so screenshot
+    // An adapter that recovers Unblock tool results says so for its provider instance, so screenshot
     // results are kept only where something will take them back out.
     readonly recoversToolResultImages: (
       providerInstanceId: ProviderInstanceId,
@@ -156,7 +156,7 @@ export class McpProviderSessions extends Context.Service<
       id: string,
     ) => Effect.Effect<KeptApprovalRequest | undefined>;
   }
->()("@ade/provider-core/server/McpProviderSessions") {}
+>()("@unblock/provider-core/server/McpProviderSessions") {}
 
 interface PageInput {
   readonly html?: unknown;
@@ -386,7 +386,7 @@ const make = Effect.gen(function* () {
             return;
           }
         }
-        const canonicalTool = resolveAdeMcpToolId(toolName) ?? toolName;
+        const canonicalTool = resolveUnblockMcpToolId(toolName) ?? toolName;
         const entry: KeptToolResult = {
           toolName: canonicalTool,
           inputHash: hashToolInput(input),
@@ -412,7 +412,7 @@ const make = Effect.gen(function* () {
     ),
     takeToolResult: Effect.fn("McpProviderSessions.takeToolResult")(
       function (threadId, toolName, input, reported) {
-        const canonicalTool = resolveAdeMcpToolId(toolName) ?? toolName;
+        const canonicalTool = resolveUnblockMcpToolId(toolName) ?? toolName;
         return Ref.modify(toolResultState, (state) => {
           const kept = state.entries.get(threadId) ?? [];
           const index = matchingToolResultIndex(kept, canonicalTool, input, reported);

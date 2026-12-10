@@ -7,9 +7,9 @@ import * as NodePath from "node:path";
 import * as NodeReadline from "node:readline";
 import * as NodeURL from "node:url";
 
-import * as KernelClient from "@ade/client";
-import type { ExtensionStatus } from "@ade/contracts/extension";
-import { MachineId, Reply } from "@ade/contracts/machine";
+import * as KernelClient from "@unblock/client";
+import type { ExtensionStatus } from "@unblock/contracts/extension";
+import { MachineId, Reply } from "@unblock/contracts/machine";
 import * as NodeSocket from "@effect/platform-node/NodeSocket";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -60,7 +60,7 @@ const newHome = (name: string) => {
 /** A kernel on `home`, stopped after the test. */
 const startKernel = async (name: string, home = newHome(name)) => {
   const kernel = NodeChildProcess.spawn(process.execPath, [MAIN, "serve"], {
-    env: { ...process.env, ADE_HOME: home },
+    env: { ...process.env, UNBLOCK_HOME: home },
     stdio: ["ignore", "pipe", "inherit"],
   });
   children.push(kernel);
@@ -199,7 +199,7 @@ describe("the machines extension", () => {
         NodeFS.mkdirSync(NodePath.join(override, "src"), { recursive: true });
         NodeFS.writeFileSync(
           NodePath.join(override, "src", "index.ts"),
-          'import { Extension } from "@ade/sdk";\nimport * as Effect from "effect/Effect";\n\nexport default Extension.make({ activate: Effect.void });\n',
+          'import { Extension } from "@unblock/sdk";\nimport * as Effect from "effect/Effect";\n\nexport default Extension.make({ activate: Effect.void });\n',
         );
         NodeFS.writeFileSync(
           NodePath.join(override, "extension.json"),
@@ -238,14 +238,14 @@ interface Ran {
   readonly stderr: string;
 }
 
-/** Starts `ade` on `home`, with `input` on its stdin when given, which is otherwise empty. */
-const spawnAde = (
+/** Starts `un` on `home`, with `input` on its stdin when given, which is otherwise empty. */
+const spawnUnblock = (
   home: string,
   args: ReadonlyArray<string>,
   options: { readonly input?: string; readonly env?: Record<string, string> } = {},
 ) => {
   const child = NodeChildProcess.spawn(process.execPath, [MAIN, ...args], {
-    env: { ...process.env, ADE_HOME: home, ADE_MACHINE: "", ...options.env },
+    env: { ...process.env, UNBLOCK_HOME: home, UNBLOCK_MACHINE: "", ...options.env },
     stdio: [options.input === undefined ? "ignore" : "pipe", "pipe", "pipe"],
   });
   if (options.input !== undefined) child.stdin!.end(options.input);
@@ -267,12 +267,12 @@ const finished = (child: NodeChildProcess.ChildProcess) =>
     child.once("close", (code) => resolve({ code, stdout, stderr }));
   });
 
-/** Runs `ade` on `home` to its end. */
-const ade = (home: string, ...args: ReadonlyArray<string>) => finished(spawnAde(home, args));
+/** Runs `un` on `home` to its end. */
+const un = (home: string, ...args: ReadonlyArray<string>) => finished(spawnUnblock(home, args));
 
 /** Pairs `home` with the machine at `url`, piping `code` in as a person would paste it. */
 const connectWith = (home: string, url: string, code: string, ...args: ReadonlyArray<string>) =>
-  finished(spawnAde(home, ["connect", url, ...args], { input: `${code}\n` }));
+  finished(spawnUnblock(home, ["connect", url, ...args], { input: `${code}\n` }));
 
 /** The lines a stream prints, each read once, in order. */
 const linesOf = (stream: NodeJS.ReadableStream) => {
@@ -291,9 +291,9 @@ const linesOf = (stream: NodeJS.ReadableStream) => {
     });
 };
 
-/** Starts `ade` on `home`, to read its lines while it runs and its exit with what it said last. */
+/** Starts `un` on `home`, to read its lines while it runs and its exit with what it said last. */
 const running = (home: string, ...args: ReadonlyArray<string>) => {
-  const child = spawnAde(home, args);
+  const child = spawnUnblock(home, args);
   const stdout = linesOf(child.stdout!);
   const stderr = linesOf(child.stderr!);
   const exited = new Promise<number | null>((resolve) => child.once("close", resolve));
@@ -304,7 +304,7 @@ const running = (home: string, ...args: ReadonlyArray<string>) => {
 const paired = async (level: string) => {
   const a = await startKernel("a");
   await a.run(listenOn(0));
-  const pairing = await ade(a.home, "pair", "--level", level);
+  const pairing = await un(a.home, "pair", "--level", level);
   const [code = "", , ready = ""] = pairing.stdout.trim().split("\n");
   const url = ready.split(" ").at(-1) ?? "";
   const b = newHome("b");
@@ -320,16 +320,16 @@ const firstAccess = Effect.gen(function* () {
 });
 
 const UNPAIRED =
-  "This device isn't paired with this machine. Pair it with a code from `ade pair` there, or `ade connect <address> --request`.\n";
+  "This device isn't paired with this machine. Pair it with a code from `un pair` there, or `un connect <address> --request`.\n";
 const modeOf = (path: string) => NodeFS.statSync(path).mode & 0o777;
 const PHRASE = "[A-Z2-7]{4}-[A-Z2-7]{4}-[A-Z2-7]{4}-[A-Z2-7]";
 
-describe("the ade command as a remote client", () => {
+describe("the un command as a remote client", () => {
   it("pairs with a code, then runs and watches the machine's commands as a local run prints them", async () => {
     const { a, b, url, code, pairing, connected } = await paired("auto");
-    const local = await ade(a.home, "run", "themes.list");
-    const remote = await ade(b, "run", "--machine", "a", "themes.list");
-    const byAddress = await ade(b, "ext", "list", "--machine", url);
+    const local = await un(a.home, "run", "themes.list");
+    const remote = await un(b, "run", "--machine", "a", "themes.list");
+    const byAddress = await un(b, "ext", "list", "--machine", url);
     const watch = running(b, "watch", "--machine", "a", "settings.changes");
     const first = JSON.parse(await watch.stdout()) as { item: { _tag: string } };
 
@@ -350,7 +350,7 @@ describe("the ade command as a remote client", () => {
     }).toEqual({
       pairing: [
         expect.stringMatching(/^Pairs one device at auto until \d\d:\d\d:\d\d\.$/),
-        `On the device: ade connect ${url}`,
+        `On the device: un connect ${url}`,
         "",
       ],
       pairingNote:
@@ -377,7 +377,7 @@ describe("the ade command as a remote client", () => {
       },
       modes: { known: 0o600, home: 0o700, key: 0o600, identity: 0o700 },
     });
-    expect(code).toMatch(/^ade1-/);
+    expect(code).toMatch(/^un1-/);
   });
 
   it("stops counting a device's connection once its command has ended", async () => {
@@ -399,7 +399,7 @@ describe("the ade command as a remote client", () => {
           Effect.forkScoped,
         );
         yield* Deferred.await(subscribed);
-        const ran = yield* Effect.promise(() => ade(b, "run", "--machine", "a", "themes.list"));
+        const ran = yield* Effect.promise(() => un(b, "run", "--machine", "a", "themes.list"));
         return { ran: ran.code, released: Option.isSome(yield* Fiber.join(released)) };
       }),
     );
@@ -412,7 +412,7 @@ describe("the ade command as a remote client", () => {
     const c = newHome("c");
     NodeFS.copyFileSync(NodePath.join(b, "machines.json"), NodePath.join(c, "machines.json"));
 
-    expect(await ade(c, "run", "--machine", "a", "themes.list")).toEqual({
+    expect(await un(c, "run", "--machine", "a", "themes.list")).toEqual({
       code: 1,
       stdout: "",
       stderr: UNPAIRED,
@@ -425,11 +425,11 @@ describe("the ade command as a remote client", () => {
     const asking = running(c, "connect", url, "--request", "--as", "a", "--name", "vorea");
     const shown = await asking.stderr();
     const listed = await a.run(firstAccess);
-    const waiting = await ade(b, "approve", "--machine", "a");
+    const waiting = await un(b, "approve", "--machine", "a");
     const [request = ""] = waiting.stdout.split("  ");
-    const approved = await ade(b, "approve", "--machine", "a", request, "--level", "full-access");
+    const approved = await un(b, "approve", "--machine", "a", request, "--level", "full-access");
     const exit = await asking.exited;
-    const ran = await ade(c, "run", "--machine", "a", "machines.status");
+    const ran = await un(c, "run", "--machine", "a", "machines.status");
 
     const snapshot = Option.getOrThrow(listed).item as {
       requests: ReadonlyArray<{ phrase: string; name: string }>;
@@ -457,7 +457,7 @@ describe("the ade command as a remote client", () => {
     const local = (await a.run(invoke("machines.devices"))) as {
       requests: ReadonlyArray<{ phrase?: string }>;
     };
-    const remote = await ade(b, "run", "--machine", "a", "machines.devices");
+    const remote = await un(b, "run", "--machine", "a", "machines.devices");
     const watch = running(b, "watch", "--machine", "a", "machines.access");
     const snapshot = JSON.parse(await watch.stdout()) as {
       item: { requests: ReadonlyArray<{ name: string; phrase?: string }> };
@@ -465,7 +465,7 @@ describe("the ade command as a remote client", () => {
     await a.run(
       invoke("settings.set", { id: "agent-claude.launchArguments", value: "--x \u009b2J\u202e" }),
     );
-    const setting = await ade(
+    const setting = await un(
       b,
       "run",
       "--machine",
@@ -474,7 +474,7 @@ describe("the ade command as a remote client", () => {
       "--input",
       '{"id":"agent-claude.launchArguments"}',
     );
-    const unknown = await ade(b, "run", "--machine", "a", "no.such\u001b[2J");
+    const unknown = await un(b, "run", "--machine", "a", "no.such\u001b[2J");
 
     expect({
       local: local.requests.map((request) => request.phrase),
@@ -506,7 +506,7 @@ describe("the ade command as a remote client", () => {
     await first.stdout();
     await a.run(invoke("machines.narrow", { device, level: "read-only" }));
     const narrowed = { code: await first.exited, said: await first.stderr() };
-    const write = await ade(
+    const write = await un(
       b,
       "run",
       "--machine",
@@ -520,7 +520,7 @@ describe("the ade command as a remote client", () => {
     await second.stdout();
     await a.run(invoke("machines.forget", { device }));
     const forgotten = { code: await second.exited, said: await second.stderr() };
-    const after = await ade(b, "run", "--machine", "a", "themes.list");
+    const after = await un(b, "run", "--machine", "a", "themes.list");
 
     expect({ narrowed, write, forgotten, after }).toEqual({
       narrowed: {
@@ -582,7 +582,7 @@ describe("the ade command as a remote client", () => {
       { mode: 0o600 },
     );
 
-    expect(await ade(e, "run", "--machine", "d", "themes.list")).toEqual({
+    expect(await un(e, "run", "--machine", "d", "themes.list")).toEqual({
       code: 1,
       stdout: "",
       stderr: "This device's link expired after thirty days unused. Pair it again.\n",
@@ -642,7 +642,7 @@ describe("the ade command as a remote client", () => {
     const server = new WebSocketServer({
       host: "127.0.0.1",
       port: 0,
-      handleProtocols: () => "ade.1",
+      handleProtocols: () => "unblock.1",
     });
     await once(server, "listening");
     const url = `ws://127.0.0.1:${(server.address() as NodeNet.AddressInfo).port}/ws`;
@@ -680,9 +680,9 @@ describe("the ade command as a remote client", () => {
     await new Promise<void>((resolve) => closed.listen(0, "127.0.0.1", resolve));
     const port = (closed.address() as NodeNet.AddressInfo).port;
     await new Promise((resolve) => closed.close(resolve));
-    const code = `ade1-${"a".repeat(26)}-${"a".repeat(16)}`;
-    const connecting = spawnAde(newHome("c"), ["connect", `127.0.0.1:${port}`], {
-      env: { ADE_PAIRING_CODE: code },
+    const code = `un1-${"a".repeat(26)}-${"a".repeat(16)}`;
+    const connecting = spawnUnblock(newHome("c"), ["connect", `127.0.0.1:${port}`], {
+      env: { UNBLOCK_PAIRING_CODE: code },
     });
 
     expect(await finished(connecting)).toEqual({
@@ -726,7 +726,7 @@ describe("a relay in the middle", () => {
       const b = newHome("b");
       const connected = await connectWith(b, relay.url, code, "--as", "a");
       const value = `${MARKER}${"x".repeat(LARGE)}`;
-      const set = await ade(
+      const set = await un(
         b,
         "run",
         "--machine",
@@ -764,7 +764,7 @@ describe("a relay in the middle", () => {
     try {
       const b = newHome("b");
       await connectWith(b, relay.url, code, "--as", "a");
-      const set = await ade(
+      const set = await un(
         b,
         "run",
         "--machine",
@@ -829,7 +829,7 @@ describe("a relay in the middle", () => {
         again: {
           code: 1,
           stdout: "",
-          stderr: "This pairing code isn't valid. Make a new one with `ade pair` on the machine.\n",
+          stderr: "This pairing code isn't valid. Make a new one with `un pair` on the machine.\n",
         },
       });
     } finally {
@@ -850,7 +850,7 @@ describe("a relay in the middle", () => {
     try {
       known.machines[0]!.url = relay.url;
       NodeFS.writeFileSync(file, JSON.stringify(known), { mode: 0o600 });
-      const ran = await ade(b, "run", "--machine", "a", "themes.list");
+      const ran = await un(b, "run", "--machine", "a", "themes.list");
 
       expect({ ran, sent: relay.fromDevice.length }).toEqual({
         ran: {
@@ -894,7 +894,7 @@ describe("a relay in the middle", () => {
     await relay.close();
     const before = await a.run(pairedDevices);
 
-    const replay = new WebSocket(url, "ade.1");
+    const replay = new WebSocket(url, "unblock.1");
     const closed = new Promise<void>((resolve) => replay.once("close", () => resolve()));
     const answered: Array<Buffer> = [];
     replay.on("message", (data: Buffer) => answered.push(data));

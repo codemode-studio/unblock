@@ -2,7 +2,7 @@
 // at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/provider-core/LICENSE-T3CODE.
 
-import { ProviderDriverKind, ProviderInstanceId } from "@ade/orchestration-contracts";
+import { ProviderDriverKind, ProviderInstanceId } from "@unblock/orchestration-contracts";
 import * as Schema from "effect/Schema";
 
 export class ProviderDriverError extends Schema.TaggedError<ProviderDriverError>()(

@@ -4,10 +4,10 @@ import * as NodePath from "node:path";
 import * as NodeReadline from "node:readline";
 import * as NodeURL from "node:url";
 
-import * as KernelClient from "@ade/client";
-import type { ExtensionStatus } from "@ade/contracts/extension";
-import type { StreamItem } from "@ade/contracts/stream";
-import { SERVER_FAILURE_INTERRUPT_NOTE } from "@ade/orchestration/orchestration-v2/RestartBackgroundNote";
+import * as KernelClient from "@unblock/client";
+import type { ExtensionStatus } from "@unblock/contracts/extension";
+import type { StreamItem } from "@unblock/contracts/stream";
+import { SERVER_FAILURE_INTERRUPT_NOTE } from "@unblock/orchestration/orchestration-v2/RestartBackgroundNote";
 import * as NodeSocket from "@effect/platform-node/NodeSocket";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -47,7 +47,11 @@ const gitConfigAllowingLocalSubmodules = () => NodePath.join(home, "gitconfig");
 
 const startKernel = async () => {
   kernel = NodeChildProcess.spawn(process.execPath, [MAIN, "serve"], {
-    env: { ...process.env, ADE_HOME: home, GIT_CONFIG_GLOBAL: gitConfigAllowingLocalSubmodules() },
+    env: {
+      ...process.env,
+      UNBLOCK_HOME: home,
+      GIT_CONFIG_GLOBAL: gitConfigAllowingLocalSubmodules(),
+    },
     stdio: ["ignore", "pipe", "inherit"],
   });
   const lines = NodeReadline.createInterface({ input: kernel.stdout! });
@@ -480,7 +484,7 @@ describe("the threads extension", () => {
   );
 
   it(
-    "resumes a thread after a sequence with only what came after it, from a client and from `ade watch`",
+    "resumes a thread after a sequence with only what came after it, from a client and from `un watch`",
     SLOW,
     async () => {
       const { threadId, last } = streamedThread();
@@ -499,7 +503,7 @@ describe("the threads extension", () => {
           "--input",
           JSON.stringify({ threadId, acceptBoundedSnapshot: true, acceptTextDeltas: true }),
         ],
-        { env: { ...process.env, ADE_HOME: home }, stdio: ["ignore", "pipe", "inherit"] },
+        { env: { ...process.env, UNBLOCK_HOME: home }, stdio: ["ignore", "pipe", "inherit"] },
       );
       const lines = NodeReadline.createInterface({ input: watch.stdout! });
       const firstLine = new Promise<string>((resolve) => lines.once("line", resolve));
@@ -644,7 +648,7 @@ describe("the threads extension", () => {
   );
 
   it(
-    "serves the commands over `ade mcp`, records an agent as the author, and refuses a message at read only",
+    "serves the commands over `un mcp`, records an agent as the author, and refuses a message at read only",
     SLOW,
     async () => {
       const threadId = await run(createThreadIn("auto-accept-edits"));
@@ -794,7 +798,7 @@ describe("the threads extension", () => {
             isError: true,
           },
           byOwnAgent: {
-            text: "threads.respond failed: An agent cannot answer its own thread's requests; the person using ADE does.",
+            text: "threads.respond failed: An agent cannot answer its own thread's requests; the person using Unblock does.",
             isError: true,
           },
           byLowerLevel: {
@@ -1006,12 +1010,12 @@ describe("the threads extension", () => {
         "delegate_task",
         "schedule_task",
         "orchestrator_capabilities",
-        "ade_thread_read",
-        "ade_background_wait",
+        "un_thread_read",
+        "un_background_wait",
         "send_to_user",
         "link_pull_request",
         "request_secret",
-        "ade_feedback",
+        "un_feedback",
         "preview_",
         "device_",
         "html_render",
@@ -1028,7 +1032,7 @@ describe("the threads extension", () => {
         personRefused,
         elsewhere,
         readOnly,
-        names: own.instructions.includes("The `ade` MCP server in this session"),
+        names: own.instructions.includes("The `un` MCP server in this session"),
         unserved: unserved.filter((name) => own.instructions.includes(name)),
       }).toEqual({
         tools: 14,
@@ -1328,7 +1332,7 @@ const scratchRepository = (name: string) => {
       branches: gitIn(repo, "for-each-ref", "--format=%(refname:short)", "refs/heads"),
     }),
     checkpointRefs: () =>
-      gitIn(repo, "for-each-ref", "--format=%(refname)", "refs/ade").split("\n").filter(Boolean),
+      gitIn(repo, "for-each-ref", "--format=%(refname)", "refs/un").split("\n").filter(Boolean),
   };
 };
 
@@ -1520,7 +1524,7 @@ describe("a thread in a Git repository", () => {
           threadId: undefined,
           sequence: expect.any(Number),
           worktreePath: expect.any(String),
-          branch: expect.stringMatching(/^ade\/[0-9a-f]{8}$/),
+          branch: expect.stringMatching(/^un\/[0-9a-f]{8}$/),
           agentFolder: result.created.worktreePath,
           submodules: null,
           inWorktreesFolder: true,
@@ -1541,7 +1545,7 @@ describe("a thread in a Git repository", () => {
         rolledBack: { notes: "one\n", app: "first turn\n", added: null, readme: "# readme\n" },
         inFolder: { worktreePath: null, branch: null },
         folderRollback: expect.stringMatching(
-          /^Thread thread:[0-9a-f-]+ works in its project folder, not in a worktree ADE made for it, so its files cannot be rolled back\.$/,
+          /^Thread thread:[0-9a-f-]+ works in its project folder, not in a worktree Unblock made for it, so its files cannot be rolled back\.$/,
         ),
         keepsChanges: expect.stringMatching(/has changes that are not committed/),
         removed: {
@@ -1860,15 +1864,15 @@ describe("a thread in a Git repository", () => {
         removal: `Thread ${threadId} has a run that has not finished. Stop it before removing the worktree.`,
         byOwnAgent: {
           rollback: {
-            text: "threads.rollback failed: A thread's agent cannot roll back its own thread; the person using ADE does.",
+            text: "threads.rollback failed: A thread's agent cannot roll back its own thread; the person using Unblock does.",
             isError: true,
           },
           removal: {
-            text: "threads.removeWorktree failed: A thread's agent cannot remove the worktree of its own thread; the person using ADE does.",
+            text: "threads.removeWorktree failed: A thread's agent cannot remove the worktree of its own thread; the person using Unblock does.",
             isError: true,
           },
           byPath: {
-            text: "threads.removeWorktree failed: A thread's agent cannot remove a worktree by its path; the person using ADE does.",
+            text: "threads.removeWorktree failed: A thread's agent cannot remove a worktree by its path; the person using Unblock does.",
             isError: true,
           },
         },
@@ -2112,11 +2116,11 @@ describe("a thread in a Git repository", () => {
 
         expect(result).toEqual({
           ownDelete: {
-            text: "threads.delete failed: A thread's agent cannot delete its own thread; the person using ADE does.",
+            text: "threads.delete failed: A thread's agent cannot delete its own thread; the person using Unblock does.",
             isError: true,
           },
           ownArchive: {
-            text: "threads.archive failed: A thread's agent cannot archive its own thread; the person using ADE does.",
+            text: "threads.archive failed: A thread's agent cannot archive its own thread; the person using Unblock does.",
             isError: true,
           },
           otherDelete: {
@@ -2245,7 +2249,9 @@ describe("a thread in a Git repository", () => {
           changes: `The worktree at ${NodePath.join(home, "orphan-link")} has changes that are not committed. Commit them, or pass discardChanges to remove them with it.`,
           live: `Thread ${result.live.threadId} works in ${livePath}. Remove a thread's worktree with its threadId instead of a path.`,
           outside: expect.stringMatching(
-            new RegExp(`^${scratch.repo} is not a worktree folder in ADE's worktrees folder \\(`),
+            new RegExp(
+              `^${scratch.repo} is not a worktree folder in Unblock's worktrees folder \\(`,
+            ),
           ),
           locked: expect.stringMatching(
             /^Could not remove the worktree at .*\. Git said: cannot remove a locked working tree, lock reason: kept by hand/,
@@ -2318,10 +2324,10 @@ describe("a thread in a Git repository", () => {
   );
 });
 
-/** Starts `ade mcp` at `level` and speaks newline-delimited JSON-RPC to it. */
+/** Starts `un mcp` at `level` and speaks newline-delimited JSON-RPC to it. */
 const agent = async (level: string) => {
   const child = NodeChildProcess.spawn(process.execPath, [MAIN, "mcp", "--level", level], {
-    env: { ...process.env, ADE_HOME: home },
+    env: { ...process.env, UNBLOCK_HOME: home },
     stdio: ["pipe", "pipe", "inherit"],
   });
   const replies = new Map<number, (message: McpReply) => void>();

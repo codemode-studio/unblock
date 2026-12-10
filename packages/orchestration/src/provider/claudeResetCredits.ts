@@ -1,7 +1,7 @@
 // Stand-in for T3 Code's apps/server/src/provider/claudeResetCredits.ts at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
-// ADE never reads what Claude's sign-in saves, so no Claude account is known and no reset credit is read or spent.
+// Unblock never reads what Claude's sign-in saves, so no Claude account is known and no reset credit is read or spent.
 
-import * as HostProcess from "@ade/orchestration-shared/HostProcess";
+import * as HostProcess from "@unblock/orchestration-shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Path from "effect/Path";
 

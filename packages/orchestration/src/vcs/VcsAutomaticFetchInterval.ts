@@ -6,13 +6,13 @@ import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { DEFAULT_AUTOMATIC_GIT_FETCH_INTERVAL } from "@ade/orchestration-contracts";
-import { resolveServerBackgroundActivitySettings } from "@ade/orchestration-shared/backgroundActivitySettings";
+import { DEFAULT_AUTOMATIC_GIT_FETCH_INTERVAL } from "@unblock/orchestration-contracts";
+import { resolveServerBackgroundActivitySettings } from "@unblock/orchestration-shared/backgroundActivitySettings";
 
 import * as ServerSettings from "../serverSettings.ts";
 
 export class VcsAutomaticFetchInterval extends Context.Reference<Effect.Effect<Duration.Duration>>(
-  "ade/vcs/VcsAutomaticFetchInterval",
+  "un/vcs/VcsAutomaticFetchInterval",
   { defaultValue: () => Effect.succeed(DEFAULT_AUTOMATIC_GIT_FETCH_INTERVAL) },
 ) {}
 

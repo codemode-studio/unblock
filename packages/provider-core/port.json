@@ -7,9 +7,9 @@
     "clone": "refs/src/t3code"
   },
   "specifiers": {
-    "@t3tools/contracts": "@ade/orchestration-contracts",
-    "@t3tools/shared": "@ade/orchestration-shared",
-    "@t3tools/provider-core": "@ade/provider-core"
+    "@t3tools/contracts": "@unblock/orchestration-contracts",
+    "@t3tools/shared": "@unblock/orchestration-shared",
+    "@t3tools/provider-core": "@unblock/provider-core"
   },
   "renames": [
     {
@@ -18,79 +18,87 @@
     },
     {
       "from": "@t3tools/contracts\\b",
-      "to": "@ade/orchestration-contracts"
+      "to": "@unblock/orchestration-contracts"
     },
     {
       "from": "@t3tools/shared\\b",
-      "to": "@ade/orchestration-shared"
+      "to": "@unblock/orchestration-shared"
     },
     {
       "from": "@t3tools/provider-core\\b",
-      "to": "@ade/provider-core"
+      "to": "@unblock/provider-core"
     },
     {
       "from": "\\bt3(\\\\?\\.)codes\\b",
-      "to": "ade$1invalid"
+      "to": "unblock$1invalid"
     },
     {
       "from": "T3[- ]Code",
-      "to": "ADE"
+      "to": "Unblock"
     },
     {
       "from": "T3[-_]code",
-      "to": "ADE"
+      "to": "Unblock"
     },
     {
       "from": "(?<![A-Za-z0-9])t3\\[-_ ?\\]\\??code",
-      "to": "ade"
+      "to": "un(?:block)?"
     },
     {
       "from": "(?<![A-Za-z0-9])t3[-_]code",
-      "to": "ade"
+      "to": "un"
     },
     {
       "from": "(?<![A-Za-z0-9])T3Tools(?=/)",
-      "to": "Ade"
+      "to": "Unblock"
     },
     {
       "from": "(?<![A-Za-z0-9@])t3tools(?=/)",
-      "to": "ade"
+      "to": "unblock"
     },
     {
       "from": "T3Code",
-      "to": "Ade"
+      "to": "Unblock"
     },
     {
       "from": "(?<![A-Za-z0-9])t3Code",
-      "to": "ade"
+      "to": "unblock"
+    },
+    {
+      "from": "(?<=refs/)t3code|(?<![A-Za-z0-9/])t3code(?=\\)?/|\\(\\?:\\[-/\\])",
+      "to": "un"
     },
     {
       "from": "(?<!pingdotgg/)t3code",
-      "to": "ade"
+      "to": "unblock"
     },
     {
       "from": "(?<![A-Za-z0-9])T3CODE_|(?<![A-Za-z0-9])T3_CODE_|(?<![A-Za-z0-9])T3_",
-      "to": "ADE_"
+      "to": "UNBLOCK_"
     },
     {
       "from": "(?<![A-Za-z0-9])t3(?=[A-Z])",
-      "to": "ade"
+      "to": "unblock"
     },
     {
       "from": "(?<=[a-z])T3(?![a-z0-9])",
-      "to": "Ade"
+      "to": "Unblock"
     },
     {
       "from": "(?<![A-Za-z0-9])T3(?=[A-Z][a-z])",
-      "to": "Ade"
+      "to": "Unblock"
     },
     {
       "from": "(?<![A-Za-z0-9_])T3(?! Tools)(?![A-Za-z0-9_])",
-      "to": "ADE"
+      "to": "Unblock"
+    },
+    {
+      "from": "(?<![A-Za-z0-9])t3(?=\\\\?\\.json(?![A-Za-z0-9]))",
+      "to": "unblock"
     },
     {
       "from": "(?<![A-Za-z0-9])t3(?![A-Za-z0-9])",
-      "to": "ade"
+      "to": "un"
     }
   ],
   "files": [
@@ -228,7 +236,7 @@
       "upstream": "packages/provider-core/src/server/instanceEnvironment.test.ts",
       "local": "src/server/instanceEnvironment.test.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169",
-      "patch": "Names the AppImage mount folder after ADE, which the renames do not reach after an underscore."
+      "patch": "Names the AppImage mount folder after Unblock, which the renames do not reach after an underscore."
     },
     {
       "upstream": "packages/provider-core/src/server/instanceEnvironment.ts",
@@ -309,7 +317,7 @@
       "upstream": "packages/provider-core/src/server/orchestrationInstructions.ts",
       "local": "src/server/orchestrationInstructions.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169",
-      "patch": "Replaces upstream's orchestration guidance with a short note on what ADE serves: it names tools (delegate_task, schedule_task, ade_thread_read, request_secret, linked environments) this build does not serve."
+      "patch": "Replaces upstream's orchestration guidance with a short note on what Unblock serves: it names tools (delegate_task, schedule_task, un_thread_read, request_secret, linked environments) this build does not serve."
     },
     {
       "upstream": "packages/provider-core/src/server/pathExpansion.ts",

@@ -5,5 +5,5 @@ import * as Context from "effect/Context";
  * database. It outlives reloads, restarts and the extension's removal.
  */
 export class DataDirectory extends Context.Service<DataDirectory, { readonly path: string }>()(
-  "ade/sdk/DataDirectory",
+  "unblock/sdk/DataDirectory",
 ) {}

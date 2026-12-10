@@ -541,7 +541,7 @@ export class IssueOperationError extends Schema.TaggedError<IssueOperationError>
     retryAt: Schema.optional(Schema.Number),
     cause: Schema.optional(Schema.Defect()),
   },
-  // Not 502: Cloudflare, in front of ADE Connect, swaps an origin 502 for its own page.
+  // Not 502: Cloudflare, in front of Unblock Connect, swaps an origin 502 for its own page.
   { httpApiStatus: 503 },
 ) {
   [HttpServerRespondable.symbol]() {
@@ -750,7 +750,7 @@ export class IssueTrackerConnectionError extends Schema.TaggedError<IssueTracker
     detail: TrimmedNonEmptyString,
     cause: Schema.optional(Schema.Defect()),
   },
-  // Not 502: Cloudflare, in front of ADE Connect, swaps an origin 502 for its own page.
+  // Not 502: Cloudflare, in front of Unblock Connect, swaps an origin 502 for its own page.
   { httpApiStatus: 503 },
 ) {
   [HttpServerRespondable.symbol]() {

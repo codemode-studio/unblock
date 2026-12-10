@@ -16,7 +16,7 @@
    type VcsStatusLocalResult,
 -  type VcsStatusRemoteResult,
    type VcsStatusResult,
- } from "@ade/orchestration-contracts";
+ } from "@unblock/orchestration-contracts";
  
 @@ -60,19 +53,6 @@ export class GitWorkflowService extends Context.Service<
        options?: GitManager.GitLocalStatusOptions,

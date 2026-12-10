@@ -35,7 +35,7 @@ export class ProviderLatestVersions extends Context.Service<
     readonly invalidate: (key: string) => Effect.Effect<void>;
     readonly invalidateAll: Effect.Effect<void>;
   }
->()("@ade/provider-core/server/ProviderLatestVersions") {}
+>()("@unblock/provider-core/server/ProviderLatestVersions") {}
 
 export const make = Effect.fn("ProviderLatestVersions.make")(function* (
   seed: Iterable<readonly [key: string, version: string | null]> = [],

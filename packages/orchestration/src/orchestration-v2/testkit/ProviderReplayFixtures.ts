@@ -4,14 +4,14 @@
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import type { OrchestrationV2DomainEvent, ProviderReplayTranscript } from "@ade/orchestration-contracts";
+import type { OrchestrationV2DomainEvent, ProviderReplayTranscript } from "@unblock/orchestration-contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
-import * as IdAllocator from "@ade/provider-core/server/IdAllocator";
-import { checkpointWorkspace } from "@ade/provider-testing/replayWorkspace";
-import { readProviderReplayTranscript } from "@ade/provider-testing/replayTranscript";
+import * as IdAllocator from "@unblock/provider-core/server/IdAllocator";
+import { checkpointWorkspace } from "@unblock/provider-testing/replayWorkspace";
+import { readProviderReplayTranscript } from "@unblock/provider-testing/replayTranscript";
 import type { ProviderInstanceRegistry } from "../../provider/ProviderInstanceRegistry.ts";
 import { provideDeterministicTestRuntime } from "./DeterministicRuntime.ts";
 import { ORCHESTRATOR_REPLAY_FIXTURES } from "./fixtures/index.ts";

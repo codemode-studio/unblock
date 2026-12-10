@@ -2,7 +2,7 @@ import * as NodeCrypto from "node:crypto";
 import type { Duplex } from "node:stream";
 import * as NodeTLS from "node:tls";
 
-import { PHRASE_BYTES, PHRASE_LABEL } from "@ade/contracts/machine";
+import { PHRASE_BYTES, PHRASE_LABEL } from "@unblock/contracts/machine";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
@@ -34,7 +34,7 @@ export const secureContext = (key: KeyPair) =>
         minVersion: "TLSv1.3",
         maxVersion: "TLSv1.3",
         ecdhCurve: GROUP,
-        sessionIdContext: "ade",
+        sessionIdContext: "unblock",
         secureOptions: NodeCrypto.constants.SSL_OP_NO_TICKET,
       }),
     catch: (error) =>

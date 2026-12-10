@@ -9,7 +9,7 @@ import type {
   ProjectId,
   PullRequestReviewGuide,
   TextGenerationError,
-} from "@ade/orchestration-contracts";
+} from "@unblock/orchestration-contracts";
 import type * as Duration from "effect/Duration";
 import type * as Effect from "effect/Effect";
 

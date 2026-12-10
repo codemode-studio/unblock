@@ -1,10 +1,10 @@
 import {
   OrchestrationV2SubscribeShellInput,
   type OrchestrationV2ShellStreamItem,
-} from "@ade/orchestration-contracts";
-import * as OrchestrationEventStore from "@ade/orchestration/persistence/OrchestrationEventStore";
-import * as ProjectStore from "@ade/orchestration/orchestration-v2/ProjectStore";
-import { shellReplayFromChanges } from "@ade/orchestration/orchestration-v2/ShellChangeLog";
+} from "@unblock/orchestration-contracts";
+import * as OrchestrationEventStore from "@unblock/orchestration/persistence/OrchestrationEventStore";
+import * as ProjectStore from "@unblock/orchestration/orchestration-v2/ProjectStore";
+import { shellReplayFromChanges } from "@unblock/orchestration/orchestration-v2/ShellChangeLog";
 import {
   applyShellStreamWireOptions,
   bufferShellLiveStream,
@@ -17,9 +17,9 @@ import {
   shouldPublishShellApplicationEvent,
   skipUnchangedThreadShells,
   toShellApplicationEvent,
-} from "@ade/orchestration/orchestration-v2/ShellStream";
-import * as ThreadManagementService from "@ade/orchestration/orchestration-v2/ThreadManagementService";
-import { Stream as AdeStream } from "@ade/sdk";
+} from "@unblock/orchestration/orchestration-v2/ShellStream";
+import * as ThreadManagementService from "@unblock/orchestration/orchestration-v2/ThreadManagementService";
+import { Stream as UnblockStream } from "@unblock/sdk";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -41,7 +41,7 @@ const SHELL_EVENT_BATCH_SIZE = 512;
 
 const sequenced = (
   item: OrchestrationV2ShellStreamItem,
-): ReadonlyArray<AdeStream.Sequenced<OrchestrationV2ShellStreamItem>> => {
+): ReadonlyArray<UnblockStream.Sequenced<OrchestrationV2ShellStreamItem>> => {
   if (item.kind === "snapshot") return [{ sequence: item.snapshot.snapshotSequence, item }];
   return "sequence" in item ? [{ sequence: item.sequence, item }] : [];
 };

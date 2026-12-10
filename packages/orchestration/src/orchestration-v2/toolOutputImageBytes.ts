@@ -2,13 +2,13 @@
 // at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
-import type { OrchestrationV2TurnItem } from "@ade/orchestration-contracts";
-import { viewedImagePreviewPath } from "@ade/orchestration-shared/mediaPreview";
+import type { OrchestrationV2TurnItem } from "@unblock/orchestration-contracts";
+import { viewedImagePreviewPath } from "@unblock/orchestration-shared/mediaPreview";
 import {
   MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH,
   readToolOutputImage,
   toolOutputImageBlocks,
-} from "@ade/orchestration-shared/toolOutput";
+} from "@unblock/orchestration-shared/toolOutput";
 
 const IMAGE_MIME_KEYS = ["mimeType", "mime_type", "media_type", "type"] as const;
 const IMAGE_BODY_KEYS = new Set(["data", "blob", "base64"]);

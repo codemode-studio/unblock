@@ -1,8 +1,8 @@
 // Stand-in for T3 Code's apps/server/src/mcp/McpSessionRegistry.ts at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
-// Issues each provider session's credential for the MCP server the host supplies; ADE's own server plugs in here.
+// Issues each provider session's credential for the MCP server the host supplies; Unblock's own server plugs in here.
 
-import type { ProviderInstanceId, ThreadId } from "@ade/orchestration-contracts";
-import type { McpProviderSessionConfig } from "@ade/provider-core/server/mcpSession";
+import type { ProviderInstanceId, ThreadId } from "@unblock/orchestration-contracts";
+import type { McpProviderSessionConfig } from "@unblock/provider-core/server/mcpSession";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -33,7 +33,7 @@ export interface McpSessionRegistryShape {
 export class McpSessionRegistry extends Context.Service<
   McpSessionRegistry,
   McpSessionRegistryShape
->()("ade/mcp/McpSessionRegistry") {}
+>()("un/mcp/McpSessionRegistry") {}
 
 export const touchActiveMcpThread = (_threadId: ThreadId): Effect.Effect<void> => Effect.void;
 

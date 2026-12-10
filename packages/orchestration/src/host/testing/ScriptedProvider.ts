@@ -11,13 +11,13 @@ import {
   ProviderTurnId,
   RuntimeRequestId,
   type ThreadId,
-} from "@ade/orchestration-contracts";
-import * as IdAllocator from "@ade/provider-core/server/IdAllocator";
-import * as McpProviderSessions from "@ade/provider-core/server/McpProviderSessions";
-import type { McpProviderSessionConfig } from "@ade/provider-core/server/mcpSession";
-import { adeOrchestrationSystemPrompt } from "@ade/provider-core/server/orchestrationInstructions";
-import type * as ProviderAdapter from "@ade/provider-core/server/ProviderAdapter";
-import { buildRuntimeInstructions } from "@ade/provider-core/server/runtimeInstructions";
+} from "@unblock/orchestration-contracts";
+import * as IdAllocator from "@unblock/provider-core/server/IdAllocator";
+import * as McpProviderSessions from "@unblock/provider-core/server/McpProviderSessions";
+import type { McpProviderSessionConfig } from "@unblock/provider-core/server/mcpSession";
+import { unblockOrchestrationSystemPrompt } from "@unblock/provider-core/server/orchestrationInstructions";
+import type * as ProviderAdapter from "@unblock/provider-core/server/ProviderAdapter";
+import { buildRuntimeInstructions } from "@unblock/provider-core/server/runtimeInstructions";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
@@ -189,7 +189,7 @@ export const make = Effect.fn("ScriptedProvider.make")(function* (options: {
             mcp,
             instructions: [
               buildRuntimeInstructions({ harness: "Scripted agent", pullRequestLinking: false }),
-              adeOrchestrationSystemPrompt(mcp !== undefined, false, false)?.trim() ?? "",
+              unblockOrchestrationSystemPrompt(mcp !== undefined, false, false)?.trim() ?? "",
             ].join("\n\n"),
             providerTurnId,
             emit,

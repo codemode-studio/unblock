@@ -5,18 +5,18 @@
 import { assert, describe, it } from "@effect/vitest";
 
 import {
-  ADE_BROWSER_TOOL_INSTRUCTIONS,
-  ADE_DEVICE_TOOL_INSTRUCTIONS,
-  ADE_ORCHESTRATION_INSTRUCTIONS,
-  adeAcpPromptWithInstructions,
-  adeOrchestrationPrompt,
-  adeOrchestrationSystemPrompt,
+  UNBLOCK_BROWSER_TOOL_INSTRUCTIONS,
+  UNBLOCK_DEVICE_TOOL_INSTRUCTIONS,
+  UNBLOCK_ORCHESTRATION_INSTRUCTIONS,
+  unblockAcpPromptWithInstructions,
+  unblockOrchestrationPrompt,
+  unblockOrchestrationSystemPrompt,
 } from "./orchestrationInstructions.ts";
 
-describe("ADE device instructions", () => {
+describe("Unblock device instructions", () => {
   it.each([
-    ["device", "## ADE devices"],
-    ["browser", "## ADE browser"],
+    ["device", "## Unblock devices"],
+    ["browser", "## Unblock browser"],
   ] as const)(
     "reach OpenCode and Cursor only when the session holds %s access",
     (tool, heading) => {
@@ -25,9 +25,9 @@ describe("ADE device instructions", () => {
         readonly orchestrationDelivered: boolean;
         readonly delivered: boolean;
       }) =>
-        adeOrchestrationPrompt({
+        unblockOrchestrationPrompt({
           prompt: "Check the login screen.",
-          hasAdeMcp: true,
+          hasUnblockMcp: true,
           hasDeviceTools: tool === "device" && input.granted,
           hasBrowserTools: tool === "browser" && input.granted,
           orchestrationDelivered: input.orchestrationDelivered,
@@ -36,14 +36,14 @@ describe("ADE device instructions", () => {
         });
       const block =
         tool === "device"
-          ? ADE_DEVICE_TOOL_INSTRUCTIONS
-          : ADE_BROWSER_TOOL_INSTRUCTIONS.trim();
+          ? UNBLOCK_DEVICE_TOOL_INSTRUCTIONS
+          : UNBLOCK_BROWSER_TOOL_INSTRUCTIONS.trim();
       assert.include(
-        adeOrchestrationSystemPrompt(true, tool === "device", tool === "browser"),
+        unblockOrchestrationSystemPrompt(true, tool === "device", tool === "browser"),
         block,
       );
-      assert.notInclude(adeOrchestrationSystemPrompt(true, false, false), heading);
-      assert.isUndefined(adeOrchestrationSystemPrompt(false, true, true));
+      assert.notInclude(unblockOrchestrationSystemPrompt(true, false, false), heading);
+      assert.isUndefined(unblockOrchestrationSystemPrompt(false, true, true));
 
       assert.include(
         prompt({ granted: true, orchestrationDelivered: false, delivered: false }),
@@ -56,7 +56,7 @@ describe("ADE device instructions", () => {
 
       const late = prompt({ granted: true, orchestrationDelivered: true, delivered: false });
       assert.include(late, block);
-      assert.notInclude(late, ADE_ORCHESTRATION_INSTRUCTIONS.trim());
+      assert.notInclude(late, UNBLOCK_ORCHESTRATION_INSTRUCTIONS.trim());
       assert.equal(
         prompt({ granted: true, orchestrationDelivered: true, delivered: true }),
         "Check the login screen.",
@@ -66,9 +66,9 @@ describe("ADE device instructions", () => {
 
   it("send a provider's own guidance to a conversation that already had the rest", () => {
     const providerRun = (providerInstructionsDelivered: boolean) =>
-      adeOrchestrationPrompt({
+      unblockOrchestrationPrompt({
         prompt: "Check the login screen.",
-        hasAdeMcp: true,
+        hasUnblockMcp: true,
         hasDeviceTools: false,
         hasBrowserTools: false,
         orchestrationDelivered: true,
@@ -78,55 +78,55 @@ describe("ADE device instructions", () => {
         providerInstructionsDelivered,
       });
     assert.include(providerRun(false), "Mark awaited shells.");
-    assert.notInclude(providerRun(false), ADE_ORCHESTRATION_INSTRUCTIONS.trim());
+    assert.notInclude(providerRun(false), UNBLOCK_ORCHESTRATION_INSTRUCTIONS.trim());
     assert.equal(providerRun(true), "Check the login screen.");
   });
 
   it("reach ACP agents again when device access changes mid-thread", () => {
     const state = {
       interactionMode: "default",
-      hasAdeMcp: true,
+      hasUnblockMcp: true,
       hasDeviceTools: false,
       hasBrowserTools: false,
     } as const;
-    const withDevices = adeAcpPromptWithInstructions({
+    const withDevices = unblockAcpPromptWithInstructions({
       prompt: "Check the login screen.",
       state: { ...state, hasDeviceTools: true },
       previousState: state,
     });
     for (const hasBrowserTools of [false, true]) {
       const next = { ...state, hasBrowserTools };
-      const text = adeAcpPromptWithInstructions({
+      const text = unblockAcpPromptWithInstructions({
         prompt: "Hi.",
         state: next,
         previousState: state,
       });
-      assert.equal(text.includes("## ADE browser"), hasBrowserTools);
+      assert.equal(text.includes("## Unblock browser"), hasBrowserTools);
       assert.equal(
-        adeAcpPromptWithInstructions({ prompt: "Again.", state: next, previousState: next }),
+        unblockAcpPromptWithInstructions({ prompt: "Again.", state: next, previousState: next }),
         "Again.",
       );
       assert.notInclude(
-        adeAcpPromptWithInstructions({
+        unblockAcpPromptWithInstructions({
           prompt: "No browser.",
           state,
           previousState: { ...state, hasBrowserTools: true },
         }),
-        "## ADE browser",
+        "## Unblock browser",
       );
     }
-    assert.include(withDevices, ADE_DEVICE_TOOL_INSTRUCTIONS);
+    assert.include(withDevices, UNBLOCK_DEVICE_TOOL_INSTRUCTIONS);
     assert.equal(
-      adeAcpPromptWithInstructions({ prompt: "Again.", state, previousState: state }),
+      unblockAcpPromptWithInstructions({ prompt: "Again.", state, previousState: state }),
       "Again.",
     );
-    assert.notInclude(adeAcpPromptWithInstructions({ prompt: "Hi.", state }), "## ADE devices");
-    const withProxy = adeAcpPromptWithInstructions({
+    assert.notInclude(unblockAcpPromptWithInstructions({ prompt: "Hi.", state }), "## Unblock devices");
+    const withProxy = unblockAcpPromptWithInstructions({
       prompt: "Render a chart.",
       state: { ...state, toolExposure: "deferred-proxy" },
     });
     assert.include(withProxy, "including `delegate_task`");
     assert.include(withProxy, "tool_call({ name, arguments })");
-    assert.notInclude(adeAcpPromptWithInstructions({ prompt: "Hi.", state }), "tool_call(");
+    assert.notInclude(unblockAcpPromptWithInstructions({ prompt: "Hi.", state }), "tool_call(");
   });
 });

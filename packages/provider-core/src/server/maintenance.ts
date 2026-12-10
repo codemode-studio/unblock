@@ -2,7 +2,7 @@
 // at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/provider-core/LICENSE-T3CODE.
 
-import type { ProviderDriverKind } from "@ade/orchestration-contracts";
+import type { ProviderDriverKind } from "@unblock/orchestration-contracts";
 import type * as Effect from "effect/Effect";
 
 export interface ProviderMaintenanceCapabilities {
@@ -23,9 +23,9 @@ export interface ProviderMaintenanceCapabilities {
   readonly compareVersions?: (current: string, latest: string) => number;
   /** Resolved executable path for advisories when no update command is proven. */
   readonly installPath?: string;
-  /** Displayed for manual updates; never executed by ADE. */
+  /** Displayed for manual updates; never executed by Unblock. */
   readonly manualCommand?: string;
-  /** Updates a runtime ADE installed itself, used when there is no `update` command. */
+  /** Updates a runtime Unblock installed itself, used when there is no `update` command. */
   readonly managedUpdate?: ProviderMaintenanceManagedAction;
 }
 

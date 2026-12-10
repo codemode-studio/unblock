@@ -2,16 +2,16 @@
 // at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/provider-core/LICENSE-T3CODE.
 
-import type { ProviderInstanceEnvironment } from "@ade/orchestration-contracts";
-import { stripAppImageRuntimeEnv } from "@ade/orchestration-shared/appImageRuntimeEnv";
-import * as HostProcess from "@ade/orchestration-shared/HostProcess";
-import { vendorCliInstallDirectories } from "@ade/orchestration-shared/vendorCliInstall";
+import type { ProviderInstanceEnvironment } from "@unblock/orchestration-contracts";
+import { stripAppImageRuntimeEnv } from "@unblock/orchestration-shared/appImageRuntimeEnv";
+import * as HostProcess from "@unblock/orchestration-shared/HostProcess";
+import { vendorCliInstallDirectories } from "@unblock/orchestration-shared/vendorCliInstall";
 import * as Effect from "effect/Effect";
 
 import { expandHomeVariable } from "./pathExpansion.ts";
 
 /**
- * Appends the vendor CLI install folders after PATH's own entries, so a CLI ADE just installed
+ * Appends the vendor CLI install folders after PATH's own entries, so a CLI Unblock just installed
  * resolves by name without a restart and never shadows the user's copy. A PATH-less env stays so.
  * Only for envs that run those CLIs. `installEnv` locates the folders when `env` is an overlay.
  */

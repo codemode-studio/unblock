@@ -2,7 +2,7 @@
 // at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
-import { CommandId, NonNegativeInt, ProjectId, ThreadId } from "@ade/orchestration-contracts";
+import { CommandId, NonNegativeInt, ProjectId, ThreadId } from "@unblock/orchestration-contracts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -88,7 +88,7 @@ export interface CommandReceiptStoreV2Shape {
 export class CommandReceiptStoreV2 extends Context.Service<
   CommandReceiptStoreV2,
   CommandReceiptStoreV2Shape
->()("ade/orchestration-v2/CommandReceiptStore/CommandReceiptStoreV2") {}
+>()("un/orchestration-v2/CommandReceiptStore/CommandReceiptStoreV2") {}
 
 const decodeReceipt = Schema.decodeUnknownEffect(
   CommandReceiptV2.mapFields((fields) => ({

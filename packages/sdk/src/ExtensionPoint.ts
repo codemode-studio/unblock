@@ -1,4 +1,4 @@
-import type { ExtensionId } from "@ade/contracts/extension";
+import type { ExtensionId } from "@unblock/contracts/extension";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";

@@ -28,12 +28,12 @@ describe("machine contracts", () => {
 
   it("makes codes the PairingCode schema accepts, and refuses anything else", () => {
     const digest = NodeCrypto.createHash("sha256").update("kernel key").digest();
-    const code = `ade1-${codeFingerprint(digest)}-${base32(NodeCrypto.randomBytes(10))}`;
+    const code = `un1-${codeFingerprint(digest)}-${base32(NodeCrypto.randomBytes(10))}`;
 
     expect(isCode(code)).toBe(true);
     expect(isCode(code.toUpperCase())).toBe(false);
     expect(isCode(`${code}a`)).toBe(false);
-    expect(isCode(code.replace("ade1-", "ade2-"))).toBe(false);
+    expect(isCode(code.replace("un1-", "un2-"))).toBe(false);
   });
 
   it("shows the same phrase for the same exporter bytes, in the PairingPhrase format", () => {
@@ -69,7 +69,7 @@ describe("machine contracts", () => {
 
     expect(open(`{"_tag":"Request","name":"laptop"}`)).toEqual({ _tag: "Request", name: "laptop" });
     expect(() => open(`{"_tag":"Request","name":""}`)).toThrow();
-    expect(() => open(`{"_tag":"Redeem","code":"ade1-x","name":"laptop"}`)).toThrow();
+    expect(() => open(`{"_tag":"Redeem","code":"un1-x","name":"laptop"}`)).toThrow();
     expect(
       reply(`{"_tag":"Accepted","machine":"${key}","device":"${key}","level":"read-only"}`),
     ).toEqual({

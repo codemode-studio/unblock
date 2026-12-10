@@ -2,7 +2,7 @@
 // at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
-import { isIntermediateCheckpointBaseline } from "@ade/orchestration-contracts";
+import { isIntermediateCheckpointBaseline } from "@unblock/orchestration-contracts";
 import type {
   CheckpointId,
   MessageId,
@@ -18,18 +18,18 @@ import type {
   OrchestrationV2ThreadStreamItem,
   OrchestrationV2TurnItem,
   OrchestrationV2TurnItemStatus,
-} from "@ade/orchestration-contracts";
+} from "@unblock/orchestration-contracts";
 import {
   dedupeSubagentBodies,
   dedupeTurnItemBodies,
-} from "@ade/orchestration-shared/orchestrationV2DedupedBodies";
-import { MCP_APP_OUTPUT_KEY, readMcpAppReference } from "@ade/orchestration-shared/mcpApp";
+} from "@unblock/orchestration-shared/orchestrationV2DedupedBodies";
+import { MCP_APP_OUTPUT_KEY, readMcpAppReference } from "@unblock/orchestration-shared/mcpApp";
 import {
   commandIndicatesFailure,
   compactDynamicToolOutput,
   omitToolOutputImageData,
   toolOutputImages,
-} from "@ade/orchestration-shared/toolOutput";
+} from "@unblock/orchestration-shared/toolOutput";
 
 // A checkpoint over vendored or generated trees can list 15k+ files; the card needs a prefix.
 const MAX_WIRE_CHECKPOINT_FILES = 200;

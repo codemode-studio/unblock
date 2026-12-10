@@ -7,7 +7,7 @@ import {
   type ProjectId,
   type TaskFolder,
   type TaskFolderError,
-} from "@ade/orchestration-contracts";
+} from "@unblock/orchestration-contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -51,7 +51,7 @@ export class TaskFolders extends Context.Service<
       readonly recreate: (checkout: TaskFolderCheckout) => Effect.Effect<void, E>;
     }) => Effect.Effect<void, TaskFolderError | TaskFolderCheckoutBlockedError | E>;
   }
->()("ade/workspace/TaskFolders") {}
+>()("un/workspace/TaskFolders") {}
 
 export const projectCommandsForLink = (
   origin: OrchestrationV2LinkOrigin | undefined,

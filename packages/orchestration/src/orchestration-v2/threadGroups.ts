@@ -9,7 +9,7 @@ import {
   isListedThreadLineage,
   type OrchestrationV2ThreadShell,
   type ThreadGroup,
-} from "@ade/orchestration-contracts";
+} from "@unblock/orchestration-contracts";
 
 const NAME_MAX_LENGTH = 80;
 

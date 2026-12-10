@@ -7,16 +7,16 @@ import {
   type MessageId,
   type OrchestrationV2ThreadProjection,
   type ThreadId,
-} from "@ade/orchestration-contracts";
+} from "@unblock/orchestration-contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 
-import * as IdAllocator from "@ade/provider-core/server/IdAllocator";
-import * as ProviderContinuationRequests from "@ade/provider-core/server/ProviderContinuationRequests";
-import * as KeyedLock from "@ade/orchestration-shared/KeyedLock";
+import * as IdAllocator from "@unblock/provider-core/server/IdAllocator";
+import * as ProviderContinuationRequests from "@unblock/provider-core/server/ProviderContinuationRequests";
+import * as KeyedLock from "@unblock/orchestration-shared/KeyedLock";
 import type * as Orchestrator from "./Orchestrator.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import { isUndeliveredMailboxSteer } from "./NotificationMailbox.ts";

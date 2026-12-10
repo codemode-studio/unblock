@@ -2,8 +2,8 @@
 // at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
-import { parseGoalCommand } from "@ade/orchestration-contracts";
-import { splitsSurrogatePair } from "@ade/orchestration-shared/assistantCitations";
+import { parseGoalCommand } from "@unblock/orchestration-contracts";
+import { splitsSurrogatePair } from "@unblock/orchestration-shared/assistantCitations";
 import * as Effect from "effect/Effect";
 import * as JsonSchema from "effect/JsonSchema";
 import * as Result from "effect/Result";
@@ -54,7 +54,7 @@ export const outputRequestProblem = (
 export const outputInstructions = (schema: OutputSchema): string =>
   [
     "A program reads the result of this turn, not a person.",
-    "When the work is done, call the `ade_submit_output` tool once with `json` set to JSON text matching this JSON Schema:",
+    "When the work is done, call the `un_submit_output` tool once with `json` set to JSON text matching this JSON Schema:",
     JSON.stringify(schema),
     "If you could not finish, still submit, with the fields that say so. A rejected submission names what did not fit: correct it and submit again.",
   ].join("\n");

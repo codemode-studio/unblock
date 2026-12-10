@@ -1,7 +1,7 @@
 --- a/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts
 +++ b/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts
 @@ -59,7 +59,6 @@ import {
- import { mcpAppFromToolItem } from "@ade/orchestration-shared/toolOutput";
+ import { mcpAppFromToolItem } from "@unblock/orchestration-shared/toolOutput";
  import { assert, describe, it } from "@effect/vitest";
  import * as Cause from "effect/Cause";
 -import * as Context from "effect/Context";
@@ -13,16 +13,16 @@
  import * as Stream from "effect/Stream";
  import * as TestClock from "effect/testing/TestClock";
 -import { Tool } from "effect/ai";
- import { formatClaudeResumeCompactionQuestion } from "@ade/orchestration-shared/claudeCompaction";
- import { backgroundWorkHoldsCompletion } from "@ade/orchestration-shared/orchestrationV2PendingBackgroundWork";
- import * as HostProcess from "@ade/orchestration-shared/HostProcess";
-@@ -91,17 +89,9 @@ import * as McpProviderSession from "@ade/provider-core/server/mcpSession";
+ import { formatClaudeResumeCompactionQuestion } from "@unblock/orchestration-shared/claudeCompaction";
+ import { backgroundWorkHoldsCompletion } from "@unblock/orchestration-shared/orchestrationV2PendingBackgroundWork";
+ import * as HostProcess from "@unblock/orchestration-shared/HostProcess";
+@@ -91,17 +89,9 @@ import * as McpProviderSession from "@unblock/provider-core/server/mcpSession";
  import {
-   ADE_BROWSER_TOOL_INSTRUCTIONS,
-   ADE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
-+  ADE_ORCHESTRATION_INSTRUCTIONS,
- } from "@ade/provider-core/server/orchestrationInstructions";
- import * as McpProviderSessions from "@ade/provider-core/server/McpProviderSessions";
+   UNBLOCK_BROWSER_TOOL_INSTRUCTIONS,
+   UNBLOCK_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
++  UNBLOCK_ORCHESTRATION_INSTRUCTIONS,
+ } from "@unblock/provider-core/server/orchestrationInstructions";
+ import * as McpProviderSessions from "@unblock/provider-core/server/McpProviderSessions";
 -import { PreviewControlsToolkit } from "../../mcp/toolkits/previewControls/tools.ts";
 -import { HtmlToolkit } from "../../mcp/toolkits/html/tools.ts";
 -import { MessageToolkit } from "../../mcp/toolkits/message/tools.ts";
@@ -53,13 +53,13 @@
 -      ...Object.values(MessageToolkit.tools),
 -    ]
 -      .filter((tool) => Context.get(tool.annotations, Tool.Readonly))
--      .map((tool) => `mcp__ade__${tool.name}`)
+-      .map((tool) => `mcp__un__${tool.name}`)
 -      .sort();
 -
 -    // regression: #32022 Claude Plan mode asks before every non-read-only MCP call
--    assert.include(readOnlyToolNames, "mcp__ade__ade_background_wait");
+-    assert.include(readOnlyToolNames, "mcp__un__un_background_wait");
 -    assert.deepEqual(
--      [...ClaudeAdapterV2.CLAUDE_READ_ONLY_ADE_MCP_ALLOWED_TOOLS].sort(),
+-      [...ClaudeAdapterV2.CLAUDE_READ_ONLY_UNBLOCK_MCP_ALLOWED_TOOLS].sort(),
 -      readOnlyToolNames,
 -    );
 -  });
@@ -71,18 +71,18 @@
      assert.equal(systemPrompt.type, "preset");
      assert.equal(systemPrompt.preset, "claude_code");
 -    assert.include(systemPrompt.append ?? "", "Use `delegate_task`");
--    assert.include(systemPrompt.append ?? "", "call `ade_background_wait`");
-+    assert.include(systemPrompt.append ?? "", ADE_ORCHESTRATION_INSTRUCTIONS.trim());
-+    assert.notInclude(systemPrompt.append ?? "", "ade_background_wait");
-     assert.notInclude(systemPrompt.append ?? "", "## ADE devices");
+-    assert.include(systemPrompt.append ?? "", "call `un_background_wait`");
++    assert.include(systemPrompt.append ?? "", UNBLOCK_ORCHESTRATION_INSTRUCTIONS.trim());
++    assert.notInclude(systemPrompt.append ?? "", "un_background_wait");
+     assert.notInclude(systemPrompt.append ?? "", "## Unblock devices");
      const logged = ClaudeAdapterV2.loggedClaudeQueryOptions(options);
      assert.equal(logged.hasMcpServers, true);
-@@ -772,7 +738,7 @@ describe("ClaudeAdapterV2 ADE tool instructions", () => {
+@@ -772,7 +738,7 @@ describe("ClaudeAdapterV2 Unblock tool instructions", () => {
    it("gives a session with device or browser access that block, and the ToolSearch line for devices", () => {
      const text = append({ mcp: true, deviceToolsAvailable: true });
-     assert.include(text, ADE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH);
+     assert.include(text, UNBLOCK_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH);
 -    assert.include(text, "Use `delegate_task`");
-+    assert.include(text, ADE_ORCHESTRATION_INSTRUCTIONS.trim());
++    assert.include(text, UNBLOCK_ORCHESTRATION_INSTRUCTIONS.trim());
      assert.include(
        append({ mcp: true, deviceToolsAvailable: false, browserToolsAvailable: true }),
-       `${ADE_BROWSER_TOOL_INSTRUCTIONS.trim()} ${NOT_INSTALLED_BROWSER_RULE}`,
+       `${UNBLOCK_BROWSER_TOOL_INSTRUCTIONS.trim()} ${NOT_INSTALLED_BROWSER_RULE}`,

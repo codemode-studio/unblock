@@ -9,7 +9,7 @@ import {
   DEFAULT_AUTOMATIC_GIT_FETCH_INTERVAL,
   DEFAULT_PROVIDER_HEALTH_REFRESH_INTERVAL,
   type ServerSettings,
-} from "@ade/orchestration-contracts";
+} from "@unblock/orchestration-contracts";
 import * as Duration from "effect/Duration";
 
 export interface ResolvedBackgroundActivitySettings {

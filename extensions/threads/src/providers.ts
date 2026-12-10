@@ -1,7 +1,7 @@
-import { type ProviderSessionId, ProviderSetupError } from "@ade/orchestration-contracts";
-import * as OrchestrationRuntime from "@ade/orchestration/host/OrchestrationRuntime";
-import * as ProviderAdapter from "@ade/provider-core/server/ProviderAdapter";
-import { ExtensionPoint, Registry } from "@ade/sdk";
+import { type ProviderSessionId, ProviderSetupError } from "@unblock/orchestration-contracts";
+import * as OrchestrationRuntime from "@unblock/orchestration/host/OrchestrationRuntime";
+import * as ProviderAdapter from "@unblock/provider-core/server/ProviderAdapter";
+import { ExtensionPoint, Registry } from "@unblock/sdk";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";

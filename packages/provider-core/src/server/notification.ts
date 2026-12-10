@@ -9,7 +9,7 @@ import type {
   OrchestrationV2Subagent,
   OrchestrationV2TurnItem,
   ThreadId,
-} from "@ade/orchestration-contracts";
+} from "@unblock/orchestration-contracts";
 
 type NotificationOutcome = OrchestrationV2Notification["outcome"];
 

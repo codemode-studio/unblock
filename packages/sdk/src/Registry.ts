@@ -33,4 +33,4 @@ export class Registry extends Context.Service<
       point: ExtensionPoint<Descriptor, Implementation>,
     ) => Stream.Stream<ReadonlyArray<Contribution<Descriptor, Implementation>>>;
   }
->()("ade/sdk/Registry") {}
+>()("unblock/sdk/Registry") {}

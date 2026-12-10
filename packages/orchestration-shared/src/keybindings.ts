@@ -13,7 +13,7 @@ import {
   type ResolvedKeybindingRule,
   type ResolvedKeybindingsConfig,
   THREAD_JUMP_KEYBINDING_COMMANDS,
-} from "@ade/orchestration-contracts";
+} from "@unblock/orchestration-contracts";
 
 export {
   createKeybindingShortcutMatcher,

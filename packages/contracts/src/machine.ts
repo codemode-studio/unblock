@@ -42,12 +42,12 @@ export const base32 = (bytes: Uint8Array) => {
 };
 
 /**
- * `ade1-<fingerprint>-<secret>`: the fingerprint is the base32 of the first 16
+ * `un1-<fingerprint>-<secret>`: the fingerprint is the base32 of the first 16
  * bytes of the SHA-256 of the kernel's raw key, so a client sends the code only
  * to that kernel; the secret is the base32 of 10 random bytes.
  */
 export const PairingCode = Schema.String.pipe(
-  Schema.check(Schema.isPattern(/^ade1-[a-z2-7]{26}-[a-z2-7]{16}$/)),
+  Schema.check(Schema.isPattern(/^un1-[a-z2-7]{26}-[a-z2-7]{16}$/)),
 );
 export type PairingCode = typeof PairingCode.Type;
 
@@ -56,7 +56,7 @@ export const codeFingerprint = (digest: Uint8Array) => base32(digest.subarray(0,
 
 /**
  * Both sides derive it from 8 bytes of the TLS exporter
- * `EXPORTER-ade-pairing-phrase`: 13 base32 letters in groups of four, the last
+ * `EXPORTER-unblock-pairing-phrase`: 13 base32 letters in groups of four, the last
  * carrying the final 4 bits, so its letter is always an even one.
  */
 export const PairingPhrase = Schema.String.pipe(
@@ -64,7 +64,7 @@ export const PairingPhrase = Schema.String.pipe(
 );
 export type PairingPhrase = typeof PairingPhrase.Type;
 
-export const PHRASE_LABEL = "EXPORTER-ade-pairing-phrase";
+export const PHRASE_LABEL = "EXPORTER-unblock-pairing-phrase";
 export const PHRASE_BYTES = 8;
 
 /** The phrase a person compares on both screens, from one side's exporter output. */
@@ -155,7 +155,7 @@ export const ListenStatus = Schema.Union([
 export type ListenStatus = typeof ListenStatus.Type;
 
 /** Sent in the clear in the WebSocket upgrade; it names the version and nothing else. */
-export const CHANNEL_SUBPROTOCOL = "ade.1";
+export const CHANNEL_SUBPROTOCOL = "unblock.1";
 
 /** The client's opening line, sent inside TLS before any RPC. */
 export const Open = Schema.Union([

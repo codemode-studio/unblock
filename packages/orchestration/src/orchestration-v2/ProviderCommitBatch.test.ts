@@ -3,9 +3,9 @@
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
 import { assert, it } from "@effect/vitest";
-import { MessageId, ProviderDriverKind, ProviderTurnId, ThreadId } from "@ade/orchestration-contracts";
-import * as KeyedLock from "@ade/orchestration-shared/KeyedLock";
-import * as ProviderAdapter from "@ade/provider-core/server/ProviderAdapter";
+import { MessageId, ProviderDriverKind, ProviderTurnId, ThreadId } from "@unblock/orchestration-contracts";
+import * as KeyedLock from "@unblock/orchestration-shared/KeyedLock";
+import * as ProviderAdapter from "@unblock/provider-core/server/ProviderAdapter";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";

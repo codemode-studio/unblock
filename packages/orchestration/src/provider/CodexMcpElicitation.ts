@@ -2,9 +2,9 @@
 // at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
-import type { ProviderApprovalDecision, ProviderApprovalOption } from "@ade/orchestration-contracts";
+import type { ProviderApprovalDecision, ProviderApprovalOption } from "@unblock/orchestration-contracts";
 import * as Schema from "effect/Schema";
-import type * as EffectCodexSchema from "@ade/effect-codex-app-server/schema";
+import type * as EffectCodexSchema from "@unblock/effect-codex-app-server/schema";
 
 const NullableMcpElicitationString = Schema.NullOr(Schema.String);
 const McpElicitationMetadata = Schema.Struct({
@@ -189,7 +189,7 @@ export function toMcpElicitationResponse(
     return { action: decision };
   }
 
-  // ADE cannot answer these itself. `decline` reads as the user's refusal, and Codex's browser
+  // Unblock cannot answer these itself. `decline` reads as the user's refusal, and Codex's browser
   // plugin saves it as a thread-wide site denial; `cancel` leaves no saved decision.
   if (payload.mode === "url") {
     return { action: "cancel" };

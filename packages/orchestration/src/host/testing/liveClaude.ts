@@ -14,8 +14,8 @@ import {
   type OrchestrationV2DomainEvent,
   ProjectId,
   ThreadId,
-} from "@ade/orchestration-contracts";
-import * as HostProcess from "@ade/orchestration-shared/HostProcess";
+} from "@unblock/orchestration-contracts";
+import * as HostProcess from "@unblock/orchestration-shared/HostProcess";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";

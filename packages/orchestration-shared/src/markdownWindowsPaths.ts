@@ -69,7 +69,7 @@ export function remarkKeepWindowsProsePaths(this: Processor) {
 }
 
 /**
- * CommonMark reads the `\.` in `C:\me\.ade\shot.png` as an escape. Every backslash in a
+ * CommonMark reads the `\.` in `C:\me\.un\shot.png` as an escape. Every backslash in a
  * Windows path is a separator, so link, image, and definition destinations that are
  * Windows paths keep the text as written, and so do escapes inside drive paths.
  */

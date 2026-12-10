@@ -2,9 +2,9 @@
 // at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
-import { AgentScope } from "@ade/orchestration-shared/AgentScope";
-import * as KeyedLock from "@ade/orchestration-shared/KeyedLock";
-import { resolveProjectSettings } from "@ade/orchestration-shared/projectSettings";
+import { AgentScope } from "@unblock/orchestration-shared/AgentScope";
+import * as KeyedLock from "@unblock/orchestration-shared/KeyedLock";
+import { resolveProjectSettings } from "@unblock/orchestration-shared/projectSettings";
 import {
   CommandId,
   isOrchestrationV2WorkActive,
@@ -26,7 +26,7 @@ import {
   type OrchestrationV2TurnItem,
   type ProviderThreadId,
   type ProviderTurnId,
-} from "@ade/orchestration-contracts";
+} from "@unblock/orchestration-contracts";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -61,12 +61,12 @@ import { ProviderWorkspaceMissingError } from "../provider/Errors.ts";
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
 import * as PortScanner from "../preview/PortScanner.ts";
 import * as ProjectService from "../project/ProjectService.ts";
-import * as McpProviderSessions from "@ade/provider-core/server/McpProviderSessions";
+import * as McpProviderSessions from "@unblock/provider-core/server/McpProviderSessions";
 import {
   EMPTY_MCP_PROVIDER_SESSION_TOOLS,
   type McpProviderSessionTools,
-} from "@ade/provider-core/server/mcpSession";
-import * as HostProcess from "@ade/orchestration-shared/HostProcess";
+} from "@unblock/provider-core/server/mcpSession";
+import * as HostProcess from "@unblock/orchestration-shared/HostProcess";
 import * as McpGateway from "../mcp/McpGateway.ts";
 import { agentTools, resolveAgentTools } from "../mcp/resolveAgentTools.ts";
 import {
@@ -86,14 +86,14 @@ import {
   mergeRestartCancelledBackgroundWork,
 } from "./RestartBackgroundNote.ts";
 import * as CommandOutputHub from "./CommandOutputHub.ts";
-import * as IdAllocator from "@ade/provider-core/server/IdAllocator";
+import * as IdAllocator from "@unblock/provider-core/server/IdAllocator";
 import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
-import * as ProviderAdapter from "@ade/provider-core/server/ProviderAdapter";
-import { makeProviderFailure } from "@ade/provider-core/server/failure";
+import * as ProviderAdapter from "@unblock/provider-core/server/ProviderAdapter";
+import { makeProviderFailure } from "@unblock/provider-core/server/failure";
 import {
   endOrphanedNativeSubagent,
   endRunlessRootTurns,
-} from "@ade/provider-core/server/subagentProjection";
+} from "@unblock/provider-core/server/subagentProjection";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
@@ -350,7 +350,7 @@ export interface ProviderSessionManagerV2Shape {
 export class ProviderSessionManagerV2 extends Context.Service<
   ProviderSessionManagerV2,
   ProviderSessionManagerV2Shape
->()("ade/orchestration-v2/ProviderSessionManager/ProviderSessionManagerV2") {}
+>()("un/orchestration-v2/ProviderSessionManager/ProviderSessionManagerV2") {}
 
 interface LiveSessionEntry {
   readonly attachedThreadIds: ReadonlySet<ThreadId>;
@@ -720,7 +720,7 @@ export const layerWithOptions = (
             Effect.map((settings) => settings.mcpGatewayEnabled),
             Effect.orElseSucceed(() => false),
           );
-      /** Labs: points servers ADE signed in to at /mcp/up/<name>; anything else is unchanged. */
+      /** Labs: points servers Unblock signed in to at /mcp/up/<name>; anything else is unchanged. */
       const routeThroughGateway = Effect.fn("ProviderSessionManagerV2.routeThroughGateway")(
         function* (
           threadId: ThreadId,
@@ -931,7 +931,7 @@ export const layerWithOptions = (
         const error = new ProviderAdapter.ProviderAdapterEventStreamError({
           driver: entry.runtime.driver,
           providerSessionId: entry.runtime.providerSessionId,
-          raisedByAde: true,
+          raisedByUnblock: true,
           ...(detachedThreadId === undefined ? {} : { detachedThreadId }),
           cause: detail,
         });
@@ -3417,7 +3417,7 @@ export const layerWithOptions = (
                     new ProviderAdapter.ProviderAdapterEventStreamError({
                       driver: entry.runtime.driver,
                       providerSessionId: entry.runtime.providerSessionId,
-                      raisedByAde: true,
+                      raisedByUnblock: true,
                       cause,
                     }),
                 ),
@@ -3525,7 +3525,7 @@ export const layerWithOptions = (
                               new ProviderAdapter.ProviderAdapterEventStreamError({
                                 driver: entry.runtime.driver,
                                 providerSessionId: entry.runtime.providerSessionId,
-                                raisedByAde: true,
+                                raisedByUnblock: true,
                                 cause,
                               }),
                           ),
@@ -3566,7 +3566,7 @@ export const layerWithOptions = (
                       new ProviderAdapter.ProviderAdapterEventStreamError({
                         driver: entry.runtime.driver,
                         providerSessionId: entry.runtime.providerSessionId,
-                        raisedByAde: true,
+                        raisedByUnblock: true,
                         cause: "Provider event stream ended unexpectedly.",
                       }),
                     );

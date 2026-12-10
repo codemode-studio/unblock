@@ -9,8 +9,8 @@ import {
   ProviderInstanceId,
   ServerSettingsError,
   type ServerProvider,
-} from "@ade/orchestration-contracts";
-import { createModelCapabilities } from "@ade/orchestration-shared/model";
+} from "@unblock/orchestration-contracts";
+import { createModelCapabilities } from "@unblock/orchestration-shared/model";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -112,10 +112,10 @@ function layerProviderHost(input: {
       compatibility: () => Effect.undefined,
       paths: {
         cwd: process.cwd(),
-        baseDir: "/ade",
-        stateDir: "/ade/userdata",
-        providerStatusCacheDir: "/ade/caches",
-        attachmentsDir: "/ade/userdata/attachments",
+        baseDir: "/un",
+        stateDir: "/un/userdata",
+        providerStatusCacheDir: "/un/caches",
+        attachmentsDir: "/un/userdata/attachments",
       },
       settings: input.settings ?? {
         get: Effect.succeed(DEFAULT_SERVER_SETTINGS),
@@ -456,7 +456,7 @@ describe("makeManagedServerProvider", () => {
                 : count === 2
                   ? Effect.fail(
                       new ServerSettingsError({
-                        settingsPath: "/ade/userdata/settings.json",
+                        settingsPath: "/un/userdata/settings.json",
                         operation: "read-file",
                       }),
                     )

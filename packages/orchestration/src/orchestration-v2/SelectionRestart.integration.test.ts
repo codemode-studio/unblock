@@ -19,7 +19,7 @@ import {
   type RunId,
   ThreadId,
   TurnItemId,
-} from "@ade/orchestration-contracts";
+} from "@unblock/orchestration-contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -34,8 +34,8 @@ import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
-import { checkpointWorkspace } from "@ade/provider-testing/replayWorkspace";
-import * as ProviderAdapter from "@ade/provider-core/server/ProviderAdapter";
+import { checkpointWorkspace } from "@unblock/provider-testing/replayWorkspace";
+import * as ProviderAdapter from "@unblock/provider-core/server/ProviderAdapter";
 
 const driver = ProviderDriverKind.make("codex");
 const providerInstanceId = ProviderInstanceId.make("codex-restart-test");
@@ -496,8 +496,8 @@ it.live.each(["pooled", "exclusive"] as const)(
                             parentItemId: null,
                             ordinal: 1,
                             status: "running",
-                            title: "ade_worktree_handoff",
-                            toolName: "ade.ade_worktree_handoff",
+                            title: "un_worktree_handoff",
+                            toolName: "un.un_worktree_handoff",
                             input: {},
                             output: null,
                             startedAt: now,
@@ -595,7 +595,7 @@ it.live.each(["pooled", "exclusive"] as const)(
             Stream.runDrain,
             Effect.forkScoped,
           );
-        // What ade_worktree_handoff dispatches while the calling turn is still running.
+        // What un_worktree_handoff dispatches while the calling turn is still running.
         const bound = yield* orchestrator.dispatch({
           type: "thread.metadata.update",
           commandId: CommandId.make("command:workspace-handoff:rebind"),

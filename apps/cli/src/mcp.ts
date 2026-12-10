@@ -1,6 +1,6 @@
-import * as KernelClient from "@ade/client";
-import type { AccessLevel, Caller } from "@ade/contracts/caller";
-import { McpTools } from "@ade/kernel";
+import * as KernelClient from "@unblock/client";
+import type { AccessLevel, Caller } from "@unblock/contracts/caller";
+import { McpTools } from "@unblock/kernel";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

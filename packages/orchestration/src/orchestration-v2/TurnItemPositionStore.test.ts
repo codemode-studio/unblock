@@ -3,7 +3,7 @@
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
 import { assert, it } from "@effect/vitest";
-import { RunId, ThreadId, TurnItemId } from "@ade/orchestration-contracts";
+import { RunId, ThreadId, TurnItemId } from "@unblock/orchestration-contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";

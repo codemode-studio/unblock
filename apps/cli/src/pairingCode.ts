@@ -3,7 +3,7 @@ import * as Schema from "effect/Schema";
 
 export class CodeNotGiven extends Schema.TaggedError<CodeNotGiven>()("CodeNotGiven", {}) {
   override get message() {
-    return "Give the code from `ade pair` on the machine: type it when asked, pipe it in, or set ADE_PAIRING_CODE. Or ask its owner with --request.";
+    return "Give the code from `un pair` on the machine: type it when asked, pipe it in, or set UNBLOCK_PAIRING_CODE. Or ask its owner with --request.";
   }
 }
 
@@ -50,17 +50,17 @@ const asked = (question: string) =>
   });
 
 /**
- * The pairing code, kept out of the process list: from `ADE_PAIRING_CODE`
+ * The pairing code, kept out of the process list: from `UNBLOCK_PAIRING_CODE`
  * when it is set, from stdin when that is not a terminal, and otherwise
  * typed at a prompt that does not echo.
  */
 export const pairingCode = Effect.suspend(() => {
-  const fromEnvironment = process.env.ADE_PAIRING_CODE?.trim();
+  const fromEnvironment = process.env.UNBLOCK_PAIRING_CODE?.trim();
   const read =
     fromEnvironment !== undefined && fromEnvironment !== ""
       ? Effect.succeed(fromEnvironment)
       : process.stdin.isTTY
-        ? asked("Pairing code from `ade pair` on the machine: ")
+        ? asked("Pairing code from `un pair` on the machine: ")
         : piped;
   return Effect.flatMap(read, (code) =>
     code === "" ? Effect.fail(new CodeNotGiven()) : Effect.succeed(code),

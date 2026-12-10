@@ -2,19 +2,19 @@
 // at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
-import type { ClaudeSettings, ServerProviderSkill } from "@ade/orchestration-contracts";
+import type { ClaudeSettings, ServerProviderSkill } from "@unblock/orchestration-contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import * as HostProcess from "@ade/orchestration-shared/HostProcess";
-import { tokenizeCliArgs } from "@ade/orchestration-shared/cliArgs";
-import { fromLenientJson } from "@ade/orchestration-shared/schemaJson";
-import { SKILL_MENTION_PATTERN } from "@ade/orchestration-shared/composerInlineTokens";
+import * as HostProcess from "@unblock/orchestration-shared/HostProcess";
+import { tokenizeCliArgs } from "@unblock/orchestration-shared/cliArgs";
+import { fromLenientJson } from "@unblock/orchestration-shared/schemaJson";
+import { SKILL_MENTION_PATTERN } from "@unblock/orchestration-shared/composerInlineTokens";
 import { parse as parseYamlDocument } from "yaml";
 
-import { expandHomePath } from "@ade/provider-core/server/pathExpansion";
+import { expandHomePath } from "@unblock/provider-core/server/pathExpansion";
 
 import { claudeAccountConfigPath, readClaudeOauthAccount } from "../claudeResetCredits.ts";
 import { parseGitfileTarget } from "../../project/worktreeContainer.ts";
@@ -791,7 +791,7 @@ const decodeSettingsEnv = Schema.decodeUnknownEffect(
   fromLenientJson(Schema.Struct({ env: Schema.optional(SettingsEnv) })),
 );
 
-/** The `env` values ADE reads from Claude's user and managed settings; later files win. */
+/** The `env` values Unblock reads from Claude's user and managed settings; later files win. */
 export const readClaudeSettingsEnv = Effect.fn("readClaudeSettingsEnv")(function* (
   config: Pick<ClaudeSettings, "homePath">,
   cwd: string | undefined,

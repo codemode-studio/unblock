@@ -15,7 +15,7 @@ import * as Schema from "effect/Schema";
 export const socketPaths = (home: string) => {
   const runDirectory = NodePath.join(
     process.env.XDG_RUNTIME_DIR ?? NodeOS.tmpdir(),
-    `ade-${NodeOS.userInfo().uid}`,
+    `un-${NodeOS.userInfo().uid}`,
   );
   let realHome = NodePath.resolve(home);
   try {
@@ -25,9 +25,9 @@ export const socketPaths = (home: string) => {
   return { runDirectory, socket: NodePath.join(runDirectory, `${hash}.sock`) };
 };
 
-/** Where this kernel keeps its state. `ADE_HOME` keeps a dev build apart from an installed one. */
+/** Where this kernel keeps its state. `UNBLOCK_HOME` keeps a dev build apart from an installed one. */
 export const resolvePaths = () => {
-  const home = process.env.ADE_HOME ?? NodePath.join(NodeOS.homedir(), ".ade");
+  const home = process.env.UNBLOCK_HOME ?? NodePath.join(NodeOS.homedir(), ".un");
   const space = NodePath.join(home, "spaces", "default");
   return {
     home,

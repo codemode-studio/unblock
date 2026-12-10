@@ -2,9 +2,9 @@
 // at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
-import { assistantCitationsToPlainText } from "@ade/orchestration-shared/assistantCitations";
-import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@ade/orchestration-shared/composerContextReferences";
-import { INDEX_DROPPED_ACCENTS } from "@ade/orchestration-shared/paletteSearch";
+import { assistantCitationsToPlainText } from "@unblock/orchestration-shared/assistantCitations";
+import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@unblock/orchestration-shared/composerContextReferences";
+import { INDEX_DROPPED_ACCENTS } from "@unblock/orchestration-shared/paletteSearch";
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
 
@@ -133,7 +133,7 @@ export const indexedMessageText = (sql: SqlClient.SqlClient, payload: string) =>
 
 // What the index stores: a message's readable text with apostrophes folded.
 // Migrations 69 and 74 create the triggers before migration 81 adds
-// search_text, and `ade doctor` can rebuild a database that has not migrated,
+// search_text, and `un doctor` can rebuild a database that has not migrated,
 // so those fall back to the stored text.
 const indexedText = Effect.fn("MessageSearchIndex.indexedText")(function* (
   sql: SqlClient.SqlClient,

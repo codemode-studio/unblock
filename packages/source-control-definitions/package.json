@@ -1,5 +1,5 @@
 {
-  "name": "@ade/source-control-definitions",
+  "name": "@unblock/source-control-definitions",
   "private": true,
   "type": "module",
   "exports": {

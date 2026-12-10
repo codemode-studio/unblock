@@ -5,7 +5,7 @@
 import type {
   OrchestrationV2SearchThreadInput,
   OrchestrationV2SearchThreadResult,
-} from "@ade/orchestration-contracts";
+} from "@unblock/orchestration-contracts";
 import type {
   ActiveThreadListEntry,
   ProjectionRecordField,
@@ -47,12 +47,12 @@ import {
   type ScheduledTaskId,
   ThreadId,
   type TurnItemId,
-} from "@ade/orchestration-contracts";
-import { delegatedTaskProgress } from "@ade/provider-core/server/subagentProjection";
-import { derivePendingBackgroundWork } from "@ade/orchestration-shared/orchestrationV2PendingBackgroundWork";
-import { latestUnheldRun, runRanAfter } from "@ade/orchestration-shared/orchestrationV2ThreadError";
-import { threadTranscriptHeader } from "@ade/orchestration-shared/threadTranscript";
-import { AgentScope } from "@ade/orchestration-shared/AgentScope";
+} from "@unblock/orchestration-contracts";
+import { delegatedTaskProgress } from "@unblock/provider-core/server/subagentProjection";
+import { derivePendingBackgroundWork } from "@unblock/orchestration-shared/orchestrationV2PendingBackgroundWork";
+import { latestUnheldRun, runRanAfter } from "@unblock/orchestration-shared/orchestrationV2ThreadError";
+import { threadTranscriptHeader } from "@unblock/orchestration-shared/threadTranscript";
+import { AgentScope } from "@unblock/orchestration-shared/AgentScope";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -86,7 +86,7 @@ import * as LegacyV1ThreadImporter from "./legacy/LegacyV1ThreadImporter.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { ThreadWorktreeRestore } from "../workspace/restoreMissingWorktree.ts";
 import { checkOutput, outputRequestProblem } from "./runOutput.ts";
-import { routineSpan } from "@ade/orchestration-shared/observability";
+import { routineSpan } from "@unblock/orchestration-shared/observability";
 
 export type ThreadManagementSendMode = "auto" | "queue" | "steer" | "restart";
 
@@ -595,7 +595,7 @@ export interface ThreadManagementServiceShape {
 export class ThreadManagementService extends Context.Service<
   ThreadManagementService,
   ThreadManagementServiceShape
->()("ade/orchestration-v2/ThreadManagementService") {}
+>()("un/orchestration-v2/ThreadManagementService") {}
 
 export const ACTIVE_RUN_STATUSES = [
   "preparing",

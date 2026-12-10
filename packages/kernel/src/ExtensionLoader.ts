@@ -1,4 +1,4 @@
-import type { Extension } from "@ade/sdk";
+import type { Extension } from "@unblock/sdk";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -25,4 +25,4 @@ export class ExtensionLoader extends Context.Service<
       readonly attempt: number;
     }) => Effect.Effect<Extension.Extension, ExtensionLoadError>;
   }
->()("ade/kernel/ExtensionLoader") {}
+>()("unblock/kernel/ExtensionLoader") {}

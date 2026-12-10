@@ -1,4 +1,4 @@
-import { AccessLevel, type Caller } from "@ade/contracts/caller";
+import { AccessLevel, type Caller } from "@unblock/contracts/caller";
 import {
   type CommandAccess,
   type CommandDescriptor,
@@ -7,8 +7,8 @@ import {
   CommandNotAllowed,
   CommandNotExposed,
   CommandNotFound,
-} from "@ade/contracts/command";
-import { Command, Registry } from "@ade/sdk";
+} from "@unblock/contracts/command";
+import { Command, Registry } from "@unblock/sdk";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -35,7 +35,7 @@ export class Commands extends Context.Service<
       CommandNotFound | CommandInputInvalid | CommandNotAllowed | CommandNotExposed | CommandFailed
     >;
   }
->()("ade/kernel/Commands") {}
+>()("unblock/kernel/Commands") {}
 
 export const layer = Layer.effect(
   Commands,
