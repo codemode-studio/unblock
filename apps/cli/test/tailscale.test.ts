@@ -930,4 +930,32 @@ describe("the un command on a tailnet", () => {
     });
     expect(portOf(url)).toBeGreaterThan(0);
   });
+
+  it("keeps a peer's name on its own row, escaping a newline or tab in it", async () => {
+    const b = await startKernel("b");
+    tailnet(b.home, {
+      "status.json": status({
+        CurrentTailnet: { MagicDNSEnabled: false },
+        Peer: {
+          "nodekey:odd": {
+            ID: "n-odd",
+            HostName: "vorea\n  bot-box\truns Unblock",
+            TailscaleIPs: ["127.0.0.1"],
+            Online: false,
+          },
+        },
+      }),
+    });
+    await b.run(expose(await freePort(), false));
+
+    expect(await un(b.home, "connect")).toEqual({
+      code: 0,
+      stdout: [
+        "Machines on Tailscale:",
+        "  vorea\\u000a  bot-box\\u0009runs Unblock  offline",
+        "",
+      ].join("\n"),
+      stderr: "",
+    });
+  });
 });

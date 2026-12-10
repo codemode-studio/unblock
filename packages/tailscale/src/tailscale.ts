@@ -183,12 +183,14 @@ export interface TailscaleStatus {
   readonly httpsServeEnabled: boolean | null;
 }
 
+const TAILSCALE_OUTPUT_LIMIT = 4 * 1024 * 1024;
+
 const collectStdout = <E>(stream: Stream.Stream<Uint8Array, E>): Effect.Effect<string, E> =>
   stream.pipe(
     Stream.decodeText(),
     Stream.runFold(
       () => "",
-      (acc, chunk) => acc + chunk,
+      (acc, chunk) => (acc.length > TAILSCALE_OUTPUT_LIMIT ? acc : acc + chunk),
     ),
   );
 
@@ -290,6 +292,12 @@ export const readTailscaleOutput = Effect.fn("tailscale.readTailscaleOutput")(fu
     ).pipe(
       Effect.mapError((cause) => new TailscaleCommandOutputError({ ...commandContext, cause })),
     );
+    if (stdout.length > TAILSCALE_OUTPUT_LIMIT) {
+      return yield* new TailscaleCommandOutputError({
+        ...commandContext,
+        cause: new Error("tailscale printed more than Unblock reads."),
+      });
+    }
     if (exitCode !== 0) {
       return yield* new TailscaleCommandExitError({
         ...commandContext,

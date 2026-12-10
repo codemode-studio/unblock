@@ -250,6 +250,8 @@ export const problemOf = (error: TailscaleCommandError): Problem => {
       return { reason: "missing", message: texts.missing };
     case "TailscaleCommandTimeoutError":
       return { reason: "other", message: texts.noAnswer };
+    case "TailscaleCommandOutputError":
+      return { reason: "other", message: texts.unreadable };
     case "TailscaleCommandExitError":
       switch (error.stderrDiagnostic) {
         case "not-running":

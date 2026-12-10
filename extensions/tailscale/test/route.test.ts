@@ -193,4 +193,20 @@ describe("the tailscale route", () => {
         );
       }),
   );
+
+  it.effect("reads at most 4 MiB of what tailscale prints and calls more unreadable", () =>
+    Effect.gen(function* () {
+      const { answers, route } = yield* routeWith(false);
+      const status = JSON.parse(running()) as Record<string, unknown>;
+      answers.set("status --json", {
+        stdout: JSON.stringify({ ...status, Padding: "x".repeat(5 * 1024 * 1024) }),
+        code: 0,
+      });
+      const found = yield* Effect.flip(route.discover);
+      assert.deepStrictEqual(
+        { reason: found.reason, message: found.message },
+        { reason: "other", message: "Tailscale answered in a form Unblock can't read." },
+      );
+    }),
+  );
 });

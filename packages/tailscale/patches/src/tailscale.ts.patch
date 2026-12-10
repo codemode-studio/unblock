@@ -25,7 +25,23 @@
    argumentCount: Schema.Number,
  };
  
-@@ -246,20 +253,21 @@ export const parseTailscaleStatus = (
+@@ -176,12 +183,14 @@ export interface TailscaleStatus {
+   readonly httpsServeEnabled: boolean | null;
+ }
+ 
++const TAILSCALE_OUTPUT_LIMIT = 4 * 1024 * 1024;
++
+ const collectStdout = <E>(stream: Stream.Stream<Uint8Array, E>): Effect.Effect<string, E> =>
+   stream.pipe(
+     Stream.decodeText(),
+     Stream.runFold(
+       () => "",
+-      (acc, chunk) => acc + chunk,
++      (acc, chunk) => (acc.length > TAILSCALE_OUTPUT_LIMIT ? acc : acc + chunk),
+     ),
+   );
+ 
+@@ -246,20 +255,21 @@ export const parseTailscaleStatus = (
      }),
    );
  
@@ -50,7 +66,20 @@
      forceKillAfter: TAILSCALE_KILL_GRACE,
    });
    return yield* Effect.gen(function* () {
-@@ -408,6 +416,7 @@ const runTailscaleCommand = Effect.fn("tailscale.runTailscaleCommand")(function*
+@@ -282,6 +292,12 @@ const readTailscaleOutput = Effect.fn("tailscale.readTailscaleOutput")(function*
+     ).pipe(
+       Effect.mapError((cause) => new TailscaleCommandOutputError({ ...commandContext, cause })),
+     );
++    if (stdout.length > TAILSCALE_OUTPUT_LIMIT) {
++      return yield* new TailscaleCommandOutputError({
++        ...commandContext,
++        cause: new Error("tailscale printed more than Unblock reads."),
++      });
++    }
+     if (exitCode !== 0) {
+       return yield* new TailscaleCommandExitError({
+         ...commandContext,
+@@ -408,6 +424,7 @@ const runTailscaleCommand = Effect.fn("tailscale.runTailscaleCommand")(function*
    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
    const hostPlatform = yield* HostProcess.Platform;
    const executable = tailscaleCommandForPlatform(hostPlatform);
@@ -58,7 +87,7 @@
    const commandContext = {
      executable,
      subcommand: "serve" as const,
-@@ -416,7 +425,7 @@ const runTailscaleCommand = Effect.fn("tailscale.runTailscaleCommand")(function*
+@@ -416,7 +433,7 @@ const runTailscaleCommand = Effect.fn("tailscale.runTailscaleCommand")(function*
    const timeout = Duration.fromInputUnsafe(timeoutInput);
    return yield* Effect.gen(function* () {
      const child = yield* spawner

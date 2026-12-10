@@ -59,6 +59,10 @@ const failureOf = (address: string, error: unknown) => {
   return new ListenFailed({ reason, address, detail });
 };
 
+/** `address` with an IPv4-mapped IPv6 address written as the IPv4 address it is. */
+const unmapped = (address: string) =>
+  /^::ffff:\d{1,3}(\.\d{1,3}){3}$/i.test(address) ? address.slice("::ffff:".length) : address;
+
 const urlOf = (host: string, port: number) =>
   `ws://${host.includes(":") ? `[${host}]` : host}:${port}/ws`;
 
@@ -99,7 +103,8 @@ const closing = (ws: WebSocket, tls: TLSSocket) =>
  * subprotocol and whether there is an `Origin` are read from the upgrade's
  * headers; any `Origin` is refused, since only web pages send one. A
  * connection counts against `PENDING_LIMIT` and `PENDING_PER_ADDRESS`, which
- * every listener of the layer shares, from its TCP accept until the kernel
+ * every listener of the layer shares, by its address with an IPv4-mapped one
+ * as plain IPv4, from its TCP accept until the kernel
  * takes its stream or it closes, and is
  * closed when its handshake has not finished `HANDSHAKE_DEADLINE`, or its
  * opening line arrived `OPENING_DEADLINE`, after the upgrade.
@@ -132,7 +137,7 @@ export const layer = (key: KeyPair) =>
           >();
 
           const counted = (socket: NodeNet.Socket) => {
-            const from = socket.remoteAddress ?? "";
+            const from = unmapped(socket.remoteAddress ?? "");
             const mine = pendingFrom.get(from) ?? 0;
             if (pending >= PENDING_LIMIT || mine >= PENDING_PER_ADDRESS) return false;
             pending += 1;

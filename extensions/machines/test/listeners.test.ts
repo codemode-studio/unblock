@@ -7,16 +7,18 @@ import {
   type RouteState,
 } from "@unblock/contracts/machine";
 import type { Machine } from "@unblock/sdk";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
+import * as TestClock from "effect/testing/TestClock";
 import { describe, expect, it } from "vite-plus/test";
 
 import * as Listeners from "../src/listeners.ts";
-import type * as Route from "../src/Route.ts";
+import * as Route from "../src/Route.ts";
 
 /**
  * A machine that records each listener asked for, as "host:port route", and
@@ -180,6 +182,58 @@ describe("the listeners machines keeps for routes", () => {
       listen: { _tag: "Listening", url: "ws://127.0.0.1:7300/ws" },
       opened: ["127.0.0.1:7300 direct"],
       closed: [],
+    });
+  });
+
+  it("publishes a failed route once, in the route's words when explain answers and in machines' own when it doesn't within 15 seconds", async () => {
+    const machine = machineWith(new Map([["127.0.0.1:7300", "in-use"]]));
+    const result = await run(
+      Effect.gen(function* () {
+        const asked = yield* Deferred.make<void>();
+        const answer = yield* Deferred.make<Route.RouteUnavailable | undefined>();
+        const { listeners, exposure } = yield* listenersOn(machine.service, {
+          explain: () => Effect.andThen(Deferred.succeed(asked, undefined), Deferred.await(answer)),
+        });
+        const states = (yield* listeners.routes).map((route) => route.status._tag);
+
+        yield* SubscriptionRef.set(exposure, ready([{ host: "127.0.0.1", port: 7300 }]));
+        yield* Deferred.await(asked);
+        const whileAsking = (yield* listeners.routes)[0]?.status;
+        yield* Deferred.succeed(
+          answer,
+          new Route.RouteUnavailable({ reason: "port-taken", message: "Vorea says it is taken." }),
+        );
+        const explained = yield* routeWhen(listeners, (status) => status._tag === "Unavailable");
+
+        yield* SubscriptionRef.set(exposure, OFF);
+        yield* routeWhen(listeners, (status) => status._tag === "Off");
+        const silent = yield* Deferred.make<void>();
+        const quiet = yield* listenersOn(machine.service, {
+          explain: () => Effect.andThen(Deferred.succeed(silent, undefined), Effect.never),
+        });
+        yield* SubscriptionRef.set(quiet.exposure, ready([{ host: "127.0.0.1", port: 7300 }]));
+        yield* Deferred.await(silent);
+        const beforeDeadline = (yield* quiet.listeners.routes)[0]?.status;
+        yield* TestClock.adjust("15 seconds");
+        const ownWords = yield* routeWhen(
+          quiet.listeners,
+          (status) => status._tag === "Unavailable",
+        );
+        return { states, whileAsking, explained, beforeDeadline, ownWords };
+      }).pipe(Effect.provide(TestClock.layer())),
+    );
+
+    expect(result).toEqual({
+      states: ["Off"],
+      whileAsking: { _tag: "Off" },
+      explained: { _tag: "Unavailable", reason: "port-taken", message: "Vorea says it is taken." },
+      beforeDeadline: { _tag: "Off" },
+      ownWords: {
+        _tag: "Unavailable",
+        reason: "port-taken",
+        message:
+          "127.0.0.1:7300 is used by another program. Choose another port in the vorea.expose setting.",
+      },
     });
   });
 });

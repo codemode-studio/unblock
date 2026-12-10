@@ -182,7 +182,7 @@ const listening = <A, E>(
     readonly url: string;
     readonly kernel: Identity.KeyPair;
     readonly accepted: Queue.Queue<Connection>;
-    readonly another: (route: string) => Effect.Effect<string, never, Scope.Scope>;
+    readonly another: (route: string, host?: string) => Effect.Effect<string, never, Scope.Scope>;
   }) => Effect.Effect<A, E, Scope.Scope>,
   serve: (connection: Connection) => Effect.Effect<void> = echo,
 ) =>
@@ -192,10 +192,10 @@ const listening = <A, E>(
     const remote = yield* Kernel.RemoteListener.RemoteListener.pipe(
       Effect.provide(NodeRemoteListener.layer(kernel)),
     );
-    const listen = (route?: string) =>
+    const listen = (route?: string, host = "127.0.0.1") =>
       Effect.orDie(
         remote.listen(
-          { enabled: true, host: "127.0.0.1", port: 0 },
+          { enabled: true, host, port: 0 },
           (connection) =>
             Effect.gen(function* () {
               yield* Queue.offer(accepted, connection);
@@ -386,28 +386,29 @@ describe("the listener", () => {
     });
   });
 
-  it("shares the eight per address across listeners, and labels each connection with its listener's route", async () => {
+  it("shares the eight per address across listeners, counting an IPv4-mapped address as its IPv4 one, and labels each connection with its listener's route", async () => {
     const result = await Effect.runPromise(
       listening(({ url, accepted, another }) =>
         Effect.gen(function* () {
-          const tailnet = yield* another("tailscale");
+          const tailnet = yield* another("tailscale", "::ffff:127.0.0.1");
           const context = Effect.runSync(Tls.secureContext(keyAt("client.key")));
           const secured = yield* Effect.orDie(dial(tailnet, context));
           yield* secured.send('{"_tag":"Connect"}\n');
-          const { route } = yield* Queue.take(accepted);
+          const { route, address } = yield* Queue.take(accepted);
           const held = yield* Effect.forEach(Array.from({ length: 7 }), () =>
             Effect.orDie(raw(url)),
           );
           const ninth = yield* Effect.flip(raw(tailnet));
           for (const connection of held) connection.ws.terminate();
           secured.ws.terminate();
-          return { route, ninth };
+          return { route, address, ninth };
         }),
       ),
     );
 
     expect(result).toEqual({
       route: "tailscale",
+      address: "127.0.0.1",
       ninth: expect.stringMatching(/socket hang up|ECONNRESET/),
     });
   });

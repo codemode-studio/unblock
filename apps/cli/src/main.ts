@@ -35,7 +35,7 @@ import * as KnownMachines from "./knownMachines.ts";
 import { mcp } from "./mcp.ts";
 import { givenCode, typedCode } from "./pairingCode.ts";
 import { resolvePaths } from "./paths.ts";
-import { printable } from "./printable.ts";
+import { oneLine, printable } from "./printable.ts";
 import * as Remote from "./remote.ts";
 import { serve } from "./serve.ts";
 
@@ -184,7 +184,7 @@ const extListCommand = Command.make("list", { machine: machineFlag }).pipe(
       for (const extension of extensions.toSorted((a, b) => a.id.localeCompare(b.id))) {
         const version = extension.version === undefined ? "" : ` ${extension.version}`;
         yield* Console.log(
-          printable(`${extension.id}${version}  ${extension.state}  ${extension.source}`),
+          oneLine(`${extension.id}${version}  ${extension.state}  ${extension.source}`),
         );
         if (extension.error !== undefined) yield* Console.log(`  ${printable(extension.error)}`);
       }
@@ -253,7 +253,7 @@ const pairCommand = Command.make("pair", {
       const addresses = pairing.addresses ?? [];
       const best = addresses.find((address) => !isLoopback(address.url)) ?? addresses[0];
       if (best !== undefined && best.route !== "direct") {
-        return yield* Console.log(`On the device: un connect ${printable(best.url)}`);
+        return yield* Console.log(`On the device: un connect ${oneLine(best.url)}`);
       }
       if (pairing.url === undefined) {
         return yield* Console.error(
@@ -264,7 +264,7 @@ const pairCommand = Command.make("pair", {
       yield* Console.log(
         listening.hostname === "0.0.0.0" || listening.hostname === "[::]"
           ? `On the device: un connect <this machine's address>:${listening.port}`
-          : `On the device: un connect ${printable(pairing.url)}`,
+          : `On the device: un connect ${oneLine(pairing.url)}`,
       );
       const setting = yield* Effect.option(
         invoke("settings.get", { id: "machines.listen" }, Listening),
@@ -309,7 +309,7 @@ const approveCommand = Command.make("approve", {
         for (const waiting of requests) {
           const from = waiting.address === undefined ? "" : ` from ${waiting.address}`;
           yield* Console.log(
-            printable(
+            oneLine(
               `${waiting.id}  ${JSON.stringify(waiting.name)}  phrase ${waiting.phrase ?? "-"}  via ${waiting.route}${from}  until ${timeOf(waiting.expiresAt)}  ${waiting.device}`,
             ),
           );
@@ -317,7 +317,7 @@ const approveCommand = Command.make("approve", {
             const title =
               routes.find((route) => route.id === waiting.route)?.title ?? waiting.route;
             yield* Console.log(
-              printable(
+              oneLine(
                 `    ${title} says: ${waiting.hint.replace(/\s+/g, " ")} (a hint, not proof; compare the phrase)`,
               ),
             );
@@ -337,7 +337,7 @@ const approveCommand = Command.make("approve", {
         { request: request.value, level: level.value },
         DeviceState,
       );
-      yield* Console.log(printable(`Approved ${device.name} at ${device.level}.`));
+      yield* Console.log(oneLine(`Approved ${device.name} at ${device.level}.`));
     }).pipe(withKernel(machine)),
   ),
 );
@@ -400,8 +400,8 @@ const stateOf = (machine: NearbyMachine) => {
 
 /** Why `un connect <name>` sends nothing to `machine`. */
 const notAnswering = (machine: NearbyMachine, route: RouteState | undefined) => {
-  const { name } = machine;
-  const title = route?.title ?? machine.route;
+  const name = oneLine(machine.name);
+  const title = oneLine(route?.title ?? machine.route);
   const port = portOf(machine);
   switch (machine.answers) {
     case "offline":
@@ -444,7 +444,7 @@ const listNearby = Effect.gen(function* () {
     }
     const seen = machines.filter((machine) => machine.route === route.id);
     if (seen.length === 0) continue;
-    yield* Console.log(printable(`Machines on ${route.title}:`));
+    yield* Console.log(oneLine(`Machines on ${route.title}:`));
     for (const line of padded(
       seen.map((machine) => [
         machine.name,
@@ -452,7 +452,7 @@ const listNearby = Effect.gen(function* () {
         machine.answers === "unblock" ? `un connect ${machine.name} --request` : "",
       ]),
     )) {
-      yield* Console.log(printable(line));
+      yield* Console.log(oneLine(line));
     }
     const more = leftOut.find((left) => left.route === route.id)?.count;
     if (more !== undefined) yield* Console.log(`  and ${more} more, not listed`);
@@ -464,7 +464,7 @@ const listNearby = Effect.gen(function* () {
     });
   }
   yield* Console.error(
-    printable(`No machines on ${routes.map((route) => route.title).join(" or ")}.`),
+    oneLine(`No machines on ${routes.map((route) => route.title).join(" or ")}.`),
   );
 });
 
@@ -498,7 +498,7 @@ const urlsFor = (target: string) =>
           `Several machines are called ${target}:`,
           ...machines.map(
             (each) =>
-              `  ${each.dnsName ?? each.name}  ${routeOf(each)?.title ?? each.route}  ${stateOf(each)}`,
+              `  ${oneLine(`${each.dnsName ?? each.name}  ${routeOf(each)?.title ?? each.route}  ${stateOf(each)}`)}`,
           ),
           "Give its full name or an address: `un connect <full name>` or `un connect host:port`.",
         ].join("\n"),
@@ -659,7 +659,7 @@ const connectCommand = Command.make("connect", {
         again
           ? `Already paired with ${saved}; its address is updated.`
           : before === undefined
-            ? `Paired with ${printable(machineName)} as ${saved}, at ${level}. Use it with --machine ${saved}.`
+            ? `Paired with ${oneLine(machineName)} as ${saved}, at ${level}. Use it with --machine ${saved}.`
             : before.level === level
               ? `Paired again with ${saved}, at ${level}.`
               : `Paired again with ${saved}, now at ${level} (was ${before.level}).`,

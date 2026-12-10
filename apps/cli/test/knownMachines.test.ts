@@ -73,9 +73,9 @@ const recordsOf = (file: string) =>
 describe("the machines a home paired with", () => {
   propTest(
     "keeps every alias on its key and every record, unless a save re-pairs that alias at an address its record had, and saves each address for one machine",
-    property(gen.array(step, { minLength: 1, maxLength: 8 }), async (steps, cx) => {
+    property(gen.array(step, { minLength: 1, maxLength: 8 }), (steps, cx) => {
       const file = newFile();
-      for (const each of steps) {
+      const check = Effect.fnUntraced(function* (each: (typeof steps)[number]) {
         const before = recordsOf(file);
         const reached = URLS[each.reached]!;
         const id = KEYS[each.key]!;
@@ -83,7 +83,7 @@ describe("the machines a home paired with", () => {
         const replacing =
           holder !== undefined &&
           KnownMachines.addressesOf(holder).some((address) => address.url === reached);
-        const saved = await Effect.runPromise(Effect.result(saving(file, each)));
+        const saved = yield* Effect.result(saving(file, each));
         const after = recordsOf(file);
         cx.collect(saved._tag === "Failure" ? "refused" : replacing ? "replaced" : "saved");
 
@@ -113,7 +113,8 @@ describe("the machines a home paired with", () => {
           savedForm: [],
           most: expect.toSatisfy((count: number) => count <= 8),
         });
-      }
+      });
+      return Effect.runPromise(Effect.forEach(steps, check, { discard: true }));
     })
       .cover("replaced", 0)
       .cover("refused", 0),

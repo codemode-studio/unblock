@@ -14,13 +14,21 @@ const forbidden = NodePath.join(log, "forbidden.log");
 process.env.PATH = `${PROGRAM}${NodePath.delimiter}${process.env.PATH ?? ""}`;
 process.env.FAKE_TAILSCALE_LOG = log;
 
-afterEach(() => {
+const nothingForbidden = () => {
   const refused = NodeFS.existsSync(forbidden) ? NodeFS.readFileSync(forbidden, "utf8") : "";
   NodeFS.rmSync(forbidden, { force: true });
   expect(refused, "a kernel ran tailscale with arguments that may change its state").toBe("");
-});
+};
 
-afterAll(() => NodeFS.rmSync(log, { recursive: true, force: true }));
+afterEach(nothingForbidden);
+
+afterAll(() => {
+  try {
+    nothingForbidden();
+  } finally {
+    NodeFS.rmSync(log, { recursive: true, force: true });
+  }
+});
 
 /**
  * The fake's tailnet for a kernel on `home`: `status.json`, `serve.json`,

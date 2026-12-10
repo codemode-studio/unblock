@@ -36,6 +36,9 @@ interface RouteEntry {
   exposure: Route.Exposure | undefined;
   problem: Problem | undefined;
   explained: { readonly exposure: Route.Exposure; readonly problem: Problem } | undefined;
+  /** While the route's `explain` is asked why every bind failed, `shown` stays published. */
+  explaining: boolean;
+  shown: RouteState | undefined;
 }
 
 type Opened =
@@ -322,26 +325,40 @@ export const make = (
 
     const reading = Semaphore.withPermit(lock);
     /** Runs a change under the lock, then publishes the routes' states. */
+    const published = () =>
+      ordered().map((entry) => {
+        if (!entry.explaining || entry.shown === undefined) entry.shown = stateOf(entry);
+        return entry.shown;
+      });
     const withLock = <A, E, R>(change: Effect.Effect<A, E, R>) =>
-      reading(Effect.tap(change, () => SubscriptionRef.set(states, ordered().map(stateOf))));
+      reading(Effect.tap(change, () => SubscriptionRef.set(states, published())));
+
+    /** The failure the route's `explain` can put in its own words, when every bind failed. */
+    const toExplain = (entry: RouteEntry) => {
+      const failure = allFailed(entry);
+      const ask = entry.contribution.implementation.explain;
+      const opened = failure?.opened;
+      return failure === undefined || ask === undefined || opened?._tag !== "Failed"
+        ? undefined
+        : { ...failure, ask, reason: opened.reason };
+    };
 
     const explain = (entry: RouteEntry) =>
       Effect.gen(function* () {
-        const failure = yield* reading(Effect.sync(() => allFailed(entry)));
-        const ask = entry.contribution.implementation.explain;
-        const opened = failure?.opened;
-        if (failure === undefined || ask === undefined || opened?._tag !== "Failed") return;
-        const said = yield* Effect.suspend(() => ask(failure.bind, opened.reason)).pipe(
+        const failure = yield* reading(Effect.sync(() => toExplain(entry)));
+        if (failure === undefined) return;
+        const said = yield* Effect.suspend(() => failure.ask(failure.bind, failure.reason)).pipe(
           Effect.timeoutOption(EXPLAIN_DEADLINE),
           Effect.map(Option.flatMap(decodeProblem)),
           Effect.catchCause(() => Effect.succeed(Option.none())),
         );
-        if (Option.isNone(said)) return;
         yield* withLock(
           Effect.sync(() => {
-            if (entry.exposure === failure.exposure) {
+            if (entry.exposure !== failure.exposure) return;
+            if (Option.isSome(said)) {
               entry.explained = { exposure: failure.exposure, problem: said.value };
             }
+            entry.explaining = false;
           }),
         );
       });
@@ -354,6 +371,7 @@ export const make = (
             const exposure = decodeExposure(item);
             entry.exposure = Option.getOrUndefined(exposure);
             entry.explained = undefined;
+            entry.explaining = false;
             entry.problem = Option.isSome(exposure)
               ? undefined
               : {
@@ -361,6 +379,7 @@ export const make = (
                   message: `${entry.descriptor.title} reported where it listens in a form Unblock can't use.`,
                 };
             yield* reconcile(new Set([entry.descriptor.id]));
+            entry.explaining = toExplain(entry) !== undefined;
           }),
         );
         yield* explain(entry);
@@ -375,6 +394,7 @@ export const make = (
             Effect.gen(function* () {
               if (routes.get(entry.descriptor.id) !== entry) return;
               entry.exposure = undefined;
+              entry.explaining = false;
               entry.problem = {
                 reason: "other",
                 message: Exit.isSuccess(exit)
@@ -437,6 +457,8 @@ export const make = (
               exposure: undefined,
               problem: undefined,
               explained: undefined,
+              explaining: false,
+              shown: undefined,
             };
             routes.set(id, entry);
             yield* start(entry);
