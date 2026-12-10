@@ -24,6 +24,7 @@ export const CommandDescriptor = Schema.Struct({
   output: Schema.Unknown,
   access: CommandAccess,
   expose: Schema.Array(CommandExposure),
+  acceptsLinks: Schema.optional(Schema.Boolean),
 });
 export type CommandDescriptor = typeof CommandDescriptor.Type;
 
@@ -72,6 +73,23 @@ export class CommandNotExposed extends Schema.TaggedError<CommandNotExposed>()(
   }
 }
 
+export class CommandFenced extends Schema.TaggedError<CommandFenced>()("CommandFenced", {
+  id: Schema.String,
+  link: Schema.String,
+}) {
+  override get message() {
+    return `${this.id} isn't open to work that came from ${this.link} through a link below full access. Run it on this machine itself.`;
+  }
+}
+
+export class LinkGone extends Schema.TaggedError<LinkGone>()("LinkGone", {
+  link: Schema.String,
+}) {
+  override get message() {
+    return `The link from ${this.link} that started this work was removed.`;
+  }
+}
+
 export const CommandInvocation = Schema.Struct({
   id: Schema.String,
   input: Schema.Unknown,
@@ -85,5 +103,7 @@ export const CommandError = Schema.Union([
   CommandNotAllowed,
   CommandNotExposed,
   CommandFailed,
+  CommandFenced,
+  LinkGone,
 ]);
 export type CommandError = typeof CommandError.Type;

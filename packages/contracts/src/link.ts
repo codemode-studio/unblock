@@ -1,0 +1,176 @@
+import * as Schema from "effect/Schema";
+
+import { AccessLevel } from "./caller.ts";
+import { DeviceGranter, DeviceName, MachineId } from "./machine.ts";
+
+/** What this machine calls a machine it links to, such as "bot-box". */
+export const LinkName = Schema.String.pipe(
+  Schema.check(Schema.isPattern(/^[a-z0-9][a-z0-9-]{0,62}$/)),
+);
+export type LinkName = typeof LinkName.Type;
+
+export const LinkAddress = Schema.Struct({
+  url: Schema.String,
+  route: Schema.String,
+  order: Schema.Int,
+});
+export type LinkAddress = typeof LinkAddress.Type;
+
+export const Link = Schema.Struct({
+  name: LinkName,
+  /** Its kernel's key, which every call is pinned to. */
+  machine: MachineId,
+  /** Its `machines.name` when it was linked, or its address's host when that was unreadable. */
+  label: DeviceName,
+  /** What it granted this machine. */
+  level: AccessLevel,
+  /** The address that answered first, then the other candidates this machine was given. */
+  addresses: Schema.Array(LinkAddress),
+  linkedAt: Schema.Int,
+  linkedBy: DeviceGranter,
+  lastReachedAt: Schema.Int,
+  ended: Schema.optional(
+    Schema.Struct({ reason: Schema.Literals(["expired", "unpaired"]), at: Schema.Int }),
+  ),
+});
+export type Link = typeof Link.Type;
+
+export const LinksFile = Schema.Struct({ version: Schema.Literal(1), links: Schema.Array(Link) });
+export type LinksFile = typeof LinksFile.Type;
+
+export const LinkStatus = Schema.Literals(["reachable", "unreachable", "expired"]);
+export type LinkStatus = typeof LinkStatus.Type;
+
+/** A link as listed. `status` is only ever `expired` for now. */
+export const LinkState = Schema.Struct({
+  ...Link.fields,
+  status: Schema.optional(LinkStatus),
+  problem: Schema.optional(Schema.String),
+});
+export type LinkState = typeof LinkState.Type;
+
+export class LinksUnavailable extends Schema.TaggedError<LinksUnavailable>()("LinksUnavailable", {
+  file: Schema.String,
+  reason: Schema.String,
+}) {
+  override get message() {
+    return `The links in ${this.file} can't be used: ${this.reason} Fix or remove the file, then restart the kernel.`;
+  }
+}
+
+export class LinkNotFound extends Schema.TaggedError<LinkNotFound>()("LinkNotFound", {
+  name: Schema.String,
+}) {
+  override get message() {
+    return `No machine named ${this.name} is linked here. Linking needs a person: ask the user to run \`un link <${this.name}'s address>\` here, with a code from \`un pair --link\` on ${this.name}.`;
+  }
+}
+
+export class LinkNameTaken extends Schema.TaggedError<LinkNameTaken>()("LinkNameTaken", {
+  name: Schema.String,
+}) {
+  override get message() {
+    return `A link named ${this.name} already goes to another machine. Name this one with --as.`;
+  }
+}
+
+export class LinkChainRefused extends Schema.TaggedError<LinkChainRefused>()("LinkChainRefused", {
+  via: Schema.Literals(["link", "device"]),
+}) {
+  override get message() {
+    return this.via === "link"
+      ? "Work that came through a link can't call another machine: links don't chain. Ask the user on the machine it came from to link it to that machine directly."
+      : "A paired device can't call other machines through this one. Pair with that machine directly: `un connect <its address>`.";
+  }
+}
+
+export const NotSentReason = Schema.Literals([
+  "unreachable",
+  "wrong-machine",
+  "expired",
+  "unpaired",
+  "busy",
+  "refused",
+  "too-large",
+  "old-kernel",
+]);
+export type NotSentReason = typeof NotSentReason.Type;
+
+/** A call that never reached the other machine's commands, so it is safe to send again. */
+export class CallNotSent extends Schema.TaggedError<CallNotSent>()("CallNotSent", {
+  machine: Schema.String,
+  reason: NotSentReason,
+  detail: Schema.String,
+}) {
+  override get message() {
+    const to = `Nothing was sent to ${this.machine}`;
+    switch (this.reason) {
+      case "unreachable":
+        return `${to}: it didn't answer at ${this.detail}. If it moved, link it again with a new code: \`un link <new address>\`.`;
+      case "wrong-machine":
+        return `${to}: another machine answers at its saved addresses. It may have been reinstalled; run \`un unlink ${this.machine}\` and link again.`;
+      case "expired":
+        return `${to}: its link expired after thirty days unused. Link again with a code from \`un pair --link\` there.`;
+      case "unpaired":
+        return `${to}: it no longer has this link. Link again with a code from \`un pair --link\` there.`;
+      case "busy":
+        return `${to}: 8 calls to it are already open. Wait for one to finish.`;
+      case "too-large":
+        return `${to}: the input is over 256 KiB.`;
+      case "old-kernel":
+        return `${this.machine} paired this machine as a device, not a link, so it runs an older Unblock. Update it, forget this machine there, then link again.`;
+      case "refused":
+        return `${to}: ${this.detail}`;
+    }
+  }
+}
+
+export class CallRefused extends Schema.TaggedError<CallRefused>()("CallRefused", {
+  machine: Schema.String,
+  command: Schema.String,
+  detail: Schema.String,
+}) {
+  override get message() {
+    return `${this.machine} refused ${this.command}: ${this.detail}`;
+  }
+}
+
+export class CallFailed extends Schema.TaggedError<CallFailed>()("CallFailed", {
+  machine: Schema.String,
+  command: Schema.String,
+  detail: Schema.String,
+}) {
+  override get message() {
+    return `${this.command} failed on ${this.machine}: ${this.detail}`;
+  }
+}
+
+/** A call that was sent and may have run: never send it again without reading there first. */
+export class CallOutcomeUnknown extends Schema.TaggedError<CallOutcomeUnknown>()(
+  "CallOutcomeUnknown",
+  {
+    machine: Schema.String,
+    command: Schema.String,
+    why: Schema.Literals(["lost", "deadline", "unlinked"]),
+  },
+) {
+  override get message() {
+    switch (this.why) {
+      case "lost":
+        return `${this.machine} may have run ${this.command}: the connection ended before it answered. Don't send it again; check with threads.read or threads.list there first.`;
+      case "deadline":
+        return `${this.machine} didn't answer ${this.command} within 330 seconds, and it may have run. Don't repeat it; check first.`;
+      case "unlinked":
+        return `${this.machine} was unlinked while ${this.command} was out, and it may have run there.`;
+    }
+  }
+}
+
+export class AnswerTooLarge extends Schema.TaggedError<AnswerTooLarge>()("AnswerTooLarge", {
+  machine: Schema.String,
+  command: Schema.String,
+}) {
+  override get message() {
+    return `${this.command} ran on ${this.machine}, but its answer was over 4 MiB and was dropped. Ask for less.`;
+  }
+}

@@ -265,6 +265,7 @@ export const connect = Effect.fnUntraced(function* (options: {
   if (reply._tag === "Refused") {
     return yield* new RemoteRefused({ reason: reply.reason, detail: reply.message });
   }
+  if (reply._tag === "Left") return yield* lost;
   const accepted = reply;
   const socket = yield* NodeSocket.fromDuplex(Effect.succeed(tls), { disableReconnects: true });
   const client = yield* Layer.build(

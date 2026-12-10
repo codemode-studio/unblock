@@ -23,6 +23,11 @@ export interface Command<Input, Output> {
   readonly output: Schema.Codec<Output, unknown>;
   readonly access: CommandAccess;
   readonly expose: ReadonlyArray<CommandExposure>;
+  /**
+   * The handler checks `caller.origin` itself. A fenced caller (one from a
+   * link below full access) reaches only commands and streams that say this.
+   */
+  readonly acceptsLinks?: boolean | undefined;
 }
 
 export interface Implementation {
@@ -113,6 +118,7 @@ export const handle = Effect.fnUntraced(function* <Input, Output, R>(
       output: jsonSchema(command.output),
       access: command.access,
       expose: command.expose,
+      ...(command.acceptsLinks === true ? { acceptsLinks: true } : {}),
     },
     implementation: {
       run: (input, caller) =>

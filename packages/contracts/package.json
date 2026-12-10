@@ -7,6 +7,7 @@
     "./command": "./src/command.ts",
     "./extension": "./src/extension.ts",
     "./kernel": "./src/kernel.ts",
+    "./link": "./src/link.ts",
     "./machine": "./src/machine.ts",
     "./rpc": "./src/rpc.ts",
     "./setting": "./src/setting.ts",

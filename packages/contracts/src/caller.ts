@@ -21,6 +21,12 @@ export const CallerKind = Schema.Literals([
 ]);
 export type CallerKind = typeof CallerKind.Type;
 
+export const rank = (level: AccessLevel) => AccessLevel.literals.indexOf(level);
+
+/** The link a caller came through, set only by the kernel: the link device here and its name. */
+export const LinkOrigin = Schema.Struct({ link: DeviceId, label: Schema.String });
+export type LinkOrigin = typeof LinkOrigin.Type;
+
 export const Caller = Schema.Struct({
   level: AccessLevel,
   who: Schema.optional(CallerKind),
@@ -30,5 +36,17 @@ export const Caller = Schema.Struct({
   machine: Schema.optional(Schema.String),
   /** The paired device a remote connection proved it is. */
   device: Schema.optional(DeviceId),
+  origin: Schema.optional(LinkOrigin),
 });
 export type Caller = typeof Caller.Type;
+
+/** Work that came through a link below full access: it reaches only what accepts links. */
+export const fenced = (caller: Caller): caller is Caller & { readonly origin: LinkOrigin } =>
+  caller.origin !== undefined && caller.level !== "full-access";
+
+/** A person at this machine itself, at full access: no device, no link, no agent. */
+export const localPerson = (caller: Caller) =>
+  (caller.who ?? "person") === "person" &&
+  caller.device === undefined &&
+  caller.origin === undefined &&
+  caller.level === "full-access";

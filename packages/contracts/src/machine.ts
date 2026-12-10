@@ -51,6 +51,16 @@ export const PairingCode = Schema.String.pipe(
 );
 export type PairingCode = typeof PairingCode.Type;
 
+/** `ul1-<fingerprint>-<secret>`: pairs a machine as a link, never a device. */
+export const LinkCode = Schema.String.pipe(
+  Schema.check(Schema.isPattern(/^ul1-[a-z2-7]{26}-[a-z2-7]{16}$/)),
+);
+export type LinkCode = typeof LinkCode.Type;
+
+/** A client is a person's device; a link is another machine's kernel calling this one. */
+export const DeviceKind = Schema.Literals(["client", "link"]);
+export type DeviceKind = typeof DeviceKind.Type;
+
 /** The fingerprint a pairing code carries for a kernel whose key hashes to `digest`. */
 export const codeFingerprint = (digest: Uint8Array) => base32(digest.subarray(0, 16));
 
@@ -93,6 +103,8 @@ export const Device = Schema.Struct({
   granter: Schema.optional(DeviceGranter),
   lastUsedAt: Schema.Int,
   lastRoute: Schema.optional(Schema.String),
+  /** Absent means "client". */
+  kind: Schema.optional(DeviceKind),
 });
 export type Device = typeof Device.Type;
 
@@ -246,8 +258,10 @@ export const CHANNEL_SUBPROTOCOL = "unblock.1";
 /** The client's opening line, sent inside TLS before any RPC. */
 export const Open = Schema.Union([
   Schema.TaggedStruct("Connect", {}),
-  Schema.TaggedStruct("Redeem", { code: PairingCode, name: DeviceName }),
+  Schema.TaggedStruct("Redeem", { code: Schema.Union([PairingCode, LinkCode]), name: DeviceName }),
   Schema.TaggedStruct("Request", { name: DeviceName }),
+  /** Unpairs the key that opened, whatever its kind. */
+  Schema.TaggedStruct("Leave", {}),
 ]);
 export type Open = typeof Open.Type;
 
@@ -270,8 +284,16 @@ export type RefusalReason = typeof RefusalReason.Type;
 /** The kernel's reply to an opening line. It never carries the phrase. */
 export const Reply = Schema.Union([
   Schema.TaggedStruct("Waiting", { request: RequestId, expiresAt: Schema.Int }),
-  Schema.TaggedStruct("Accepted", { machine: MachineId, device: DeviceId, level: AccessLevel }),
+  Schema.TaggedStruct("Accepted", {
+    machine: MachineId,
+    device: DeviceId,
+    level: AccessLevel,
+    kind: Schema.optional(DeviceKind),
+    /** The kind of the pairing of this key that a code just replaced. */
+    replaced: Schema.optional(DeviceKind),
+  }),
   Schema.TaggedStruct("Refused", { reason: RefusalReason, message: Schema.String }),
+  Schema.TaggedStruct("Left", {}),
 ]);
 export type Reply = typeof Reply.Type;
 
@@ -317,6 +339,38 @@ export class NotNarrower extends Schema.TaggedError<NotNarrower>()("NotNarrower"
 }) {
   override get message() {
     return `${this.id} has ${this.current}, and narrowing can only lower it, not set ${this.level}. To give it more, pair it again.`;
+  }
+}
+
+export class LinkNeedsPerson extends Schema.TaggedError<LinkNeedsPerson>()("LinkNeedsPerson", {
+  action: Schema.Literals(["code", "link", "unlink", "narrow", "forget"]),
+}) {
+  override get message() {
+    const [what, run] = {
+      code: ["Making a link code", "`un pair --link --level <level>`"],
+      link: ["Linking", "`un link <address>`"],
+      unlink: ["Unlinking", "`un unlink <name>`"],
+      narrow: ["Narrowing a linked machine", "`un run machines.narrow`"],
+      forget: ["Forgetting a linked machine", "`un run machines.forget`"],
+    }[this.action];
+    return `${what} needs a person at this machine, not an agent, a paired device or a linked machine. Ask the user to run ${run} here.`;
+  }
+}
+
+export class OriginManagesNoDevice extends Schema.TaggedError<OriginManagesNoDevice>()(
+  "OriginManagesNoDevice",
+  { link: Schema.String },
+) {
+  override get message() {
+    return `Work that came through ${this.link}'s link can't pair, approve, narrow or forget devices here.`;
+  }
+}
+
+export class KeyIsLinked extends Schema.TaggedError<KeyIsLinked>()("KeyIsLinked", {
+  name: Schema.String,
+}) {
+  override get message() {
+    return `This key is linked here as ${this.name}. A request can't change that; pair it with a code from \`un pair\`, or unlink it first.`;
   }
 }
 

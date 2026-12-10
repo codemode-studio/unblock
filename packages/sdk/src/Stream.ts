@@ -25,6 +25,11 @@ export interface Stream<Input, Item> {
   readonly item: Schema.Codec<Item, unknown>;
   /** The level a caller needs to subscribe, as for a command. */
   readonly access: CommandAccess;
+  /**
+   * The handler checks `caller.origin` itself. A fenced caller (one from a
+   * link below full access) reaches only commands and streams that say this.
+   */
+  readonly acceptsLinks?: boolean | undefined;
 }
 
 /** An item and its place in the stream. A client resumes after the last sequence it applied. */
@@ -111,6 +116,7 @@ export const handle = Effect.fnUntraced(function* <
       input: jsonSchema(stream.input),
       item: jsonSchema(stream.item),
       access: stream.access,
+      ...(stream.acceptsLinks === true ? { acceptsLinks: true } : {}),
     },
     implementation: {
       subscribe: (input, subscriber) =>

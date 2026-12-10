@@ -18,6 +18,7 @@ export const StreamDescriptor = Schema.Struct({
   input: Schema.Unknown,
   item: Schema.Unknown,
   access: CommandAccess,
+  acceptsLinks: Schema.optional(Schema.Boolean),
 });
 export type StreamDescriptor = typeof StreamDescriptor.Type;
 
@@ -54,9 +55,19 @@ export class StreamNotAllowed extends Schema.TaggedError<StreamNotAllowed>()("St
   id: Schema.String,
   level: AccessLevel,
   needs: AccessLevel,
+  /** Set when the caller came through a link: the link's name, and whether it was fenced or removed. */
+  link: Schema.optional(Schema.String),
+  because: Schema.optional(Schema.Literals(["fenced", "link-gone"])),
 }) {
   override get message() {
-    return `${this.id} needs the ${this.needs} level; this caller has ${this.level}.`;
+    switch (this.because) {
+      case "fenced":
+        return `${this.id} isn't open to work that came from ${this.link} through a link below full access. Run it on this machine itself.`;
+      case "link-gone":
+        return `The link from ${this.link} that started this work was removed.`;
+      default:
+        return `${this.id} needs the ${this.needs} level; this caller has ${this.level}.`;
+    }
   }
 }
 
