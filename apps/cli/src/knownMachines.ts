@@ -41,7 +41,7 @@ export class MachineNotKnown extends Schema.TaggedError<MachineNotKnown>()("Mach
   target: Schema.String,
 }) {
   override get message() {
-    return `No paired machine is called ${this.target}. Pair with it first: ade connect <address> --code <code>.`;
+    return `No paired machine is called ${this.target}. Pair with it first: ade connect <address>.`;
   }
 }
 
@@ -136,15 +136,26 @@ export const find = (path: string, target: string) =>
     return byUrl;
   });
 
-/** Saves `machine`, replacing the record of the same machine. */
+/** The alias this home already uses for the machine with key `id`, if any. */
+export const aliasOf = (path: string, id: KnownMachine["id"]) =>
+  Effect.map(read(path), ({ machines }) => machines.find((other) => other.id === id)?.alias);
+
+/**
+ * Saves `machine` in place of any record of the same machine or address, so
+ * neither can be found twice, and gives the other aliases it replaced.
+ */
 export const save = (path: string, machine: KnownMachine) =>
   Effect.gen(function* () {
     const { machines } = yield* read(path);
-    if (machines.some((other) => other.alias === machine.alias && other.id !== machine.id)) {
+    const same = (other: KnownMachine) => other.id === machine.id || other.url === machine.url;
+    if (machines.some((other) => other.alias === machine.alias && !same(other))) {
       return yield* new AliasTaken({ alias: machine.alias });
     }
     yield* write(path, {
       version: 1,
-      machines: [...machines.filter((other) => other.id !== machine.id), machine],
+      machines: [...machines.filter((other) => !same(other)), machine],
     });
+    return machines
+      .filter((other) => same(other) && other.alias !== machine.alias)
+      .map((other) => other.alias);
   });

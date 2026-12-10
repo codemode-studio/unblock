@@ -1,4 +1,5 @@
 import * as NodeChildProcess from "node:child_process";
+import { once } from "node:events";
 import * as NodeFS from "node:fs";
 import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
@@ -8,7 +9,7 @@ import * as NodeURL from "node:url";
 
 import * as KernelClient from "@ade/client";
 import type { ExtensionStatus } from "@ade/contracts/extension";
-import { Reply } from "@ade/contracts/machine";
+import { MachineId, Reply } from "@ade/contracts/machine";
 import * as NodeSocket from "@effect/platform-node/NodeSocket";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -19,10 +20,11 @@ import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { afterEach, describe, expect, it } from "vite-plus/test";
-import { WebSocket } from "ws";
+import { WebSocket, WebSocketServer } from "ws";
 
 import * as Tls from "../src/channel/tls.ts";
 import * as Identity from "../src/identity.ts";
+import * as KnownMachines from "../src/knownMachines.ts";
 import { socketPaths } from "../src/paths.ts";
 import { dial } from "./channelClient.ts";
 import { forwarding, terminating } from "./relay.ts";
@@ -236,19 +238,24 @@ interface Ran {
   readonly stderr: string;
 }
 
-const spawnAde = (home: string, args: ReadonlyArray<string>) => {
+/** Starts `ade` on `home`, with `input` on its stdin when given, which is otherwise empty. */
+const spawnAde = (
+  home: string,
+  args: ReadonlyArray<string>,
+  options: { readonly input?: string; readonly env?: Record<string, string> } = {},
+) => {
   const child = NodeChildProcess.spawn(process.execPath, [MAIN, ...args], {
-    env: { ...process.env, ADE_HOME: home, ADE_MACHINE: "" },
-    stdio: ["ignore", "pipe", "pipe"],
+    env: { ...process.env, ADE_HOME: home, ADE_MACHINE: "", ...options.env },
+    stdio: [options.input === undefined ? "ignore" : "pipe", "pipe", "pipe"],
   });
+  if (options.input !== undefined) child.stdin!.end(options.input);
   children.push(child);
   return child;
 };
 
-/** Runs `ade` on `home` to its end. */
-const ade = (home: string, ...args: ReadonlyArray<string>) =>
+/** How `child` ended, and all it printed. */
+const finished = (child: NodeChildProcess.ChildProcess) =>
   new Promise<Ran>((resolve) => {
-    const child = spawnAde(home, args);
     let stdout = "";
     let stderr = "";
     child.stdout!.on("data", (chunk) => {
@@ -259,6 +266,13 @@ const ade = (home: string, ...args: ReadonlyArray<string>) =>
     });
     child.once("close", (code) => resolve({ code, stdout, stderr }));
   });
+
+/** Runs `ade` on `home` to its end. */
+const ade = (home: string, ...args: ReadonlyArray<string>) => finished(spawnAde(home, args));
+
+/** Pairs `home` with the machine at `url`, piping `code` in as a person would paste it. */
+const connectWith = (home: string, url: string, code: string, ...args: ReadonlyArray<string>) =>
+  finished(spawnAde(home, ["connect", url, ...args], { input: `${code}\n` }));
 
 /** The lines a stream prints, each read once, in order. */
 const linesOf = (stream: NodeJS.ReadableStream) => {
@@ -283,7 +297,7 @@ const running = (home: string, ...args: ReadonlyArray<string>) => {
   const stdout = linesOf(child.stdout!);
   const stderr = linesOf(child.stderr!);
   const exited = new Promise<number | null>((resolve) => child.once("close", resolve));
-  return { stdout, stderr, exited };
+  return { child, stdout, stderr, exited };
 };
 
 /** Kernel `a` listening, and a home `b` paired with it as `a` at `level`. */
@@ -292,9 +306,9 @@ const paired = async (level: string) => {
   await a.run(listenOn(0));
   const pairing = await ade(a.home, "pair", "--level", level);
   const [code = "", , ready = ""] = pairing.stdout.trim().split("\n");
-  const url = ready.split(" ").at(-3) ?? "";
+  const url = ready.split(" ").at(-1) ?? "";
   const b = newHome("b");
-  const connected = await ade(b, "connect", url, "--code", code, "--as", "a");
+  const connected = await connectWith(b, url, code, "--as", "a");
   return { a, b, url, code, pairing, connected };
 };
 
@@ -320,7 +334,8 @@ describe("the ade command as a remote client", () => {
     const first = JSON.parse(await watch.stdout()) as { item: { _tag: string } };
 
     expect({
-      pairing: pairing.stdout.split("\n")[1],
+      pairing: pairing.stdout.split("\n").slice(1),
+      pairingNote: pairing.stderr,
       connected,
       remote,
       byAddress: byAddress.stdout.includes("machines 0.1.0  active  builtin"),
@@ -333,7 +348,13 @@ describe("the ade command as a remote client", () => {
         identity: modeOf(NodePath.join(b, "identity")),
       },
     }).toEqual({
-      pairing: expect.stringMatching(/^Pairs one device at auto until \d\d:\d\d:\d\d\.$/),
+      pairing: [
+        expect.stringMatching(/^Pairs one device at auto until \d\d:\d\d:\d\d\.$/),
+        `On the device: ade connect ${url}`,
+        "",
+      ],
+      pairingNote:
+        "The kernel chose this port when it started, so the address changes when it restarts. Set a port in the machines.listen setting to keep it.\n",
       connected: {
         code: 0,
         stdout: `Paired with ${NodeOS.hostname()} as a, at auto. Use it with --machine a.\n`,
@@ -568,14 +589,103 @@ describe("the ade command as a remote client", () => {
     });
   });
 
+  it("pairs again with a known machine under a new alias in place of its old record, and says so", async () => {
+    const { a, b, url } = await paired("read-only");
+    const { code } = (await a.run(invoke("machines.pair"))) as { code: string };
+    const again = await connectWith(b, url, code, "--as", "home");
+    const known = JSON.parse(NodeFS.readFileSync(NodePath.join(b, "machines.json"), "utf8")) as {
+      machines: ReadonlyArray<{ alias: string }>;
+    };
+
+    expect({ again, aliases: known.machines.map((machine) => machine.alias) }).toEqual({
+      again: {
+        code: 0,
+        stdout: `Paired with ${NodeOS.hostname()} as home, at read-only. Use it with --machine home.\nIt replaces a, saved here for the same machine or address.\n`,
+        stderr: "",
+      },
+      aliases: ["home"],
+    });
+  });
+
+  it("keeps one record per address, so a machine reinstalled there is never found under its old key", async () => {
+    const file = NodePath.join(newHome("b"), "machines.json");
+    const old = Effect.runSync(Identity.load(NodePath.join(newHome("old"), "k", "kernel.key")));
+    const reinstalled = Effect.runSync(
+      Identity.load(NodePath.join(newHome("new"), "k", "kernel.key")),
+    );
+    const record = {
+      url: "ws://127.0.0.1:7300/ws",
+      level: "read-only" as const,
+      pairedAt: 0,
+    };
+    const result = await Effect.runPromise(
+      Effect.gen(function* () {
+        yield* KnownMachines.save(file, {
+          ...record,
+          alias: "a",
+          id: Schema.decodeSync(MachineId)(old.id),
+        });
+        const replaced = yield* KnownMachines.save(file, {
+          ...record,
+          alias: "fresh",
+          id: Schema.decodeSync(MachineId)(reinstalled.id),
+        });
+        const byUrl = yield* KnownMachines.find(file, record.url);
+        return { replaced, found: byUrl.id === reinstalled.id };
+      }),
+    );
+
+    expect(result).toEqual({ replaced: ["a"], found: true });
+  });
+
+  it("ends at once on Ctrl-C or SIGTERM while a server takes the connection and says nothing", async () => {
+    const server = new WebSocketServer({
+      host: "127.0.0.1",
+      port: 0,
+      handleProtocols: () => "ade.1",
+    });
+    await once(server, "listening");
+    const url = `ws://127.0.0.1:${(server.address() as NodeNet.AddressInfo).port}/ws`;
+    const arrivals: Array<() => void> = [];
+    server.on("connection", (ws) => ws.once("message", () => arrivals.shift()?.()));
+    const arrived = () => new Promise<void>((resolve) => arrivals.push(resolve));
+    try {
+      const asking = running(newHome("c"), "connect", url, "--request");
+      await arrived();
+      asking.child.kill("SIGINT");
+      const asked = await asking.exited;
+
+      const d = newHome("d");
+      const kernel = Effect.runSync(Identity.load(NodePath.join(d, "k", "kernel.key")));
+      NodeFS.writeFileSync(
+        NodePath.join(d, "machines.json"),
+        JSON.stringify({
+          version: 1,
+          machines: [{ alias: "s", id: kernel.id, url, level: "read-only", pairedAt: 0 }],
+        }),
+        { mode: 0o600 },
+      );
+      const command = running(d, "run", "--machine", "s", "themes.list");
+      await arrived();
+      command.child.kill("SIGTERM");
+
+      expect({ asked, ran: await command.exited }).toEqual({ asked: 130, ran: 130 });
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
+
   it("says it can't reach a closed port, not that the device isn't paired", async () => {
     const closed = NodeNet.createServer();
     await new Promise<void>((resolve) => closed.listen(0, "127.0.0.1", resolve));
     const port = (closed.address() as NodeNet.AddressInfo).port;
     await new Promise((resolve) => closed.close(resolve));
     const code = `ade1-${"a".repeat(26)}-${"a".repeat(16)}`;
+    const connecting = spawnAde(newHome("c"), ["connect", `127.0.0.1:${port}`], {
+      env: { ADE_PAIRING_CODE: code },
+    });
 
-    expect(await ade(newHome("c"), "connect", `127.0.0.1:${port}`, "--code", code)).toEqual({
+    expect(await finished(connecting)).toEqual({
       code: 1,
       stdout: "",
       stderr: `Can't reach ws://127.0.0.1:${port}/ws.\n`,
@@ -614,7 +724,7 @@ describe("a relay in the middle", () => {
     const relay = await forwarding(url);
     try {
       const b = newHome("b");
-      const connected = await ade(b, "connect", relay.url, "--code", code, "--as", "a");
+      const connected = await connectWith(b, relay.url, code, "--as", "a");
       const value = `${MARKER}${"x".repeat(LARGE)}`;
       const set = await ade(
         b,
@@ -653,7 +763,7 @@ describe("a relay in the middle", () => {
     });
     try {
       const b = newHome("b");
-      await ade(b, "connect", relay.url, "--code", code, "--as", "a");
+      await connectWith(b, relay.url, code, "--as", "a");
       const set = await ade(
         b,
         "run",
@@ -693,11 +803,11 @@ describe("a relay in the middle", () => {
         `${fingerprint[0] === "a" ? "b" : "a"}${fingerprint.slice(1)}`,
       );
       const b = newHome("b");
-      const wrongFingerprint = await ade(b, "connect", url, "--code", altered);
-      const throughRelay = await ade(b, "connect", relay.url, "--code", code);
+      const wrongFingerprint = await connectWith(b, url, altered);
+      const throughRelay = await connectWith(b, relay.url, code);
       const pairedBefore = await a.run(pairedDevices);
-      const real = await ade(b, "connect", url, "--code", code, "--as", "a");
-      const again = await ade(newHome("c"), "connect", url, "--code", code);
+      const real = await connectWith(b, url, code, "--as", "a");
+      const again = await connectWith(newHome("c"), url, code);
 
       expect({ wrongFingerprint, throughRelay, pairedBefore, real: real.code, again }).toEqual({
         wrongFingerprint: {
@@ -752,7 +862,7 @@ describe("a relay in the middle", () => {
     const { a, url, code } = await listeningWithCode("read-only");
     const relay = await forwarding(url);
     const b = newHome("b");
-    const connected = await ade(b, "connect", relay.url, "--code", code, "--as", "a");
+    const connected = await connectWith(b, relay.url, code, "--as", "a");
     await relay.close();
     const before = await a.run(pairedDevices);
 

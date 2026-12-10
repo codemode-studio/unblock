@@ -3,7 +3,13 @@ import * as NodeOS from "node:os";
 
 import * as KernelClient from "@ade/client";
 import { AccessLevel } from "@ade/contracts/caller";
-import { DeviceName, DeviceState, PairingCode, PendingRequest } from "@ade/contracts/machine";
+import {
+  DeviceName,
+  DeviceState,
+  ListenAddress,
+  PairingCode,
+  PendingRequest,
+} from "@ade/contracts/machine";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Cause from "effect/Cause";
@@ -21,6 +27,7 @@ import * as Identity from "./identity.ts";
 import { chosenMachine, kernelClient, lost } from "./kernel.ts";
 import * as KnownMachines from "./knownMachines.ts";
 import { mcp } from "./mcp.ts";
+import { pairingCode } from "./pairingCode.ts";
 import { resolvePaths } from "./paths.ts";
 import { printable } from "./printable.ts";
 import * as Remote from "./remote.ts";
@@ -201,6 +208,8 @@ const Pairing = Schema.Struct({
   url: Schema.optional(Schema.String),
 });
 
+const Listening = Schema.Struct({ value: ListenAddress });
+
 const pairCommand = Command.make("pair", {
   level: Flag.Literals("level", AccessLevel.literals).pipe(
     Flag.withDescription("The most the device may do."),
@@ -225,12 +234,22 @@ const pairCommand = Command.make("pair", {
         `Pairs one device at ${pairing.level} until ${timeOf(pairing.expiresAt)}.`,
       );
       if (pairing.url === undefined) {
-        yield* Console.error(
+        return yield* Console.error(
           "This machine isn't listening for devices. Turn it on in the machines.listen setting.",
         );
-      } else {
-        yield* Console.log(
-          `On the device: ade connect ${printable(pairing.url)} --code ${pairing.code}`,
+      }
+      const listening = new URL(pairing.url);
+      yield* Console.log(
+        listening.hostname === "0.0.0.0" || listening.hostname === "[::]"
+          ? `On the device: ade connect <this machine's address>:${listening.port}`
+          : `On the device: ade connect ${printable(pairing.url)}`,
+      );
+      const setting = yield* Effect.option(
+        invoke("settings.get", { id: "machines.listen" }, Listening),
+      );
+      if (Option.isSome(setting) && setting.value.value.port === 0) {
+        yield* Console.error(
+          "The kernel chose this port when it started, so the address changes when it restarts. Set a port in the machines.listen setting to keep it.",
         );
       }
     }).pipe(withKernel(machine)),
@@ -301,10 +320,6 @@ const connectCommand = Command.make("connect", {
   address: Argument.String("address").pipe(
     Argument.withDescription("The machine's address: host:port or ws://host:port/ws."),
   ),
-  code: Flag.String("code").pipe(
-    Flag.withDescription("A code from `ade pair` on the machine."),
-    Flag.optional,
-  ),
   request: Flag.Boolean("request").pipe(
     Flag.withDescription("Ask the machine's owner to approve this device."),
     Flag.withDefault(false),
@@ -318,14 +333,11 @@ const connectCommand = Command.make("connect", {
     Flag.optional,
   ),
 }).pipe(
-  Command.withDescription("Pair this device with another machine."),
-  Command.withHandler(({ address, code, request, alias, name }) =>
+  Command.withDescription(
+    "Pair this device with another machine, with a code from `ade pair` there (asked for, piped in, or in ADE_PAIRING_CODE) or by asking its owner.",
+  ),
+  Command.withHandler(({ address, request, alias, name }) =>
     Effect.gen(function* () {
-      if (Option.isSome(code) === request) {
-        return yield* usage(
-          "Pair with --code <code> from `ade pair` on the machine, or ask its owner with --request.",
-        );
-      }
       const url = yield* KnownMachines.urlOf(address);
       const device = yield* Schema.decodeUnknownEffect(DeviceName)(
         Option.getOrElse(name, () => NodeOS.hostname()),
@@ -345,10 +357,23 @@ const connectCommand = Command.make("connect", {
       });
       const paths = resolvePaths();
       const key = yield* Identity.load(paths.clientKey);
-      const connected = Option.isSome(code)
-        ? yield* Schema.decodeUnknownEffect(PairingCode)(code.value).pipe(
-            Effect.mapError(() =>
-              usage("That isn't a pairing code. Copy it whole from `ade pair` on the machine."),
+      const connected = request
+        ? yield* Remote.connect({
+            url,
+            key,
+            pin: { _tag: "Phrase" },
+            open: { _tag: "Request", name: device },
+            waiting: (phrase) =>
+              Console.error(
+                `Compare this phrase on the machine: ${phrase}\nWaiting for its owner to approve this device.`,
+              ),
+          })
+        : yield* pairingCode.pipe(
+            Effect.flatMap(Schema.decodeUnknownEffect(PairingCode)),
+            Effect.mapError((error) =>
+              error._tag === "CodeNotGiven"
+                ? error
+                : usage("That isn't a pairing code. Copy it whole from `ade pair` on the machine."),
             ),
             Effect.flatMap((valid) =>
               Remote.connect({
@@ -358,17 +383,7 @@ const connectCommand = Command.make("connect", {
                 open: { _tag: "Redeem", code: valid, name: device },
               }),
             ),
-          )
-        : yield* Remote.connect({
-            url,
-            key,
-            pin: { _tag: "Phrase" },
-            open: { _tag: "Request", name: device },
-            waiting: (phrase) =>
-              Console.error(
-                `Compare this phrase on the machine: ${phrase}\nWaiting for its owner to approve this device.`,
-              ),
-          });
+          );
       const status = yield* invoke("machines.status", {}, Status).pipe(
         Effect.provide(Layer.succeedContext(connected.client)),
         Effect.option,
@@ -377,8 +392,11 @@ const connectCommand = Command.make("connect", {
         onNone: () => new URL(url).hostname,
         onSome: (answer) => answer.name,
       });
-      const saved = chosenAlias ?? aliasFrom(machineName);
-      yield* KnownMachines.save(paths.knownMachines, {
+      const saved =
+        chosenAlias ??
+        (yield* KnownMachines.aliasOf(paths.knownMachines, connected.kernel)) ??
+        aliasFrom(machineName);
+      const replaced = yield* KnownMachines.save(paths.knownMachines, {
         alias: saved,
         id: connected.kernel,
         url,
@@ -388,6 +406,9 @@ const connectCommand = Command.make("connect", {
       yield* Console.log(
         `Paired with ${printable(machineName)} as ${saved}, at ${connected.accepted.level}. Use it with --machine ${saved}.`,
       );
+      for (const old of replaced) {
+        yield* Console.log(`It replaces ${old}, saved here for the same machine or address.`);
+      }
     }).pipe(Effect.scoped, reported),
   ),
 );

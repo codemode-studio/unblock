@@ -57,6 +57,25 @@ export class KeyExchangeRefused extends Schema.TaggedError<KeyExchangeRefused>()
   }
 }
 
+export class HandshakeFailed extends Schema.TaggedError<HandshakeFailed>()("HandshakeFailed", {
+  url: Schema.String,
+  pinned: Schema.Boolean,
+}) {
+  override get message() {
+    return this.pinned
+      ? `The machine at ${this.url} couldn't prove it is the one you paired with: the secure handshake failed. Someone may be in the middle, or one side needs updating.`
+      : `The secure handshake with ${this.url} failed. Someone may be in the middle, or one side needs updating.`;
+  }
+}
+
+export class NoAnswer extends Schema.TaggedError<NoAnswer>()("NoAnswer", {
+  url: Schema.String,
+}) {
+  override get message() {
+    return `The machine at ${this.url} took the connection but didn't answer within ten seconds.`;
+  }
+}
+
 export class ConnectionLost extends Schema.TaggedError<ConnectionLost>()("ConnectionLost", {
   url: Schema.String,
 }) {
@@ -92,38 +111,45 @@ const pinned = (pin: Pin, key: KeyId) => {
   }
 };
 
+type Unsecured = CantReach | WrongMachine | KeyExchangeRefused | HandshakeFailed | ConnectionLost;
+
 /**
  * A WebSocket to `url` with TLS inside, whose kernel key matched `pin` before
- * this side wrote anything. Closing the scope closes both.
+ * this side wrote anything, calling `reached` once the WebSocket opens.
+ * Closing the scope closes both, and interrupting it gives up at once.
  */
-const secure = (url: string, context: SecureContext, pin: Pin) =>
+const secure = (url: string, context: SecureContext, pin: Pin, reached: () => void) =>
   Effect.acquireRelease(
     Effect.callback<
       { readonly tls: TLSSocket; readonly kernel: KeyId; readonly ws: WebSocket },
-      CantReach | WrongMachine | KeyExchangeRefused
+      Unsecured
     >((resume) => {
       const ws = new WebSocket(url, CHANNEL_SUBPROTOCOL);
       let tls: TLSSocket | undefined;
-      let alert = false;
+      let failed: "alert" | "here" | undefined;
       let settled = false;
-      const settle = (
-        effect: Effect.Effect<never, CantReach | WrongMachine | KeyExchangeRefused>,
-      ) => {
+      const settle = (effect: Effect.Effect<never, Unsecured>) => {
         if (settled) return;
         settled = true;
         tls?.destroy();
         ws.terminate();
         resume(effect);
       };
+      const closedWith = (): Unsecured => {
+        if (failed === "alert") return new KeyExchangeRefused();
+        if (failed === "here") return new HandshakeFailed({ url, pinned: pin._tag !== "Phrase" });
+        return tls === undefined ? new CantReach({ url }) : new ConnectionLost({ url });
+      };
       ws.on("error", () => undefined);
-      ws.once("close", () =>
-        settle(Effect.fail(alert ? new KeyExchangeRefused() : new CantReach({ url }))),
-      );
+      ws.once("close", () => settle(Effect.fail(closedWith())));
       ws.once("open", () => {
+        reached();
         const channel = Tls.clientSocket(createWebSocketStream(ws), context);
         tls = channel;
         channel.on("error", (error: Error & { code?: string }) => {
-          if (error.code?.startsWith("ERR_SSL") === true) alert = true;
+          if (error.code?.startsWith("ERR_SSL") === true) {
+            failed = error.code.includes("_ALERT_") ? "alert" : "here";
+          }
           ws.terminate();
         });
         channel.on("close", () => ws.terminate());
@@ -155,17 +181,22 @@ const secure = (url: string, context: SecureContext, pin: Pin) =>
         tls.destroy();
         ws.terminate();
       }),
+    { interruptible: true },
   );
 
 const decodeReply = Schema.decodeUnknownEffect(Schema.fromJsonString(Reply));
 
 export type Accepted = Extract<Reply, { readonly _tag: "Accepted" }>;
 
+/** How long a machine has to take the connection, prove its key and answer the opening. */
+const DEADLINE = "10 seconds";
+
 /**
  * Opens a channel to the kernel at `url`, sends `open` and waits for its
  * answer, calling `waiting` with this side's phrase while a person decides.
  * Gives the kernel's proven key, its answer and a client for its protocol,
- * all for as long as the scope stays open.
+ * all for as long as the scope stays open. The machine has `DEADLINE` to
+ * answer; only the wait for a person's decision after `Waiting` is longer.
  */
 export const connect = Effect.fnUntraced(function* (options: {
   readonly url: string;
@@ -176,20 +207,35 @@ export const connect = Effect.fnUntraced(function* (options: {
 }) {
   const { url } = options;
   const context = yield* Tls.secureContext(options.key);
-  const { tls, kernel } = yield* secure(url, context, options.pin);
-  const phrase = phraseOf(Tls.binding(tls));
-  tls.write(`${JSON.stringify(options.open)}\n`);
   const lost = new ConnectionLost({ url });
-  let accepted: Accepted | undefined;
-  while (accepted === undefined) {
-    const line = yield* readLine(tls, OPENING_LIMIT).pipe(Effect.mapError(() => lost));
-    const reply = yield* decodeReply(line).pipe(Effect.mapError(() => lost));
-    if (reply._tag === "Refused") {
-      return yield* new RemoteRefused({ reason: reply.reason, detail: reply.message });
-    }
-    if (reply._tag === "Waiting") yield* options.waiting?.(phrase) ?? Effect.void;
-    else accepted = reply;
+  const nextReply = (tls: TLSSocket) =>
+    readLine(tls, OPENING_LIMIT).pipe(
+      Effect.flatMap(decodeReply),
+      Effect.mapError(() => lost),
+    );
+  let reached = false;
+  const { tls, kernel, first } = yield* Effect.gen(function* () {
+    const channel = yield* secure(url, context, options.pin, () => {
+      reached = true;
+    });
+    channel.tls.write(`${JSON.stringify(options.open)}\n`);
+    return { ...channel, first: yield* nextReply(channel.tls) };
+  }).pipe(
+    Effect.timeoutOrElse({
+      duration: DEADLINE,
+      orElse: () => Effect.fail(reached ? new NoAnswer({ url }) : new CantReach({ url })),
+    }),
+  );
+  const phrase = phraseOf(Tls.binding(tls));
+  let reply = first;
+  while (reply._tag === "Waiting") {
+    yield* options.waiting?.(phrase) ?? Effect.void;
+    reply = yield* nextReply(tls);
   }
+  if (reply._tag === "Refused") {
+    return yield* new RemoteRefused({ reason: reply.reason, detail: reply.message });
+  }
+  const accepted = reply;
   const socket = yield* NodeSocket.fromDuplex(Effect.succeed(tls), { disableReconnects: true });
   const client = yield* Layer.build(
     KernelClient.layerSocket.pipe(Layer.provide(Layer.succeed(Socket.Socket, socket))),

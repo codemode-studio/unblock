@@ -13,6 +13,7 @@ import { KernelRpcs, serialization } from "@ade/contracts/rpc";
 import * as Kernel from "@ade/kernel";
 import * as NodeSocket from "@effect/platform-node/NodeSocket";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as RpcClient from "effect/rpc/RpcClient";
 import * as Schema from "effect/Schema";
@@ -21,7 +22,7 @@ import * as Stream from "effect/Stream";
 import * as Queue from "effect/Queue";
 import type * as Scope from "effect/Scope";
 import * as TestClock from "effect/testing/TestClock";
-import { type ClientOptions, WebSocket } from "ws";
+import { type ClientOptions, WebSocket, WebSocketServer } from "ws";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 
 import { certificate } from "../src/channel/certificate.ts";
@@ -29,6 +30,7 @@ import * as Tls from "../src/channel/tls.ts";
 import * as FileSecretStore from "../src/FileSecretStore.ts";
 import * as Identity from "../src/identity.ts";
 import * as NodeRemoteListener from "../src/NodeRemoteListener.ts";
+import * as Remote from "../src/remote.ts";
 import { dial } from "./channelClient.ts";
 
 const SCRATCH = NodeURL.fileURLToPath(new URL("../../../.scratch/tmp/", import.meta.url));
@@ -453,5 +455,96 @@ describe("the listener", () => {
       commands: [],
       fileMode: 0o600,
     });
+  });
+});
+
+/**
+ * A server on 127.0.0.1 that never answers a client: a TCP port that never
+ * upgrades, a WebSocket that never starts TLS, or one that answers TLS with
+ * garbage. `arrived` resolves once the client connected, or sent its first
+ * WebSocket message.
+ */
+const silent = (kind: "tcp" | "websocket" | "garbage") =>
+  Effect.acquireRelease(
+    Effect.promise(async () => {
+      const { promise: arrived, resolve: reached } = Promise.withResolvers<void>();
+      if (kind === "tcp") {
+        const server = NodeNet.createServer(() => reached());
+        server.listen(0, "127.0.0.1");
+        await once(server, "listening");
+        const { port } = server.address() as NodeNet.AddressInfo;
+        return { url: `ws://127.0.0.1:${port}/ws`, arrived, close: () => server.close() };
+      }
+      const server = new WebSocketServer({
+        host: "127.0.0.1",
+        port: 0,
+        handleProtocols: () => CHANNEL_SUBPROTOCOL,
+      });
+      server.on("connection", (ws) => {
+        ws.once("message", () => {
+          if (kind === "garbage") ws.send(Buffer.from("not TLS at all\n"));
+          reached();
+        });
+      });
+      await once(server, "listening");
+      const { port } = server.address() as NodeNet.AddressInfo;
+      return { url: `ws://127.0.0.1:${port}/ws`, arrived, close: () => server.close() };
+    }),
+    ({ close }) => Effect.sync(close),
+  );
+
+const machineKey = Schema.decodeSync(MachineId)(`ed25519:${"A".repeat(43)}`);
+
+/** How `Remote.connect` to `url` ends, after the clock moves `wait` once the server is reached. */
+const connectEnds = (
+  server: Effect.Success<ReturnType<typeof silent>>,
+  wait: Parameters<typeof TestClock.adjust>[0],
+) =>
+  Effect.gen(function* () {
+    const attempt = yield* Remote.connect({
+      url: server.url,
+      key: keyAt("client.key"),
+      pin: { _tag: "Key", id: machineKey },
+      open: { _tag: "Connect" },
+    }).pipe(Effect.scoped, Effect.flip, Effect.forkChild);
+    yield* Effect.promise(() => server.arrived);
+    yield* TestClock.adjust(wait);
+    return (yield* Fiber.join(attempt)).message;
+  });
+
+describe("the client", () => {
+  it("gives up after ten seconds, as unreachable before the WebSocket opens and with its own line after", async () => {
+    const result = await Effect.runPromise(
+      Effect.gen(function* () {
+        const tcp = yield* silent("tcp");
+        const websocket = yield* silent("websocket");
+        return {
+          tcp: yield* connectEnds(tcp, "10 seconds"),
+          websocket: yield* connectEnds(websocket, "10 seconds"),
+          url: websocket.url,
+          tcpUrl: tcp.url,
+        };
+      }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
+    );
+
+    expect(result).toEqual({
+      tcp: `Can't reach ${result.tcpUrl}.`,
+      websocket: `The machine at ${result.url} took the connection but didn't answer within ten seconds.`,
+      url: expect.any(String),
+      tcpUrl: expect.any(String),
+    });
+  });
+
+  it("says a machine whose handshake fails on this side couldn't prove it is the one paired with", async () => {
+    const result = await Effect.runPromise(
+      Effect.gen(function* () {
+        const garbage = yield* silent("garbage");
+        return { message: yield* connectEnds(garbage, "0 seconds"), url: garbage.url };
+      }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
+    );
+
+    expect(result.message).toBe(
+      `The machine at ${result.url} couldn't prove it is the one you paired with: the secure handshake failed. Someone may be in the middle, or one side needs updating.`,
+    );
   });
 });
