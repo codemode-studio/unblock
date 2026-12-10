@@ -57,6 +57,7 @@ const tools = Layer.unwrap(
     const commands = yield* Commands;
     return McpTools.tools({
       list: commands.list,
+      listed: Effect.flatMap(RequestCaller, commands.listFor),
       invoke: (id, input) =>
         Effect.flatMap(RequestCaller, (caller) => commands.invoke(id, input, caller)),
     });

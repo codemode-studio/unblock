@@ -5,6 +5,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as RpcServer from "effect/rpc/RpcServer";
+import * as Semaphore from "effect/Semaphore";
 
 import { Commands, rank } from "./Commands.ts";
 import { ExtensionHost } from "./ExtensionHost.ts";
@@ -53,7 +54,10 @@ const stopRefusal = (ceiling: Caller, caller: Caller) => {
   return undefined;
 };
 
-const handlersFor = (ceiling: Caller) =>
+/** The most commands one remote connection may have running at once; the rest wait. */
+const RUNNING_PER_CONNECTION = 32;
+
+const handlersFor = (ceiling: Caller, running?: Semaphore.Semaphore) =>
   KernelRpcs.toLayer(
     Effect.gen(function* () {
       const commands = yield* Commands;
@@ -62,9 +66,11 @@ const handlersFor = (ceiling: Caller) =>
       const process = yield* KernelProcess;
 
       return KernelRpcs.of({
-        "command.list": () => commands.list,
-        "command.invoke": ({ id, input, caller }) =>
-          commands.invoke(id, input, narrowed(ceiling, caller)),
+        "command.list": () => commands.listFor(ceiling),
+        "command.invoke": ({ id, input, caller }) => {
+          const invoked = commands.invoke(id, input, narrowed(ceiling, caller));
+          return running === undefined ? invoked : running.withPermit(invoked);
+        },
         "stream.subscribe": ({ caller, ...subscription }) =>
           streams.subscribe(subscription, narrowed(ceiling, caller)),
         "extension.list": () => host.list,
@@ -89,8 +95,10 @@ export const layer = Layer.unwrap(
 );
 
 /**
- * Serves the kernel protocol on the current `RpcServer.Protocol` to clients
- * no more trusted than `ceiling`, until interrupted.
+ * Serves the kernel protocol on the current `RpcServer.Protocol` to one remote
+ * connection no more trusted than `ceiling`, until interrupted.
  */
 export const serve = (ceiling: Caller) =>
-  RpcServer.make(KernelRpcs).pipe(Effect.provide(handlersFor(ceiling)));
+  Effect.flatMap(Semaphore.make(RUNNING_PER_CONNECTION), (running) =>
+    RpcServer.make(KernelRpcs).pipe(Effect.provide(handlersFor(ceiling, running))),
+  );

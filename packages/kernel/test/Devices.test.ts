@@ -2,13 +2,7 @@ import * as NodeCrypto from "node:crypto";
 
 import type { Caller } from "@unblock/contracts/caller";
 import { ExtensionId } from "@unblock/contracts/extension";
-import {
-  type AccessEvent,
-  DeviceId,
-  MachineId,
-  type Open,
-  phraseOf,
-} from "@unblock/contracts/machine";
+import { type AccessEvent, DeviceId, MachineId, phraseOf } from "@unblock/contracts/machine";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -83,7 +77,7 @@ const peer = (key = newKey(), address: string = NodeCrypto.randomUUID()): Device
 const settledLevel = (admitted: Devices.Admitted) => ({ accepted: admitted.device.level });
 
 /** The level a connection got, or the refusal it got, its scope closed again. */
-const tried = (at: Devices.Peer, open: Open) =>
+const tried = (at: Devices.Peer, open: Devices.Entry) =>
   Effect.flatMap(Devices.Devices, (devices) =>
     devices
       .admit(at, open, () => Effect.void)
@@ -145,6 +139,17 @@ const feed = Effect.gen(function* () {
 });
 
 const codeInvalid = Devices.refused("code-invalid");
+
+const swapped = (code: string, prefix: string) => `${prefix}${code.slice(3)}`;
+
+/** What each of `callers` got from `each`: "done", or the tag of its failure. */
+const tags = <B, E extends { readonly _tag: string }>(
+  callers: ReadonlyArray<B>,
+  each: (by: B) => Effect.Effect<unknown, E>,
+) =>
+  Effect.forEach(callers, (by) =>
+    Effect.match(each(by), { onSuccess: () => "done", onFailure: (error) => error._tag }),
+  );
 
 describe("Devices", () => {
   it("pairs a device once per code, on the key TLS proved, and refuses every invalid code alike", async () => {
@@ -514,6 +519,233 @@ describe("Devices", () => {
     expect(result).toEqual({
       connect: Devices.refused("unavailable"),
       listed: expect.stringMatching(/^The paired devices in devices\.json can't be used: /),
+    });
+  });
+
+  it("mints link codes as ul1 and consumes a code sent under the other kind's prefix", async () => {
+    const result = await run(
+      Effect.gen(function* () {
+        const service = yield* machine;
+        const link = yield* service.pair({ level: "auto", by: owner, kind: "link" });
+        const client = yield* service.pair({ level: "auto", by: owner });
+        const linkAsClient = yield* tried(peer(), {
+          _tag: "Redeem",
+          code: swapped(link.code, "un1"),
+          name: "fsearch",
+        });
+        const clientAsLink = yield* tried(peer(), {
+          _tag: "Redeem",
+          code: swapped(client.code, "ul1"),
+          name: "laptop",
+        });
+        const linkAfter = yield* tried(peer(), {
+          _tag: "Redeem",
+          code: link.code,
+          name: "fsearch",
+        });
+        const fresh = yield* service.pair({ level: "auto", by: owner, kind: "link" });
+        const bot = peer();
+        const linked = yield* tried(bot, { _tag: "Redeem", code: fresh.code, name: "fsearch" });
+        return {
+          prefixes: [link.code.slice(0, 4), client.code.slice(0, 4)],
+          refusals: [linkAsClient, clientAsLink, linkAfter],
+          linked,
+          kind: (yield* service.devices).find((each) => each.id === bot.key)?.kind,
+        };
+      }),
+    );
+
+    expect(result).toEqual({
+      prefixes: ["ul1-", "un1-"],
+      refusals: Array(3).fill(codeInvalid),
+      linked: { accepted: "auto" },
+      kind: "link",
+    });
+  });
+
+  it("changes a paired key's kind only with a local person's code, and says what it replaced", async () => {
+    const bot = peer();
+    const laptop = peer();
+    const agent: Caller = { who: "agent", level: "full-access" };
+
+    const result = await run(
+      Effect.gen(function* () {
+        const service = yield* machine;
+        const devices = yield* Devices.Devices;
+        const redeem = (at: Devices.Peer, code: string) =>
+          devices
+            .admit(at, { _tag: "Redeem", code, name: "box" }, () => Effect.void)
+            .pipe(
+              Effect.match({
+                onSuccess: (admitted) => ({ replaced: admitted.replaced }),
+                onFailure: (refusal) => refusal,
+              }),
+              Effect.scoped,
+            );
+        const kinds = () =>
+          Effect.map(service.devices, (all) => all.map((each) => [each.name, each.kind]));
+        yield* redeem(bot, (yield* service.pair({ level: "auto", by: owner, kind: "link" })).code);
+        const byAgent = yield* redeem(
+          bot,
+          (yield* service.pair({ level: "auto", by: agent })).code,
+        );
+        const keptLink = yield* kinds();
+        const byOwner = yield* redeem(
+          bot,
+          (yield* service.pair({ level: "auto", by: owner })).code,
+        );
+        yield* redeem(laptop, (yield* service.pair({ level: "auto", by: agent })).code);
+        const relinked = yield* redeem(
+          laptop,
+          (yield* service.pair({ level: "auto", by: owner, kind: "link" })).code,
+        );
+        return { byAgent, keptLink, byOwner, relinked, after: yield* kinds() };
+      }),
+    );
+
+    expect(result).toEqual({
+      byAgent: codeInvalid,
+      keptLink: [["box", "link"]],
+      byOwner: { replaced: "link" },
+      relinked: { replaced: "client" },
+      after: [
+        ["box", "client"],
+        ["box", "link"],
+      ],
+    });
+  });
+
+  it("refuses to approve a request from a linked key", async () => {
+    const bot = peer();
+
+    const result = await run(
+      Effect.gen(function* () {
+        const service = yield* machine;
+        const { code } = yield* service.pair({ level: "auto", by: owner, kind: "link" });
+        yield* tried(bot, { _tag: "Redeem", code, name: "fsearch" });
+        const { request } = yield* asking(bot);
+        const approval = yield* Effect.flip(
+          service.approve(request!, { level: "read-only", by: owner }),
+        );
+        return { approval: approval.message, waiting: (yield* service.requests).length };
+      }),
+    );
+
+    expect(result).toEqual({
+      approval:
+        "This key is linked here as fsearch. A request can't change that; pair it with a code from `un pair`, or unlink it first.",
+      waiting: 1,
+    });
+  });
+
+  it("lets only a local person mint link codes and narrow or forget a linked machine, and work from a link manage no device", async () => {
+    const bot = peer();
+    const notPeople: Array<Caller | undefined> = [
+      { who: "agent", level: "full-access" },
+      { who: "person", level: "full-access", device: newKey() },
+      { who: "person", level: "auto" },
+      undefined,
+    ];
+    const origin: Caller = {
+      who: "agent",
+      level: "full-access",
+      origin: { link: bot.key, label: "fsearch" },
+    };
+
+    const result = await run(
+      Effect.gen(function* () {
+        const service = yield* machine;
+        const { code } = yield* service.pair({ level: "auto", by: owner, kind: "link" });
+        yield* tried(bot, { _tag: "Redeem", code, name: "fsearch" });
+        const codes = yield* tags(
+          notPeople.flatMap((by) => (by ? [by] : [])),
+          (by) => service.pair({ level: "read-only", by, kind: "link" }),
+        );
+        const narrows = yield* tags(notPeople, (by) => service.narrow(bot.key, "read-only", by));
+        const forgets = yield* tags(notPeople, (by) => service.forget(bot.key, by));
+        const { request } = yield* asking(peer());
+        const attempts: Array<Effect.Effect<unknown, { readonly message: string }>> = [
+          service.pair({ level: "read-only", by: origin }),
+          service.pair({ level: "read-only", by: origin, kind: "link" }),
+          service.approve(request!, { level: "read-only", by: origin }),
+          service.deny(request!, origin),
+          service.narrow(bot.key, "read-only", origin),
+          service.forget(bot.key, origin),
+        ];
+        const fromOrigin = yield* Effect.forEach(attempts, (attempt) =>
+          Effect.match(attempt, { onSuccess: () => "done", onFailure: (e) => e.message }),
+        );
+        const narrowed = yield* service.narrow(bot.key, "read-only", owner);
+        yield* service.forget(bot.key, owner);
+        return { codes, narrows, forgets, fromOrigin, narrowed: narrowed.level };
+      }),
+    );
+
+    expect(result).toEqual({
+      codes: Array(3).fill("LinkNeedsPerson"),
+      narrows: Array(4).fill("LinkNeedsPerson"),
+      forgets: Array(4).fill("LinkNeedsPerson"),
+      fromOrigin: Array(6).fill(
+        "Work that came through fsearch's link can't pair, approve, narrow or forget devices here.",
+      ),
+      narrowed: "read-only",
+    });
+  });
+
+  it("unpairs a key that asks to leave and ends every connection it has", async () => {
+    const laptop = peer();
+
+    const result = await run(
+      Effect.gen(function* () {
+        const devices = yield* Devices.Devices;
+        yield* paired(laptop);
+        const first = yield* held(laptop);
+        const second = yield* held(laptop);
+        const left = yield* devices.leave(laptop);
+        yield* first.ended;
+        yield* second.ended;
+        return {
+          left,
+          again: yield* Effect.flip(devices.leave(laptop)),
+          devices: (yield* (yield* machine).devices).length,
+        };
+      }),
+    );
+
+    expect(result).toEqual({
+      left: { _tag: "Left" },
+      again: Devices.refused("unpaired"),
+      devices: 0,
+    });
+  });
+
+  it("reports a device's level now, and none once it is forgotten or has expired", async () => {
+    const laptop = peer();
+    const phone = peer();
+
+    const result = await run(
+      Effect.gen(function* () {
+        const devices = yield* Devices.Devices;
+        const service = yield* machine;
+        yield* paired(laptop, "full-access");
+        yield* paired(phone);
+        const atFirst = yield* devices.levelOf(laptop.key);
+        yield* service.narrow(laptop.key, "auto-accept-edits");
+        const narrowed = yield* devices.levelOf(laptop.key);
+        yield* service.forget(laptop.key);
+        const forgotten = yield* devices.levelOf(laptop.key);
+        const phoneBefore = yield* devices.levelOf(phone.key);
+        yield* TestClock.adjust("31 days");
+        return {
+          levels: [atFirst, narrowed, forgotten, phoneBefore],
+          expired: yield* devices.levelOf(phone.key),
+        };
+      }),
+    );
+
+    expect(result).toEqual({
+      levels: ["full-access", "auto-accept-edits", undefined, "auto"],
+      expired: undefined,
     });
   });
 

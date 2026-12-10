@@ -37,19 +37,23 @@ const toTool = (command: CommandDescriptor) =>
       ]
     : [];
 
+const forAgents = (all: ReadonlyArray<CommandDescriptor>) =>
+  all.filter((command) => command.expose.includes("agent"));
+
 /**
  * The commands exposed to agents as MCP tools, named by their id with each `.`
- * as `_`. A failed call answers its one-line message as an error result.
+ * as `_`. `listed` is what one request may see; a call to any command exposed
+ * to agents goes to `invoke`, which decides. A failed call answers its one-line
+ * message as an error result.
  */
-export const tools = <R>(kernel: {
+export const tools = <RList, R>(kernel: {
   readonly list: Effect.Effect<ReadonlyArray<CommandDescriptor>, Failure>;
+  readonly listed: Effect.Effect<ReadonlyArray<CommandDescriptor>, Failure, RList>;
   readonly invoke: (id: string, input: unknown) => Effect.Effect<unknown, Failure, R>;
 }) => {
-  const agentCommands = kernel.list.pipe(
-    Effect.map((all) => all.filter((command) => command.expose.includes("agent"))),
-  );
+  const agentCommands = Effect.map(kernel.list, forAgents);
   return McpServer.toolSource({
-    list: agentCommands.pipe(
+    list: Effect.map(kernel.listed, forAgents).pipe(
       Effect.map((commands) => commands.flatMap(toTool)),
       Effect.mapError((error) => new McpSchema.InternalError({ message: error.message })),
     ),

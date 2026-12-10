@@ -1,12 +1,14 @@
-import { AccessLevel, type Caller } from "@unblock/contracts/caller";
+import { type AccessLevel, type Caller, fenced, rank } from "@unblock/contracts/caller";
 import {
   type CommandAccess,
   type CommandDescriptor,
   type CommandFailed,
+  CommandFenced,
   type CommandInputInvalid,
   CommandNotAllowed,
   CommandNotExposed,
   CommandNotFound,
+  LinkGone,
 } from "@unblock/contracts/command";
 import { Command, Registry } from "@unblock/sdk";
 import * as Clock from "effect/Clock";
@@ -15,6 +17,10 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 
+import { Devices } from "./Devices.ts";
+
+export { rank };
+
 export const needs: Record<CommandAccess, AccessLevel> = {
   read: "read-only",
   write: "auto-accept-edits",
@@ -22,7 +28,19 @@ export const needs: Record<CommandAccess, AccessLevel> = {
   admin: "full-access",
 };
 
-export const rank = (level: AccessLevel) => AccessLevel.literals.indexOf(level);
+/**
+ * `caller` as it stands now: one that came through a link is held to the link
+ * device's current level, and is gone once that device is.
+ */
+export const capped = Effect.fnUntraced(function* (
+  levelOf: Devices["Service"]["levelOf"],
+  caller: Caller,
+) {
+  if (caller.origin === undefined) return caller;
+  const level = yield* levelOf(caller.origin.link);
+  if (level === undefined) return yield* new LinkGone({ link: caller.origin.label });
+  return rank(level) < rank(caller.level) ? { ...caller, level } : caller;
+});
 
 /** Who a log line is about: never what they sent or got back. */
 const callerAnnotations = (caller: Caller) => ({
@@ -30,6 +48,7 @@ const callerAnnotations = (caller: Caller) => ({
   level: caller.level,
   ...(caller.thread === undefined ? {} : { thread: caller.thread }),
   ...(caller.device === undefined ? {} : { device: caller.device }),
+  ...(caller.origin === undefined ? {} : { link: caller.origin.link.slice(0, 16) }),
 });
 
 const outcomeOf = (exit: Exit.Exit<unknown, { readonly _tag: string }>) =>
@@ -61,13 +80,21 @@ export class Commands extends Context.Service<
   Commands,
   {
     readonly list: Effect.Effect<ReadonlyArray<CommandDescriptor>>;
+    /** The commands `caller` may reach at all: a fenced caller sees only those that accept links. */
+    readonly listFor: (caller: Caller) => Effect.Effect<ReadonlyArray<CommandDescriptor>>;
     readonly invoke: (
       id: string,
       input: unknown,
       caller: Caller,
     ) => Effect.Effect<
       unknown,
-      CommandNotFound | CommandInputInvalid | CommandNotAllowed | CommandNotExposed | CommandFailed
+      | CommandNotFound
+      | CommandInputInvalid
+      | CommandNotAllowed
+      | CommandNotExposed
+      | CommandFailed
+      | CommandFenced
+      | LinkGone
     >;
   }
 >()("unblock/kernel/Commands") {}
@@ -76,13 +103,15 @@ export const layer = Layer.effect(
   Commands,
   Effect.gen(function* () {
     const registry = yield* Registry;
+    const devices = yield* Devices;
     const contributions = registry.contributions(Command.point);
 
     const invoke = Effect.fn("Commands.invoke")(function* (
       id: string,
       input: unknown,
-      caller: Caller,
+      sent: Caller,
     ) {
+      const caller = yield* capped(devices.levelOf, sent);
       const command = (yield* contributions).find(
         (contribution) => contribution.descriptor.id === id,
       );
@@ -94,11 +123,22 @@ export const layer = Layer.effect(
       if (rank(caller.level) < rank(needed)) {
         return yield* new CommandNotAllowed({ id, level: caller.level, needs: needed });
       }
+      if (fenced(caller) && command.descriptor.acceptsLinks !== true) {
+        return yield* new CommandFenced({ id, link: caller.origin.label });
+      }
       return yield* command.implementation.run(input, caller);
     });
 
+    const list = Effect.map(contributions, (all) =>
+      all.map((contribution) => contribution.descriptor),
+    );
+
     return Commands.of({
-      list: Effect.map(contributions, (all) => all.map((contribution) => contribution.descriptor)),
+      list,
+      listFor: (caller) =>
+        fenced(caller)
+          ? Effect.map(list, (all) => all.filter((command) => command.acceptsLinks === true))
+          : list,
       invoke: (id, input, caller) => logged(id, caller, invoke(id, input, caller)),
     });
   }),

@@ -1,4 +1,5 @@
-import { DeviceId, Open, type Reply } from "@unblock/contracts/machine";
+import type { Caller } from "@unblock/contracts/caller";
+import { type Device, DeviceId, Open, type Reply } from "@unblock/contracts/machine";
 import { serialization } from "@unblock/contracts/rpc";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -38,6 +39,24 @@ const oneSocket = (socket: Socket.Socket, ended: Deferred.Deferred<void>) =>
   });
 
 /**
+ * The most a device's connection may do: a linked machine's work is an agent
+ * from that link, and a device an agent paired is an agent too.
+ */
+export const ceilingOf = (device: Device): Caller =>
+  device.kind === "link"
+    ? {
+        who: "agent",
+        level: device.level,
+        device: device.id,
+        origin: { link: device.id, label: device.name },
+      }
+    : {
+        who: (device.granter?.who ?? "person") === "person" ? "person" : "agent",
+        level: device.level,
+        device: device.id,
+      };
+
+/**
  * The only way from a remote connection to the kernel's protocol. It decides
  * on the opening, then serves the protocol at the device's level until the
  * peer leaves or the device's grant changes.
@@ -60,8 +79,16 @@ export const accept = Effect.fnUntraced(function* (connection: RemoteConnection)
     route: connection.route,
     address: connection.address,
   };
+  const opened = open.value;
+  if (opened._tag === "Leave") {
+    const left = yield* Effect.result(devices.leave(peer));
+    yield* Effect.logDebug("Remote connection asked to leave").pipe(
+      Effect.annotateLogs({ outcome: Result.isSuccess(left) ? "left" : left.failure.reason }),
+    );
+    return yield* send(Result.isSuccess(left) ? left.success : left.failure);
+  }
   const outcome = yield* Effect.raceFirst(
-    Effect.result(devices.admit(peer, open.value, send)),
+    Effect.result(devices.admit(peer, opened, send)),
     Effect.as(connection.closed, undefined),
   );
   if (outcome === undefined)
@@ -72,15 +99,22 @@ export const accept = Effect.fnUntraced(function* (connection: RemoteConnection)
     );
     return yield* send(outcome.failure);
   }
-  const { device, ended } = outcome.success;
+  const { device, ended, replaced } = outcome.success;
   yield* Effect.logDebug("Remote connection admitted").pipe(
     Effect.annotateLogs({ device: device.id, level: device.level }),
   );
 
   const socket = yield* connection.socket;
-  yield* send({ _tag: "Accepted", machine, device: device.id, level: device.level });
+  yield* send({
+    _tag: "Accepted",
+    machine,
+    device: device.id,
+    level: device.level,
+    kind: device.kind ?? "client",
+    ...(replaced === undefined ? {} : { replaced }),
+  });
   const finished = yield* Deferred.make<void>();
-  yield* Rpc.serve({ who: "person", level: device.level, device: device.id }).pipe(
+  yield* Rpc.serve(ceilingOf(device)).pipe(
     Effect.provide(
       Layer.fresh(
         RpcServer.layerProtocolSocketServer.pipe(

@@ -1,4 +1,4 @@
-import type { Caller } from "@unblock/contracts/caller";
+import { type AccessLevel, type Caller, localPerson, rank } from "@unblock/contracts/caller";
 import type { ExtensionId, ExtensionManifest } from "@unblock/contracts/extension";
 import {
   type AccessEvent,
@@ -7,13 +7,17 @@ import {
   type Device,
   type DeviceGranter,
   type DeviceId,
+  type DeviceKind,
   DeviceNotFound,
   DevicesFile,
   DevicesUnavailable,
   type DeviceState,
+  KeyIsLinked,
   LevelTooHigh,
+  LinkNeedsPerson,
   NotNarrower,
   type Open,
+  OriginManagesNoDevice,
   type PendingRequest,
   phraseOf,
   type RefusalReason,
@@ -35,7 +39,6 @@ import type * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
-import { rank } from "./Commands.ts";
 import { sameSecret } from "./Credentials.ts";
 import { MachineIdentity } from "./MachineIdentity.ts";
 import { type RemoteConnection, RemoteListener } from "./RemoteListener.ts";
@@ -56,6 +59,9 @@ const IN_ALL = 256;
 
 export type Refused = Extract<Reply, { readonly _tag: "Refused" }>;
 export type Waiting = Extract<Reply, { readonly _tag: "Waiting" }>;
+export type Left = Extract<Reply, { readonly _tag: "Left" }>;
+/** An opening that asks to be let in, as every one but `Leave` does. */
+export type Entry = Exclude<Open, { readonly _tag: "Leave" }>;
 
 const MESSAGES: Record<RefusalReason, string> = {
   unpaired:
@@ -93,6 +99,8 @@ export interface Admitted {
   readonly device: Device;
   /** Completes when the device's grant changes, which ends the connection. */
   readonly ended: Effect.Effect<void>;
+  /** The kind of this key's pairing that the code it redeemed replaced. */
+  readonly replaced?: DeviceKind | undefined;
 }
 
 export class DevicesConfig extends Context.Service<
@@ -126,9 +134,13 @@ export class Devices extends Context.Service<
      */
     readonly admit: (
       peer: Peer,
-      open: Open,
+      open: Entry,
       waiting: (reply: Waiting) => Effect.Effect<void>,
     ) => Effect.Effect<Admitted, Refused, Scope.Scope>;
+    /** Unpairs the peer's key, whatever its kind, and ends every connection it has. */
+    readonly leave: (peer: Peer) => Effect.Effect<Left, Refused>;
+    /** A device's level now, or undefined once it is forgotten or has expired. */
+    readonly levelOf: (id: DeviceId) => Effect.Effect<AccessLevel | undefined>;
     /**
      * Sets what serves the connections `Machine.listen` accepts. Until it is
      * set, they wait.
@@ -142,6 +154,7 @@ export class Devices extends Context.Service<
 >()("unblock/kernel/Devices") {}
 
 interface Code {
+  readonly kind: DeviceKind;
   readonly secret: Uint8Array;
   readonly level: Device["level"];
   readonly forDevice: DeviceId | undefined;
@@ -168,6 +181,14 @@ const encoder = new TextEncoder();
 
 const notAbove = (level: Device["level"], granter: Device["level"]) =>
   rank(level) > rank(granter) ? Effect.fail(new LevelTooHigh({ level, granter })) : Effect.void;
+
+const noOrigin = (by: Caller | undefined) =>
+  by?.origin === undefined
+    ? Effect.void
+    : Effect.fail(new OriginManagesNoDevice({ link: by.origin.label }));
+
+const PREFIX: Record<DeviceKind, string> = { client: "un1", link: "ul1" };
+const kindOf = (device: Device) => device.kind ?? "client";
 
 const allows = (extension: ExtensionIdentity) =>
   extension.manifest.capabilities?.includes("devices") === true;
@@ -355,18 +376,21 @@ const make = Effect.gen(function* () {
   const redeem = (peer: Peer, code: string, name: Device["name"]) =>
     Effect.gen(function* () {
       const now = yield* Clock.currentTimeMillis;
-      const [, mark, secret = ""] = code.split("-");
+      const [prefix, mark, secret = ""] = code.split("-");
       const given = encoder.encode(secret);
       let found: Code | undefined;
       for (const entry of codes) {
         if (sameSecret(entry.secret, given)) found = entry;
       }
       if (found !== undefined) codes.delete(found);
+      const existing = records.get(peer.key);
       if (
         found === undefined ||
+        prefix !== PREFIX[found.kind] ||
         mark !== fingerprint ||
         found.expiresAt <= now ||
-        (found.forDevice !== undefined && found.forDevice !== peer.key)
+        (found.forDevice !== undefined && found.forDevice !== peer.key) ||
+        (existing !== undefined && kindOf(existing) !== found.kind && !localPerson(found.by))
       ) {
         return yield* Effect.fail(refused("code-invalid"));
       }
@@ -379,7 +403,9 @@ const make = Effect.gen(function* () {
         ...granted(found.by),
         lastUsedAt: now,
         lastRoute: peer.route,
+        kind: found.kind,
       }).pipe(Effect.mapError(() => refused("unavailable")));
+      return existing === undefined ? undefined : kindOf(existing);
     });
 
   const request = (
@@ -442,9 +468,58 @@ const make = Effect.gen(function* () {
           return yield* Effect.fail(refused("expired"));
         }
       }
-      if (open._tag === "Redeem") yield* redeem(peer, open.code, open.name);
+      const replaced =
+        open._tag === "Redeem" ? yield* redeem(peer, open.code, open.name) : undefined;
       if (open._tag === "Request") yield* request(peer, open.name, waiting);
-      return yield* register(peer.key, peer.route);
+      const admitted = yield* register(peer.key, peer.route);
+      return replaced === undefined ? admitted : { ...admitted, replaced };
+    });
+
+  const remove = (id: DeviceId) =>
+    Effect.gen(function* () {
+      yield* save((next) => next.delete(id));
+      announcedExpired.delete(id);
+      yield* revoke(id);
+      yield* publish({ _tag: "DeviceRemoved", id });
+    });
+
+  const leave = (peer: Peer) =>
+    Effect.gen(function* () {
+      if (broken !== undefined) return yield* Effect.fail(refused("unavailable"));
+      if (peer.key === `${machine}`) return yield* Effect.fail(refused("self"));
+      if (!records.has(peer.key)) return yield* Effect.fail(refused("unpaired"));
+      yield* remove(peer.key).pipe(Effect.mapError(() => refused("unavailable")));
+      return { _tag: "Left" } satisfies Left;
+    });
+
+  const levelOf = (id: DeviceId) =>
+    Effect.map(Clock.currentTimeMillis, (now) => {
+      const device = records.get(id);
+      return device === undefined || stateOf(device, now).status === "expired"
+        ? undefined
+        : device.level;
+    });
+
+  /** Narrowing or forgetting a linked machine needs a person at this machine. */
+  const managing = (id: DeviceId, by: Caller | undefined, action: "narrow" | "forget") =>
+    Effect.gen(function* () {
+      yield* noOrigin(by);
+      const device = records.get(id);
+      if (device?.kind === "link" && (by === undefined || !localPerson(by))) {
+        return yield* new LinkNeedsPerson({ action });
+      }
+    });
+
+  const mint = (options: { level: AccessLevel; by: Caller; kind: DeviceKind | undefined }) =>
+    Effect.gen(function* () {
+      yield* noOrigin(options.by);
+      const kind = options.kind ?? "client";
+      if (kind === "link" && !localPerson(options.by)) {
+        return yield* new LinkNeedsPerson({ action: "code" });
+      }
+      yield* notAbove(options.level, options.by.level);
+      const secret = base32(crypto.getRandomValues(new Uint8Array(10)));
+      return { kind, secret, code: `${PREFIX[kind]}-${fingerprint}-${secret}` };
     });
 
   const devices = Effect.andThen(ready, Clock.currentTimeMillis).pipe(
@@ -481,23 +556,33 @@ const make = Effect.gen(function* () {
         return Stream.fromQueue(feed);
       }),
     ),
-    pair: ({ level, by, forDevice }) =>
+    pair: ({ level, by, forDevice, kind }) =>
       Effect.gen(function* () {
-        yield* notAbove(level, by.level);
+        const minted = yield* mint({ level, by, kind });
         yield* ready;
         const now = yield* Clock.currentTimeMillis;
         for (const code of codes) {
           if (code.expiresAt <= now) codes.delete(code);
         }
-        const secret = base32(crypto.getRandomValues(new Uint8Array(10)));
         const expiresAt = now + CODE_LIFE;
-        codes.add({ secret: encoder.encode(secret), level, forDevice, expiresAt, by });
-        return { code: `un1-${fingerprint}-${secret}`, level, expiresAt };
+        codes.add({
+          kind: minted.kind,
+          secret: encoder.encode(minted.secret),
+          level,
+          forDevice,
+          expiresAt,
+          by,
+        });
+        return { code: minted.code, level, expiresAt };
       }),
     approve: (id, { level, by }) =>
       Effect.gen(function* () {
+        yield* noOrigin(by);
         yield* notAbove(level, by.level);
         yield* ready;
+        const waiting = requests.get(id);
+        const linked = waiting === undefined ? undefined : records.get(waiting.request.device);
+        if (linked?.kind === "link") return yield* new KeyIsLinked({ name: linked.name });
         const entry = take(id);
         if (entry === undefined) return yield* new RequestNotWaiting({ id });
         const now = yield* Clock.currentTimeMillis;
@@ -510,6 +595,7 @@ const make = Effect.gen(function* () {
           ...granted(by),
           lastUsedAt: now,
           lastRoute: entry.request.route,
+          kind: "client",
         };
         yield* pairDevice(device).pipe(
           Effect.tapError(() => settle(entry, "withdrawn", Effect.fail(refused("unavailable")))),
@@ -517,12 +603,18 @@ const make = Effect.gen(function* () {
         yield* settle(entry, "approved", Effect.void);
         return stateOf(device, now);
       }),
-    deny: (id) =>
-      requests.has(id)
-        ? endRequest(id, "denied", Effect.fail(refused("denied")))
-        : Effect.fail(new RequestNotWaiting({ id })),
-    narrow: (id, level) =>
+    deny: (id, by) =>
+      Effect.andThen(
+        noOrigin(by),
+        Effect.suspend(() =>
+          requests.has(id)
+            ? endRequest(id, "denied", Effect.fail(refused("denied")))
+            : Effect.fail(new RequestNotWaiting({ id })),
+        ),
+      ),
+    narrow: (id, level, by) =>
       Effect.gen(function* () {
+        yield* managing(id, by, "narrow");
         yield* ready;
         const device = records.get(id);
         if (device === undefined) return yield* new DeviceNotFound({ id });
@@ -540,14 +632,12 @@ const make = Effect.gen(function* () {
         yield* changed(narrowed);
         return stateOf(narrowed, yield* Clock.currentTimeMillis);
       }),
-    forget: (id) =>
+    forget: (id, by) =>
       Effect.gen(function* () {
+        yield* managing(id, by, "forget");
         yield* ready;
         if (!records.has(id)) return yield* new DeviceNotFound({ id });
-        yield* save((next) => next.delete(id));
-        announcedExpired.delete(id);
-        yield* revoke(id);
-        yield* publish({ _tag: "DeviceRemoved", id });
+        yield* remove(id);
       }),
   };
 
@@ -614,18 +704,19 @@ const make = Effect.gen(function* () {
 
   return Devices.of({
     admit,
+    leave,
+    levelOf,
     serveWith: (accept) => Effect.asVoid(Deferred.succeed(acceptor, accept)),
     forExtension: (extension) => (allows(extension) ? service : forbidden(extension)),
     forTrial: (extension) =>
       allows(extension)
         ? {
             ...service,
-            pair: ({ level, by }) =>
+            pair: ({ level, by, kind }) =>
               Effect.gen(function* () {
-                yield* notAbove(level, by.level);
+                const { code } = yield* mint({ level, by, kind });
                 const now = yield* Clock.currentTimeMillis;
-                const secret = base32(crypto.getRandomValues(new Uint8Array(10)));
-                return { code: `un1-${fingerprint}-${secret}`, level, expiresAt: now + CODE_LIFE };
+                return { code, level, expiresAt: now + CODE_LIFE };
               }),
             listen: ({ host, port }) =>
               Effect.succeed({ url: `ws://${host.includes(":") ? `[${host}]` : host}:${port}/ws` }),

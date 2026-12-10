@@ -54,7 +54,8 @@ const listener = Layer.succeed(RemoteListener.RemoteListener, {
 });
 
 const kernel = Remote.layer.pipe(
-  Layer.provideMerge(Layer.mergeAll(Commands.layer, Streams.layer, Devices.layer)),
+  Layer.provideMerge(Layer.mergeAll(Commands.layer, Streams.layer)),
+  Layer.provideMerge(Devices.layer),
   Layer.provideMerge(Registry.layer),
   Layer.provideMerge(
     Layer.succeed(ExtensionHost.ExtensionHost, {
@@ -94,6 +95,21 @@ const write = Command.make("echo.write", {
   access: "write",
   expose: ["cli"],
 });
+const hold = Command.make("echo.hold", {
+  title: "Hold",
+  input: Schema.Struct({}),
+  output: Schema.String,
+  access: "read",
+  expose: ["cli"],
+});
+
+/** The `echo.hold` calls running now: they wait for `release`, and `full` completes at 32. */
+const holding = {
+  running: 0,
+  full: Deferred.makeUnsafe<void>(),
+  release: Deferred.makeUnsafe<void>(),
+};
+
 const ticks = SdkStream.make("echo.ticks", {
   title: "Ticks",
   input: Schema.Struct({}),
@@ -107,6 +123,15 @@ const registerEcho = Effect.gen(function* () {
   yield* Effect.gen(function* () {
     yield* Command.handle(callerOf, (_, caller) => Effect.succeed(JSON.stringify(caller)));
     yield* Command.handle(write, () => Effect.succeed("written"));
+    yield* Command.handle(hold, () =>
+      Effect.gen(function* () {
+        holding.running += 1;
+        if (holding.running === 32) yield* Deferred.succeed(holding.full, undefined);
+        yield* Deferred.await(holding.release);
+        holding.running -= 1;
+        return "held";
+      }),
+    );
     yield* SdkStream.handle(ticks, () =>
       Stream.concat(Stream.succeed({ sequence: 1, item: 1 }), Stream.never),
     );
@@ -196,9 +221,16 @@ const machine = Effect.map(Devices.Devices, (devices) =>
   }),
 );
 
-const redeemAt = (level: Caller["level"]) =>
+const redeemAt = (
+  level: Caller["level"],
+  options: { readonly by?: Caller; readonly kind?: "client" | "link" } = {},
+) =>
   Effect.gen(function* () {
-    const { code } = yield* (yield* machine).pair({ level, by: owner });
+    const { code } = yield* (yield* machine).pair({
+      level,
+      by: options.by ?? owner,
+      kind: options.kind,
+    });
     return yield* connect({ _tag: "Redeem", code, name: "laptop" });
   });
 
@@ -211,6 +243,8 @@ const run = <A, E>(effect: Effect.Effect<A, E, Layer.Success<typeof kernel> | Sc
       return yield* effect;
     }).pipe(Effect.scoped, Effect.provide(kernel)),
   );
+
+const callerFrom = (answer: unknown) => JSON.parse(String(answer)) as unknown;
 
 describe("Remote", () => {
   it("serves a paired device at its own level, and lets it say only that it is an agent", async () => {
@@ -263,6 +297,7 @@ describe("Remote", () => {
       machine: MACHINE,
       device: result.key,
       level: "full-access",
+      kind: "client",
     });
     expect(result.callers).toEqual([
       { who: "person", level: "full-access", device: result.key },
@@ -271,6 +306,117 @@ describe("Remote", () => {
     ]);
     expect(result.agentWriting).toBe("CommandNotExposed");
     expect(result.writing).toMatchObject({ _tag: "CommandNotAllowed", needs: "auto-accept-edits" });
+  });
+
+  it("serves a linked machine as an agent from its link, and a device an agent paired as an agent", async () => {
+    const result = await run(
+      Effect.gen(function* () {
+        const link = yield* redeemAt("full-access", { kind: "link" });
+        const accepted = yield* link.reply();
+        const client = yield* link.client;
+        const asLink = yield* client["command.invoke"]({
+          id: "echo.caller",
+          input: {},
+          caller: {
+            who: "person",
+            level: "full-access",
+            origin: { link: newKey(), label: "elsewhere" },
+          },
+        });
+        const narrowed = yield* client["command.invoke"]({
+          id: "echo.caller",
+          input: {},
+          caller: { level: "auto" },
+        }).pipe(Effect.flip);
+        const listedNarrowed = yield* (yield* (yield* redeemAt("auto", { kind: "link" })).client)[
+          "command.list"
+        ]();
+
+        const byAgent = yield* redeemAt("full-access", {
+          by: { who: "agent", level: "full-access" },
+        });
+        yield* byAgent.reply();
+        const agentClient = yield* byAgent.client;
+        const asAgent = yield* agentClient["command.invoke"]({ id: "echo.caller", input: {} });
+        const agentWriting = yield* Effect.flip(
+          agentClient["command.invoke"]({ id: "echo.write", input: {} }),
+        );
+
+        const device = yield* redeemAt("full-access");
+        yield* device.reply();
+        const forged = yield* (yield* device.client)["command.invoke"]({
+          id: "echo.caller",
+          input: {},
+          caller: { level: "full-access", origin: { link: newKey(), label: "elsewhere" } },
+        });
+        return {
+          accepted,
+          key: link.key,
+          asLink: callerFrom(asLink),
+          narrowed: narrowed._tag,
+          listedNarrowed: listedNarrowed.map((command) => command.id),
+          asAgent: callerFrom(asAgent),
+          agentKey: byAgent.key,
+          agentWriting: agentWriting._tag,
+          forged: callerFrom(forged),
+          deviceKey: device.key,
+        };
+      }),
+    );
+
+    expect(result.accepted).toMatchObject({ _tag: "Accepted", kind: "link" });
+    expect(result.asLink).toEqual({
+      who: "agent",
+      level: "full-access",
+      device: result.key,
+      origin: { link: result.key, label: "laptop" },
+    });
+    expect(result.narrowed).toBe("CommandFenced");
+    expect(result.listedNarrowed).toEqual([]);
+    expect(result.asAgent).toEqual({ who: "agent", level: "full-access", device: result.agentKey });
+    expect(result.agentWriting).toBe("CommandNotExposed");
+    expect(result.forged).toEqual({
+      who: "person",
+      level: "full-access",
+      device: result.deviceKey,
+    });
+  });
+
+  it("lets a key leave, ending its other connections, and tells an unpaired key so", async () => {
+    const result = await run(
+      Effect.gen(function* () {
+        const laptop = yield* redeemAt("auto");
+        yield* laptop.reply();
+        const leaving = yield* connect({ _tag: "Leave" }, laptop.key);
+        const left = yield* leaving.reply();
+        yield* Fiber.join(laptop.served);
+        const stranger = yield* connect({ _tag: "Leave" });
+        return { left, stranger: yield* stranger.reply() };
+      }),
+    );
+
+    expect(result).toEqual({ left: { _tag: "Left" }, stranger: Devices.refused("unpaired") });
+  });
+
+  it("runs at most 32 commands at once for one connection and lets the rest wait", async () => {
+    const result = await run(
+      Effect.gen(function* () {
+        const laptop = yield* redeemAt("full-access");
+        yield* laptop.reply();
+        const client = yield* laptop.client;
+        const calls = yield* Effect.forEach(Array.from({ length: 33 }), () =>
+          Effect.forkChild(client["command.invoke"]({ id: "echo.hold", input: {} })),
+        );
+        yield* Deferred.await(holding.full);
+        yield* client["kernel.status"]();
+        const running = holding.running;
+        yield* Deferred.succeed(holding.release, undefined);
+        const answers = yield* Fiber.joinAll(calls);
+        return { running, answers: answers.length };
+      }),
+    );
+
+    expect(result).toEqual({ running: 32, answers: 33 });
   });
 
   it("ends a device's subscribed stream and its connection when it is forgotten", async () => {

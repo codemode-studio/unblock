@@ -471,9 +471,8 @@ describe("the listener", () => {
     const kernelKey = keyAt("kernel.key");
     const devicesFile = NodePath.join(home, "access", "devices.json");
     const kernel = Kernel.Remote.layer.pipe(
-      Layer.provideMerge(
-        Layer.mergeAll(Kernel.Commands.layer, Kernel.Streams.layer, Kernel.Devices.layer),
-      ),
+      Layer.provideMerge(Layer.mergeAll(Kernel.Commands.layer, Kernel.Streams.layer)),
+      Layer.provideMerge(Kernel.Devices.layer),
       Layer.provideMerge(Kernel.Registry.layer),
       Layer.provideMerge(
         Layer.succeed(Kernel.ExtensionHost.ExtensionHost, {
@@ -552,6 +551,7 @@ describe("the listener", () => {
         machine: keyAt("kernel.key").id,
         device: keyAt("client.key").id,
         level: "read-only",
+        kind: "client",
       },
       posed: "unpaired",
       commands: [],

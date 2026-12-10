@@ -1,9 +1,10 @@
 /**
- * A tear model of `Devices`: pairing codes, requests and their approval,
+ * A tear model of `Devices`: pairing and link codes, requests and their approval,
  * denial, withdrawal and expiry, narrowing, forgetting, and the connections
  * each device holds, on a virtual clock with up to two actions overlapping.
  * Every check reads what `Devices` reports: its access feed, its replies and
- * the `ended` signal of each connection it admitted.
+ * the `ended` signal of each connection it admitted. A device's kind changes
+ * only when it redeems a code of the other kind that a local person made.
  *
  * Run it with `vp run tear`; it needs Bun on PATH.
  */
@@ -14,7 +15,6 @@ import {
   DeviceId,
   type DeviceState,
   MachineId,
-  type Open,
   Reply as Opening,
   type RequestId,
 } from "@unblock/contracts/machine";
@@ -50,6 +50,10 @@ const keyOf = (byte: number) =>
 const MACHINE = Schema.decodeSync(MachineId)(keyOf(0));
 const KEYS = [keyOf(1), keyOf(2), keyOf(3)];
 const owner: Caller = { who: "person", level: "full-access" };
+const agent: Caller = { who: "agent", level: "full-access" };
+const MINTERS = [owner, agent];
+const KINDS = ["client", "link"] as const;
+type Kind = (typeof KINDS)[number];
 const machines = Schema.decodeSync(ExtensionId)("machines");
 const manifest = { name: "machines", version: "1.0.0", capabilities: ["devices" as const] };
 const LEVELS = ["read-only", "auto", "full-access"] as const;
@@ -58,7 +62,13 @@ const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
 
 type Act =
-  | { readonly op: "pair"; readonly level: number; readonly bound: number }
+  | {
+      readonly op: "pair";
+      readonly level: number;
+      readonly bound: number;
+      readonly kind: number;
+      readonly by: number;
+    }
   | { readonly op: "redeem"; readonly device: number; readonly code: number }
   | { readonly op: "request"; readonly device: number }
   | { readonly op: "approve"; readonly request: number; readonly level: number }
@@ -77,6 +87,8 @@ const Reply = Schema.Union([
     level: AccessLevel,
     bound: Schema.Number,
     expiresAt: Schema.Number,
+    kind: Schema.Literals(KINDS),
+    by: Schema.Number,
   }),
   Schema.Struct({ op: Schema.Literal("admitted"), level: AccessLevel, at: Schema.Number }),
   Schema.Struct({ op: Schema.Literal("waiting"), request: Schema.Number }),
@@ -143,7 +155,8 @@ class DevicesApp {
 
   async open() {
     const layer = Remote.layer.pipe(
-      Layer.provideMerge(Layer.mergeAll(Commands.layer, Streams.layer, Devices.layer)),
+      Layer.provideMerge(Layer.mergeAll(Commands.layer, Streams.layer)),
+      Layer.provideMerge(Devices.layer),
       Layer.provideMerge(Registry.layer),
       Layer.provideMerge(
         Layer.succeed(ExtensionHost.ExtensionHost, {
@@ -268,7 +281,7 @@ class DevicesApp {
     });
   }
 
-  admit(device: number, open: Open): Effect.Effect<Reply> {
+  admit(device: number, open: Devices.Entry): Effect.Effect<Reply> {
     return Effect.gen({ self: this }, function* () {
       const scope = yield* Scope.make();
       const at = yield* Clock.currentTimeMillis;
@@ -334,13 +347,28 @@ class DevicesApp {
       case "pair": {
         const forDevice = action.bound < 0 ? undefined : KEYS[action.bound];
         return this.sched.run(
-          this.machine.pair({ level: LEVELS[action.level]!, by: owner, forDevice }).pipe(
-            Effect.map(({ code, level, expiresAt }): Reply => {
-              const index = this.codes.push(code) - 1;
-              return { op: "code", index, level, bound: action.bound, expiresAt };
-            }),
-            Effect.catch((error) => Effect.succeed(failed(error))),
-          ),
+          this.machine
+            .pair({
+              level: LEVELS[action.level]!,
+              by: MINTERS[action.by]!,
+              forDevice,
+              kind: KINDS[action.kind]!,
+            })
+            .pipe(
+              Effect.map(({ code, level, expiresAt }): Reply => {
+                const index = this.codes.push(code) - 1;
+                return {
+                  op: "code",
+                  index,
+                  level,
+                  bound: action.bound,
+                  expiresAt,
+                  kind: KINDS[action.kind]!,
+                  by: action.by,
+                };
+              }),
+              Effect.catch((error) => Effect.succeed(failed(error))),
+            ),
         );
       }
       case "redeem":
@@ -407,6 +435,7 @@ class DevicesApp {
       devices: [...this.devices.values()].map((device) => ({
         device: KEYS.indexOf(device.id),
         level: device.level,
+        kind: device.kind ?? "client",
         status: device.status,
         connections: device.connections,
       })),
@@ -427,16 +456,20 @@ type Snapshot = ReturnType<DevicesApp["observe"]>;
 
 interface State {
   /** Per code: the level it was made at, the device it is bound to, when it expires. */
-  codes: Record<number, { level: Level; bound: number; expiresAt: number; used: boolean }>;
+  codes: Record<
+    number,
+    { level: Level; bound: number; expiresAt: number; used: boolean; kind: Kind; by: number }
+  >;
   /** Devices a redeem or an approval ever paired. */
   pairedOnce: Array<number>;
   /** Requests an approve call said it paired. */
   approved: Array<number>;
   /** This step: who a redeem or an approval paired and at what level, and who connected. */
-  pairedNow: Array<{ device: number; level: Level }>;
+  pairedNow: Array<{ device: number; level: Level; kind: Kind; byPerson: boolean }>;
   connectedNow: Array<number>;
   /** Before this step: each device's level, and the devices that had expired. */
   levelsBefore: Array<Level | null>;
+  kindsBefore: Array<Kind | null>;
   expiredBefore: Array<number>;
 }
 
@@ -461,6 +494,7 @@ export default test<Act, State, { devices: typeof devicesHost }>({
     approved: [],
     pairedNow: [],
     levelsBefore: [null, null, null],
+    kindsBefore: [null, null, null],
     expiredBefore: [],
     connectedNow: [],
   }),
@@ -469,7 +503,16 @@ export default test<Act, State, { devices: typeof devicesHost }>({
     const requests = w.snapshots.devices.requests;
     const waiting = requests.flatMap((each, index) => (each.result === "waiting" ? [index] : []));
     const out: Array<Choice<Act>> = [
-      generated("pair", g.object({ op: "pair" as const, level, bound: g.int(-1, 2) })),
+      generated(
+        "pair",
+        g.object({
+          op: "pair" as const,
+          level,
+          bound: g.int(-1, 2),
+          kind: g.int(0, 1),
+          by: g.int(0, 1),
+        }),
+      ),
       generated("connect", g.object({ op: "connect" as const, device })),
       generated("request", g.object({ op: "request" as const, device })),
       generated("disconnect", g.object({ op: "disconnect" as const, device })),
@@ -509,6 +552,9 @@ export default test<Act, State, { devices: typeof devicesHost }>({
     w.state.expiredBefore = w.snapshots.devices.devices
       .filter((each) => each.status === "expired")
       .map((each) => each.device);
+    w.state.kindsBefore = KEYS.map(
+      (_, index) => w.snapshots.devices.devices.find((each) => each.device === index)?.kind ?? null,
+    );
     w.state.levelsBefore = KEYS.map(
       (_, index) =>
         w.snapshots.devices.devices.find((each) => each.device === index)?.level ?? null,
@@ -538,7 +584,12 @@ export default test<Act, State, { devices: typeof devicesHost }>({
       );
       code.used = true;
       w.state.pairedOnce.push(action.device);
-      w.state.pairedNow.push({ device: action.device, level: reply.level });
+      w.state.pairedNow.push({
+        device: action.device,
+        level: reply.level,
+        kind: code.kind,
+        byPerson: code.by === 0,
+      });
     }
     if (action.op === "connect" && reply.op === "admitted") {
       w.state.connectedNow.push(action.device);
@@ -547,7 +598,12 @@ export default test<Act, State, { devices: typeof devicesHost }>({
       const asked = w.snapshots.devices.requests[action.request]!;
       w.state.approved.push(action.request);
       w.state.pairedOnce.push(asked.device);
-      w.state.pairedNow.push({ device: asked.device, level: reply.level });
+      w.state.pairedNow.push({
+        device: asked.device,
+        level: reply.level,
+        kind: "client",
+        byPerson: true,
+      });
     }
   },
   check(w) {
@@ -571,6 +627,21 @@ export default test<Act, State, { devices: typeof devicesHost }>({
           Commands.rank(each.level) <= Commands.rank(before),
           "level-never-rises",
           `device ${each.device} rose to ${each.level}`,
+        );
+      }
+      const kindBefore = w.state.kindsBefore[each.device];
+      if (kindBefore !== null && kindBefore !== undefined && kindBefore !== each.kind) {
+        assert(
+          repaired.some((paired) => paired.kind === each.kind && paired.byPerson),
+          "kind-changes-only-by-person",
+          `device ${each.device} became a ${each.kind} without a local person's code`,
+        );
+      }
+      if (repaired.length > 0) {
+        assert(
+          repaired.some((paired) => paired.kind === each.kind),
+          "paired-kind",
+          `device ${each.device} is a ${each.kind}, not what it was just paired as`,
         );
       }
       const open = snapshot.open[each.device]!;
