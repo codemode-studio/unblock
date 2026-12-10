@@ -1,6 +1,6 @@
 // Stand-in for T3 Code's apps/server/src/git/GitManager.ts at commit c3c0c17bf48d490379badcf65b8960048fc29136.
 // Worktrees only: creation in the worktrees folder the settings name, without the copy-on-write cache or a
-// code host to tell the base branch to. Status, commits, pushes and pull requests are not in this build.
+// code host to tell the base branch to, and without submodules. Status, commits, pushes and pull requests are not in this build.
 
 import {
   GitManagerError,
@@ -71,11 +71,11 @@ export const layer = Layer.effect(
           worktreesDirectory: yield* worktreesDirectory,
           ...options,
           fastCheckout: false,
-          submodules: options?.submodules ?? null,
+          submodules: "none",
         });
       }),
       updateWorktreeSubmodules: (input) =>
-        git.updateWorktreeSubmodules(input.worktreePath, { submodules: null }),
+        git.updateWorktreeSubmodules(input.worktreePath, { submodules: "none" }),
       status: (input) => noStatus("GitManager.status", input.cwd),
       localStatus: (input) => noStatus("GitManager.localStatus", input.cwd),
       invalidateLocalStatus: () => Effect.void,

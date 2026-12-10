@@ -183,7 +183,7 @@
       "upstream": "apps/server/src/git/GitWorkflowService.ts",
       "local": "src/git/GitWorkflowService.ts",
       "commit": "c3c0c17bf48d490379badcf65b8960048fc29136",
-      "patch": "Cut edge: drops the pull-request and remote-status members (runStackedAction, resolvePullRequest, preparePullRequestThread, remoteStatus, upstreamDivergence) and the helper only they used: pull requests and code hosts are not in this build."
+      "patch": "Cut edge: drops the pull-request and remote-status members (runStackedAction, resolvePullRequest, preparePullRequestThread, remoteStatus, upstreamDivergence) and the helper only they used: pull requests and code hosts are not in this build. Remove only the record of the app's own missing worktree, never prune every missing worktree of the user's repository."
     },
     {
       "upstream": "apps/server/src/git/remoteRefs.ts",
@@ -335,12 +335,14 @@
     {
       "upstream": "apps/server/src/orchestration-v2/CheckpointRollbackService.test.ts",
       "local": "src/orchestration-v2/CheckpointRollbackService.test.ts",
-      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136",
+      "patch": "Remove only the record of the app's own missing worktree, never prune every missing worktree of the user's repository."
     },
     {
       "upstream": "apps/server/src/orchestration-v2/CheckpointRollbackService.ts",
       "local": "src/orchestration-v2/CheckpointRollbackService.ts",
-      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136",
+      "patch": "Remove only the record of the app's own missing worktree, never prune every missing worktree of the user's repository."
     },
     {
       "upstream": "apps/server/src/orchestration-v2/CheckpointScopeOwnership.test.ts",
@@ -3346,17 +3348,19 @@
       "upstream": "apps/server/src/vcs/GitVcsDriver.ts",
       "local": "src/vcs/GitVcsDriver.ts",
       "commit": "c3c0c17bf48d490379badcf65b8960048fc29136",
-      "patch": "Cut edge: inlines isMissingExecutable from source-control-core (code hosts are not in this build). Names: checkpoint commits are by ADE <ade@localhost>, not a GitHub noreply address the renames would give to someone else's account."
+      "patch": "Cut edge: inlines isMissingExecutable from source-control-core (code hosts are not in this build). Names: checkpoint commits are by ADE <ade@localhost>, not a GitHub noreply address the renames would give to someone else's account. Remove only the record of the app's own missing worktree, never prune every missing worktree of the user's repository."
     },
     {
       "upstream": "apps/server/src/vcs/GitVcsDriverCore.test.ts",
       "local": "src/vcs/GitVcsDriverCore.test.ts",
-      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136",
+      "patch": "Remove only the record of the app's own missing worktree, never prune every missing worktree of the user's repository."
     },
     {
       "upstream": "apps/server/src/vcs/GitVcsDriverCore.ts",
       "local": "src/vcs/GitVcsDriverCore.ts",
-      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136",
+      "patch": "Remove only the record of the app's own missing worktree, never prune every missing worktree of the user's repository."
     },
     {
       "upstream": "apps/server/src/vcs/VcsAutomaticFetchInterval.ts",
@@ -3459,7 +3463,7 @@
       "upstream": "apps/server/src/workspace/restoreMissingWorktree.ts",
       "local": "src/workspace/restoreMissingWorktree.ts",
       "commit": "c3c0c17bf48d490379badcf65b8960048fc29136",
-      "patch": "Cut edge: reads the project's current branch with currentBranch instead of the status cache, which is not in this build."
+      "patch": "Cut edge: reads the project's current branch with currentBranch instead of the status cache, which is not in this build. Remove only the record of the app's own missing worktree, never prune every missing worktree of the user's repository."
     },
     {
       "upstream": "apps/server/src/workspace/workspaceLease.ts",

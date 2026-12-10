@@ -1380,6 +1380,91 @@ describe("a thread in a Git repository", () => {
       });
     },
   );
+
+  it(
+    "forgets only its own missing worktree, never another worktree of the repository whose folder is away",
+    SLOW,
+    async () => {
+      const scratch = scratchRepository("forget");
+      const plain = NodePath.join(home, "repos", "forget-plain");
+      const away = NodePath.join(home, "repos", "forget-plain-away");
+      gitIn(scratch.repo, "worktree", "add", "-q", "-b", "plain", plain);
+      NodeFS.writeFileSync(NodePath.join(plain, "app.txt"), "staged in the plain worktree\n");
+      gitIn(plain, "add", "app.txt");
+      NodeFS.renameSync(plain, away);
+      const plainRecord = () =>
+        NodeFS.existsSync(NodePath.join(scratch.repo, ".git", "worktrees", "forget-plain"));
+
+      const result = await run(
+        Effect.gen(function* () {
+          const created = yield* createIn(scratch.repo);
+          const worktree = created.worktreePath ?? "";
+          const thread = yield* watchThread(created.threadId);
+          yield* turnWriting(thread, created.threadId, 1, { "notes.txt": "one\n" });
+
+          NodeFS.rmSync(worktree, { recursive: true, force: true });
+          const second = yield* turnWriting(thread, created.threadId, 2, { "notes.txt": "two\n" });
+          const afterRestore = plainRecord();
+
+          NodeFS.rmSync(worktree, { recursive: true, force: true });
+          yield* invoke("threads.rollback", { threadId: created.threadId, turn: 1 });
+          yield* thread.waitFor(runEnded(second.runId, "rolled_back"));
+          const afterRollback = { plain: plainRecord(), notes: read(worktree, "notes.txt") };
+
+          NodeFS.rmSync(worktree, { recursive: true, force: true });
+          yield* invoke("threads.removeWorktree", { threadId: created.threadId });
+          return { afterRestore, afterRollback, afterRemoval: plainRecord() };
+        }),
+      );
+      NodeFS.renameSync(away, plain);
+
+      expect({
+        ...result,
+        plain: gitIn(plain, "status", "--porcelain"),
+        worktrees: gitIn(scratch.repo, "worktree", "list", "--porcelain")
+          .split("\n")
+          .filter((line) => line.startsWith("worktree ")).length,
+      }).toEqual({
+        afterRestore: true,
+        afterRollback: { plain: true, notes: "one\n" },
+        afterRemoval: true,
+        plain: "M  app.txt",
+        worktrees: 2,
+      });
+    },
+  );
+
+  it(
+    "leaves a repository's submodules and its config alone when a thread gets a worktree",
+    SLOW,
+    async () => {
+      const scratch = scratchRepository("submodules");
+      NodeFS.writeFileSync(
+        NodePath.join(scratch.repo, ".gitmodules"),
+        `[submodule "lib"]\n\tpath = lib\n\turl = ${NodePath.join(home, "nowhere", "lib.git")}\n`,
+      );
+      gitIn(
+        scratch.repo,
+        "update-index",
+        "--add",
+        "--cacheinfo",
+        `160000,${gitIn(scratch.repo, "rev-parse", "HEAD")},lib`,
+      );
+      gitIn(scratch.repo, "add", ".gitmodules");
+      gitIn(scratch.repo, "commit", "-q", "-m", "a submodule");
+      const config = NodeFS.readFileSync(NodePath.join(scratch.repo, ".git", "config"), "utf8");
+
+      const created = await run(createIn(scratch.repo));
+
+      expect({
+        config: NodeFS.readFileSync(NodePath.join(scratch.repo, ".git", "config"), "utf8").replace(
+          `[branch "${created.branch}"]\n\tade-merge-base = main\n`,
+          "",
+        ),
+        lib: NodeFS.readdirSync(NodePath.join(created.worktreePath ?? "", "lib")),
+      }).toEqual({ config, lib: [] });
+    },
+  );
 });
 
 /** Starts `ade mcp` at `level` and speaks newline-delimited JSON-RPC to it. */

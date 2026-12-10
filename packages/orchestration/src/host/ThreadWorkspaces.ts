@@ -310,7 +310,7 @@ export const make = Effect.gen(function* () {
         }
         yield* git.removeWorktree({ cwd, path: worktreePath, force: discardChanges });
       } else {
-        yield* git.pruneWorktrees({ cwd });
+        yield* git.pruneWorktrees({ cwd, worktreePath });
       }
       const refs = yield* checkpointRefsOf(threadId, cwd);
       if (refs.length > 0) {

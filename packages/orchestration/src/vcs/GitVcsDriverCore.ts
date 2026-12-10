@@ -9616,7 +9616,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       isMissingWorktreeStderr(result.stderr) &&
       !(yield* fileSystem.exists(target).pipe(Effect.orElseSucceed(() => false)));
     if (alreadyGone) {
-      yield* pruneWorktrees({ cwd: input.cwd });
+      yield* pruneWorktrees({ cwd: input.cwd, worktreePath: target });
       return;
     }
     yield* Effect.logWarning(
@@ -9638,10 +9638,44 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   const pruneWorktrees: GitVcsDriver.GitVcsDriver["Service"]["pruneWorktrees"] = Effect.fn(
     "pruneWorktrees",
   )(function* (input) {
-    yield* executeGit("GitVcsDriver.pruneWorktrees", input.cwd, ["worktree", "prune"], {
-      timeoutMs: 15_000,
-      fallbackErrorDetail: "git worktree prune failed",
-    });
+    const target = path.resolve(input.cwd, input.worktreePath);
+    if (yield* fileSystem.exists(path.join(target, ".git")).pipe(Effect.orElseSucceed(() => true)))
+      return;
+    const commonDir = yield* runGitStdout("GitVcsDriver.pruneWorktrees", input.cwd, [
+      "rev-parse",
+      "--path-format=absolute",
+      "--git-common-dir",
+    ]);
+    const records = path.join(commonDir.trim(), "worktrees");
+    const realParent = yield* fileSystem
+      .realPath(path.dirname(target))
+      .pipe(Effect.orElseSucceed(() => path.dirname(target)));
+    const gitFiles = new Set([
+      path.join(target, ".git"),
+      path.join(realParent, path.basename(target), ".git"),
+    ]);
+    const names = yield* fileSystem.readDirectory(records).pipe(Effect.orElseSucceed(() => []));
+    for (const name of names) {
+      const record = path.join(records, name);
+      const gitdir = yield* fileSystem
+        .readFileString(path.join(record, "gitdir"))
+        .pipe(Effect.orElseSucceed(() => ""));
+      if (gitdir.trim() === "" || !gitFiles.has(path.resolve(record, gitdir.trim()))) continue;
+      yield* fileSystem.remove(record, { recursive: true }).pipe(
+        Effect.mapError(
+          (cause) =>
+            new GitCommandError({
+              ...gitCommandContext({
+                operation: "GitVcsDriver.pruneWorktrees",
+                cwd: input.cwd,
+                args: [],
+              }),
+              detail: `Could not remove the record of the missing worktree ${target}.`,
+              cause,
+            }),
+        ),
+      );
+    }
   });
 
   const deleteLocalBranch: GitVcsDriver.GitVcsDriver["Service"]["deleteLocalBranch"] = Effect.fn(

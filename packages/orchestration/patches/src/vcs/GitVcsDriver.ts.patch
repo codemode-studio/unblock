@@ -24,7 +24,15 @@
  import * as HostProcess from "@ade/orchestration-shared/HostProcess";
  import { quoteGitPatchPath } from "@ade/orchestration-shared/gitPatchPath";
  import {
-@@ -711,6 +712,15 @@ const hasStderrLine = (stderr: string, prefixes: ReadonlyArray<string>) =>
+@@ -592,6 +593,7 @@ export class GitVcsDriver extends Context.Service<
+     ) => Effect.Effect<void, GitCommandError>;
+     readonly pruneWorktrees: (input: {
+       readonly cwd: string;
++      readonly worktreePath: string;
+     }) => Effect.Effect<void, GitCommandError>;
+     readonly listWorktreePaths: (cwd: string) => Effect.Effect<string[], GitCommandError>;
+     readonly deleteLocalBranch: (
+@@ -711,6 +713,15 @@ const hasStderrLine = (stderr: string, prefixes: ReadonlyArray<string>) =>
  /** Operation of the error raised when Git cannot say whether a cwd is a work tree. */
  export const WORK_TREE_PROBE_OPERATION = "GitVcsDriver.probeWorkTree";
  
@@ -40,7 +48,7 @@
  const gitCommand = Effect.fn("GitVcsDriver.gitCommand")(
    (
      process: VcsProcess.VcsProcess["Service"],
-@@ -1269,9 +1279,9 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
+@@ -1269,9 +1280,9 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
  
    const checkpointIdentity: NodeJS.ProcessEnv = {
      GIT_AUTHOR_NAME: "ADE",
@@ -52,7 +60,7 @@
    };
  
    // Index files known to hold no assume-unchanged or skip-worktree entry, by their stat. Setting
-@@ -1502,9 +1512,9 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
+@@ -1502,9 +1513,9 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
            ? quotedObjects
            : `"${quotedObjects}"`,
          GIT_AUTHOR_NAME: "ADE",
