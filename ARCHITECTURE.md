@@ -2419,9 +2419,10 @@ not do before.
    middle. Routes and Tailscale are built: the `machines/route` point, the
    probe and `machines.nearby`, the `tailscale` extension, and `un connect`
    by name with each machine's addresses in order, proven by
-   `apps/cli/test/tailscale.test.ts` against a fake `tailscale`; binding a
-   real tailnet address, MagicDNS from Node, the macOS CLI path and `whois`
-   across a tailnet wait for a hand test on two machines. Links, the
+   `apps/cli/test/tailscale.test.ts` against a fake `tailscale`, and by a
+   hand test between a Linux and a macOS machine on a real tailnet: each
+   found the other by name, they paired by request in one direction and by
+   code in the other, and commands and streams ran both ways. Links, the
    installer, handoff and computers are not built.
 5. **Code hosts.** Accounts per space and project, the `source-control`
    point, GitHub pull requests, checks and issues. Proof: an agent in a Work
