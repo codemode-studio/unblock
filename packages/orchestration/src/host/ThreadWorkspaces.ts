@@ -9,6 +9,7 @@ import * as NodeCrypto from "node:crypto";
 import {
   CheckpointRef,
   CommandId,
+  GitCommandError,
   NonNegativeInt,
   ProjectId,
   ThreadId,
@@ -33,6 +34,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import type * as Scope from "effect/Scope";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
@@ -82,7 +84,7 @@ export const WorktreeEntry = Schema.Struct({
   uncommittedChanges: Schema.Boolean,
   /** Commits its HEAD has that no other branch has. */
   commitsOnlyHere: NonNegativeInt,
-  /** No thread uses it and its folder has not changed for an hour. */
+  /** No thread uses it or is being started in it, and its folder has not changed for an hour. */
   unused: Schema.Boolean,
 });
 export type WorktreeEntry = typeof WorktreeEntry.Type;
@@ -101,12 +103,20 @@ export interface PreparedWorkspace {
   readonly submodules: SubmodulesOutcome | null;
 }
 
+/** The files Git ignores that were deleted with a worktree: how many, and the first of them. */
+export const IgnoredFiles = Schema.Struct({
+  count: NonNegativeInt,
+  paths: Schema.Array(Schema.String),
+});
+export type IgnoredFiles = typeof IgnoredFiles.Type;
+
 export interface RemovedWorktree {
   readonly worktreePath: string;
   readonly branch: string | null;
   readonly branchDeleted: boolean;
   /** Why the branch was kept, when it was. */
   readonly branchKept?: string;
+  readonly ignoredFiles: IgnoredFiles;
   readonly checkpointRefsDeleted: number;
 }
 
@@ -116,15 +126,17 @@ export interface PlannedRemoval {
   readonly cwd: string;
   readonly worktreePath: string;
   readonly branch: string;
-  readonly discardChanges: boolean;
+  /** Removal skips Git's own refusals: the caller discards changes, or the checks covered submodules Git refuses on. */
+  readonly force: boolean;
   /** Other threads that work in it; when there are any, it stays. */
   readonly usedBy: ReadonlyArray<ThreadId>;
-  readonly refs: ReadonlyArray<CheckpointRef>;
+  readonly checkpoints: ThreadCheckpoints;
 }
 
-export interface ThreadCheckpointRefs {
+/** Where a thread's checkpoint refs live: its repository and the ref prefix of each of its scopes. */
+export interface ThreadCheckpoints {
   readonly cwd: string;
-  readonly refs: ReadonlyArray<CheckpointRef>;
+  readonly prefixes: ReadonlyArray<string>;
 }
 
 interface WorkspaceThread {
@@ -136,11 +148,14 @@ interface WorkspaceThread {
 export class ThreadWorkspaces extends Context.Service<
   ThreadWorkspaces,
   {
-    /** The project for `folder`, made once, and the thread's own worktree when it gets one. */
+    /**
+     * The project for `folder`, made once, and the thread's own worktree when it gets one. Until
+     * the scope closes, after the thread is recorded, its folders count as in use.
+     */
     readonly prepare: (input: {
       readonly folder: string;
       readonly workspace: Workspace | undefined;
-    }) => Effect.Effect<PreparedWorkspace, ThreadWorkspaceError>;
+    }) => Effect.Effect<PreparedWorkspace, ThreadWorkspaceError, Scope.Scope>;
     /** Removes the worktree and branch `prepare` made, for a launch that did not go ahead. */
     readonly discard: (input: {
       readonly folder: string;
@@ -180,13 +195,14 @@ export class ThreadWorkspaces extends Context.Service<
     }) => Effect.Effect<RemovedWorktree, ThreadWorkspaceError>;
     /** Every folder in the app's worktrees folder, and who uses it. */
     readonly worktrees: Effect.Effect<ReadonlyArray<WorktreeEntry>, ThreadWorkspaceError>;
-    /** The thread's checkpoint refs, listed from its repository; none outside a repository. */
-    readonly checkpointRefs: (
+    /** Where the thread's checkpoint refs live; null outside a repository. */
+    readonly checkpoints: (
       threadId: ThreadId,
-    ) => Effect.Effect<ThreadCheckpointRefs | null, ThreadWorkspaceError>;
-    readonly deleteCheckpointRefs: (
-      refs: ThreadCheckpointRefs,
-    ) => Effect.Effect<void, ThreadWorkspaceError>;
+    ) => Effect.Effect<ThreadCheckpoints | null, ThreadWorkspaceError>;
+    /** Deletes the checkpoint refs there are now, and says how many. */
+    readonly deleteCheckpoints: (
+      checkpoints: ThreadCheckpoints,
+    ) => Effect.Effect<number, ThreadWorkspaceError>;
     readonly refuseWhileRunning: (
       threadId: ThreadId,
       doing: string,
@@ -205,19 +221,36 @@ export class ThreadWorkspaces extends Context.Service<
 const fail = (message: string, cause?: unknown) =>
   Effect.fail(new ThreadWorkspaceError({ message, ...(cause === undefined ? {} : { cause }) }));
 
-/** Keeps a refusal's own message; anything else becomes `message`, with what happened as its cause. */
+const whatHappened = (error: unknown) => {
+  if (error instanceof GitCommandError) {
+    return `Git said: ${error.detail
+      .replace(/^fatal: /, "")
+      .replaceAll(/\s*\n\s*/g, " ")
+      .trim()}`;
+  }
+  return error instanceof Error && error.message !== "" ? error.message : undefined;
+};
+
+/** Keeps a refusal's own message; anything else becomes `message` and what happened. */
 const explained =
   (message: string) =>
   <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-    Effect.mapError(effect, (error) =>
-      error instanceof ThreadWorkspaceError
-        ? error
-        : new ThreadWorkspaceError({ message, cause: error }),
-    );
+    Effect.mapError(effect, (error) => {
+      if (error instanceof ThreadWorkspaceError) return error;
+      const detail = whatHappened(error);
+      return new ThreadWorkspaceError({
+        message: detail === undefined ? message : `${message} ${detail}`,
+        cause: error,
+      });
+    });
 
 const TERMINAL_RUNS = new Set(["completed", "interrupted", "failed", "cancelled", "rolled_back"]);
 
 const ORPHAN_WORKTREE_GRACE_MS = 60 * 60 * 1_000;
+
+const IGNORED_PATHS_SHOWN = 20;
+
+const commits = (count: number) => `${count} commit${count === 1 ? "" : "s"}`;
 
 const SUBMODULES_OFF: SubmodulesOutcome = {
   status: "off",
@@ -275,6 +308,17 @@ export const make = Effect.gen(function* () {
 
   const realOrResolved = (target: string) =>
     fileSystem.realPath(target).pipe(Effect.orElseSucceed(() => path.resolve(target)));
+
+  /** The folders of each thread being started, from before its worktree is made until it is recorded. */
+  const starting = new Set<Array<string>>();
+  const startingIn = (folder: string) =>
+    [...starting].some((folders) =>
+      folders.some((each) => isSameOrInsideProjectPath(folder, each)),
+    );
+  const refuseWhileStarting = (folder: string, label: string) =>
+    startingIn(folder)
+      ? fail(`A thread is being started in ${label}. Try again once it has started.`)
+      : Effect.void;
 
   const ensureProject = Effect.fn("ThreadWorkspaces.ensureProject")(function* (folder: string) {
     const projectId = ProjectId.make(`project:${folder}`);
@@ -358,20 +402,25 @@ export const make = Effect.gen(function* () {
     return branch;
   });
 
-  const prefixes = new Map<string, string>();
+  const folderPrefixes = new Map<string, string>();
   const prefixOf = Effect.fn("ThreadWorkspaces.prefixOf")(function* (folder: string) {
-    const known = prefixes.get(folder);
+    const known = folderPrefixes.get(folder);
     if (known !== undefined) return known;
     const prefix = (yield* bookkeeping("folderPrefix", folder, [
       "rev-parse",
       "--show-prefix",
     ])).replace(/\/$/, "");
-    prefixes.set(folder, prefix);
+    folderPrefixes.set(folder, prefix);
     return prefix;
   });
 
   const prepare: ThreadWorkspaces["Service"]["prepare"] = Effect.fn("ThreadWorkspaces.prepare")(
     function* ({ folder, workspace }) {
+      const folders = [folder];
+      yield* Effect.acquireRelease(
+        Effect.sync(() => starting.add(folders)),
+        () => Effect.sync(() => starting.delete(folders)),
+      );
       const projectId = yield* ensureProject(folder);
       const inFolder = { projectId, worktreePath: null, branch: null, agentFolder: folder };
       if (workspace?.type === "folder") return { ...inFolder, submodules: null };
@@ -411,6 +460,10 @@ export const make = Effect.gen(function* () {
         },
         {
           progress: {
+            onWorktreeClaimed: (claimed) =>
+              Effect.map(realOrResolved(claimed), (real) => {
+                folders.push(real);
+              }),
             onSubmodulesDisabled: () =>
               Effect.sync(() => {
                 submodules = SUBMODULES_OFF;
@@ -532,31 +585,38 @@ export const make = Effect.gen(function* () {
     );
   });
 
-  /** Every checkpoint ref of the thread's scopes, listed from the repository itself. */
-  const checkpointRefsOf = Effect.fn("ThreadWorkspaces.checkpointRefsOf")(function* (
+  /** The ref prefix of each of the thread's checkpoint scopes. */
+  const checkpointPrefixes = Effect.fn("ThreadWorkspaces.checkpointPrefixes")(function* (
     threadId: ThreadId,
-    cwd: string,
   ) {
     const context = yield* projections.getCheckpointContext(threadId);
-    const refs: Array<CheckpointRef> = [];
+    const prefixes: Array<string> = [];
     for (const scope of context.checkpointScopes) {
       const first = yield* checkpointRefForScopeOrdinal({
         scopeId: scope.id,
         ordinalWithinScope: 0,
       }).pipe(Effect.provideService(Digest.Digest, digest));
       const prefix = first.slice(0, -"ordinal/0".length);
-      if (!prefix.startsWith(`${CHECKPOINT_REFS_PREFIX}/`)) continue;
+      if (prefix.startsWith(`${CHECKPOINT_REFS_PREFIX}/`)) prefixes.push(prefix);
+    }
+    return prefixes;
+  });
+
+  const deleteCheckpoints: ThreadWorkspaces["Service"]["deleteCheckpoints"] = ({ cwd, prefixes }) =>
+    Effect.gen(function* () {
+      if (prefixes.length === 0) return 0;
       const listed = yield* bookkeeping("listCheckpointRefs", cwd, [
         "for-each-ref",
         "--format=%(refname)",
-        prefix,
+        ...prefixes,
       ]);
-      for (const ref of listed.split("\n")) {
-        if (ref.startsWith(prefix)) refs.push(CheckpointRef.make(ref));
-      }
-    }
-    return refs;
-  });
+      const refs = listed
+        .split("\n")
+        .filter((ref) => prefixes.some((prefix) => ref.startsWith(prefix)))
+        .map((ref) => CheckpointRef.make(ref));
+      if (refs.length > 0) yield* checkpoints.deleteCheckpointRefs({ cwd, checkpointRefs: refs });
+      return refs.length;
+    }).pipe(explained(`Could not delete the checkpoints in ${cwd}.`));
 
   const refuseWhileRunning: ThreadWorkspaces["Service"]["refuseWhileRunning"] = Effect.fn(
     "ThreadWorkspaces.refuseWhileRunning",
@@ -572,17 +632,60 @@ export const make = Effect.gen(function* () {
     (effect, threadId) => explained(`Could not read the runs of thread ${threadId}.`)(effect),
   );
 
+  const uncommitted = (folder: string) =>
+    Effect.map(
+      bookkeeping("worktreeStatus", folder, [
+        "--no-optional-locks",
+        "status",
+        "--porcelain",
+        "--untracked-files=normal",
+      ]),
+      (status) => status !== "",
+    );
+
+  /**
+   * Refuses a worktree whose removal would lose work: uncommitted changes, or commits on no
+   * branch, in it or in a submodule checked out in it, where a submodule's commit is kept only
+   * when a branch or a remote-tracking ref has it. Says whether it has submodules checked out,
+   * which Git refuses to remove unless forced.
+   */
   const refuseLosingWork = Effect.fn("ThreadWorkspaces.refuseLosingWork")(function* (
     target: WorktreeTarget,
   ) {
-    if (!(yield* fileSystem.exists(target.worktreePath))) return;
-    const status = yield* bookkeeping("worktreeStatus", target.worktreePath, [
-      "--no-optional-locks",
-      "status",
-      "--porcelain",
-      "--untracked-files=normal",
-    ]);
-    if (status !== "") {
+    if (!(yield* fileSystem.exists(target.worktreePath))) return { submodules: false };
+    const submodules = (yield* bookkeeping("listSubmodules", target.worktreePath, [
+      "submodule",
+      "foreach",
+      "--quiet",
+      "--recursive",
+      'echo "$displaypath"',
+    ]))
+      .split("\n")
+      .filter((line) => line !== "");
+    for (const submodule of submodules) {
+      const folder = path.join(target.worktreePath, submodule);
+      if (yield* uncommitted(folder)) {
+        return yield* fail(
+          `${target.label} has changes that are not committed in its submodule ${submodule}. Commit them, or pass discardChanges to remove them with it.`,
+        );
+      }
+      const unpushed = Number(
+        yield* bookkeeping("countUnpushedCommits", folder, [
+          "rev-list",
+          "--count",
+          "HEAD",
+          "--not",
+          "--branches",
+          "--remotes",
+        ]),
+      );
+      if (unpushed > 0) {
+        return yield* fail(
+          `${target.label} has ${commits(unpushed)} in its submodule ${submodule} that no branch or remote has, which removing it would lose. Push them or put them on a branch, or pass discardChanges to discard them.`,
+        );
+      }
+    }
+    if (yield* uncommitted(target.worktreePath)) {
       return yield* fail(
         `${target.label} has changes that are not committed. Commit them, or pass discardChanges to remove them with it.`,
       );
@@ -598,18 +701,46 @@ export const make = Effect.gen(function* () {
     );
     if (unreachable > 0) {
       return yield* fail(
-        `${target.label} has ${unreachable} commit${unreachable === 1 ? "" : "s"} on no branch, which removing it would lose. Put them on a branch, or pass discardChanges to discard them.`,
+        `${target.label} has ${commits(unreachable)} on no branch, which removing it would lose. Put them on a branch, or pass discardChanges to discard them.`,
       );
     }
+    return { submodules: submodules.length > 0 };
   });
+
+  /** Whether removing the worktree may skip Git's own refusals, after the checks that stand in for them. */
+  const forcedRemoval = (target: WorktreeTarget, discardChanges: boolean) =>
+    discardChanges
+      ? Effect.succeed(true)
+      : Effect.map(refuseLosingWork(target), ({ submodules }) => submodules);
+
+  /** The shallowest ignored files and folders, as Git lists them without looking inside ignored folders. */
+  const ignoredFiles = (worktreePath: string) =>
+    bookkeeping("listIgnored", worktreePath, [
+      "--no-optional-locks",
+      "ls-files",
+      "-z",
+      "--others",
+      "--ignored",
+      "--exclude-standard",
+      "--directory",
+      "--no-empty-directory",
+    ]).pipe(
+      Effect.map((listed): IgnoredFiles => {
+        const paths = listed.split("\0").filter((entry) => entry !== "");
+        return { count: paths.length, paths: paths.slice(0, IGNORED_PATHS_SHOWN) };
+      }),
+    );
 
   const removeTarget = Effect.fn("ThreadWorkspaces.removeTarget")(function* (
     target: WorktreeTarget,
-    discardChanges: boolean,
+    force: boolean,
   ) {
     const { cwd, worktreePath, branch } = target;
+    let ignored: IgnoredFiles = { count: 0, paths: [] };
     if (yield* fileSystem.exists(worktreePath)) {
-      yield* git.removeWorktree({ cwd, path: worktreePath, force: discardChanges });
+      ignored = yield* ignoredFiles(worktreePath);
+      yield* refuseWhileStarting(yield* realOrResolved(worktreePath), worktreePath);
+      yield* git.removeWorktree({ cwd, path: worktreePath, force });
     } else {
       yield* git.pruneWorktrees({ cwd, worktreePath });
     }
@@ -629,6 +760,7 @@ export const make = Effect.gen(function* () {
     return {
       branchDeleted: kept === undefined,
       ...(kept === undefined ? {} : { branchKept: kept }),
+      ignoredFiles: ignored,
     };
   });
 
@@ -651,27 +783,19 @@ export const make = Effect.gen(function* () {
         );
       }
       const cwd = project.value.workspaceRoot;
-      const usedBy = threadsWorkingIn(
-        yield* threadUses,
-        yield* realOrResolved(worktreePath),
-        threadId,
-      );
-      if (usedBy.length === 0 && !discardChanges) {
-        yield* refuseLosingWork({
-          label: `The worktree of thread ${threadId}`,
-          cwd,
-          worktreePath,
-          branch,
-        });
-      }
+      const real = yield* realOrResolved(worktreePath);
+      const usedBy = threadsWorkingIn(yield* threadUses, real, threadId);
+      const target = { label: `The worktree of thread ${threadId}`, cwd, worktreePath, branch };
+      if (usedBy.length === 0) yield* refuseWhileStarting(real, worktreePath);
+      const force = usedBy.length === 0 ? yield* forcedRemoval(target, discardChanges) : false;
       return {
         threadId,
         cwd,
         worktreePath,
         branch,
-        discardChanges,
+        force,
         usedBy,
-        refs: yield* checkpointRefsOf(threadId, cwd),
+        checkpoints: { cwd, prefixes: yield* checkpointPrefixes(threadId) },
       };
     },
     (effect, { threadId }) =>
@@ -680,23 +804,28 @@ export const make = Effect.gen(function* () {
 
   const remove: ThreadWorkspaces["Service"]["remove"] = Effect.fn("ThreadWorkspaces.remove")(
     function* (plan) {
-      if (plan.usedBy.length > 0) {
+      const usedBy =
+        plan.usedBy.length > 0
+          ? plan.usedBy
+          : threadsWorkingIn(
+              yield* threadUses,
+              yield* realOrResolved(plan.worktreePath),
+              plan.threadId,
+            );
+      if (usedBy.length > 0) {
         return yield* fail(
-          `Thread ${plan.usedBy.join(", ")} also works in the worktree of thread ${plan.threadId}, at ${plan.worktreePath}, so it stays.`,
+          `Thread ${usedBy.join(", ")} also works in the worktree of thread ${plan.threadId}, at ${plan.worktreePath}, so it stays.`,
         );
       }
       const removed = yield* removeTarget(
         { label: "", cwd: plan.cwd, worktreePath: plan.worktreePath, branch: plan.branch },
-        plan.discardChanges,
+        plan.force,
       );
-      if (plan.refs.length > 0) {
-        yield* checkpoints.deleteCheckpointRefs({ cwd: plan.cwd, checkpointRefs: plan.refs });
-      }
       return {
         worktreePath: plan.worktreePath,
         branch: plan.branch,
         ...removed,
-        checkpointRefsDeleted: plan.refs.length,
+        checkpointRefsDeleted: yield* deleteCheckpoints(plan.checkpoints),
       };
     },
     (effect, plan) =>
@@ -803,6 +932,7 @@ export const make = Effect.gen(function* () {
             commitsOnlyHere,
             unused:
               threadIds.length === 0 &&
+              !startingIn(folder) &&
               (modified === null || modified.getTime() <= now - ORPHAN_WORKTREE_GRACE_MS),
           });
         }
@@ -851,14 +981,14 @@ export const make = Effect.gen(function* () {
           `Thread ${usedBy.join(", ")} works in ${asked}. Remove a thread's worktree with its threadId instead of a path.`,
         );
       }
+      yield* refuseWhileStarting(folder, asked);
       const target = {
         label: `The worktree at ${asked}`,
         cwd: main,
         worktreePath: folder,
         branch: linked.branch,
       };
-      if (!discardChanges) yield* refuseLosingWork(target);
-      const removed = yield* removeTarget(target, discardChanges);
+      const removed = yield* removeTarget(target, yield* forcedRemoval(target, discardChanges));
       return {
         worktreePath: folder,
         branch: linked.branch,
@@ -869,8 +999,8 @@ export const make = Effect.gen(function* () {
     (effect, { path: asked }) => explained(`Could not remove the worktree at ${asked}.`)(effect),
   );
 
-  const checkpointRefs: ThreadWorkspaces["Service"]["checkpointRefs"] = Effect.fn(
-    "ThreadWorkspaces.checkpointRefs",
+  const threadCheckpoints: ThreadWorkspaces["Service"]["checkpoints"] = Effect.fn(
+    "ThreadWorkspaces.checkpoints",
   )(
     function* (threadId) {
       const thread = yield* projections.getThread(threadId);
@@ -878,21 +1008,11 @@ export const make = Effect.gen(function* () {
       if (Option.isNone(project)) return null;
       const cwd = project.value.workspaceRoot;
       if (!(yield* checkpoints.isGitRepository(cwd))) return null;
-      return { cwd, refs: yield* checkpointRefsOf(threadId, cwd) };
+      return { cwd, prefixes: yield* checkpointPrefixes(threadId) };
     },
     (effect, threadId) =>
       explained(`Could not read the checkpoints of thread ${threadId}.`)(effect),
   );
-
-  const deleteCheckpointRefs: ThreadWorkspaces["Service"]["deleteCheckpointRefs"] = ({
-    cwd,
-    refs,
-  }) =>
-    refs.length === 0
-      ? Effect.void
-      : checkpoints
-          .deleteCheckpointRefs({ cwd, checkpointRefs: refs })
-          .pipe(explained(`Could not delete the checkpoints in ${cwd}.`));
 
   const rootScope = Effect.fn("ThreadWorkspaces.rootScope")(function* (threadId: ThreadId) {
     const context = yield* projections.getCheckpointContext(threadId);
@@ -964,8 +1084,8 @@ export const make = Effect.gen(function* () {
     removeWorktree,
     removeWorktreeAt,
     worktrees,
-    checkpointRefs,
-    deleteCheckpointRefs,
+    checkpoints: threadCheckpoints,
+    deleteCheckpoints,
     refuseWhileRunning,
     beforeRollbackRef,
     restoreBeforeRollback,

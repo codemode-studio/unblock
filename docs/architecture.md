@@ -797,6 +797,10 @@ Upstream's own tests for the ported files run beside it.
   never read for it. Turning it on fetches from the submodules' remotes and
   writes their URLs into the repository's shared Git config. A failure leaves
   the thread created and is reported in `threads.create`'s `submodules`.
+  Removing a worktree with submodules checked out first checks each of them,
+  recursively, for uncommitted changes and for commits no branch or
+  remote-tracking ref has, then removes it with Git's `--force`, which Git
+  otherwise needs for any worktree with submodules.
 - Checkpoints are taken at the thread's start and after each turn under
   `refs/ade/`; `threads.diff` reads a turn's patch or the thread's since it
   started, `threads.rollback` restores a turn's files and rewinds the
@@ -810,7 +814,13 @@ Upstream's own tests for the ported files run beside it.
   run of the thread is unfinished and to the thread's own agent; removal is
   refused while the worktree has uncommitted changes or commits on no branch,
   unless `discardChanges` says to drop them, and while another thread works
-  in it or in a folder inside it. Reading is by level, acting is own-thread:
+  in it or in a folder inside it, or is being started there: from before its
+  worktree is made until its thread is recorded, `ThreadWorkspaces` counts
+  its folders as in use, which one kernel per home makes exact. Files Git
+  ignores, such as `node_modules` and `.env`, are deleted with the worktree
+  without `discardChanges`, as `git worktree remove` does; the result's
+  `ignoredFiles` counts them and names the first. A refusal from Git itself,
+  such as a locked worktree, reaches the caller with Git's reason. Reading is by level, acting is own-thread:
   any caller at `read` can read any thread's diff, as with `threads.read`.
 - `threads.archive` and `threads.unarchive` dispatch upstream's commands;
   archiving is refused while a run is unfinished, as upstream's app refuses
@@ -819,7 +829,8 @@ Upstream's own tests for the ported files run beside it.
   thread and its checkpoint refs and, like upstream, cancels a run in
   progress. Its worktree and branch stay, and the result says how to remove
   them, unless `removeWorktree` asks; then the refusals of
-  `threads.removeWorktree` are checked before anything is deleted, and a
+  `threads.removeWorktree` are checked before anything is deleted, the
+  thread's checkpoint refs are listed again once it is deleted, and a
   worktree another thread, archived or not, works in, or holds the project
   folder of, stays, as upstream's `getOrphanedWorktreePathForThread` decides.
   Neither a thread's own agent nor a caller below the thread's access mode
@@ -827,11 +838,16 @@ Upstream's own tests for the ported files run beside it.
 - `threads.worktrees` lists every folder in the worktrees folder with its
   repository, branch, the threads that work in it, whether it has uncommitted
   changes, and how many commits no other branch has. `unused` follows
-  upstream's orphan report: no thread uses it and the folder has not changed
-  for an hour. Nothing removes one on its own: `threads.removeWorktree` with
-  a `path` instead of a `threadId` removes one no thread uses, after
-  resolving links, only when it is a folder in the worktrees folder and a
-  registered worktree of its repository, with the same refusals. Upstream's
+  upstream's orphan report: no thread uses it or is being started in it, and
+  the folder has not changed for an hour. Nothing removes one on its own:
+  `threads.removeWorktree` with a `path` instead of a `threadId` removes one
+  no thread uses, after resolving links, only when it is a folder in the
+  worktrees folder and a registered worktree of its repository, with the
+  same refusals and no wait for that hour. Only a caller without a thread,
+  the person or `ade mcp`, removes by path, at the command's `destructive`
+  level; a thread's agent never does. The worker process that empties a
+  removed worktree refuses any path that is not absolute and normalized or
+  whose `.git` is not a file. Upstream's
   budgeted size measurement is not ported.
 - `extensions/agent-claude` contributes Claude Code through the ported
   adapter. It finds the `claude` program, asks it whether it is signed in,

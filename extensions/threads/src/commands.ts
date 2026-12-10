@@ -130,7 +130,7 @@ const Rollback = Command.make("threads.rollback", {
 const RemoveWorktree = Command.make("threads.removeWorktree", {
   title: "Remove a worktree",
   description:
-    "Deletes the worktree ADE made for a thread, its branch when that is merged, and its checkpoints; a later message to the thread makes the worktree again. With path instead of threadId, deletes a worktree from threads.worktrees that no thread uses. Refused when it has uncommitted changes or commits on no branch, unless discardChanges.",
+    "Deletes the worktree ADE made for a thread, its branch when that is merged, and its checkpoints; a later message to the thread makes the worktree again. With path instead of threadId, deletes a worktree from threads.worktrees that no thread uses; only the person using ADE does that, never a thread's agent. Refused when it, or a submodule checked out in it, has uncommitted changes or commits no branch has (in a submodule, no branch or remote), unless discardChanges. Files Git ignores, such as node_modules or .env, are deleted with it either way; ignoredFiles says which.",
   access: "destructive",
   expose: ["palette", "cli", "agent"],
   input: Schema.Struct({
@@ -143,6 +143,7 @@ const RemoveWorktree = Command.make("threads.removeWorktree", {
     branch: Schema.NullOr(Schema.String),
     branchDeleted: Schema.Boolean,
     branchKept: Schema.optional(Schema.String),
+    ignoredFiles: ThreadWorkspaces.IgnoredFiles,
     checkpointRefsDeleted: Schema.Number,
   }),
 });
@@ -150,7 +151,7 @@ const RemoveWorktree = Command.make("threads.removeWorktree", {
 const Worktrees = Command.make("threads.worktrees", {
   title: "List worktrees",
   description:
-    "Every folder in ADE's worktrees folder, with its repository, branch, the threads that work in it, and whether it has uncommitted changes or commits no other branch has. unused means no thread works in it and it has not changed for an hour; threads.removeWorktree with its path removes it.",
+    "Every folder in ADE's worktrees folder, with its repository, branch, the threads that work in it, and whether it has uncommitted changes or commits no other branch has. unused means no thread works or is being started in it and it has not changed for an hour; threads.removeWorktree with its path removes it.",
   access: "read",
   expose: ["palette", "cli", "agent"],
   input: Schema.Struct({}),
@@ -160,7 +161,7 @@ const Worktrees = Command.make("threads.worktrees", {
 const Delete = Command.make("threads.delete", {
   title: "Delete a thread",
   description:
-    "Deletes a thread, stopping its run, and its checkpoints. Its worktree and branch stay unless removeWorktree, which is refused as threads.removeWorktree is before anything is deleted. A worktree another thread works in always stays.",
+    "Deletes a thread, stopping its run, and its checkpoints. Its worktree and branch stay unless removeWorktree, which is refused as threads.removeWorktree is before anything is deleted, and deletes the files Git ignores in it too. A worktree another thread works in always stays.",
   access: "destructive",
   expose: ["palette", "cli", "agent"],
   input: Schema.Struct({
@@ -180,6 +181,7 @@ const Delete = Command.make("threads.delete", {
         kept: Schema.optional(Schema.String),
         branchDeleted: Schema.Boolean,
         branchKept: Schema.optional(Schema.String),
+        ignoredFiles: Schema.optional(ThreadWorkspaces.IgnoredFiles),
       }),
     ),
   }),
@@ -463,7 +465,7 @@ export const register = Effect.fnUntraced(function* (agents: Agents) {
         agentFolder: prepared.agentFolder,
         submodules: prepared.submodules,
       };
-    }),
+    }).pipe(Effect.scoped),
   );
 
   yield* Command.handle(Send, (input, caller) =>
@@ -712,6 +714,11 @@ export const register = Effect.fnUntraced(function* (agents: Agents) {
     Effect.gen(function* () {
       if (path !== undefined) {
         if (threadId !== undefined) return yield* refuse("Pass threadId or path, not both.");
+        if (caller.thread !== undefined) {
+          return yield* refuse(
+            "A thread's agent cannot remove a worktree by its path; the person using ADE does.",
+          );
+        }
         return yield* workspaces.removeWorktreeAt({ path, discardChanges });
       }
       if (threadId === undefined) {
@@ -739,7 +746,8 @@ export const register = Effect.fnUntraced(function* (agents: Agents) {
         const plan = removeWorktree
           ? yield* workspaces.planRemoval({ threadId, discardChanges })
           : null;
-        const refs = plan === null ? yield* workspaces.checkpointRefs(threadId) : plan;
+        const checkpoints =
+          plan === null ? yield* workspaces.checkpoints(threadId) : plan.checkpoints;
         const { sequence } = yield* dispatch({
           type: "thread.delete",
           commandId: CommandId.make(newId("command")),
@@ -747,23 +755,32 @@ export const register = Effect.fnUntraced(function* (agents: Agents) {
         });
         const afterDeletion = (error: { readonly message: string }) =>
           new Command.Failure({ reason: `Thread ${threadId} is deleted, but ${error.message}` });
-        const deleted = { threadId, sequence, checkpointRefsDeleted: refs?.refs.length ?? 0 };
         if (plan !== null && plan.usedBy.length === 0) {
           const removed = yield* workspaces.remove(plan).pipe(Effect.mapError(afterDeletion));
           return {
-            ...deleted,
+            threadId,
+            sequence,
+            checkpointRefsDeleted: removed.checkpointRefsDeleted,
             worktree: {
               worktreePath: removed.worktreePath,
               branch: removed.branch,
               removed: true,
               branchDeleted: removed.branchDeleted,
               ...(removed.branchKept === undefined ? {} : { branchKept: removed.branchKept }),
+              ignoredFiles: removed.ignoredFiles,
             },
           };
         }
-        if (refs !== null) {
-          yield* workspaces.deleteCheckpointRefs(refs).pipe(Effect.mapError(afterDeletion));
-        }
+        const deleted = {
+          threadId,
+          sequence,
+          checkpointRefsDeleted:
+            checkpoints === null
+              ? 0
+              : yield* workspaces
+                  .deleteCheckpoints(checkpoints)
+                  .pipe(Effect.mapError(afterDeletion)),
+        };
         const { worktreePath, branch } = thread;
         if (!owned || worktreePath === null) return { ...deleted, worktree: null };
         return {

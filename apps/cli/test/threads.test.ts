@@ -10,6 +10,7 @@ import type { StreamItem } from "@ade/contracts/stream";
 import { SERVER_FAILURE_INTERRUPT_NOTE } from "@ade/orchestration/orchestration-v2/RestartBackgroundNote";
 import * as NodeSocket from "@effect/platform-node/NodeSocket";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import type * as Scope from "effect/Scope";
@@ -1547,6 +1548,7 @@ describe("a thread in a Git repository", () => {
           worktreePath: result.created.worktreePath,
           branch: result.created.branch,
           branchDeleted: true,
+          ignoredFiles: { count: 0, paths: [] },
           checkpointRefsDeleted: 3,
         },
         worktreeGone: false,
@@ -1731,13 +1733,13 @@ describe("a thread in a Git repository", () => {
   );
 
   it(
-    "leaves submodules empty and the repository's config alone by default, and checks them out when threads.worktreeSubmodules asks",
+    "leaves submodules empty and the repository's config alone by default, checks them out when threads.worktreeSubmodules asks, and removes such a worktree unless a submodule holds work",
     SLOW,
     async () => {
       const library = scratchRepository("submodule-library");
-      const scratch = scratchRepository("submodules");
+      const upstream = scratchRepository("submodules-upstream");
       gitIn(
-        scratch.repo,
+        upstream.repo,
         "-c",
         "protocol.file.allow=always",
         "submodule",
@@ -1746,34 +1748,59 @@ describe("a thread in a Git repository", () => {
         library.repo,
         "lib",
       );
-      gitIn(scratch.repo, "commit", "-q", "-m", "a submodule");
-      const config = NodeFS.readFileSync(NodePath.join(scratch.repo, ".git", "config"), "utf8");
+      gitIn(upstream.repo, "commit", "-q", "-m", "a submodule");
+      const repo = NodePath.join(home, "repos", "submodules");
+      gitIn(home, "clone", "-q", upstream.repo, repo);
+      const recordsSubmodules = () =>
+        NodeFS.readFileSync(NodePath.join(repo, ".git", "config"), "utf8").includes("[submodule");
+      const fresh = recordsSubmodules();
 
-      const { byDefault, topLevel } = await run(
+      const result = await run(
         Effect.gen(function* () {
-          const off = yield* createIn(scratch.repo);
+          const off = yield* createIn(repo);
+          const afterOff = recordsSubmodules();
           yield* invoke("settings.set", { id: "threads.worktreeSubmodules", value: "top-level" });
-          const on = yield* createIn(scratch.repo).pipe(
+          const [on, holding] = yield* Effect.all([createIn(repo), createIn(repo)]).pipe(
             Effect.ensuring(
               invoke("settings.set", { id: "threads.worktreeSubmodules", value: "none" }).pipe(
                 Effect.orDie,
               ),
             ),
           );
-          return { byDefault: off, topLevel: on };
+          const afterOn = recordsSubmodules();
+          const files = { byDefault: submoduleFiles(off), topLevel: submoduleFiles(on) };
+          const removed = yield* invoke<{ branchDeleted: boolean }>("threads.removeWorktree", {
+            threadId: on.threadId,
+          });
+          const holdingLib = NodePath.join(holding.worktreePath ?? "", "lib");
+          gitIn(holdingLib, "commit", "-q", "--allow-empty", "-m", "pushed nowhere");
+          const unpushed = yield* refusalOf(
+            invoke("threads.removeWorktree", { threadId: holding.threadId }),
+          );
+          return { off, on, holding, afterOff, afterOn, files, removed, unpushed };
         }),
       );
 
       expect({
-        config: NodeFS.readFileSync(NodePath.join(scratch.repo, ".git", "config"), "utf8")
-          .replace(`[branch "${byDefault.branch}"]\n\tade-merge-base = main\n`, "")
-          .replace(`[branch "${topLevel.branch}"]\n\tade-merge-base = main\n`, ""),
-        byDefault: { submodules: byDefault.submodules?.status, lib: submoduleFiles(byDefault) },
-        topLevel: { submodules: topLevel.submodules?.status, lib: submoduleFiles(topLevel) },
+        fresh,
+        afterOff: result.afterOff,
+        afterOn: result.afterOn,
+        submodules: [result.off.submodules?.status, result.on.submodules?.status],
+        files: result.files,
+        removed: result.removed.branchDeleted,
+        onGone: NodeFS.existsSync(result.on.worktreePath ?? ""),
+        unpushed: result.unpushed,
+        holdingKept: NodeFS.existsSync(result.holding.worktreePath ?? ""),
       }).toEqual({
-        config,
-        byDefault: { submodules: "off", lib: [] },
-        topLevel: { submodules: "initialized", lib: ["README.md", "app.txt"] },
+        fresh: false,
+        afterOff: false,
+        afterOn: true,
+        submodules: ["off", "initialized"],
+        files: { byDefault: [], topLevel: ["README.md", "app.txt"] },
+        removed: true,
+        onGone: false,
+        unpushed: `The worktree of thread ${result.holding.threadId} has 1 commit in its submodule lib that no branch or remote has, which removing it would lose. Push them or put them on a branch, or pass discardChanges to discard them.`,
+        holdingKept: true,
       });
     },
   );
@@ -1785,6 +1812,10 @@ describe("a thread in a Git repository", () => {
       const scratch = scratchRepository("busy");
       const result = await run(
         Effect.gen(function* () {
+          const left = yield* createIn(scratch.repo);
+          const leftWorktree = left.worktreePath ?? "";
+          NodeFS.writeFileSync(NodePath.join(leftWorktree, "work.txt"), "not committed\n");
+          yield* invoke("threads.delete", { threadId: left.threadId });
           const created = yield* createIn(scratch.repo);
           const thread = yield* watchThread(created.threadId);
           yield* turnWriting(thread, created.threadId, 1, { "notes.txt": "one\n" });
@@ -1810,11 +1841,15 @@ describe("a thread in a Git repository", () => {
                 discardChanges: true,
               }),
             ),
+            byPath: yield* Effect.promise(() =>
+              agent.call("threads_removeWorktree", { path: leftWorktree, discardChanges: true }),
+            ),
           };
           const notes = read(created.worktreePath ?? "", "notes.txt");
+          const leftWork = read(leftWorktree, "work.txt");
           yield* complete(turn.turn);
           yield* thread.waitFor(runEnded(turn.runId, "completed"));
-          return { threadId: created.threadId, rollback, removal, byOwnAgent, notes };
+          return { threadId: created.threadId, rollback, removal, byOwnAgent, notes, leftWork };
         }),
       );
 
@@ -1832,8 +1867,13 @@ describe("a thread in a Git repository", () => {
             text: "threads.removeWorktree failed: A thread's agent cannot remove the worktree of its own thread; the person using ADE does.",
             isError: true,
           },
+          byPath: {
+            text: "threads.removeWorktree failed: A thread's agent cannot remove a worktree by its path; the person using ADE does.",
+            isError: true,
+          },
         },
         notes: "two\n",
+        leftWork: "not committed\n",
       });
     },
   );
@@ -1910,6 +1950,7 @@ describe("a thread in a Git repository", () => {
     SLOW,
     async () => {
       const scratch = scratchRepository("delete");
+      NodeFS.writeFileSync(NodePath.join(scratch.repo, ".git", "info", "exclude"), ".env\n");
       const result = await run(
         Effect.gen(function* () {
           const edited = yield* createIn(scratch.repo);
@@ -1946,6 +1987,7 @@ describe("a thread in a Git repository", () => {
           const keptDeleted = yield* deleteThread(kept.threadId);
 
           const clean = yield* createIn(scratch.repo);
+          NodeFS.writeFileSync(NodePath.join(clean.worktreePath ?? "", ".env"), "TOKEN=1\n");
           const cleanDeleted = yield* deleteThread(clean.threadId, true);
           return {
             edited,
@@ -2019,6 +2061,7 @@ describe("a thread in a Git repository", () => {
             branch: result.clean.branch,
             removed: true,
             branchDeleted: true,
+            ignoredFiles: { count: 1, paths: [".env"] },
           },
         },
         exists: { edited: true, kept: true, clean: false },
@@ -2101,6 +2144,10 @@ describe("a thread in a Git repository", () => {
     SLOW,
     async () => {
       const scratch = scratchRepository("orphan");
+      NodeFS.writeFileSync(
+        NodePath.join(scratch.repo, ".git", "info", "exclude"),
+        ".env\nnode_modules/\n",
+      );
       const listWorktrees = invoke<
         ReadonlyArray<{
           path: string;
@@ -2135,10 +2182,22 @@ describe("a thread in a Git repository", () => {
               path,
               ...(discardChanges === undefined ? {} : { discardChanges }),
             });
+          NodeFS.writeFileSync(NodePath.join(orphanPath, ".env"), "TOKEN=1\n");
+          NodeFS.mkdirSync(NodePath.join(orphanPath, "node_modules", "left-pad"), {
+            recursive: true,
+          });
+          NodeFS.writeFileSync(
+            NodePath.join(orphanPath, "node_modules", "left-pad", "index.js"),
+            "",
+          );
+          gitIn(scratch.repo, "worktree", "lock", "--reason", "kept by hand", orphanPath);
+          const locked = yield* refusalOf(removeAt(link, true));
+          gitIn(scratch.repo, "worktree", "unlock", orphanPath);
           const refused = {
             changes: yield* refusalOf(removeAt(link)),
             live: yield* refusalOf(removeAt(livePath, true)),
             outside: yield* refusalOf(removeAt(scratch.repo, true)),
+            locked,
           };
           const removed = yield* removeAt(link, true);
           const after = (yield* listWorktrees).map((entry) => entry.path);
@@ -2188,17 +2247,73 @@ describe("a thread in a Git repository", () => {
           outside: expect.stringMatching(
             new RegExp(`^${scratch.repo} is not a worktree folder in ADE's worktrees folder \\(`),
           ),
+          locked: expect.stringMatching(
+            /^Could not remove the worktree at .*\. Git said: cannot remove a locked working tree, lock reason: kept by hand/,
+          ),
         },
         removed: {
           worktreePath: orphanPath,
           branch: result.orphan.branch,
           branchDeleted: true,
+          ignoredFiles: { count: 2, paths: [".env", "node_modules/"] },
           checkpointRefsDeleted: 0,
         },
         after: expect.not.arrayContaining([orphanPath]),
         gone: false,
         branches: [result.live.branch, "main"].toSorted(),
       });
+    },
+  );
+
+  it(
+    "treats a worktree as in use while its thread is still being started, so it cannot be removed by path or listed as unused",
+    SLOW,
+    async () => {
+      const scratch = scratchRepository("starting");
+      const gate = NodePath.join(home, "gates", "starting");
+      NodeFS.mkdirSync(gate, { recursive: true });
+      const reached = NodePath.join(gate, "reached");
+      const release = NodePath.join(gate, "release");
+      NodeChildProcess.execFileSync("mkfifo", [reached, release]);
+      // Holds the new worktree's index refresh, after Git's lock on the new worktree is released.
+      NodeFS.writeFileSync(
+        NodePath.join(scratch.repo, ".git", "hooks", "post-index-change"),
+        `#!/bin/sh\n[ -p "${reached}" ] && [ -f .git ] || exit 0\n[ -e "$(git rev-parse --git-dir)/locked" ] && exit 0\npwd -P > "${reached}"\ncat "${release}" > /dev/null\n`,
+        { mode: 0o755 },
+      );
+      const result = await run(
+        Effect.gen(function* () {
+          const creating = yield* Effect.forkScoped(createIn(scratch.repo));
+          const worktree = (yield* Effect.promise(() =>
+            NodeFS.promises.readFile(reached, "utf8"),
+          )).trim();
+          NodeFS.rmSync(reached);
+          const anHourAgo = new Date(Date.now() - 2 * 60 * 60 * 1000);
+          NodeFS.utimesSync(worktree, anHourAgo, anHourAgo);
+          const whileStarting = {
+            removal: yield* refusalOf(
+              invoke("threads.removeWorktree", { path: worktree, discardChanges: true }),
+            ),
+            listed: (yield* invoke<ReadonlyArray<{ path: string; unused: boolean }>>(
+              "threads.worktrees",
+              {},
+            )).find((entry) => entry.path === worktree),
+          };
+          yield* Effect.promise(() => NodeFS.promises.writeFile(release, "go"));
+          const created = yield* Fiber.join(creating);
+          return { worktree, whileStarting, created };
+        }),
+      );
+
+      expect(result).toEqual({
+        worktree: result.created.worktreePath,
+        whileStarting: {
+          removal: `A thread is being started in ${result.worktree}. Try again once it has started.`,
+          listed: { ...result.whileStarting.listed, unused: false },
+        },
+        created: expect.objectContaining({ branch: expect.any(String) }),
+      });
+      expect(NodeFS.existsSync(NodePath.join(result.worktree, "README.md"))).toBe(true);
     },
   );
 });
