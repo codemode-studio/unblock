@@ -2,7 +2,7 @@
 
 ADE is an agentic development environment for people who work through coding agents: threads, bots, automations, an inbox and machines in one app, where every feature is an extension and the user changes the app by asking an agent. A kernel in TypeScript on Effect 4 runs on each machine and hosts extensions. Clients (a native app in Rust for desktop and web, a separate minimal phone app, the `ade` command, agents over MCP) speak one protocol and hold no logic. macOS and Linux first; Windows is planned. `ade` is a working name, so keep it out of new folder names.
 
-The first two build steps exist: the extension host, commands with access levels, streams, the store, settings and secrets, themes, the protocol, the CLI, `ade mcp`, and the `extensions` extension that lets an agent create, check, record and undo extensions. Step 3 is built: the `threads` extension serves the ported orchestrator as commands and two streams, with agents contributed through `threads/provider`; each thread's agent calls the kernel's commands over MCP on a loopback HTTP server with a credential of its own; and a thread in a Git repository runs in its own worktree, with a checkpoint after each turn that can be read as a diff or rolled back to. The first slice of step 4 is built: the `machines` extension turns on a listener that carries TLS 1.3 inside a WebSocket, pairs devices by code or by approval and narrows or forgets them, and the `ade` command on another computer pairs with `ade connect` and runs commands there with `--machine`. The kernel owns the paired devices and the accept decision (`Devices`). `docs/architecture.md` is the agreed design for the rest. Read it before writing code, and ask before departing from it.
+The first two build steps exist: the extension host, commands with access levels, streams, the store, settings and secrets, themes, the protocol, the CLI, `ade mcp`, and the `extensions` extension that lets an agent create, check, record and undo extensions. Step 3 is built: the `threads` extension serves the ported orchestrator as commands and two streams, with agents contributed through `threads/provider`; each thread's agent calls the kernel's commands over MCP on a loopback HTTP server with a credential of its own; and a thread in a Git repository runs in its own worktree, with a checkpoint after each turn that can be read as a diff or rolled back to. The first slice of step 4 is built: the `machines` extension turns on a listener that carries TLS 1.3 inside a WebSocket, pairs devices by code or by approval and narrows or forgets them, and the `ade` command on another computer pairs with `ade connect` and runs commands there with `--machine`. The kernel owns the paired devices and the accept decision (`Devices`). `ARCHITECTURE.md` is the agreed design for the rest. Read it before writing code, and ask before departing from it.
 
 ## Non-negotiables
 
@@ -52,7 +52,7 @@ A change usually breaks by working where you tried it and nowhere else. Before y
 - **Themes.** A view names theme tokens, never a literal color, font or radius, so every theme applies to it.
 - **Desktop and web.** A view uses only the view contract's nodes and services, so it runs in both builds of the app. The phone app is separate and minimal: it runs no views, so what a phone user needs is a command and a stream. A need the contract lacks becomes a slot, a token or a reusable node there, never a special case in the app and never a node that only wraps one feature crate.
 - **Every provider.** Orchestration reads declared capabilities, never a provider's name.
-- **Docs.** The README's `hello` example works as written. Run it again when the SDK or the CLI changes, and rewrite the part of `docs/architecture.md` the change made wrong.
+- **Docs.** The README's `hello` example works as written. Run it again when the SDK or the CLI changes, and rewrite the part of `ARCHITECTURE.md` the change made wrong.
 
 ## Layout
 
@@ -66,7 +66,7 @@ A change usually breaks by working where you tried it and nowhere else. Before y
 - Packages ported from T3 Code, one per upstream package, each with its own `port.json`, `patches/` and `LICENSE-T3CODE`: `packages/orchestration-contracts` (upstream `packages/contracts`), `packages/orchestration-shared` (`packages/shared`), `packages/provider-core` (`packages/provider-core`), `packages/provider-testing` (`packages/provider-testing`, test support), `packages/effect-acp`, `packages/effect-codex-app-server` and `packages/source-control-definitions` (so far only a stand-in or a single file each), and `packages/orchestration` (`apps/server/src`, whose `src/` mirrors upstream's paths so ported files' relative imports resolve unchanged). Where a ported file imports upstream code we don't port, a hand-written stand-in sits at the mirrored path, listed under `standins` in `port.json`. Dependencies point one way: contracts ← shared ← provider-core ← orchestration; effect-acp, effect-codex-app-server and source-control-definitions depend only on `effect`, and provider-testing only on contracts and shared. Some of their files import `node:*`, so they are not kernel code.
 - `packages/orchestration/src/host/` is hand-written, not ported: `OrchestrationRuntime.ts` composes the ported services into one layer for a host (it stands in for upstream's `runtimeLayer.ts`), builds the adapters a host hands it with the runtime's services, and keeps the set of adapters a host adds and withdraws while it runs (`Adapters`), `ThreadWorkspaces.ts` gives a new thread its project record and its own worktree and removes it again, `testing/ScriptedProvider.ts` is a provider adapter tests script, and `testing/liveClaude.ts` is the live Claude smoke run.
 - `scripts/` holds repository tools, such as `port.ts` behind `vp run port`.
-- `docs/architecture.md` lists the packages and extensions still to come, with their dependency rules. Follow it when adding one.
+- `ARCHITECTURE.md` lists the packages and extensions still to come, with their dependency rules. Follow it when adding one.
 - `assets/` holds the provider and brand icons the Paper prototype uses. Exported screens don't belong in the repo.
 - `refs/src/` holds the reference clones (rule 4). Clone another reference there when a task needs it.
 
@@ -113,7 +113,7 @@ A change usually breaks by working where you tried it and nowhere else. Before y
 
 ## Documentation
 
-Most changes need no documentation. Agents can read the code. `docs/architecture.md` holds the decisions that span packages; rewrite the part that changed instead of appending to it. Plans, research notes and scratch files stay out of the repo, in the gitignored `.scratch/`.
+Most changes need no documentation. Agents can read the code. `ARCHITECTURE.md` holds the decisions that span packages; rewrite the part that changed instead of appending to it. Plans, research notes and scratch files stay out of the repo, in the gitignored `.scratch/`.
 
 ## Design
 

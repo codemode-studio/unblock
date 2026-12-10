@@ -22,7 +22,10 @@ const IN_FILES: { files: RegExp; allowed: RegExp[] }[] = [
     files: /(^|\/)port\.json$/,
     allowed: [/^\s*"(name|notice|upstream|from)": .*/g, /^\s*"@t3tools\/[^"]+": /g],
   },
-  { files: /^(AGENTS\.md|README\.md|docs\/.*\.md|pnpm-workspace\.yaml)$/, allowed: [/T3 Code/g] },
+  {
+    files: /^(AGENTS\.md|ARCHITECTURE\.md|README\.md|pnpm-workspace\.yaml)$/,
+    allowed: [/T3 Code/g],
+  },
   { files: /\/testkit\/fixtures\/.*\.ndjson$/, allowed: [/.*/g] },
   {
     files: /\/testkit\/fixtures\/claude_local_bash_task\/output\.ts$/,

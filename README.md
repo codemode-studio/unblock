@@ -16,7 +16,7 @@ it. Threads run on T3 Code's orchestration core, ported file by file, and
 Claude Code is the first agent: `threads.create`, `threads.send` and
 `ade watch threads.thread` run a real session from a terminal. There is no
 window yet. The plan is in
-[docs/architecture.md](docs/architecture.md).
+[ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## Principles
 
