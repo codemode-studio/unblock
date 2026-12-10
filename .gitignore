@@ -8,6 +8,9 @@ target
 .env.local
 .vitest-*
 
+# Failures tear's property tests save, to replay them first on the next run.
+.tear-failures/
+
 # Reference source clones and private screenshots. Never commit these.
 refs/
 
