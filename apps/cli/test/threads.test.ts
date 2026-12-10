@@ -247,6 +247,7 @@ const nextTurn = invoke<{
   text: string;
   accessMode: string;
   cwd: string | null;
+  extraRoots: ReadonlyArray<string>;
   instructions: string;
   mcp?: { url: string; authorization: string };
 }>("scripted.next-turn", {});
@@ -1698,6 +1699,7 @@ describe("a thread in a Git repository", () => {
           return {
             created,
             firstCwd: first.cwd,
+            firstRoots: first.extraRoots,
             diff: ["root.txt", "packages/app/local.txt"].filter((file) =>
               diff.diff.includes(`b/${file}`),
             ),
@@ -1705,6 +1707,7 @@ describe("a thread in a Git repository", () => {
             detail: detail.agentFolder,
             afterRestore: {
               cwd: second.cwd,
+              roots: second.extraRoots,
               index: read(second.cwd ?? "", "index.txt"),
             },
             untracked: yield* refusal(untracked),
@@ -1717,10 +1720,11 @@ describe("a thread in a Git repository", () => {
       expect(result).toEqual({
         created: expect.objectContaining({ agentFolder }),
         firstCwd: agentFolder,
+        firstRoots: [worktree],
         diff: ["root.txt", "packages/app/local.txt"],
         read: expect.objectContaining({ worktreePath: worktree, agentFolder }),
         detail: agentFolder,
-        afterRestore: { cwd: agentFolder, index: "app\n" },
+        afterRestore: { cwd: agentFolder, roots: [worktree], index: "app\n" },
         untracked: `${untracked} is not tracked in main of the Git repository at ${scratch.repo}, so a worktree would not have it. Commit the folder first, start the thread on ${scratch.repo}, or pass workspace {"type":"folder"} to work in ${untracked} itself.`,
       });
     },

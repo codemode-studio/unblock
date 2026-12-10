@@ -152,9 +152,13 @@ export class ThreadWorkspaces extends Context.Service<
     readonly agentFolder: (
       thread: Omit<WorkspaceThread, "branch">,
     ) => Effect.Effect<string, ThreadWorkspaceError>;
-    /** The policy with the agent started in the thread's folder inside its worktree, as `agentFolder` names it. */
+    /**
+     * The policy with the agent started in the thread's folder inside its worktree, as `agentFolder`
+     * names it, and the worktree's root among its extra roots. The thread is the first of
+     * `threadIds` that is recorded.
+     */
     readonly inAgentFolder: (
-      threadId: ThreadId,
+      threadIds: ReadonlyArray<ThreadId>,
       policy: ProviderAdapterV2RuntimePolicy,
     ) => Effect.Effect<ProviderAdapterV2RuntimePolicy>;
     /** Checks every refusal of removing a thread's own worktree, changing nothing. */
@@ -471,20 +475,31 @@ export const make = Effect.gen(function* () {
     (effect, thread) => explained(`Could not read the project ${thread.projectId}.`)(effect),
   );
 
-  const inAgentFolder: ThreadWorkspaces["Service"]["inAgentFolder"] = (threadId, policy) =>
+  const inAgentFolder: ThreadWorkspaces["Service"]["inAgentFolder"] = (threadIds, policy) =>
     Effect.gen(function* () {
       if (policy.cwd === null) return policy;
-      const thread = yield* projections.getThread(threadId);
-      if (
-        thread.worktreePath === null ||
-        path.resolve(policy.cwd) !== path.resolve(thread.worktreePath)
-      ) {
+      let thread = null;
+      for (const threadId of threadIds) {
+        thread = yield* projections.findThread(threadId);
+        if (thread !== null) break;
+      }
+      if (thread === null) return policy;
+      const { worktreePath } = thread;
+      if (worktreePath === null || path.resolve(policy.cwd) !== path.resolve(worktreePath)) {
         return policy;
       }
       const folder = yield* agentFolder(thread);
-      if (folder === thread.worktreePath) return policy;
+      if (folder === worktreePath) return policy;
       const info = yield* fileSystem.stat(folder);
-      return info.type === "Directory" ? { ...policy, cwd: folder } : policy;
+      if (info.type !== "Directory") return policy;
+      return {
+        ...policy,
+        cwd: folder,
+        workspace: {
+          folders: policy.workspace?.folders ?? [],
+          extraRoots: [...(policy.workspace?.extraRoots ?? []), worktreePath],
+        },
+      };
     }).pipe(Effect.orElseSucceed(() => policy));
 
   const threadUses = Effect.gen(function* () {

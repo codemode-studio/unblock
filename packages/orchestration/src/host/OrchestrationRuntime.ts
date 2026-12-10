@@ -206,53 +206,120 @@ const makeAdapters = Effect.sync(() => {
   return { adapters, registry, withInstances, supportedRuntimeModes };
 });
 
+/**
+ * Every member of a session, sorted by whether a call to it carries the folder the agent starts
+ * in. A member upstream adds fails typecheck here until it is sorted.
+ */
+const sessionMembers = {
+  instanceId: "kept",
+  driver: "kept",
+  providerSessionId: "kept",
+  providerSession: "kept",
+  canResumeAfterRestart: "kept",
+  idleTimeoutMs: "kept",
+  events: "kept",
+  subscribeEvents: "kept",
+  hasPendingBackgroundWork: "kept",
+  hasPendingBackgroundWorkForThread: "kept",
+  backgroundTasksEndWithProcess: "kept",
+  getModelContextWindow: "moved",
+  canReuseContextUsage: "kept",
+  nativeTurnKept: "kept",
+  normalizeThreadLoadModelSelection: "kept",
+  ensureThread: "moved",
+  resumeThread: "moved",
+  injectHistory: "kept",
+  startTurn: "moved",
+  resumeTurn: "moved",
+  compactThread: "moved",
+  steerTurn: "kept",
+  applyModelSelection: "kept",
+  applyThreadTitle: "kept",
+  stopTask: "kept",
+  awaitBackgroundTasks: "kept",
+  holdsTurnForBackgroundWait: "kept",
+  interruptTurn: "kept",
+  stopSubagent: "kept",
+  unloadThread: "kept",
+  respondToRuntimeRequest: "kept",
+  readThreadSnapshot: "kept",
+  uploadFeedback: "kept",
+  mcpApps: "kept",
+  mcpSignIn: "kept",
+  rollbackThread: "kept",
+  forkThread: "moved",
+} as const satisfies { readonly [K in keyof SessionRuntime]-?: "kept" | "moved" };
+
+type MovedMember = {
+  readonly [K in keyof typeof sessionMembers]: (typeof sessionMembers)[K] extends "moved"
+    ? K
+    : never;
+}[keyof typeof sessionMembers];
+
 const startingAgentsInTheirFolders = (
   adapter: Adapter,
   workspaces: ThreadWorkspaces.ThreadWorkspaces["Service"],
 ): Adapter => {
-  const moved = <I extends { readonly runtimePolicy: RuntimePolicy }>(
-    threadId: ThreadId,
-    input: I,
-  ) =>
-    Effect.map(workspaces.inAgentFolder(threadId, input.runtimePolicy), (runtimePolicy) => ({
-      ...input,
-      runtimePolicy,
-    }));
-  const session = (runtime: SessionRuntime): SessionRuntime => {
-    const { resumeTurn, compactThread } = runtime;
-    return {
-      ...runtime,
-      ensureThread: (input) => Effect.flatMap(moved(input.threadId, input), runtime.ensureThread),
+  const session = (runtime: SessionRuntime, sessionThreadId: ThreadId): SessionRuntime => {
+    const { resumeTurn, compactThread, getModelContextWindow } = runtime;
+    const agentFolders = new Map<string, string>();
+    const moved = <I extends { readonly runtimePolicy: RuntimePolicy }>(
+      threadIds: ReadonlyArray<ThreadId>,
+      input: I,
+    ) =>
+      Effect.map(workspaces.inAgentFolder(threadIds, input.runtimePolicy), (runtimePolicy) => {
+        const { cwd } = input.runtimePolicy;
+        if (cwd !== null && runtimePolicy.cwd !== null) agentFolders.set(cwd, runtimePolicy.cwd);
+        return { ...input, runtimePolicy };
+      });
+    const members: Pick<SessionRuntime, MovedMember> = {
+      ensureThread: (input) => Effect.flatMap(moved([input.threadId], input), runtime.ensureThread),
       resumeThread: (input) => {
         const { threadId, runtimePolicy } = input;
         return threadId === undefined || runtimePolicy === undefined
           ? runtime.resumeThread(input)
-          : Effect.flatMap(moved(threadId, { ...input, runtimePolicy }), runtime.resumeThread);
+          : Effect.flatMap(moved([threadId], { ...input, runtimePolicy }), runtime.resumeThread);
       },
-      startTurn: (input) => Effect.flatMap(moved(input.threadId, input), runtime.startTurn),
+      startTurn: (input) => Effect.flatMap(moved([input.threadId], input), runtime.startTurn),
       ...(resumeTurn === undefined
         ? {}
-        : { resumeTurn: (input) => Effect.flatMap(moved(input.threadId, input), resumeTurn) }),
+        : { resumeTurn: (input) => Effect.flatMap(moved([input.threadId], input), resumeTurn) }),
       ...(compactThread === undefined
         ? {}
         : {
-            compactThread: (input) => Effect.flatMap(moved(input.threadId, input), compactThread),
+            compactThread: (input) => Effect.flatMap(moved([input.threadId], input), compactThread),
+          }),
+      ...(getModelContextWindow === undefined
+        ? {}
+        : {
+            getModelContextWindow: (selection, cwd) =>
+              getModelContextWindow(
+                selection,
+                typeof cwd === "string" ? (agentFolders.get(cwd) ?? cwd) : cwd,
+              ),
           }),
       forkThread: (input) => {
         const { runtimePolicy } = input;
         return runtimePolicy === undefined
           ? runtime.forkThread(input)
           : Effect.flatMap(
-              moved(input.targetThreadId, { ...input, runtimePolicy }),
+              moved(
+                [input.targetThreadId, input.sourceProviderThread.appThreadId ?? sessionThreadId],
+                { ...input, runtimePolicy },
+              ),
               runtime.forkThread,
             );
       },
     };
+    return { ...runtime, ...members };
   };
   return {
     ...adapter,
     openSession: (input) =>
-      moved(input.threadId, input).pipe(Effect.flatMap(adapter.openSession), Effect.map(session)),
+      workspaces.inAgentFolder([input.threadId], input.runtimePolicy).pipe(
+        Effect.flatMap((runtimePolicy) => adapter.openSession({ ...input, runtimePolicy })),
+        Effect.map((runtime) => session(runtime, input.threadId)),
+      ),
   };
 };
 

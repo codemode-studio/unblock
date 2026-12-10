@@ -784,8 +784,12 @@ Upstream's own tests for the ported files run beside it.
   name as `agentFolder` beside `worktreePath`. The runtime policy keeps the
   worktree's root, so checkpoints, diffs, rollbacks and removal cover the
   whole worktree; the runtime hands each agent adapter the policy with its
-  folder moved to the subfolder, which also holds after a worktree is made
-  again. Upstream starts the agent at the worktree's root. A subfolder that
+  folder moved to the subfolder and the worktree's root among its extra
+  roots, so the agent may still write anywhere in the worktree, which also
+  holds after a worktree is made again. Every member of an adapter's session
+  is sorted in `OrchestrationRuntime.ts` by whether it carries that folder,
+  so a member upstream adds fails typecheck until it is sorted. Upstream
+  starts the agent at the worktree's root. A subfolder that
   is not tracked in the base branch is refused before anything is made.
 - Submodules follow the `threads.worktreeSubmodules` setting, `none` by
   default, `top-level` or `recursive` as upstream's `worktreeSubmodules`,

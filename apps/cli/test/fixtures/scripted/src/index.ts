@@ -77,6 +77,7 @@ export default Extension.make({
           text: Schema.String,
           accessMode: Schema.String,
           cwd: Schema.NullOr(Schema.String),
+          extraRoots: Schema.Array(Schema.String),
           instructions: Schema.String,
           mcp: Schema.optional(Schema.Struct({ url: Schema.String, authorization: Schema.String })),
         }),
@@ -90,6 +91,7 @@ export default Extension.make({
             text: turn.input.message.text,
             accessMode: turn.input.runtimePolicy.runtimeMode,
             cwd: turn.cwd,
+            extraRoots: turn.input.runtimePolicy.workspace?.extraRoots ?? [],
             instructions: turn.instructions,
             ...(turn.mcp === undefined
               ? {}
