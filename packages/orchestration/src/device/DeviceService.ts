@@ -12,7 +12,7 @@ export class DeviceService extends Context.Service<
     readonly sessionsForThread: (threadId: ThreadId) => Effect.Effect<ReadonlyArray<DeviceSession>>;
     readonly close: (input: DeviceCloseInput) => Effect.Effect<void>;
   }
->()("t3/device/DeviceService") {}
+>()("ade/device/DeviceService") {}
 
 export const layer = Layer.succeed(DeviceService, {
   sessionsForThread: () => Effect.succeed([]),

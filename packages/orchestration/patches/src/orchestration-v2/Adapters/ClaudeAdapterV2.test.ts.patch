@@ -17,7 +17,7 @@
  import { backgroundWorkHoldsCompletion } from "@ade/orchestration-shared/orchestrationV2PendingBackgroundWork";
  import * as HostProcess from "@ade/orchestration-shared/HostProcess";
 @@ -93,15 +91,6 @@ import {
-   T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
+   ADE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
  } from "@ade/provider-core/server/orchestrationInstructions";
  import * as McpProviderSessions from "@ade/provider-core/server/McpProviderSessions";
 -import { PreviewControlsToolkit } from "../../mcp/toolkits/previewControls/tools.ts";
@@ -50,13 +50,13 @@
 -      ...Object.values(MessageToolkit.tools),
 -    ]
 -      .filter((tool) => Context.get(tool.annotations, Tool.Readonly))
--      .map((tool) => `mcp__t3-code__${tool.name}`)
+-      .map((tool) => `mcp__ade__${tool.name}`)
 -      .sort();
 -
 -    // regression: #32022 Claude Plan mode asks before every non-read-only MCP call
--    assert.include(readOnlyToolNames, "mcp__t3-code__t3_background_wait");
+-    assert.include(readOnlyToolNames, "mcp__ade__ade_background_wait");
 -    assert.deepEqual(
--      [...ClaudeAdapterV2.CLAUDE_READ_ONLY_T3_MCP_ALLOWED_TOOLS].sort(),
+-      [...ClaudeAdapterV2.CLAUDE_READ_ONLY_ADE_MCP_ALLOWED_TOOLS].sort(),
 -      readOnlyToolNames,
 -    );
 -  });

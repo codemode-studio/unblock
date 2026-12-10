@@ -20,7 +20,7 @@ export interface ServerDerivedPaths {
 export class ServerConfig extends Context.Service<
   ServerConfig,
   ServerDerivedPaths & { readonly cwd: string; readonly baseDir: string }
->()("t3/config/ServerConfig") {}
+>()("ade/config/ServerConfig") {}
 
 export const deriveServerPaths = Effect.fn(function* (baseDir: string) {
   const { join } = yield* Path.Path;

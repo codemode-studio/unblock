@@ -1,0 +1,10 @@
+--- a/src/adeMcpToolPresentation.ts
++++ b/src/adeMcpToolPresentation.ts
+@@ -519,6 +519,7 @@ function parseAdeMcpToolName(value: string): string | null {
+     return namespaceMatch.groups.tool ?? null;
+   }
+ 
++  if (Object.hasOwn(ADE_MCP_TOOLS, label)) return label;
+   const prefixed = /^(?:mcp[-_]{1,2})?ade(?:__|[-_.:/ ])(?<tool>.+)$/i.exec(label);
+   const candidate = prefixed?.groups?.tool ?? label;
+   if (Object.hasOwn(ADE_MCP_TOOLS, candidate)) return candidate;

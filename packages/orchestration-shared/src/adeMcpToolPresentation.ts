@@ -2,14 +2,14 @@
 // at commit c3c0c17bf48d490379badcf65b8960048fc29136.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration-shared/LICENSE-T3CODE.
 
-export type T3McpToolLogo = "t3-code";
+export type AdeMcpToolLogo = "ade";
 
-export interface T3McpToolPresentation {
+export interface AdeMcpToolPresentation {
   readonly displayName: string;
-  readonly logo: T3McpToolLogo;
+  readonly logo: AdeMcpToolLogo;
 }
 
-export type T3McpToolSummaryAction =
+export type AdeMcpToolSummaryAction =
   | "capabilities"
   | "delegate"
   | "task-status"
@@ -98,29 +98,29 @@ export type T3McpToolSummaryAction =
   | "html-render"
   | "send-to-user";
 
-export interface T3McpToolDefinition {
+export interface AdeMcpToolDefinition {
   readonly displayName: string;
   readonly labels: readonly [action: string, running: string, completed: string, detail: string];
-  readonly icon: "t3-code" | "browser" | "device" | "pull-request";
-  readonly summaryAction: T3McpToolSummaryAction;
+  readonly icon: "ade" | "browser" | "device" | "pull-request";
+  readonly summaryAction: AdeMcpToolSummaryAction;
 }
 
 function tool(
-  labels: T3McpToolDefinition["labels"],
-  summaryAction: T3McpToolSummaryAction,
-  icon: T3McpToolDefinition["icon"] = "t3-code",
+  labels: AdeMcpToolDefinition["labels"],
+  summaryAction: AdeMcpToolSummaryAction,
+  icon: AdeMcpToolDefinition["icon"] = "ade",
   displayName = `${labels[0]} ${labels[3]}`,
-): T3McpToolDefinition {
+): AdeMcpToolDefinition {
   return { displayName, labels, icon, summaryAction };
 }
 
-// Codex registers "t3-code-direct" for T3 tools kept out of Code Mode.
-const T3_MCP_SERVER_ALIASES = new Set([
-  "t3-code",
-  "t3_code",
-  "t3code",
-  "t3-code-direct",
-  "t3_code_direct",
+// Codex registers "ade-direct" for ADE tools kept out of Code Mode.
+const ADE_MCP_SERVER_ALIASES = new Set([
+  "ade",
+  "ade",
+  "ade",
+  "ade-direct",
+  "ade_direct",
 ]);
 
 // `server: null` removes the server, so that call reads as a removal.
@@ -135,7 +135,7 @@ const PULL_REQUEST_SEARCH = tool(
   "pull-request",
 );
 
-const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
+const ADE_MCP_TOOLS: Readonly<Record<string, AdeMcpToolDefinition>> = {
   link_pull_request: tool(
     ["Link", "Linking", "Linked", "a pull request"],
     "link-pr",
@@ -246,29 +246,29 @@ const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
     "schedule-delete",
   ),
   request_secret: tool(["Ask for", "Asking for", "Asked for", "a secret"], "secret-request"),
-  create_threads: tool(["Create", "Creating", "Created", "T3 threads"], "thread-create"),
-  t3_thread_start: tool(["Start", "Starting", "Started", "a T3 thread"], "thread-create"),
-  t3_thread_list: tool(["List", "Listing", "Listed", "T3 threads"], "thread-list"),
-  t3_thread_read: tool(["Read", "Reading", "Read", "a T3 thread"], "thread-read"),
-  t3_thread_send: tool(["Send", "Sending", "Sent", "to a T3 thread"], "thread-send"),
-  t3_thread_wait: tool(["Wait", "Waiting", "Waited", "for a T3 thread"], "thread-wait"),
-  t3_workflow_stop: tool(
+  create_threads: tool(["Create", "Creating", "Created", "ADE threads"], "thread-create"),
+  ade_thread_start: tool(["Start", "Starting", "Started", "an ADE thread"], "thread-create"),
+  ade_thread_list: tool(["List", "Listing", "Listed", "ADE threads"], "thread-list"),
+  ade_thread_read: tool(["Read", "Reading", "Read", "an ADE thread"], "thread-read"),
+  ade_thread_send: tool(["Send", "Sending", "Sent", "to an ADE thread"], "thread-send"),
+  ade_thread_wait: tool(["Wait", "Waiting", "Waited", "for an ADE thread"], "thread-wait"),
+  ade_workflow_stop: tool(
     ["Stop", "Stopping", "Requested a stop for", "a workflow"],
     "workflow-stop",
   ),
-  t3_background_wait: tool(
+  ade_background_wait: tool(
     ["Update", "Updating", "Updated", "background waits"],
     "background-wait",
   ),
-  t3_thread_interrupt: tool(
-    ["Interrupt", "Interrupting", "Requested an interrupt of", "a T3 thread"],
+  ade_thread_interrupt: tool(
+    ["Interrupt", "Interrupting", "Requested an interrupt of", "an ADE thread"],
     "thread-interrupt",
   ),
-  t3_worktree_handoff: tool(
+  ade_worktree_handoff: tool(
     ["Hand off", "Handing off", "Handed off", "thread to a git worktree"],
     "worktree-handoff",
   ),
-  t3_worktree_status: tool(["Get", "Getting", "Got", "thread worktree status"], "worktree-status"),
+  ade_worktree_status: tool(["Get", "Getting", "Got", "thread worktree status"], "worktree-status"),
   preview_status: tool(["Get", "Getting", "Got", "preview browser status"], "browser", "browser"),
   preview_open: tool(
     ["Open", "Opening", "Opened", "a page in the preview browser"],
@@ -374,111 +374,111 @@ const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
     ["Run", "Running", "Requested a run of", "a scheduled task"],
     "schedule-run",
   ),
-  t3_queue: tool(["Manage", "Managing", "Managed", "queued messages"], "queue-edit"),
-  t3_pending_request: tool(
+  ade_queue: tool(["Manage", "Managing", "Managed", "queued messages"], "queue-edit"),
+  ade_pending_request: tool(
     ["Handle", "Handling", "Handled", "pending questions"],
     "question-respond",
   ),
-  t3_workflow: tool(["Use", "Using", "Used", "workflow runs"], "thread-send"),
-  t3_submit_output: tool(["Submit", "Submitting", "Submitted", "the result"], "thread-send"),
-  t3_queue_list: tool(["List", "Listing", "Listed", "queued messages"], "queue-list"),
-  t3_queue_read: tool(["Read", "Reading", "Read", "a queued message"], "queue-read"),
-  t3_queue_edit: tool(["Edit", "Editing", "Edited", "a queued message"], "queue-edit"),
-  t3_queue_cancel: tool(
+  ade_workflow: tool(["Use", "Using", "Used", "workflow runs"], "thread-send"),
+  ade_submit_output: tool(["Submit", "Submitting", "Submitted", "the result"], "thread-send"),
+  ade_queue_list: tool(["List", "Listing", "Listed", "queued messages"], "queue-list"),
+  ade_queue_read: tool(["Read", "Reading", "Read", "a queued message"], "queue-read"),
+  ade_queue_edit: tool(["Edit", "Editing", "Edited", "a queued message"], "queue-edit"),
+  ade_queue_cancel: tool(
     ["Cancel", "Canceling", "Requested cancellation of", "a queued run"],
     "queue-cancel",
   ),
-  t3_queue_reorder: tool(["Reorder", "Reordering", "Reordered", "a queued run"], "queue-reorder"),
-  t3_queue_promote_to_steer: tool(
+  ade_queue_reorder: tool(["Reorder", "Reordering", "Reordered", "a queued run"], "queue-reorder"),
+  ade_queue_promote_to_steer: tool(
     ["Steer with", "Steering with", "Requested steering with", "a queued message"],
     "queue-steer",
   ),
-  t3_pending_request_list: tool(
+  ade_pending_request_list: tool(
     ["List", "Listing", "Listed", "pending questions"],
     "question-list",
   ),
-  t3_pending_request_read: tool(["Read", "Reading", "Read", "pending questions"], "question-read"),
-  t3_pending_request_respond: tool(
+  ade_pending_request_read: tool(["Read", "Reading", "Read", "pending questions"], "question-read"),
+  ade_pending_request_respond: tool(
     ["Answer", "Answering", "Answered", "pending questions"],
     "question-respond",
   ),
-  t3_thread_configuration: tool(
+  ade_thread_configuration: tool(
     ["Read", "Reading", "Read", "thread configuration"],
     "thread-configuration",
   ),
-  t3_thread_configure: tool(["Use", "Using", "Used", "thread model settings"], "thread-configure"),
-  t3_thread_transfer: tool(["Use", "Using", "Used", "thread transfers"], "thread-fork"),
-  t3_thread_fork: tool(["Fork", "Forking", "Requested a fork of", "this thread"], "thread-fork"),
-  t3_thread_merge_back: tool(
+  ade_thread_configure: tool(["Use", "Using", "Used", "thread model settings"], "thread-configure"),
+  ade_thread_transfer: tool(["Use", "Using", "Used", "thread transfers"], "thread-fork"),
+  ade_thread_fork: tool(["Fork", "Forking", "Requested a fork of", "this thread"], "thread-fork"),
+  ade_thread_merge_back: tool(
     ["Merge", "Merging", "Requested a merge of", "thread context"],
     "thread-merge",
   ),
-  t3_thread_search: tool(["Search", "Searching", "Searched", "thread content"], "thread-search"),
-  t3_thread_transfers: tool(["Read", "Reading", "Read", "thread transfers"], "thread-transfers"),
-  t3_thread_organize: tool(["Organize", "Organizing", "Organized", "a thread"], "thread-organize"),
-  t3_thread_update: tool(["Update", "Updating", "Updated", "T3 thread metadata"], "thread-update"),
-  t3_worktree_list: tool(["List", "Listing", "Listed", "workspace branches"], "worktree-list"),
-  t3_preview_list: tool(["List", "Listing", "Listed", "preview tabs"], "browser", "browser"),
-  t3_preview_close: tool(["Close", "Closing", "Closed", "a preview tab"], "browser", "browser"),
-  t3_environment_read: tool(
+  ade_thread_search: tool(["Search", "Searching", "Searched", "thread content"], "thread-search"),
+  ade_thread_transfers: tool(["Read", "Reading", "Read", "thread transfers"], "thread-transfers"),
+  ade_thread_organize: tool(["Organize", "Organizing", "Organized", "a thread"], "thread-organize"),
+  ade_thread_update: tool(["Update", "Updating", "Updated", "ADE thread metadata"], "thread-update"),
+  ade_worktree_list: tool(["List", "Listing", "Listed", "workspace branches"], "worktree-list"),
+  ade_preview_list: tool(["List", "Listing", "Listed", "preview tabs"], "browser", "browser"),
+  ade_preview_close: tool(["Close", "Closing", "Closed", "a preview tab"], "browser", "browser"),
+  ade_environment_read: tool(
     ["Read", "Reading", "Read", "environment preferences"],
     "environment-read",
   ),
-  t3_thread_handoff: tool(
+  ade_thread_handoff: tool(
     ["Ask", "Asking", "Asked", "to move this thread to another environment"],
     "thread-update",
   ),
-  t3_environment_links: tool(
+  ade_environment_links: tool(
     ["List", "Listing", "Listed", "linked environments"],
     "environment-links",
   ),
-  t3_environment_link: tool(
+  ade_environment_link: tool(
     ["Ask to link", "Asking to link", "Asked to link", "an environment"],
     "environment-link",
   ),
-  t3_environment_unlink: tool(
+  ade_environment_unlink: tool(
     ["Forget", "Forgetting", "Forgot", "a linked environment"],
     "environment-unlink",
   ),
-  t3_environment_preferences_update: tool(
+  ade_environment_preferences_update: tool(
     ["Update", "Updating", "Updated", "environment preferences"],
     "environment-update",
   ),
-  t3_theme_read: tool(["Read", "Reading", "Read", "themes"], "theme-read"),
-  t3_theme_set: tool(["Set", "Setting", "Set", "the theme"], "theme-set"),
-  t3_mcp_servers_read: tool(["List", "Listing", "Listed", "MCP servers"], "mcp-server-list"),
-  t3_mcp_server_update: tool(
+  ade_theme_read: tool(["Read", "Reading", "Read", "themes"], "theme-read"),
+  ade_theme_set: tool(["Set", "Setting", "Set", "the theme"], "theme-set"),
+  ade_mcp_servers_read: tool(["List", "Listing", "Listed", "MCP servers"], "mcp-server-list"),
+  ade_mcp_server_update: tool(
     ["Set up", "Setting up", "Set up", "an MCP server"],
     "mcp-server-update",
   ),
-  t3_thread_launch: tool(["Launch", "Launching", "Launched", "a project thread"], "thread-create"),
-  t3_thread_import: tool(
+  ade_thread_launch: tool(["Launch", "Launching", "Launched", "a project thread"], "thread-create"),
+  ade_thread_import: tool(
     ["Import", "Importing", "Imported", "a thread from another environment"],
     "thread-create",
   ),
-  t3_project_list: tool(["List", "Listing", "Listed", "projects"], "project-list"),
-  t3_project_read: tool(["Read", "Reading", "Read", "a project"], "project-read"),
-  t3_project_create: tool(["Register", "Registering", "Registered", "a project"], "project-create"),
-  t3_project_update: tool(["Update", "Updating", "Updated", "a project"], "project-update"),
-  t3_project_delete: tool(["Delete", "Deleting", "Deleted", "a project"], "project-delete"),
-  t3_project_clone: tool(["Clone", "Cloning", "Cloned", "a repository"], "project-clone"),
-  t3_attachment_prepare_upload: tool(
+  ade_project_list: tool(["List", "Listing", "Listed", "projects"], "project-list"),
+  ade_project_read: tool(["Read", "Reading", "Read", "a project"], "project-read"),
+  ade_project_create: tool(["Register", "Registering", "Registered", "a project"], "project-create"),
+  ade_project_update: tool(["Update", "Updating", "Updated", "a project"], "project-update"),
+  ade_project_delete: tool(["Delete", "Deleting", "Deleted", "a project"], "project-delete"),
+  ade_project_clone: tool(["Clone", "Cloning", "Cloned", "a repository"], "project-clone"),
+  ade_attachment_prepare_upload: tool(
     ["Prepare", "Preparing", "Prepared", "an attachment upload"],
     "attachment-prepare",
   ),
-  t3_attachment_discard: tool(
+  ade_attachment_discard: tool(
     ["Discard", "Discarding", "Discarded", "a pending attachment"],
     "attachment-discard",
   ),
-  t3_thread_send_attachments: tool(["Send", "Sending", "Sent", "attachments"], "attachment-send"),
+  ade_thread_send_attachments: tool(["Send", "Sending", "Sent", "attachments"], "attachment-send"),
   html_preview: tool(["Preview", "Previewing", "Previewed", "an HTML page"], "html-preview"),
   html_render: tool(["Render", "Rendering", "Rendered", "an HTML page"], "html-render"),
   send_to_user: tool(["Send", "Sending", "Sent", "a message"], "send-to-user"),
 };
 
-export const T3_MCP_TOOL_NAMES: ReadonlySet<string> = new Set(Object.keys(T3_MCP_TOOLS));
+export const ADE_MCP_TOOL_NAMES: ReadonlySet<string> = new Set(Object.keys(ADE_MCP_TOOLS));
 
-function normalizeT3McpToolLabel(value: string): string {
+function normalizeAdeMcpToolLabel(value: string): string {
   return value.replace(/\s+(?:complete|completed)\s*$/i, "").trim();
 }
 
@@ -488,52 +488,53 @@ const toolNameCache = new Map<string, string | null>();
 const TOOL_NAME_CACHE_LIMIT = 10_000;
 const TOOL_NAME_CACHE_MAX_KEY_LENGTH = 256;
 
-function resolveT3McpToolName(value: string): string | null {
-  if (value.length > TOOL_NAME_CACHE_MAX_KEY_LENGTH) return parseT3McpToolName(value);
+function resolveAdeMcpToolName(value: string): string | null {
+  if (value.length > TOOL_NAME_CACHE_MAX_KEY_LENGTH) return parseAdeMcpToolName(value);
   const cached = toolNameCache.get(value);
   if (cached !== undefined) return cached;
-  const name = parseT3McpToolName(value);
+  const name = parseAdeMcpToolName(value);
   if (toolNameCache.size >= TOOL_NAME_CACHE_LIMIT) toolNameCache.clear();
   toolNameCache.set(value, name);
   return name;
 }
 
 // ACP tool prefixes vary; match loosely but require a known display-name entry.
-function parseT3McpToolName(value: string): string | null {
-  const label = normalizeT3McpToolLabel(value);
+function parseAdeMcpToolName(value: string): string | null {
+  const label = normalizeAdeMcpToolLabel(value);
   const mcpMatch = /^mcp__(?<server>.+?)__(?<tool>.+)$/i.exec(label);
   if (mcpMatch?.groups) {
     const { server, tool } = mcpMatch.groups;
     return server !== undefined &&
       tool !== undefined &&
-      T3_MCP_SERVER_ALIASES.has(server.toLowerCase())
+      ADE_MCP_SERVER_ALIASES.has(server.toLowerCase())
       ? tool
       : null;
   }
 
   const namespaceMatch =
-    /^(?<server>t3[-_]code[-_]direct|t3-code|t3_code|t3code)(?:[.:/]|\s*·\s*)(?<tool>.+)$/i.exec(
+    /^(?<server>ade[-_]direct|ade|ade|ade)(?:[.:/]|\s*·\s*)(?<tool>.+)$/i.exec(
       label,
     );
   if (namespaceMatch?.groups) {
     return namespaceMatch.groups.tool ?? null;
   }
 
-  const prefixed = /^(?:mcp[-_]{1,2})?t3[-_ ]?code(?:__|[-_.:/ ])(?<tool>.+)$/i.exec(label);
+  if (Object.hasOwn(ADE_MCP_TOOLS, label)) return label;
+  const prefixed = /^(?:mcp[-_]{1,2})?ade(?:__|[-_.:/ ])(?<tool>.+)$/i.exec(label);
   const candidate = prefixed?.groups?.tool ?? label;
-  if (Object.hasOwn(T3_MCP_TOOLS, candidate)) return candidate;
+  if (Object.hasOwn(ADE_MCP_TOOLS, candidate)) return candidate;
   // OpenCode 2 thread prefixes can contain underscores; choose the longest known tool-name suffix.
-  if (!/^t3-code-/i.test(label)) return null;
+  if (!/^ade-/i.test(label)) return null;
   let longest: string | null = null;
-  for (const tool of Object.keys(T3_MCP_TOOLS)) {
+  for (const tool of Object.keys(ADE_MCP_TOOLS)) {
     if (label.endsWith(`_${tool}`) && tool.length > (longest?.length ?? 0)) longest = tool;
   }
   return longest;
 }
 
-export function resolveT3McpToolId(toolName: string | null | undefined): string | null {
-  const name = toolName == null ? null : resolveT3McpToolName(toolName);
-  return name !== null && Object.hasOwn(T3_MCP_TOOLS, name) ? name : null;
+export function resolveAdeMcpToolId(toolName: string | null | undefined): string | null {
+  const name = toolName == null ? null : resolveAdeMcpToolName(toolName);
+  return name !== null && Object.hasOwn(ADE_MCP_TOOLS, name) ? name : null;
 }
 
 type SummaryInput = Readonly<Record<string, unknown>>;
@@ -544,59 +545,59 @@ const asSummaryInput = (input: unknown): SummaryInput | undefined =>
 /** Action tools present each call as the single-purpose tool its action replaced. */
 const ACTION_TOOLS: Readonly<Record<string, (action: string) => string | undefined>> = {
   preview_act: (action) => `preview_${action}`,
-  t3_queue: (action) => `t3_queue_${action}`,
-  t3_pending_request: (action) => `t3_pending_request_${action}`,
-  t3_thread_transfer: (action) =>
-    ({ fork: "t3_thread_fork", merge_back: "t3_thread_merge_back", status: "t3_thread_transfers" })[
+  ade_queue: (action) => `ade_queue_${action}`,
+  ade_pending_request: (action) => `ade_pending_request_${action}`,
+  ade_thread_transfer: (action) =>
+    ({ fork: "ade_thread_fork", merge_back: "ade_thread_merge_back", status: "ade_thread_transfers" })[
       action
     ],
 };
 
 /** Pass the call's input so an action tool resolves to the labels and summary of its action. */
-export function resolveT3McpToolDefinition(
+export function resolveAdeMcpToolDefinition(
   toolName: string | null | undefined,
   input?: unknown,
-): T3McpToolDefinition | null {
-  const name = toolName == null ? null : resolveT3McpToolName(toolName);
-  if (name === null || !Object.hasOwn(T3_MCP_TOOLS, name)) return null;
+): AdeMcpToolDefinition | null {
+  const name = toolName == null ? null : resolveAdeMcpToolName(toolName);
+  if (name === null || !Object.hasOwn(ADE_MCP_TOOLS, name)) return null;
   const fields = asSummaryInput(input);
   if (name === "pull_request_list") {
     const query = fields?.query ?? asSummaryInput(fields?.args)?.query;
     if (typeof query === "string" && query.trim() !== "") return PULL_REQUEST_SEARCH;
   }
-  if (name === "t3_mcp_server_update" && fields?.server === null) return MCP_SERVER_REMOVE;
+  if (name === "ade_mcp_server_update" && fields?.server === null) return MCP_SERVER_REMOVE;
   const action = fields?.action;
   const actionTool = typeof action === "string" ? ACTION_TOOLS[name]?.(action) : undefined;
-  return actionTool !== undefined && Object.hasOwn(T3_MCP_TOOLS, actionTool)
-    ? T3_MCP_TOOLS[actionTool]!
-    : T3_MCP_TOOLS[name]!;
+  return actionTool !== undefined && Object.hasOwn(ADE_MCP_TOOLS, actionTool)
+    ? ADE_MCP_TOOLS[actionTool]!
+    : ADE_MCP_TOOLS[name]!;
 }
 
 /** Tools whose summary depends on which fields a call sets. */
 const ACTION_SUMMARIES: Readonly<
-  Record<string, (input: SummaryInput) => T3McpToolSummaryAction | undefined>
+  Record<string, (input: SummaryInput) => AdeMcpToolSummaryAction | undefined>
 > = {
-  t3_thread_configure: ({ modelSelection }) =>
+  ade_thread_configure: ({ modelSelection }) =>
     modelSelection === undefined ? "thread-configuration" : "thread-configure",
   schedule_task: ({ scheduledTaskId }) =>
     scheduledTaskId === undefined ? "schedule-create" : "schedule-update",
 };
 
-export function resolveT3McpSummaryAction(
+export function resolveAdeMcpSummaryAction(
   toolName: string | null | undefined,
   input: unknown,
-): T3McpToolSummaryAction | null {
-  const definition = resolveT3McpToolDefinition(toolName, input);
+): AdeMcpToolSummaryAction | null {
+  const definition = resolveAdeMcpToolDefinition(toolName, input);
   if (definition === null) return null;
-  const summarize = ACTION_SUMMARIES[resolveT3McpToolName(toolName!) ?? ""];
+  const summarize = ACTION_SUMMARIES[resolveAdeMcpToolName(toolName!) ?? ""];
   const fields = asSummaryInput(input);
   return (fields && summarize?.(fields)) ?? definition.summaryAction;
 }
 
-export function resolveT3McpToolPresentation(
+export function resolveAdeMcpToolPresentation(
   toolName: string | null | undefined,
   input?: unknown,
-): T3McpToolPresentation | null {
-  const definition = resolveT3McpToolDefinition(toolName, input);
-  return definition === null ? null : { displayName: definition.displayName, logo: "t3-code" };
+): AdeMcpToolPresentation | null {
+  const definition = resolveAdeMcpToolDefinition(toolName, input);
+  return definition === null ? null : { displayName: definition.displayName, logo: "ade" };
 }

@@ -39,7 +39,7 @@ export class ModelCatalog extends Context.Service<
     readonly bundled: (driverKind: ProviderDriverKind) => ProviderCatalog | undefined;
     readonly refreshInBackground: Effect.Effect<void>;
   }
->()("@t3tools/provider-core/server/ModelCatalog") {}
+>()("@ade/provider-core/server/ModelCatalog") {}
 
 export const catalogServerModel = (
   catalog: ProviderCatalog,

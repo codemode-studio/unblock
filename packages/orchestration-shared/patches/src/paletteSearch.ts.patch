@@ -1,0 +1,42 @@
+--- a/src/paletteSearch.ts
++++ b/src/paletteSearch.ts
+@@ -316,8 +316,8 @@ function matchToken(
+       field.wordStarts[index] ||
+       (ownBoundary ??= !ALPHANUMERIC.test(token[0]!) && !SYMBOL.test(token[0]!))
+     ) {
+-      // Whole when the match ends where a word ends: "t3c" is a prefix of
+-      // "ade", ".ts" whole in "index.ts" but a prefix in "parser.tsx".
++      // Whole when the match ends where a word ends: "v8c" is a prefix of
++      // "v8code", ".ts" whole in "index.ts" but a prefix in "parser.tsx".
+       const whole =
+         end >= field.text.length ||
+         (!marksContinueWord(field.text, end) &&
+@@ -346,7 +346,7 @@ function matchToken(
+     if (joined) return joined;
+   }
+   if ((best !== null && best.score > MID_WORD) || !typos || token.length < 3) return best;
+-  // Numbers skip typos to keep pull requests distinct. Words with digits ("ade") do not.
++  // Numbers skip typos to keep pull requests distinct. Words with digits ("v8code") do not.
+   if (LETTER.test(token)) {
+     const next = (at: number) => (field.accented ? skipAccents(field.text, at + 1) : at + 1);
+     for (let index = 0; index < field.text.length; index++) {
+@@ -389,7 +389,7 @@ function matchToken(
+ 
+ /**
+  * Short words followed by a short prefix are noise inside a title ("inth" in "in thread").
+- * Allow them at its start ("t3co"), before three letters ("gomod"), or a whole word ("vscode").
++ * Allow them at its start ("v8co"), before three letters ("gomod"), or a whole word ("vscode").
+  */
+ function matchJoinedWords(field: SearchField, token: string): TokenMatch | null {
+   const prefixEnd = (at: number, end: number, text: string) => {
+@@ -1400,8 +1400,8 @@ export interface SearchMatchHint {
+   readonly ranges: ReadonlyArray<SearchRange>;
+ }
+ 
+-// Most threads' branches start with the app's own worktree prefix ("ade/", and
+-// "ade/" before it, "ade-<hex>" when an "ade" branch blocks nested refs), so
++// Most threads' branches start with the app's own worktree prefix ("ade/", or
++// "ade-<hex>" when an "ade" branch blocks nested refs), so
+ // "ade connect" would match nearly every thread.
+ // Only before more text, so typing "ade/" does not empty the list for a keystroke.
+ const WORKTREE_BRANCH_PREFIX_PATTERN = new RegExp(

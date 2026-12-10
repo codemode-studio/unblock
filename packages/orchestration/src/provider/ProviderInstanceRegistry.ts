@@ -21,7 +21,7 @@ export class ProviderInstanceRegistry extends Context.Service<
     readonly streamChanges: Stream.Stream<void>;
     readonly subscribeChanges: Effect.Effect<PubSub.Subscription<void>, never, Scope.Scope>;
   }
->()("t3/provider/ProviderInstanceRegistry") {}
+>()("ade/provider/ProviderInstanceRegistry") {}
 
 export const layer = (instances: ReadonlyArray<ProviderInstance>) =>
   Layer.effect(

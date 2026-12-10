@@ -16,12 +16,12 @@ import type * as Effect from "effect/Effect";
  * keeps a fixed core set plus `tool_search` (with schemas) and `tool_call` (for clients that
  * freeze their toolbox per turn).
  */
-export const MCP_TOOL_EXPOSURE_HEADER = "t3-tool-exposure";
+export const MCP_TOOL_EXPOSURE_HEADER = "ade-tool-exposure";
 /** Sent on Codex's direct-only MCP registration so `tools/list` returns only its direct pair. */
-export const MCP_DIRECT_TOOLS_HEADER = "t3-direct-tools";
-export const CODEX_DIRECT_ONLY_T3_TOOLS = ["t3_thread_wait", "delegate_task"] as const;
-export const CODEX_DIRECT_ONLY_T3_TOOL_SET: ReadonlySet<string> = new Set(
-  CODEX_DIRECT_ONLY_T3_TOOLS,
+export const MCP_DIRECT_TOOLS_HEADER = "ade-direct-tools";
+export const CODEX_DIRECT_ONLY_ADE_TOOLS = ["ade_thread_wait", "delegate_task"] as const;
+export const CODEX_DIRECT_ONLY_ADE_TOOL_SET: ReadonlySet<string> = new Set(
+  CODEX_DIRECT_ONLY_ADE_TOOLS,
 );
 
 export type McpToolExposureMode = "deferred" | "deferred-proxy";
@@ -35,7 +35,7 @@ export function parseMcpToolExposureMode(
 
 /**
  * The user's tools for one thread, resolved from settings and the thread's overrides when the
- * session is prepared. Adapters add the servers next to `t3-code` and hide
+ * session is prepared. Adapters add the servers next to `ade` and hide
  * the skills where their provider can.
  */
 export interface McpProviderSessionTools {
@@ -72,7 +72,7 @@ export interface McpProviderSessionConfig {
   /** The user's servers and skill switches; absent means none. */
   readonly tools?: McpProviderSessionTools;
   /**
-   * Labs MCP gateway: whether T3 must sign this routed server in again before it can serve it.
+   * Labs MCP gateway: whether ADE must sign this routed server in again before it can serve it.
    * Its failed startup then gets a Sign in card, which a plain gateway refusal never shows.
    */
   readonly gatewaySignInRequired?: (server: string) => Effect.Effect<boolean>;

@@ -11,6 +11,88 @@
     "@t3tools/shared": "@ade/orchestration-shared",
     "@t3tools/provider-core": "@ade/provider-core"
   },
+  "renames": [
+    {
+      "from": "(?<![A-Za-z0-9])([Aa]) (?=[\"'`(]?[tT]3(?:[- ]?[cC]ode)?(?![A-Za-z0-9]))",
+      "to": "$1n "
+    },
+    {
+      "from": "@t3tools/contracts\\b",
+      "to": "@ade/orchestration-contracts"
+    },
+    {
+      "from": "@t3tools/shared\\b",
+      "to": "@ade/orchestration-shared"
+    },
+    {
+      "from": "@t3tools/provider-core\\b",
+      "to": "@ade/provider-core"
+    },
+    {
+      "from": "\\bt3(\\\\?\\.)codes\\b",
+      "to": "ade$1invalid"
+    },
+    {
+      "from": "T3[- ]Code",
+      "to": "ADE"
+    },
+    {
+      "from": "T3[-_]code",
+      "to": "ADE"
+    },
+    {
+      "from": "(?<![A-Za-z0-9])t3\\[-_ ?\\]\\??code",
+      "to": "ade"
+    },
+    {
+      "from": "(?<![A-Za-z0-9])t3[-_]code",
+      "to": "ade"
+    },
+    {
+      "from": "(?<![A-Za-z0-9])T3Tools(?=/)",
+      "to": "Ade"
+    },
+    {
+      "from": "(?<![A-Za-z0-9@])t3tools(?=/)",
+      "to": "ade"
+    },
+    {
+      "from": "T3Code",
+      "to": "Ade"
+    },
+    {
+      "from": "(?<![A-Za-z0-9])t3Code",
+      "to": "ade"
+    },
+    {
+      "from": "(?<!pingdotgg/)t3code",
+      "to": "ade"
+    },
+    {
+      "from": "(?<![A-Za-z0-9])T3CODE_|(?<![A-Za-z0-9])T3_CODE_|(?<![A-Za-z0-9])T3_",
+      "to": "ADE_"
+    },
+    {
+      "from": "(?<![A-Za-z0-9])t3(?=[A-Z])",
+      "to": "ade"
+    },
+    {
+      "from": "(?<=[a-z])T3(?![a-z0-9])",
+      "to": "Ade"
+    },
+    {
+      "from": "(?<![A-Za-z0-9])T3(?=[A-Z][a-z])",
+      "to": "Ade"
+    },
+    {
+      "from": "(?<![A-Za-z0-9_])T3(?! Tools)(?![A-Za-z0-9_])",
+      "to": "ADE"
+    },
+    {
+      "from": "(?<![A-Za-z0-9])t3(?![A-Za-z0-9])",
+      "to": "ade"
+    }
+  ],
   "files": [
     {
       "upstream": "packages/contracts/src/acpRegistry.test.ts",
@@ -20,6 +102,11 @@
     {
       "upstream": "packages/contracts/src/acpRegistry.ts",
       "local": "src/acpRegistry.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "packages/contracts/src/t3ProjectFile.ts",
+      "local": "src/adeProjectFile.ts",
       "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
     },
     {
@@ -151,7 +238,8 @@
     {
       "upstream": "packages/contracts/src/guestShare.ts",
       "local": "src/guestShare.ts",
-      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136",
+      "patch": "Says guest links need a relay ADE does not have yet, instead of naming upstream's Connect service."
     },
     {
       "upstream": "packages/contracts/src/index.ts",
@@ -181,7 +269,8 @@
     {
       "upstream": "packages/contracts/src/managedPolicy.ts",
       "local": "src/managedPolicy.ts",
-      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136",
+      "patch": "Names the relay a policy can turn off by what it does: ADE has no Connect service."
     },
     {
       "upstream": "packages/contracts/src/model.ts",
@@ -367,11 +456,6 @@
     {
       "upstream": "packages/contracts/src/speech.ts",
       "local": "src/speech.ts",
-      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
-    },
-    {
-      "upstream": "packages/contracts/src/t3ProjectFile.ts",
-      "local": "src/t3ProjectFile.ts",
       "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
     },
     {

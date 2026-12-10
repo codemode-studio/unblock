@@ -9,7 +9,7 @@ import * as Layer from "effect/Layer";
 export class ServerEnvironmentIdentity extends Context.Service<
   ServerEnvironmentIdentity,
   { readonly getEnvironmentId: Effect.Effect<EnvironmentId> }
->()("t3/environment/ServerEnvironment/ServerEnvironmentIdentity") {}
+>()("ade/environment/ServerEnvironment/ServerEnvironmentIdentity") {}
 
 export const layerIdentity = (environmentId: EnvironmentId) =>
   Layer.succeed(ServerEnvironmentIdentity, { getEnvironmentId: Effect.succeed(environmentId) });

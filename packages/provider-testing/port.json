@@ -10,6 +10,88 @@
     "@t3tools/contracts": "@ade/orchestration-contracts",
     "@t3tools/shared": "@ade/orchestration-shared"
   },
+  "renames": [
+    {
+      "from": "(?<![A-Za-z0-9])([Aa]) (?=[\"'`(]?[tT]3(?:[- ]?[cC]ode)?(?![A-Za-z0-9]))",
+      "to": "$1n "
+    },
+    {
+      "from": "@t3tools/contracts\\b",
+      "to": "@ade/orchestration-contracts"
+    },
+    {
+      "from": "@t3tools/shared\\b",
+      "to": "@ade/orchestration-shared"
+    },
+    {
+      "from": "@t3tools/provider-core\\b",
+      "to": "@ade/provider-core"
+    },
+    {
+      "from": "\\bt3(\\\\?\\.)codes\\b",
+      "to": "ade$1invalid"
+    },
+    {
+      "from": "T3[- ]Code",
+      "to": "ADE"
+    },
+    {
+      "from": "T3[-_]code",
+      "to": "ADE"
+    },
+    {
+      "from": "(?<![A-Za-z0-9])t3\\[-_ ?\\]\\??code",
+      "to": "ade"
+    },
+    {
+      "from": "(?<![A-Za-z0-9])t3[-_]code",
+      "to": "ade"
+    },
+    {
+      "from": "(?<![A-Za-z0-9])T3Tools(?=/)",
+      "to": "Ade"
+    },
+    {
+      "from": "(?<![A-Za-z0-9@])t3tools(?=/)",
+      "to": "ade"
+    },
+    {
+      "from": "T3Code",
+      "to": "Ade"
+    },
+    {
+      "from": "(?<![A-Za-z0-9])t3Code",
+      "to": "ade"
+    },
+    {
+      "from": "(?<!pingdotgg/)t3code",
+      "to": "ade"
+    },
+    {
+      "from": "(?<![A-Za-z0-9])T3CODE_|(?<![A-Za-z0-9])T3_CODE_|(?<![A-Za-z0-9])T3_",
+      "to": "ADE_"
+    },
+    {
+      "from": "(?<![A-Za-z0-9])t3(?=[A-Z])",
+      "to": "ade"
+    },
+    {
+      "from": "(?<=[a-z])T3(?![a-z0-9])",
+      "to": "Ade"
+    },
+    {
+      "from": "(?<![A-Za-z0-9])T3(?=[A-Z][a-z])",
+      "to": "Ade"
+    },
+    {
+      "from": "(?<![A-Za-z0-9_])T3(?! Tools)(?![A-Za-z0-9_])",
+      "to": "ADE"
+    },
+    {
+      "from": "(?<![A-Za-z0-9])t3(?![A-Za-z0-9])",
+      "to": "ade"
+    }
+  ],
   "files": [
     {
       "upstream": "packages/provider-testing/src/replayGate.ts",

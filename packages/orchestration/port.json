@@ -15,6 +15,88 @@
     "@t3tools/provider-testing": "@ade/provider-testing",
     "effect-codex-app-server": "@ade/effect-codex-app-server"
   },
+  "renames": [
+    {
+      "from": "(?<![A-Za-z0-9])([Aa]) (?=[\"'`(]?[tT]3(?:[- ]?[cC]ode)?(?![A-Za-z0-9]))",
+      "to": "$1n "
+    },
+    {
+      "from": "@t3tools/contracts\\b",
+      "to": "@ade/orchestration-contracts"
+    },
+    {
+      "from": "@t3tools/shared\\b",
+      "to": "@ade/orchestration-shared"
+    },
+    {
+      "from": "@t3tools/provider-core\\b",
+      "to": "@ade/provider-core"
+    },
+    {
+      "from": "\\bt3(\\\\?\\.)codes\\b",
+      "to": "ade$1invalid"
+    },
+    {
+      "from": "T3[- ]Code",
+      "to": "ADE"
+    },
+    {
+      "from": "T3[-_]code",
+      "to": "ADE"
+    },
+    {
+      "from": "(?<![A-Za-z0-9])t3\\[-_ ?\\]\\??code",
+      "to": "ade"
+    },
+    {
+      "from": "(?<![A-Za-z0-9])t3[-_]code",
+      "to": "ade"
+    },
+    {
+      "from": "(?<![A-Za-z0-9])T3Tools(?=/)",
+      "to": "Ade"
+    },
+    {
+      "from": "(?<![A-Za-z0-9@])t3tools(?=/)",
+      "to": "ade"
+    },
+    {
+      "from": "T3Code",
+      "to": "Ade"
+    },
+    {
+      "from": "(?<![A-Za-z0-9])t3Code",
+      "to": "ade"
+    },
+    {
+      "from": "(?<!pingdotgg/)t3code",
+      "to": "ade"
+    },
+    {
+      "from": "(?<![A-Za-z0-9])T3CODE_|(?<![A-Za-z0-9])T3_CODE_|(?<![A-Za-z0-9])T3_",
+      "to": "ADE_"
+    },
+    {
+      "from": "(?<![A-Za-z0-9])t3(?=[A-Z])",
+      "to": "ade"
+    },
+    {
+      "from": "(?<=[a-z])T3(?![a-z0-9])",
+      "to": "Ade"
+    },
+    {
+      "from": "(?<![A-Za-z0-9])T3(?=[A-Z][a-z])",
+      "to": "Ade"
+    },
+    {
+      "from": "(?<![A-Za-z0-9_])T3(?! Tools)(?![A-Za-z0-9_])",
+      "to": "ADE"
+    },
+    {
+      "from": "(?<![A-Za-z0-9])t3(?![A-Za-z0-9])",
+      "to": "ade"
+    }
+  ],
   "files": [
     {
       "upstream": "apps/server/src/attachmentPaths.ts",
@@ -125,7 +207,7 @@
       "upstream": "apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts",
       "local": "src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts",
       "commit": "c3c0c17bf48d490379badcf65b8960048fc29136",
-      "patch": "Drops the read-only allowlist case (1 case): it reads T3 Code's MCP toolkits, which are not in this build."
+      "patch": "Drops the read-only allowlist case (1 case): it reads upstream's MCP toolkits, which are not in this build."
     },
     {
       "upstream": "apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.testkit.ts",
@@ -341,7 +423,8 @@
     {
       "upstream": "apps/server/src/orchestration-v2/Orchestrator.ts",
       "local": "src/orchestration-v2/Orchestrator.ts",
-      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136",
+      "patch": "Titles a feedback request as a report: ADE has no team inbox it goes to."
     },
     {
       "upstream": "apps/server/src/orchestration-v2/PendingSettleScripts.test.ts",
@@ -2157,7 +2240,8 @@
     {
       "upstream": "apps/server/src/os-jank.ts",
       "local": "src/os-jank.ts",
-      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136",
+      "patch": "Drops resolveBaseDir: its default, ~/.ade after the renames, is the kernel's home; a host always passes the orchestration folder."
     },
     {
       "upstream": "apps/server/src/persistence/DatabaseMigrationProgress.ts",

@@ -9,6 +9,6 @@ import * as Layer from "effect/Layer";
 export class ScheduledTaskService extends Context.Service<
   ScheduledTaskService,
   { readonly deleteForThread: (threadId: ThreadId) => Effect.Effect<void> }
->()("t3/scheduledTasks/ScheduledTaskService") {}
+>()("ade/scheduledTasks/ScheduledTaskService") {}
 
 export const layer = Layer.succeed(ScheduledTaskService, { deleteForThread: () => Effect.void });

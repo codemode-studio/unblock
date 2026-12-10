@@ -7,7 +7,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   commandIndicatesFailure,
   compactDynamicToolOutput,
-  compactT3McpToolOutput,
+  compactAdeMcpToolOutput,
   mcpToolResultOutput,
   SEND_TO_USER_MAX_LENGTH,
   sentMessageFromToolItem,
@@ -16,7 +16,7 @@ import {
 } from "./toolOutput.ts";
 
 describe("compactDynamicToolOutput", () => {
-  it("extracts IDs through the MCP result envelopes used by T3 summaries", () => {
+  it("extracts IDs through the MCP result envelopes used by ADE summaries", () => {
     const metadata = { threadId: "thread-1", messageId: "message-1" };
     const json = JSON.stringify({ ...metadata, response: "Private response body" });
     for (const value of [
@@ -40,18 +40,18 @@ describe("compactDynamicToolOutput", () => {
     // OpenCode 2 Code Mode reports a script's nested send_to_user call as one `execute` item.
     const output = JSON.stringify({ sentMessage: "Draft", message: "Shown to the user." });
     expect(sentMessageFromToolItem({ toolName: "execute", output })).toBe("Draft");
-    expect(compactT3McpToolOutput("t3-code.send_to_user", output)).toEqual({
+    expect(compactAdeMcpToolOutput("ade.send_to_user", output)).toEqual({
       sentMessage: "Draft",
     });
     expect(
-      compactT3McpToolOutput("t3-code.preview_recording_stop", {
+      compactAdeMcpToolOutput("ade.preview_recording_stop", {
         structuredContent: { id: "thread-rec-1", path: "/tmp/rec.webm" },
       }),
     ).toEqual({ id: "thread-rec-1" });
     expect(
-      compactT3McpToolOutput("t3-code.preview_recording_stop", { isError: true, id: "ignored" }),
+      compactAdeMcpToolOutput("ade.preview_recording_stop", { isError: true, id: "ignored" }),
     ).toEqual({ isError: true });
-    expect(compactT3McpToolOutput("other.send_to_user", output)).toBeUndefined();
+    expect(compactAdeMcpToolOutput("other.send_to_user", output)).toBeUndefined();
   });
 
   it("keeps explicit envelope failure while dropping error text and arbitrary output", () => {

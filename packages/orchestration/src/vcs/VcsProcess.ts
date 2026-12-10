@@ -9,7 +9,7 @@ export const GIT_INDEX_LOCKED_DETAIL =
   "Git's index is locked. Wait for other Git operations to finish, then try again.";
 
 export class VcsProcess extends Context.Service<VcsProcess, Record<never, never>>()(
-  "t3/vcs/VcsProcess",
+  "ade/vcs/VcsProcess",
 ) {}
 
 export const layer = Layer.succeed(VcsProcess, {});

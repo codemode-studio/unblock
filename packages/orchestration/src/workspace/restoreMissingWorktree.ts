@@ -60,7 +60,7 @@ export class ThreadWorktreeRestore extends Context.Service<
       options: { readonly recreated: boolean },
     ) => Effect.Effect<A | undefined, E, R>;
   }
->()("t3/workspace/restoreMissingWorktree/ThreadWorktreeRestore") {}
+>()("ade/workspace/restoreMissingWorktree/ThreadWorktreeRestore") {}
 
 export const layerThreadWorktreeRestore = Layer.succeed(ThreadWorktreeRestore, {
   restore: () => Effect.void,

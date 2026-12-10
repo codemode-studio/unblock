@@ -5,7 +5,7 @@ import * as Context from "effect/Context";
 import * as Layer from "effect/Layer";
 
 export class VcsProjectConfig extends Context.Service<VcsProjectConfig, Record<never, never>>()(
-  "t3/vcs/VcsProjectConfig",
+  "ade/vcs/VcsProjectConfig",
 ) {}
 
 export const layer = Layer.succeed(VcsProjectConfig, {});

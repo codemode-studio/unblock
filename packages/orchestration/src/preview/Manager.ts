@@ -9,6 +9,6 @@ import * as Layer from "effect/Layer";
 export class PreviewManager extends Context.Service<
   PreviewManager,
   { readonly close: (input: PreviewCloseInput) => Effect.Effect<void> }
->()("t3/preview/Manager/PreviewManager") {}
+>()("ade/preview/Manager/PreviewManager") {}
 
 export const layer = Layer.succeed(PreviewManager, { close: () => Effect.void });

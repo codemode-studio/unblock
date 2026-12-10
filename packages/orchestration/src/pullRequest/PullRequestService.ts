@@ -14,6 +14,6 @@ export class PullRequestService extends Context.Service<
       options?: { readonly pushed?: boolean },
     ) => Effect.Effect<void>;
   }
->()("t3/pullRequest/PullRequestService") {}
+>()("ade/pullRequest/PullRequestService") {}
 
 export const layer = Layer.succeed(PullRequestService, { refreshAfterTurn: () => Effect.void });

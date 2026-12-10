@@ -1,0 +1,11 @@
+--- a/src/server/instanceEnvironment.test.ts
++++ b/src/server/instanceEnvironment.test.ts
+@@ -80,7 +80,7 @@ describe("mergeProviderInstanceEnvironment", () => {
+       }),
+   );
+ 
+-  const appDir = "/tmp/.mount_T3-CodXXXX";
++  const appDir = "/tmp/.mount_ADE-XXXXXX";
+   const systemLibraryPath = "/home/ada/lib:/home/ada/.local/lib";
+   it.effect.each([
+     {

@@ -26,7 +26,7 @@ export class VcsStatusBroadcaster extends Context.Service<
       cwd: string,
     ) => Effect.Effect<VcsStatusRemoteResult | null, GitManagerServiceError>;
   }
->()("t3/vcs/VcsStatusBroadcaster") {}
+>()("ade/vcs/VcsStatusBroadcaster") {}
 
 const unavailable = (operation: string, cwd: string) =>
   Effect.fail(

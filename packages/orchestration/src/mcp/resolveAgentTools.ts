@@ -58,7 +58,7 @@ const byName = (left: { readonly name: string }, right: { readonly name: string 
 /**
  * What a thread's sessions get, for a client to show. Skills come from the
  * providers' own scans; one a provider's config already turns off is left out,
- * since T3 can only add "off" rules.
+ * since ADE can only add "off" rules.
  */
 export function listAgentTools(input: {
   readonly settings: ServerSettings;

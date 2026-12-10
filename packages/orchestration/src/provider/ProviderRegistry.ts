@@ -5,7 +5,7 @@ import * as Context from "effect/Context";
 import * as Layer from "effect/Layer";
 
 export class ProviderRegistry extends Context.Service<ProviderRegistry, Record<never, never>>()(
-  "t3/provider/ProviderRegistry",
+  "ade/provider/ProviderRegistry",
 ) {}
 
 export const layer = Layer.succeed(ProviderRegistry, {});

@@ -1,0 +1,11 @@
+--- a/src/managedPolicy.ts
++++ b/src/managedPolicy.ts
+@@ -216,7 +216,7 @@ export function clampManagedRuntimeMode(
+ 
+ const CAPABILITY_LABELS = {
+   remoteClients: "connecting from other devices",
+-  connect: "ADE Connect",
++  connect: "connecting through a relay",
+   webhookTasks: "webhook tasks",
+   browserCookieImport: "importing browser cookies",
+   previewTunnel: "opening this machine's local servers on other devices",

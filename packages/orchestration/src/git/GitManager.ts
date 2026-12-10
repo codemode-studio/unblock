@@ -5,7 +5,7 @@ import * as Context from "effect/Context";
 import * as Layer from "effect/Layer";
 
 export class GitManager extends Context.Service<GitManager, Record<never, never>>()(
-  "t3/git/GitManager",
+  "ade/git/GitManager",
 ) {}
 
 export const layer = Layer.succeed(GitManager, {});

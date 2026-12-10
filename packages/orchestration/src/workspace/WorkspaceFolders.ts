@@ -31,7 +31,7 @@ export class WorkspaceFolders extends Context.Service<
       readonly folders: ReadonlyArray<ThreadFolder>;
     }) => Effect.Effect<ReadonlyArray<ThreadFolder>, WorkspaceFoldersError>;
   }
->()("t3/workspace/WorkspaceFolders") {}
+>()("ade/workspace/WorkspaceFolders") {}
 
 export const parseGitmodulesPaths = (_text: string): ReadonlyArray<string> => [];
 

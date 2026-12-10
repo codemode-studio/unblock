@@ -25,7 +25,7 @@ export class McpGateway extends Context.Service<
     readonly forgetThread: (threadId: ThreadId) => Effect.Effect<void>;
     readonly revokeCredential: (credentialId: string) => Effect.Effect<void>;
   }
->()("t3/mcp/McpGateway") {}
+>()("ade/mcp/McpGateway") {}
 
 export const layer = Layer.succeed(McpGateway, {
   route: ({ tools }) => Effect.succeed(tools),

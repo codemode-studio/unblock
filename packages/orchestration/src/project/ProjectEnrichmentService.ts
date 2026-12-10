@@ -14,7 +14,7 @@ export class ProjectEnrichmentService extends Context.Service<
     ) => Effect.Effect<RepositoryIdentity | null>;
     readonly refreshRepositoryIdentity: (workspaceRoot: string) => Effect.Effect<void>;
   }
->()("t3/project/ProjectEnrichmentService") {}
+>()("ade/project/ProjectEnrichmentService") {}
 
 export const layer = Layer.succeed(ProjectEnrichmentService, {
   readRepositoryIdentity: () => Effect.succeed(null),

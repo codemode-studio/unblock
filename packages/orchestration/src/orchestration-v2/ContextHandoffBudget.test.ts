@@ -91,7 +91,7 @@ const handoff: OrchestrationV2ContextHandoff = {
   summaryText: "",
   history: {
     messages,
-    coverage: "Historical context; retrieve thread:handoff with t3_thread_read.",
+    coverage: "Historical context; retrieve thread:handoff with ade_thread_read.",
     omittedItems: 0,
   },
   createdByProviderInstanceId: null,

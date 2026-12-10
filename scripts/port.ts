@@ -10,9 +10,15 @@ interface Entry {
   patch?: string;
 }
 
+interface Rename {
+  from: string;
+  to: string;
+}
+
 interface Manifest {
   upstream: { name: string; url: string; notice: string; license: string; clone: string };
   specifiers: Record<string, string>;
+  renames?: Rename[];
   files: Entry[];
   standins?: Omit<Entry, "patch">[];
 }
@@ -125,6 +131,15 @@ const rewriteSpecifiers = (text: string, table: Record<string, string>, source: 
 
 const BARREL_EXPORT = /^export .* from "(\.\/[^"]+)";?$/;
 
+const applyRenames = (text: string, renames: Rename[] = []) =>
+  renames.reduce((out, rule) => out.replace(new RegExp(rule.from, "g"), rule.to), text);
+
+const renamedLocal = (l: Loaded, e: Entry) =>
+  path.posix.join(
+    path.posix.dirname(e.local),
+    applyRenames(path.posix.basename(e.upstream), l.manifest.renames),
+  );
+
 const filterBarrel = (text: string, barrel: Entry, m: Manifest) => {
   const ported = new Set(m.files.map((e) => e.upstream));
   const dir = path.posix.dirname(barrel.upstream);
@@ -162,7 +177,8 @@ const build = (l: Loaded, e: Entry, commit: string) => {
   let text = git(cloneOf(l.manifest), ["show", `${commit}:${e.upstream}`]);
   if (isBarrel(e)) text = filterBarrel(text, e, l.manifest);
   const transformed = isSource(e)
-    ? header(l, e.upstream, commit) + rewriteSpecifiers(text, l.manifest.specifiers, e.upstream)
+    ? header(l, e.upstream, commit) +
+      applyRenames(rewriteSpecifiers(text, l.manifest.specifiers, e.upstream), l.manifest.renames)
     : text;
   return e.patch === undefined ? transformed : applyPatch(l, e, transformed);
 };
@@ -211,7 +227,8 @@ const add = (paths: string[]) => {
     const dir =
       flags.to === undefined ? inferDir(loaded, upstreamPath) : path.resolve(root, flags.to);
     const l = manifestFor(loaded, dir);
-    const local = path.relative(l.dir, path.join(dir, path.posix.basename(upstreamPath)));
+    const name = applyRenames(path.posix.basename(upstreamPath), l.manifest.renames);
+    const local = path.relative(l.dir, path.join(dir, name));
     const e = {
       upstream: upstreamPath,
       local: local.split(path.sep).join("/"),
@@ -262,7 +279,9 @@ const verify = () => {
       let problem: string | undefined;
       try {
         const expected = build(l, e, e.commit);
-        if (!fs.existsSync(file)) problem = "missing";
+        if (renamedLocal(l, e) !== e.local)
+          problem = `the renames name it ${path.posix.basename(renamedLocal(l, e))}`;
+        else if (!fs.existsSync(file)) problem = "missing";
         else if (read(file) !== expected)
           problem = "differs from upstream after the transform and its patch";
       } catch (error) {
@@ -343,6 +362,13 @@ const update = (files: string[], to: string | undefined) => {
   }
   if (failures.length > 0) throw new PortError(`Nothing was updated.\n${failures.join("\n")}`);
   for (const { l, e, commit, text } of writes) {
+    const local = renamedLocal(l, e);
+    if (local !== e.local) {
+      const moved = { ...e, local };
+      fs.rmSync(localPath(l, e), { force: true });
+      if (e.patch !== undefined) fs.renameSync(patchPath(l, e), patchPath(l, moved));
+      e.local = local;
+    }
     fs.writeFileSync(localPath(l, e), text);
     e.commit = commit;
     console.log(`updated ${rel(localPath(l, e))} to ${commit}`);

@@ -31,7 +31,7 @@ export class ProjectService extends Context.Service<
       options?: { readonly includeDeleted?: boolean },
     ) => Effect.Effect<Option.Option<Project>, ProjectOperationError>;
   }
->()("t3/project/ProjectService") {}
+>()("ade/project/ProjectService") {}
 
 const toProject = (row: ProjectStore.ProjectRow): Project => ({
   id: row.projectId,

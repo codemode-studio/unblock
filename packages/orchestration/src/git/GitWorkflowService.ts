@@ -26,7 +26,7 @@ export class GitWorkflowService extends Context.Service<
       readonly worktreePath: string;
     }) => Effect.Effect<void, GitCommandError>;
   }
->()("t3/git/GitWorkflowService") {}
+>()("ade/git/GitWorkflowService") {}
 
 export const layer = Layer.succeed(GitWorkflowService, {
   createWorktree: (input) =>

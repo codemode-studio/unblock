@@ -30,7 +30,7 @@ export class GitVcsDriver extends Context.Service<
       refName: string,
     ) => Effect.Effect<string | null, GitCommandError>;
   }
->()("t3/vcs/GitVcsDriver") {}
+>()("ade/vcs/GitVcsDriver") {}
 
 export const layer = Layer.succeed(GitVcsDriver, {
   execute: (input) =>

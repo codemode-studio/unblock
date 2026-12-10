@@ -36,7 +36,7 @@ export class TaskFolders extends Context.Service<
       readonly recreate: (checkout: TaskFolderCheckout) => Effect.Effect<void, E>;
     }) => Effect.Effect<void, TaskFolderError | E>;
   }
->()("t3/workspace/TaskFolders") {}
+>()("ade/workspace/TaskFolders") {}
 
 export const projectCommandsForLink = (
   origin: OrchestrationV2LinkOrigin | undefined,

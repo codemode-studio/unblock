@@ -10,4 +10,4 @@ export class NativeTelemetryClient extends Context.Service<
   {
     readonly processIdentities?: Effect.Effect<ReadonlyArray<ResourceMonitorProcessTableEntry>>;
   }
->()("t3/resourceTelemetry/NativeTelemetryClient") {}
+>()("ade/resourceTelemetry/NativeTelemetryClient") {}

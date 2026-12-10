@@ -51,7 +51,7 @@ export class ProjectSetupScriptRunner extends Context.Service<
       input: ProjectSetupScriptRunnerInput,
     ) => Effect.Effect<ProjectSetupScriptRunnerResult>;
   }
->()("t3/project/ProjectSetupScriptRunner") {}
+>()("ade/project/ProjectSetupScriptRunner") {}
 
 export const layer = Layer.succeed(ProjectSetupScriptRunner, {
   runForThread: () => Effect.succeed({ status: "no-script" }),

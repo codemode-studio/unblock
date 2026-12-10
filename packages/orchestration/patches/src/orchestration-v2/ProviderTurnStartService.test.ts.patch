@@ -51,7 +51,7 @@
  
 +describe.skip("Needs worktree recreation (ThreadWorktreeRestore, Git), which is not in this build.", () => {
  it.each([
-   { label: "directly in the scratch root", folder: "/tmp/t3-home/scratch/notes", recreated: true },
+   { label: "directly in the scratch root", folder: "/tmp/ade-home/scratch/notes", recreated: true },
    {
 @@ -527,6 +534,7 @@ it.each([
    );

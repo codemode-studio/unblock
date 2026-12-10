@@ -9,7 +9,7 @@ import * as Layer from "effect/Layer";
 export class TextGeneration extends Context.Service<
   TextGeneration,
   Pick<ProviderTextGeneration, "generateThreadTitle">
->()("t3/textGeneration/TextGeneration") {}
+>()("ade/textGeneration/TextGeneration") {}
 
 export const layer = Layer.succeed(TextGeneration, {
   generateThreadTitle: () => Effect.succeed({ title: "New thread" }),

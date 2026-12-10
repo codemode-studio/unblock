@@ -19,7 +19,7 @@ export class ServerSettingsService extends Context.Service<
     readonly managedPolicy?: ManagedPolicySummary | undefined;
     readonly getSettings: Effect.Effect<ServerSettings, ServerSettingsError>;
   }
->()("t3/serverSettings/ServerSettingsService") {}
+>()("ade/serverSettings/ServerSettingsService") {}
 
 export const layerTest = (
   overrides: DeepPartial<ServerSettings> = {},

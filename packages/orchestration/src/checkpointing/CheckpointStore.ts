@@ -92,7 +92,7 @@ export class CheckpointStore extends Context.Service<
       input: DeleteCheckpointRefsInput,
     ) => Effect.Effect<void, CheckpointStoreError>;
   }
->()("t3/checkpointing/CheckpointStore") {}
+>()("ade/checkpointing/CheckpointStore") {}
 
 const unsupported = (operation: string) =>
   Effect.fail(

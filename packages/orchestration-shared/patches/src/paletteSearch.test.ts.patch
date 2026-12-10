@@ -1,0 +1,22 @@
+--- a/src/paletteSearch.test.ts
++++ b/src/paletteSearch.test.ts
+@@ -267,8 +267,8 @@ describe("scoreThreadSearch", () => {
+       [],
+     );
+     // Words with digits still forgive one.
+-    expect(rankTitles("t3coed", [thread("ade perf audit"), thread("Other")])).toEqual([
+-      "ade perf audit",
++    expect(rankTitles("v8coed", [thread("v8code perf audit"), thread("Other")])).toEqual([
++      "v8code perf audit",
+     ]);
+     expect(rankTitles("oath2", [thread("Fix oauth2 redirect")])).toEqual(["Fix oauth2 redirect"]);
+     // A typo beats a mid-word accident: "ilde" is "idle", not the middle of "Builder".
+@@ -508,7 +508,7 @@ describe("scoreThreadSearch with heavy use and loose input", () => {
+       ],
+     });
+     for (const query of [
+-      "ade#22889",
++      "t3code#22889",
+       "github.com/pingdotgg/t3code/pull/22889",
+       "https://github.com/pingdotgg/t3code/pull/22889/files",
+       "5fe6f59c",

@@ -33,7 +33,7 @@ export interface McpSessionRegistryShape {
 export class McpSessionRegistry extends Context.Service<
   McpSessionRegistry,
   McpSessionRegistryShape
->()("t3/mcp/McpSessionRegistry") {}
+>()("ade/mcp/McpSessionRegistry") {}
 
 export const touchActiveMcpThread = (_threadId: ThreadId): Effect.Effect<void> => Effect.void;
 

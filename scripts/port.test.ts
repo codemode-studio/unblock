@@ -233,6 +233,70 @@ describe("port", () => {
     expect(port("status", "--against", next).out).toContain("  stand-in");
   });
 
+  it("renames contents and file names, and treats a changed rule as drift until files are updated", () => {
+    const head = commitUpstream({
+      "packages/shared/src/t3Tools.ts": [
+        `import { b } from "@t3tools/contracts";`,
+        `// T3 Code stores this under T3CODE_HOME, see https://example.com/fake/t3code.`,
+        `export const T3_LABEL = "t3-tools";`,
+        "",
+      ].join("\n"),
+      "packages/shared/src/fixture.ndjson": `{"name":"t3-tools"}\n`,
+    });
+    const withRenames = (product: string, prefix: string) => {
+      const manifest = JSON.parse(local("packages/demo/port.json"));
+      manifest.renames = [
+        { from: "T3 Code", to: product },
+        { from: "(?<!fake/)t3code", to: "demo" },
+        { from: "T3CODE_|T3_", to: "DEMO_" },
+        { from: "(?<![A-Za-z0-9])t3(?=-|[A-Z])", to: prefix },
+      ];
+      write(path.join(repo, "packages/demo/port.json"), JSON.stringify(manifest));
+    };
+    withRenames("Demo", "demo");
+
+    expect(
+      port(
+        "add",
+        "packages/shared/src/t3Tools.ts",
+        "packages/shared/src/fixture.ndjson",
+        "--to",
+        "packages/demo/src/shared",
+      ).code,
+    ).toBe(0);
+    expect(local("packages/demo/src/shared/demoTools.ts")).toBe(
+      [
+        "// Ported from Fake (https://example.com/fake), packages/shared/src/t3Tools.ts",
+        `// at commit ${head}.`,
+        "// Copyright (c) 2026 Fake. MIT License: see packages/demo/LICENSE-FAKE.",
+        "",
+        `import { b } from "@demo/pkg/contract";`,
+        `// Demo stores this under DEMO_HOME, see https://example.com/fake/t3code.`,
+        `export const DEMO_LABEL = "demo-tools";`,
+        "",
+      ].join("\n"),
+    );
+    expect(local("packages/demo/src/shared/fixture.ndjson")).toBe(`{"name":"t3-tools"}\n`);
+    expect(port("verify").code).toBe(0);
+
+    withRenames("Other", "demo");
+    const drifted = port("verify");
+    expect(drifted.code).toBe(1);
+    expect(drifted.out).toContain("drifted packages/demo/src/shared/demoTools.ts");
+
+    withRenames("Other", "other");
+    expect(port("verify").out).toContain(
+      "drifted packages/demo/src/shared/demoTools.ts: the renames name it otherTools.ts",
+    );
+
+    expect(port("update", "packages/demo/src/shared/demoTools.ts", "--to", head).code).toBe(0);
+    expect(fs.existsSync(path.join(repo, "packages/demo/src/shared/demoTools.ts"))).toBe(false);
+    expect(local("packages/demo/src/shared/otherTools.ts")).toContain(
+      `// Other stores this under DEMO_HOME`,
+    );
+    expect(port("verify").code).toBe(0);
+  });
+
   it("skips verify when the upstream clone is absent", () => {
     port("add", "packages/contracts/src/a.ts", "--to", "packages/demo/src/contract");
     fs.rmSync(upstream, { recursive: true });

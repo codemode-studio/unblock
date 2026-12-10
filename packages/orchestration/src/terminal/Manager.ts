@@ -13,6 +13,6 @@ export class TerminalManager extends Context.Service<
       readonly deleteHistory?: boolean;
     }) => Effect.Effect<void>;
   }
->()("t3/terminal/Manager/TerminalManager") {}
+>()("ade/terminal/Manager/TerminalManager") {}
 
 export const layer = Layer.succeed(TerminalManager, { close: () => Effect.void });

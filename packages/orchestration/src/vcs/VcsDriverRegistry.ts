@@ -5,7 +5,7 @@ import * as Context from "effect/Context";
 import * as Layer from "effect/Layer";
 
 export class VcsDriverRegistry extends Context.Service<VcsDriverRegistry, Record<never, never>>()(
-  "t3/vcs/VcsDriverRegistry",
+  "ade/vcs/VcsDriverRegistry",
 ) {}
 
 export const layer = Layer.succeed(VcsDriverRegistry, {});

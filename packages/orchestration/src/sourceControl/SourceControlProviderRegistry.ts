@@ -17,7 +17,7 @@ export class SourceControlProviderRegistry extends Context.Service<
       readonly cwd: string;
     }) => Effect.Effect<never, SourceControlProviderError>;
   }
->()("t3/sourceControl/SourceControlProviderRegistry") {}
+>()("ade/sourceControl/SourceControlProviderRegistry") {}
 
 export const layer = Layer.succeed(SourceControlProviderRegistry, {
   resolveLink: () => Effect.undefined,

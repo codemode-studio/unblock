@@ -18,7 +18,7 @@ export class ProviderAuthService extends Context.Service<
       readonly sentByPerson: boolean;
     }) => Effect.Effect<boolean, ProviderSetupError>;
   }
->()("t3/provider/ProviderAuthService") {}
+>()("ade/provider/ProviderAuthService") {}
 
 export const layer = Layer.succeed(ProviderAuthService, {
   tryHandlePromptCommand: () => Effect.succeed(false),
