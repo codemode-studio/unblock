@@ -186,7 +186,9 @@ comes from. Any of them can be modified.
 - **A required extension says so** with `"required": true` in its
   `extension.json`. The host honors that only from the built-in source, so
   nothing installed can make itself permanent, and the kernel still knows no
-  feature by name.
+  feature by name. Not built yet: `ExtensionManifest` has no `required`, so a
+  space extension can still replace `machines` (unloading it closes the
+  listener and every device's connection, which its tests use).
 - **Built in** is every other extension that ships with the app. Its manifest
   says whether it starts on (the agents, `github`, `tailscale`, `terminal`) or
   off until the user asks for it (another code host, a language). Asking for
@@ -278,10 +280,10 @@ yield * Command.handle(Greet, ({ name }, caller) => Effect.succeed({ message: `H
 - A command's id starts with its extension's id, so two extensions cannot
   claim the same one.
 - Every invocation carries a `Caller`: who (a person, an agent, an extension,
-  an automation, a bot, another kernel), in which space, from which thread and
-  machine, with which scopes.
-  Scopes only narrow. `access` plus the caller decides whether approval is
-  needed.
+  an automation, a bot, another kernel), at which level, in which space, from
+  which thread, on which machine the work runs (`machine`), and, for a remote
+  connection, the paired device it proved it is (`device`). A level only
+  narrows. `access` plus the caller decides whether approval is needed.
 - A handler is a service call. Transports decode, call one command and map
   errors. No logic lives in an RPC handler or an MCP tool.
 
@@ -506,16 +508,21 @@ export class KernelRpcs extends RpcGroup.make(
 
 - The set is fixed and small. Extensions add commands and streams, never RPCs.
 - Two transports carry it. A WebSocket at `/ws` serves the app on every
-  platform and other kernels. A Unix socket serves the `ade` command and local
-  agents, with the file's permissions as the credential. It lives in the
+  platform, the `ade` command on another computer and other kernels; it is a
+  listener of its own, off until `machines.listen` turns it on, bound to
+  127.0.0.1 by default, with TLS 1.3 inside it (see Getting access). The MCP
+  HTTP server never leaves loopback. A Unix socket serves the `ade` command
+  and local agents, with the file's permissions as the credential. It lives in the
   user's runtime folder under a name made from the home's real path, because a
   socket's path may be at most 107 bytes. That folder must be a real folder
   owned by the user with mode 700; the kernel and every client check it and
   refuse otherwise.
 - **Each transport sets a ceiling for its callers,** and there is no default.
-  The Unix socket's is the local user at full access. A caller sent by a
-  client can only lower the level, and the identity a client claims counts
-  only on the local user's transport.
+  The Unix socket's is the local user at full access. On the WebSocket the
+  ceiling is per connection: the device's level, as
+  `{ who: "person", level, device }`, and changing it ends the connection. A
+  caller sent by a client can only lower the level, and the identity a client
+  claims counts only on the local user's transport.
 - **The kernel's HTTP server** listens on 127.0.0.1 only, on a free port
   chosen at start, and is a service the host provides (`apps/cli` gives it
   Node's). Its ceiling for a request is the caller of the bearer token the
@@ -564,7 +571,10 @@ export class KernelRpcs extends RpcGroup.make(
   the fixed level of a hand-added `ade mcp`. What the agent is told says only
   that it works in a thread and that `ade` gives it the app's commands.
 - `ade` is a plain command, not a terminal interface: `ade serve`,
-  `ade run <command>`, `ade ext list`, `ade open`. It lists and calls commands,
+  `ade run <command>`, `ade watch <stream>`, `ade ext list`, `ade pair`,
+  `ade approve`, `ade connect`, `ade open`. `--machine <alias|address>` (or
+  `ADE_MACHINE`) points `run`, `watch`, `ext list`, `mcp`, `pair` and `approve`
+  at a paired machine; what they print is the same. It lists and calls commands,
   so it never falls behind the app or MCP. No terminal interface is planned.
 - An agent outside the app (Claude Code in a terminal) uses `ade mcp` or
   `ade run`. This is how "ask any agent to change the ADE" works.
@@ -1090,8 +1100,27 @@ spaces exist to keep those apart.
 ## Machines
 
 A machine is a computer running a kernel; T3 Code calls it an environment.
-Each has an id it generates once. The `machines` extension owns everything in
-this section.
+Its id is its kernel's public key (`ed25519:` and the raw key in base64url),
+from `<home>/identity/kernel.key`, made on first start. `threads` still keeps
+an id of its own (`machine:<uuid>` in its data folder), which is what
+`Caller.machine` names; it moves to the key with handoff, because changing it
+changes stored threads.
+
+Who does what:
+
+- **The kernel** owns this machine's key, the paired devices, pairing codes
+  and requests, the decision to accept or refuse each connection, and every
+  live connection, in `Devices` (`packages/kernel`). The gate holds when no
+  extension is loaded or one fails to reload.
+- **The `machines` extension** owns the commands, the `machines.access`
+  stream, the `machines.listen` and `machines.name` settings, and the listener's
+  lifetime. It reaches the kernel through the SDK's `Machine` service, whose
+  `id` is free to every extension and whose `listen`, `devices`, `requests`,
+  `access`, `pair`, `approve`, `deny`, `narrow` and `forget` need the
+  `devices` capability; a trial activation never listens and changes nothing.
+- **`apps/cli`** holds the private key, makes a self-signed certificate from it
+  on every start (Node cannot make one, so it is about 40 lines of DER), runs
+  TLS, and is both ends of the channel: the listener and the `ade` client.
 
 ### Reaching a machine
 
@@ -1121,25 +1150,31 @@ as a wire that anyone may be listening on.
   first run. A machine's id is its key. Nothing is trusted because of where a
   connection comes from.
 - **Pairing is the only way a key becomes trusted.** It records the other
-  side's public key and the scopes it was given (read, operate, change
-  settings, manage the machine). Scopes can narrow later, never widen.
+  side's public key and the access level it was given, which is the most that
+  device may do: read is `read-only`, operate is `auto-accept-edits` or
+  `auto`, changing settings and managing the machine are `full-access`. A
+  level can narrow later, never widen; widening is pairing again. A code or
+  an approval grants no more than its granter has.
 - **Every connection proves its key** and is encrypted end to end between the
   two keys, inside the WebSocket. A tunnel or relay in the middle carries
-  ciphertext and cannot read it or pose as either side. A stolen session token
-  is useless without the key it is bound to.
+  ciphertext and cannot read it or pose as either side. There are no session
+  tokens to steal: every connection proves its key in the TLS handshake.
 - **The key exchange is hybrid post-quantum** (X25519 with ML-KEM-768) from the
   first version, because recorded traffic can be decrypted years later and
   this traffic carries source code and secrets. Identity keys stay Ed25519 for
   now, as Signal, Apple and Tailscale have done: a signature cannot be broken
   after the fact. The handshake names its algorithms so they can be replaced.
-- **Sessions end.** A link unused for thirty days expires, any device can be
-  removed from the Machines page, and a new link is announced on the devices
-  already linked.
+- **Sessions end.** A link unused for thirty days expires and is dropped
+  thirty days later, any device can be forgotten (`machines.forget`, the
+  Machines page later), and a new link is announced on the `machines.access`
+  stream. Narrowing, forgetting and expiry end the device's live
+  connections, because a stream is only checked when it subscribes; the
+  device reconnects and gets the new level or a refusal.
 - **Relink and Forget work as in T3 Code.** A link is reachable, unreachable
   or expired (`packages/contracts/src/peerLink.ts`). Relink is offered only
   for an expired link, and it is a new pairing: the same approval or code as
   the first time, with the access level chosen again. Relink and Forget both
-  need the right to manage access on that machine, T3 Code's `access:write`.
+  need full access on that machine, where T3 Code has `access:write`.
   A device without it sees a link's name and nothing it can change.
 
 **The channel is TLS 1.3 run inside the WebSocket.** A spike proved it between
@@ -1170,12 +1205,55 @@ How a device gets paired, easiest first:
 - **Approve it from a device you already use.** A new device that can see the
   machine (on the tailnet or the local network) asks to connect, and the
   request appears in an app that is already linked, or in `ade approve` on the
-  machine. One click there, no code to type. Being signed in to the same
-  Tailscale account makes the request possible; it is never enough by itself.
+  machine. Both screens show a short phrase, and the person approves only when
+  they match: without it, anyone in the middle on the local network could be
+  approved. No code to type. Being signed in to the same Tailscale account
+  makes the request possible; it is never enough by itself.
 - **A pairing code or QR code** when no linked device is at hand: one use,
   five minutes. A phone scans the code the desktop app shows.
 - **A cloud computer** is paired by the kernel that created it, through the
-  provider's `exec`.
+  provider's `exec`, with a code bound to the creating kernel's key
+  (`machines.pair { forDevice }`).
+
+**What is built.** Listening, codes, requests, narrowing and forgetting, and
+the `ade` command as a client; routes, Tailscale, links, the installer,
+handoff and computers are not.
+
+- **Listening** is off by default. `machines.listen` is
+  `{ enabled, host, port }`, by default `false`, `127.0.0.1` and `7300`; the
+  local network takes `0.0.0.0` or an interface address chosen on purpose, and
+  Tailscale and tunnels front 127.0.0.1. A taken port is reported by
+  `machines.status` as `Failed` with the setting to change; there is no
+  fallback port, and the kernel and its Unix socket keep working.
+- **The wire.** `GET /ws` with the subprotocol `ade.1`, the only thing in the
+  clear besides the TLS ClientHello, which carries only the X25519MLKEM768
+  share and no server name. Other paths get 404 and another subprotocol 400.
+  After the handshake the client sends one opening line of at most 4 KiB, and
+  nothing more until the kernel answers: `Connect`, `Redeem { code, name }` or
+  `Request { name }`. The kernel answers `Waiting`, then `Accepted { machine,
+  device, level }` or `Refused { reason, message }`, with the reasons
+  `unpaired`, `expired`, `code-invalid`, `denied`, `timed-out`, `busy`,
+  `self`, `malformed` and `unavailable` (the device file can't be read). Then
+  the same newline-delimited JSON protocol as the Unix socket runs on the same
+  connection, one RPC server per connection.
+- **A code** is `ade1-<fingerprint>-<secret>`: the fingerprint is base32 of the
+  first 16 bytes of the SHA-256 of the kernel's key, the secret 10 random
+  bytes. It lives in memory for five minutes, is compared in constant time
+  and deleted on first use, and every invalid code gets the same refusal. The
+  client sends a code only to a kernel whose key matches its fingerprint.
+- **A request** waits at most five minutes, at most four at once and one per
+  key. The phrase is base32 of five bytes of the TLS exporter
+  `EXPORTER-ade-pairing-phrase`, shown as `XXXX-XXXX`; each side derives it
+  from its own session and the kernel never sends it, so someone in the middle
+  runs two sessions and shows two phrases.
+- **Limits.** At most 32 connections in their handshake or opening at once,
+  ten seconds to a whole opening line, 256 KiB WebSocket messages with no
+  compression, 16 connections per device and 256 in all.
+- **On disk.** `<home>/access/devices.json` holds the devices (0600 in a 0700
+  folder, written only by `Devices`); one that does not decode refuses every
+  connection and is never overwritten. The `ade` client keeps its own key in
+  `<home>/identity/client.key`, apart from the kernel's, and the machines it
+  paired with, each pinned to its key, in `<home>/machines.json`.
 
 ### Kernel links
 
@@ -1918,7 +1996,7 @@ address, a project's `.ade/extensions`, an imported space, and every update.
 ```text
 ade/
 ├── apps/
-│   ├── cli/              the binary: `ade serve`, `ade mcp`, `ade run`, `ade ext`
+│   ├── cli/              the binary: `ade serve`, `mcp`, `run`, `ext`, `pair`, `connect`; the channel
 │   ├── app/              the Rune client: desktop and web builds
 │   └── phone/            the phone app
 ├── packages/
@@ -1978,7 +2056,12 @@ not do before.
    and Tailscale, kernel links, the installer, handoff with clone, computers
    with boat. Proof: a thread started here continues on a computer that did
    not exist a minute ago. Routes, access and Tailscale do not depend on
-   threads and can be built beside step 3.
+   threads and can be built beside step 3. The first slice is done: the
+   listener with TLS inside, pairing by code and by approval, narrowing and
+   forgetting, and the `ade` command on another computer, proven by
+   `apps/cli/test/machines.test.ts` against real kernels and a relay in the
+   middle. Routes, Tailscale, links, the installer, handoff and computers
+   are not built.
 5. **Code hosts.** Accounts per space and project, the `source-control`
    point, GitHub pull requests, checks and issues. Proof: an agent in a Work
    thread opens a pull request with the Work account while a Personal thread
