@@ -731,8 +731,9 @@ Upstream's own tests for the ported files run beside it.
 
 **Proven live** with the owner's own Claude Code, through the `ade` command
 only: a reply streamed, a steer and a queued message, an interrupt, an
-approval that created a file, and after a kernel restart the same Claude
-session resumed with its context. Upstream's recorded Claude transcripts
+approval that created a file, after a kernel restart the same Claude
+session resumed with its context, and a thread's agent called `threads_list`
+on the kernel's MCP server and found its own thread. Upstream's recorded Claude transcripts
 replay too: 39 of 40 cases pass.
 
 **Not there yet in step 3:**
