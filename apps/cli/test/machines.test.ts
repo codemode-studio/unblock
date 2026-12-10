@@ -17,11 +17,13 @@ import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { afterEach, describe, expect, it } from "vite-plus/test";
+import { WebSocket } from "ws";
 
 import * as Tls from "../src/channel/tls.ts";
 import * as Identity from "../src/identity.ts";
 import { socketPaths } from "../src/paths.ts";
 import { dial } from "./channelClient.ts";
+import { forwarding, terminating } from "./relay.ts";
 import "./fakeClaude.ts";
 
 const REPO = NodeURL.fileURLToPath(new URL("../../../", import.meta.url));
@@ -503,5 +505,195 @@ describe("the ade command as a remote client", () => {
       stdout: "",
       stderr: `Can't reach ws://127.0.0.1:${port}/ws.\n`,
     });
+  });
+});
+
+const MARKER = "monodrive-marker-5e1f";
+const LARGE = 6000;
+
+/** Kernel `a` listening, and a pairing code it made at `level`. */
+const listeningWithCode = async (level: string) => {
+  const a = await startKernel("a");
+  await a.run(listenOn(0));
+  const { listen } = await a.run(status);
+  const { code } = (await a.run(invoke("machines.pair", { level }))) as { code: string };
+  return { a, url: listen._tag === "Listening" ? listen.url : "", code };
+};
+
+const launchArguments = (value: string) =>
+  JSON.stringify({ id: "agent-claude.launchArguments", value });
+
+const savedLaunchArguments = Effect.map(
+  invoke("settings.get", { id: "agent-claude.launchArguments" }),
+  (state) => (state as { value: unknown }).value,
+);
+
+const pairedDevices = Effect.map(
+  invoke("machines.devices"),
+  (output) => (output as { devices: ReadonlyArray<unknown> }).devices.length,
+);
+
+describe("a relay in the middle", () => {
+  it("carries the channel without seeing what it carries", async () => {
+    const { a, url, code } = await listeningWithCode("full-access");
+    const relay = await forwarding(url);
+    try {
+      const b = newHome("b");
+      const connected = await ade(b, "connect", relay.url, "--code", code, "--as", "a");
+      const value = `${MARKER}${"x".repeat(LARGE)}`;
+      const set = await ade(
+        b,
+        "run",
+        "--machine",
+        "a",
+        "settings.set",
+        "--input",
+        launchArguments(value),
+      );
+      const seen = Buffer.concat([...relay.recorded.toKernel, ...relay.recorded.toDevice]).toString(
+        "latin1",
+      );
+
+      expect({
+        connected: connected.code,
+        set: set.code,
+        saved: (await a.run(savedLaunchArguments)) === value,
+        markerSeen: seen.includes(MARKER),
+        codeSeen: seen.includes(code),
+      }).toEqual({ connected: 0, set: 0, saved: true, markerSeen: false, codeSeen: false });
+    } finally {
+      await relay.close();
+    }
+  });
+
+  it("ends the connection when one byte of a request is changed, and the request changes nothing", async () => {
+    const { a, url, code } = await listeningWithCode("full-access");
+    let flipped = 0;
+    const relay = await forwarding(url, (message) => {
+      if (message.length < LARGE / 2 || flipped > 0) return message;
+      flipped += 1;
+      const changed = Buffer.from(message);
+      changed[changed.length - 20]! ^= 1;
+      return changed;
+    });
+    try {
+      const b = newHome("b");
+      await ade(b, "connect", relay.url, "--code", code, "--as", "a");
+      const set = await ade(
+        b,
+        "run",
+        "--machine",
+        "a",
+        "settings.set",
+        "--input",
+        launchArguments(`${MARKER}${"x".repeat(LARGE)}`),
+      );
+
+      expect({
+        flipped,
+        failed: set.code,
+        stdout: set.stdout,
+        saved: await a.run(savedLaunchArguments),
+      }).toEqual({
+        flipped: 1,
+        failed: 1,
+        stdout: "",
+        saved: "",
+      });
+    } finally {
+      await relay.close();
+    }
+  });
+
+  it("never sends a code to a kernel whose key doesn't match it, so the real code still pairs", async () => {
+    const { a, url, code } = await listeningWithCode("read-only");
+    const middle = Effect.runSync(
+      Identity.load(NodePath.join(newHome("middle"), "k", "relay.key")),
+    );
+    const relay = await terminating(url, middle);
+    try {
+      const [, fingerprint = ""] = code.split("-");
+      const altered = code.replace(
+        fingerprint,
+        `${fingerprint[0] === "a" ? "b" : "a"}${fingerprint.slice(1)}`,
+      );
+      const b = newHome("b");
+      const wrongFingerprint = await ade(b, "connect", url, "--code", altered);
+      const throughRelay = await ade(b, "connect", relay.url, "--code", code);
+      const pairedBefore = await a.run(pairedDevices);
+      const real = await ade(b, "connect", url, "--code", code, "--as", "a");
+      const again = await ade(newHome("c"), "connect", url, "--code", code);
+
+      expect({ wrongFingerprint, throughRelay, pairedBefore, real: real.code, again }).toEqual({
+        wrongFingerprint: {
+          code: 1,
+          stdout: "",
+          stderr: expect.stringMatching(
+            new RegExp(
+              `^The machine at ${url} is not the one you paired with \\(key ed25519:\\S+, expected the code's [a-z2-7]{26}\\)\\. Someone may be in the middle, or it was reinstalled\\.\\n$`,
+            ),
+          ),
+        },
+        throughRelay: {
+          code: 1,
+          stdout: "",
+          stderr: expect.stringContaining(`key ${middle.id}, expected the code's ${fingerprint}`),
+        },
+        pairedBefore: 0,
+        real: 0,
+        again: {
+          code: 1,
+          stdout: "",
+          stderr: "This pairing code isn't valid. Make a new one with `ade pair` on the machine.\n",
+        },
+      });
+    } finally {
+      await relay.close();
+    }
+  });
+
+  it("shows the device a different phrase than the kernel when a relay ends TLS in the middle of a request", async () => {
+    const { a, url } = await listeningWithCode("read-only");
+    const middle = Effect.runSync(
+      Identity.load(NodePath.join(newHome("middle"), "k", "relay.key")),
+    );
+    const relay = await terminating(url, middle);
+    try {
+      const asking = running(newHome("c"), "connect", relay.url, "--request", "--name", "vorea");
+      const shown = (await asking.stderr()).split(": ")[1];
+      const listed = Option.getOrThrow(await a.run(firstAccess)).item as {
+        requests: ReadonlyArray<{ phrase: string; device: string }>;
+      };
+
+      expect(listed.requests).toEqual([expect.objectContaining({ device: middle.id })]);
+      expect(shown).toMatch(/^[A-Z2-7]{4}-[A-Z2-7]{4}$/);
+      expect(listed.requests[0]?.phrase).not.toBe(shown);
+    } finally {
+      await relay.close();
+    }
+  });
+
+  it("refuses a replay of a pairing it recorded", async () => {
+    const { a, url, code } = await listeningWithCode("read-only");
+    const relay = await forwarding(url);
+    const b = newHome("b");
+    const connected = await ade(b, "connect", relay.url, "--code", code, "--as", "a");
+    await relay.close();
+    const before = await a.run(pairedDevices);
+
+    const replay = new WebSocket(url, "ade.1");
+    const closed = new Promise<void>((resolve) => replay.once("close", () => resolve()));
+    const answered: Array<Buffer> = [];
+    replay.on("message", (data: Buffer) => answered.push(data));
+    await new Promise((resolve) => replay.once("open", resolve));
+    for (const message of relay.recorded.toKernel) replay.send(message);
+    await closed;
+
+    expect({
+      connected: connected.code,
+      before,
+      after: await a.run(pairedDevices),
+      answeredBytes: Buffer.concat(answered).length < Buffer.concat(relay.recorded.toDevice).length,
+    }).toEqual({ connected: 0, before: 1, after: 1, answeredBytes: true });
   });
 });
