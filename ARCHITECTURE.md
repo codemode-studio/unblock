@@ -676,9 +676,10 @@ export class KernelRpcs extends RpcGroup.make(
 - **Inside a thread** the same rule holds with the thread's access mode as the
   level, and a child thread can never have a broader one than its parent.
   A command that takes a thread id decides whether a thread's agent may name
-  another thread: `threads.read`, `threads.list` and `threads.diff` read any
-  thread, while `threads.send`, `interrupt` and `respond` take only the
-  caller's own. A thread's agent leaves `threadId` out to mean its own
+  another thread: `threads.read`, `threads.list`, `threads.diff` and
+  `threads.wait` read any thread, while `threads.send`, `interrupt` and
+  `respond` take only the caller's own. `threads.wait` is the one that refuses
+  the caller's own thread, which would never end while its agent waits. A thread's agent leaves `threadId` out to mean its own
   thread; any other caller has to pass it.
 - **No caller hands an agent more access than it has.** For every caller,
   `threads.create` refuses an access mode above the caller's level, and
@@ -841,6 +842,19 @@ Upstream's own tests for the ported files run beside it.
   run the message went to and whether it started, queued, steered or
   restarted it. `threads.interrupt` with no run stops the running one and
   answers `no_active_run` when nothing runs.
+- `threads.wait` is how a caller waits for a thread instead of polling, as
+  T3 Code's thread wait tool is (`apps/server/src/mcp/toolkits/orchestrator/`). It returns once the thread's run has ended
+  or failed, or the thread waits for a person's answer or approval, or after
+  `timeoutSeconds` (30 by default, at most 300; 0 only looks) with `timedOut`
+  true. An idle thread returns at once, unless `afterSequence`, the
+  `sequence` an earlier call returned, asks for a change after it, so nothing
+  between two calls is missed. It answers the thread's status, the latest run,
+  the pending request ids, the sequence and `next`, one sentence on what to
+  call next. It reads the thread's shell, and waits on the orchestrator's
+  stored events for runs, requests and deletion, re-reading the shell on each;
+  it never polls, and a caller that goes away (Ctrl-C on `un run`) interrupts
+  it. Upstream's options to also wait for delegated work or a run's output are
+  left out until delegation exists here.
 - What an agent reads is sized for its context, as upstream's MCP tools are:
   `threads.list` pages compact rows (ten by default), and `threads.read` gives
   the thread, its recent runs and a page of its items cut to 30,000 bytes,

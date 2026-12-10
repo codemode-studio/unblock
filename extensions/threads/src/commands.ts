@@ -13,6 +13,8 @@ import {
   OrchestrationV2Command,
   OrchestrationV2DispatchCommandResult,
   OrchestrationV2RunStatus,
+  OrchestrationV2ShellThreadStatus,
+  type OrchestrationV2ThreadShell,
   OrchestrationV2ThreadDetailSnapshot,
   OrchestratorMcpThreadInterruptResult,
   OrchestratorMcpThreadReadInput,
@@ -20,6 +22,7 @@ import {
   PositiveInt,
   ProviderOptionSelections,
   RunId,
+  RuntimeRequestId,
   type RuntimeMode,
   ThreadId,
   TrimmedNonEmptyString,
@@ -33,8 +36,10 @@ import { buildBoundedThreadStreamSnapshot } from "@unblock/orchestration/orchest
 import { userFacingDispatchErrorMessage } from "@unblock/orchestration/orchestration-v2/UserFacingErrors";
 import { Command } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
+import * as Stream from "effect/Stream";
 
 import * as Provider from "./Provider.ts";
 import * as ThreadRead from "./threadRead.ts";
@@ -299,6 +304,56 @@ const Read = Command.make("threads.read", {
   }),
   output: ThreadRead.ThreadReadResult,
 });
+
+const WAIT_DEFAULT_SECONDS = 30;
+const WAIT_MAX_SECONDS = 300;
+
+const Wait = Command.make("threads.wait", {
+  title: "Wait for a thread",
+  description: `Returns once the thread's run ends or fails, or it waits for a person's answer or approval, or after timeoutSeconds (default ${WAIT_DEFAULT_SECONDS}, max ${WAIT_MAX_SECONDS}; 0 only looks) with timedOut true. An idle thread returns at once, unless afterSequence, the sequence a call returned, asks for a change after it. Call it instead of polling threads.read, and follow next. A thread's agent cannot wait on its own thread.`,
+  access: "read",
+  expose: ["cli", "agent"],
+  input: Schema.Struct({
+    threadId: ThreadId,
+    timeoutSeconds: Schema.optional(Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))),
+    afterSequence: Schema.optional(NonNegativeInt),
+  }),
+  output: Schema.Struct({
+    threadId: ThreadId,
+    status: OrchestrationV2ShellThreadStatus,
+    timedOut: Schema.Boolean,
+    runId: Schema.NullOr(RunId),
+    pendingRequestIds: Schema.Array(RuntimeRequestId),
+    sequence: NonNegativeInt,
+    next: Schema.String,
+  }),
+});
+
+const STILL_WORKING = new Set(["preparing", "queued", "starting", "running"]);
+
+/** Whether a thread has stopped needing to be waited on: its run is over, or it waits for a person. */
+const settled = (shell: OrchestrationV2ThreadShell) => {
+  const { status, waitingForInput } = ThreadRead.listItem(shell);
+  return waitingForInput || !STILL_WORKING.has(status);
+};
+
+/** Whether the thread is at `sequence` past the one a caller asked to wait after, if any. */
+const changedAfter = (after: number | undefined, sequence: number) =>
+  after === undefined || sequence > after;
+
+const nextAfterWait = (wait: {
+  readonly status: string;
+  readonly timedOut: boolean;
+  readonly waitingForInput: boolean;
+  readonly sequence: number;
+}) =>
+  wait.waitingForInput
+    ? "It waits for a person: read the request with threads.read, then answer it with threads.respond and an id from pendingRequestIds."
+    : wait.timedOut
+      ? `Still ${wait.status}. Call threads.wait again with afterSequence ${wait.sequence}; don't poll threads.read in between.`
+      : wait.status === "idle"
+        ? "The thread has no run to wait for. Start one with threads.send."
+        : `The run is ${wait.status}. Read what it did with threads.read.`;
 
 const Get = Command.make("threads.get", {
   title: "Read a thread in full",
@@ -638,6 +693,69 @@ export const register = Effect.fnUntraced(function* (agents: Agents) {
         ...(input.itemId === undefined ? {} : { textOffset: input.textOffset ?? 0 }),
         messages: new Map(messages.flat().map((message) => [message.id, message])),
       });
+    }),
+  );
+
+  yield* Command.handle(Wait, ({ threadId, timeoutSeconds, afterSequence }, caller) =>
+    Effect.gen(function* () {
+      if (caller.thread === threadId) {
+        return yield* refuse(
+          "A thread's agent cannot wait on its own thread: its run would not end while it waits. End your turn instead.",
+        );
+      }
+      const sequenceNow = threads.getThreadEventSequence(threadId).pipe(Effect.mapError(failure));
+      const shellNow = threads.getThreadShell(threadId).pipe(
+        Effect.mapError(failure),
+        Effect.flatMap((shell) =>
+          shell === null || shell.deletedAt !== null
+            ? refuse(`There is no thread ${threadId}.`)
+            : Effect.succeed(shell),
+        ),
+      );
+      const start = yield* sequenceNow;
+      const first = yield* shellNow;
+      const seconds = Math.min(WAIT_MAX_SECONDS, timeoutSeconds ?? WAIT_DEFAULT_SECONDS);
+      const waited =
+        settled(first) && changedAfter(afterSequence, start)
+          ? Option.some(first)
+          : yield* Stream.mergeAll(
+              (["run.updated", "runtime-request.updated", "thread.deleted"] as const).map(
+                (eventType) =>
+                  threads.streamStoredEventsFrom({ threadId, afterSequence: start, eventType }),
+              ),
+              { concurrency: "unbounded" },
+            ).pipe(
+              Stream.mapError(failure),
+              Stream.mapEffect(() => shellNow),
+              Stream.filter(settled),
+              Stream.runHead,
+              Effect.timeoutOption(`${seconds} seconds`),
+              Effect.map(Option.flatten),
+            );
+      const shell = Option.isSome(waited) ? waited.value : yield* shellNow;
+      const sequence = yield* sequenceNow;
+      const item = ThreadRead.listItem(shell);
+      const timedOut = !(settled(shell) && changedAfter(afterSequence, sequence));
+      const pendingRequestIds = item.waitingForInput
+        ? (yield* threads
+            .getProjectThreadRecords(
+              { projectId: shell.projectId, threadId },
+              ["runtimeRequests"],
+              { runtimeRequestStatuses: ["pending"] },
+            )
+            .pipe(Effect.mapError(failure))).runtimeRequests
+            .filter((request) => request.status === "pending")
+            .map((request) => request.id)
+        : [];
+      return {
+        threadId,
+        status: item.status,
+        timedOut,
+        runId: item.latestRunId,
+        pendingRequestIds,
+        sequence,
+        next: nextAfterWait({ ...item, timedOut, sequence }),
+      };
     }),
   );
 

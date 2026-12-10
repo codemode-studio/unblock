@@ -46,8 +46,21 @@ const copyScripted = () => {
 
 const gitConfigAllowingLocalSubmodules = () => NodePath.join(home, "gitconfig");
 
+const logWaiters = new Set<(line: string) => void>();
+
+/** The next line the kernel logs that has every one of `parts`. */
+const logged = (...parts: ReadonlyArray<string>) =>
+  new Promise<string>((resolve) => {
+    const waiter = (line: string) => {
+      if (!parts.every((part) => line.includes(part))) return;
+      logWaiters.delete(waiter);
+      resolve(line);
+    };
+    logWaiters.add(waiter);
+  });
+
 const startKernel = async () => {
-  kernel = NodeChildProcess.spawn(process.execPath, [MAIN, "serve"], {
+  kernel = NodeChildProcess.spawn(process.execPath, [MAIN, "serve", "--log-level", "debug"], {
     env: {
       ...process.env,
       UNBLOCK_HOME: home,
@@ -56,6 +69,9 @@ const startKernel = async () => {
     stdio: ["ignore", "pipe", "inherit"],
   });
   const lines = NodeReadline.createInterface({ input: kernel.stdout! });
+  lines.on("line", (line) => {
+    for (const waiter of logWaiters) waiter(line);
+  });
   await new Promise<void>((resolve, reject) => {
     lines.on("line", (line) => {
       if (line.includes("Kernel listening")) resolve();
@@ -258,6 +274,15 @@ const nextTurn = invoke<{
   mcp?: { url: string; authorization: string };
 }>("scripted.next-turn", {});
 const complete = (turn: number) => invoke("scripted.complete", { turn });
+
+interface Waited {
+  readonly status: string;
+  readonly timedOut: boolean;
+  readonly runId: string | null;
+  readonly pendingRequestIds: ReadonlyArray<string>;
+  readonly sequence: number;
+  readonly next: string;
+}
 
 /** A thread whose first run streamed a text and a tool item, and the sequence it ended on. */
 let streamed: { readonly threadId: string; readonly last: number } | undefined;
@@ -485,6 +510,110 @@ describe("the threads extension", () => {
   );
 
   it(
+    "waits for a thread until its run ends or asks a person, and says when it is still running",
+    SLOW,
+    async () => {
+      const result = await run(
+        Effect.gen(function* () {
+          const threadId = yield* createThread;
+          const thread = yield* watchThread(threadId);
+          const wait = (input: object = {}) =>
+            invoke<Waited>("threads.wait", { threadId, ...input });
+          const idle = yield* wait();
+          yield* send(threadId, "Delete the build folder");
+          const { turn, runId } = yield* nextTurn;
+          const peek = yield* wait({ timeoutSeconds: 0 });
+
+          const asking = yield* Effect.forkScoped(wait({ afterSequence: peek.sequence }));
+          const { requestId } = yield* invoke<{ requestId: string }>("scripted.approval", {
+            turn,
+            nativeId: "approve-rm",
+          });
+          const asked = yield* Fiber.join(asking);
+          yield* invoke("threads.respond", { threadId, requestId, decision: "accept" });
+          yield* invoke("scripted.next-response", {});
+          yield* thread.waitFor(
+            event(
+              "runtime-request.updated",
+              (update) => update.id === requestId && update.status === "resolved",
+            ),
+          );
+
+          const ending = yield* Effect.forkScoped(wait({ afterSequence: asked.sequence }));
+          yield* complete(turn);
+          const ended = yield* Fiber.join(ending);
+          const unchanged = yield* wait({ afterSequence: ended.sequence, timeoutSeconds: 0 });
+          return { runId, requestId, idle, peek, asked, ended, unchanged };
+        }),
+      );
+
+      const { runId, requestId } = result;
+      expect(result).toMatchObject({
+        idle: { status: "idle", timedOut: false, runId: null, pendingRequestIds: [] },
+        peek: { status: "running", timedOut: true, runId, pendingRequestIds: [] },
+        asked: { timedOut: false, runId, pendingRequestIds: [requestId] },
+        ended: { status: "completed", timedOut: false, runId, pendingRequestIds: [] },
+        unchanged: { status: "completed", timedOut: true, runId },
+      });
+      expect({
+        idle: result.idle.next,
+        peek: result.peek.next,
+        asked: result.asked.next,
+        ended: result.ended.next,
+      }).toEqual({
+        idle: "The thread has no run to wait for. Start one with threads.send.",
+        peek: `Still running. Call threads.wait again with afterSequence ${result.peek.sequence}; don't poll threads.read in between.`,
+        asked:
+          "It waits for a person: read the request with threads.read, then answer it with threads.respond and an id from pendingRequestIds.",
+        ended: "The run is completed. Read what it did with threads.read.",
+      });
+    },
+  );
+
+  it(
+    "ends `un run threads.wait` and the kernel's wait on Ctrl-C, and refuses a thread's agent waiting on its own thread",
+    SLOW,
+    async () => {
+      const { threadId, turn, mcp } = await run(
+        Effect.gen(function* () {
+          const created = yield* createThread;
+          yield* send(created, "Take your time");
+          return { threadId: created, ...(yield* nextTurn) };
+        }),
+      );
+      if (mcp === undefined) throw new Error("No MCP session.");
+      const ownWait = await (
+        await connect(mcp.url, mcp.authorization)
+      ).call("threads_wait", {
+        threadId,
+      });
+
+      const started = logged('message="Command started"', "command=threads.wait");
+      const waiting = NodeChildProcess.spawn(
+        process.execPath,
+        [MAIN, "run", "threads.wait", "--input", JSON.stringify({ threadId, timeoutSeconds: 300 })],
+        { env: { ...process.env, UNBLOCK_HOME: home }, stdio: ["ignore", "pipe", "inherit"] },
+      );
+      const exited = new Promise<number | null>((resolve) => waiting.once("close", resolve));
+      await started;
+      const ended = logged('message="Command ended"', "command=threads.wait");
+      waiting.kill("SIGINT");
+      const code = await exited;
+      const endedLine = await ended;
+      await run(complete(turn));
+
+      expect({ ownWait, code, outcome: /outcome=(\S+)/.exec(endedLine)?.[1] }).toEqual({
+        ownWait: {
+          text: "threads.wait failed: A thread's agent cannot wait on its own thread: its run would not end while it waits. End your turn instead.",
+          isError: true,
+        },
+        code: 130,
+        outcome: "interrupted",
+      });
+    },
+  );
+
+  it(
     "resumes a thread after a sequence with only what came after it, from a client and from `un watch`",
     SLOW,
     async () => {
@@ -705,6 +834,7 @@ describe("the threads extension", () => {
             "threads_rollback",
             "threads_send",
             "threads_unarchive",
+            "threads_wait",
             "threads_worktrees",
           ],
           choices: {
@@ -1036,7 +1166,7 @@ describe("the threads extension", () => {
         names: own.instructions.includes("The `un` MCP server in this session"),
         unserved: unserved.filter((name) => own.instructions.includes(name)),
       }).toEqual({
-        tools: 14,
+        tools: 15,
         listed: true,
         read: { threadId: own.threadId, title: "Own thread" },
         sent: { delivery: "queued", isNext: true },
