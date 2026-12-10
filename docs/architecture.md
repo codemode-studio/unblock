@@ -593,7 +593,10 @@ every feature interleaved, so none can be cut down without editing it in
 dozens of places. They are ported whole, and what we have not built (forks,
 checkpoints, delegation, pull requests) is simply not exposed as commands.
 
-**A ported file is upstream's file plus a header.** `vp run port` copies it
+**A ported file starts as upstream's file plus a header, and may then be
+changed.** Staying close to upstream keeps its fixes cheap to carry over, but
+it is a means: where our design or our naming needs a file to differ, it
+differs, and the difference is recorded. `vp run port` copies it
 from the clone, adds the header naming the upstream path and commit, and
 rewrites only import specifiers that name upstream's packages. Each ported
 package has a `port.json` listing every file and where it came from.
@@ -603,9 +606,10 @@ package has a `port.json` listing every file and where it came from.
 - `port status --against <commit>` lists what changed upstream since each
   file was copied, and `port update` carries a change over. This is the loop
   a bot runs.
-- A deliberate difference is a patch file with a one-line reason, applied by
-  the tool. So far every patch skips test cases that need a feature we lack;
-  no ported logic is patched.
+- A difference from upstream is a recorded patch with a one-line reason,
+  which the tool re-applies when a file is updated. An agent carrying an
+  upstream change over reads both and reconciles them where the patch no
+  longer applies.
 
 **Our packages mirror upstream's**, and depend on each other one way only:
 
@@ -656,8 +660,7 @@ streams text and a tool item, a second message queues, a steer reaches the
 turn, an interrupt settles the thread, and an approval is asked and answered.
 Upstream's own tests for the ported files run beside it.
 
-**Known departures from our own rules**, kept because the files stay
-identical to upstream:
+**Known departures from our own rules**, still to be dealt with:
 
 - The ported core names specific providers in a few places
   (`ProviderTurnStartService.ts`, `Orchestrator.ts`,
