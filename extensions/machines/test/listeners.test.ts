@@ -1,0 +1,160 @@
+import { ExtensionId } from "@unblock/contracts/extension";
+import {
+  type ListenAddress,
+  ListenFailed,
+  type ListenFailure,
+  MachineId,
+  type RouteState,
+} from "@unblock/contracts/machine";
+import type { Machine } from "@unblock/sdk";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import type * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
+import { describe, expect, it } from "vite-plus/test";
+
+import * as Listeners from "../src/listeners.ts";
+import type * as Route from "../src/Route.ts";
+
+/**
+ * A machine that records each listener asked for, as "host:port route", and
+ * when it closes, without binding anything. A bind named in `failing` fails
+ * with that reason.
+ */
+const machineWith = (failing: ReadonlyMap<string, ListenFailure> = new Map()) => {
+  const opened: Array<string> = [];
+  const closed: Array<string> = [];
+  const unused = Effect.die("not used by listeners");
+  const service: Machine.Machine["Service"] = {
+    id: Schema.decodeSync(MachineId)(`ed25519:${"A".repeat(43)}`),
+    listen: (address, options) =>
+      Effect.gen(function* () {
+        const where = `${address.host}:${address.port}`;
+        const label = `${where} ${options?.route ?? "direct"}`;
+        opened.push(label);
+        const failure = failing.get(where);
+        if (failure !== undefined) {
+          return yield* new ListenFailed({ reason: failure, address: where, detail: "test" });
+        }
+        yield* Effect.addFinalizer(() => Effect.sync(() => closed.push(label)));
+        const host = address.host.includes(":") ? `[${address.host}]` : address.host;
+        return { url: `ws://${host}:${address.port === 0 ? 40000 : address.port}/ws` };
+      }),
+    devices: unused,
+    requests: unused,
+    access: Stream.die("not used by listeners"),
+    pair: () => unused,
+    approve: () => unused,
+    deny: () => unused,
+    narrow: () => unused,
+    forget: () => unused,
+  };
+  return { service, opened, closed };
+};
+
+const OFF: Route.Exposure = { status: { _tag: "Off" }, binds: [] };
+
+/** Listeners over `machine`, with `machines.listen` and one route's exposure the test sets. */
+const listenersOn = (
+  machine: Machine.Machine["Service"],
+  implementation: Partial<Route.Implementation> = {},
+) =>
+  Effect.gen(function* () {
+    const direct = yield* SubscriptionRef.make<ListenAddress>({
+      enabled: false,
+      host: "127.0.0.1",
+      port: 7300,
+    });
+    const exposure = yield* SubscriptionRef.make(OFF);
+    const listeners = yield* Listeners.make(machine, SubscriptionRef.get(direct));
+    yield* listeners.follow;
+    yield* listeners.sync([
+      {
+        extensionId: Schema.decodeSync(ExtensionId)("vorea"),
+        descriptor: { id: "vorea", title: "Vorea", order: 30, setting: "vorea.expose" },
+        implementation: {
+          exposure: SubscriptionRef.changes(exposure),
+          discover: Effect.succeed([]),
+          ...implementation,
+        },
+      },
+    ]);
+    const setDirect = (value: ListenAddress) =>
+      Effect.andThen(SubscriptionRef.set(direct, value), listeners.follow);
+    return { listeners, exposure, setDirect };
+  });
+
+/** The route's state once `machines.routes` reports one `predicate` accepts. */
+const routeWhen = (
+  listeners: Effect.Success<ReturnType<typeof listenersOn>>["listeners"],
+  predicate: (state: RouteState["status"]) => boolean,
+) =>
+  listeners.routeChanges.pipe(
+    Stream.map((routes) => routes.find((route) => route.id === "vorea")?.status),
+    Stream.filter((status): status is RouteState["status"] => status !== undefined),
+    Stream.filter(predicate),
+    Stream.runHead,
+    Effect.map(Option.getOrThrow),
+  );
+
+const ready = (binds: ReadonlyArray<Route.Bind>): Route.Exposure => ({
+  status: {
+    _tag: "Ready",
+    addresses: binds.map((bind) => ({
+      route: "vorea",
+      url: `ws://${bind.host.includes(":") ? `[${bind.host}]` : bind.host}:${bind.port}/ws`,
+      order: 30,
+    })),
+  },
+  binds,
+});
+
+const run = <A, E>(effect: Effect.Effect<A, E, Scope.Scope>) =>
+  Effect.runPromise(Effect.scoped(effect));
+
+describe("the listeners machines keeps for routes", () => {
+  it("never listens everywhere for a route, nor on a name: such a bind is refused and the route says why", async () => {
+    const machine = machineWith();
+    const result = await run(
+      Effect.gen(function* () {
+        const { listeners, exposure } = yield* listenersOn(machine.service);
+        yield* SubscriptionRef.set(
+          exposure,
+          ready([
+            { host: "0.0.0.0", port: 7300 },
+            { host: "::", port: 7300 },
+            { host: "0:0::0", port: 7300 },
+            { host: "0", port: 7300 },
+            { host: "localhost", port: 7300 },
+          ]),
+        );
+        const refused = yield* routeWhen(listeners, (status) => status._tag !== "Off");
+        yield* SubscriptionRef.set(
+          exposure,
+          ready([
+            { host: "0.0.0.0", port: 7301 },
+            { host: "127.0.0.1", port: 7301 },
+          ]),
+        );
+        const mixed = yield* routeWhen(listeners, (status) => status._tag === "Ready");
+        return { refused, mixed };
+      }),
+    );
+
+    expect({ ...result, opened: machine.opened }).toEqual({
+      refused: {
+        _tag: "Unavailable",
+        reason: "other",
+        message:
+          "Vorea asked to listen on 0.0.0.0, which isn't one address of this machine. A route listens only on its own addresses; listening everywhere is the machines.listen setting.",
+      },
+      mixed: {
+        _tag: "Ready",
+        addresses: [{ route: "vorea", url: "ws://127.0.0.1:7301/ws", order: 30 }],
+      },
+      opened: ["127.0.0.1:7301 vorea"],
+    });
+  });
+});

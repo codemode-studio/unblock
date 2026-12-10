@@ -1,3 +1,5 @@
+import * as NodeNet from "node:net";
+
 import {
   type ListenAddress,
   type ListenFailure,
@@ -64,6 +66,21 @@ const decodeProblem = Schema.decodeUnknownOption(
 );
 
 const isWildcard = (host: string) => host === "0.0.0.0" || host === "::";
+
+/**
+ * `host` as one address of this machine a route may listen on, in its usual
+ * form, or undefined for a name, a zone, or a wildcard that listens everywhere.
+ */
+const routeHost = (host: string) => {
+  const family = NodeNet.isIP(host);
+  if (family === 4) {
+    const parts = host.split(".").map(Number);
+    return parts.every((part) => part === 0) ? undefined : parts.join(".");
+  }
+  if (family !== 6 || host.includes("%")) return undefined;
+  const normal = new URL(`http://[${host}]/`).hostname.slice(1, -1);
+  return normal === "::" || normal === "::ffff:0:0" ? undefined : normal;
+};
 const isIPv4 = (host: string) => /^\d{1,3}(\.\d{1,3}){3}$/.test(host);
 const hostOf = (url: URL) => url.hostname.replace(/^\[(.*)\]$/, "$1").toLowerCase();
 const parsed = (url: string) => {
@@ -88,6 +105,12 @@ const keyOf = (owner: string, host: string, port: number) =>
 
 const describe = (route: Route.Descriptor, bind: Route.Bind, opened: Opened | undefined) => {
   const where = `${bind.host}:${bind.port}`;
+  if (routeHost(bind.host) === undefined) {
+    return {
+      reason: "other",
+      message: `${route.title} asked to listen on ${bind.host}, which isn't one address of this machine. A route listens only on its own addresses; listening everywhere is the machines.listen setting.`,
+    } as const;
+  }
   const fix =
     route.setting === undefined
       ? `Choose another port for ${route.title}.`
@@ -210,7 +233,8 @@ export const make = (
       if (direct.value?.enabled === true) want(DIRECT, direct.value.host, direct.value.port);
       for (const entry of ordered()) {
         for (const bind of exposed(entry)?.binds ?? []) {
-          if (!covered(bind)) want(entry.descriptor.id, bind.host, bind.port);
+          const host = routeHost(bind.host);
+          if (host !== undefined && !covered(bind)) want(entry.descriptor.id, host, bind.port);
         }
       }
       return out;
@@ -240,12 +264,18 @@ export const make = (
       });
 
     const outcomes = (entry: RouteEntry, exposure: Route.Exposure) =>
-      exposure.binds.map((bind) => ({
-        bind,
-        opened: covered(bind)
-          ? directListener()?.opened
-          : listeners.get(keyOf(entry.descriptor.id, bind.host, bind.port))?.opened,
-      }));
+      exposure.binds.map((bind) => {
+        const host = routeHost(bind.host);
+        return {
+          bind,
+          opened:
+            host === undefined
+              ? undefined
+              : covered(bind)
+                ? directListener()?.opened
+                : listeners.get(keyOf(entry.descriptor.id, host, bind.port))?.opened,
+        };
+      });
 
     /** The first failed bind, when none of a Ready route's binds listen. */
     const allFailed = (entry: RouteEntry) => {

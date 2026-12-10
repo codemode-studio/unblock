@@ -568,6 +568,57 @@ describe("the tailscale route", () => {
     });
   });
 
+  it("probes only /ws on the expose port at a peer's checked addresses, so a peer's DNS name can't steer the probe to another port or path", async () => {
+    const received: Array<string> = [];
+    const web = await listening(
+      NodeNet.createServer((socket) => {
+        socket.on("data", (chunk) => received.push(String(chunk)));
+        socket.once("data", () =>
+          socket.end("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n"),
+        );
+      }),
+    );
+    const closed = await freePort();
+    const b = await startKernel("b");
+    tailnet(b.home, {
+      "status.json": status({
+        Peer: {
+          "nodekey:steering": {
+            ID: "n-steering",
+            HostName: "vorea",
+            DNSName: `127.0.0.1:${web}/latest/meta-data/iam?x=#.`,
+            TailscaleIPs: ["127.0.0.1", "0.0.0.0", "::ffff:127.0.0.1]:6379/?["],
+            Online: true,
+          },
+        },
+      }),
+    });
+    const found = await b.run(
+      Effect.gen(function* () {
+        yield* expose(closed, false);
+        return (yield* invoke("machines.nearby")) as {
+          machines: ReadonlyArray<{
+            name: string;
+            addresses: ReadonlyArray<string>;
+            answers: string;
+          }>;
+        };
+      }),
+    );
+
+    expect({
+      machines: found.machines.map(({ name, addresses, answers }) => ({
+        name,
+        addresses,
+        answers,
+      })),
+      received,
+    }).toEqual({
+      machines: [{ name: "vorea", addresses: [`ws://127.0.0.1:${closed}/ws`], answers: "none" }],
+      received: [],
+    });
+  });
+
   it("finds a peer running Unblock, one offline, one where something else answers and one where nothing does, probing each address once a minute", async () => {
     const a = await startKernel("a");
     tailnet(a.home, { "status.json": status({ CurrentTailnet: { MagicDNSEnabled: false } }) });

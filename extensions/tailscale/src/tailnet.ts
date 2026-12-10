@@ -1,3 +1,5 @@
+import * as NodeNet from "node:net";
+
 import type { RouteProblem, RouteStatus } from "@unblock/contracts/machine";
 import type * as Route from "@unblock/extension-machines/Route";
 import type { TailscaleCommandError } from "@unblock/tailscale";
@@ -49,12 +51,47 @@ const parseJson = (text: string) => {
   }
 };
 
-const IPV4 = /^(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}$/;
-export const isIPv4 = (address: string) => IPV4.test(address);
-const isIPv6 = (address: string) => address.includes(":") && URL.canParse(`http://[${address}]/`);
-const isAddress = (address: string) => isIPv4(address) || isIPv6(address);
+/** `text` as an IP literal in its usual form, or undefined when it is anything else. */
+const ipOf = (text: string) => {
+  const family = NodeNet.isIP(text);
+  if (family === 4) return text.split(".").map(Number).join(".");
+  if (family !== 6 || text.includes("%")) return undefined;
+  return new URL(`http://[${text}]/`).hostname.slice(1, -1);
+};
 
-const withoutDot = (name: string) => name.replace(/\.$/, "");
+export const isIPv4 = (address: string) => NodeNet.isIPv4(address);
+
+const inRange = (ip: string) => {
+  if (NodeNet.isIPv4(ip)) {
+    const [first = 0, second = 0] = ip.split(".").map(Number);
+    return first === 100 && second >= 64 && second <= 127;
+  }
+  return ip.startsWith("fd7a:115c:a1e0:");
+};
+
+const isLoopback = (ip: string) => ip === "::1" || (NodeNet.isIPv4(ip) && ip.startsWith("127."));
+
+/**
+ * `text` as an address Tailscale may hand out: an IP literal inside
+ * Tailscale's ranges, or loopback, in its usual form. Anything else,
+ * including a wildcard or a LAN address, is undefined.
+ */
+export const addressOf = (text: string) => {
+  const ip = ipOf(text);
+  return ip !== undefined && (inRange(ip) || isLoopback(ip)) ? ip : undefined;
+};
+
+const addressesOf = (value: unknown) =>
+  stringsOf(value).flatMap((text) => {
+    const address = addressOf(text);
+    return address === undefined ? [] : [address];
+  });
+
+/** `text` as a DNS name, lowercase and without its trailing dot, or undefined when it isn't one. */
+export const dnsNameOf = (text: string | undefined) => {
+  const name = text?.toLowerCase().replace(/\.$/, "");
+  return name !== undefined && /^[a-z0-9-]+(\.[a-z0-9-]+)*$/.test(name) ? name : undefined;
+};
 
 const lastSeenOf = (value: unknown) => {
   const text = stringOf(value);
@@ -72,8 +109,8 @@ export const parseStatus = (text: string): Tailnet | undefined => {
   const seen = new Set<string>();
   const peers = Object.values(objectOf(status["Peer"]) ?? {}).flatMap((value): Array<Peer> => {
     const peer = objectOf(value);
-    const addresses = stringsOf(peer?.["TailscaleIPs"]).filter(isAddress);
-    const dnsName = stringOf(peer?.["DNSName"]);
+    const addresses = addressesOf(peer?.["TailscaleIPs"]);
+    const dnsName = dnsNameOf(stringOf(peer?.["DNSName"]));
     const name =
       (dnsName === undefined ? undefined : dnsName.split(".")[0]) || stringOf(peer?.["HostName"]);
     const id = stringOf(peer?.["ID"]) ?? name;
@@ -89,7 +126,7 @@ export const parseStatus = (text: string): Tailnet | undefined => {
       {
         id,
         name,
-        ...(dnsName === undefined ? {} : { dnsName: withoutDot(dnsName) }),
+        ...(dnsName === undefined ? {} : { dnsName }),
         addresses,
         online: peer["Online"] === true,
         ...(lastSeen === undefined ? {} : { lastSeen }),
@@ -99,11 +136,10 @@ export const parseStatus = (text: string): Tailnet | undefined => {
       },
     ];
   });
-  const dnsName = stringOf(self?.["DNSName"]);
   return {
     backendState: stringOf(status["BackendState"]),
-    dnsName: dnsName === undefined ? undefined : withoutDot(dnsName),
-    addresses: stringsOf(self?.["TailscaleIPs"]).filter(isAddress),
+    dnsName: dnsNameOf(stringOf(self?.["DNSName"])),
+    addresses: addressesOf(self?.["TailscaleIPs"]),
     userId,
     magicDns: objectOf(status["CurrentTailnet"])?.["MagicDNSEnabled"] === true,
     peers,
@@ -146,25 +182,25 @@ export const describeWhois = (text: string, userId: number | undefined) => {
   return owner === undefined ? nodeName : `${nodeName}, ${owner}`;
 };
 
-const inRange = (address: string) => {
-  if (isIPv4(address)) {
-    const [first, second] = address.split(".").map(Number);
-    return first === 100 && second !== undefined && second >= 64 && second <= 127;
-  }
-  if (!isIPv6(address)) return false;
-  const groups = new URL(`http://[${address}]/`).hostname.slice(1, -1).split(":");
-  return groups[0] === "fd7a" && groups[1] === "115c" && groups[2] === "a1e0";
-};
-
 /**
  * Whether `whois` may be asked about `address`: it is inside Tailscale's
  * ranges, or the tailnet last read lists it as a peer's.
  */
-export const isTailnetAddress = (address: string, tailnet: Tailnet | undefined) =>
-  inRange(address) || (tailnet?.peers.some((peer) => peer.addresses.includes(address)) ?? false);
+export const isTailnetAddress = (address: string, tailnet: Tailnet | undefined) => {
+  const ip = ipOf(address);
+  return (
+    ip !== undefined &&
+    (inRange(ip) || (tailnet?.peers.some((peer) => peer.addresses.includes(ip)) ?? false))
+  );
+};
 
-const urlOf = (host: string, port: number) =>
-  `ws://${isIPv6(host) ? `[${host}]` : host}:${port}/ws`;
+/** The channel's URL on `host`, a checked DNS name or IP address, and `port`. */
+const urlOf = (host: string, port: number) => {
+  const url = new URL("ws://unblock.invalid/ws");
+  url.hostname = NodeNet.isIPv6(host) ? `[${host}]` : host;
+  url.port = String(port);
+  return url.href;
+};
 
 /** Where devices dial a machine on the tailnet: its MagicDNS name first, then its IPv4. */
 const dialable = (

@@ -84,6 +84,53 @@ describe("reading Tailscale's state", () => {
     expect(Tailnet.candidatesOf(off, 7300)[0]?.addresses).toEqual(["ws://100.101.1.2:7300/ws"]);
   });
 
+  it("keeps only IP literals inside Tailscale's ranges or loopback, and DNS names, so no peer can steer an address", () => {
+    const tailnet = parsed(
+      status({
+        Self: {
+          DNSName: "Unblock.Example.TS.net.",
+          TailscaleIPs: [
+            "0.0.0.0",
+            "::",
+            "192.168.1.2",
+            "::ffff:127.0.0.1]:6379/?[",
+            "100.101.1.1",
+            "FD7A:115C:A1E0:0:0:0:0:1",
+            "127.0.0.1",
+          ],
+        },
+        Peer: {
+          steering: {
+            ID: "s",
+            HostName: "fsearch",
+            DNSName: "127.0.0.1:47399/latest/meta-data/iam?x=#.",
+            TailscaleIPs: ["100.101.1.7", "10.0.0.1", "fe80::1%eth0"],
+            Online: true,
+          },
+        },
+      }),
+    );
+    expect({
+      self: { dnsName: tailnet.dnsName, addresses: tailnet.addresses },
+      candidates: Tailnet.candidatesOf(tailnet, 7300),
+      binds: Tailnet.exposureOf(tailnet, 7300, false).binds,
+    }).toEqual({
+      self: {
+        dnsName: "unblock.example.ts.net",
+        addresses: ["100.101.1.1", "fd7a:115c:a1e0::1", "127.0.0.1"],
+      },
+      candidates: [{ name: "fsearch", addresses: ["ws://100.101.1.7:7300/ws"], online: true }],
+      binds: [
+        { host: "100.101.1.1", port: 7300 },
+        { host: "fd7a:115c:a1e0::1", port: 7300 },
+        { host: "127.0.0.1", port: 7300 },
+      ],
+    });
+    expect(
+      parsed(status({ Self: { TailscaleIPs: ["0.0.0.0", "::", "192.168.1.2"] } })).addresses,
+    ).toEqual([]);
+  });
+
   it("reads nothing from text that isn't a status, and survives any shape", () => {
     expect(Tailnet.parseStatus("not json")).toBeUndefined();
     expect(Tailnet.parseStatus("[1]")).toBeUndefined();

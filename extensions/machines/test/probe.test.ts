@@ -130,6 +130,30 @@ describe("the probe", () => {
     expect(answers).toEqual(["other", "other", "none", "not-probed"]);
   });
 
+  it("asks only for /ws on the port it is given: another path, a query, a fragment or user info gets nothing sent", async () => {
+    const server = await serving(switching("unblock.1"));
+    const steered = [
+      server.url("/latest/meta-data/iam"),
+      server.url("/ws?x="),
+      server.url("/ws?"),
+      server.url("/ws#x"),
+      `ws://user:secret@127.0.0.1:${server.port}/ws`,
+      `ws://127.0.0.1:${server.port}/ws/../latest`,
+    ];
+    const answers = await Effect.runPromise(Effect.forEach(steered, Probe.probe));
+    const plain = await Effect.runPromise(Probe.probe(server.url()));
+
+    expect({
+      answers,
+      plain,
+      asked: server.heads.map(({ head }) => head.split("\r\n")[0]),
+    }).toEqual({
+      answers: steered.map(() => "not-probed"),
+      plain: "unblock",
+      asked: ["GET /ws HTTP/1.1"],
+    });
+  });
+
   it("gives a server that never answers two seconds", async () => {
     const server = await serving();
     const answer = await Effect.runPromise(
@@ -150,6 +174,8 @@ describe("the probe", () => {
 describe("the prober", () => {
   it("keeps an answer for a minute unless asked to refresh, and stops at the first address that answers", async () => {
     const kernel = await serving(switching("unblock.1"));
+    const second = await serving(switching("unblock.1"));
+    const third = await serving(switching("unblock.1"));
     const silent = await serving();
     const closed = await refusedPort();
 
@@ -166,11 +192,11 @@ describe("the prober", () => {
         const refreshed = kernel.heads.length;
 
         const refusedFirst = yield* prober.first(
-          [`ws://127.0.0.1:${closed}/ws`, kernel.url("/b")],
+          [`ws://127.0.0.1:${closed}/ws`, second.url()],
           false,
         );
         const afterSilence = yield* Effect.forkChild(
-          prober.first([silent.url(), kernel.url("/c")], false),
+          prober.first([silent.url(), third.url()], false),
         );
         yield* Effect.promise(() => silent.arrived(1));
         yield* TestClock.adjust("2 seconds");
@@ -180,7 +206,7 @@ describe("the prober", () => {
           expired,
           refreshed,
           refusedFirst,
-          askedB: kernel.heads.some(({ head }) => head.startsWith("GET /b ")),
+          askedSecond: second.heads.length,
           afterSilence: yield* Fiber.join(afterSilence),
         };
       }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
@@ -192,14 +218,17 @@ describe("the prober", () => {
       expired: 2,
       refreshed: 3,
       refusedFirst: "none",
-      askedB: false,
+      askedSecond: 0,
       afterSilence: "unblock",
     });
   });
 
   it("runs at most eight probes at once", async () => {
-    const silent = await serving();
-    const urls = Array.from({ length: 10 }, (_, index) => silent.url(`/ws${index}`));
+    const silent = await Promise.all(Array.from({ length: 10 }, () => serving()));
+    const urls = silent.map((server) => server.url());
+    const asked = () => silent.reduce((sum, server) => sum + server.heads.length, 0);
+    const askedAll = (count: number) =>
+      Promise.all(silent.slice(0, count).map((server) => server.arrived(1)));
 
     const result = await Effect.runPromise(
       Effect.gen(function* () {
@@ -207,10 +236,10 @@ describe("the prober", () => {
         const scan = yield* Effect.forkChild(
           Effect.forEach(urls, (url) => prober.first([url], false), { concurrency: "unbounded" }),
         );
-        yield* Effect.promise(() => silent.arrived(8));
-        const atFirst = silent.heads.length;
+        yield* Effect.promise(() => askedAll(8));
+        const atFirst = asked();
         yield* TestClock.adjust("2 seconds");
-        yield* Effect.promise(() => silent.arrived(10));
+        yield* Effect.promise(() => askedAll(10));
         const stillRunning = scan.pollUnsafe() === undefined;
         yield* TestClock.adjust("2 seconds");
         return { atFirst, stillRunning, answers: yield* Fiber.join(scan) };

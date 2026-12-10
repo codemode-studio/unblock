@@ -11,25 +11,33 @@ export const PROBE_DEADLINE = "2 seconds";
 export const PROBES_AT_ONCE = 8;
 export const CACHE_LIFE_MS = 60_000;
 
+/** Where to probe `url`, only when it is exactly `ws://host:port/ws`. */
 const asked = (url: string) => {
-  try {
-    const parsed = new URL(url);
-    if (parsed.protocol !== "ws:") return undefined;
-    return {
-      host: parsed.hostname.replace(/^\[(.*)\]$/, "$1"),
-      port: Number(parsed.port || 80),
-      path: `${parsed.pathname}${parsed.search}`,
-    };
-  } catch {
+  if (!URL.canParse(url) || /[?#@]/.test(url)) return undefined;
+  const parsed = new URL(url);
+  if (
+    parsed.protocol !== "ws:" ||
+    parsed.username !== "" ||
+    parsed.password !== "" ||
+    parsed.pathname !== "/ws" ||
+    parsed.search !== "" ||
+    parsed.hash !== ""
+  ) {
     return undefined;
   }
+  return {
+    host: parsed.hostname.replace(/^\[(.*)\]$/, "$1"),
+    port: Number(parsed.port || 80),
+    path: "/ws",
+  };
 };
 
 /**
  * Asks `url` for a WebSocket upgrade to `unblock.1` and nothing more: no
  * `Origin`, no credentials, no TLS, no opening line. It stops at the reply's
  * status line and headers, never reading a body, and gives up after
- * `PROBE_DEADLINE`. Only `ws://` URLs are probed.
+ * `PROBE_DEADLINE`. Only `ws://host:port/ws` URLs are probed: no other path,
+ * query, fragment or user info.
  */
 export const probe = (url: string): Effect.Effect<ProbeResult> => {
   const target = asked(url);
