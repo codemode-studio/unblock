@@ -498,13 +498,6 @@ const urlsFor = (target: string) =>
     return typed(yield* KnownMachines.urlOf(`${target}:${DEFAULT_PORT}`));
   });
 
-/**
- * The machine's own addresses, after the one this device reached it at by
- * `route` when the machine doesn't list it, as it leaves out loopback ones.
- */
-const addressesAfter = (url: string, route: string, listed: ReadonlyArray<RouteAddress>) =>
-  listed.some((address) => address.url === url) ? listed : [{ url, route, order: 0 }, ...listed];
-
 const waiting = (phrase: string) =>
   Console.error(
     `Compare this phrase on the machine: ${phrase}\nWaiting for its owner to approve this device.`,
@@ -636,20 +629,14 @@ const connectCommand = Command.make("connect", {
       const saved = chosenAlias ?? before?.alias ?? aliasFrom(machineName);
       const replaced = yield* KnownMachines.save(
         paths.knownMachines,
-        KnownMachines.withAddresses(
-          {
-            alias: saved,
-            id: connected.kernel,
-            url: connected.url,
-            level: connected.accepted.level,
-            pairedAt: again ? before.pairedAt : Date.now(),
-          },
-          addressesAfter(
-            connected.url,
-            route,
-            Option.match(status, { onNone: () => [], onSome: (answer) => answer.addresses ?? [] }),
-          ),
-        ),
+        {
+          alias: saved,
+          id: connected.kernel,
+          level: connected.accepted.level,
+          pairedAt: again ? before.pairedAt : Date.now(),
+        },
+        { url: connected.url, route, order: 0 },
+        Option.match(status, { onNone: () => [], onSome: (answer) => answer.addresses ?? [] }),
       );
       yield* Console.log(
         again

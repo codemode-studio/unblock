@@ -24,6 +24,7 @@
     "ws": "catalog:"
   },
   "devDependencies": {
+    "@anomaly/tear": "catalog:",
     "@unblock/extension-machines": "workspace:*",
     "@unblock/extension-threads": "workspace:*",
     "@unblock/orchestration": "workspace:*",

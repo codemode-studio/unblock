@@ -35,19 +35,45 @@ export type KnownMachine = typeof KnownMachine.Type;
 
 /** The addresses to try for `machine`, best first; a record from before addresses has its one URL. */
 export const addressesOf = (machine: KnownMachine): ReadonlyArray<SavedAddress> =>
-  machine.addresses === undefined || machine.addresses.length === 0
-    ? [{ url: machine.url, route: "direct", order: 0 }]
-    : machine.addresses;
+  machine.addresses ?? [{ url: machine.url, route: "direct", order: 0 }];
 
-/** `machine` keeping only `addresses`, in order, its `url` the first. */
+const distinct = (addresses: ReadonlyArray<SavedAddress>) =>
+  addresses.filter(
+    (address, index) => addresses.findIndex((other) => other.url === address.url) === index,
+  );
+
+/** `machine` keeping only `addresses`, in order, its `url` the first or empty when none is left. */
 export const withAddresses = (
   machine: KnownMachine,
   addresses: ReadonlyArray<SavedAddress>,
 ): KnownMachine => {
-  const kept = addresses.filter(
-    (address, index) => addresses.findIndex((other) => other.url === address.url) === index,
-  );
-  return { ...machine, url: kept[0]?.url ?? machine.url, addresses: kept };
+  const kept = distinct(addresses);
+  return { ...machine, url: kept[0]?.url ?? "", addresses: kept };
+};
+
+/** The most addresses one machine keeps. */
+export const MAX_ADDRESSES = 8;
+
+/**
+ * `url` as an address is saved, `ws://host:port/ws` or `wss://host:port/ws`,
+ * or undefined when it has user info, another path, a query or a fragment.
+ */
+export const savedForm = (url: string) => {
+  if (!URL.canParse(url)) return undefined;
+  const parsed = new URL(url);
+  if (
+    (parsed.protocol !== "ws:" && parsed.protocol !== "wss:") ||
+    parsed.hostname === "" ||
+    parsed.username !== "" ||
+    parsed.password !== "" ||
+    parsed.pathname !== "/ws" ||
+    parsed.search !== "" ||
+    parsed.hash !== "" ||
+    /[?#@]/.test(url)
+  ) {
+    return undefined;
+  }
+  return parsed.href;
 };
 
 const KnownMachinesFile = Schema.Struct({
@@ -171,28 +197,78 @@ export const find = (path: string, target: string) =>
 export const all = (path: string) => Effect.map(read(path), ({ machines }) => machines);
 
 /**
- * Saves `machine` in place of the record with its key, and takes its
- * addresses from every other record, so no address finds two machines. A
- * record left with no address goes. Gives the other aliases that went.
+ * Saves the machine with key `machine.id`, reached at `reached`, with the
+ * addresses it `listed` for itself, in place of its own record. Only
+ * `reached`, where its key was just proven, is taken from another record; a
+ * listed address another record holds is left there, and so is every other
+ * record, even one left with no address. An alias another key holds is
+ * refused, unless that record has `reached`, where the machine was re-paired
+ * under the same alias. Gives the aliases this save replaced.
  */
-export const save = (path: string, machine: KnownMachine) =>
+export const save = (
+  path: string,
+  machine: Pick<KnownMachine, "alias" | "id" | "level" | "pairedAt">,
+  reached: SavedAddress,
+  listed: ReadonlyArray<SavedAddress>,
+) =>
   Effect.gen(function* () {
     const { machines } = yield* read(path);
-    const urls = new Set(addressesOf(machine).map((address) => address.url));
-    const others = machines.flatMap((other) => {
-      if (other.id === machine.id) return [];
-      const left = addressesOf(other).filter((address) => !urls.has(address.url));
-      return left.length === 0
-        ? []
-        : [left.length === addressesOf(other).length ? other : withAddresses(other, left)];
-    });
-    const gone = machines.filter(
-      (other) =>
-        other.alias !== machine.alias && !others.some((kept) => kept.alias === other.alias),
+    const holder = machines.find(
+      (other) => other.alias === machine.alias && other.id !== machine.id,
     );
-    if (others.some((other) => other.alias === machine.alias)) {
+    if (holder !== undefined && !has(holder, reached.url)) {
       return yield* new AliasTaken({ alias: machine.alias });
     }
-    yield* write(path, { version: 1, machines: [...others, machine] });
-    return gone.map((other) => other.alias);
+    const own = machines.find((other) => other.id === machine.id);
+    const others = machines.filter((other) => other.id !== machine.id && other !== holder);
+    const taken = new Set(
+      others.flatMap((other) => addressesOf(other).map((address) => address.url)),
+    );
+    const usable = listed.flatMap((address) => {
+      const url = savedForm(address.url);
+      return url === undefined || taken.has(url) ? [] : [{ ...address, url }];
+    });
+    const ordered = usable.some((address) => address.url === reached.url)
+      ? usable
+      : [reached, ...usable];
+    const unique = distinct(ordered);
+    const first = unique.slice(0, MAX_ADDRESSES);
+    const kept = first.some((address) => address.url === reached.url)
+      ? first
+      : [...unique.slice(0, MAX_ADDRESSES - 1), reached];
+    yield* write(path, {
+      version: 1,
+      machines: [
+        ...others.map((other) =>
+          has(other, reached.url)
+            ? withAddresses(
+                other,
+                addressesOf(other).filter((address) => address.url !== reached.url),
+              )
+            : other,
+        ),
+        withAddresses({ ...machine, url: "" }, kept),
+      ],
+    });
+    return [
+      ...(holder === undefined ? [] : [holder.alias]),
+      ...(own !== undefined && own.alias !== machine.alias ? [own.alias] : []),
+    ];
+  });
+
+/** Stops saving `urls` for the machine with key `id`, where another machine answers now. */
+export const drop = (path: string, id: string, urls: ReadonlySet<string>) =>
+  Effect.gen(function* () {
+    const { machines } = yield* read(path);
+    yield* write(path, {
+      version: 1,
+      machines: machines.map((machine) =>
+        machine.id === id
+          ? withAddresses(
+              machine,
+              addressesOf(machine).filter((address) => !urls.has(address.url)),
+            )
+          : machine,
+      ),
+    });
   });

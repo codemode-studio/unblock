@@ -35,7 +35,9 @@ export class NoSavedAddressAnswers extends Schema.TaggedError<NoSavedAddressAnsw
   { machine: Schema.String, urls: Schema.Array(Schema.String) },
 ) {
   override get message() {
-    return `Can't reach ${this.machine} at any saved address (${this.urls.join(", ")}). If its address changed, run \`un connect <new address>\`; the pairing is kept.`;
+    return this.urls.length === 0
+      ? `No address is saved for ${this.machine}; other machines answer at those it had. Run \`un connect <its address>\`; the pairing is kept.`
+      : `Can't reach ${this.machine} at any saved address (${this.urls.join(", ")}). If its address changed, run \`un connect <new address>\`; the pairing is kept.`;
   }
 }
 
@@ -100,13 +102,7 @@ const connectTo = (target: string) =>
           ),
         );
       }
-      yield* KnownMachines.save(
-        paths.knownMachines,
-        KnownMachines.withAddresses(
-          machine,
-          KnownMachines.addressesOf(machine).filter((address) => !stale.has(address.url)),
-        ),
-      ).pipe(Effect.ignore);
+      yield* KnownMachines.drop(paths.knownMachines, machine.id, stale).pipe(Effect.ignore);
     }
     return { machine, ...found.value };
   });

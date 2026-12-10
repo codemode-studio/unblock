@@ -918,35 +918,60 @@ describe("the un command as a remote client", () => {
     });
   });
 
-  it("keeps one record per address, so a machine reinstalled there is never found under its old key", async () => {
+  it("finds a machine reinstalled at an address under its new key, keeping the old record without that address unless the new one takes its alias there", async () => {
     const file = NodePath.join(newHome("b"), "machines.json");
-    const old = Effect.runSync(Identity.load(NodePath.join(newHome("old"), "k", "kernel.key")));
-    const reinstalled = Effect.runSync(
-      Identity.load(NodePath.join(newHome("new"), "k", "kernel.key")),
-    );
-    const record = {
-      url: "ws://127.0.0.1:7300/ws",
-      level: "read-only" as const,
-      pairedAt: 0,
-    };
+    const keyIn = (name: string) =>
+      Schema.decodeSync(MachineId)(
+        Effect.runSync(Identity.load(NodePath.join(newHome(name), "k", "kernel.key"))).id,
+      );
+    const [old, reinstalled, again] = [keyIn("old"), keyIn("new"), keyIn("again")];
+    const reached = { url: "ws://127.0.0.1:7300/ws", route: "given", order: 0 };
+    const record = { level: "read-only" as const, pairedAt: 0 };
     const result = await Effect.runPromise(
       Effect.gen(function* () {
-        yield* KnownMachines.save(file, {
-          ...record,
-          alias: "a",
-          id: Schema.decodeSync(MachineId)(old.id),
-        });
-        const replaced = yield* KnownMachines.save(file, {
-          ...record,
-          alias: "fresh",
-          id: Schema.decodeSync(MachineId)(reinstalled.id),
-        });
-        const byUrl = yield* KnownMachines.find(file, record.url);
-        return { replaced, found: byUrl.id === reinstalled.id };
+        yield* KnownMachines.save(file, { ...record, alias: "a", id: old }, reached, []);
+        const fresh = yield* KnownMachines.save(
+          file,
+          { ...record, alias: "fresh", id: reinstalled },
+          reached,
+          [],
+        );
+        const found = (yield* KnownMachines.find(file, reached.url)).id === reinstalled;
+        const left = (yield* KnownMachines.all(file)).map((machine) => ({
+          alias: machine.alias,
+          urls: KnownMachines.addressesOf(machine).map((address) => address.url),
+        }));
+        const taken = yield* Effect.flip(
+          KnownMachines.save(
+            file,
+            { ...record, alias: "fresh", id: again },
+            {
+              ...reached,
+              url: "ws://127.0.0.1:7301/ws",
+            },
+            [],
+          ),
+        );
+        const replaced = yield* KnownMachines.save(
+          file,
+          { ...record, alias: "fresh", id: again },
+          reached,
+          [],
+        );
+        return { fresh, found, left, taken: taken.message, replaced };
       }),
     );
 
-    expect(result).toEqual({ replaced: ["a"], found: true });
+    expect(result).toEqual({
+      fresh: [],
+      found: true,
+      left: [
+        { alias: "a", urls: [] },
+        { alias: "fresh", urls: [reached.url] },
+      ],
+      taken: "Another machine is already saved as fresh. Name this one with --as.",
+      replaced: ["fresh"],
+    });
   });
 
   it("tries a machine's saved addresses in order, past one it can't reach and one where another machine answers, which it drops", async () => {
