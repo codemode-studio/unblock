@@ -41,8 +41,10 @@ what a thread, an inbox item or an automation is.
 | Package builds            | None. Packages export `src/*.ts`                                                       | Both references do this. Tests never wait on a build.                                                                                                      |
 | Wire protocol             | Effect RPC as JSON-RPC 2.0, over WebSocket, and over a Unix socket on the same machine | The app is Rust. JSON-RPC needs no Effect on the other end.                                                                                                |
 | Extension isolation       | In process, one Scope per extension                                                    | Same as OpenCode. Fast, simple, hot-reloadable. Not a sandbox; see Trust.                                                                                  |
-| Extension UI              | Views: JavaScript run inside the app, against one generated contract                   | opencode-rune does this on the same toolkit: instant interactions, hot reload, and the engine exists. See Views.                                           |
+| Extension UI              | Views: JavaScript in the app, against one generated contract. They only draw           | opencode-rune does this on the same toolkit: instant interactions, hot reload, and the engine exists. Its plugins also act; ours don't. See Views.         |
 | The app                   | One Rune client for desktop and web; a separate, minimal phone app                     | The phone must stay small, so it does not carry the desktop's views and panels. It speaks the same protocol.                                               |
+| The client's structure    | opencode-rune's lanes, client kernel, guardrails and reusable crates, copied           | It keeps a large Rune app shallow and quick to build. A feature is a view until a view proves too slow. See The app.                                       |
+| The timeline              | Our own crate on Rune, its behavior ported from T3 Code's web client                   | T3 Code's is the best timeline we know, and our thread data is already its shape. See The app.                                                             |
 | Platforms                 | macOS and Linux first. Windows is planned                                              | Nothing in the kernel may assume a POSIX-only path without a platform module beside it.                                                                    |
 | Reaching machines         | The user's own network: Tailscale, SSH, LAN, or a tunnel on their own account          | We run no relay and no tunnel service. See Machines.                                                                                                       |
 | People                    | Spaces with members, hosted on the owner's machines                                    | Neither reference has members. It needs no server of ours.                                                                                                 |
@@ -56,23 +58,30 @@ what a thread, an inbox item or an automation is.
   threads, streaming and reconnect rules, machines (its "environments"),
   pairing and scopes, kernel-to-kernel links, thread handoff, the Tailscale
   package, git worktrees and checkpoints, the code host and issue tracker
-  packages, the service conventions, the toolchain. What it lacks: any extension
-  API. Providers, forges and trackers are compiled in.
+  packages, the service conventions, the toolchain, and the timeline: what its
+  web client's timeline does (`apps/web/src/components/chat/`) is ported into
+  our own Rust crate. What it lacks: any extension API. Providers, forges and
+  trackers are compiled in.
 - **OpenCode 2** (MIT): built-in features are plugins using the same context as
   third-party ones; registrations are owned by the plugin's Scope; reload keeps
   the last good version; each plugin gets namespaced storage.
 - **opencode-rune** (MIT): OpenCode's desktop app on Rune. The model for views
   (JavaScript in the app against `crates/opencode-plugin-spec/contract.json`),
-  and the native pieces Rune lacks, to port when the app starts: a terminal on
-  Ghostty's VT core (`crates/terminal`), virtualized timeline, code and diff
-  views, a narrow layout for small windows, and a UI automation endpoint
-  (`crates/rune-drive`). Its Chromium pane (`crates/browser-pane`) is a later
-  upgrade; see Browser. Its crates depend on OpenCode's server client, so they
-  are ported, not imported.
+  the client's structure (`ARCHITECTURE.md`: three lanes, a client kernel,
+  guardrail scripts), and the reusable crates listed under The app. Those are
+  copied into our repository, not imported: they are not published to any
+  registry, they link to each other by path, and `crates/opencode-ui`,
+  `crates/opencode-code-view`, `crates/terminal` and
+  `crates/opencode-plugin-runtime` each depend on `crates/opencode-kit`,
+  OpenCode's server client and session model, which we cut out. Not taken: its
+  app shell and feature crates (`apps/desktop`, `features/`), written against
+  OpenCode's server; `opencode-kit`; its timeline (`crates/session-view`); the
+  reach its plugins have (see Views); and its rule of no automated tests.
 - **browse** (MIT): an MCP server and CLI that let agents drive the user's real
   browser, with their logins, and hand a tab back when a person is needed.
 - **Rune** (MIT, pre-release): the app toolkit, with `rune-psychoscript`, the
-  JavaScript engine views run on.
+  JavaScript engine views run on. The one thing the client imports: a Git
+  dependency pinned to a commit, as opencode-rune pins it (its `Cargo.toml`).
 - **Zed** (GPL host; ideas only, no code): a manifest the host can read without
   running code; capabilities declared in the manifest and granted by the user.
 - **Monocode** (MIT): the automation and inbox data models.
@@ -153,7 +162,7 @@ Rules:
   and `node_modules/` is ignored from the start.
 - A manifest's `entry` must be inside the extension's folder.
 
-What does not hot reload: the app's native pieces, the kernel itself and the
+What does not hot reload: the app's Rust crates, the kernel itself and the
 contracts. Those need a new build. State an extension holds only in memory is
 lost on reload, so anything worth keeping goes in the store.
 
@@ -420,10 +429,24 @@ settings, and run commands. Files, processes, the network and secrets are out
 of its reach; anything that needs them is a command in the kernel half. That
 keeps a view safe to hot reload.
 
+**This is where we part from opencode-rune.** Its plugins read and change
+files, run programs and reach the network through their services, behind one
+prompt before a plugin first runs
+(`crates/opencode-plugin-spec/docs/writing-a-plugin.md`). Ours cannot. When
+every effect is a command, an agent, the phone app, a bot or another machine
+can do the same thing with no window open, and the sandbox and the audit have
+one place to look (see Trust). So an OpenCode plugin does not run in our app
+unchanged: its drawing carries over, and its effects become commands.
+
 **The contract** is one source in `packages/contracts`: the nodes a view may
 draw, the tokens it may name, and the few services it may call. The TypeScript
-declarations view authors see and the Rust decoders in the app are generated
-from it, and it only gains entries.
+declarations view authors see, a JSON schema, its docs and the Rust decoders
+in the app are generated from it by the generator copied from opencode-rune
+(see The app), and it only gains entries.
+
+**A render is kept by a version.** A view wraps what it draws in a memo keyed
+by a version that changes only when the drawing should, so an unchanged frame
+runs no JavaScript, as opencode-rune's `view.Memo` does.
 
 **What the spike found the view host must do** on `rune-psychoscript`:
 
@@ -449,11 +472,14 @@ from it, and it only gains entries.
 4. **Replace.** The shell is itself built-in views: sidebar, thread row,
    header, thread details, page frame. A space extension that defines a view
    with the same id replaces it. Changing how a thread row looks is this.
-5. **Native pieces.** The timeline, the composer's editor, the terminal, the
-   browser and the code and diff views are native. A view places them, sizes
-   them, themes them and fills their own slots (an item renderer per transcript
-   kind, message actions, composer accessories). An extension cannot rewrite
-   their insides.
+5. **Feature crates.** What a view cannot do well is Rust in the app (see The
+   app): the timeline, the composer's editor, the terminal, the browser pane,
+   the code and diff views. A feature crate still offers commands, settings
+   and slots, so a view places it, sizes it, themes it and fills its slots (an
+   item renderer per transcript kind, message actions, composer accessories),
+   and an agent runs its commands. An extension cannot replace a feature crate
+   or rewrite its insides. That is what moving a feature to Rust costs the
+   user, so a feature moves only when a view has proved too slow.
 
 **The boundaries**, which keep this from spreading through the codebase:
 
@@ -462,8 +488,13 @@ from it, and it only gains entries.
   motion are node properties.
 - An extension cannot reach into another's view. It fills a slot or replaces
   the whole view by id.
-- A new need is met by adding a slot, a token or a node to the contract. Never
-  by a special case in the app.
+- A new need is met by adding a slot, a token or a reusable node to the
+  contract. Never by a special case in the app, and never by a node or service
+  that only wraps one feature crate for a thin view around it: a feature crate
+  draws its own insides.
+- A view has one half, in each window. A second half that lives once per
+  process, like an opencode-rune plugin's app half, is not decided; it waits
+  for a view that needs process-wide state.
 - Slots belong to extensions. The app defines one, `window`. `shell` fills it
   and defines `sidebar.section`, `page`, `panel.right` and `popover`;
   `threads` defines `sidebar.thread-row`, `thread.header`, `thread.item` and
@@ -1488,13 +1519,62 @@ One Rune client with two builds, and a separate phone app.
 - **Web**: the same client compiled for the browser, served by the kernel
   itself, so there is nothing to host. It needs WebGPU.
 
-Native pieces, ported from opencode-rune:
+The client takes opencode-rune's structure (`ARCHITECTURE.md` there) and not
+its features.
 
-- **Timeline and composer editor**, virtualized and streaming.
-- **Terminal**: Ghostty's VT core draws it. See Terminal below.
-- **Code and diff views.**
-- **UI automation**: an endpoint that gives an agent the element tree and
-  screenshots, so an agent can use the app as a person does.
+**Three lanes.** A feature takes the first that fits:
+
+1. **A view** in an extension: the default, hot reloaded and replaceable. See
+   Views.
+2. **A feature crate**, when a view is measurably too slow or the feature needs
+   the operating system: a GPU surface, an OS engine, heavy local indexing. It
+   still offers commands, settings and slots.
+3. **A shared crate**, when the code is reusable by other crates.
+
+opencode-rune has 17 built-in plugins and 29 feature crates (`plugins/`,
+`features/`), among them find, mentions, the panel strip, the palette,
+settings, notifications, window restore and the narrow layout. We do not start
+from that list. Each of those is a view here until it proves too slow, because
+an extension can replace a view and cannot replace a feature crate.
+
+**The client kernel** holds the registries every feature registers into: state
+slots, overlays and key bands, commands, and per-frame systems, checked once
+at startup. It lives in the app and owns nothing the kernel owns.
+
+**Where each piece comes from.** Copied pieces sit in our repository at a
+recorded commit with their license and origin, and are carried forward with
+`vp run port` and recorded patches, like the T3 Code packages. Their tie to
+`opencode-kit` is cut on the way in.
+
+| Piece               | Source                                                                            |
+| ------------------- | --------------------------------------------------------------------------------- |
+| Timeline            | Ours, after T3 Code's web client; see below                                       |
+| Composer editor     | Decided with the timeline; see Open decisions                                     |
+| Design system       | opencode-rune `crates/opencode-ui`                                                |
+| Code and diff views | opencode-rune `crates/opencode-code-view`                                         |
+| Terminal            | opencode-rune `crates/terminal`; see Terminal                                     |
+| Browser pane, later | opencode-rune `crates/browser-pane`; see Browser                                  |
+| Client kernel       | opencode-rune `crates/opencode-kernel`                                            |
+| Contract generator  | opencode-rune `crates/opencode-plugin-spec`                                       |
+| View runtime        | opencode-rune `crates/opencode-plugin-runtime`, on `rune-psychoscript`            |
+| UI automation       | opencode-rune `crates/rune-drive`: the element tree and screenshots, for an agent |
+| Toolkit             | Rune, imported                                                                    |
+
+**The timeline** is our own crate. What it does comes from T3 Code's web
+client (`apps/web/src/components/chat/MessagesTimeline.tsx` and the files
+beside it), and it is drawn on Rune. Our thread data is already T3 Code's
+shape, so no adapter sits between two models. opencode-rune's
+`crates/session-view` is at most a reference for virtualizing a long list on
+Rune. Its spike comes first; see Open decisions.
+
+**Guardrails**, as scripts that run in `vp run check`, after opencode-rune's
+`scripts/guardrails.sh`:
+
+- **Dependencies flow only downward:** the app on feature crates, feature
+  crates on shared crates, and no feature crate on another.
+- **Size limits:** a cap on a file's lines and on a folder's breadth.
+- **Phased behavior is an explicit state machine:** a state, an event, and a
+  step that returns effects.
 
 ### Phone
 
@@ -2055,7 +2135,7 @@ ade/
 │   ├── terminal/         shell sessions that outlive the app
 │   ├── spaces/           people, invitations, roles, presence, the audit view
 │   └── …                 connections, issues, inbox, automations, bots, computer, ssh, railway
-├── crates/               Rust: protocol, view host, native pieces, the desktop helper
+├── crates/               Rust: the client's feature and shared crates, those copied from opencode-rune, the desktop helper
 ├── docs/
 ├── assets/               provider and brand icons
 └── refs/                 reference clones, never committed
@@ -2064,7 +2144,7 @@ ade/
 Dependency rules: `contracts` depends on `effect` only. `sdk` depends on
 `contracts`. `kernel` implements `sdk`. Extensions import `sdk` and
 `contracts`, never `kernel`. `apps/cli` is the only place layers are wired to
-Node.
+Node. The client's crates follow the guardrails in The app.
 
 ## Build order
 
@@ -2097,12 +2177,14 @@ not do before.
    point, GitHub pull requests, checks and issues. Proof: an agent in a Work
    thread opens a pull request with the Work account while a Personal thread
    uses the other, and neither changed what `gh` has active.
-6. **Views.** The contract, the view host in a minimal Rune client, themes
-   drawn, the layout setting, the shell and thread views. Proof: an extension
-   restyles a thread row and moves thread details to the right panel without a
-   new build of the app.
-7. **The app.** Desktop first, with the terminal and the integrated browser;
-   then the web build served by the kernel; then the phone app.
+6. **Views.** A minimal Rune client with the client kernel and the guardrails,
+   the copied shared crates, the contract and its generator, the view host,
+   themes drawn, the layout setting, the shell and thread views. Proof: an
+   extension restyles a thread row and moves thread details to the right panel
+   without a new build of the app.
+7. **The app.** The timeline, after its spike. Desktop first, with the
+   terminal and the integrated browser; then the web build served by the
+   kernel; then the phone app.
 8. **People.** Invitations, roles, authorship on every command, presence.
    Proof: a second person joins a space from their own device, writes into a
    running thread, and the transcript and the agent both know who wrote what.
@@ -2137,3 +2219,18 @@ Waiting on a spike:
 4. **The desktop helper.** That one capture library covers Xvfb, a wlroots
    session and macOS at a usable frame rate, and that Cua Driver drives a
    program on an Xvfb display. See A computer of its own.
+5. **The timeline.** Before any client code: an inventory of what T3 Code's
+   timeline does, from `apps/web/src/components/chat/` and
+   `apps/web/src/hooks/`, and a check of how each part maps to a virtualized
+   list on Rune. T3 Code virtualizes with LegendList; opencode-rune's
+   `crates/session-view` does it on Rune. The inventory starts from turn
+   folding (`timelineTurnFoldRunIdsByEntryId` in `MessagesTimeline.logic.ts`),
+   grouped tool work (`TimelineWorkGroupRows.tsx`, `WorkLog.tsx`), subagent
+   rows (`TimelineV2EventRow.tsx`), streaming text
+   (`markdownStreamBlocks.ts`, `useIncrementalTimelineEntries.ts`), find
+   (`threadFind.ts`, `ThreadFindBar.tsx`), following the end and anchoring a
+   new turn (`useTimelineFollow.ts`, `timelineScrollAnchoring.ts`), the
+   remembered position (`useTimelinePositionRestore.ts`), the minimap
+   (`TimelineMinimap.tsx`), rewind (`useTimelineRewind.ts`) and approvals
+   waiting in the timeline (`TimelinePendingApprovalRow.tsx`). The spike also
+   says where the composer's editor comes from.
