@@ -450,12 +450,12 @@ describe("the un command as a remote client", () => {
     expect(waiting.stdout).toContain(`  vorea  ${shown.split(": ")[1]}  ed25519:`);
   });
 
-  it("shows a waiting request's phrase only at full access, and escapes control characters in what another machine sends", async () => {
+  it("shows a waiting request's phrase and address only at full access, and escapes control characters in what another machine sends", async () => {
     const { a, b, url } = await paired("read-only");
     const asking = running(newHome("c"), "connect", url, "--request", "--name", "vorea");
     const shown = (await asking.stderr()).split(": ")[1];
     const local = (await a.run(invoke("machines.devices"))) as {
-      requests: ReadonlyArray<{ phrase?: string }>;
+      requests: ReadonlyArray<{ phrase?: string; address?: string }>;
     };
     const remote = await un(b, "run", "--machine", "a", "machines.devices");
     const watch = running(b, "watch", "--machine", "a", "machines.access");
@@ -477,18 +477,18 @@ describe("the un command as a remote client", () => {
     const unknown = await un(b, "run", "--machine", "a", "no.such\u001b[2J");
 
     expect({
-      local: local.requests.map((request) => request.phrase),
-      remote: (
-        JSON.parse(remote.stdout) as { requests: ReadonlyArray<{ name: string; phrase?: string }> }
-      ).requests,
-      watched: snapshot.item.requests,
+      local: local.requests.map(({ phrase, address }) => ({ phrase, address })),
+      remote: (JSON.parse(remote.stdout) as { requests: ReadonlyArray<object> }).requests.map(
+        (request) => Object.keys(request).toSorted(),
+      ),
+      watched: snapshot.item.requests.map((request) => Object.keys(request).toSorted()),
       setting:
         setting.stdout.includes('"--x \\u009b2J\\u202e"') && !/[\u009b\u202e]/.test(setting.stdout),
       unknown: unknown.stderr,
     }).toEqual({
-      local: [shown],
-      remote: [expect.not.objectContaining({ phrase: expect.anything() })],
-      watched: [expect.not.objectContaining({ phrase: expect.anything() })],
+      local: [{ phrase: shown, address: "127.0.0.1" }],
+      remote: [["device", "expiresAt", "id", "name", "route"]],
+      watched: [["device", "expiresAt", "id", "name", "route"]],
       setting: true,
       unknown: "No command named no.such\\u001b[2J.\n",
     });

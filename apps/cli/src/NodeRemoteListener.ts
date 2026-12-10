@@ -53,7 +53,9 @@ const failureOf = (address: string, error: unknown) => {
       ? "in-use"
       : code === "EACCES" || code === "EPERM"
         ? "not-permitted"
-        : "other";
+        : code === "EADDRNOTAVAIL"
+          ? "no-address"
+          : "other";
   return new ListenFailed({ reason, address, detail });
 };
 
@@ -96,171 +98,184 @@ const closing = (ws: WebSocket, tls: TLSSocket) =>
  * no compression, carrying TLS 1.3 with the kernel's key. Only the
  * subprotocol and whether there is an `Origin` are read from the upgrade's
  * headers; any `Origin` is refused, since only web pages send one. A
- * connection counts against `PENDING_LIMIT` and `PENDING_PER_ADDRESS` from
- * its TCP accept until the kernel takes its stream or it closes, and is
+ * connection counts against `PENDING_LIMIT` and `PENDING_PER_ADDRESS`, which
+ * every listener of the layer shares, from its TCP accept until the kernel
+ * takes its stream or it closes, and is
  * closed when its handshake has not finished `HANDSHAKE_DEADLINE`, or its
  * opening line arrived `OPENING_DEADLINE`, after the upgrade.
  */
 export const layer = (key: KeyPair) =>
-  Layer.succeed(RemoteListener.RemoteListener, {
-    listen: (address, accept) =>
-      Effect.gen(function* () {
-        const label = `${address.host}:${address.port}`;
-        const context = yield* Tls.secureContext(key).pipe(
-          Effect.mapError(
-            (error) => new ListenFailed({ reason: "crypto", address: label, detail: error.detail }),
-          ),
-        );
-        const run = yield* FiberSet.makeRuntime<Scope.Scope>();
-        const wss = new WebSocketServer({
-          noServer: true,
-          perMessageDeflate: false,
-          maxPayload: MAX_PAYLOAD,
-          clientTracking: false,
-          handleProtocols: () => CHANNEL_SUBPROTOCOL,
-        });
-        let pending = 0;
-        const pendingFrom = new Map<string, number>();
-        const counts = new WeakMap<
-          Duplex,
-          { readonly from: string; readonly release: () => void }
-        >();
-
-        const counted = (socket: NodeNet.Socket) => {
-          const from = socket.remoteAddress ?? "";
-          const mine = pendingFrom.get(from) ?? 0;
-          if (pending >= PENDING_LIMIT || mine >= PENDING_PER_ADDRESS) return false;
-          pending += 1;
-          pendingFrom.set(from, mine + 1);
-          let released = false;
-          const release = () => {
-            if (released) return;
-            released = true;
-            pending -= 1;
-            const left = (pendingFrom.get(from) ?? 1) - 1;
-            if (left === 0) pendingFrom.delete(from);
-            else pendingFrom.set(from, left);
-          };
-          counts.set(socket, { from, release });
-          socket.once("close", release);
-          return true;
-        };
-
-        const connection = (request: NodeHttp.IncomingMessage, socket: Duplex, head: Buffer) =>
-          Effect.gen(function* () {
-            const { from, release } = counts.get(socket) ?? { from: "", release: () => undefined };
-            let ws: WebSocket | undefined;
-            let tls: TLSSocket | undefined;
-            const teardown = () => {
-              release();
-              tls?.destroy();
-              if (ws === undefined) socket.destroy();
-              else ws.terminate();
-            };
-            yield* Effect.addFinalizer(() => Effect.sync(teardown));
-
-            const opened = yield* Effect.gen(function* () {
-              yield* Effect.forkScoped(
-                Effect.andThen(Effect.sleep(OPENING_DEADLINE), Effect.sync(teardown)),
-                { startImmediately: true },
-              );
-              const upgraded = yield* Effect.callback<WebSocket, "closed">((resume) => {
-                socket.once("close", () => resume(Effect.fail("closed")));
-                wss.handleUpgrade(request, socket, head, (client) =>
-                  resume(Effect.succeed(client)),
-                );
-              });
-              ws = upgraded;
-              const stream = createWebSocketStream(upgraded);
-              const secure = Tls.serverSocket(stream, context);
-              tls = secure;
-              upgraded.on("close", teardown);
-              stream.on("error", teardown);
-              secure.on("error", teardown);
-              secure.on("close", teardown);
-              yield* secured(secure).pipe(
-                Effect.timeoutOrElse({
-                  duration: HANDSHAKE_DEADLINE,
-                  orElse: () => Effect.fail("closed" as const),
-                }),
-              );
-              const peer = Tls.peerKey(secure);
-              if (peer === undefined) return yield* Effect.fail("closed" as const);
-              const opening = yield* readLine(secure, OPENING_LIMIT);
-              if (secure.readableLength > 0) return yield* Effect.fail("closed" as const);
-              return {
-                ws: upgraded,
-                tls: secure,
-                peer,
-                opening,
-                binding: Tls.binding(secure),
-              };
-            }).pipe(Effect.scoped);
-
-            const closed = yield* Deferred.make<void>();
-            const { tls: secure } = opened;
-            const early = () => {
-              if (secure.readableLength > 0) teardown();
-            };
-            secure.once("close", () => Deferred.doneUnsafe(closed, Effect.void));
-            secure.on("readable", early);
-            early();
-            yield* accept({
-              peer: opened.peer,
-              binding: opened.binding,
-              route: "direct",
-              address: from,
-              opening: opened.opening,
-              reply: (line) => Effect.sync(() => void secure.write(`${line}\n`)),
-              closed: Deferred.await(closed),
-              socket: Effect.suspend(() => {
-                secure.off("readable", early);
-                release();
-                return NodeSocket.fromDuplex(Effect.succeed(secure), { disableReconnects: true });
-              }),
-            });
-            yield* closing(opened.ws, secure);
-          }).pipe(Effect.scoped, Effect.ignore);
-
-        const server = createServer(
-          {
-            headersTimeout: REQUEST_DEADLINE_MS,
-            requestTimeout: REQUEST_DEADLINE_MS,
-            connectionsCheckingInterval: 1_000,
-          },
-          (_, response) => {
-            response.writeHead(404, { Connection: "close" }).end();
-          },
-        );
-        server.maxConnections = OPEN_LIMIT;
-        server.on("connection", (socket: NodeNet.Socket) => {
-          if (!counted(socket)) socket.destroy();
-        });
-        server.on("upgrade", (request: NodeHttp.IncomingMessage, socket: Duplex, head: Buffer) => {
-          socket.on("error", () => socket.destroy());
-          if (request.url !== "/ws") return refuseUpgrade(socket, "404 Not Found");
-          if (request.headers.origin !== undefined) return refuseUpgrade(socket, "403 Forbidden");
-          if (!offersChannel(request.headers["sec-websocket-protocol"])) {
-            return refuseUpgrade(socket, "400 Bad Request");
-          }
-          run(connection(request, socket, head));
-        });
-        yield* Effect.addFinalizer(() =>
-          Effect.sync(() => {
-            server.close();
-            server.closeAllConnections();
-          }),
-        );
-        const port = yield* Effect.callback<number, ListenFailed>((resume) => {
-          const onError = (error: Error) => resume(Effect.fail(failureOf(label, error)));
-          server.once("error", onError);
-          server.listen(address.port, address.host, () => {
-            server.off("error", onError);
-            server.on("error", (error) => run(Effect.logWarning(failureOf(label, error).message)));
-            const bound = server.address();
-            resume(Effect.succeed(typeof bound === "object" && bound !== null ? bound.port : 0));
+  Layer.sync(RemoteListener.RemoteListener, () => {
+    let pending = 0;
+    const pendingFrom = new Map<string, number>();
+    return {
+      listen: (address, accept, options) =>
+        Effect.gen(function* () {
+          const label = `${address.host}:${address.port}`;
+          const context = yield* Tls.secureContext(key).pipe(
+            Effect.mapError(
+              (error) =>
+                new ListenFailed({ reason: "crypto", address: label, detail: error.detail }),
+            ),
+          );
+          const run = yield* FiberSet.makeRuntime<Scope.Scope>();
+          const wss = new WebSocketServer({
+            noServer: true,
+            perMessageDeflate: false,
+            maxPayload: MAX_PAYLOAD,
+            clientTracking: false,
+            handleProtocols: () => CHANNEL_SUBPROTOCOL,
           });
-        });
-        return { url: urlOf(address.host, port) };
-      }),
+          const counts = new WeakMap<
+            Duplex,
+            { readonly from: string; readonly release: () => void }
+          >();
+
+          const counted = (socket: NodeNet.Socket) => {
+            const from = socket.remoteAddress ?? "";
+            const mine = pendingFrom.get(from) ?? 0;
+            if (pending >= PENDING_LIMIT || mine >= PENDING_PER_ADDRESS) return false;
+            pending += 1;
+            pendingFrom.set(from, mine + 1);
+            let released = false;
+            const release = () => {
+              if (released) return;
+              released = true;
+              pending -= 1;
+              const left = (pendingFrom.get(from) ?? 1) - 1;
+              if (left === 0) pendingFrom.delete(from);
+              else pendingFrom.set(from, left);
+            };
+            counts.set(socket, { from, release });
+            socket.once("close", release);
+            return true;
+          };
+
+          const connection = (request: NodeHttp.IncomingMessage, socket: Duplex, head: Buffer) =>
+            Effect.gen(function* () {
+              const { from, release } = counts.get(socket) ?? {
+                from: "",
+                release: () => undefined,
+              };
+              let ws: WebSocket | undefined;
+              let tls: TLSSocket | undefined;
+              const teardown = () => {
+                release();
+                tls?.destroy();
+                if (ws === undefined) socket.destroy();
+                else ws.terminate();
+              };
+              yield* Effect.addFinalizer(() => Effect.sync(teardown));
+
+              const opened = yield* Effect.gen(function* () {
+                yield* Effect.forkScoped(
+                  Effect.andThen(Effect.sleep(OPENING_DEADLINE), Effect.sync(teardown)),
+                  { startImmediately: true },
+                );
+                const upgraded = yield* Effect.callback<WebSocket, "closed">((resume) => {
+                  socket.once("close", () => resume(Effect.fail("closed")));
+                  wss.handleUpgrade(request, socket, head, (client) =>
+                    resume(Effect.succeed(client)),
+                  );
+                });
+                ws = upgraded;
+                const stream = createWebSocketStream(upgraded);
+                const secure = Tls.serverSocket(stream, context);
+                tls = secure;
+                upgraded.on("close", teardown);
+                stream.on("error", teardown);
+                secure.on("error", teardown);
+                secure.on("close", teardown);
+                yield* secured(secure).pipe(
+                  Effect.timeoutOrElse({
+                    duration: HANDSHAKE_DEADLINE,
+                    orElse: () => Effect.fail("closed" as const),
+                  }),
+                );
+                const peer = Tls.peerKey(secure);
+                if (peer === undefined) return yield* Effect.fail("closed" as const);
+                const opening = yield* readLine(secure, OPENING_LIMIT);
+                if (secure.readableLength > 0) return yield* Effect.fail("closed" as const);
+                return {
+                  ws: upgraded,
+                  tls: secure,
+                  peer,
+                  opening,
+                  binding: Tls.binding(secure),
+                };
+              }).pipe(Effect.scoped);
+
+              const closed = yield* Deferred.make<void>();
+              const { tls: secure } = opened;
+              const early = () => {
+                if (secure.readableLength > 0) teardown();
+              };
+              secure.once("close", () => Deferred.doneUnsafe(closed, Effect.void));
+              secure.on("readable", early);
+              early();
+              yield* accept({
+                peer: opened.peer,
+                binding: opened.binding,
+                route: options?.route ?? "direct",
+                address: from,
+                opening: opened.opening,
+                reply: (line) => Effect.sync(() => void secure.write(`${line}\n`)),
+                closed: Deferred.await(closed),
+                socket: Effect.suspend(() => {
+                  secure.off("readable", early);
+                  release();
+                  return NodeSocket.fromDuplex(Effect.succeed(secure), { disableReconnects: true });
+                }),
+              });
+              yield* closing(opened.ws, secure);
+            }).pipe(Effect.scoped, Effect.ignore);
+
+          const server = createServer(
+            {
+              headersTimeout: REQUEST_DEADLINE_MS,
+              requestTimeout: REQUEST_DEADLINE_MS,
+              connectionsCheckingInterval: 1_000,
+            },
+            (_, response) => {
+              response.writeHead(404, { Connection: "close" }).end();
+            },
+          );
+          server.maxConnections = OPEN_LIMIT;
+          server.on("connection", (socket: NodeNet.Socket) => {
+            if (!counted(socket)) socket.destroy();
+          });
+          server.on(
+            "upgrade",
+            (request: NodeHttp.IncomingMessage, socket: Duplex, head: Buffer) => {
+              socket.on("error", () => socket.destroy());
+              if (request.url !== "/ws") return refuseUpgrade(socket, "404 Not Found");
+              if (request.headers.origin !== undefined)
+                return refuseUpgrade(socket, "403 Forbidden");
+              if (!offersChannel(request.headers["sec-websocket-protocol"])) {
+                return refuseUpgrade(socket, "400 Bad Request");
+              }
+              run(connection(request, socket, head));
+            },
+          );
+          yield* Effect.addFinalizer(() =>
+            Effect.sync(() => {
+              server.close();
+              server.closeAllConnections();
+            }),
+          );
+          const port = yield* Effect.callback<number, ListenFailed>((resume) => {
+            const onError = (error: Error) => resume(Effect.fail(failureOf(label, error)));
+            server.once("error", onError);
+            server.listen(address.port, address.host, () => {
+              server.off("error", onError);
+              server.on("error", (error) =>
+                run(Effect.logWarning(failureOf(label, error).message)),
+              );
+              const bound = server.address();
+              resume(Effect.succeed(typeof bound === "object" && bound !== null ? bound.port : 0));
+            });
+          });
+          return { url: urlOf(address.host, port) };
+        }),
+    };
   });

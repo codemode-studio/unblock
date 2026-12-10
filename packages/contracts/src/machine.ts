@@ -117,6 +117,10 @@ export const PendingRequest = Schema.Struct({
   phrase: Schema.optional(PairingPhrase),
   route: Schema.String,
   expiresAt: Schema.Int,
+  /** Where the request came from, as the listener saw it. Full access only, and never trust. */
+  address: Schema.optional(Schema.String),
+  /** What the request's route says about `address`. Full access only, for display, never trust. */
+  hint: Schema.optional(Schema.String),
 });
 export type PendingRequest = typeof PendingRequest.Type;
 
@@ -144,7 +148,13 @@ export const ListenAddress = Schema.Struct({
 });
 export type ListenAddress = typeof ListenAddress.Type;
 
-export const ListenFailure = Schema.Literals(["in-use", "not-permitted", "crypto", "other"]);
+export const ListenFailure = Schema.Literals([
+  "in-use",
+  "not-permitted",
+  "no-address",
+  "crypto",
+  "other",
+]);
 export type ListenFailure = typeof ListenFailure.Type;
 
 export const ListenStatus = Schema.Union([
@@ -245,6 +255,8 @@ export class ListenFailed extends Schema.TaggedError<ListenFailed>()("ListenFail
         return `${this.address} is already in use. Choose another port in the machines.listen setting.`;
       case "not-permitted":
         return `This machine doesn't allow listening on ${this.address}. Choose another port or host in the machines.listen setting.`;
+      case "no-address":
+        return `This machine has no address ${this.address}. Choose another host in the machines.listen setting.`;
       case "crypto":
         return "This Node's OpenSSL lacks the post-quantum key exchange; use Node 22.20 or newer.";
       case "other":

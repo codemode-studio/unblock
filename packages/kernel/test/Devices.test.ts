@@ -209,7 +209,7 @@ describe("Devices", () => {
     expect(result).toEqual({ code: "LevelTooHigh", approval: "LevelTooHigh" });
   });
 
-  it("ends a request when it is approved, denied, left for five minutes or its connection closes", async () => {
+  it("lists a request with its phrase and source address, and ends it when it is approved, denied, left for five minutes or its connection closes", async () => {
     const first = peer();
 
     const result = await run(
@@ -248,12 +248,20 @@ describe("Devices", () => {
           )).message,
         };
 
-        return { phrase: added.request.phrase, approval, denial, timeout, withdrawal };
+        return {
+          phrase: added.request.phrase,
+          address: added.request.address,
+          approval,
+          denial,
+          timeout,
+          withdrawal,
+        };
       }),
     );
 
     expect(result).toEqual({
       phrase: phraseOf(first.binding),
+      address: first.address,
       approval: { admitted: { accepted: "read-only" }, outcome: "approved" },
       denial: { admitted: Devices.refused("denied"), outcome: "denied" },
       timeout: { admitted: Devices.refused("timed-out"), outcome: "expired" },

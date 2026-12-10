@@ -174,13 +174,15 @@ const echo = (connection: Connection) =>
 
 /**
  * Runs `test` with a kernel listening on a free port, whose connections are
- * put on `accepted` and served by `serve`.
+ * put on `accepted` and served by `serve`. `another` opens one more listener
+ * of the same kernel on a free port, for `route`.
  */
 const listening = <A, E>(
   test: (listener: {
     readonly url: string;
     readonly kernel: Identity.KeyPair;
     readonly accepted: Queue.Queue<Connection>;
+    readonly another: (route: string) => Effect.Effect<string, never, Scope.Scope>;
   }) => Effect.Effect<A, E, Scope.Scope>,
   serve: (connection: Connection) => Effect.Effect<void> = echo,
 ) =>
@@ -190,15 +192,20 @@ const listening = <A, E>(
     const remote = yield* Kernel.RemoteListener.RemoteListener.pipe(
       Effect.provide(NodeRemoteListener.layer(kernel)),
     );
-    const { url } = yield* Effect.orDie(
-      remote.listen({ enabled: true, host: "127.0.0.1", port: 0 }, (connection) =>
-        Effect.gen(function* () {
-          yield* Queue.offer(accepted, connection);
-          yield* serve(connection);
-        }),
-      ),
-    );
-    return yield* test({ url, kernel, accepted });
+    const listen = (route?: string) =>
+      Effect.orDie(
+        remote.listen(
+          { enabled: true, host: "127.0.0.1", port: 0 },
+          (connection) =>
+            Effect.gen(function* () {
+              yield* Queue.offer(accepted, connection);
+              yield* serve(connection);
+            }),
+          route === undefined ? undefined : { route },
+        ),
+      ).pipe(Effect.map(({ url }) => url));
+    const url = yield* listen();
+    return yield* test({ url, kernel, accepted, another: listen });
   }).pipe(Effect.scoped);
 
 /** A WebSocket that never starts TLS: it opens, or fails with why it could not. */
@@ -379,6 +386,32 @@ describe("the listener", () => {
     });
   });
 
+  it("shares the eight per address across listeners, and labels each connection with its listener's route", async () => {
+    const result = await Effect.runPromise(
+      listening(({ url, accepted, another }) =>
+        Effect.gen(function* () {
+          const tailnet = yield* another("tailscale");
+          const context = Effect.runSync(Tls.secureContext(keyAt("client.key")));
+          const secured = yield* Effect.orDie(dial(tailnet, context));
+          yield* secured.send('{"_tag":"Connect"}\n');
+          const { route } = yield* Queue.take(accepted);
+          const held = yield* Effect.forEach(Array.from({ length: 7 }), () =>
+            Effect.orDie(raw(url)),
+          );
+          const ninth = yield* Effect.flip(raw(tailnet));
+          for (const connection of held) connection.ws.terminate();
+          secured.ws.terminate();
+          return { route, ninth };
+        }),
+      ),
+    );
+
+    expect(result).toEqual({
+      route: "tailscale",
+      ninth: expect.stringMatching(/socket hang up|ECONNRESET/),
+    });
+  });
+
   it("keeps a refused connection that stops reading counted until it is cut off a second later", async () => {
     const result = await Effect.runPromise(
       listening(
@@ -413,15 +446,16 @@ describe("the listener", () => {
   });
 
   it.runIf(process.platform === "linux")(
-    "closes the thirty-third connection still opening at once, from whichever address",
+    "closes the thirty-third connection still opening at once, from whichever address and on whichever listener",
     async () => {
       const result = await Effect.runPromise(
-        listening(({ url }) =>
+        listening(({ url, another }) =>
           Effect.gen(function* () {
             const waiting = yield* Effect.forEach(Array.from({ length: 32 }), (_, index) =>
               Effect.orDie(raw(url, { localAddress: `127.0.0.${2 + Math.floor(index / 8)}` })),
             );
-            const thirtyThird = yield* Effect.flip(raw(url, { localAddress: "127.0.0.6" }));
+            const tailnet = yield* another("tailscale");
+            const thirtyThird = yield* Effect.flip(raw(tailnet, { localAddress: "127.0.0.6" }));
             for (const connection of waiting) connection.ws.terminate();
             return thirtyThird;
           }),

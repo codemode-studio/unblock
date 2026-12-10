@@ -123,11 +123,16 @@ const Access = Stream.make("machines.access", {
 const failure = (error: { readonly message: string }) =>
   new Command.Failure({ reason: error.message });
 
-const withoutPhrase = ({ phrase: _, ...request }: PendingRequest): PendingRequest => request;
+const withoutApproverFields = ({
+  phrase: _phrase,
+  address: _address,
+  hint: _hint,
+  ...request
+}: PendingRequest): PendingRequest => request;
 
-/** A waiting request's phrase is for those who may approve it. */
+/** A waiting request's phrase, address and hint are for those who may approve it. */
 const requestFor = (caller: Caller) =>
-  caller.level === "full-access" ? (request: PendingRequest) => request : withoutPhrase;
+  caller.level === "full-access" ? (request: PendingRequest) => request : withoutApproverFields;
 
 const eventFor = (caller: Caller) => {
   const shown = requestFor(caller);

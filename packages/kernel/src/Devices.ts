@@ -151,7 +151,6 @@ interface Code {
 
 interface Request {
   readonly request: PendingRequest;
-  readonly address: string;
   readonly decision: Deferred.Deferred<void, Refused>;
 }
 
@@ -400,7 +399,7 @@ const make = Effect.gen(function* () {
         }
       }
       const fromAddress = [...requests.values()].filter(
-        (entry) => entry.address === peer.address,
+        (entry) => entry.request.address === peer.address,
       ).length;
       if (requests.size >= WAITING_LIMIT || fromAddress >= WAITING_PER_ADDRESS) {
         return yield* Effect.fail(refused("busy"));
@@ -413,9 +412,10 @@ const make = Effect.gen(function* () {
         phrase: phraseOf(peer.binding),
         route: peer.route,
         expiresAt: now + REQUEST_LIFE,
+        address: peer.address,
       };
       const decision = yield* Deferred.make<void, Refused>();
-      requests.set(id, { request: pending, address: peer.address, decision });
+      requests.set(id, { request: pending, decision });
       yield* publish({ _tag: "RequestAdded", request: pending });
       yield* Effect.gen(function* () {
         yield* Effect.forkScoped(
@@ -457,9 +457,11 @@ const make = Effect.gen(function* () {
 
   const service: Machine.Machine["Service"] = {
     id: machine,
-    listen: (address) =>
-      listener.listen(address, (connection) =>
-        Effect.flatMap(Deferred.await(acceptor), (accept) => accept(connection)),
+    listen: (address, options) =>
+      listener.listen(
+        address,
+        (connection) => Effect.flatMap(Deferred.await(acceptor), (accept) => accept(connection)),
+        options,
       ),
     devices,
     requests: pending,
