@@ -732,7 +732,8 @@ Upstream's own tests for the ported files run beside it.
 - `extensions/threads` runs the orchestrator in its own data folder and
   defines `threads/provider`. Its commands are `threads.create`, `send`,
   `interrupt`, `respond`, `list`, `read`, `get`, `providers`, `diff`,
-  `rollback` and `removeWorktree`; its streams are `threads.shell` and
+  `rollback`, `archive`, `unarchive`, `delete`, `worktrees` and
+  `removeWorktree`; its streams are `threads.shell` and
   `threads.thread`, served through the ported stream and wire modules, with
   sequences that survive a restart. `ade watch <stream>` prints any stream in
   a terminal.
@@ -776,27 +777,58 @@ Upstream's own tests for the ported files run beside it.
   workspace `folder`, runs in the folder itself, as upstream's root launch
   does. The hand-written `host/ThreadWorkspaces.ts` follows upstream's launch
   service for this; branch names written by a model, setup scripts and task
-  folders are not there yet. A worktree never initialises submodules. A
-  `folder` below a repository's root still gets a worktree of the whole
-  repository, and the agent works at its root, not in the matching
-  subfolder: the agent's folder and the checkpoint scope's folder are one
-  value in the ported code. Checkpoints are taken at the thread's start and
-  after each turn under `refs/ade/`; `threads.diff` reads a turn's patch or
-  the thread's since it started, `threads.rollback` restores a turn's files
-  and rewinds the conversation, refused for a thread in its project folder,
-  and `threads.removeWorktree` removes the worktree, its branch when merged,
-  and its checkpoint refs, and says how many refs it removed. A rollback
-  keeps what the worktree held just before it under the thread's
-  `before-rollback` ref, which its output names and the next rollback
-  replaces, and `threads.rollback` with turn `beforeRollback` puts those
-  files back, keeping what it replaces in the same ref. Both commands are
-  refused while a run of the thread is unfinished and to the thread's own
-  agent; removal is refused while the worktree has uncommitted changes or
-  commits on no branch, unless `discardChanges` says to drop them. Reading
-  is by level, acting is own-thread: any caller at `read` can read any
-  thread's diff, as with `threads.read`. There is no cleanup sweeper: a
-  thread removed without it leaves its worktree, branch and refs in the
-  repository.
+  folders are not there yet.
+- A `folder` below a repository's root, such as a package of a monorepo, gets
+  a worktree of the whole repository, and its agent starts in the same
+  folder inside it, which `threads.create`, `threads.read` and `threads.get`
+  name as `agentFolder` beside `worktreePath`. The runtime policy keeps the
+  worktree's root, so checkpoints, diffs, rollbacks and removal cover the
+  whole worktree; the runtime hands each agent adapter the policy with its
+  folder moved to the subfolder, which also holds after a worktree is made
+  again. Upstream starts the agent at the worktree's root. A subfolder that
+  is not tracked in the base branch is refused before anything is made.
+- Submodules follow the `threads.worktreeSubmodules` setting, `none` by
+  default, `top-level` or `recursive` as upstream's `worktreeSubmodules`,
+  read whenever a worktree is made or made again; a project's `ade.json` is
+  never read for it. Turning it on fetches from the submodules' remotes and
+  writes their URLs into the repository's shared Git config. A failure leaves
+  the thread created and is reported in `threads.create`'s `submodules`.
+- Checkpoints are taken at the thread's start and after each turn under
+  `refs/ade/`; `threads.diff` reads a turn's patch or the thread's since it
+  started, `threads.rollback` restores a turn's files and rewinds the
+  conversation, refused for a thread in its project folder, and
+  `threads.removeWorktree` removes the worktree, its branch when merged, and
+  its checkpoint refs, and says how many refs it removed. A rollback keeps
+  what the worktree held just before it under the thread's `before-rollback`
+  ref, which its output names and the next rollback replaces, and
+  `threads.rollback` with turn `beforeRollback` puts those files back,
+  keeping what it replaces in the same ref. Both commands are refused while a
+  run of the thread is unfinished and to the thread's own agent; removal is
+  refused while the worktree has uncommitted changes or commits on no branch,
+  unless `discardChanges` says to drop them, and while another thread works
+  in it or in a folder inside it. Reading is by level, acting is own-thread:
+  any caller at `read` can read any thread's diff, as with `threads.read`.
+- `threads.archive` and `threads.unarchive` dispatch upstream's commands;
+  archiving is refused while a run is unfinished, as upstream's app refuses
+  it while the agent is active, and `threads.list` with `archived` lists the
+  archived threads instead of the active ones. `threads.delete` deletes the
+  thread and its checkpoint refs and, like upstream, cancels a run in
+  progress. Its worktree and branch stay, and the result says how to remove
+  them, unless `removeWorktree` asks; then the refusals of
+  `threads.removeWorktree` are checked before anything is deleted, and a
+  worktree another thread, archived or not, works in, or holds the project
+  folder of, stays, as upstream's `getOrphanedWorktreePathForThread` decides.
+  Neither a thread's own agent nor a caller below the thread's access mode
+  can archive or delete it.
+- `threads.worktrees` lists every folder in the worktrees folder with its
+  repository, branch, the threads that work in it, whether it has uncommitted
+  changes, and how many commits no other branch has. `unused` follows
+  upstream's orphan report: no thread uses it and the folder has not changed
+  for an hour. Nothing removes one on its own: `threads.removeWorktree` with
+  a `path` instead of a `threadId` removes one no thread uses, after
+  resolving links, only when it is a folder in the worktrees folder and a
+  registered worktree of its repository, with the same refusals. Upstream's
+  budgeted size measurement is not ported.
 - `extensions/agent-claude` contributes Claude Code through the ported
   adapter. It finds the `claude` program, asks it whether it is signed in,
   never reads its credential files, and lists the bundled models that fit
@@ -816,7 +848,8 @@ replay too: 39 of 40 cases pass.
   instructions used to name (delegation, schedules, pull-request links, the
   preview browser) are not served.
 - Git status, pull requests, setup scripts, generated branch names, task
-  folders, the cleanup sweeper and the copy-on-write worktree cache.
+  folders, a sweeper that removes unused worktrees on its own, and the
+  copy-on-write worktree cache.
 - An agent whose extension loads after `threads` misses the recovery of
   runs interrupted by a restart.
 - `agent-codex` and `agent-acp`.
@@ -936,9 +969,10 @@ serves the worktree and checkpoint commands.
 
 - **A worktree per thread.** It lives outside the project, on a branch named
   by the thread, and starts from the remote's branch after a fetch, not from
-  whatever is checked out. A thread can also work in the project folder
-  itself; then switching branches is refused while another thread is running
-  there.
+  whatever is checked out. The worktree is always of the whole repository; a
+  thread started on a folder inside it works in that folder of the worktree.
+  A thread can also work in the project folder itself; then switching
+  branches is refused while another thread is running there.
 - **Fast worktrees.** `git worktree add` writes every file, which is slow on a
   large repository and slowest on macOS. T3 Code's answer, which we port,
   keeps a few prepared checkouts per repository and makes a new worktree by
@@ -965,7 +999,9 @@ serves the worktree and checkpoint commands.
   objects to Git's own garbage collection.
 - **Cleanup** is the user's rule: after the pull request merges, after days
   idle, or when the thread is deleted. A worktree with uncommitted or unpushed
-  work, or one another thread uses, is kept.
+  work, or one another thread uses, is kept. So far only the last is built,
+  as `threads.delete` with `removeWorktree`; `threads.worktrees` shows what
+  is left and `threads.removeWorktree` takes a path to remove it.
 - **The user's git stays theirs.** Commits, pushes and worktree creation use
   the user's own git config, author, keys, credential helper and hooks, and
   ADE never writes their global or system config. ADE's own bookkeeping,
@@ -974,8 +1010,9 @@ serves the worktree and checkpoint commands.
   extensions, and so does deleting its own branches and refs. In a user's
   repository ADE writes only under its own names: refs under `refs/ade/`,
   branches named `ade/…`, worktrees in its own folder, and the
-  `branch.<name>.ade-merge-base` keys recording where a branch started. Git
-  itself adds one more: a worktree of a repository that uses sparse checkout
+  `branch.<name>.ade-merge-base` keys recording where a branch started. With
+  `threads.worktreeSubmodules` on, `git submodule init` also records each
+  submodule's URL in the shared config. Git itself adds one more: a worktree of a repository that uses sparse checkout
   can turn on `extensions.worktreeConfig` in the shared config, which some
   older Git tools refuse. Deleting or cleaning files is refused outside a
   worktree ADE made. ADE never prunes a repository's worktrees: when its own

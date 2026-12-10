@@ -57,6 +57,11 @@ export type ThreadListItem = typeof ThreadListItem.Type;
 
 export const ThreadDetail = Schema.Struct({
   ...ThreadListItem.fields,
+  agentFolder: Schema.String.annotate({
+    description:
+      "The folder the agent works in: worktreePath, or the folder inside it the thread was started on.",
+  }),
+  archived: Schema.Boolean,
   activeRunId: Schema.NullOr(RunId),
   runCount: NonNegativeInt,
   pendingRequestIds: Schema.optional(
@@ -100,10 +105,13 @@ export const listItem = (shell: OrchestrationV2ThreadShell): ThreadListItem => (
 
 export const threadDetail = (input: {
   readonly shell: OrchestrationV2ThreadShell;
+  readonly agentFolder: string;
   readonly runCount: number;
   readonly pendingRequestIds: ReadonlyArray<RuntimeRequestId>;
 }): ThreadDetail => ({
   ...listItem(input.shell),
+  agentFolder: input.agentFolder,
+  archived: input.shell.archivedAt !== null,
   activeRunId: input.shell.activeRunId,
   runCount: input.runCount,
   ...(input.pendingRequestIds.length === 0 ? {} : { pendingRequestIds: input.pendingRequestIds }),

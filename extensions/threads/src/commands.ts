@@ -82,7 +82,7 @@ const OwnThreadId = Schema.optional(
 const Create = Command.make("threads.create", {
   title: "Start a thread",
   description:
-    "Creates a thread that works on a folder with an agent and model from threads.providers. In a Git repository it gets its own worktree on a new branch unless workspace says folder. Send it a message with threads.send.",
+    "Creates a thread that works on a folder with an agent and model from threads.providers. In a Git repository it gets its own worktree of the whole repository on a new branch unless workspace says folder, and its agent works in the same folder inside it (agentFolder). Send it a message with threads.send.",
   access: "write",
   expose: ["palette", "cli", "agent"],
   input: Schema.Struct({
@@ -97,6 +97,8 @@ const Create = Command.make("threads.create", {
     sequence: OrchestrationV2DispatchCommandResult.fields.sequence,
     worktreePath: Schema.NullOr(Schema.String),
     branch: Schema.NullOr(Schema.String),
+    agentFolder: Schema.String,
+    submodules: Schema.NullOr(ThreadWorkspaces.SubmodulesOutcome),
   }),
 });
 
@@ -127,22 +129,80 @@ const Rollback = Command.make("threads.rollback", {
 });
 
 const RemoveWorktree = Command.make("threads.removeWorktree", {
-  title: "Remove a thread's worktree",
+  title: "Remove a worktree",
   description:
-    "Deletes the worktree ADE made for a thread, its branch when that is merged, and its checkpoints. A later message to the thread makes the worktree again.",
+    "Deletes the worktree ADE made for a thread, its branch when that is merged, and its checkpoints; a later message to the thread makes the worktree again. With path instead of threadId, deletes a worktree from threads.worktrees that no thread uses. Refused when it has uncommitted changes or commits on no branch, unless discardChanges.",
   access: "destructive",
   expose: ["palette", "cli", "agent"],
   input: Schema.Struct({
-    threadId: ThreadId,
+    threadId: Schema.optional(ThreadId),
+    path: Schema.optional(Schema.String),
     discardChanges: Schema.optional(Schema.Boolean),
   }),
   output: Schema.Struct({
     worktreePath: Schema.String,
-    branch: Schema.String,
+    branch: Schema.NullOr(Schema.String),
     branchDeleted: Schema.Boolean,
     branchKept: Schema.optional(Schema.String),
     checkpointRefsDeleted: Schema.Number,
   }),
+});
+
+const Worktrees = Command.make("threads.worktrees", {
+  title: "List worktrees",
+  description:
+    "Every folder in ADE's worktrees folder, with its repository, branch, the threads that work in it, and whether it has uncommitted changes or commits no other branch has. unused means no thread works in it and it has not changed for an hour; threads.removeWorktree with its path removes it.",
+  access: "read",
+  expose: ["palette", "cli", "agent"],
+  input: Schema.Struct({}),
+  output: Schema.Array(ThreadWorkspaces.WorktreeEntry),
+});
+
+const Delete = Command.make("threads.delete", {
+  title: "Delete a thread",
+  description:
+    "Deletes a thread, stopping its run, and its checkpoints. Its worktree and branch stay unless removeWorktree, which is refused as threads.removeWorktree is before anything is deleted. A worktree another thread works in always stays.",
+  access: "destructive",
+  expose: ["palette", "cli", "agent"],
+  input: Schema.Struct({
+    threadId: ThreadId,
+    removeWorktree: Schema.optional(Schema.Boolean),
+    discardChanges: Schema.optional(Schema.Boolean),
+  }),
+  output: Schema.Struct({
+    threadId: ThreadId,
+    sequence: OrchestrationV2DispatchCommandResult.fields.sequence,
+    checkpointRefsDeleted: Schema.Number,
+    worktree: Schema.NullOr(
+      Schema.Struct({
+        worktreePath: Schema.String,
+        branch: Schema.NullOr(Schema.String),
+        removed: Schema.Boolean,
+        kept: Schema.optional(Schema.String),
+        branchDeleted: Schema.Boolean,
+        branchKept: Schema.optional(Schema.String),
+      }),
+    ),
+  }),
+});
+
+const Archive = Command.make("threads.archive", {
+  title: "Archive a thread",
+  description:
+    "Moves a thread out of threads.list into the archived threads, keeping its history and worktree. Refused while a run of it has not finished; threads.unarchive brings it back.",
+  access: "write",
+  expose: ["palette", "cli", "agent"],
+  input: Schema.Struct({ threadId: ThreadId }),
+  output: OrchestrationV2DispatchCommandResult,
+});
+
+const Unarchive = Command.make("threads.unarchive", {
+  title: "Unarchive a thread",
+  description: "Brings an archived thread back into threads.list.",
+  access: "write",
+  expose: ["palette", "cli", "agent"],
+  input: Schema.Struct({ threadId: ThreadId }),
+  output: OrchestrationV2DispatchCommandResult,
 });
 
 const Send = Command.make("threads.send", {
@@ -200,10 +260,11 @@ const Respond = Command.make("threads.respond", {
 const List = Command.make("threads.list", {
   title: "List threads",
   description:
-    "Lists the active threads, most recently updated first, with whether each waits for input. Page with cursor; read one with threads.read.",
+    "Lists the threads, most recently updated first, with whether each waits for input; archived true lists the archived ones instead. Page with cursor; read one with threads.read.",
   access: "read",
   expose: ["palette", "cli", "agent"],
   input: Schema.Struct({
+    archived: Schema.optional(Schema.Boolean),
     cursor: Schema.optional(NonNegativeInt),
     limit: Schema.optional(clampedPositiveInt(100)).annotate({
       description: `Default ${ThreadRead.DEFAULT_LIST_LIMIT}, max 100.`,
@@ -243,7 +304,10 @@ const Get = Command.make("threads.get", {
   access: "read",
   expose: ["palette", "cli"],
   input: Schema.Struct({ threadId: ThreadId }),
-  output: OrchestrationV2ThreadDetailSnapshot,
+  output: Schema.Struct({
+    ...OrchestrationV2ThreadDetailSnapshot.fields,
+    agentFolder: Schema.String,
+  }),
 });
 
 const Providers = Command.make("threads.providers", {
@@ -390,7 +454,14 @@ export const register = Effect.fnUntraced(function* (agents: Agents) {
         branch: prepared.branch,
         worktreePath: prepared.worktreePath,
       }).pipe(Effect.onError(() => workspaces.discard({ folder, prepared })));
-      return { threadId, sequence, worktreePath: prepared.worktreePath, branch: prepared.branch };
+      return {
+        threadId,
+        sequence,
+        worktreePath: prepared.worktreePath,
+        branch: prepared.branch,
+        agentFolder: prepared.agentFolder,
+        submodules: prepared.submodules,
+      };
     }),
   );
 
@@ -464,10 +535,11 @@ export const register = Effect.fnUntraced(function* (agents: Agents) {
     }),
   );
 
-  yield* Command.handle(List, ({ cursor = 0, limit = ThreadRead.DEFAULT_LIST_LIMIT }) =>
-    threads.getShellSnapshot({ location: "active" }).pipe(
+  yield* Command.handle(List, ({ archived, cursor = 0, limit = ThreadRead.DEFAULT_LIST_LIMIT }) =>
+    threads.getShellSnapshot({ location: archived === true ? "archive" : "active" }).pipe(
       Effect.mapError(failure),
-      Effect.map(({ threads: shells }) => {
+      Effect.map((snapshot) => {
+        const shells = archived === true ? snapshot.archivedThreads : snapshot.threads;
         const newestFirst = shells.toSorted(
           (left, right) =>
             DateTime.toEpochMillis(right.updatedAt) - DateTime.toEpochMillis(left.updatedAt) ||
@@ -535,9 +607,11 @@ export const register = Effect.fnUntraced(function* (agents: Agents) {
             .pipe(Effect.map((found) => found.messages)),
         { concurrency: 1 },
       ).pipe(Effect.mapError(failure));
+      const agentFolder = yield* workspaces.agentFolder(shell).pipe(Effect.mapError(explain));
       return ThreadRead.readPage({
         thread: ThreadRead.threadDetail({
           shell,
+          agentFolder,
           runCount,
           pendingRequestIds: records.runtimeRequests
             .filter((request) => request.status === "pending")
@@ -559,13 +633,16 @@ export const register = Effect.fnUntraced(function* (agents: Agents) {
   );
 
   yield* Command.handle(Get, ({ threadId }) =>
-    threads.getThreadSnapshotWindow(threadId, { rowLimit: THREAD_HISTORY_SNAPSHOT_ROW_LIMIT }).pipe(
-      Effect.map((snapshot) => {
-        const { kind: _kind, ...detail } = buildBoundedThreadStreamSnapshot(snapshot);
-        return detail;
-      }),
-      Effect.mapError(failure),
-    ),
+    Effect.gen(function* () {
+      const snapshot = yield* threads
+        .getThreadSnapshotWindow(threadId, { rowLimit: THREAD_HISTORY_SNAPSHOT_ROW_LIMIT })
+        .pipe(Effect.mapError(failure));
+      const { kind: _kind, ...detail } = buildBoundedThreadStreamSnapshot(snapshot);
+      const agentFolder = yield* workspaces
+        .agentFolder(detail.projection.thread)
+        .pipe(Effect.mapError(explain));
+      return { ...detail, agentFolder };
+    }),
   );
 
   yield* Command.handle(Providers, () => agents.list);
@@ -624,13 +701,104 @@ export const register = Effect.fnUntraced(function* (agents: Agents) {
     ),
   );
 
-  yield* Command.handle(RemoveWorktree, ({ threadId, discardChanges }, caller) =>
-    notOwnAgent(caller, threadId, "remove the worktree of").pipe(
-      Effect.andThen(mayDrive(caller, threadId, "removing its worktree")),
-      Effect.andThen(
-        workspaces.removeWorktree({ threadId, discardChanges: discardChanges === true }),
-      ),
+  yield* Command.handle(RemoveWorktree, ({ threadId, path, discardChanges = false }, caller) =>
+    Effect.gen(function* () {
+      if (path !== undefined) {
+        if (threadId !== undefined) return yield* refuse("Pass threadId or path, not both.");
+        return yield* workspaces.removeWorktreeAt({ path, discardChanges });
+      }
+      if (threadId === undefined) {
+        return yield* refuse(
+          "Pass the threadId of the thread whose worktree to remove, or the path of a worktree no thread uses.",
+        );
+      }
+      yield* notOwnAgent(caller, threadId, "remove the worktree of");
+      yield* mayDrive(caller, threadId, "removing its worktree");
+      return yield* workspaces.removeWorktree({ threadId, discardChanges });
+    }).pipe(
       Effect.mapError((error) => (error instanceof Command.Failure ? error : explain(error))),
+    ),
+  );
+
+  yield* Command.handle(Worktrees, () => workspaces.worktrees.pipe(Effect.mapError(explain)));
+
+  yield* Command.handle(
+    Delete,
+    ({ threadId, removeWorktree = false, discardChanges = false }, caller) =>
+      Effect.gen(function* () {
+        yield* notOwnAgent(caller, threadId, "delete");
+        const thread = yield* mayDrive(caller, threadId, "deleting it");
+        const owned = yield* workspaces.ownsWorktree(thread);
+        const plan = removeWorktree
+          ? yield* workspaces.planRemoval({ threadId, discardChanges })
+          : null;
+        const refs = plan === null ? yield* workspaces.checkpointRefs(threadId) : plan;
+        const { sequence } = yield* dispatch({
+          type: "thread.delete",
+          commandId: CommandId.make(newId("command")),
+          threadId,
+        });
+        const afterDeletion = (error: { readonly message: string }) =>
+          new Command.Failure({ reason: `Thread ${threadId} is deleted, but ${error.message}` });
+        const deleted = { threadId, sequence, checkpointRefsDeleted: refs?.refs.length ?? 0 };
+        if (plan !== null && plan.usedBy.length === 0) {
+          const removed = yield* workspaces.remove(plan).pipe(Effect.mapError(afterDeletion));
+          return {
+            ...deleted,
+            worktree: {
+              worktreePath: removed.worktreePath,
+              branch: removed.branch,
+              removed: true,
+              branchDeleted: removed.branchDeleted,
+              ...(removed.branchKept === undefined ? {} : { branchKept: removed.branchKept }),
+            },
+          };
+        }
+        if (refs !== null) {
+          yield* workspaces.deleteCheckpointRefs(refs).pipe(Effect.mapError(afterDeletion));
+        }
+        const { worktreePath, branch } = thread;
+        if (!owned || worktreePath === null) return { ...deleted, worktree: null };
+        return {
+          ...deleted,
+          worktree: {
+            worktreePath,
+            branch,
+            removed: false,
+            kept:
+              plan !== null
+                ? `Thread ${plan.usedBy.join(", ")} works in it too, so it stays.`
+                : `It stays, with its branch ${branch}. Remove it with threads.removeWorktree and path ${worktreePath}.`,
+            branchDeleted: false,
+          },
+        };
+      }).pipe(
+        Effect.mapError((error) => (error instanceof Command.Failure ? error : explain(error))),
+      ),
+  );
+
+  yield* Command.handle(Archive, ({ threadId }, caller) =>
+    Effect.gen(function* () {
+      yield* notOwnAgent(caller, threadId, "archive");
+      yield* mayDrive(caller, threadId, "archiving it");
+      yield* workspaces.refuseWhileRunning(threadId, "archiving it").pipe(Effect.mapError(explain));
+      return yield* dispatch({
+        type: "thread.archive",
+        commandId: CommandId.make(newId("command")),
+        threadId,
+      });
+    }),
+  );
+
+  yield* Command.handle(Unarchive, ({ threadId }, caller) =>
+    mayDrive(caller, threadId, "unarchiving it").pipe(
+      Effect.andThen(
+        dispatch({
+          type: "thread.unarchive",
+          commandId: CommandId.make(newId("command")),
+          threadId,
+        }),
+      ),
     ),
   );
 });

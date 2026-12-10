@@ -8,6 +8,7 @@ import type {
   RuntimeMode,
   ServerSettings as ServerSettingsValue,
   ServerSettingsError,
+  ThreadId,
 } from "@ade/orchestration-contracts";
 import * as IdAllocator from "@ade/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@ade/provider-core/server/McpProviderSessions";
@@ -102,6 +103,8 @@ export type AdapterHost =
   | Scope.Scope;
 
 type Adapter = ProviderAdapter.ProviderAdapterV2["Service"];
+type SessionRuntime = ProviderAdapter.ProviderAdapterV2SessionRuntime;
+type RuntimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy;
 
 /** The adapters threads can run, which a host may add to and take from while the runtime runs. */
 export class Adapters extends Context.Service<
@@ -203,6 +206,56 @@ const makeAdapters = Effect.sync(() => {
   return { adapters, registry, withInstances, supportedRuntimeModes };
 });
 
+const startingAgentsInTheirFolders = (
+  adapter: Adapter,
+  workspaces: ThreadWorkspaces.ThreadWorkspaces["Service"],
+): Adapter => {
+  const moved = <I extends { readonly runtimePolicy: RuntimePolicy }>(
+    threadId: ThreadId,
+    input: I,
+  ) =>
+    Effect.map(workspaces.inAgentFolder(threadId, input.runtimePolicy), (runtimePolicy) => ({
+      ...input,
+      runtimePolicy,
+    }));
+  const session = (runtime: SessionRuntime): SessionRuntime => {
+    const { resumeTurn, compactThread } = runtime;
+    return {
+      ...runtime,
+      ensureThread: (input) => Effect.flatMap(moved(input.threadId, input), runtime.ensureThread),
+      resumeThread: (input) => {
+        const { threadId, runtimePolicy } = input;
+        return threadId === undefined || runtimePolicy === undefined
+          ? runtime.resumeThread(input)
+          : Effect.flatMap(moved(threadId, { ...input, runtimePolicy }), runtime.resumeThread);
+      },
+      startTurn: (input) => Effect.flatMap(moved(input.threadId, input), runtime.startTurn),
+      ...(resumeTurn === undefined
+        ? {}
+        : { resumeTurn: (input) => Effect.flatMap(moved(input.threadId, input), resumeTurn) }),
+      ...(compactThread === undefined
+        ? {}
+        : {
+            compactThread: (input) => Effect.flatMap(moved(input.threadId, input), compactThread),
+          }),
+      forkThread: (input) => {
+        const { runtimePolicy } = input;
+        return runtimePolicy === undefined
+          ? runtime.forkThread(input)
+          : Effect.flatMap(
+              moved(input.targetThreadId, { ...input, runtimePolicy }),
+              runtime.forkThread,
+            );
+      },
+    };
+  };
+  return {
+    ...adapter,
+    openSession: (input) =>
+      moved(input.threadId, input).pipe(Effect.flatMap(adapter.openSession), Effect.map(session)),
+  };
+};
+
 class LiveAdapters extends Context.Service<LiveAdapters, Effect.Success<typeof makeAdapters>>()(
   "ade/orchestration/host/LiveAdapters",
 ) {}
@@ -236,10 +289,6 @@ export const layer = <E>(options: OrchestrationRuntimeOptions<E>) => {
       return live;
     }),
   ).pipe(Layer.provide(layerAdapterHost));
-  const layerRegistry = Layer.effect(
-    ProviderAdapterRegistry.ProviderAdapterRegistryV2,
-    Effect.map(LiveAdapters, ({ registry }) => registry),
-  ).pipe(Layer.provide(layerLiveAdapters));
   const layerSettings = Layer.effect(
     ServerSettings.ServerSettingsService,
     Effect.map(LiveAdapters, ({ withInstances }) => ({
@@ -278,6 +327,37 @@ export const layer = <E>(options: OrchestrationRuntimeOptions<E>) => {
   const layerEventSink = EventSink.layerFromStores.pipe(
     Layer.provide(Layer.merge(layerStores, ThreadViewers.layer)),
   );
+  const layerThreadWorkspaces = ThreadWorkspaces.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        layerGitWorkflow,
+        layerVcs,
+        layerCheckpointStore,
+        layerEventSink,
+        IdAllocator.layer,
+        ProjectionStore.layer,
+      ),
+    ),
+  );
+  const layerRegistry = Layer.effect(
+    ProviderAdapterRegistry.ProviderAdapterRegistryV2,
+    Effect.gen(function* () {
+      const { registry } = yield* LiveAdapters;
+      const workspaces = yield* ThreadWorkspaces.ThreadWorkspaces;
+      const wrapped = new WeakMap<Adapter, Adapter>();
+      return ProviderAdapterRegistry.ProviderAdapterRegistryV2.of({
+        ...registry,
+        get: (instanceId) =>
+          Effect.map(registry.get(instanceId), (adapter) => {
+            const known = wrapped.get(adapter);
+            if (known !== undefined) return known;
+            const made = startingAgentsInTheirFolders(adapter, workspaces);
+            wrapped.set(adapter, made);
+            return made;
+          }),
+      });
+    }),
+  ).pipe(Layer.provide(Layer.merge(layerLiveAdapters, layerThreadWorkspaces)));
   const layerWorkspaceFolders = WorkspaceFolders.layer;
   const layerRuntimePolicy = Layer.effect(
     RuntimePolicy.RuntimePolicyV2,
@@ -472,18 +552,6 @@ export const layer = <E>(options: OrchestrationRuntimeOptions<E>) => {
   const layerRecovery = ProviderRuntimeRecoveryService.layer.pipe(
     Layer.provide(
       Layer.mergeAll(layerEffectWorker, layerStores, layerEventSink, IdAllocator.layer),
-    ),
-  );
-  const layerThreadWorkspaces = ThreadWorkspaces.layer.pipe(
-    Layer.provide(
-      Layer.mergeAll(
-        layerGitWorkflow,
-        layerVcs,
-        layerCheckpointStore,
-        layerEventSink,
-        IdAllocator.layer,
-        ProjectionStore.layer,
-      ),
     ),
   );
   const layerServices = Layer.mergeAll(

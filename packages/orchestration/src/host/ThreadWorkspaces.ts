@@ -1,16 +1,28 @@
 // Where a thread works: its own Git worktree on a new branch, or the project folder itself.
 // Follows the order of T3 Code's apps/server/src/orchestration-v2/ThreadLaunchService.ts for the worktree:
 // temporary branch names and the base-branch fallback, without generated names, setup scripts or task folders.
+// The list of worktrees follows reportOrphanWorktrees in its apps/server/src/storageCleanup.ts, and the
+// threads that keep a worktree follow its getOrphanedWorktreePathForThread in apps/web/src/worktreeCleanup.ts.
 
 import * as NodeCrypto from "node:crypto";
 
-import { CheckpointRef, CommandId, ProjectId, type ThreadId } from "@ade/orchestration-contracts";
+import {
+  CheckpointRef,
+  CommandId,
+  NonNegativeInt,
+  ProjectId,
+  ThreadId,
+} from "@ade/orchestration-contracts";
 import {
   buildTemporaryWorktreeBranchName,
   flattenTemporaryWorktreeBranchName,
   isTemporaryWorktreeBranch,
 } from "@ade/orchestration-shared/git";
+import * as HostProcess from "@ade/orchestration-shared/HostProcess";
+import { isSameOrInsideProjectPath } from "@ade/orchestration-shared/path";
 import * as IdAllocator from "@ade/provider-core/server/IdAllocator";
+import type { ProviderAdapterV2RuntimePolicy } from "@ade/provider-core/server/ProviderAdapter";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";
@@ -21,8 +33,10 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
+import * as ServerConfig from "../config.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import {
   beforeRollbackRefForScope,
@@ -32,9 +46,10 @@ import * as EventSink from "../orchestration-v2/EventSink.ts";
 import { planProjectCommand } from "../orchestration-v2/ProjectCommands.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import { CHECKPOINT_REFS_PREFIX } from "../vcs/VcsDriver.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
-import { makeIsManagedWorktreePath } from "../worktreesDirectory.ts";
+import { makeIsManagedWorktreePath, managedWorktreesDirectories } from "../worktreesDirectory.ts";
 
 /** How a new thread gets the folder it works in. */
 export const Workspace = Schema.Union([
@@ -49,6 +64,29 @@ export const Workspace = Schema.Union([
 ]);
 export type Workspace = typeof Workspace.Type;
 
+/** What became of a new worktree's submodules; null when its repository has none. */
+export const SubmodulesOutcome = Schema.Struct({
+  status: Schema.Literals(["initialized", "failed", "off"]),
+  detail: Schema.String,
+});
+export type SubmodulesOutcome = typeof SubmodulesOutcome.Type;
+
+/** A folder in the app's worktrees folder. */
+export const WorktreeEntry = Schema.Struct({
+  path: Schema.String,
+  /** The repository it is a worktree of; null when the folder is not a Git worktree. */
+  repository: Schema.NullOr(Schema.String),
+  branch: Schema.NullOr(Schema.String),
+  /** Threads, archived ones too, that work in it or in a folder inside it. */
+  threadIds: Schema.Array(ThreadId),
+  uncommittedChanges: Schema.Boolean,
+  /** Commits its HEAD has that no other branch has. */
+  commitsOnlyHere: NonNegativeInt,
+  /** No thread uses it and its folder has not changed for an hour. */
+  unused: Schema.Boolean,
+});
+export type WorktreeEntry = typeof WorktreeEntry.Type;
+
 export class ThreadWorkspaceError extends Schema.TaggedError<ThreadWorkspaceError>()(
   "ThreadWorkspaceError",
   { message: Schema.String, cause: Schema.optional(Schema.Defect()) },
@@ -58,15 +96,35 @@ export interface PreparedWorkspace {
   readonly projectId: ProjectId;
   readonly worktreePath: string | null;
   readonly branch: string | null;
+  /** Where the agent works: the folder, or the same folder inside the worktree. */
+  readonly agentFolder: string;
+  readonly submodules: SubmodulesOutcome | null;
 }
 
 export interface RemovedWorktree {
   readonly worktreePath: string;
-  readonly branch: string;
+  readonly branch: string | null;
   readonly branchDeleted: boolean;
   /** Why the branch was kept, when it was. */
   readonly branchKept?: string;
   readonly checkpointRefsDeleted: number;
+}
+
+/** A thread's worktree that passed every refusal, and what removing it takes. */
+export interface PlannedRemoval {
+  readonly threadId: ThreadId;
+  readonly cwd: string;
+  readonly worktreePath: string;
+  readonly branch: string;
+  readonly discardChanges: boolean;
+  /** Other threads that work in it; when there are any, it stays. */
+  readonly usedBy: ReadonlyArray<ThreadId>;
+  readonly refs: ReadonlyArray<CheckpointRef>;
+}
+
+export interface ThreadCheckpointRefs {
+  readonly cwd: string;
+  readonly refs: ReadonlyArray<CheckpointRef>;
 }
 
 interface WorkspaceThread {
@@ -90,11 +148,41 @@ export class ThreadWorkspaces extends Context.Service<
     }) => Effect.Effect<void>;
     /** Whether the thread works in a worktree ADE made for it. */
     readonly ownsWorktree: (thread: WorkspaceThread) => Effect.Effect<boolean>;
+    /** The folder the thread's agent works in: its project folder, or that folder inside its worktree. */
+    readonly agentFolder: (
+      thread: Omit<WorkspaceThread, "branch">,
+    ) => Effect.Effect<string, ThreadWorkspaceError>;
+    /** The policy with the agent started in the thread's folder inside its worktree, as `agentFolder` names it. */
+    readonly inAgentFolder: (
+      threadId: ThreadId,
+      policy: ProviderAdapterV2RuntimePolicy,
+    ) => Effect.Effect<ProviderAdapterV2RuntimePolicy>;
+    /** Checks every refusal of removing a thread's own worktree, changing nothing. */
+    readonly planRemoval: (input: {
+      readonly threadId: ThreadId;
+      readonly discardChanges: boolean;
+    }) => Effect.Effect<PlannedRemoval, ThreadWorkspaceError>;
+    /** Removes a planned worktree, its branch when merged, and the thread's checkpoint refs. */
+    readonly remove: (plan: PlannedRemoval) => Effect.Effect<RemovedWorktree, ThreadWorkspaceError>;
     /** Removes a thread's own worktree, its branch when merged, and its checkpoint refs. */
     readonly removeWorktree: (input: {
       readonly threadId: ThreadId;
       readonly discardChanges: boolean;
     }) => Effect.Effect<RemovedWorktree, ThreadWorkspaceError>;
+    /** Removes a worktree in the app's worktrees folder that no thread uses. */
+    readonly removeWorktreeAt: (input: {
+      readonly path: string;
+      readonly discardChanges: boolean;
+    }) => Effect.Effect<RemovedWorktree, ThreadWorkspaceError>;
+    /** Every folder in the app's worktrees folder, and who uses it. */
+    readonly worktrees: Effect.Effect<ReadonlyArray<WorktreeEntry>, ThreadWorkspaceError>;
+    /** The thread's checkpoint refs, listed from its repository; none outside a repository. */
+    readonly checkpointRefs: (
+      threadId: ThreadId,
+    ) => Effect.Effect<ThreadCheckpointRefs | null, ThreadWorkspaceError>;
+    readonly deleteCheckpointRefs: (
+      refs: ThreadCheckpointRefs,
+    ) => Effect.Effect<void, ThreadWorkspaceError>;
     readonly refuseWhileRunning: (
       threadId: ThreadId,
       doing: string,
@@ -125,6 +213,41 @@ const explained =
 
 const TERMINAL_RUNS = new Set(["completed", "interrupted", "failed", "cancelled", "rolled_back"]);
 
+const ORPHAN_WORKTREE_GRACE_MS = 60 * 60 * 1_000;
+
+const SUBMODULES_OFF: SubmodulesOutcome = {
+  status: "off",
+  detail:
+    "The repository has submodules, which this worktree leaves empty. Set threads.worktreeSubmodules to top-level or recursive to fetch them in new worktrees.",
+};
+
+interface ThreadUse {
+  readonly threadId: ThreadId;
+  readonly folders: ReadonlyArray<string>;
+}
+
+const succeeds = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  effect.pipe(
+    Effect.as(true),
+    Effect.orElseSucceed(() => false),
+  );
+
+const threadsWorkingIn = (uses: ReadonlyArray<ThreadUse>, folder: string, except?: ThreadId) =>
+  uses
+    .filter(
+      (use) =>
+        use.threadId !== except &&
+        use.folders.some((each) => isSameOrInsideProjectPath(folder, each)),
+    )
+    .map((use) => use.threadId);
+
+interface WorktreeTarget {
+  readonly label: string;
+  readonly cwd: string;
+  readonly worktreePath: string;
+  readonly branch: string | null;
+}
+
 export const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -137,6 +260,17 @@ export const make = Effect.gen(function* () {
   const ids = yield* IdAllocator.IdAllocatorV2;
   const isManagedWorktreePath = yield* makeIsManagedWorktreePath;
   const digest = yield* Digest.Digest;
+  const sql = yield* SqlClient.SqlClient;
+  const serverConfig = yield* ServerConfig.ServerConfig;
+  const serverSettings = yield* ServerSettings.ServerSettingsService;
+
+  const bookkeeping = (operation: string, cwd: string, args: ReadonlyArray<string>) =>
+    vcsProcess
+      .run({ operation: `ThreadWorkspaces.${operation}`, command: "git", cwd, args })
+      .pipe(Effect.map((output) => output.stdout.trim()));
+
+  const realOrResolved = (target: string) =>
+    fileSystem.realPath(target).pipe(Effect.orElseSucceed(() => path.resolve(target)));
 
   const ensureProject = Effect.fn("ThreadWorkspaces.ensureProject")(function* (folder: string) {
     const projectId = ProjectId.make(`project:${folder}`);
@@ -220,27 +354,82 @@ export const make = Effect.gen(function* () {
     return branch;
   });
 
+  const prefixes = new Map<string, string>();
+  const prefixOf = Effect.fn("ThreadWorkspaces.prefixOf")(function* (folder: string) {
+    const known = prefixes.get(folder);
+    if (known !== undefined) return known;
+    const prefix = (yield* bookkeeping("folderPrefix", folder, [
+      "rev-parse",
+      "--show-prefix",
+    ])).replace(/\/$/, "");
+    prefixes.set(folder, prefix);
+    return prefix;
+  });
+
   const prepare: ThreadWorkspaces["Service"]["prepare"] = Effect.fn("ThreadWorkspaces.prepare")(
     function* ({ folder, workspace }) {
       const projectId = yield* ensureProject(folder);
-      if (workspace?.type === "folder") return { projectId, worktreePath: null, branch: null };
+      const inFolder = { projectId, worktreePath: null, branch: null, agentFolder: folder };
+      if (workspace?.type === "folder") return { ...inFolder, submodules: null };
       const repositoryRoot = yield* git.repositoryRoot(folder);
       if (repositoryRoot === null) {
-        if (workspace === undefined) return { projectId, worktreePath: null, branch: null };
+        if (workspace === undefined) return { ...inFolder, submodules: null };
         return yield* fail(
           `${folder} is not a Git repository, so the thread cannot get its own worktree. Start it in the folder instead.`,
         );
       }
       const base = yield* resolveBase(folder, workspace ?? { type: "worktree" });
+      const prefix = yield* prefixOf(folder);
+      if (
+        prefix !== "" &&
+        !(yield* succeeds(
+          bookkeeping("checkTracked", folder, [
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            `${base.startRef}:./`,
+          ]),
+        ))
+      ) {
+        return yield* fail(
+          `${folder} is not tracked in ${base.baseRefName} of the Git repository at ${repositoryRoot}, so a worktree would not have it. Commit the folder first, start the thread on ${repositoryRoot}, or pass workspace {"type":"folder"} to work in ${folder} itself.`,
+        );
+      }
       const branch = yield* newBranchName(folder);
-      const { worktree } = yield* git.createWorktree({
-        cwd: folder,
-        refName: base.startRef,
-        newRefName: branch,
-        baseRefName: base.baseRefName,
-        path: null,
-      });
-      return { projectId, worktreePath: worktree.path, branch: worktree.refName };
+      let submodules: SubmodulesOutcome | null = null;
+      const { worktree } = yield* git.createWorktree(
+        {
+          cwd: folder,
+          refName: base.startRef,
+          newRefName: branch,
+          baseRefName: base.baseRefName,
+          path: null,
+        },
+        {
+          progress: {
+            onSubmodulesDisabled: () =>
+              Effect.sync(() => {
+                submodules = SUBMODULES_OFF;
+              }),
+            onSubmodulesFinished: ({ ok, detail }) =>
+              Effect.sync(() => {
+                submodules = ok
+                  ? { status: "initialized", detail: "The submodules are checked out." }
+                  : {
+                      status: "failed",
+                      detail: `Checking out the submodules failed, so some may be empty: ${detail ?? "Git gave no reason."}`,
+                    };
+              }),
+          },
+        },
+      );
+      return {
+        projectId,
+        worktreePath: worktree.path,
+        branch: worktree.refName,
+        agentFolder: prefix === "" ? worktree.path : path.join(worktree.path, prefix),
+        submodules,
+      };
     },
     (effect, { folder }) => explained(`Could not prepare a worktree for ${folder}.`)(effect),
   );
@@ -257,15 +446,76 @@ export const make = Effect.gen(function* () {
             Effect.ignoreCause({ log: true }),
           );
 
-  const bookkeeping = (operation: string, cwd: string, args: ReadonlyArray<string>) =>
-    vcsProcess
-      .run({ operation: `ThreadWorkspaces.${operation}`, command: "git", cwd, args })
-      .pipe(Effect.map((output) => output.stdout.trim()));
-
   const ownsWorktree: ThreadWorkspaces["Service"]["ownsWorktree"] = (thread) =>
     thread.worktreePath === null || thread.branch === null
       ? Effect.succeed(false)
       : isManagedWorktreePath(thread.worktreePath);
+
+  const agentFolder: ThreadWorkspaces["Service"]["agentFolder"] = Effect.fn(
+    "ThreadWorkspaces.agentFolder",
+  )(
+    function* (thread) {
+      const project = yield* projects.get(thread.projectId);
+      if (thread.worktreePath === null) {
+        if (Option.isNone(project)) {
+          return yield* fail(`The project ${thread.projectId} is gone, so its folder is unknown.`);
+        }
+        return project.value.workspaceRoot;
+      }
+      if (Option.isNone(project)) return thread.worktreePath;
+      const prefix = yield* prefixOf(project.value.workspaceRoot).pipe(
+        Effect.orElseSucceed(() => ""),
+      );
+      return prefix === "" ? thread.worktreePath : path.join(thread.worktreePath, prefix);
+    },
+    (effect, thread) => explained(`Could not read the project ${thread.projectId}.`)(effect),
+  );
+
+  const inAgentFolder: ThreadWorkspaces["Service"]["inAgentFolder"] = (threadId, policy) =>
+    Effect.gen(function* () {
+      if (policy.cwd === null) return policy;
+      const thread = yield* projections.getThread(threadId);
+      if (
+        thread.worktreePath === null ||
+        path.resolve(policy.cwd) !== path.resolve(thread.worktreePath)
+      ) {
+        return policy;
+      }
+      const folder = yield* agentFolder(thread);
+      if (folder === thread.worktreePath) return policy;
+      const info = yield* fileSystem.stat(folder);
+      return info.type === "Directory" ? { ...policy, cwd: folder } : policy;
+    }).pipe(Effect.orElseSucceed(() => policy));
+
+  const threadUses = Effect.gen(function* () {
+    const rows = yield* sql<{
+      readonly thread_id: string;
+      readonly project_id: string;
+      readonly worktree_path: string | null;
+    }>`
+      SELECT
+        thread_id,
+        project_id,
+        CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.worktreePath') END
+          AS worktree_path
+      FROM orchestration_v2_projection_threads
+      WHERE deleted_at IS NULL
+    `;
+    const roots = new Map(
+      (yield* projects.list()).map((project) => [project.projectId, project.workspaceRoot]),
+    );
+    return yield* Effect.forEach(rows, (row) =>
+      Effect.map(
+        Effect.forEach(
+          [row.worktree_path, roots.get(ProjectId.make(row.project_id)) ?? null].filter(
+            (folder): folder is string => typeof folder === "string" && folder !== "",
+          ),
+          realOrResolved,
+        ),
+        (folders): ThreadUse => ({ threadId: ThreadId.make(row.thread_id), folders }),
+      ),
+    );
+  });
 
   /** Every checkpoint ref of the thread's scopes, listed from the repository itself. */
   const checkpointRefsOf = Effect.fn("ThreadWorkspaces.checkpointRefsOf")(function* (
@@ -307,8 +557,68 @@ export const make = Effect.gen(function* () {
     (effect, threadId) => explained(`Could not read the runs of thread ${threadId}.`)(effect),
   );
 
-  const removeWorktree: ThreadWorkspaces["Service"]["removeWorktree"] = Effect.fn(
-    "ThreadWorkspaces.removeWorktree",
+  const refuseLosingWork = Effect.fn("ThreadWorkspaces.refuseLosingWork")(function* (
+    target: WorktreeTarget,
+  ) {
+    if (!(yield* fileSystem.exists(target.worktreePath))) return;
+    const status = yield* bookkeeping("worktreeStatus", target.worktreePath, [
+      "--no-optional-locks",
+      "status",
+      "--porcelain",
+      "--untracked-files=normal",
+    ]);
+    if (status !== "") {
+      return yield* fail(
+        `${target.label} has changes that are not committed. Commit them, or pass discardChanges to remove them with it.`,
+      );
+    }
+    const unreachable = Number(
+      yield* bookkeeping("countUnreachableCommits", target.worktreePath, [
+        "rev-list",
+        "--count",
+        "HEAD",
+        "--not",
+        "--branches",
+      ]),
+    );
+    if (unreachable > 0) {
+      return yield* fail(
+        `${target.label} has ${unreachable} commit${unreachable === 1 ? "" : "s"} on no branch, which removing it would lose. Put them on a branch, or pass discardChanges to discard them.`,
+      );
+    }
+  });
+
+  const removeTarget = Effect.fn("ThreadWorkspaces.removeTarget")(function* (
+    target: WorktreeTarget,
+    discardChanges: boolean,
+  ) {
+    const { cwd, worktreePath, branch } = target;
+    if (yield* fileSystem.exists(worktreePath)) {
+      yield* git.removeWorktree({ cwd, path: worktreePath, force: discardChanges });
+    } else {
+      yield* git.pruneWorktrees({ cwd, worktreePath });
+    }
+    const kept =
+      branch === null
+        ? "The worktree had no branch checked out."
+        : !isTemporaryWorktreeBranch(branch)
+          ? `${branch} is not a branch ADE named.`
+          : yield* bookkeeping("deleteBranch", cwd, ["branch", "-d", "--", branch]).pipe(
+              Effect.as(undefined),
+              Effect.catch(() =>
+                Effect.succeed(
+                  `${branch} has commits that are not merged into the project's checked-out branch.`,
+                ),
+              ),
+            );
+    return {
+      branchDeleted: kept === undefined,
+      ...(kept === undefined ? {} : { branchKept: kept }),
+    };
+  });
+
+  const planRemoval: ThreadWorkspaces["Service"]["planRemoval"] = Effect.fn(
+    "ThreadWorkspaces.planRemoval",
   )(
     function* ({ threadId, discardChanges }) {
       const thread = yield* projections.getThread(threadId);
@@ -326,62 +636,248 @@ export const make = Effect.gen(function* () {
         );
       }
       const cwd = project.value.workspaceRoot;
-      if (yield* fileSystem.exists(worktreePath)) {
-        if (!discardChanges) {
-          const status = yield* bookkeeping("worktreeStatus", worktreePath, [
-            "status",
-            "--porcelain",
-            "--untracked-files=normal",
-          ]);
-          if (status !== "") {
-            return yield* fail(
-              `The worktree of thread ${threadId} has changes that are not committed. Commit them, or pass discardChanges to remove them with it.`,
-            );
-          }
-          const unreachable = Number(
-            yield* bookkeeping("countUnreachableCommits", worktreePath, [
-              "rev-list",
-              "--count",
-              "HEAD",
-              "--not",
-              "--branches",
-            ]),
-          );
-          if (unreachable > 0) {
-            return yield* fail(
-              `The worktree of thread ${threadId} has ${unreachable} commit${unreachable === 1 ? "" : "s"} on no branch, which removing it would lose. Put them on a branch, or pass discardChanges to discard them.`,
-            );
-          }
-        }
-        yield* git.removeWorktree({ cwd, path: worktreePath, force: discardChanges });
-      } else {
-        yield* git.pruneWorktrees({ cwd, worktreePath });
+      const usedBy = threadsWorkingIn(
+        yield* threadUses,
+        yield* realOrResolved(worktreePath),
+        threadId,
+      );
+      if (usedBy.length === 0 && !discardChanges) {
+        yield* refuseLosingWork({
+          label: `The worktree of thread ${threadId}`,
+          cwd,
+          worktreePath,
+          branch,
+        });
       }
-      const refs = yield* checkpointRefsOf(threadId, cwd);
-      if (refs.length > 0) {
-        yield* checkpoints.deleteCheckpointRefs({ cwd, checkpointRefs: refs });
-      }
-      const kept = !isTemporaryWorktreeBranch(branch)
-        ? `${branch} is not a branch ADE named.`
-        : yield* bookkeeping("deleteBranch", cwd, ["branch", "-d", "--", branch]).pipe(
-            Effect.as(undefined),
-            Effect.catch(() =>
-              Effect.succeed(
-                `${branch} has commits that are not merged into the project's checked-out branch.`,
-              ),
-            ),
-          );
       return {
+        threadId,
+        cwd,
         worktreePath,
         branch,
-        branchDeleted: kept === undefined,
-        ...(kept === undefined ? {} : { branchKept: kept }),
-        checkpointRefsDeleted: refs.length,
+        discardChanges,
+        usedBy,
+        refs: yield* checkpointRefsOf(threadId, cwd),
       };
     },
     (effect, { threadId }) =>
       explained(`Could not remove the worktree of thread ${threadId}.`)(effect),
   );
+
+  const remove: ThreadWorkspaces["Service"]["remove"] = Effect.fn("ThreadWorkspaces.remove")(
+    function* (plan) {
+      if (plan.usedBy.length > 0) {
+        return yield* fail(
+          `Thread ${plan.usedBy.join(", ")} also works in the worktree of thread ${plan.threadId}, at ${plan.worktreePath}, so it stays.`,
+        );
+      }
+      const removed = yield* removeTarget(
+        { label: "", cwd: plan.cwd, worktreePath: plan.worktreePath, branch: plan.branch },
+        plan.discardChanges,
+      );
+      if (plan.refs.length > 0) {
+        yield* checkpoints.deleteCheckpointRefs({ cwd: plan.cwd, checkpointRefs: plan.refs });
+      }
+      return {
+        worktreePath: plan.worktreePath,
+        branch: plan.branch,
+        ...removed,
+        checkpointRefsDeleted: plan.refs.length,
+      };
+    },
+    (effect, plan) =>
+      explained(`Could not remove the worktree of thread ${plan.threadId}.`)(effect),
+  );
+
+  const removeWorktree: ThreadWorkspaces["Service"]["removeWorktree"] = (input) =>
+    Effect.flatMap(planRemoval(input), remove);
+
+  const managedRoots = Effect.gen(function* () {
+    const settings = yield* serverSettings.getSettings.pipe(
+      Effect.orElseSucceed(() => ({ worktreesDirectory: "", previousWorktreesDirectories: [] })),
+    );
+    return yield* Effect.forEach(
+      managedWorktreesDirectories(
+        settings,
+        serverConfig.worktreesDir,
+        path,
+        yield* HostProcess.HomeDirectory,
+      ),
+      realOrResolved,
+    );
+  });
+
+  const foldersIn = (parent: string) =>
+    Effect.gen(function* () {
+      const names = yield* fileSystem.readDirectory(parent).pipe(Effect.orElseSucceed(() => []));
+      const folders: Array<string> = [];
+      for (const name of names) {
+        const target = path.join(parent, name);
+        const isFolder = yield* Effect.gen(function* () {
+          if ((yield* fileSystem.realPath(target)) !== target) return false;
+          return (yield* fileSystem.stat(target)).type === "Directory";
+        }).pipe(Effect.orElseSucceed(() => false));
+        if (isFolder) folders.push(target);
+      }
+      return folders;
+    });
+
+  const linkedWorktree = (folder: string) =>
+    Effect.gen(function* () {
+      const gitFile = path.join(folder, ".git");
+      if ((yield* fileSystem.stat(gitFile)).type !== "File") return null;
+      const [commonDir = "", topLevel = ""] = (yield* bookkeeping("readWorktree", folder, [
+        "rev-parse",
+        "--path-format=absolute",
+        "--git-common-dir",
+        "--show-toplevel",
+      ])).split("\n");
+      if (topLevel !== folder || commonDir === "") return null;
+      const branch = yield* bookkeeping("readBranch", folder, [
+        "symbolic-ref",
+        "--quiet",
+        "--short",
+        "HEAD",
+      ]).pipe(Effect.orElseSucceed(() => ""));
+      return {
+        commonDir,
+        repository: path.basename(commonDir) === ".git" ? path.dirname(commonDir) : commonDir,
+        branch: branch === "" ? null : branch,
+      };
+    }).pipe(Effect.orElseSucceed(() => null));
+
+  const worktrees: ThreadWorkspaces["Service"]["worktrees"] = Effect.gen(function* () {
+    const uses = yield* threadUses;
+    const now = yield* Clock.currentTimeMillis;
+    const entries: Array<WorktreeEntry> = [];
+    const seen = new Set<string>();
+    for (const root of yield* managedRoots) {
+      for (const repositoryFolder of yield* foldersIn(root)) {
+        for (const folder of yield* foldersIn(repositoryFolder)) {
+          if (seen.has(folder)) continue;
+          seen.add(folder);
+          const threadIds = threadsWorkingIn(uses, folder);
+          const linked = yield* linkedWorktree(folder);
+          const uncommittedChanges =
+            linked !== null &&
+            (yield* bookkeeping("worktreeStatus", folder, [
+              "--no-optional-locks",
+              "status",
+              "--porcelain",
+              "--untracked-files=normal",
+            ]).pipe(Effect.orElseSucceed(() => ""))) !== "";
+          const commitsOnlyHere =
+            linked === null
+              ? 0
+              : Number(
+                  yield* bookkeeping("countCommitsOnlyHere", folder, [
+                    "rev-list",
+                    "--count",
+                    "HEAD",
+                    "--not",
+                    ...(linked.branch === null ? [] : [`--exclude=${linked.branch}`]),
+                    "--branches",
+                  ]).pipe(Effect.orElseSucceed(() => "0")),
+                ) || 0;
+          const modified = Option.getOrNull((yield* fileSystem.stat(folder)).mtime);
+          entries.push({
+            path: folder,
+            repository: linked?.repository ?? null,
+            branch: linked?.branch ?? null,
+            threadIds,
+            uncommittedChanges,
+            commitsOnlyHere,
+            unused:
+              threadIds.length === 0 &&
+              (modified === null || modified.getTime() <= now - ORPHAN_WORKTREE_GRACE_MS),
+          });
+        }
+      }
+    }
+    return entries;
+  }).pipe(explained("Could not list the worktrees."));
+
+  const removeWorktreeAt: ThreadWorkspaces["Service"]["removeWorktreeAt"] = Effect.fn(
+    "ThreadWorkspaces.removeWorktreeAt",
+  )(
+    function* ({ path: asked, discardChanges }) {
+      if (!path.isAbsolute(asked)) {
+        return yield* fail(`The path must be absolute, not ${asked}.`);
+      }
+      const folder = yield* fileSystem
+        .realPath(asked)
+        .pipe(Effect.catch(() => fail(`There is no folder at ${asked}.`)));
+      const roots = yield* managedRoots;
+      if (!(yield* isManagedWorktreePath(folder))) {
+        return yield* fail(
+          `${asked} is not a worktree folder in ADE's worktrees folder (${roots.join(", ")}), so it is not ADE's to remove.`,
+        );
+      }
+      const linked = yield* linkedWorktree(folder);
+      if (linked === null) {
+        return yield* fail(`${asked} is not a Git worktree, so there is no worktree to remove.`);
+      }
+      const registered = (yield* bookkeeping("listWorktrees", folder, [
+        "worktree",
+        "list",
+        "--porcelain",
+      ]))
+        .split("\n")
+        .filter((line) => line.startsWith("worktree "))
+        .map((line) => line.slice("worktree ".length));
+      const [main] = registered;
+      if (main === undefined || !registered.slice(1).includes(folder)) {
+        return yield* fail(
+          `${asked} is not registered as a worktree of ${linked.repository}, so ADE leaves it alone.`,
+        );
+      }
+      const usedBy = threadsWorkingIn(yield* threadUses, folder);
+      if (usedBy.length > 0) {
+        return yield* fail(
+          `Thread ${usedBy.join(", ")} works in ${asked}. Remove a thread's worktree with its threadId instead of a path.`,
+        );
+      }
+      const target = {
+        label: `The worktree at ${asked}`,
+        cwd: main,
+        worktreePath: folder,
+        branch: linked.branch,
+      };
+      if (!discardChanges) yield* refuseLosingWork(target);
+      const removed = yield* removeTarget(target, discardChanges);
+      return {
+        worktreePath: folder,
+        branch: linked.branch,
+        ...removed,
+        checkpointRefsDeleted: 0,
+      };
+    },
+    (effect, { path: asked }) => explained(`Could not remove the worktree at ${asked}.`)(effect),
+  );
+
+  const checkpointRefs: ThreadWorkspaces["Service"]["checkpointRefs"] = Effect.fn(
+    "ThreadWorkspaces.checkpointRefs",
+  )(
+    function* (threadId) {
+      const thread = yield* projections.getThread(threadId);
+      const project = yield* projects.get(thread.projectId);
+      if (Option.isNone(project)) return null;
+      const cwd = project.value.workspaceRoot;
+      if (!(yield* checkpoints.isGitRepository(cwd))) return null;
+      return { cwd, refs: yield* checkpointRefsOf(threadId, cwd) };
+    },
+    (effect, threadId) =>
+      explained(`Could not read the checkpoints of thread ${threadId}.`)(effect),
+  );
+
+  const deleteCheckpointRefs: ThreadWorkspaces["Service"]["deleteCheckpointRefs"] = ({
+    cwd,
+    refs,
+  }) =>
+    refs.length === 0
+      ? Effect.void
+      : checkpoints
+          .deleteCheckpointRefs({ cwd, checkpointRefs: refs })
+          .pipe(explained(`Could not delete the checkpoints in ${cwd}.`));
 
   const rootScope = Effect.fn("ThreadWorkspaces.rootScope")(function* (threadId: ThreadId) {
     const context = yield* projections.getCheckpointContext(threadId);
@@ -446,7 +942,15 @@ export const make = Effect.gen(function* () {
     prepare,
     discard,
     ownsWorktree,
+    agentFolder,
+    inAgentFolder,
+    planRemoval,
+    remove,
     removeWorktree,
+    removeWorktreeAt,
+    worktrees,
+    checkpointRefs,
+    deleteCheckpointRefs,
     refuseWhileRunning,
     beforeRollbackRef,
     restoreBeforeRollback,

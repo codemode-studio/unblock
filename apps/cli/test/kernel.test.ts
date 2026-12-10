@@ -658,6 +658,7 @@ describe("an extension's data, streams and settings", () => {
         "themes.selected",
         "threads.continueAfterRestart",
         "threads.responseStreaming",
+        "threads.worktreeSubmodules",
       ],
       changed: {
         _tag: "Changed",
@@ -746,6 +747,7 @@ describe("an extension's data, streams and settings", () => {
       "themes.selected",
       "threads.continueAfterRestart",
       "threads.responseStreaming",
+      "threads.worktreeSubmodules",
     ];
     expect(restarted).toEqual({
       afterRestart: {

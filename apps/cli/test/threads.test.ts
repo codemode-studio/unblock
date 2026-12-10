@@ -42,9 +42,11 @@ const copyScripted = () => {
   );
 };
 
+const gitConfigAllowingLocalSubmodules = () => NodePath.join(home, "gitconfig");
+
 const startKernel = async () => {
   kernel = NodeChildProcess.spawn(process.execPath, [MAIN, "serve"], {
-    env: { ...process.env, ADE_HOME: home },
+    env: { ...process.env, ADE_HOME: home, GIT_CONFIG_GLOBAL: gitConfigAllowingLocalSubmodules() },
     stdio: ["ignore", "pipe", "inherit"],
   });
   const lines = NodeReadline.createInterface({ input: kernel.stdout! });
@@ -258,6 +260,10 @@ beforeAll(async () => {
   home = NodeFS.mkdtempSync(NodePath.join(scratch, "threads-"));
   NodeFS.mkdirSync(folder());
   NodeFS.mkdirSync(extensions(), { recursive: true });
+  NodeFS.writeFileSync(
+    gitConfigAllowingLocalSubmodules(),
+    `[include]\n\tpath = ${process.env.GIT_CONFIG_GLOBAL}\n[protocol "file"]\n\tallow = always\n`,
+  );
   copyScripted();
   await startKernel();
   await run(bothActive);
@@ -674,7 +680,9 @@ describe("the threads extension", () => {
           author: { createdBy: written?.createdBy, creationSource: written?.creationSource },
         }).toEqual({
           tools: [
+            "threads_archive",
             "threads_create",
+            "threads_delete",
             "threads_diff",
             "threads_interrupt",
             "threads_list",
@@ -684,6 +692,8 @@ describe("the threads extension", () => {
             "threads_respond",
             "threads_rollback",
             "threads_send",
+            "threads_unarchive",
+            "threads_worktrees",
           ],
           choices: {
             create: {
@@ -965,7 +975,7 @@ describe("the threads extension", () => {
         names: own.instructions.includes("The `ade` MCP server in this session"),
         unserved: unserved.filter((name) => own.instructions.includes(name)),
       }).toEqual({
-        tools: 10,
+        tools: 14,
         listed: true,
         read: { threadId: own.threadId, title: "Own thread" },
         sent: { delivery: "queued", isNext: true },
@@ -1275,6 +1285,8 @@ interface Created {
   readonly threadId: string;
   readonly worktreePath: string | null;
   readonly branch: string | null;
+  readonly agentFolder: string;
+  readonly submodules: { readonly status: string; readonly detail: string } | null;
 }
 
 const createIn = (repo: string, workspace?: object) =>
@@ -1312,6 +1324,35 @@ const refusalOf = <A, E extends { readonly _tag: string }, R>(effect: Effect.Eff
   Effect.map(Effect.flip(effect), (error) =>
     "reason" in error && typeof error.reason === "string" ? error.reason : error._tag,
   );
+
+const submoduleFiles = (created: Created) =>
+  NodeFS.readdirSync(NodePath.join(created.worktreePath ?? "", "lib"))
+    .filter((name) => name !== ".git")
+    .toSorted();
+
+const listed = (archived: boolean) =>
+  Effect.map(
+    invoke<{ threads: ReadonlyArray<{ threadId: string }> }>("threads.list", {
+      archived,
+      limit: 100,
+    }),
+    ({ threads }) => threads.map((thread) => thread.threadId),
+  );
+
+const deleteThread = (threadId: string, removeWorktree?: boolean, discardChanges?: boolean) =>
+  invoke<{
+    checkpointRefsDeleted: number;
+    worktree: {
+      worktreePath: string;
+      removed: boolean;
+      kept?: string;
+      branchDeleted: boolean;
+    } | null;
+  }>("threads.delete", {
+    threadId,
+    ...(removeWorktree === undefined ? {} : { removeWorktree }),
+    ...(discardChanges === undefined ? {} : { discardChanges }),
+  });
 
 describe("a thread in a Git repository", () => {
   it(
@@ -1424,6 +1465,8 @@ describe("a thread in a Git repository", () => {
           sequence: expect.any(Number),
           worktreePath: expect.any(String),
           branch: expect.stringMatching(/^ade\/[0-9a-f]{8}$/),
+          agentFolder: result.created.worktreePath,
+          submodules: null,
           inWorktreesFolder: true,
         },
         hooksAtCreation: ["post-checkout"],
@@ -1556,34 +1599,124 @@ describe("a thread in a Git repository", () => {
   );
 
   it(
-    "leaves a repository's submodules and its config alone when a thread gets a worktree",
+    "starts the agent of a thread on a tracked subfolder in that folder of its worktree, keeps the whole worktree in its diff and after its worktree is made again, and refuses an untracked subfolder",
     SLOW,
     async () => {
-      const scratch = scratchRepository("submodules");
-      NodeFS.writeFileSync(
-        NodePath.join(scratch.repo, ".gitmodules"),
-        `[submodule "lib"]\n\tpath = lib\n\turl = ${NodePath.join(home, "nowhere", "lib.git")}\n`,
+      const scratch = scratchRepository("subfolder");
+      const app = NodePath.join(scratch.repo, "packages", "app");
+      NodeFS.mkdirSync(app, { recursive: true });
+      NodeFS.writeFileSync(NodePath.join(app, "index.txt"), "app\n");
+      gitIn(scratch.repo, "add", "packages");
+      gitIn(scratch.repo, "commit", "-q", "-m", "a package");
+      const untracked = NodePath.join(scratch.repo, "drafts");
+      NodeFS.mkdirSync(untracked);
+      NodeFS.writeFileSync(NodePath.join(untracked, "draft.txt"), "not committed\n");
+
+      const result = await run(
+        Effect.gen(function* () {
+          const created = yield* createIn(app);
+          const worktree = created.worktreePath ?? "";
+          const thread = yield* watchThread(created.threadId);
+          yield* send(created.threadId, "Turn 1");
+          const first = yield* nextTurn;
+          yield* invoke("scripted.write", { turn: first.turn, path: "local.txt", content: "in\n" });
+          NodeFS.writeFileSync(NodePath.join(worktree, "root.txt"), "outside the package\n");
+          yield* complete(first.turn);
+          yield* thread.waitFor(
+            event("checkpoint.captured", (checkpoint) => checkpoint.appRunOrdinal === 1),
+          );
+          const diff = yield* invoke<{ diff: string }>("threads.diff", {
+            threadId: created.threadId,
+          });
+          const readBack = yield* invoke<{
+            thread: { worktreePath: string; agentFolder: string };
+          }>("threads.read", { threadId: created.threadId });
+          const detail = yield* invoke<{ agentFolder: string }>("threads.get", {
+            threadId: created.threadId,
+          });
+          yield* invoke("threads.removeWorktree", {
+            threadId: created.threadId,
+            discardChanges: true,
+          });
+          yield* send(created.threadId, "Turn 2");
+          const second = yield* nextTurn;
+          yield* complete(second.turn);
+          return {
+            created,
+            firstCwd: first.cwd,
+            diff: ["root.txt", "packages/app/local.txt"].filter((file) =>
+              diff.diff.includes(`b/${file}`),
+            ),
+            read: readBack.thread,
+            detail: detail.agentFolder,
+            afterRestore: {
+              cwd: second.cwd,
+              index: read(second.cwd ?? "", "index.txt"),
+            },
+            untracked: yield* refusal(untracked),
+          };
+        }),
       );
+
+      const worktree = result.created.worktreePath ?? "";
+      const agentFolder = NodePath.join(worktree, "packages", "app");
+      expect(result).toEqual({
+        created: expect.objectContaining({ agentFolder }),
+        firstCwd: agentFolder,
+        diff: ["root.txt", "packages/app/local.txt"],
+        read: expect.objectContaining({ worktreePath: worktree, agentFolder }),
+        detail: agentFolder,
+        afterRestore: { cwd: agentFolder, index: "app\n" },
+        untracked: `${untracked} is not tracked in main of the Git repository at ${scratch.repo}, so a worktree would not have it. Commit the folder first, start the thread on ${scratch.repo}, or pass workspace {"type":"folder"} to work in ${untracked} itself.`,
+      });
+    },
+  );
+
+  it(
+    "leaves submodules empty and the repository's config alone by default, and checks them out when threads.worktreeSubmodules asks",
+    SLOW,
+    async () => {
+      const library = scratchRepository("submodule-library");
+      const scratch = scratchRepository("submodules");
       gitIn(
         scratch.repo,
-        "update-index",
-        "--add",
-        "--cacheinfo",
-        `160000,${gitIn(scratch.repo, "rev-parse", "HEAD")},lib`,
+        "-c",
+        "protocol.file.allow=always",
+        "submodule",
+        "add",
+        "-q",
+        library.repo,
+        "lib",
       );
-      gitIn(scratch.repo, "add", ".gitmodules");
       gitIn(scratch.repo, "commit", "-q", "-m", "a submodule");
       const config = NodeFS.readFileSync(NodePath.join(scratch.repo, ".git", "config"), "utf8");
 
-      const created = await run(createIn(scratch.repo));
+      const { byDefault, topLevel } = await run(
+        Effect.gen(function* () {
+          const off = yield* createIn(scratch.repo);
+          yield* invoke("settings.set", { id: "threads.worktreeSubmodules", value: "top-level" });
+          const on = yield* createIn(scratch.repo).pipe(
+            Effect.ensuring(
+              invoke("settings.set", { id: "threads.worktreeSubmodules", value: "none" }).pipe(
+                Effect.orDie,
+              ),
+            ),
+          );
+          return { byDefault: off, topLevel: on };
+        }),
+      );
 
       expect({
-        config: NodeFS.readFileSync(NodePath.join(scratch.repo, ".git", "config"), "utf8").replace(
-          `[branch "${created.branch}"]\n\tade-merge-base = main\n`,
-          "",
-        ),
-        lib: NodeFS.readdirSync(NodePath.join(created.worktreePath ?? "", "lib")),
-      }).toEqual({ config, lib: [] });
+        config: NodeFS.readFileSync(NodePath.join(scratch.repo, ".git", "config"), "utf8")
+          .replace(`[branch "${byDefault.branch}"]\n\tade-merge-base = main\n`, "")
+          .replace(`[branch "${topLevel.branch}"]\n\tade-merge-base = main\n`, ""),
+        byDefault: { submodules: byDefault.submodules?.status, lib: submoduleFiles(byDefault) },
+        topLevel: { submodules: topLevel.submodules?.status, lib: submoduleFiles(topLevel) },
+      }).toEqual({
+        config,
+        byDefault: { submodules: "off", lib: [] },
+        topLevel: { submodules: "initialized", lib: ["README.md", "app.txt"] },
+      });
     },
   );
 
@@ -1710,6 +1843,303 @@ describe("a thread in a Git repository", () => {
         detached: `The worktree of thread ${threadId} has 1 commit on no branch, which removing it would lose. Put them on a branch, or pass discardChanges to discard them.`,
         removed: 3,
         refs: [],
+      });
+    },
+  );
+
+  it(
+    "archives and unarchives a thread, and deletes one keeping its worktree, removing it when asked, refusing to lose work before anything is deleted, and keeping a worktree another thread works in",
+    SLOW,
+    async () => {
+      const scratch = scratchRepository("delete");
+      const result = await run(
+        Effect.gen(function* () {
+          const edited = yield* createIn(scratch.repo);
+          const thread = yield* watchThread(edited.threadId);
+          yield* turnWriting(thread, edited.threadId, 1, { "notes.txt": "one\n" });
+
+          yield* invoke("threads.archive", { threadId: edited.threadId });
+          const archived = {
+            active: (yield* listed(false)).includes(edited.threadId),
+            archived: (yield* listed(true)).includes(edited.threadId),
+            read: (yield* invoke<{ thread: { archived: boolean } }>("threads.read", {
+              threadId: edited.threadId,
+            })).thread.archived,
+          };
+          yield* invoke("threads.unarchive", { threadId: edited.threadId });
+          const unarchived = (yield* listed(false)).includes(edited.threadId);
+
+          const refused = yield* refusalOf(deleteThread(edited.threadId, true));
+          const afterRefusal = {
+            thread: (yield* invoke<{ thread: { threadId: string } }>("threads.read", {
+              threadId: edited.threadId,
+            })).thread.threadId,
+            refs: scratch.checkpointRefs().length,
+          };
+
+          const inside = yield* createIn(edited.worktreePath ?? "", { type: "folder" });
+          const shared = yield* deleteThread(edited.threadId, true, true);
+          const sharedGone = yield* refusalOf(
+            invoke("threads.read", { threadId: edited.threadId }),
+          );
+          const insideDeleted = yield* deleteThread(inside.threadId);
+
+          const kept = yield* createIn(scratch.repo);
+          const keptDeleted = yield* deleteThread(kept.threadId);
+
+          const clean = yield* createIn(scratch.repo);
+          const cleanDeleted = yield* deleteThread(clean.threadId, true);
+          return {
+            edited,
+            archived,
+            unarchived,
+            refused,
+            afterRefusal,
+            inside: inside.threadId,
+            shared,
+            sharedGone,
+            insideDeleted,
+            kept,
+            keptDeleted,
+            clean,
+            cleanDeleted,
+          };
+        }),
+      );
+
+      const editedWorktree = result.edited.worktreePath ?? "";
+      const keptWorktree = result.kept.worktreePath ?? "";
+      expect({
+        ...result,
+        edited: undefined,
+        kept: undefined,
+        clean: undefined,
+        exists: {
+          edited: NodeFS.existsSync(editedWorktree),
+          kept: NodeFS.existsSync(keptWorktree),
+          clean: NodeFS.existsSync(result.clean.worktreePath ?? ""),
+        },
+        refs: scratch.checkpointRefs(),
+      }).toEqual({
+        archived: { active: false, archived: true, read: true },
+        unarchived: true,
+        refused: `The worktree of thread ${result.edited.threadId} has changes that are not committed. Commit them, or pass discardChanges to remove them with it.`,
+        afterRefusal: { thread: result.edited.threadId, refs: 2 },
+        inside: result.inside,
+        shared: {
+          threadId: result.edited.threadId,
+          sequence: expect.any(Number),
+          checkpointRefsDeleted: 2,
+          worktree: {
+            worktreePath: editedWorktree,
+            branch: result.edited.branch,
+            removed: false,
+            kept: `Thread ${result.inside} works in it too, so it stays.`,
+            branchDeleted: false,
+          },
+        },
+        sharedGone: `There is no thread ${result.edited.threadId}.`,
+        insideDeleted: expect.objectContaining({ worktree: null }),
+        keptDeleted: {
+          threadId: result.kept.threadId,
+          sequence: expect.any(Number),
+          checkpointRefsDeleted: 0,
+          worktree: {
+            worktreePath: keptWorktree,
+            branch: result.kept.branch,
+            removed: false,
+            kept: `It stays, with its branch ${result.kept.branch}. Remove it with threads.removeWorktree and path ${keptWorktree}.`,
+            branchDeleted: false,
+          },
+        },
+        cleanDeleted: {
+          threadId: result.clean.threadId,
+          sequence: expect.any(Number),
+          checkpointRefsDeleted: 0,
+          worktree: {
+            worktreePath: result.clean.worktreePath,
+            branch: result.clean.branch,
+            removed: true,
+            branchDeleted: true,
+          },
+        },
+        exists: { edited: true, kept: true, clean: false },
+        refs: [],
+      });
+    },
+  );
+
+  it(
+    "never lets a thread's agent delete or archive its own thread or act on another, nor anyone delete or archive a thread above their level",
+    SLOW,
+    async () => {
+      const other = await run(createThread);
+      const own = await run(
+        Effect.gen(function* () {
+          const threadId = yield* createThread;
+          yield* send(threadId, "Tidy up");
+          return { threadId, ...(yield* nextTurn) };
+        }),
+      );
+      if (own.mcp === undefined) throw new Error("No MCP session.");
+      const ownAgent = await connect(own.mcp.url, own.mcp.authorization);
+      const lower = await agent("auto");
+      try {
+        const result = {
+          ownDelete: await ownAgent.call("threads_delete", { threadId: own.threadId }),
+          ownArchive: await ownAgent.call("threads_archive", { threadId: own.threadId }),
+          otherDelete: await ownAgent.call("threads_delete", { threadId: other }),
+          lowerDelete: await lower.call("threads_delete", { threadId: other }),
+          lowerArchive: await lower.call("threads_archive", { threadId: other }),
+          stillListed: await run(
+            Effect.map(
+              invoke<{ threads: ReadonlyArray<{ threadId: string }> }>("threads.list", {
+                limit: 100,
+              }),
+              ({ threads }) =>
+                [own.threadId, other].every((id) => threads.some((each) => each.threadId === id)),
+            ),
+          ),
+        };
+        await run(
+          Effect.gen(function* () {
+            const thread = yield* watchThread(own.threadId);
+            yield* complete(own.turn);
+            yield* thread.waitFor(runEnded(own.runId, "completed"));
+          }),
+        );
+
+        expect(result).toEqual({
+          ownDelete: {
+            text: "threads.delete failed: A thread's agent cannot delete its own thread; the person using ADE does.",
+            isError: true,
+          },
+          ownArchive: {
+            text: "threads.archive failed: A thread's agent cannot archive its own thread; the person using ADE does.",
+            isError: true,
+          },
+          otherDelete: {
+            text: `threads.delete failed: The agent of thread ${own.threadId} can act only on its own thread, not on ${other}.`,
+            isError: true,
+          },
+          lowerDelete: {
+            text: `threads.delete failed: Thread ${other} runs at full-access, so deleting it needs the full-access level; this caller has auto.`,
+            isError: true,
+          },
+          lowerArchive: {
+            text: `threads.archive failed: Thread ${other} runs at full-access, so archiving it needs the full-access level; this caller has auto.`,
+            isError: true,
+          },
+          stillListed: true,
+        });
+      } finally {
+        lower.kill();
+      }
+    },
+  );
+
+  it(
+    "lists the worktrees with the threads that use them, flags one whose thread is gone, and removes it by path only inside the worktrees folder, when no thread uses it and no work is lost",
+    SLOW,
+    async () => {
+      const scratch = scratchRepository("orphan");
+      const listWorktrees = invoke<
+        ReadonlyArray<{
+          path: string;
+          repository: string | null;
+          branch: string | null;
+          threadIds: ReadonlyArray<string>;
+          uncommittedChanges: boolean;
+          commitsOnlyHere: number;
+          unused: boolean;
+        }>
+      >("threads.worktrees", {});
+      const result = await run(
+        Effect.gen(function* () {
+          const orphan = yield* createIn(scratch.repo);
+          const thread = yield* watchThread(orphan.threadId);
+          yield* turnWriting(thread, orphan.threadId, 1, { "notes.txt": "one\n" });
+          yield* invoke("threads.delete", { threadId: orphan.threadId });
+          const live = yield* createIn(scratch.repo);
+          const orphanPath = orphan.worktreePath ?? "";
+          const livePath = live.worktreePath ?? "";
+          const fresh = (yield* listWorktrees).filter((entry) =>
+            [orphanPath, livePath].includes(entry.path),
+          );
+          const anHourAgo = new Date(Date.now() - 2 * 60 * 60 * 1000);
+          NodeFS.utimesSync(orphanPath, anHourAgo, anHourAgo);
+          const later = (yield* listWorktrees).find((entry) => entry.path === orphanPath);
+
+          const link = NodePath.join(home, "orphan-link");
+          NodeFS.symlinkSync(orphanPath, link);
+          const removeAt = (path: string, discardChanges?: boolean) =>
+            invoke("threads.removeWorktree", {
+              path,
+              ...(discardChanges === undefined ? {} : { discardChanges }),
+            });
+          const refused = {
+            changes: yield* refusalOf(removeAt(link)),
+            live: yield* refusalOf(removeAt(livePath, true)),
+            outside: yield* refusalOf(removeAt(scratch.repo, true)),
+          };
+          const removed = yield* removeAt(link, true);
+          const after = (yield* listWorktrees).map((entry) => entry.path);
+          return { orphan, live, fresh, later, refused, removed, after };
+        }),
+      );
+
+      const orphanPath = result.orphan.worktreePath ?? "";
+      const livePath = result.live.worktreePath ?? "";
+      const entry = {
+        repository: scratch.repo,
+        uncommittedChanges: false,
+        commitsOnlyHere: 0,
+        unused: false,
+      };
+      expect({
+        ...result,
+        orphan: undefined,
+        live: undefined,
+        fresh: result.fresh.toSorted((left, right) =>
+          left.path === orphanPath ? -1 : right.path === orphanPath ? 1 : 0,
+        ),
+        gone: NodeFS.existsSync(orphanPath),
+        branches: gitIn(scratch.repo, "for-each-ref", "--format=%(refname:short)", "refs/heads")
+          .split("\n")
+          .toSorted(),
+      }).toEqual({
+        fresh: [
+          {
+            ...entry,
+            path: orphanPath,
+            branch: result.orphan.branch,
+            threadIds: [],
+            uncommittedChanges: true,
+          },
+          {
+            ...entry,
+            path: livePath,
+            branch: result.live.branch,
+            threadIds: [result.live.threadId],
+          },
+        ],
+        later: expect.objectContaining({ path: orphanPath, threadIds: [], unused: true }),
+        refused: {
+          changes: `The worktree at ${NodePath.join(home, "orphan-link")} has changes that are not committed. Commit them, or pass discardChanges to remove them with it.`,
+          live: `Thread ${result.live.threadId} works in ${livePath}. Remove a thread's worktree with its threadId instead of a path.`,
+          outside: expect.stringMatching(
+            new RegExp(`^${scratch.repo} is not a worktree folder in ADE's worktrees folder \\(`),
+          ),
+        },
+        removed: {
+          worktreePath: orphanPath,
+          branch: result.orphan.branch,
+          branchDeleted: true,
+          checkpointRefsDeleted: 0,
+        },
+        after: expect.not.arrayContaining([orphanPath]),
+        gone: false,
+        branches: [result.live.branch, "main"].toSorted(),
       });
     },
   );

@@ -1,6 +1,7 @@
 // Stand-in for T3 Code's apps/server/src/git/GitManager.ts at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
 // Worktrees only: creation in the worktrees folder the settings name, without the copy-on-write cache or a
-// code host to tell the base branch to, and without submodules. Status, commits, pushes and pull requests are not in this build.
+// code host to tell the base branch to. Submodules follow the settings' worktreeSubmodules alone, never a
+// project's ade.json, and stay empty when it is unset. Status, commits, pushes and pull requests are not in this build.
 
 import {
   GitManagerError,
@@ -65,17 +66,24 @@ export const layer = Layer.effect(
       Effect.map((current) => current.worktreesDirectory),
       Effect.orElseSucceed(() => ""),
     );
+    const submodules = settings.getSettings.pipe(
+      Effect.map((current) => current.worktreeSubmodules ?? "none"),
+      Effect.orElseSucceed(() => "none" as const),
+    );
     return GitManager.of({
       createWorktree: Effect.fn("GitManager.createWorktree")(function* (input, options) {
         return yield* git.createWorktree(input, {
           worktreesDirectory: yield* worktreesDirectory,
           ...options,
           fastCheckout: false,
-          submodules: "none",
+          submodules: options?.submodules ?? (yield* submodules),
         });
       }),
-      updateWorktreeSubmodules: (input) =>
-        git.updateWorktreeSubmodules(input.worktreePath, { submodules: "none" }),
+      updateWorktreeSubmodules: Effect.fn("GitManager.updateWorktreeSubmodules")(function* (input) {
+        yield* git.updateWorktreeSubmodules(input.worktreePath, {
+          submodules: yield* submodules,
+        });
+      }),
       status: (input) => noStatus("GitManager.status", input.cwd),
       localStatus: (input) => noStatus("GitManager.localStatus", input.cwd),
       invalidateLocalStatus: () => Effect.void,

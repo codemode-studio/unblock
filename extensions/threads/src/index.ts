@@ -10,6 +10,7 @@ import {
   ResponseStreamingMode,
   ServerSettingsError,
   type ThreadId,
+  WorktreeSubmodules,
 } from "@ade/orchestration-contracts";
 import * as OrchestrationRuntime from "@ade/orchestration/host/OrchestrationRuntime";
 import type { McpThreadInvocationScope } from "@ade/orchestration/mcp/McpInvocationContext";
@@ -40,6 +41,14 @@ const ContinueAfterRestart = Setting.make("threads.continueAfterRestart", {
   description: "Runs a restart cut short pick up where they stopped.",
   schema: Schema.Boolean,
   default: DEFAULT_SERVER_SETTINGS.continueThreadsAfterServerUpdate,
+});
+
+const Submodules = Setting.make("threads.worktreeSubmodules", {
+  title: "Submodules in a thread's worktree",
+  description:
+    "none leaves them empty; top-level or recursive fetches them from their remotes and writes their URLs into the repository's Git config.",
+  schema: WorktreeSubmodules,
+  default: "none" as const,
 });
 
 const Shell = Stream.make("threads.shell", {
@@ -146,6 +155,7 @@ export default Extension.make({
   activate: Effect.gen(function* () {
     yield* Setting.declare(ResponseStreaming);
     yield* Setting.declare(ContinueAfterRestart);
+    yield* Setting.declare(Submodules);
     const settings = yield* Setting.Settings;
     const registry = yield* Registry;
     const { path: folder } = yield* DataDirectory;
@@ -162,6 +172,7 @@ export default Extension.make({
       settings: Effect.all({
         responseStreamingMode: Setting.get(ResponseStreaming),
         continueThreadsAfterServerUpdate: Setting.get(ContinueAfterRestart),
+        worktreeSubmodules: Setting.get(Submodules),
       }).pipe(
         Effect.map((chosen) => ({ ...DEFAULT_SERVER_SETTINGS, ...chosen })),
         Effect.provideService(Setting.Settings, settings),
