@@ -8,8 +8,17 @@ export { DeviceId, KeyId, MachineId } from "./key.ts";
 export const RequestId = Schema.String.pipe(Schema.brand("RequestId"));
 export type RequestId = typeof RequestId.Type;
 
+/**
+ * What a device or machine is called. It is shown on other screens, so it
+ * holds no control, format (bidirectional or invisible) or separator
+ * characters that could change what the rest of a line says.
+ */
 export const DeviceName = Schema.Trimmed.pipe(
-  Schema.check(Schema.isNonEmpty(), Schema.isMaxLength(64)),
+  Schema.check(
+    Schema.isNonEmpty(),
+    Schema.isMaxLength(64),
+    Schema.isPattern(/^[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]*$/u),
+  ),
 );
 export type DeviceName = typeof DeviceName.Type;
 
@@ -45,19 +54,23 @@ export type PairingCode = typeof PairingCode.Type;
 /** The fingerprint a pairing code carries for a kernel whose key hashes to `digest`. */
 export const codeFingerprint = (digest: Uint8Array) => base32(digest.subarray(0, 16));
 
-/** Both sides derive it from 5 bytes of the TLS exporter `EXPORTER-ade-pairing-phrase`. */
+/**
+ * Both sides derive it from 8 bytes of the TLS exporter
+ * `EXPORTER-ade-pairing-phrase`: 13 base32 letters in groups of four, the last
+ * carrying the final 4 bits, so its letter is always an even one.
+ */
 export const PairingPhrase = Schema.String.pipe(
-  Schema.check(Schema.isPattern(/^[A-Z2-7]{4}-[A-Z2-7]{4}$/)),
+  Schema.check(Schema.isPattern(/^[A-Z2-7]{4}-[A-Z2-7]{4}-[A-Z2-7]{4}-[ACEGIKMOQSUWY246]$/)),
 );
 export type PairingPhrase = typeof PairingPhrase.Type;
 
 export const PHRASE_LABEL = "EXPORTER-ade-pairing-phrase";
-export const PHRASE_BYTES = 5;
+export const PHRASE_BYTES = 8;
 
 /** The phrase a person compares on both screens, from one side's exporter output. */
 export const phraseOf = (binding: Uint8Array): PairingPhrase => {
   const letters = base32(binding.subarray(0, PHRASE_BYTES)).toUpperCase();
-  return `${letters.slice(0, 4)}-${letters.slice(4, 8)}`;
+  return `${letters.slice(0, 4)}-${letters.slice(4, 8)}-${letters.slice(8, 12)}-${letters.slice(12)}`;
 };
 
 export const Device = Schema.Struct({
@@ -91,7 +104,8 @@ export const PendingRequest = Schema.Struct({
   id: RequestId,
   device: DeviceId,
   name: DeviceName,
-  phrase: PairingPhrase,
+  /** Given only to a caller at full access, who is the only one who may approve. */
+  phrase: Schema.optional(PairingPhrase),
   route: Schema.String,
   expiresAt: Schema.Int,
 });

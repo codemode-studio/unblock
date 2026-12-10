@@ -57,7 +57,7 @@ const machine = Effect.map(Devices.Devices, (devices) =>
 
 const peer = (key = newKey()): Devices.Peer => ({
   key,
-  binding: NodeCrypto.randomBytes(5),
+  binding: NodeCrypto.randomBytes(8),
   route: "direct",
 });
 
@@ -364,6 +364,31 @@ describe("Devices", () => {
       forget: "DevicesUnavailable",
     });
     expect(files.get("devices.json")).toBe("{ not json");
+  });
+
+  it("refuses everyone when a saved name holds control characters, and says which file", async () => {
+    const laptop = peer();
+    const files = new Map<string, string>();
+    await run(paired(laptop), files);
+    const saved = JSON.parse(files.get("devices.json")!) as { devices: Array<{ name: string }> };
+    saved.devices[0]!.name = "\u001b[2Klaptop";
+    files.set("devices.json", JSON.stringify(saved));
+
+    const result = await run(
+      Effect.gen(function* () {
+        const service = yield* machine;
+        return {
+          connect: yield* tried(laptop, { _tag: "Connect" }),
+          listed: (yield* Effect.flip(service.devices)).message,
+        };
+      }),
+      files,
+    );
+
+    expect(result).toEqual({
+      connect: Devices.refused("unavailable"),
+      listed: expect.stringMatching(/^The paired devices in devices\.json can't be used: /),
+    });
   });
 
   it("tells an extension its machine's id but nothing else without the devices capability", async () => {

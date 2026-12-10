@@ -22,6 +22,7 @@ import { chosenMachine, kernelClient, lost } from "./kernel.ts";
 import * as KnownMachines from "./knownMachines.ts";
 import { mcp } from "./mcp.ts";
 import { resolvePaths } from "./paths.ts";
+import { printable } from "./printable.ts";
 import * as Remote from "./remote.ts";
 import { serve } from "./serve.ts";
 
@@ -47,7 +48,7 @@ const usage = (detail: string) => new UsageError({ detail });
 const reported = <A, R>(self: Effect.Effect<A, { readonly message: string }, R>) =>
   self.pipe(
     Effect.catch((error) =>
-      Console.error(error.message).pipe(
+      Console.error(printable(error.message)).pipe(
         Effect.andThen(
           Effect.sync(() => {
             process.exitCode = 1;
@@ -121,7 +122,7 @@ const runCommand = Command.make("run", {
       const parsed = yield* parseInput(input);
       const kernel = yield* KernelClient.KernelClient;
       const output = yield* kernel["command.invoke"]({ id, input: parsed });
-      yield* Console.log(JSON.stringify(output, null, 2));
+      yield* Console.log(printable(JSON.stringify(output, null, 2)));
     }).pipe(withKernel(machine)),
   ),
 );
@@ -151,7 +152,7 @@ const watchCommand = Command.make("watch", {
         id,
         input: parsed,
         ...(Option.isSome(after) ? { after: after.value } : {}),
-      }).pipe(Stream.runForEach((item) => Console.log(JSON.stringify(item))));
+      }).pipe(Stream.runForEach((item) => Console.log(printable(JSON.stringify(item)))));
     }).pipe(withKernel(machine)),
   ),
 );
@@ -164,8 +165,10 @@ const extListCommand = Command.make("list", { machine: machineFlag }).pipe(
       const extensions = yield* kernel["extension.list"]();
       for (const extension of extensions.toSorted((a, b) => a.id.localeCompare(b.id))) {
         const version = extension.version === undefined ? "" : ` ${extension.version}`;
-        yield* Console.log(`${extension.id}${version}  ${extension.state}  ${extension.source}`);
-        if (extension.error !== undefined) yield* Console.log(`  ${extension.error}`);
+        yield* Console.log(
+          printable(`${extension.id}${version}  ${extension.state}  ${extension.source}`),
+        );
+        if (extension.error !== undefined) yield* Console.log(`  ${printable(extension.error)}`);
       }
     }).pipe(withKernel(machine)),
   ),
@@ -226,7 +229,9 @@ const pairCommand = Command.make("pair", {
           "This machine isn't listening for devices. Turn it on in the machines.listen setting.",
         );
       } else {
-        yield* Console.log(`On the device: ade connect ${pairing.url} --code ${pairing.code}`);
+        yield* Console.log(
+          `On the device: ade connect ${printable(pairing.url)} --code ${pairing.code}`,
+        );
       }
     }).pipe(withKernel(machine)),
   ),
@@ -259,7 +264,9 @@ const approveCommand = Command.make("approve", {
         if (requests.length === 0) yield* Console.error("No device is waiting for approval.");
         for (const waiting of requests) {
           yield* Console.log(
-            `${waiting.id}  ${waiting.name}  ${waiting.phrase}  ${waiting.device}  ${waiting.route}  until ${timeOf(waiting.expiresAt)}`,
+            printable(
+              `${waiting.id}  ${waiting.name}  ${waiting.phrase ?? "-"}  ${waiting.device}  ${waiting.route}  until ${timeOf(waiting.expiresAt)}`,
+            ),
           );
         }
         return;
@@ -276,7 +283,7 @@ const approveCommand = Command.make("approve", {
         { request: request.value, level: level.value },
         DeviceState,
       );
-      yield* Console.log(`Approved ${device.name} at ${device.level}.`);
+      yield* Console.log(printable(`Approved ${device.name} at ${device.level}.`));
     }).pipe(withKernel(machine)),
   ),
 );
@@ -322,7 +329,11 @@ const connectCommand = Command.make("connect", {
       const url = yield* KnownMachines.urlOf(address);
       const device = yield* Schema.decodeUnknownEffect(DeviceName)(
         Option.getOrElse(name, () => NodeOS.hostname()),
-      ).pipe(Effect.mapError(() => usage("--name must be 1 to 64 characters.")));
+      ).pipe(
+        Effect.mapError(() =>
+          usage("--name must be 1 to 64 characters, with no control or invisible characters."),
+        ),
+      );
       const chosenAlias = yield* Option.match(alias, {
         onNone: () => Effect.succeed(undefined),
         onSome: (given) =>
@@ -375,7 +386,7 @@ const connectCommand = Command.make("connect", {
         pairedAt: Date.now(),
       });
       yield* Console.log(
-        `Paired with ${machineName} as ${saved}, at ${connected.accepted.level}. Use it with --machine ${saved}.`,
+        `Paired with ${printable(machineName)} as ${saved}, at ${connected.accepted.level}. Use it with --machine ${saved}.`,
       );
     }).pipe(Effect.scoped, reported),
   ),

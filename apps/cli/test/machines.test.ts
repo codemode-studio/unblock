@@ -308,6 +308,7 @@ const firstAccess = Effect.gen(function* () {
 const UNPAIRED =
   "This device isn't paired with this machine. Pair it with a code from `ade pair` there, or `ade connect <address> --request`.\n";
 const modeOf = (path: string) => NodeFS.statSync(path).mode & 0o777;
+const PHRASE = "[A-Z2-7]{4}-[A-Z2-7]{4}-[A-Z2-7]{4}-[A-Z2-7]";
 
 describe("the ade command as a remote client", () => {
   it("pairs with a code, then runs and watches the machine's commands as a local run prints them", async () => {
@@ -419,13 +420,58 @@ describe("the ade command as a remote client", () => {
       exit,
       ran: ran.code,
     }).toEqual({
-      shown: expect.stringMatching(/^Compare this phrase on the machine: [A-Z2-7]{4}-[A-Z2-7]{4}$/),
+      shown: expect.stringMatching(new RegExp(`^Compare this phrase on the machine: ${PHRASE}$`)),
       listed: [{ name: "vorea", phrase: shown.split(": ")[1] }],
       approved: "Approved vorea at full-access.\n",
       exit: 0,
       ran: 0,
     });
     expect(waiting.stdout).toContain(`  vorea  ${shown.split(": ")[1]}  ed25519:`);
+  });
+
+  it("shows a waiting request's phrase only at full access, and escapes control characters in what another machine sends", async () => {
+    const { a, b, url } = await paired("read-only");
+    const asking = running(newHome("c"), "connect", url, "--request", "--name", "vorea");
+    const shown = (await asking.stderr()).split(": ")[1];
+    const local = (await a.run(invoke("machines.devices"))) as {
+      requests: ReadonlyArray<{ phrase?: string }>;
+    };
+    const remote = await ade(b, "run", "--machine", "a", "machines.devices");
+    const watch = running(b, "watch", "--machine", "a", "machines.access");
+    const snapshot = JSON.parse(await watch.stdout()) as {
+      item: { requests: ReadonlyArray<{ name: string; phrase?: string }> };
+    };
+    await a.run(
+      invoke("settings.set", { id: "agent-claude.launchArguments", value: "--x \u009b2J\u202e" }),
+    );
+    const setting = await ade(
+      b,
+      "run",
+      "--machine",
+      "a",
+      "settings.get",
+      "--input",
+      '{"id":"agent-claude.launchArguments"}',
+    );
+    const unknown = await ade(b, "run", "--machine", "a", "no.such\u001b[2J");
+
+    expect({
+      local: local.requests.map((request) => request.phrase),
+      remote: (
+        JSON.parse(remote.stdout) as { requests: ReadonlyArray<{ name: string; phrase?: string }> }
+      ).requests,
+      watched: snapshot.item.requests,
+      setting:
+        setting.stdout.includes('"--x \\u009b2J\\u202e"') && !/[\u009b\u202e]/.test(setting.stdout),
+      unknown: unknown.stderr,
+    }).toEqual({
+      local: [shown],
+      remote: [expect.not.objectContaining({ phrase: expect.anything() })],
+      watched: [expect.not.objectContaining({ phrase: expect.anything() })],
+      setting: true,
+      unknown: "No command named no.such\\u001b[2J.\n",
+    });
+    expect(snapshot.item.requests[0]?.name).toBe("vorea");
   });
 
   it("ends a device's watch when its access is narrowed or it is forgotten, and says why", async () => {
@@ -695,7 +741,7 @@ describe("a relay in the middle", () => {
       };
 
       expect(listed.requests).toEqual([expect.objectContaining({ device: middle.id })]);
-      expect(shown).toMatch(/^[A-Z2-7]{4}-[A-Z2-7]{4}$/);
+      expect(shown).toMatch(new RegExp(`^${PHRASE}$`));
       expect(listed.requests[0]?.phrase).not.toBe(shown);
     } finally {
       await relay.close();

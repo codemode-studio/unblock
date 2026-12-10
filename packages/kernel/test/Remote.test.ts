@@ -139,7 +139,7 @@ const connect = (open: Open | string, key = newKey()) =>
     }
     const connection: RemoteListener.RemoteConnection = {
       peer: key,
-      binding: NodeCrypto.randomBytes(5),
+      binding: NodeCrypto.randomBytes(8),
       route: "direct",
       opening: typeof open === "string" ? open : JSON.stringify(open),
       reply: (line) => Effect.sync(() => void kernelSide.write(`${line}\n`)),
@@ -298,18 +298,31 @@ describe("Remote", () => {
     expect(result).toEqual([]);
   });
 
-  it("refuses an unpaired key and an opening it cannot read, each with a line", async () => {
+  it("refuses an unpaired key, an opening it cannot read and a name that would rewrite the owner's screen, each with a line", async () => {
     const result = await run(
       Effect.gen(function* () {
         const stranger = yield* connect({ _tag: "Connect" });
         const garbled = yield* connect(`{"_tag":"Connect"`);
-        return { stranger: yield* stranger.reply(), garbled: yield* garbled.reply() };
+        const disguised = yield* connect(
+          JSON.stringify({
+            _tag: "Request",
+            name: "\u001b[1A\u001b[2Klaptop  6DVM-F3CM  \u001b[8m",
+          }),
+        );
+        return {
+          stranger: yield* stranger.reply(),
+          garbled: yield* garbled.reply(),
+          disguised: yield* disguised.reply(),
+          waiting: (yield* (yield* machine).requests).length,
+        };
       }),
     );
 
     expect(result).toEqual({
       stranger: Devices.refused("unpaired"),
       garbled: Devices.refused("malformed"),
+      disguised: Devices.refused("malformed"),
+      waiting: 0,
     });
   });
 });

@@ -1,6 +1,6 @@
 import * as NodeOS from "node:os";
 
-import { AccessLevel } from "@ade/contracts/caller";
+import { AccessLevel, type Caller } from "@ade/contracts/caller";
 import {
   AccessEvent,
   DeviceId,
@@ -123,6 +123,26 @@ const Access = Stream.make("machines.access", {
 const failure = (error: { readonly message: string }) =>
   new Command.Failure({ reason: error.message });
 
+const withoutPhrase = ({ phrase: _, ...request }: PendingRequest): PendingRequest => request;
+
+/** A waiting request's phrase is for those who may approve it. */
+const requestFor = (caller: Caller) =>
+  caller.level === "full-access" ? (request: PendingRequest) => request : withoutPhrase;
+
+const eventFor = (caller: Caller) => {
+  const shown = requestFor(caller);
+  return (event: AccessEvent): AccessEvent => {
+    switch (event._tag) {
+      case "Snapshot":
+        return { ...event, requests: event.requests.map(shown) };
+      case "RequestAdded":
+        return { ...event, request: shown(event.request) };
+      default:
+        return event;
+    }
+  };
+};
+
 export default Extension.make({
   activate: Effect.gen(function* () {
     yield* Setting.declare(Listen);
@@ -182,8 +202,12 @@ export default Extension.make({
         return { machine: machine.id, name: yield* Setting.get(Name), listen: status };
       }).pipe(Effect.mapError(failure)),
     );
-    yield* Command.handle(Devices, () =>
+    yield* Command.handle(Devices, (_, caller) =>
       Effect.all({ devices: machine.devices, requests: machine.requests }).pipe(
+        Effect.map(({ devices, requests }) => ({
+          devices,
+          requests: requests.map(requestFor(caller)),
+        })),
         Effect.mapError(failure),
       ),
     );
@@ -206,8 +230,9 @@ export default Extension.make({
     yield* Command.handle(Forget, ({ device }) =>
       machine.forget(device).pipe(Effect.as({}), Effect.mapError(failure)),
     );
-    yield* Stream.handle(Access, () =>
+    yield* Stream.handle(Access, (_, { caller }) =>
       machine.access.pipe(
+        EffectStream.map(eventFor(caller)),
         EffectStream.zipWithIndex,
         EffectStream.map(([item, index]) => ({ sequence: index + 1, item })),
       ),
