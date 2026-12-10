@@ -62,6 +62,9 @@ A change usually breaks by working where you tried it and nowhere else. Before y
 - `packages/client` speaks the protocol; the CLI and tests use it.
 - `apps/cli` is the `ade` binary and the only place wired to Node: the module hooks that load extensions, the Unix socket, the command line.
 - `extensions/` holds built-in extensions. They never import `@ade/kernel` (non-negotiable 1).
+- Packages ported from T3 Code, one per upstream package, each with its own `port.json`, `patches/` and `LICENSE-T3CODE`: `packages/orchestration-contracts` (upstream `packages/contracts`), `packages/orchestration-shared` (`packages/shared`), `packages/provider-core` (`packages/provider-core`), `packages/provider-testing` (`packages/provider-testing`, test support), `packages/effect-acp`, `packages/effect-codex-app-server` and `packages/source-control-definitions` (so far only a stand-in or a single file each), and `packages/orchestration` (`apps/server/src`, whose `src/` mirrors upstream's paths so ported files' relative imports resolve unchanged). Where a ported file imports upstream code we don't port, a hand-written stand-in sits at the mirrored path, listed under `standins` in `port.json`. Dependencies point one way: contracts ← shared ← provider-core ← orchestration; effect-acp, effect-codex-app-server and source-control-definitions depend only on `effect`, and provider-testing only on shared. Some of their files import `node:*`, so they are not kernel code.
+- `packages/orchestration/src/host/` is hand-written, not ported: `OrchestrationRuntime.ts` composes the ported services into one layer for a host (it stands in for upstream's `runtimeLayer.ts`), and `testing/ScriptedProvider.ts` is a provider adapter tests script.
+- `scripts/` holds repository tools, such as `port.ts` behind `vp run port`.
 - `docs/architecture.md` lists the packages and extensions still to come, with their dependency rules. Follow it when adding one.
 - `assets/` holds the provider and brand icons the Paper prototype uses. Exported screens don't belong in the repo.
 - `refs/src/` holds the reference clones (rule 4). Clone another reference there when a task needs it.
@@ -73,6 +76,7 @@ A change usually breaks by working where you tried it and nowhere else. Before y
 - `vp run ade serve` is for a person at a terminal. To run a kernel in the background, use `ADE_HOME=$PWD/.scratch/home node apps/cli/src/main.ts serve &`, keep `$!`, wait for the `Kernel listening` line, and `kill` that PID when you are done (rule 1).
 - One kernel runs per home, and a second `serve` on the same home exits with an error. `vp run ade ext list` tells you whether one is running. Use a kernel that is already there, and leave running what you didn't start.
 - A dev kernel's space extensions go in `.scratch/home/spaces/default/extensions/<id>/`.
+- `vp run port` ports upstream files and keeps them provable: `add <upstream path>… [--to <dir>]`, `verify`, `status --against <commit>`, `update <file>… --to <commit>`, and `patch <file> --reason "<why>"`. A package's `port.json` records each file's upstream path and commit, and its `patches/` holds the deliberate changes. Its `standins` are recorded the same way: `verify` checks they exist, and `status` reports when the upstream file a stand-in copies has changed. Never edit a ported file by hand: change it, then record the change with `patch`. `vp run check` runs `verify`.
 
 ## Verifying
 
@@ -94,6 +98,7 @@ A change usually breaks by working where you tried it and nowhere else. Before y
 - Complexity belongs at the boundary, in provider adapters and platform code. The kernel core and views stay simple.
 - Inferred types over annotations, no `any` (the lint in `vite.config.ts` rejects it), and no comment by default.
 - Packages export `src/*.ts` directly. There is no build step between packages.
+- A file that is one named module or service, imported as a whole, is capitalized after it: `Command.ts` gives `Command.make`, `ExtensionHost.ts` gives `ExtensionHost.layer`. Everything else is lowercase: the Schemas in `packages/contracts`, entry points, scripts and helpers. Effect and T3 Code name files the same way.
 
 ## Pull requests
 

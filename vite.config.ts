@@ -1,4 +1,9 @@
+import * as fs from "node:fs";
+import * as path from "node:path";
 import { defineConfig } from "vite-plus";
+
+const TEST_TMP = path.join(import.meta.dirname, ".scratch", "tmp", "os");
+fs.mkdirSync(TEST_TMP, { recursive: true });
 
 const IGNORED = [
   "refs/**",
@@ -10,9 +15,20 @@ const IGNORED = [
   "pnpm-lock.yaml",
 ];
 
+interface PortManifest {
+  files: { local: string }[];
+}
+
+const PORTED = fs.globSync("packages/*/port.json", { cwd: import.meta.dirname }).flatMap((file) => {
+  const manifest: PortManifest = JSON.parse(
+    fs.readFileSync(path.join(import.meta.dirname, file), "utf8"),
+  );
+  return manifest.files.map((entry) => path.posix.join(path.posix.dirname(file), entry.local));
+});
+
 export default defineConfig({
   fmt: {
-    ignorePatterns: IGNORED,
+    ignorePatterns: [...IGNORED, ...PORTED],
     sortPackageJson: {},
   },
   lint: {
@@ -32,9 +48,70 @@ export default defineConfig({
       // Effect tags its unions with `_tag`.
       "eslint/no-underscore-dangle": ["error", { allow: ["_tag"] }],
     },
+    overrides: [
+      {
+        files: ["packages/orchestration-contracts/src/**"],
+        rules: {
+          "eslint/no-shadow": "off",
+          "oxc/no-map-spread": "off",
+          "typescript/no-explicit-any": "off",
+          "unicorn/consistent-function-scoping": "off",
+          "unicorn/no-array-sort": "off",
+        },
+      },
+      {
+        files: ["packages/orchestration-shared/src/**"],
+        rules: {
+          "eslint/no-await-in-loop": "off",
+          "eslint/no-cond-assign": "off",
+          "eslint/no-control-regex": "off",
+          "eslint/no-misleading-character-class": "off",
+          "eslint/no-shadow": "off",
+          "eslint/no-underscore-dangle": "off",
+          "eslint/no-unmodified-loop-condition": "off",
+          "oxc/no-map-spread": "off",
+          "oxc/no-this-in-exported-function": "off",
+          "typescript/no-explicit-any": "off",
+          "unicorn/consistent-function-scoping": "off",
+          "unicorn/no-array-reverse": "off",
+          "unicorn/no-array-sort": "off",
+          "unicorn/prefer-array-find": "off",
+        },
+      },
+      {
+        files: ["packages/provider-core/src/**"],
+        rules: {
+          "eslint/no-shadow": "off",
+          "oxc/no-map-spread": "off",
+          "typescript/no-explicit-any": "off",
+          "unicorn/consistent-function-scoping": "off",
+          "unicorn/prefer-set-has": "off",
+        },
+      },
+      {
+        files: PORTED.filter((file) => file.startsWith("packages/provider-testing/")),
+        rules: {
+          "eslint/no-shadow": "off",
+          "unicorn/consistent-function-scoping": "off",
+        },
+      },
+      {
+        files: PORTED.filter((file) => file.startsWith("packages/orchestration/")),
+        rules: {
+          "eslint/no-shadow": "off",
+          "eslint/no-underscore-dangle": "off",
+          "oxc/no-map-spread": "off",
+          "unicorn/consistent-function-scoping": "off",
+          "unicorn/no-array-reverse": "off",
+          "unicorn/no-array-sort": "off",
+          "unicorn/prefer-set-has": "off",
+        },
+      },
+    ],
   },
   test: {
     environment: "node",
+    env: { TMPDIR: TEST_TMP },
     exclude: ["**/node_modules/**", "**/dist/**", "refs/**", ".claude/**"],
     retry: 0,
   },

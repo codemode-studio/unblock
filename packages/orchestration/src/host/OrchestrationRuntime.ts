@@ -1,0 +1,316 @@
+// Composes the ported orchestration services and their stand-ins into one layer for a host.
+// Follows the order of T3 Code's apps/server/src/orchestration-v2/runtimeLayer.ts, recorded as a stand-in source in port.json.
+
+import type {
+  EnvironmentId,
+  ServerSettings as ServerSettingsValue,
+  ServerSettingsError,
+} from "@ade/orchestration-contracts";
+import * as IdAllocator from "@ade/provider-core/server/IdAllocator";
+import * as McpProviderSessions from "@ade/provider-core/server/McpProviderSessions";
+import type * as ProviderAdapter from "@ade/provider-core/server/ProviderAdapter";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+
+import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
+import * as ServerConfig from "../config.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
+import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
+import * as CheckpointCaptureService from "../orchestration-v2/CheckpointCaptureService.ts";
+import * as CheckpointRollbackService from "../orchestration-v2/CheckpointRollbackService.ts";
+import * as CheckpointService from "../orchestration-v2/CheckpointService.ts";
+import * as CommandOutputHub from "../orchestration-v2/CommandOutputHub.ts";
+import * as CommandPolicy from "../orchestration-v2/CommandPolicy.ts";
+import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
+import * as ContextHandoffService from "../orchestration-v2/ContextHandoffService.ts";
+import * as EffectOutbox from "../orchestration-v2/EffectOutbox.ts";
+import * as EffectWorker from "../orchestration-v2/EffectWorker.ts";
+import * as EventSink from "../orchestration-v2/EventSink.ts";
+import * as EventStore from "../orchestration-v2/EventStore.ts";
+import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import * as ProjectionMaintenance from "../orchestration-v2/ProjectionMaintenance.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
+import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
+import * as ProviderEventIngestor from "../orchestration-v2/ProviderEventIngestor.ts";
+import * as ProviderRuntimeRecoveryService from "../orchestration-v2/ProviderRuntimeRecoveryService.ts";
+import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
+import * as ProviderSwitchService from "../orchestration-v2/ProviderSwitchService.ts";
+import * as ProviderTurnControlService from "../orchestration-v2/ProviderTurnControlService.ts";
+import * as ProviderTurnStartService from "../orchestration-v2/ProviderTurnStartService.ts";
+import * as RunExecutionService from "../orchestration-v2/RunExecutionService.ts";
+import * as RunFinalizationService from "../orchestration-v2/RunFinalizationService.ts";
+import * as RuntimePolicy from "../orchestration-v2/RuntimePolicy.ts";
+import * as RuntimeRequestService from "../orchestration-v2/RuntimeRequestService.ts";
+import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
+import * as ThreadForkService from "../orchestration-v2/ThreadForkService.ts";
+import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import * as ThreadTitleRegenerationService from "../orchestration-v2/ThreadTitleRegenerationService.ts";
+import * as ThreadViewers from "../orchestration-v2/ThreadViewers.ts";
+import * as TurnItemPositionStore from "../orchestration-v2/TurnItemPositionStore.ts";
+import * as OrchestrationCommandReceipts from "../persistence/OrchestrationCommandReceipts.ts";
+import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as PreviewAgentActivity from "../preview/PreviewAgentActivity.ts";
+import * as GitWorkflowService from "../git/GitWorkflowService.ts";
+import * as ProjectService from "../project/ProjectService.ts";
+import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
+import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
+import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
+import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
+import * as ServerSettings from "../serverSettings.ts";
+import * as TextGeneration from "../textGeneration/TextGeneration.ts";
+import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import { layerThreadWorktreeRestore } from "../workspace/restoreMissingWorktree.ts";
+import * as TaskFolders from "../workspace/TaskFolders.ts";
+import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
+import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
+
+export interface OrchestrationRuntimeOptions {
+  readonly baseDir: string;
+  readonly cwd: string;
+  readonly environmentId: EnvironmentId;
+  readonly adapters: ReadonlyArray<ProviderAdapter.ProviderAdapterV2["Service"]>;
+  readonly settings: Effect.Effect<ServerSettingsValue, ServerSettingsError>;
+  readonly mcp: Pick<McpSessionRegistry.McpSessionRegistryShape, "issue" | "resolve">;
+}
+
+export const layer = (options: OrchestrationRuntimeOptions) => {
+  const layerPlatform = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
+  const layerConfig = ServerConfig.layer(options.cwd, options.baseDir);
+  const layerDatabase = Layer.unwrap(
+    Effect.gen(function* () {
+      const { dbPath } = yield* ServerConfig.ServerConfig;
+      return SqlitePersistence.layerFromPath(dbPath);
+    }),
+  );
+  const layerSettings = Layer.succeed(ServerSettings.ServerSettingsService, {
+    getSettings: options.settings,
+  });
+  const layerRegistry = ProviderAdapterRegistry.layerFromAdapters(options.adapters);
+
+  const layerEventInfrastructure = Layer.mergeAll(
+    OrchestrationEventStore.layer,
+    OrchestrationCommandReceipts.layer,
+  );
+  const layerCommandReceiptStore = CommandReceiptStore.layerFromApplicationReceipts.pipe(
+    Layer.provide(layerEventInfrastructure),
+  );
+  const layerStores = Layer.mergeAll(
+    EventStore.layerFromOrchestrationEventStore.pipe(Layer.provide(layerEventInfrastructure)),
+    ProjectionStore.layer,
+    ProjectStore.layer,
+    layerCommandReceiptStore,
+    EffectOutbox.layer,
+    TurnItemPositionStore.layer,
+  );
+  const layerEventSink = EventSink.layerFromStores.pipe(
+    Layer.provide(Layer.merge(layerStores, ThreadViewers.layer)),
+  );
+  const layerWorkspaceFolders = WorkspaceFolders.layer;
+  const layerRuntimePolicy = RuntimePolicy.layerEnforcingCeiling.pipe(
+    Layer.provide(RuntimePolicy.layerFromProjectStore),
+    Layer.provide(Layer.mergeAll(layerWorkspaceFolders, ProjectStore.layer)),
+  );
+  const layerProviderEventIngestor = ProviderEventIngestor.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        layerEventSink,
+        IdAllocator.layer,
+        ProjectionStore.layer,
+        ThreadCommandExecutor.layer,
+        GitVcsDriver.layer,
+      ),
+    ),
+  );
+  const layerCheckpointService = CheckpointService.layer.pipe(
+    Layer.provide(Layer.merge(IdAllocator.layer, layerWorkspaceFolders)),
+  );
+  const layerContextHandoffService = ContextHandoffService.layer.pipe(
+    Layer.provide(IdAllocator.layer),
+  );
+  const layerCommandOutputHub = CommandOutputHub.layer.pipe(
+    Layer.provide(Layer.merge(layerEventSink, ProjectionStore.layer)),
+  );
+  const layerProviderSessionManager = ProviderSessionManager.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        layerCommandOutputHub,
+        layerRegistry,
+        layerEventSink,
+        IdAllocator.layer,
+        layerProviderEventIngestor,
+        ProjectionStore.layer,
+        ProviderInstallationGate.layer,
+        ThreadCommandExecutor.layer,
+        McpProviderSessions.layer,
+        McpSessionRegistry.layer(options.mcp),
+      ),
+    ),
+  );
+  const layerRunExecutionService = RunExecutionService.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        McpAppModelContext.layer,
+        PreviewAgentActivity.layer,
+        layerCheckpointService,
+        layerEventSink,
+        IdAllocator.layer,
+        layerProviderEventIngestor,
+        TurnItemPositionStore.layer,
+        ThreadCommandExecutor.layer,
+      ),
+    ),
+  );
+  const layerProviderTurnStartService = ProviderTurnStartService.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        layerContextHandoffService,
+        layerEventSink,
+        IdAllocator.layer,
+        ProjectionStore.layer,
+        layerProviderSessionManager,
+        ProviderAuthService.layer,
+        layerRunExecutionService,
+        layerRuntimePolicy,
+        TurnItemPositionStore.layer,
+        layerThreadWorktreeRestore,
+      ),
+    ),
+  );
+  const layerProviderTurnControlService = ProviderTurnControlService.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        layerEventSink,
+        McpAppModelContext.layer,
+        ProjectionStore.layer,
+        layerProviderSessionManager,
+      ),
+    ),
+  );
+  const layerRuntimeRequestService = RuntimeRequestService.layer.pipe(
+    Layer.provide(Layer.merge(ProjectionStore.layer, layerProviderSessionManager)),
+  );
+  const layerCheckpointRollbackService = CheckpointRollbackService.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        ProjectStore.layer,
+        layerCheckpointService,
+        layerEventSink,
+        IdAllocator.layer,
+        ProjectionStore.layer,
+        layerProviderSessionManager,
+        ThreadCommandExecutor.layer,
+        layerRuntimePolicy,
+      ),
+    ),
+  );
+  const layerRunFinalizationService = RunFinalizationService.layer.pipe(
+    Layer.provide(
+      CheckpointCaptureService.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            layerCheckpointService,
+            layerEventSink,
+            IdAllocator.layer,
+            ProjectionStore.layer,
+            ThreadCommandExecutor.layer,
+          ),
+        ),
+      ),
+    ),
+    Layer.provide(ProjectionStore.layer),
+  );
+  const layerOrchestrator = Orchestrator.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        layerCheckpointService,
+        CommandPolicy.layer,
+        layerStores,
+        layerEventSink,
+        layerContextHandoffService,
+        IdAllocator.layer,
+        TaskFolderStore.layer,
+        layerRegistry,
+        layerProviderEventIngestor,
+        layerRuntimePolicy,
+        layerProviderSessionManager,
+        ProviderSwitchService.layer.pipe(Layer.provide(layerRegistry)),
+        layerRunExecutionService,
+        ThreadForkService.layer,
+      ),
+    ),
+  );
+  const layerThreadManagement = ThreadManagementService.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(layerOrchestrator, layerCommandReceiptStore, layerProviderSessionManager),
+    ),
+  );
+  const layerEffectWorker = EffectWorker.layer.pipe(
+    Layer.provide(
+      EffectWorker.layerExecutor.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            layerRunFinalizationService,
+            layerCheckpointRollbackService,
+            layerProviderSessionManager,
+            layerProviderTurnControlService,
+            layerProviderTurnStartService,
+            layerRuntimeRequestService,
+            ThreadTitleRegenerationService.layer.pipe(
+              Layer.provide(
+                Layer.mergeAll(layerThreadManagement, ProjectStore.layer, TextGeneration.layer),
+              ),
+            ),
+            layerThreadManagement,
+            ProjectionStore.layer,
+            ProjectionMaintenance.layer,
+          ),
+        ),
+      ),
+    ),
+    Layer.provide(layerStores),
+  );
+  const layerRecovery = ProviderRuntimeRecoveryService.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(layerEffectWorker, layerStores, layerEventSink, IdAllocator.layer),
+    ),
+  );
+  const layerServices = Layer.mergeAll(
+    layerOrchestrator,
+    layerThreadManagement,
+    layerEffectWorker,
+    layerEventSink,
+    layerProviderSessionManager,
+    layerRecovery,
+  );
+  const layerStarted = Layer.effectDiscard(
+    Effect.gen(function* () {
+      yield* (yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService).recover;
+      yield* EffectWorker.runDaemon.pipe(Effect.forkScoped);
+    }),
+  );
+
+  return layerStarted.pipe(
+    Layer.provideMerge(layerServices),
+    Layer.provide(
+      Layer.mergeAll(
+        CheckpointStore.layer,
+        ProviderInstanceRegistry.layer([]),
+        ProjectService.layer,
+        ProjectSetupScriptRunner.layer,
+        GitWorkflowService.layer,
+        TaskFolders.layer,
+        ServerEnvironment.layerIdentity(options.environmentId),
+        layerSettings,
+      ),
+    ),
+    Layer.provide(ProjectStore.layer),
+    Layer.provideMerge(layerDatabase),
+    Layer.provideMerge(layerConfig),
+    Layer.provideMerge(layerPlatform),
+  );
+};

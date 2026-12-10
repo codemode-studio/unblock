@@ -1,0 +1,17 @@
+{
+  "upstream": {
+    "name": "T3 Code",
+    "url": "https://github.com/pingdotgg/t3code",
+    "notice": "Copyright (c) 2026 T3 Tools Inc. MIT License",
+    "license": "LICENSE-T3CODE",
+    "clone": "refs/src/t3code"
+  },
+  "specifiers": {},
+  "files": [
+    {
+      "upstream": "packages/effect-codex-app-server/src/errors.ts",
+      "local": "src/errors.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    }
+  ]
+}

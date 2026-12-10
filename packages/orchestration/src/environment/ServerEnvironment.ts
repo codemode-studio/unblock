@@ -1,0 +1,15 @@
+// Stand-in for T3 Code's apps/server/src/environment/ServerEnvironment.ts at commit c3c0c17bf48d490379badcf65b8960048fc29136.
+// The machine's environment id, which the host knows; transcripts name it in their header.
+
+import type { EnvironmentId } from "@ade/orchestration-contracts";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+
+export class ServerEnvironmentIdentity extends Context.Service<
+  ServerEnvironmentIdentity,
+  { readonly getEnvironmentId: Effect.Effect<EnvironmentId> }
+>()("t3/environment/ServerEnvironment/ServerEnvironmentIdentity") {}
+
+export const layerIdentity = (environmentId: EnvironmentId) =>
+  Layer.succeed(ServerEnvironmentIdentity, { getEnvironmentId: Effect.succeed(environmentId) });

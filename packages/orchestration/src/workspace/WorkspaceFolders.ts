@@ -1,0 +1,41 @@
+// Stand-in for T3 Code's apps/server/src/workspace/WorkspaceFolders.ts at commit c3c0c17bf48d490379badcf65b8960048fc29136.
+// Tracked folders are not in this build: a thread reaches only its own cwd, with no submodules.
+
+import type { ProjectId, WorkspaceFoldersError } from "@ade/orchestration-contracts";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+
+export interface ThreadFolder {
+  readonly name: string;
+  readonly path: string;
+  readonly isGitRepository: boolean;
+  readonly repositoryPath?: string;
+}
+
+export interface ThreadWorkspace {
+  readonly folders: ReadonlyArray<ThreadFolder>;
+  readonly extraRoots: ReadonlyArray<string>;
+}
+
+export class WorkspaceFolders extends Context.Service<
+  WorkspaceFolders,
+  {
+    readonly forThread: (input: {
+      readonly projectId: ProjectId;
+      readonly worktreePath: string | null;
+    }) => Effect.Effect<ThreadWorkspace, WorkspaceFoldersError>;
+    readonly submodules: (input: {
+      readonly projectId: ProjectId;
+      readonly worktreePath: string | null;
+      readonly folders: ReadonlyArray<ThreadFolder>;
+    }) => Effect.Effect<ReadonlyArray<ThreadFolder>, WorkspaceFoldersError>;
+  }
+>()("t3/workspace/WorkspaceFolders") {}
+
+export const parseGitmodulesPaths = (_text: string): ReadonlyArray<string> => [];
+
+export const layer = Layer.succeed(WorkspaceFolders, {
+  forThread: () => Effect.succeed({ folders: [], extraRoots: [] }),
+  submodules: () => Effect.succeed([]),
+});

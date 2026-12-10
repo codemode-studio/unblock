@@ -1,0 +1,45 @@
+{
+  "name": "@ade/orchestration-shared",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./*": "./src/*.ts"
+  },
+  "scripts": {
+    "test": "vp test run --config ../../vite.config.ts --dir .",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@ade/orchestration-contracts": "workspace:*",
+    "effect": "catalog:",
+    "get-east-asian-width": "catalog:",
+    "gt-i18n": "catalog:",
+    "hast-util-sanitize": "catalog:",
+    "mdast-util-directive": "catalog:",
+    "mdast-util-to-hast": "catalog:",
+    "micromark-extension-directive": "catalog:",
+    "micromark-util-character": "catalog:",
+    "micromark-util-decode-string": "catalog:",
+    "property-information": "catalog:",
+    "rehype-raw": "catalog:",
+    "rehype-sanitize": "catalog:",
+    "remark-breaks": "catalog:",
+    "remark-cjk-friendly": "catalog:",
+    "remark-cjk-friendly-gfm-strikethrough": "catalog:",
+    "remark-gfm": "catalog:",
+    "remark-parse": "catalog:",
+    "remark-rehype": "catalog:",
+    "unified": "catalog:"
+  },
+  "devDependencies": {
+    "@effect/platform-node": "catalog:",
+    "@effect/vitest": "catalog:",
+    "@types/hast": "catalog:",
+    "@types/mdast": "catalog:",
+    "@types/node": "catalog:",
+    "hast-util-to-html": "catalog:",
+    "micromark-util-types": "catalog:",
+    "typescript": "catalog:",
+    "vite-plus": "catalog:"
+  }
+}

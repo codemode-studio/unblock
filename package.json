@@ -3,12 +3,13 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "check": "vp check && vp run typecheck && vp run test",
+    "check": "vp check && vp run typecheck && vp run test && vp run port verify",
     "fmt": "vp fmt",
     "lint": "vp lint",
     "test": "vp run -r --cache test",
     "typecheck": "vp run -r --cache typecheck",
-    "ade": "ADE_HOME=${ADE_HOME:-$PWD/.scratch/home} node apps/cli/src/main.ts"
+    "ade": "ADE_HOME=${ADE_HOME:-$PWD/.scratch/home} node apps/cli/src/main.ts",
+    "port": "node scripts/port.ts"
   },
   "devDependencies": {
     "@types/node": "catalog:",

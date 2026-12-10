@@ -1,0 +1,13 @@
+// Stand-in for T3 Code's apps/server/src/policy/ManagedPolicy.ts at commit c3c0c17bf48d490379badcf65b8960048fc29136.
+// Managed policies are not in this build: no document yields no summary, and a document is refused.
+
+import type { ManagedPolicyDocument, ManagedPolicySummary } from "@ade/orchestration-contracts";
+import * as Effect from "effect/Effect";
+
+export const fromDocument = (
+  path: string,
+  document: ManagedPolicyDocument | undefined,
+): Effect.Effect<{ readonly path: string; readonly summary: ManagedPolicySummary | undefined }> =>
+  document === undefined
+    ? Effect.succeed({ path, summary: undefined })
+    : Effect.die(new Error(`Managed policies are not supported in this build: ${path}.`));

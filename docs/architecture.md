@@ -3,8 +3,11 @@
 Status: build step 1 is implemented (the extension host, extension points,
 commands, themes, the protocol over a local socket and the `ade` command), and
 step 2 (access levels and callers, streams, the store, settings and secrets,
-`ade mcp` over stdio, the `extensions` extension). Everything else is the
-agreed design, not code. Interface sketches are not
+`ade mcp` over stdio, the `extensions` extension). Of step 3, T3 Code's
+orchestration core is ported and runs a thread end to end against a scripted
+provider, but no agent adapter and no `threads` extension exist yet, so
+nothing reaches it from the kernel. Everything else is the agreed design, not
+code. Interface sketches are not
 compiled; they show shape and naming.
 
 ## The shape
@@ -582,36 +585,90 @@ command ──▶ Orchestrator ──▶ EventSink ──▶ EffectWorker ──
 
 ### How it is ported
 
-At T3 Code commit `9ad0956d` the folder `apps/server/src/orchestration-v2` is
-about 128,000 lines without tests: `Orchestrator.ts` 19,000, the Claude adapter
-17,000, `ProjectionStore.ts` 12,000, the Codex adapter 10,000. It also imports
-the rest of T3 Code's server (projects, source control, settings, persistence).
-So we port it in layers, not in one move:
+At T3 Code commit `c3c0c17b` the folder `apps/server/src/orchestration-v2` is
+about 128,000 lines without tests: `Orchestrator.ts` 19,000 in one function,
+the Claude adapter 17,000, `ProjectionStore.ts` 12,000. Its big files hold
+every feature interleaved, so none can be cut down without editing it in
+dozens of places. They are ported whole, and what we have not built (forks,
+checkpoints, delegation, pull requests) is simply not exposed as commands.
 
-1. **The wire contract, as it is.** `packages/contracts/src/orchestrationV2.ts`
-   becomes `packages/orchestration`'s contract: commands, events, stream items.
-2. **The provider layer, nearly as it is.** `provider-core`, `effect-acp` and
-   `effect-codex-app-server` become packages. Each adapter becomes a built-in
-   extension that contributes to `threads/provider`: `agent-claude`,
-   `agent-codex`, `agent-acp`, then the others T3 Code has.
-3. **The orchestrator, file by file, in slices.** Same file names, same
-   function names. The first slice is one thread, one run, streaming, queue and
-   steer, approvals. Forks, checkpoints, delegation and the rest follow in
-   T3 Code's order. What a slice depends on that we lack (pull requests,
-   guests, scheduled tasks) is left out until its own extension exists.
-4. **`extensions/threads`** wires the package to the kernel: its commands, its
-   two streams, its MCP tools, its tables.
+**A ported file is upstream's file plus a header.** `vp run port` copies it
+from the clone, adds the header naming the upstream path and commit, and
+rewrites only import specifiers that name upstream's packages. Each ported
+package has a `port.json` listing every file and where it came from.
 
-Rules that keep upstream fixes and improvements easy to carry over later, by
-hand or by a bot:
+- `port verify` rebuilds every file from the clone and fails on any
+  difference. It is part of `vp run check`.
+- `port status --against <commit>` lists what changed upstream since each
+  file was copied, and `port update` carries a change over. This is the loop
+  a bot runs.
+- A deliberate difference is a patch file with a one-line reason, applied by
+  the tool. So far every patch skips test cases that need a feature we lack;
+  no ported logic is patched.
 
-- A ported file keeps its name and its MIT notice, and its header names the
-  upstream path and commit it was taken from.
-- Our changes sit at the seams, not inside the logic: the adapter registry
-  becomes the `threads/provider` point, item kinds become the `threads/item`
-  point, and the MCP toolkit comes from commands.
-- T3 Code's tests are ported with the code, including the wire-budget tests.
-- File length is not a concern. Speed is: the budgets below are the test.
+**Our packages mirror upstream's**, and depend on each other one way only:
+
+| Ours                               | Upstream                      |
+| ---------------------------------- | ----------------------------- |
+| `packages/orchestration-contracts` | `packages/contracts`          |
+| `packages/orchestration-shared`    | `packages/shared`             |
+| `packages/provider-core`           | `packages/provider-core`      |
+| `packages/orchestration`           | `apps/server/src` (see below) |
+
+- **Whole import chains come along.** Anything in upstream's contracts,
+  shared code and provider core that a ported file imports is ported too,
+  including T3 Code's settings contracts and its markdown code. Unused code
+  is acceptable; a hand-written substitute that drifts from upstream is not.
+- **The database is upstream's.** All its migrations are ported unchanged
+  with its migration runner and its SQLite client, so the ported queries find
+  every index they name and a new upstream migration ports one to one. The
+  orchestration database is its own file, apart from the kernel's store.
+- These packages may import Node, as upstream's do. They are not the kernel.
+
+**Where upstream's server ends, stand-ins begin.** `packages/orchestration/src`
+mirrors `apps/server/src`, so the ported files' relative imports resolve
+unchanged. A server file outside `orchestration-v2` that they import is
+ported whole when it is small and self-contained (persistence, metrics, error
+types). Otherwise it gets a stand-in at the same path: a hand-written file
+exporting exactly the names the ported code uses, as a service with the
+smallest honest behavior (settings return upstream's defaults; a checkpoint
+store says no folder is a repository). Stand-ins are listed in `port.json`,
+so `port status` reports when upstream changes the file one copies.
+
+The stand-ins are the seams where our own things plug in:
+
+- the provider instance registry becomes the `threads/provider` point;
+- the MCP session registry and gateway become our MCP server;
+- settings, projects, worktrees, checkpoints and the Git driver become our
+  `settings`, projects and `git` extensions;
+- item kinds become the `threads/item` point.
+
+`packages/orchestration/src/host/OrchestrationRuntime.ts` is ours: it
+composes the ported services and the stand-ins into one layer, given a
+folder for the database, the adapters and the host's hooks. It stands in for
+upstream's `runtimeLayer.ts`. It does not yet start the continuation worker,
+delegated-task recovery or the outbox prune worker.
+
+**What is proven.** A test drives the ported orchestrator on a freshly
+migrated database with a scripted provider: a message starts a run that
+streams text and a tool item, a second message queues, a steer reaches the
+turn, an interrupt settles the thread, and an approval is asked and answered.
+Upstream's own tests for the ported files run beside it.
+
+**Known departures from our own rules**, kept because the files stay
+identical to upstream:
+
+- The ported core names specific providers in a few places
+  (`ProviderTurnStartService.ts`, `Orchestrator.ts`,
+  `RestartBackgroundNote.ts`), against the rule that orchestration reads
+  declared capabilities only.
+- Ported files keep upstream's vocabulary (environment, provider). Names are
+  mapped at the seams.
+
+**Still to port:** the agent adapters, each as a built-in extension that
+contributes to `threads/provider` (`agent-claude` first, then `agent-codex`
+and `agent-acp`), and `extensions/threads`, which exposes the orchestrator as
+commands, two streams, MCP tools and item kinds.
 
 ### What a client sees
 

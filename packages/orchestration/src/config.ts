@@ -1,0 +1,56 @@
+// Stand-in for T3 Code's apps/server/src/config.ts at commit c3c0c17bf48d490379badcf65b8960048fc29136.
+// The paths orchestration reads, laid out under one base directory the host chooses.
+
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
+
+export interface ServerDerivedPaths {
+  readonly stateDir: string;
+  readonly dbPath: string;
+  readonly settingsPath: string;
+  readonly worktreesDir: string;
+  readonly attachmentsDir: string;
+  readonly logsDir: string;
+  readonly providerLogsDir: string;
+}
+
+export class ServerConfig extends Context.Service<
+  ServerConfig,
+  ServerDerivedPaths & { readonly cwd: string; readonly baseDir: string }
+>()("t3/config/ServerConfig") {}
+
+export const deriveServerPaths = Effect.fn(function* (baseDir: string) {
+  const { join } = yield* Path.Path;
+  const stateDir = join(baseDir, "userdata");
+  const logsDir = join(stateDir, "logs");
+  return {
+    stateDir,
+    dbPath: join(stateDir, "statev2.sqlite"),
+    settingsPath: join(stateDir, "settings.json"),
+    worktreesDir: join(baseDir, "worktrees"),
+    attachmentsDir: join(stateDir, "attachments"),
+    logsDir,
+    providerLogsDir: join(logsDir, "provider"),
+  } satisfies ServerDerivedPaths;
+});
+
+export const layer = (cwd: string, baseDir: string) =>
+  Layer.effect(
+    ServerConfig,
+    Effect.map(deriveServerPaths(baseDir), (paths) => ({ ...paths, cwd, baseDir })),
+  );
+
+export const layerTest = (cwd: string, baseDirOrPrefix: string | { readonly prefix: string }) =>
+  Layer.unwrap(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir =
+        typeof baseDirOrPrefix === "string"
+          ? baseDirOrPrefix
+          : yield* fs.makeTempDirectoryScoped({ prefix: baseDirOrPrefix.prefix });
+      return layer(cwd, baseDir);
+    }),
+  );

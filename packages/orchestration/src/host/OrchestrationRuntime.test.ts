@@ -1,0 +1,307 @@
+import * as NodeURL from "node:url";
+
+import {
+  CommandId,
+  DEFAULT_SERVER_SETTINGS,
+  EnvironmentId,
+  MessageId,
+  type OrchestrationV2DomainEvent,
+  type OrchestrationV2StoredEvent,
+  ProjectId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  type RunId,
+  ThreadId,
+} from "@ade/orchestration-contracts";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { assert, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Queue from "effect/Queue";
+import type * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
+
+import { CodexProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/CodexAdapterV2.ts";
+import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import * as OrchestrationRuntime from "./OrchestrationRuntime.ts";
+import * as ScriptedProvider from "./testing/ScriptedProvider.ts";
+
+const SCRATCH = NodeURL.fileURLToPath(new URL("../../../../.scratch/tmp/", import.meta.url));
+const instanceId = ProviderInstanceId.make("scripted");
+const modelSelection = { instanceId, model: "scripted-model" };
+const threadId = ThreadId.make("thread:first-slice");
+const environmentId = EnvironmentId.make("environment:test");
+
+type Event = OrchestrationV2DomainEvent;
+type EventOf<T extends Event["type"]> = Extract<Event, { readonly type: T }>;
+
+const threadStream = Effect.gen(function* () {
+  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const events = yield* Queue.unbounded<OrchestrationV2StoredEvent>();
+  yield* orchestrator.streamStoredEventsFrom({ threadId }).pipe(
+    Stream.runForEach((stored) => Queue.offer(events, stored)),
+    Effect.forkScoped,
+  );
+  const seen: Event[] = [];
+  const until = <T extends Event["type"]>(
+    type: T,
+    predicate: (event: EventOf<T>) => boolean = () => true,
+  ) =>
+    Effect.gen(function* () {
+      while (true) {
+        const { event } = yield* Queue.take(events);
+        seen.push(event);
+        if (isType(event, type) && predicate(event)) return event;
+      }
+    });
+  return { seen, until };
+});
+
+const isType = <T extends Event["type"]>(event: Event, type: T): event is EventOf<T> =>
+  event.type === type;
+
+type ThreadStream = Effect.Success<typeof threadStream>;
+
+const dispatch = (command: Parameters<Orchestrator.OrchestratorV2["Service"]["dispatch"]>[0]) =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    return yield* orchestrator.dispatch(command);
+  });
+
+const withRuntime = <A, E>(
+  body: (
+    provider: ScriptedProvider.ScriptedProvider,
+    thread: ThreadStream,
+  ) => Effect.Effect<A, E, Orchestrator.OrchestratorV2 | Scope.Scope>,
+) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    yield* fs.makeDirectory(SCRATCH, { recursive: true });
+    const baseDir = yield* fs.makeTempDirectoryScoped({
+      directory: SCRATCH,
+      prefix: "orchestration-runtime-",
+    });
+    const provider = yield* ScriptedProvider.make({
+      instanceId,
+      driver: ProviderDriverKind.make("scripted"),
+      capabilities: CodexProviderCapabilitiesV2,
+    });
+    const layer = OrchestrationRuntime.layer({
+      baseDir,
+      cwd: baseDir,
+      environmentId,
+      adapters: [provider.adapter],
+      settings: Effect.succeed(DEFAULT_SERVER_SETTINGS),
+      mcp: {
+        issue: (request) =>
+          Effect.succeed({
+            config: {
+              environmentId,
+              threadId: request.threadId,
+              providerSessionId: `mcp:${request.threadId}`,
+              providerInstanceId: request.providerInstanceId,
+              endpoint: "http://127.0.0.1/mcp",
+              authorizationHeader: `Bearer mcp:${request.threadId}`,
+              browserToolsAvailable: false,
+            },
+          }),
+        resolve: () => Effect.undefined,
+      },
+    });
+    return yield* Effect.gen(function* () {
+      const thread = yield* threadStream;
+      yield* dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("create"),
+        threadId,
+        projectId: ProjectId.make("project:ade"),
+        title: "First slice",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: baseDir,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      return yield* body(provider, thread);
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(NodeServices.layer));
+
+const sendMessage = (
+  id: string,
+  text: string,
+  dispatchMode:
+    | { readonly type: "start_immediately" }
+    | { readonly type: "queue_after_active" }
+    | { readonly type: "steer_active"; readonly targetRunId: RunId },
+) =>
+  dispatch({
+    type: "message.dispatch",
+    commandId: CommandId.make(`command:${id}`),
+    threadId,
+    messageId: MessageId.make(`message:${id}`),
+    text,
+    attachments: [],
+    modelSelection,
+    dispatchMode,
+    createdBy: "user",
+    creationSource: "web",
+  });
+
+const startFirstRun = (provider: ScriptedProvider.ScriptedProvider, thread: ThreadStream) =>
+  Effect.gen(function* () {
+    yield* sendMessage("first", "List the files", { type: "start_immediately" });
+    const turn = yield* Queue.take(provider.turns);
+    yield* thread.until("provider-turn.updated", (event) => event.payload.status === "running");
+    return turn;
+  });
+
+const awaitRunEnd = (thread: ThreadStream, runId: RunId, status: "completed" | "interrupted") =>
+  thread.until(
+    "run.updated",
+    (event) => event.payload.id === runId && event.payload.status === status,
+  );
+
+it.effect(
+  "a message creates a thread and starts a run whose text and tool item stream in order",
+  () =>
+    withRuntime((provider, thread) =>
+      Effect.gen(function* () {
+        const turn = yield* startFirstRun(provider, thread);
+        assert.strictEqual(turn.input.message.text, "List the files");
+
+        const item = (type: "assistant_message" | "command_execution", status: string) =>
+          thread.until(
+            "turn-item.updated",
+            (event) => event.payload.type === type && event.payload.status === status,
+          );
+        yield* turn.assistantText({ itemId: "answer", text: "Looking.\n\n", completed: false });
+        yield* item("assistant_message", "running");
+        yield* turn.command({ itemId: "ls", command: "ls", completed: false });
+        yield* item("command_execution", "running");
+        yield* turn.command({
+          itemId: "ls",
+          command: "ls",
+          output: "README.md\n",
+          completed: true,
+        });
+        yield* item("command_execution", "completed");
+        yield* turn.assistantText({
+          itemId: "answer",
+          text: "Looking.\n\nOne file: README.md.",
+          completed: true,
+        });
+        yield* turn.complete;
+        yield* awaitRunEnd(thread, turn.input.runId, "completed");
+
+        const stream = thread.seen.flatMap((event) =>
+          event.type === "turn-item.updated" && event.payload.type === "assistant_message"
+            ? [`text:${event.payload.text}`]
+            : event.type === "turn-item.updated" && event.payload.type === "command_execution"
+              ? [`tool:${event.payload.status}`]
+              : [],
+        );
+        assert.deepStrictEqual(stream, [
+          "text:Looking.\n\n",
+          "tool:running",
+          "tool:completed",
+          "text:Looking.\n\nOne file: README.md.",
+        ]);
+      }),
+    ),
+);
+
+it.effect(
+  "a message sent during a run is queued, a steer reaches the turn, and the queue starts when the run ends",
+  () =>
+    withRuntime((provider, thread) =>
+      Effect.gen(function* () {
+        const first = yield* startFirstRun(provider, thread);
+
+        yield* sendMessage("second", "Then run the tests", { type: "queue_after_active" });
+        const queued = yield* thread.until(
+          "run.created",
+          (event) => event.payload.status === "queued",
+        );
+        assert.isTrue((yield* Queue.poll(provider.turns))._tag === "None");
+
+        yield* sendMessage("steer", "Skip hidden files", {
+          type: "steer_active",
+          targetRunId: first.input.runId,
+        });
+        const steer = yield* Queue.take(provider.steers);
+        assert.strictEqual(steer.message.text, "Skip hidden files");
+        assert.strictEqual(steer.runId, first.input.runId);
+
+        yield* first.complete;
+        const second = yield* Queue.take(provider.turns);
+        assert.strictEqual(second.input.runId, queued.payload.id);
+        assert.strictEqual(second.input.message.text, "Then run the tests");
+        yield* second.complete;
+        yield* awaitRunEnd(thread, second.input.runId, "completed");
+      }),
+    ),
+);
+
+it.effect("an interrupt stops the run and the thread settles", () =>
+  withRuntime((provider, thread) =>
+    Effect.gen(function* () {
+      const turn = yield* startFirstRun(provider, thread);
+
+      yield* dispatch({
+        type: "run.interrupt",
+        commandId: CommandId.make("command:interrupt"),
+        threadId,
+        runId: turn.input.runId,
+      });
+      yield* awaitRunEnd(thread, turn.input.runId, "interrupted");
+
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projection = yield* orchestrator.getThreadProjection(threadId);
+      assert.deepStrictEqual(
+        projection.runs.map((run) => run.status),
+        ["interrupted"],
+      );
+      assert.deepStrictEqual(
+        projection.providerTurns.map((providerTurn) => providerTurn.status),
+        ["interrupted"],
+      );
+    }),
+  ),
+);
+
+it.effect(
+  "a provider approval reaches the user, the answer reaches the provider, and the run continues",
+  () =>
+    withRuntime((provider, thread) =>
+      Effect.gen(function* () {
+        const turn = yield* startFirstRun(provider, thread);
+
+        const requestId = yield* turn.requestApproval("approve-ls");
+        yield* thread.until(
+          "runtime-request.updated",
+          (event) => event.payload.id === requestId && event.payload.status === "pending",
+        );
+
+        yield* dispatch({
+          type: "runtime-request.respond",
+          commandId: CommandId.make("command:approve"),
+          threadId,
+          requestId,
+          decision: "accept",
+        });
+        const response = yield* Queue.take(provider.responses);
+        assert.strictEqual(response.requestId, requestId);
+        assert.strictEqual(response.decision, "accept");
+        yield* thread.until(
+          "runtime-request.updated",
+          (event) => event.payload.id === requestId && event.payload.status === "resolved",
+        );
+
+        yield* turn.assistantText({ itemId: "answer", text: "Approved; listed.", completed: true });
+        yield* turn.complete;
+        yield* awaitRunEnd(thread, turn.input.runId, "completed");
+      }),
+    ),
+);

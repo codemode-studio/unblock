@@ -1,0 +1,346 @@
+// A provider adapter for tests that emits exactly the events a test hands each turn.
+
+import {
+  MessageId,
+  type OrchestrationV2ProviderCapabilities,
+  type OrchestrationV2ProviderThread,
+  type OrchestrationV2TurnItem,
+  type ProviderDriverKind,
+  type ProviderInstanceId,
+  ProviderThreadId,
+  ProviderTurnId,
+  RuntimeRequestId,
+  type ThreadId,
+} from "@ade/orchestration-contracts";
+import * as IdAllocator from "@ade/provider-core/server/IdAllocator";
+import type * as ProviderAdapter from "@ade/provider-core/server/ProviderAdapter";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Queue from "effect/Queue";
+import * as Stream from "effect/Stream";
+
+type TurnInput = ProviderAdapter.ProviderAdapterV2TurnInput;
+type AdapterEvent = ProviderAdapter.ProviderAdapterV2Event;
+
+export interface ScriptedTurn {
+  readonly input: TurnInput;
+  readonly providerTurnId: ProviderTurnId;
+  readonly emit: (event: AdapterEvent) => Effect.Effect<void>;
+  readonly assistantText: (input: {
+    readonly itemId: string;
+    readonly text: string;
+    readonly completed: boolean;
+  }) => Effect.Effect<void>;
+  readonly command: (input: {
+    readonly itemId: string;
+    readonly command: string;
+    readonly output?: string;
+    readonly completed: boolean;
+  }) => Effect.Effect<void>;
+  readonly requestApproval: (nativeRequestId: string) => Effect.Effect<RuntimeRequestId>;
+  readonly complete: Effect.Effect<void>;
+}
+
+export interface ScriptedProvider {
+  readonly adapter: ProviderAdapter.ProviderAdapterV2["Service"];
+  readonly turns: Queue.Dequeue<ScriptedTurn>;
+  readonly steers: Queue.Dequeue<ProviderAdapter.ProviderAdapterV2SteerInput>;
+  readonly responses: Queue.Dequeue<ProviderAdapter.ProviderAdapterV2RuntimeRequestResponseInput>;
+}
+
+export const make = Effect.fn("ScriptedProvider.make")(function* (options: {
+  readonly instanceId: ProviderInstanceId;
+  readonly driver: ProviderDriverKind;
+  readonly capabilities: OrchestrationV2ProviderCapabilities;
+}) {
+  const { instanceId, driver, capabilities } = options;
+  const turns = yield* Queue.unbounded<ScriptedTurn>();
+  const steers = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2SteerInput>();
+  const responses =
+    yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2RuntimeRequestResponseInput>();
+  const nativeRef = (nativeId: string) => ({ driver, nativeId, strength: "strong" as const });
+
+  const openSession: ProviderAdapter.ProviderAdapterV2["Service"]["openSession"] = (input) =>
+    Effect.gen(function* () {
+      const events = yield* Queue.unbounded<AdapterEvent>();
+      const emit = (event: AdapterEvent) => Queue.offer(events, event).pipe(Effect.asVoid);
+      const sessionNow = yield* DateTime.now;
+      const running = new Map<ProviderTurnId, TurnInput>();
+
+      const turnUpdated = (turn: TurnInput, status: "running" | "completed" | "interrupted") =>
+        Effect.gen(function* () {
+          const now = yield* DateTime.now;
+          yield* emit({
+            type: "provider_turn.updated",
+            driver,
+            providerTurn: {
+              id: providerTurnIdOf(turn),
+              providerThreadId: turn.providerThread.id,
+              nodeId: turn.rootNodeId,
+              runAttemptId: turn.attemptId,
+              nativeTurnRef: nativeRef(`native-turn:${turn.attemptId}`),
+              ordinal: turn.providerTurnOrdinal,
+              status,
+              startedAt: now,
+              completedAt: status === "running" ? null : now,
+            },
+          });
+        });
+
+      const finish = (turn: TurnInput, status: "completed" | "interrupted") =>
+        Effect.gen(function* () {
+          const providerTurnId = providerTurnIdOf(turn);
+          if (!running.delete(providerTurnId)) return;
+          yield* turnUpdated(turn, status);
+          yield* emit({
+            type: "turn.terminal",
+            driver,
+            providerThreadId: turn.providerThread.id,
+            providerTurnId,
+            runOrdinal: turn.runOrdinal,
+            status,
+            failure: null,
+            threadDisposition: "reusable",
+          });
+        });
+
+      const scriptTurn = (turn: TurnInput): ScriptedTurn => {
+        const providerTurnId = providerTurnIdOf(turn);
+        let ordinal = 0;
+        const itemBase = (itemId: string, completed: boolean) =>
+          Effect.gen(function* () {
+            const now = yield* DateTime.now;
+            ordinal += 1;
+            return {
+              id: IdAllocator.derive.turnItemFromProviderItem({ driver, nativeItemId: itemId }),
+              threadId: turn.threadId,
+              runId: turn.runId,
+              nodeId: IdAllocator.derive.nodeFromProviderItem({ driver, nativeItemId: itemId }),
+              providerThreadId: turn.providerThread.id,
+              providerTurnId,
+              nativeItemRef: nativeRef(itemId),
+              parentItemId: null,
+              ordinal: turn.providerTurnOrdinal * 100 + ordinal,
+              status: completed ? ("completed" as const) : ("running" as const),
+              title: null,
+              startedAt: now,
+              completedAt: completed ? now : null,
+              updatedAt: now,
+            };
+          });
+        const node = (
+          base: Effect.Success<ReturnType<typeof itemBase>>,
+          kind: "assistant_message" | "tool_call",
+        ) =>
+          emit({
+            type: "node.updated",
+            driver,
+            node: {
+              id: base.nodeId,
+              threadId: turn.threadId,
+              runId: turn.runId,
+              parentNodeId: turn.rootNodeId,
+              rootNodeId: turn.rootNodeId,
+              kind,
+              status: base.status,
+              countsForRun: false,
+              providerThreadId: turn.providerThread.id,
+              providerTurnId,
+              nativeItemRef: base.nativeItemRef,
+              runtimeRequestId: null,
+              checkpointScopeId: null,
+              startedAt: base.startedAt,
+              completedAt: base.completedAt,
+            },
+          });
+        const item = (turnItem: OrchestrationV2TurnItem) =>
+          emit({ type: "turn_item.updated", driver, turnItem });
+
+        return {
+          input: turn,
+          providerTurnId,
+          emit,
+          assistantText: ({ itemId, text, completed }) =>
+            Effect.gen(function* () {
+              const base = yield* itemBase(itemId, completed);
+              const messageId = MessageId.make(
+                IdAllocator.derive.messageFromProviderItem({ driver, nativeItemId: itemId }),
+              );
+              yield* node(base, "assistant_message");
+              yield* emit({
+                type: "message.updated",
+                driver,
+                message: {
+                  createdBy: "agent",
+                  creationSource: "provider",
+                  id: messageId,
+                  threadId: turn.threadId,
+                  runId: turn.runId,
+                  nodeId: base.nodeId,
+                  role: "assistant",
+                  text,
+                  attachments: [],
+                  streaming: !completed,
+                  createdAt: base.updatedAt,
+                  updatedAt: base.updatedAt,
+                },
+              });
+              yield* item({
+                ...base,
+                type: "assistant_message",
+                messageId,
+                text,
+                streaming: !completed,
+              });
+            }),
+          command: ({ itemId, command, output, completed }) =>
+            Effect.gen(function* () {
+              const base = yield* itemBase(itemId, completed);
+              yield* node(base, "tool_call");
+              yield* item({
+                ...base,
+                type: "command_execution",
+                input: command,
+                ...(output === undefined ? {} : { output }),
+              });
+            }),
+          requestApproval: (nativeRequestId) =>
+            Effect.gen(function* () {
+              const now = yield* DateTime.now;
+              const requestId = RuntimeRequestId.make(`runtime-request:${nativeRequestId}`);
+              const nodeId = IdAllocator.derive.approvalNode({ requestId });
+              yield* emit({
+                type: "runtime_request.updated",
+                driver,
+                threadId: turn.threadId,
+                runtimeRequest: {
+                  id: requestId,
+                  nodeId,
+                  providerTurnId,
+                  nativeRequestRef: nativeRef(nativeRequestId),
+                  kind: "command",
+                  status: "pending",
+                  responseCapability: { type: "live", providerSessionId: input.providerSessionId },
+                  createdAt: now,
+                  resolvedAt: null,
+                },
+              });
+              yield* emit({
+                type: "node.updated",
+                driver,
+                node: {
+                  id: nodeId,
+                  threadId: turn.threadId,
+                  runId: turn.runId,
+                  parentNodeId: turn.rootNodeId,
+                  rootNodeId: turn.rootNodeId,
+                  kind: "approval_request",
+                  status: "waiting",
+                  countsForRun: false,
+                  providerThreadId: turn.providerThread.id,
+                  providerTurnId,
+                  nativeItemRef: null,
+                  runtimeRequestId: requestId,
+                  checkpointScopeId: null,
+                  startedAt: now,
+                  completedAt: null,
+                },
+              });
+              ordinal += 1;
+              yield* item({
+                id: IdAllocator.derive.approvalTurnItem({ requestId }),
+                threadId: turn.threadId,
+                runId: turn.runId,
+                nodeId,
+                providerThreadId: turn.providerThread.id,
+                providerTurnId,
+                nativeItemRef: null,
+                parentItemId: null,
+                ordinal: turn.providerTurnOrdinal * 100 + ordinal,
+                status: "waiting",
+                title: null,
+                startedAt: now,
+                completedAt: null,
+                updatedAt: now,
+                type: "approval_request",
+                requestId,
+                requestKind: "command",
+              });
+              return requestId;
+            }),
+          complete: finish(turn, "completed"),
+        };
+      };
+
+      const providerThreadFor = (threadId: ThreadId): OrchestrationV2ProviderThread => ({
+        id: ProviderThreadId.make(`provider-thread:${threadId}`),
+        driver,
+        providerInstanceId: instanceId,
+        providerSessionId: input.providerSessionId,
+        appThreadId: threadId,
+        ownerNodeId: null,
+        nativeThreadRef: nativeRef(`native-thread:${threadId}`),
+        nativeConversationHeadRef: null,
+        status: "idle",
+        firstRunOrdinal: null,
+        lastRunOrdinal: null,
+        handoffIds: [],
+        forkedFrom: null,
+        createdAt: sessionNow,
+        updatedAt: sessionNow,
+      });
+
+      return {
+        instanceId,
+        driver,
+        providerSessionId: input.providerSessionId,
+        providerSession: {
+          id: input.providerSessionId,
+          driver,
+          providerInstanceId: instanceId,
+          status: "ready",
+          cwd: input.runtimePolicy.cwd ?? "/",
+          model: input.modelSelection.model,
+          capabilities,
+          createdAt: sessionNow,
+          updatedAt: sessionNow,
+          lastError: null,
+        },
+        events: Stream.fromQueue(events),
+        ensureThread: ({ threadId }) => Effect.succeed(providerThreadFor(threadId)),
+        resumeThread: ({ providerThread }) => Effect.succeed(providerThread),
+        startTurn: (turn) =>
+          Effect.gen(function* () {
+            running.set(providerTurnIdOf(turn), turn);
+            yield* turnUpdated(turn, "running");
+            yield* Queue.offer(turns, scriptTurn(turn));
+          }),
+        steerTurn: (steer) => Queue.offer(steers, steer).pipe(Effect.asVoid),
+        interruptTurn: ({ providerTurnId }) =>
+          Effect.gen(function* () {
+            const turn = running.get(providerTurnId);
+            if (turn !== undefined) yield* finish(turn, "interrupted");
+          }),
+        respondToRuntimeRequest: (response) => Queue.offer(responses, response).pipe(Effect.asVoid),
+        readThreadSnapshot: () => Effect.die("The scripted provider keeps no thread snapshots."),
+        rollbackThread: () => Effect.die("The scripted provider cannot roll back."),
+        forkThread: () => Effect.die("The scripted provider cannot fork."),
+      } satisfies ProviderAdapter.ProviderAdapterV2SessionRuntime;
+    });
+
+  return {
+    adapter: {
+      instanceId,
+      driver,
+      getCapabilities: () => Effect.succeed(capabilities),
+      planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
+      openSession,
+    },
+    turns,
+    steers,
+    responses,
+  } satisfies ScriptedProvider;
+});
+
+const providerTurnIdOf = (turn: TurnInput) =>
+  ProviderTurnId.make(`provider-turn:${turn.attemptId}`);

@@ -1,0 +1,26 @@
+--- a/src/pullRequest.test.ts
++++ b/src/pullRequest.test.ts
+@@ -9,15 +9,20 @@ import * as Schema from "effect/Schema";
+ import { describe, expect, it } from "@effect/vitest";
+ 
+ import {
+-  type PullRequestDetail,
++  PullRequestDetail,
+   PullRequestListResult,
++  PullRequestRef,
+   resolvePullRequestAuthorFilter,
+ } from "./pullRequest.ts";
+-import { WS_METHODS, WsRpcGroup } from "./rpc.ts";
++
++const WsPullRequestsDetailRpc = Rpc.make("pullRequests.detail", {
++  payload: PullRequestRef,
++  success: PullRequestDetail,
++});
+ 
+ // Clients decode the detail inside the RPC's Exit, as the JSON serialization does.
+ const decodeDetailExit = Schema.decodeUnknownSync(
+-  Schema.toCodecJson(Rpc.exitSchema(WsRpcGroup.requests.get(WS_METHODS.pullRequestsDetail)!)),
++  Schema.toCodecJson(Rpc.exitSchema(WsPullRequestsDetailRpc)),
+ );
+ const decodeDetail = (value: unknown): PullRequestDetail => {
+   const exit = decodeDetailExit({ _tag: "Success", value });

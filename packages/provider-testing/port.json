@@ -1,0 +1,29 @@
+{
+  "upstream": {
+    "name": "T3 Code",
+    "url": "https://github.com/pingdotgg/t3code",
+    "notice": "Copyright (c) 2026 T3 Tools Inc. MIT License",
+    "license": "LICENSE-T3CODE",
+    "clone": "refs/src/t3code"
+  },
+  "specifiers": {
+    "@t3tools/shared": "@ade/orchestration-shared"
+  },
+  "files": [
+    {
+      "upstream": "packages/provider-testing/src/replayGate.ts",
+      "local": "src/replayGate.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "packages/provider-testing/src/replayWorkspace.test.ts",
+      "local": "src/replayWorkspace.test.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "packages/provider-testing/src/replayWorkspace.ts",
+      "local": "src/replayWorkspace.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    }
+  ]
+}

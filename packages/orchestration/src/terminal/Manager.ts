@@ -1,0 +1,18 @@
+// Stand-in for T3 Code's apps/server/src/terminal/Manager.ts at commit c3c0c17bf48d490379badcf65b8960048fc29136.
+// Terminals are not in this build, so a thread has none to close.
+
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+
+export class TerminalManager extends Context.Service<
+  TerminalManager,
+  {
+    readonly close: (input: {
+      readonly threadId: string;
+      readonly deleteHistory?: boolean;
+    }) => Effect.Effect<void>;
+  }
+>()("t3/terminal/Manager/TerminalManager") {}
+
+export const layer = Layer.succeed(TerminalManager, { close: () => Effect.void });

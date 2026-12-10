@@ -1,0 +1,62 @@
+// Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/orchestration-v2/workflowScriptQuery.test.ts
+// at commit c3c0c17bf48d490379badcf65b8960048fc29136.
+// Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
+
+// @effect-diagnostics nodeBuiltinImport:off
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+import { it as effectIt } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import { afterAll, assert, describe } from "vite-plus/test";
+import { symlinksSupported } from "@ade/orchestration-shared/testing/symlinks";
+import { readWorkflowScript } from "./workflowScriptQuery.ts";
+
+const root = NodePath.join(NodeOS.homedir(), ".claude", "projects", "__wf_script_test__");
+NodeFS.mkdirSync(root, { recursive: true });
+const scriptPath = NodePath.join(root, "run.js");
+NodeFS.writeFileSync(scriptPath, "export const meta = {};\n");
+const outside = NodePath.join(NodeOS.tmpdir(), "wf-outside.js");
+NodeFS.writeFileSync(outside, "evil\n");
+const link = NodePath.join(root, "sneaky.js");
+if (symlinksSupported) {
+  NodeFS.rmSync(link, { force: true });
+  NodeFS.symlinkSync(outside, link);
+  if (!NodeFS.lstatSync(link).isSymbolicLink()) {
+    throw new Error("test setup: sneaky.js must be a symlink");
+  }
+}
+
+afterAll(() => {
+  NodeFS.rmSync(root, { recursive: true, force: true });
+  NodeFS.rmSync(outside, { force: true });
+});
+
+describe("workflow script containment", () => {
+  effectIt.effect("serves a real script under the projects root", () =>
+    Effect.gen(function* () {
+      const result = yield* readWorkflowScript({ scriptPath });
+      assert.include(result.contents, "export const meta");
+      assert.equal(result.truncated, false);
+    }),
+  );
+
+  effectIt.effect.skipIf(!symlinksSupported)(
+    "rejects paths outside the root and symlink escapes",
+    () =>
+      Effect.gen(function* () {
+        const escaped = yield* Effect.exit(readWorkflowScript({ scriptPath: outside }));
+        assert.equal(escaped._tag, "Failure");
+        const sneaky = yield* Effect.exit(
+          readWorkflowScript({ scriptPath: link }).pipe(
+            Effect.flip,
+            Effect.map((error) => error.reason),
+          ),
+        );
+        assert.equal(sneaky._tag, "Success");
+        if (sneaky._tag === "Success") {
+          assert.equal(sneaky.value, "outside-root");
+        }
+      }),
+  );
+});
