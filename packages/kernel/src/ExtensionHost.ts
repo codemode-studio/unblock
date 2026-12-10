@@ -63,7 +63,8 @@ interface Loaded {
 
 const RELOAD_DEBOUNCE = "100 millis";
 const TRIAL_LIMIT = "10 seconds";
-const WATCH_RESTART_DELAY = "100 millis";
+const WATCH_RESTART_DELAY = 100;
+const WATCH_RETRY_LIMIT = 5_000;
 const isExtensionId = Schema.is(ExtensionId);
 const decodeManifest = Schema.decodeUnknownEffect(Schema.fromJsonString(ExtensionManifest));
 
@@ -319,19 +320,24 @@ const make = Effect.gen(function* () {
       yield* Effect.forEach(ids, syncQueued, { discard: true });
     });
 
-  /** Watches until the watcher fails or closes. `afterInstall` runs once it is listening. */
+  /**
+   * Watches until the watcher fails or closes, and says whether it was ever
+   * listening. `afterInstall` runs once it is.
+   */
   const watchOnce = (directory: string, afterInstall: Effect.Effect<void>) =>
     Effect.gen(function* () {
       const pending = new Set<ExtensionId>();
       const installed = yield* Latch.make();
+      let listened = false;
       yield* Effect.forkScoped(Effect.andThen(installed.await, afterInstall));
       const fileEvents = fs.watch(directory, {
         recursive: true,
         onReady: () => {
+          listened = true;
           installed.openUnsafe();
         },
       });
-      yield* fileEvents.pipe(
+      const ended = yield* fileEvents.pipe(
         Stream.map((event) => path.normalize(event.path).split(path.sep)[0]),
         Stream.filter(isExtensionId),
         Stream.tap((id) => Effect.sync(() => pending.add(id))),
@@ -341,28 +347,46 @@ const make = Effect.gen(function* () {
           pending.clear();
           return Effect.forEach(ids, syncQueued, { discard: true });
         }),
+        Effect.exit,
       );
-    }).pipe(
-      Effect.scoped,
-      Effect.catchCause((cause) =>
-        Effect.logDebug(`The watcher on ${directory} stopped and will restart.`, cause),
-      ),
-    );
+      return { listened, cause: Exit.isFailure(ended) ? ended.cause : Cause.empty };
+    }).pipe(Effect.scoped);
 
   /**
    * Resolves once the first watcher is installed, so a scan after it misses
-   * nothing. Node's recursive watcher fails when a folder is deleted under it,
-   * so a stopped watcher is replaced and the directory read again.
+   * nothing. A stopped watcher is replaced and the directory read again; one
+   * that cannot start is retried less and less often, and said once.
    */
   const watch = Effect.fnUntraced(function* (directory: string) {
     const started = yield* Latch.make();
-    yield* watchOnce(directory, started.open).pipe(
+    let unwatchable = 0;
+    const attempt = (afterInstall: Effect.Effect<void>) =>
+      watchOnce(directory, afterInstall).pipe(
+        Effect.flatMap(({ listened, cause }) => {
+          if (listened) {
+            unwatchable = 0;
+            return Effect.logDebug(`The watcher on ${directory} stopped and will restart.`, cause);
+          }
+          unwatchable += 1;
+          if (unwatchable > 1) return Effect.void;
+          const error = Cause.squash(cause);
+          return Effect.logWarning(
+            `Cannot watch ${directory}, so its extensions will not reload until it can: ${error instanceof Error ? error.message : String(error)}`,
+          );
+        }),
+      );
+    const resumed = Effect.suspend(() =>
+      unwatchable === 0
+        ? Effect.void
+        : Effect.logInfo(`Watching ${directory} for extension changes again.`),
+    );
+    yield* attempt(started.open).pipe(
       Effect.ensuring(started.open),
       Effect.andThen(
         Effect.forever(
-          Effect.sleep(WATCH_RESTART_DELAY).pipe(
-            Effect.andThen(watchOnce(directory, rescan(directory))),
-          ),
+          Effect.suspend(() =>
+            Effect.sleep(Math.min(WATCH_RESTART_DELAY * 2 ** unwatchable, WATCH_RETRY_LIMIT)),
+          ).pipe(Effect.andThen(attempt(Effect.andThen(resumed, rescan(directory))))),
         ),
       ),
       Effect.forkScoped,

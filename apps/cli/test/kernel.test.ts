@@ -74,6 +74,16 @@ const startKernel = async () => {
   });
 };
 
+/** The kernel sees every file event of `change` only after all of it is done. */
+const whileKernelPaused = (change: () => void) => {
+  kernel.kill("SIGSTOP");
+  try {
+    change();
+  } finally {
+    kernel.kill("SIGCONT");
+  }
+};
+
 const stopKernel = async () => {
   const exited = new Promise((resolve) => kernel.once("exit", resolve));
   kernel.kill();
@@ -325,6 +335,33 @@ describe("ade serve", () => {
       edited: { message: "Olá, Ana" },
       deleted: "CommandNotFound",
     });
+  });
+
+  it("keeps running and reloading when a watched folder is swapped for a file and back", async () => {
+    const result = await run(
+      Effect.gen(function* () {
+        writeHello("0.1.0", "Hello");
+        yield* until((all) => all.get("hello")?.version === "0.1.0");
+
+        const src = NodePath.join(extensions(), "hello", "src");
+        whileKernelPaused(() => {
+          NodeFS.rmSync(src, { recursive: true });
+          NodeFS.writeFileSync(src, "not a folder");
+        });
+        yield* until((all) => all.get("hello")?.error !== undefined);
+
+        NodeFS.rmSync(src);
+        writeHello("0.2.0", "Olá");
+        yield* until((all) => all.get("hello")?.version === "0.2.0");
+        const reloaded = yield* greet;
+
+        NodeFS.rmSync(NodePath.join(extensions(), "hello"), { recursive: true });
+        yield* until((all) => !all.has("hello"));
+        return reloaded;
+      }),
+    );
+
+    expect(result).toEqual({ message: "Olá, Ana" });
   });
 
   it("runs a command only for a caller whose level covers its access, and a refusal names the level", async () => {

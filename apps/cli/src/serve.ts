@@ -15,6 +15,7 @@ import * as RpcServer from "effect/rpc/RpcServer";
 import * as FileSecretStore from "./FileSecretStore.ts";
 import * as NodeExtensionLoader from "./NodeExtensionLoader.ts";
 import { resolvePaths, runDirectoryExists } from "./paths.ts";
+import * as RecursiveWatch from "./RecursiveWatch.ts";
 
 export class KernelAlreadyRunning extends Schema.TaggedError<KernelAlreadyRunning>()(
   "KernelAlreadyRunning",
@@ -87,6 +88,7 @@ export const serve = Effect.gen(function* () {
         }),
       ),
       Layer.provide(FileSecretStore.layer),
+      Layer.provide(RecursiveWatch.layer),
     ),
   );
 }).pipe(Effect.provide(NodeServices.layer));
