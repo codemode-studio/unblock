@@ -1,0 +1,8 @@
+#!/bin/sh
+state="${FAKE_CLAUDE_STATE:-}"
+if [ -n "$state" ] && [ -p "$state/held" ]; then read _ < "$state/held"; fi
+if [ -n "$state" ] && [ -f "$state/broken" ]; then echo "claude is broken" >&2; exit 1; fi
+case "$1" in
+  --version) echo "2.1.337 (Claude Code)" ;;
+  auth) echo '{"loggedIn": true}' ;;
+esac
