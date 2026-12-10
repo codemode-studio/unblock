@@ -66,6 +66,18 @@ const secured = (tls: TLSSocket) =>
   });
 
 /**
+ * Ends a connection after what was written to it, such as a refusal, has
+ * reached the peer: TLS says it is done, then the WebSocket closes with its
+ * own handshake and timeout.
+ */
+const closing = (ws: WebSocket, tls: TLSSocket) =>
+  Effect.callback<void>((resume) => {
+    if (ws.readyState === ws.CLOSED) return resume(Effect.void);
+    ws.once("close", () => resume(Effect.void));
+    tls.end(() => ws.close());
+  });
+
+/**
  * Listens for devices: a WebSocket at `/ws` with the `ade.1` subprotocol and
  * no compression, carrying TLS 1.3 with the kernel's key. Only the
  * subprotocol is read from the upgrade's headers. A connection that is still
@@ -134,7 +146,13 @@ export const layer = (key: KeyPair) =>
               if (peer === undefined) return yield* Effect.fail("closed" as const);
               const opening = yield* readLine(secure, OPENING_LIMIT);
               if (secure.readableLength > 0) return yield* Effect.fail("closed" as const);
-              return { tls: secure, peer, opening, binding: Tls.binding(secure) };
+              return {
+                ws: upgraded,
+                tls: secure,
+                peer,
+                opening,
+                binding: Tls.binding(secure),
+              };
             }).pipe(Effect.scoped, Effect.ensuring(Effect.sync(release)));
 
             const closed = yield* Deferred.make<void>();
@@ -157,6 +175,7 @@ export const layer = (key: KeyPair) =>
                 return NodeSocket.fromDuplex(Effect.succeed(secure), { disableReconnects: true });
               }),
             });
+            yield* closing(opened.ws, secure);
           }).pipe(Effect.scoped, Effect.ignore);
 
         const server = createServer((_, response) => {

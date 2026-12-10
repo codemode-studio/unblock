@@ -145,9 +145,13 @@ describe("the channel's keys and TLS", () => {
 
 type Connection = Kernel.RemoteListener.RemoteConnection;
 
+/** Answers a connection with its own opening line, then holds it open. */
+const echo = (connection: Connection) =>
+  Effect.andThen(connection.reply(connection.opening), connection.closed);
+
 /**
  * Runs `test` with a kernel listening on a free port, whose connections are
- * put on `accepted`, answered with their own opening line and then held open.
+ * put on `accepted` and served by `serve`.
  */
 const listening = <A, E>(
   test: (listener: {
@@ -155,6 +159,7 @@ const listening = <A, E>(
     readonly kernel: Identity.KeyPair;
     readonly accepted: Queue.Queue<Connection>;
   }) => Effect.Effect<A, E, Scope.Scope>,
+  serve: (connection: Connection) => Effect.Effect<void> = echo,
 ) =>
   Effect.gen(function* () {
     const kernel = keyAt("kernel.key");
@@ -166,8 +171,7 @@ const listening = <A, E>(
       remote.listen({ enabled: true, host: "127.0.0.1", port: 0 }, (connection) =>
         Effect.gen(function* () {
           yield* Queue.offer(accepted, connection);
-          yield* connection.reply(connection.opening);
-          yield* connection.closed;
+          yield* serve(connection);
         }),
       ),
     );
@@ -240,6 +244,25 @@ describe("the listener", () => {
     );
 
     expect(result).toEqual({ downgraded: expect.any(String), handedOver: 0 });
+  });
+
+  it("delivers the last line it writes before it closes a connection", async () => {
+    const result = await Effect.runPromise(
+      listening(
+        ({ url }) =>
+          Effect.gen(function* () {
+            const context = Effect.runSync(Tls.secureContext(keyAt("client.key")));
+            const channel = yield* Effect.orDie(dial(url, context));
+            yield* channel.send('{"_tag":"Connect"}\n');
+            const reply = yield* Effect.orDie(channel.reply);
+            yield* Effect.promise(() => channel.closed);
+            return reply;
+          }),
+        (connection) => connection.reply("refused"),
+      ),
+    );
+
+    expect(result).toBe("refused");
   });
 
   it("refuses an upgrade to another path or without the channel's subprotocol", async () => {
