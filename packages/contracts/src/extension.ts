@@ -14,10 +14,12 @@ export const ExtensionManifest = Schema.Struct({
   /**
    * What the extension may do beyond the defaults. `secrets` lets it read its
    * own secrets; `settings` lets it reach other extensions' settings;
-   * `credentials` lets it issue bearer tokens that act on the kernel as a caller.
+   * `credentials` lets it issue bearer tokens that act on the kernel as a caller;
+   * `devices` lets it pair, list and forget the devices that reach this machine,
+   * and listen for them.
    */
   capabilities: Schema.optional(
-    Schema.Array(Schema.Literals(["secrets", "settings", "credentials"])),
+    Schema.Array(Schema.Literals(["secrets", "settings", "credentials", "devices"])),
   ),
   /**
    * Modules a built-in extension lets every other extension import: a

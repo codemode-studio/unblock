@@ -1,5 +1,7 @@
 import * as Schema from "effect/Schema";
 
+import { DeviceId } from "./key.ts";
+
 export const AccessLevel = Schema.Literals([
   "read-only",
   "approval-required",
@@ -24,6 +26,9 @@ export const Caller = Schema.Struct({
   who: Schema.optional(CallerKind),
   space: Schema.optional(Schema.String),
   thread: Schema.optional(Schema.String),
+  /** The machine the work runs on. */
   machine: Schema.optional(Schema.String),
+  /** The paired device a remote connection proved it is. */
+  device: Schema.optional(DeviceId),
 });
 export type Caller = typeof Caller.Type;

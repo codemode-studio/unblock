@@ -1,0 +1,231 @@
+import * as Schema from "effect/Schema";
+
+import { AccessLevel } from "./caller.ts";
+import { DeviceId, MachineId } from "./key.ts";
+
+export { DeviceId, KeyId, MachineId } from "./key.ts";
+
+export const RequestId = Schema.String.pipe(Schema.brand("RequestId"));
+export type RequestId = typeof RequestId.Type;
+
+export const DeviceName = Schema.Trimmed.pipe(
+  Schema.check(Schema.isNonEmpty(), Schema.isMaxLength(64)),
+);
+export type DeviceName = typeof DeviceName.Type;
+
+const ALPHABET = "abcdefghijklmnopqrstuvwxyz234567";
+
+/** RFC 4648 base32 in lowercase, without padding. */
+export const base32 = (bytes: Uint8Array) => {
+  let out = "";
+  let buffer = 0;
+  let bits = 0;
+  for (const byte of bytes) {
+    buffer = (buffer << 8) | byte;
+    bits += 8;
+    while (bits >= 5) {
+      out += ALPHABET[(buffer >> (bits - 5)) & 31];
+      bits -= 5;
+    }
+  }
+  if (bits > 0) out += ALPHABET[(buffer << (5 - bits)) & 31];
+  return out;
+};
+
+/**
+ * `ade1-<fingerprint>-<secret>`: the fingerprint is the base32 of the first 16
+ * bytes of the SHA-256 of the kernel's raw key, so a client sends the code only
+ * to that kernel; the secret is the base32 of 10 random bytes.
+ */
+export const PairingCode = Schema.String.pipe(
+  Schema.check(Schema.isPattern(/^ade1-[a-z2-7]{26}-[a-z2-7]{16}$/)),
+);
+export type PairingCode = typeof PairingCode.Type;
+
+/** The fingerprint a pairing code carries for a kernel whose key hashes to `digest`. */
+export const codeFingerprint = (digest: Uint8Array) => base32(digest.subarray(0, 16));
+
+/** Both sides derive it from 5 bytes of the TLS exporter `EXPORTER-ade-pairing-phrase`. */
+export const PairingPhrase = Schema.String.pipe(
+  Schema.check(Schema.isPattern(/^[A-Z2-7]{4}-[A-Z2-7]{4}$/)),
+);
+export type PairingPhrase = typeof PairingPhrase.Type;
+
+export const PHRASE_LABEL = "EXPORTER-ade-pairing-phrase";
+export const PHRASE_BYTES = 5;
+
+/** The phrase a person compares on both screens, from one side's exporter output. */
+export const phraseOf = (binding: Uint8Array): PairingPhrase => {
+  const letters = base32(binding.subarray(0, PHRASE_BYTES)).toUpperCase();
+  return `${letters.slice(0, 4)}-${letters.slice(4, 8)}`;
+};
+
+export const Device = Schema.Struct({
+  id: DeviceId,
+  name: DeviceName,
+  /** The grant, which is this device's ceiling. */
+  level: AccessLevel,
+  pairedAt: Schema.Int,
+  pairedBy: Schema.Literals(["code", "approval"]),
+  /** "local", or the device that approved this one. */
+  grantedBy: Schema.optional(Schema.String),
+  lastUsedAt: Schema.Int,
+  lastRoute: Schema.optional(Schema.String),
+});
+export type Device = typeof Device.Type;
+
+export const DeviceState = Schema.Struct({
+  ...Device.fields,
+  status: Schema.Literals(["active", "expired"]),
+  connections: Schema.Int,
+});
+export type DeviceState = typeof DeviceState.Type;
+
+export const DevicesFile = Schema.Struct({
+  version: Schema.Literal(1),
+  devices: Schema.Array(Device),
+});
+export type DevicesFile = typeof DevicesFile.Type;
+
+export const PendingRequest = Schema.Struct({
+  id: RequestId,
+  device: DeviceId,
+  name: DeviceName,
+  phrase: PairingPhrase,
+  route: Schema.String,
+  expiresAt: Schema.Int,
+});
+export type PendingRequest = typeof PendingRequest.Type;
+
+/** What the access feed sends: the machine's devices and requests once, then each change. */
+export const AccessEvent = Schema.Union([
+  Schema.TaggedStruct("Snapshot", {
+    machine: MachineId,
+    devices: Schema.Array(DeviceState),
+    requests: Schema.Array(PendingRequest),
+  }),
+  Schema.TaggedStruct("DeviceChanged", { device: DeviceState }),
+  Schema.TaggedStruct("DeviceRemoved", { id: DeviceId }),
+  Schema.TaggedStruct("RequestAdded", { request: PendingRequest }),
+  Schema.TaggedStruct("RequestEnded", {
+    id: RequestId,
+    outcome: Schema.Literals(["approved", "denied", "expired", "withdrawn"]),
+  }),
+]);
+export type AccessEvent = typeof AccessEvent.Type;
+
+export const ListenAddress = Schema.Struct({
+  enabled: Schema.Boolean,
+  host: Schema.String,
+  port: Schema.Int,
+});
+export type ListenAddress = typeof ListenAddress.Type;
+
+export const ListenFailure = Schema.Literals(["in-use", "not-permitted", "crypto", "other"]);
+export type ListenFailure = typeof ListenFailure.Type;
+
+export const ListenStatus = Schema.Union([
+  Schema.TaggedStruct("Off", {}),
+  Schema.TaggedStruct("Listening", { url: Schema.String }),
+  Schema.TaggedStruct("Failed", { reason: ListenFailure, message: Schema.String }),
+]);
+export type ListenStatus = typeof ListenStatus.Type;
+
+/** Sent in the clear in the WebSocket upgrade; it names the version and nothing else. */
+export const CHANNEL_SUBPROTOCOL = "ade.1";
+
+/** The client's opening line, sent inside TLS before any RPC. */
+export const Open = Schema.Union([
+  Schema.TaggedStruct("Connect", {}),
+  Schema.TaggedStruct("Redeem", { code: PairingCode, name: DeviceName }),
+  Schema.TaggedStruct("Request", { name: DeviceName }),
+]);
+export type Open = typeof Open.Type;
+
+/** The most an opening line may take, newline included. */
+export const OPENING_LIMIT = 4096;
+
+export const RefusalReason = Schema.Literals([
+  "unpaired",
+  "expired",
+  "code-invalid",
+  "denied",
+  "timed-out",
+  "busy",
+  "self",
+  "malformed",
+  "unavailable",
+]);
+export type RefusalReason = typeof RefusalReason.Type;
+
+/** The kernel's reply to an opening line. It never carries the phrase. */
+export const Reply = Schema.Union([
+  Schema.TaggedStruct("Waiting", { request: RequestId, expiresAt: Schema.Int }),
+  Schema.TaggedStruct("Accepted", { machine: MachineId, device: DeviceId, level: AccessLevel }),
+  Schema.TaggedStruct("Refused", { reason: RefusalReason, message: Schema.String }),
+]);
+export type Reply = typeof Reply.Type;
+
+export class DevicesUnavailable extends Schema.TaggedError<DevicesUnavailable>()(
+  "DevicesUnavailable",
+  { file: Schema.String, reason: Schema.String },
+) {
+  override get message() {
+    return `The paired devices in ${this.file} can't be used: ${this.reason} Fix or remove the file, then restart the kernel.`;
+  }
+}
+
+export class DeviceNotFound extends Schema.TaggedError<DeviceNotFound>()("DeviceNotFound", {
+  id: Schema.String,
+}) {
+  override get message() {
+    return `No device ${this.id} is paired with this machine.`;
+  }
+}
+
+export class RequestNotWaiting extends Schema.TaggedError<RequestNotWaiting>()(
+  "RequestNotWaiting",
+  { id: Schema.String },
+) {
+  override get message() {
+    return "That request is no longer waiting.";
+  }
+}
+
+export class LevelTooHigh extends Schema.TaggedError<LevelTooHigh>()("LevelTooHigh", {
+  level: AccessLevel,
+  granter: AccessLevel,
+}) {
+  override get message() {
+    return `You can't grant ${this.level}: you have ${this.granter}. Grant ${this.granter} or less, or ask someone who has ${this.level}.`;
+  }
+}
+
+export class NotNarrower extends Schema.TaggedError<NotNarrower>()("NotNarrower", {
+  id: Schema.String,
+  level: AccessLevel,
+  current: AccessLevel,
+}) {
+  override get message() {
+    return `${this.id} has ${this.current}, and narrowing can only lower it, not set ${this.level}. To give it more, pair it again.`;
+  }
+}
+
+export class ListenFailed extends Schema.TaggedError<ListenFailed>()("ListenFailed", {
+  reason: ListenFailure,
+  address: Schema.String,
+  detail: Schema.String,
+}) {
+  override get message() {
+    switch (this.reason) {
+      case "in-use":
+        return `${this.address} is already in use. Choose another port in the machines.listen setting.`;
+      case "not-permitted":
+        return `This machine doesn't allow listening on ${this.address}. Choose another port or host in the machines.listen setting.`;
+      case "crypto":
+        return "This Node's OpenSSL lacks the post-quantum key exchange; use Node 22.20 or newer.";
+      case "other":
+        return `Can't listen on ${this.address}: ${this.detail}`;
+    }
+  }
+}

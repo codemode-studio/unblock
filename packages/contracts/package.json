@@ -6,12 +6,14 @@
     "./caller": "./src/caller.ts",
     "./command": "./src/command.ts",
     "./extension": "./src/extension.ts",
+    "./machine": "./src/machine.ts",
     "./rpc": "./src/rpc.ts",
     "./setting": "./src/setting.ts",
     "./stream": "./src/stream.ts",
     "./theme": "./src/theme.ts"
   },
   "scripts": {
+    "test": "vp test run --config ../../vite.config.ts --dir .",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
@@ -19,6 +21,7 @@
   },
   "devDependencies": {
     "@types/node": "catalog:",
-    "typescript": "catalog:"
+    "typescript": "catalog:",
+    "vite-plus": "catalog:"
   }
 }
