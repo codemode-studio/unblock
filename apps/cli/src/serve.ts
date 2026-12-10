@@ -58,7 +58,7 @@ export const serve = Effect.gen(function* () {
   const paths = resolvePaths();
   yield* claimSocket(paths);
   yield* fs.makeDirectory(NodePath.dirname(paths.database), { recursive: true });
-  yield* NodeExtensionLoader.linkHostPackages(paths.spacePackages);
+  yield* NodeExtensionLoader.linkHostPackages(paths.spacePackages, paths.builtinExtensions);
 
   return yield* Layer.launch(
     Kernel.layer.pipe(
@@ -81,7 +81,7 @@ export const serve = Effect.gen(function* () {
           dataDirectory: paths.spaceData,
         }),
       ),
-      Layer.provide(NodeExtensionLoader.layer),
+      Layer.provide(NodeExtensionLoader.layer(paths.builtinExtensions)),
       Layer.provide(SqliteClient.layer({ filename: paths.database })),
       Layer.provide(
         Layer.succeed(Kernel.Settings.SettingsConfig, {

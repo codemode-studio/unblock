@@ -2,5 +2,11 @@
   "name": "Threads",
   "version": "0.1.0",
   "description": "Conversations with agents and their runs: start a thread, send it messages, steer, stop and answer it, and follow it live.",
-  "capabilities": ["credentials"]
+  "capabilities": ["credentials"],
+  "offers": [
+    "@ade/extension-threads/Provider",
+    "@ade/orchestration-contracts",
+    "@ade/provider-core",
+    "@ade/orchestration"
+  ]
 }

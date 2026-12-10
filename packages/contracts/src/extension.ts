@@ -19,6 +19,12 @@ export const ExtensionManifest = Schema.Struct({
   capabilities: Schema.optional(
     Schema.Array(Schema.Literals(["secrets", "settings", "credentials"])),
   ),
+  /**
+   * Modules a built-in extension lets every other extension import: a
+   * package, or one module of it such as `@ade/extension-threads/Provider`.
+   * They resolve to the built-in extension's own copies.
+   */
+  offers: Schema.optional(Schema.Array(Schema.String)),
 });
 export type ExtensionManifest = typeof ExtensionManifest.Type;
 

@@ -17,12 +17,13 @@ export const Problem = Schema.Struct({
 export type Problem = typeof Problem.Type;
 
 const IMPORTABLE = ["effect", "@ade/sdk", "@ade/contracts"];
-const TYPES = [...IMPORTABLE, "@types/node"];
-const IMPORT_RULE =
-  "An extension imports only Node's built-in modules, @ade/sdk, @ade/contracts, effect and its own files. It never imports the kernel.";
+const importRule = (offered: ReadonlyArray<string>) =>
+  `An extension imports only Node's built-in modules, @ade/sdk, @ade/contracts, effect, ${offered.length === 0 ? "" : `what built-in extensions offer (${offered.join(", ")}) `}and its own files. It never imports the kernel.`;
 const DIAGNOSTIC = /^(.+?)\((\d+),\d+\): error (TS\d+: .*)$/;
-const MODULE_NOT_FOUND = /^TS(?:2307|2591): Cannot find (?:module|name) '([^']+)'/;
-const PULLED_IN_BY = /^\s+(?:Imported|Referenced) via (["'])(.+?)\1 from file '(.+)'/;
+const MODULE_NOT_FOUND =
+  /^TS(?:2307|2591|2882): Cannot find (?:module|name|module or type declarations for side-effect import of) '([^']+)'/;
+const PULLED_IN_BY =
+  /^\s+(?:Imported|Referenced) via (["'])(.+?)\1 from file '(.+?)'(?: with packageId '[^']*')?$/;
 const LIBRARY = /^\s+(?:Default library|Library referenced via)/;
 const DECLARATION_FILE = /\.d\.[cm]?ts$/;
 
@@ -51,11 +52,19 @@ const COMPILER_OPTIONS = [
 
 const decodeManifest = Schema.decodeUnknownEffect(Schema.fromJsonString(ExtensionManifest));
 
-const isImportable = (specifier: string) =>
+const isImportable = (offered: ReadonlyArray<string>, specifier: string) =>
   NodeModule.isBuiltin(specifier) ||
   specifier.startsWith("./") ||
   specifier.startsWith("../") ||
-  IMPORTABLE.some((name) => specifier === name || specifier.startsWith(`${name}/`));
+  [...IMPORTABLE, ...offered].some(
+    (name) => specifier === name || specifier.startsWith(`${name}/`),
+  );
+
+const packageName = (specifier: string) =>
+  specifier
+    .split("/")
+    .slice(0, specifier.startsWith("@") ? 2 : 1)
+    .join("/");
 
 const escape = (text: string) => text.replaceAll(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -73,9 +82,12 @@ export const check = Effect.fnUntraced(function* (id: string, root: string) {
   const isInside = (folder: string, file: string) => file.startsWith(`${folder}${path.sep}`);
   /** The extension's own file at `file`, under the path the agent knows it by. */
   const own = (file: string) => {
-    const relative = path.relative(realRoot, file);
-    const inside = isInside(realRoot, file) && !relative.split(path.sep).includes("node_modules");
-    return inside ? path.join(root, relative) : undefined;
+    const folder = [realRoot, root].find((candidate) => isInside(candidate, file));
+    if (folder === undefined) return undefined;
+    const relative = path.relative(folder, file);
+    return relative.split(path.sep).includes("node_modules")
+      ? undefined
+      : path.join(root, relative);
   };
 
   const manifestFile = path.join(root, "extension.json");
@@ -94,6 +106,18 @@ export const check = Effect.fnUntraced(function* (id: string, root: string) {
     (manifest._tag === "Success" ? manifest.success.entry : undefined) ?? "src/index.ts",
   );
 
+  const offered: Array<string> = [];
+  for (const { source, directory } of extensions.sources) {
+    if (source !== "builtin") continue;
+    for (const folder of yield* fs.readDirectory(directory)) {
+      const builtIn = yield* fs
+        .readFileString(path.join(directory, folder, "extension.json"))
+        .pipe(Effect.flatMap(decodeManifest), Effect.option);
+      if (builtIn._tag === "Some") offered.push(...(builtIn.value.offers ?? []));
+    }
+  }
+  const IMPORT_RULE = importRule(offered);
+
   const entries = yield* fs.readDirectory(root, { recursive: true });
   for (const relative of entries.toSorted()) {
     const segments = relative.split(path.sep);
@@ -106,8 +130,9 @@ export const check = Effect.fnUntraced(function* (id: string, root: string) {
   }
 
   const packageFolders: Array<string> = [];
-  for (const name of TYPES) {
-    for (let directory = realRoot; ; directory = path.dirname(directory)) {
+  const types = new Set([...IMPORTABLE, "@types/node", ...offered.map(packageName)]);
+  for (const name of types) {
+    for (let directory = root; ; directory = path.dirname(directory)) {
       const candidate = path.join(directory, "node_modules", name);
       if (yield* fs.exists(candidate)) {
         packageFolders.push(yield* fs.realPath(candidate));
@@ -134,7 +159,7 @@ export const check = Effect.fnUntraced(function* (id: string, root: string) {
         file,
         line: Number(diagnostic[2]),
         message:
-          missing === undefined || isImportable(missing)
+          missing === undefined || isImportable(offered, missing)
             ? message
             : `Imports "${missing}". ${IMPORT_RULE}`,
       });
@@ -149,8 +174,9 @@ export const check = Effect.fnUntraced(function* (id: string, root: string) {
     }
   }
   for (const [file, { library, by }] of pulledIn) {
-    if (library || packageFolders.some((folder) => isInside(folder, file))) continue;
-    const ownFile = own(file);
+    if (library) continue;
+    const inPackage = packageFolders.some((folder) => isInside(folder, file));
+    const ownFile = inPackage ? undefined : own(file);
     if (ownFile !== undefined) {
       if (DECLARATION_FILE.test(file)) {
         problems.push({
@@ -162,7 +188,7 @@ export const check = Effect.fnUntraced(function* (id: string, root: string) {
     }
     for (const [specifier, importer] of by) {
       const importerFile = own(importer);
-      if (importerFile !== undefined) {
+      if (importerFile !== undefined && !(inPackage && isImportable(offered, specifier))) {
         problems.push({ file: importerFile, message: `Imports "${specifier}". ${IMPORT_RULE}` });
       }
     }

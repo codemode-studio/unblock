@@ -31,6 +31,16 @@ let kernel: NodeChildProcess.ChildProcess;
 const extensions = () => NodePath.join(home, "spaces", "default", "extensions");
 const folder = () => NodePath.join(home, "project");
 
+/** Copies the scripted agent into the space as its own files, as a user's extension is. */
+const copyScripted = () => {
+  const target = NodePath.join(extensions(), "scripted");
+  NodeFS.cpSync(NodePath.join(SCRIPTED, "src"), NodePath.join(target, "src"), { recursive: true });
+  NodeFS.copyFileSync(
+    NodePath.join(SCRIPTED, "extension.json"),
+    NodePath.join(target, "extension.json"),
+  );
+};
+
 const startKernel = async () => {
   kernel = NodeChildProcess.spawn(process.execPath, [MAIN, "serve"], {
     env: { ...process.env, ADE_HOME: home },
@@ -243,7 +253,7 @@ beforeAll(async () => {
   home = NodeFS.mkdtempSync(NodePath.join(scratch, "threads-"));
   NodeFS.mkdirSync(folder());
   NodeFS.mkdirSync(extensions(), { recursive: true });
-  NodeFS.symlinkSync(SCRIPTED, NodePath.join(extensions(), "scripted"), "dir");
+  copyScripted();
   await startKernel();
   await run(bothActive);
 });
@@ -520,6 +530,18 @@ describe("the threads extension", () => {
       firstAfter: "event",
     });
   });
+
+  it(
+    "checks the copied-in scripted agent without problems, through the modules threads offers",
+    SLOW,
+    async () => {
+      const checked = await run(
+        invoke<{ problems: ReadonlyArray<unknown> }>("extensions.check", { id: "scripted" }),
+      );
+
+      expect(checked.problems).toEqual([]);
+    },
+  );
 
   it(
     "continues a run a restart cut short while threads.continueAfterRestart is on, and says it stopped when it is off",
@@ -850,7 +872,7 @@ describe("the threads extension", () => {
           yield* send(threadId, "List the files");
           const { runId } = yield* nextTurn;
 
-          NodeFS.rmSync(NodePath.join(extensions(), "scripted"));
+          NodeFS.rmSync(NodePath.join(extensions(), "scripted"), { recursive: true });
           yield* until((all) => !all.has("scripted"));
           const failure = yield* thread.waitFor(
             event("turn-item.updated", (item) => item.type === "error"),
@@ -859,7 +881,7 @@ describe("the threads extension", () => {
           const refused = yield* Effect.flip(send(threadId, "Are you there?"));
           const providers = yield* invoke<ReadonlyArray<{ id: string }>>("threads.providers", {});
 
-          NodeFS.symlinkSync(SCRIPTED, NodePath.join(extensions(), "scripted"), "dir");
+          copyScripted();
           yield* bothActive;
           yield* send(threadId, "Back again?");
           const again = yield* nextTurn;

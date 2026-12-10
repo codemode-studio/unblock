@@ -598,7 +598,8 @@ export class KernelRpcs extends RpcGroup.make(
   template and returns its path. The agent edits files there with its own
   tools, and each save is live at once. `check` typechecks against the SDK,
   refuses any file the compiler pulls in from outside the extension's folder,
-  the SDK, the contracts, `effect` and TypeScript's own libraries, and tries
+  the SDK, the contracts, `effect`, the modules built-in extensions offer and
+  TypeScript's own libraries, and tries
   an activation with its own registry, a store that keeps nothing and
   settings it cannot change, for at most ten seconds. `check` runs the
   extension's code, so it takes full access like `create` and `commit`.
@@ -717,6 +718,12 @@ Upstream's own tests for the ported files run beside it.
 
 **What is built on it.**
 
+- A built-in extension can offer modules to every other extension through
+  `offers` in its manifest; the loader resolves them to its own copies and
+  `check` allows them. `threads` offers `@ade/extension-threads/Provider` and
+  the packages its types name (`@ade/orchestration-contracts`,
+  `@ade/provider-core`, `@ade/orchestration`), so an agent in a space folder
+  contributes as `agent-claude` does.
 - `extensions/threads` runs the orchestrator in its own data folder and
   defines `threads/provider`. Its commands are `threads.create`, `send`,
   `interrupt`, `respond`, `list`, `get` and `providers`; its streams are

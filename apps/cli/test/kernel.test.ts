@@ -1628,7 +1628,7 @@ export default Extension.make({ activate: Effect.sync(() => NodeFS.existsSync(St
 
     const entry = NodePath.join(root, "src", "index.ts");
     const importRule =
-      "An extension imports only Node's built-in modules, @ade/sdk, @ade/contracts, effect and its own files. It never imports the kernel.";
+      "An extension imports only Node's built-in modules, @ade/sdk, @ade/contracts, effect, what built-in extensions offer (@ade/extension-threads/Provider, @ade/orchestration-contracts, @ade/provider-core, @ade/orchestration) and its own files. It never imports the kernel.";
     expect(result).toEqual({
       problems: [
         {
@@ -1650,6 +1650,53 @@ export default Extension.make({ activate: Effect.sync(() => NodeFS.existsSync(St
       refused: "broken has problems to fix before it can be recorded:",
       builtIn: "No extension named themes in the space's extension folder.",
     });
+  });
+
+  it("reports a linked extension's kernel import, a module threads does not offer and a type error, under the path it is linked at", async () => {
+    const source = NodePath.join(home, "linked-source");
+    NodeFS.mkdirSync(NodePath.join(source, "src"), { recursive: true });
+    NodeFS.writeFileSync(
+      NodePath.join(source, "src", "index.ts"),
+      `import { Extension } from "@ade/sdk";
+import * as Effect from "effect/Effect";
+import "@ade/kernel";
+import "@ade/extension-threads/providers";
+
+const count: number = "three";
+
+export default Extension.make({ activate: Effect.sync(() => count) });
+`,
+    );
+    NodeFS.writeFileSync(
+      NodePath.join(source, "extension.json"),
+      JSON.stringify({ name: "linked", version: "0.1.0" }),
+    );
+    const root = NodePath.join(extensions(), "linked");
+    NodeFS.symlinkSync(source, root, "dir");
+    const result = await run(
+      Effect.gen(function* () {
+        yield* until((all) => all.has("linked"));
+        return (yield* invoke("extensions.check", { id: "linked" })) as {
+          problems: Array<{ file: string; line?: number; message: string }>;
+        };
+      }),
+    );
+    NodeFS.rmSync(root);
+    NodeFS.rmSync(source, { recursive: true });
+
+    const entry = NodePath.join(root, "src", "index.ts");
+    expect(
+      result.problems.map(({ file, line, message }) => ({
+        file,
+        line,
+        message: message.split(".")[0],
+      })),
+    ).toEqual([
+      { file: entry, line: 3, message: `Imports "@ade/kernel"` },
+      { file: entry, line: 6, message: "TS2322: Type 'string' is not assignable to type 'number'" },
+      { file: entry, line: undefined, message: `Imports "@ade/extension-threads/providers"` },
+      { file: entry, line: undefined, message: "Could not load src/index" },
+    ]);
   });
 
   it("will not record into another repository through a .git file in the space", async () => {
