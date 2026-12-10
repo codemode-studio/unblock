@@ -2,8 +2,56 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { defineConfig } from "vite-plus";
 
-const TEST_TMP = path.join(import.meta.dirname, ".scratch", "tmp", "os");
+const SCRATCH = path.join(import.meta.dirname, ".scratch");
+const TEST_TMP = path.join(SCRATCH, "tmp", "os");
+const TEST_HOME = path.join(SCRATCH, "tmp", "home");
+const TEST_GIT_CONFIG = path.join(TEST_HOME, ".gitconfig");
 fs.mkdirSync(TEST_TMP, { recursive: true });
+fs.mkdirSync(TEST_HOME, { recursive: true });
+fs.writeFileSync(
+  TEST_GIT_CONFIG,
+  [
+    "[user]",
+    "\tname = ADE Tests",
+    "\temail = tests@ade.invalid",
+    "[credential]",
+    "\thelper =",
+    "",
+  ].join("\n"),
+);
+
+/** Upstream's test Git settings (apps/server/src/testUtils/gitConfig.setup.ts), above every config file. */
+const UPSTREAM_TEST_GIT_CONFIG = [
+  ["core.autocrlf", "false"],
+  ["core.filemode", "false"],
+  ["core.longpaths", "true"],
+  ["commit.gpgsign", "false"],
+  ["tag.gpgsign", "false"],
+  ["init.defaultBranch", "main"],
+];
+
+/**
+ * Tests run real `git` on a developer's machine. They never read the developer's global or system
+ * config (identity, hooks path, signing, credential helpers, templates), never prompt, and never
+ * find this repository from a scratch folder that is not a repository itself.
+ */
+const TEST_GIT_ENV = {
+  HOME: TEST_HOME,
+  XDG_CONFIG_HOME: path.join(TEST_HOME, ".config"),
+  GIT_CONFIG_GLOBAL: TEST_GIT_CONFIG,
+  GIT_CONFIG_NOSYSTEM: "1",
+  GIT_CEILING_DIRECTORIES: SCRATCH,
+  GIT_TERMINAL_PROMPT: "0",
+  GIT_ASKPASS: "",
+  SSH_ASKPASS: "",
+  GIT_CONFIG_COUNT: String(UPSTREAM_TEST_GIT_CONFIG.length),
+  ...Object.fromEntries(
+    UPSTREAM_TEST_GIT_CONFIG.flatMap(([key, value], index) => [
+      [`GIT_CONFIG_KEY_${index}`, key],
+      [`GIT_CONFIG_VALUE_${index}`, value],
+    ]),
+  ),
+};
 
 const IGNORED = [
   "refs/**",
@@ -115,7 +163,7 @@ export default defineConfig({
   test: {
     environment: "node",
     // Tests run from inside a Claude Code session must not inherit its task list.
-    env: { TMPDIR: TEST_TMP, CLAUDE_CODE_TASK_LIST_ID: "" },
+    env: { TMPDIR: TEST_TMP, CLAUDE_CODE_TASK_LIST_ID: "", ...TEST_GIT_ENV },
     exclude: ["**/node_modules/**", "**/dist/**", "refs/**", ".claude/**"],
     retry: 0,
   },
