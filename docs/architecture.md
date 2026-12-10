@@ -695,8 +695,10 @@ The stand-ins are the seams where our own things plug in:
 `packages/orchestration/src/host/OrchestrationRuntime.ts` is ours: it
 composes the ported services and the stand-ins into one layer, given a
 folder for the database, the adapters and the host's hooks. It stands in for
-upstream's `runtimeLayer.ts`. It does not yet start the continuation worker,
-delegated-task recovery or the outbox prune worker.
+upstream's `runtimeLayer.ts`. At shutdown it prepares the continuation of
+runs in flight, as upstream's startup module does, and it prunes the outbox.
+It does not yet start the worker that wakes a thread when a background task
+ends, or delegated-task recovery.
 
 **What is proven.** A test drives the ported orchestrator on a freshly
 migrated database with a scripted provider: a message starts a run that
@@ -734,6 +736,12 @@ Upstream's own tests for the ported files run beside it.
   with its reason. An adapter that fails or takes over 30 seconds to build is
   listed as unavailable. A thread in an access mode its agent does not list
   runs as approval-required, as upstream's registry does.
+- A run a kernel restart cut short continues while
+  `threads.continueAfterRestart` is on; otherwise it is cancelled with a
+  notice in the thread.
+- The machine id recorded in sessions is made once per installation and kept
+  in `threads`' data folder. When machines exist it becomes the machine's id
+  in the `machines` extension, and the stored one is its first value.
 - `extensions/agent-claude` contributes Claude Code through the ported
   adapter. It finds the `claude` program, asks it whether it is signed in,
   never reads its credential files, and lists the bundled models that fit

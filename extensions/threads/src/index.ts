@@ -1,4 +1,6 @@
 import * as NodeCrypto from "node:crypto";
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
 
 import {
   DEFAULT_SERVER_SETTINGS,
@@ -57,14 +59,26 @@ const Thread = Stream.make("threads.thread", {
   access: "read",
 });
 
-const MACHINE = EnvironmentId.make("machine:local");
+/** This installation's id, made once and kept in the data folder. */
+const machineIn = (folder: string) =>
+  Effect.sync(() => {
+    const file = NodePath.join(folder, "machine-id");
+    if (!NodeFS.existsSync(file)) {
+      NodeFS.writeFileSync(file, `machine:${NodeCrypto.randomUUID()}`, { flag: "wx" });
+    }
+    return EnvironmentId.make(NodeFS.readFileSync(file, "utf8").trim());
+  });
 
 /**
  * One credential per provider session, revoked with the session or the
  * extension. Its caller is read on every request, so a call sees the thread's
  * access mode as it is now.
  */
-const mcpCredentials = (credentials: Credentials.Credentials["Service"], scope: Scope.Scope) =>
+const mcpCredentials = (
+  credentials: Credentials.Credentials["Service"],
+  scope: Scope.Scope,
+  machine: EnvironmentId,
+) =>
   Effect.gen(function* () {
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     const issued = new Map<
@@ -75,7 +89,7 @@ const mcpCredentials = (credentials: Credentials.Credentials["Service"], scope: 
       Effect.map(projections.getThread(threadId), (thread) => ({
         who: "agent" as const,
         thread: threadId,
-        machine: MACHINE,
+        machine,
         level: thread.runtimeMode,
       }));
     const revokeWhere = (matches: (scope: McpThreadInvocationScope) => boolean) =>
@@ -110,7 +124,7 @@ const mcpCredentials = (credentials: Credentials.Credentials["Service"], scope: 
           });
           return {
             config: {
-              environmentId: MACHINE,
+              environmentId: machine,
               threadId,
               providerSessionId,
               providerInstanceId,
@@ -138,11 +152,12 @@ export default Extension.make({
     const credentials = yield* Credentials.Credentials;
     const scope = yield* Effect.scope;
     const agents = yield* Providers.make;
+    const machine = yield* machineIn(folder);
 
     const runtime = OrchestrationRuntime.layer({
       baseDir: folder,
       cwd: folder,
-      environmentId: MACHINE,
+      environmentId: machine,
       adapters: agents.keepInSync.pipe(Effect.provideService(Registry, registry), Effect.as([])),
       settings: Effect.all({
         responseStreamingMode: Setting.get(ResponseStreaming),
@@ -155,7 +170,7 @@ export default Extension.make({
             new ServerSettingsError({ settingsPath: "threads", operation: "normalize", cause }),
         ),
       ),
-      mcp: mcpCredentials(credentials, scope),
+      mcp: mcpCredentials(credentials, scope, machine),
     });
     const services = yield* Layer.build(
       Layer.mergeAll(OrchestrationEventStore.layer, ProjectStore.layer, ProjectionStore.layer).pipe(

@@ -522,6 +522,71 @@ describe("the threads extension", () => {
   });
 
   it(
+    "continues a run a restart cut short while threads.continueAfterRestart is on, and says it stopped when it is off",
+    SLOW,
+    async () => {
+      const cutShort = async (continueAfterRestart: boolean) => {
+        const started = await run(
+          Effect.gen(function* () {
+            yield* invoke("settings.set", {
+              id: "threads.continueAfterRestart",
+              value: continueAfterRestart,
+            });
+            const threadId = yield* createThread;
+            yield* send(threadId, "Work for a while");
+            return { threadId, ...(yield* nextTurn) };
+          }),
+        );
+        await stopKernel();
+        await startKernel();
+        return run(
+          Effect.gen(function* () {
+            yield* bothActive;
+            const detail = yield* invoke<{
+              projection: {
+                runs: ReadonlyArray<{ status: string }>;
+                turnItems: ReadonlyArray<{ type: string; message?: string }>;
+              };
+            }>("threads.get", {
+              threadId: started.threadId,
+            });
+            return { started, detail };
+          }),
+        );
+      };
+      const on = await cutShort(true);
+      const continued = await run(
+        Effect.gen(function* () {
+          const turn = yield* nextTurn;
+          yield* complete(turn.turn);
+          return turn;
+        }),
+      );
+      const off = await cutShort(false);
+      const stopped = off.detail.projection;
+
+      expect({
+        continued: {
+          thread: continued.runId.includes(encodeURIComponent(on.started.threadId)),
+          text: continued.text.startsWith("Continue where you left off."),
+        },
+        stopped: {
+          run: stopped.runs.map((cut) => cut.status),
+          notice: stopped.turnItems.flatMap((item) =>
+            item.type === "system_notice" ? [item.message] : [],
+          ),
+        },
+      }).toEqual({
+        continued: { thread: true, text: true },
+        stopped: {
+          run: ["cancelled"],
+          notice: ["Cancelled because the server shut down before the provider work completed."],
+        },
+      });
+    },
+  );
+
+  it(
     "serves the commands over `ade mcp`, records an agent as the author, and refuses a message at read only",
     SLOW,
     async () => {

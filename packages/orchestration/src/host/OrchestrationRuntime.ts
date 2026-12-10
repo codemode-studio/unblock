@@ -449,13 +449,25 @@ export const layer = <E>(options: OrchestrationRuntimeOptions<E>) => {
   );
   const layerStarted = Layer.effectDiscard(
     Effect.gen(function* () {
-      yield* (yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService).recover;
+      const recovery = yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService;
+      const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      yield* Effect.addFinalizer(() =>
+        recovery.prepareForShutdown.pipe(
+          Effect.ensuring(sessions.shutdown),
+          Effect.andThen(recovery.reconcile("shutdown")),
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Could not settle runs while shutting down", cause),
+          ),
+        ),
+      );
+      yield* recovery.recover;
       yield* EffectWorker.runDaemon.pipe(Effect.forkScoped);
     }),
   );
 
-  return layerStarted.pipe(
+  return Layer.merge(layerStarted, EffectOutbox.layerPruneWorker).pipe(
     Layer.provideMerge(layerServices),
+    Layer.provide(layerStores),
     Layer.provide(
       Layer.mergeAll(
         CheckpointStore.layer,
