@@ -1,0 +1,11 @@
+--- a/src/orchestration-v2/SteeringCompletion.integration.test.ts
++++ b/src/orchestration-v2/SteeringCompletion.integration.test.ts
+@@ -2887,7 +2887,7 @@ it.effect("refuses an agent's steer into a turn blocked on a live question", ()
+       const refused = yield* orchestrator.dispatch(send("relay", "mcp")).pipe(Effect.flip);
+       assert.ok(refused._tag === "OrchestratorSteerBlockedByQuestionError");
+       assert.deepEqual(refused.requestIds, [requestId]);
+-      assert.include(refused.message, "ade_pending_request");
++      assert.include(refused.message, "threads_respond");
+       yield* worker.drain();
+       assert.deepEqual(steered, []);
+       assert.isFalse(

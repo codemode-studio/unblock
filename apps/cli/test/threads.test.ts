@@ -227,12 +227,13 @@ const createThreadIn = (accessMode: string, title?: string) =>
     }),
   ).pipe(Effect.map(({ threadId }) => threadId));
 const createThread = createThreadIn("full-access");
-const send = (threadId: string, text: string, dispatchMode?: object) =>
-  invoke("threads.send", {
-    threadId,
-    text,
-    ...(dispatchMode === undefined ? {} : { dispatchMode }),
-  });
+interface Sent {
+  readonly runId: string;
+  readonly status: string;
+  readonly delivery: string;
+}
+const send = (threadId: string, text: string, mode?: string) =>
+  invoke<Sent>("threads.send", { threadId, text, ...(mode === undefined ? {} : { mode }) });
 const nextTurn = invoke<{
   turn: number;
   runId: string;
@@ -349,63 +350,80 @@ describe("the threads extension", () => {
   );
 
   it(
-    "queues a message sent during a run, steers the run, and starts the queued one when it ends",
+    "says whether a send started, queued or steered a run and which one, and starts the queued one when the run ends",
     SLOW,
     async () => {
       const result = await run(
         Effect.gen(function* () {
           const threadId = yield* createThread;
-          const thread = yield* watchThread(threadId);
-          yield* send(threadId, "List the files");
+          const started = yield* send(threadId, "List the files");
           const first = yield* nextTurn;
 
-          yield* send(threadId, "Then run the tests", { type: "queue_after_active" });
-          const queued = yield* thread.waitFor(
-            event("run.created", (created) => created.status === "queued"),
-          );
-          yield* send(threadId, "Skip hidden files", {
-            type: "steer_active",
-            targetRunId: first.runId,
-          });
+          const queued = yield* send(threadId, "Then run the tests", "queue");
+          const steered = yield* send(threadId, "Skip hidden files");
           const steer = yield* invoke<{ runId: string; text: string }>("scripted.next-steer", {});
 
           yield* complete(first.turn);
           const second = yield* nextTurn;
           yield* complete(second.turn);
-          yield* thread.waitFor(runEnded(second.runId, "completed"));
           return {
-            steer,
-            startedQueued: second.runId === queued.item.event?.payload.id,
+            started: { ...started, isFirst: started.runId === first.runId },
+            queued: { ...queued, isSecond: queued.runId === second.runId },
+            steered: { ...steered, isFirst: steered.runId === first.runId },
+            steer: { text: steer.text, isFirst: steer.runId === first.runId },
             secondText: second.text,
           };
         }),
       );
 
       expect(result).toEqual({
-        steer: { runId: expect.any(String), text: "Skip hidden files" },
-        startedQueued: true,
+        started: expect.objectContaining({ delivery: "started", isFirst: true }),
+        queued: expect.objectContaining({ delivery: "queued", status: "queued", isSecond: true }),
+        steered: expect.objectContaining({ delivery: "steered", isFirst: true }),
+        steer: { text: "Skip hidden files", isFirst: true },
         secondText: "Then run the tests",
       });
     },
   );
 
-  it("interrupts a run, and the thread settles as interrupted", SLOW, async () => {
-    const result = await run(
-      Effect.gen(function* () {
-        const threadId = yield* createThread;
-        const shell = yield* follow("threads.shell", {});
-        const thread = yield* watchThread(threadId);
-        yield* send(threadId, "List the files");
-        const { runId } = yield* nextTurn;
-        yield* invoke("threads.interrupt", { threadId, runId });
-        yield* thread.waitFor(runEnded(runId, "interrupted"));
-        const settled = yield* shell.waitFor(threadStatus(threadId, "interrupted"));
-        return settled.item.thread?.status;
-      }),
-    );
+  it(
+    "interrupts the running run when no run is named, the thread settles as interrupted, and interrupting it idle does nothing",
+    SLOW,
+    async () => {
+      const result = await run(
+        Effect.gen(function* () {
+          const threadId = yield* createThread;
+          const shell = yield* follow("threads.shell", {});
+          const thread = yield* watchThread(threadId);
+          yield* send(threadId, "List the files");
+          const { runId } = yield* nextTurn;
+          const stopped = yield* invoke<{ runId: string | null; status: string }>(
+            "threads.interrupt",
+            { threadId },
+          );
+          yield* thread.waitFor(runEnded(runId, "interrupted"));
+          const settled = yield* shell.waitFor(threadStatus(threadId, "interrupted"));
+          const idle = yield* invoke("threads.interrupt", { threadId });
+          return {
+            stopped: { ...stopped, isRunning: stopped.runId === runId },
+            settled: settled.item.thread?.status,
+            idle,
+          };
+        }),
+      );
 
-    expect(result).toBe("interrupted");
-  });
+      expect(result).toEqual({
+        stopped: {
+          threadId: expect.any(String),
+          runId: expect.any(String),
+          status: "interrupt_requested",
+          isRunning: true,
+        },
+        settled: "interrupted",
+        idle: { threadId: expect.any(String), runId: null, status: "no_active_run" },
+      });
+    },
+  );
 
   it(
     "carries an agent's approval request to the thread, and the answer back to the agent",
@@ -508,9 +526,9 @@ describe("the threads extension", () => {
     const result = await run(
       Effect.gen(function* () {
         yield* bothActive;
-        const listed = yield* invoke<{ threads: ReadonlyArray<{ id: string }> }>(
+        const listed = yield* invoke<{ threads: ReadonlyArray<{ threadId: string }> }>(
           "threads.list",
-          {},
+          { limit: 100 },
         );
         const detail = yield* invoke<{ projection: { messages: ReadonlyArray<Payload> } }>(
           "threads.get",
@@ -521,7 +539,7 @@ describe("the threads extension", () => {
         const firstAfter = yield* resumed.next;
         yield* complete((yield* nextTurn).turn);
         return {
-          listed: listed.threads.some((thread) => thread.id === threadId),
+          listed: listed.threads.some((thread) => thread.threadId === threadId),
           messages: detail.projection.messages.map((message) => message.text),
           firstAfter: firstAfter.item.kind,
         };
@@ -621,6 +639,17 @@ describe("the threads extension", () => {
       const reader = await agent("read-only");
       try {
         const tools = await writer.tools();
+        const modelChoice = async (tool: string) => {
+          const schema = await writer.inputSchema(tool);
+          const property = schema?.properties?.modelSelection;
+          const choice = property?.anyOf?.find((each) => each.type === "object") ?? property;
+          return { required: choice?.required, model: choice?.properties?.model?.description };
+        };
+        const choices = {
+          create: await modelChoice("threads_create"),
+          send: await modelChoice("threads_send"),
+        };
+        const noThread = await writer.call("threads_read", {});
         const listed = await reader.call("threads_list", {});
         const refused = await reader.call("threads_send", { threadId, text: "Hello" });
         const sent = await writer.call("threads_send", { threadId, text: "From an agent" });
@@ -637,6 +666,8 @@ describe("the threads extension", () => {
 
         expect({
           tools: tools.filter((name) => name.startsWith("threads_")).toSorted(),
+          choices,
+          noThread,
           listed: listed.isError,
           refused,
           sent: sent.isError,
@@ -645,15 +676,29 @@ describe("the threads extension", () => {
           tools: [
             "threads_create",
             "threads_diff",
-            "threads_get",
             "threads_interrupt",
             "threads_list",
             "threads_providers",
+            "threads_read",
             "threads_removeWorktree",
             "threads_respond",
             "threads_rollback",
             "threads_send",
           ],
+          choices: {
+            create: {
+              required: ["instanceId", "model"],
+              model: "The `slug` of one of that agent's `models` from threads.providers.",
+            },
+            send: {
+              required: ["instanceId", "model"],
+              model: "The `slug` of one of that agent's `models` from threads.providers.",
+            },
+          },
+          noThread: {
+            text: "threads.read failed: Pass threadId: only a thread's own agent can leave it out.",
+            isError: true,
+          },
           listed: false,
           refused: {
             text: "threads.send needs the auto-accept-edits level; this caller has read-only.",
@@ -748,6 +793,66 @@ describe("the threads extension", () => {
     },
   );
 
+  it(
+    "reads a long thread over MCP within Claude Code's result budget, and says how to read the rest",
+    SLOW,
+    async () => {
+      const threadId = await run(
+        Effect.gen(function* () {
+          const created = yield* createThread;
+          for (const ordinal of [1, 2, 3, 4]) {
+            yield* send(created, `Turn ${ordinal}`);
+            const { turn } = yield* nextTurn;
+            yield* invoke("scripted.text", {
+              turn,
+              itemId: `answer-${ordinal}`,
+              text: `${ordinal}`.repeat(12_000),
+              completed: true,
+            });
+            yield* complete(turn);
+          }
+          return created;
+        }),
+      );
+      const reader = await agent("read-only");
+      try {
+        const read = async (input: object) => {
+          const { text } = await reader.call("threads_read", { threadId, ...input });
+          return {
+            bytes: Buffer.byteLength(text, "utf8"),
+            result: JSON.parse(text) as {
+              items: ReadonlyArray<{ text: string | null; textTruncated: boolean }>;
+              earlierPosition: number | null;
+              note?: string;
+            },
+          };
+        };
+        const latest = await read({ limit: 100, maxCharsPerItem: 20_000 });
+        const older = await read({
+          beforePosition: latest.result.earlierPosition,
+          limit: 100,
+          maxCharsPerItem: 20_000,
+        });
+        const firstChars = (page: typeof latest) =>
+          page.result.items.map((item) => item.text?.slice(0, 6));
+
+        expect({
+          withinBudget: latest.bytes <= 30_000 && older.bytes <= 30_000,
+          latest: firstChars(latest),
+          note: latest.result.note,
+          older: firstChars(older).slice(-2),
+        }).toEqual({
+          withinBudget: true,
+          latest: ["Turn 3", "333333", "Turn 4", "444444"],
+          note: "Older items: read again with `beforePosition` set to `earlierPosition`.",
+          older: ["Turn 2", "222222"],
+        });
+      } finally {
+        reader.kill();
+      }
+    },
+  );
+
   it("takes a thread's folder only as an absolute path to a folder, one project however it is spelled", async () => {
     const result = await run(
       Effect.gen(function* () {
@@ -793,17 +898,18 @@ describe("the threads extension", () => {
 
       const agent = await connect(own.mcp.url, own.mcp.authorization);
       const tools = await agent.tools();
-      const listed = JSON.parse((await agent.call("threads_list", {})).text) as {
-        threads: ReadonlyArray<{ id: string }>;
+      const listed = JSON.parse((await agent.call("threads_list", { limit: 100 })).text) as {
+        threads: ReadonlyArray<{ threadId: string }>;
       };
-      const read = JSON.parse(
-        (await agent.call("threads_get", { threadId: own.threadId })).text,
-      ) as { projection: { thread: { title: string } } };
-      const sent = await agent.call("threads_send", {
-        threadId: own.threadId,
-        text: "From my own agent",
-        dispatchMode: { type: "queue_after_active" },
-      });
+      const read = JSON.parse((await agent.call("threads_read", {})).text) as {
+        thread: { threadId: string; title: string };
+      };
+      const sent = JSON.parse(
+        (await agent.call("threads_send", { text: "From my own agent", mode: "queue" })).text,
+      ) as Sent;
+      const personRefused = await run(
+        refusalOf(invoke("threads.send", { text: "From nobody's thread" })),
+      );
       const elsewhere = await agent.call("threads_send", {
         threadId: other.threadId,
         text: "From another thread's agent",
@@ -811,14 +917,22 @@ describe("the threads extension", () => {
       const readOnly = await (
         await connect(reading.mcp.url, reading.mcp.authorization)
       ).call("threads_send", { threadId: reading.threadId, text: "Hello" });
-      const queued = await run(
+      const next = await run(
         Effect.gen(function* () {
           yield* complete(own.turn);
-          const next = yield* nextTurn;
-          yield* complete(next.turn);
+          return yield* nextTurn;
+        }),
+      );
+      const interrupted = JSON.parse((await agent.call("threads_interrupt", {})).text) as {
+        runId: string;
+        status: string;
+      };
+      await run(
+        Effect.gen(function* () {
+          const thread = yield* watchThread(own.threadId);
+          yield* thread.waitFor(runEnded(next.runId, "interrupted"));
           yield* complete(other.turn);
           yield* complete(reading.turn);
-          return next.text;
         }),
       );
 
@@ -839,11 +953,13 @@ describe("the threads extension", () => {
       expect({
         tools: tools.filter((name) => name.startsWith("threads_")).length,
         listed: [own, other, reading].every((turn) =>
-          listed.threads.some((thread) => thread.id === turn.threadId),
+          listed.threads.some((thread) => thread.threadId === turn.threadId),
         ),
-        title: read.projection.thread.title,
-        sent: sent.isError,
-        queued: queued.endsWith("From my own agent"),
+        read: { threadId: read.thread.threadId, title: read.thread.title },
+        sent: { delivery: sent.delivery, isNext: sent.runId === next.runId },
+        queued: next.text.endsWith("From my own agent"),
+        interrupted: { status: interrupted.status, isNext: interrupted.runId === next.runId },
+        personRefused,
         elsewhere,
         readOnly,
         names: own.instructions.includes("The `ade` MCP server in this session"),
@@ -851,9 +967,11 @@ describe("the threads extension", () => {
       }).toEqual({
         tools: 10,
         listed: true,
-        title: "Own thread",
-        sent: false,
+        read: { threadId: own.threadId, title: "Own thread" },
+        sent: { delivery: "queued", isNext: true },
         queued: true,
+        interrupted: { status: "interrupt_requested", isNext: true },
+        personRefused: "Pass threadId: only a thread's own agent can leave it out.",
         elsewhere: {
           text: `threads.send failed: The agent of thread ${own.threadId} can act only on its own thread, not on ${other.threadId}.`,
           isError: true,
@@ -1625,6 +1743,9 @@ const agent = async (level: string) => {
   );
   return {
     tools: async () => ((await request("tools/list")).result?.tools ?? []).map((tool) => tool.name),
+    inputSchema: async (name: string) =>
+      ((await request("tools/list")).result?.tools ?? []).find((tool) => tool.name === name)
+        ?.inputSchema,
     call: async (name: string, input: object) => {
       const reply = await request("tools/call", { name, arguments: input });
       return { text: reply.result?.content?.[0]?.text ?? "", isError: reply.result?.isError };
@@ -1633,10 +1754,18 @@ const agent = async (level: string) => {
   };
 };
 
+interface JsonSchema {
+  readonly type?: string;
+  readonly description?: string;
+  readonly required?: ReadonlyArray<string>;
+  readonly properties?: Readonly<Record<string, JsonSchema>>;
+  readonly anyOf?: ReadonlyArray<JsonSchema>;
+}
+
 interface McpReply {
   readonly id?: number;
   readonly result?: {
-    readonly tools?: ReadonlyArray<{ readonly name: string }>;
+    readonly tools?: ReadonlyArray<{ readonly name: string; readonly inputSchema?: JsonSchema }>;
     readonly content?: ReadonlyArray<{ readonly text: string }>;
     readonly isError?: boolean;
   };

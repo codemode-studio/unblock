@@ -4,15 +4,22 @@ import * as NodePath from "node:path";
 
 import { AccessLevel, type Caller } from "@ade/contracts/caller";
 import {
+  clampedPositiveInt,
   CommandId,
   MessageId,
+  ModelSelection,
   NonNegativeInt,
   OrchestrationGetTurnDiffResult,
   OrchestrationV2Command,
   OrchestrationV2DispatchCommandResult,
+  OrchestrationV2RunStatus,
   OrchestrationV2ThreadDetailSnapshot,
-  OrchestrationV2ThreadShellSnapshot,
+  OrchestratorMcpThreadInterruptResult,
+  OrchestratorMcpThreadReadInput,
+  OrchestratorMcpThreadSendResult,
   PositiveInt,
+  ProviderOptionSelections,
+  RunId,
   type RuntimeMode,
   ThreadId,
   TrimmedNonEmptyString,
@@ -25,10 +32,13 @@ import { THREAD_HISTORY_SNAPSHOT_ROW_LIMIT } from "@ade/orchestration/orchestrat
 import { buildBoundedThreadStreamSnapshot } from "@ade/orchestration/orchestration-v2/ThreadStream";
 import { userFacingDispatchErrorMessage } from "@ade/orchestration/orchestration-v2/UserFacingErrors";
 import { Command } from "@ade/sdk";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import * as SchemaTransformation from "effect/SchemaTransformation";
 
 import * as Provider from "./Provider.ts";
+import * as ThreadRead from "./threadRead.ts";
 
 type Member = (typeof OrchestrationV2Command.members)[number];
 type MemberOf<T extends string> = Extract<
@@ -57,15 +67,27 @@ const RuntimeRequestRespond = fieldsOf(
     member.fields.type.literal === "runtime-request.respond",
 );
 
+const AgentModelSelection = Schema.Struct({
+  instanceId: Schema.String.annotate({ description: "An agent's `id` from threads.providers." }),
+  model: Schema.String.annotate({
+    description: "The `slug` of one of that agent's `models` from threads.providers.",
+  }),
+  options: Schema.optional(Schema.NullOr(ProviderOptionSelections)),
+}).pipe(Schema.decodeTo(ModelSelection, SchemaTransformation.passthrough({ strict: false })));
+
+const OwnThreadId = Schema.optional(
+  ThreadId.annotate({ description: "Omit threadId for this thread." }),
+);
+
 const Create = Command.make("threads.create", {
   title: "Start a thread",
   description:
-    "Creates a thread that works on a folder with an agent and model. In a Git repository it gets its own worktree on a new branch unless workspace says folder. Send it a message with threads.send.",
+    "Creates a thread that works on a folder with an agent and model from threads.providers. In a Git repository it gets its own worktree on a new branch unless workspace says folder. Send it a message with threads.send.",
   access: "write",
   expose: ["palette", "cli", "agent"],
   input: Schema.Struct({
     folder: TrimmedNonEmptyString,
-    modelSelection: ThreadCreate.modelSelection,
+    modelSelection: AgentModelSelection,
     accessMode: ThreadCreate.runtimeMode,
     title: Schema.optional(ThreadCreate.title),
     workspace: Schema.optional(ThreadWorkspaces.Workspace),
@@ -81,10 +103,10 @@ const Create = Command.make("threads.create", {
 const Diff = Command.make("threads.diff", {
   title: "Read a thread's changes",
   description:
-    "The patch one turn made, or with no turn, everything the thread changed since it started.",
+    "The patch one turn made, or with no turn, everything the thread changed since it started. Omit threadId for this thread.",
   access: "read",
   expose: ["palette", "cli", "agent"],
-  input: Schema.Struct({ threadId: ThreadId, turn: Schema.optional(PositiveInt) }),
+  input: Schema.Struct({ threadId: OwnThreadId, turn: Schema.optional(PositiveInt) }),
   output: OrchestrationGetTurnDiffResult,
 });
 
@@ -126,38 +148,47 @@ const RemoveWorktree = Command.make("threads.removeWorktree", {
 const Send = Command.make("threads.send", {
   title: "Send a message to a thread",
   description:
-    "Starts a run, or queues behind the active one. A dispatchMode of steer_active or restart_active names the run to steer or restart.",
+    "Sends a message to a thread and says whether it started a run, queued or steered. mode auto (the default) starts a run on an idle thread, and steers a running one when its agent can be steered or queues; queue waits for the running run to end; steer and restart need a running run. Omit threadId for this thread, and modelSelection to keep its model.",
   access: "write",
   expose: ["palette", "cli", "agent"],
   input: Schema.Struct({
-    threadId: MessageDispatch.threadId,
+    threadId: OwnThreadId,
     text: MessageDispatch.text,
-    modelSelection: MessageDispatch.modelSelection,
-    dispatchMode: Schema.optional(MessageDispatch.dispatchMode),
+    modelSelection: Schema.optional(AgentModelSelection),
+    mode: Schema.optional(Schema.Literals(["auto", "queue", "steer", "restart"])),
   }),
-  output: OrchestrationV2DispatchCommandResult,
+  output: Schema.Struct({
+    threadId: ThreadId,
+    messageId: MessageId,
+    runId: RunId,
+    status: OrchestrationV2RunStatus,
+    delivery: OrchestratorMcpThreadSendResult.fields.delivery,
+    sequence: OrchestrationV2DispatchCommandResult.fields.sequence,
+  }),
 });
 
 const Interrupt = Command.make("threads.interrupt", {
   title: "Stop a run",
+  description:
+    "Stops a thread's running run, or the run runId names. When nothing is running it does nothing and says no_active_run. Omit threadId for this thread.",
   access: "write",
   expose: ["palette", "cli", "agent"],
   input: Schema.Struct({
-    threadId: RunInterrupt.threadId,
-    runId: RunInterrupt.runId,
+    threadId: OwnThreadId,
+    runId: Schema.optional(RunId),
     reason: RunInterrupt.reason,
   }),
-  output: OrchestrationV2DispatchCommandResult,
+  output: OrchestratorMcpThreadInterruptResult,
 });
 
 const Respond = Command.make("threads.respond", {
   title: "Answer an agent's request",
   description:
-    "Approves or declines a request, or answers a question, that an agent is waiting on.",
+    "Approves or declines a request, or answers a question, that an agent is waiting on. threads.read lists the ids under pendingRequestIds.",
   access: "destructive",
   expose: ["palette", "cli", "agent"],
   input: Schema.Struct({
-    threadId: RuntimeRequestRespond.threadId,
+    threadId: OwnThreadId,
     requestId: RuntimeRequestRespond.requestId,
     decision: RuntimeRequestRespond.decision,
     feedback: RuntimeRequestRespond.feedback,
@@ -168,24 +199,57 @@ const Respond = Command.make("threads.respond", {
 
 const List = Command.make("threads.list", {
   title: "List threads",
+  description:
+    "Lists the active threads, most recently updated first, with whether each waits for input. Page with cursor; read one with threads.read.",
   access: "read",
   expose: ["palette", "cli", "agent"],
-  input: Schema.Struct({}),
-  output: OrchestrationV2ThreadShellSnapshot,
+  input: Schema.Struct({
+    cursor: Schema.optional(NonNegativeInt),
+    limit: Schema.optional(clampedPositiveInt(100)).annotate({
+      description: `Default ${ThreadRead.DEFAULT_LIST_LIMIT}, max 100.`,
+    }),
+  }),
+  output: Schema.Struct({
+    threads: Schema.Array(ThreadRead.ThreadListItem),
+    nextCursor: Schema.NullOr(NonNegativeInt),
+    total: NonNegativeInt,
+  }),
+});
+
+const Read = Command.make("threads.read", {
+  title: "Read a thread",
+  description:
+    "A thread, its recent runs and its latest items, cut to fit an agent's context. view messages (the default) or activity (every item). Older items: beforePosition set to earlierPosition; from the start: afterPosition -1, then nextPosition. Cut-off text: itemId with textOffset set to nextTextOffset. Omit threadId for this thread.",
+  access: "read",
+  expose: ["cli", "agent"],
+  input: Schema.Struct({
+    threadId: OwnThreadId,
+    view: OrchestratorMcpThreadReadInput.fields.view,
+    beforePosition: OrchestratorMcpThreadReadInput.fields.beforePosition,
+    afterPosition: OrchestratorMcpThreadReadInput.fields.afterPosition,
+    itemId: OrchestratorMcpThreadReadInput.fields.itemId,
+    textOffset: OrchestratorMcpThreadReadInput.fields.textOffset,
+    limit: OrchestratorMcpThreadReadInput.fields.limit,
+    runLimit: OrchestratorMcpThreadReadInput.fields.runLimit,
+    maxCharsPerItem: OrchestratorMcpThreadReadInput.fields.maxCharsPerItem,
+  }),
+  output: ThreadRead.ThreadReadResult,
 });
 
 const Get = Command.make("threads.get", {
-  title: "Read a thread",
-  description: "The thread with its latest history; the threads.thread stream follows it live.",
+  title: "Read a thread in full",
+  description:
+    "The thread's detail snapshot with its latest history, as the threads.thread stream starts; threads.read is the form that fits an agent's context.",
   access: "read",
-  expose: ["palette", "cli", "agent"],
+  expose: ["palette", "cli"],
   input: Schema.Struct({ threadId: ThreadId }),
   output: OrchestrationV2ThreadDetailSnapshot,
 });
 
 const Providers = Command.make("threads.providers", {
   title: "List agents",
-  description: "The agents a thread can run, and why one that is not available cannot.",
+  description:
+    "The agents a thread can run, and why one that is not available cannot. A model choice is an agent's id as instanceId and one of its models' slug as model.",
   access: "read",
   expose: ["palette", "cli", "agent"],
   input: Schema.Struct({}),
@@ -218,6 +282,14 @@ const ownThread = (caller: Caller, threadId: ThreadId) =>
     : refuse(
         `The agent of thread ${caller.thread} can act only on its own thread, not on ${threadId}.`,
       );
+
+/** The thread a call names, or the caller's own thread when it names none. */
+const threadOf = (caller: Caller, threadId: ThreadId | undefined) =>
+  threadId !== undefined
+    ? Effect.succeed(threadId)
+    : caller.thread !== undefined
+      ? Effect.succeed(ThreadId.make(caller.thread))
+      : refuse("Pass threadId: only a thread's own agent can leave it out.");
 
 const rank = (level: AccessLevel) => AccessLevel.literals.indexOf(level);
 
@@ -277,17 +349,18 @@ export const register = Effect.fnUntraced(function* (agents: Agents) {
         );
       }),
     );
-  const modeOf = (threadId: ThreadId) =>
-    projections.getThread(threadId).pipe(
-      Effect.map((thread) => thread.runtimeMode),
-      Effect.mapError(failure),
-    );
+  const threadRecord = (threadId: ThreadId) =>
+    projections.getThread(threadId).pipe(Effect.mapError(failure));
   /** Driving a thread's agent takes at least the access the thread gives it. */
   const mayDrive = (caller: Caller, threadId: ThreadId, doing: string) =>
     ownThread(caller, threadId).pipe(
-      Effect.andThen(modeOf(threadId)),
-      Effect.flatMap((mode) =>
-        atLeast(caller, mode, `Thread ${threadId} runs at ${mode}, so ${doing}`),
+      Effect.andThen(threadRecord(threadId)),
+      Effect.tap((thread) =>
+        atLeast(
+          caller,
+          thread.runtimeMode,
+          `Thread ${threadId} runs at ${thread.runtimeMode}, so ${doing}`,
+        ),
       ),
     );
   const dispatch = (command: Parameters<typeof threads.dispatch>[0]) =>
@@ -322,49 +395,167 @@ export const register = Effect.fnUntraced(function* (agents: Agents) {
   );
 
   yield* Command.handle(Send, (input, caller) =>
-    mayDrive(caller, input.threadId, "sending to it").pipe(
-      Effect.andThen(
-        dispatch({
-          type: "message.dispatch",
-          ...provenance(caller),
-          ...(caller.thread === undefined ? {} : { senderThreadId: ThreadId.make(caller.thread) }),
+    Effect.gen(function* () {
+      const threadId = yield* threadOf(caller, input.threadId);
+      const thread = yield* mayDrive(caller, threadId, "sending to it");
+      const messageId = MessageId.make(newId("message"));
+      const sent = yield* threads
+        .sendToThread({
+          projectId: thread.projectId,
           commandId: CommandId.make(newId("command")),
-          threadId: input.threadId,
-          messageId: MessageId.make(newId("message")),
+          threadId,
+          messageId,
+          ...(caller.thread === undefined ? {} : { senderThreadId: ThreadId.make(caller.thread) }),
           text: input.text,
           attachments: [],
           ...(input.modelSelection === undefined ? {} : { modelSelection: input.modelSelection }),
-          dispatchMode: input.dispatchMode ?? { type: "start_immediately" },
-        }),
-      ),
-    ),
+          mode: input.mode ?? "auto",
+          ...provenance(caller),
+        })
+        .pipe(Effect.mapError(failure));
+      return {
+        threadId,
+        messageId,
+        runId: sent.run.id,
+        status: sent.run.status,
+        delivery: sent.delivery,
+        sequence: sent.dispatch.sequence,
+      };
+    }),
   );
 
   yield* Command.handle(Interrupt, (input, caller) =>
-    ownThread(caller, input.threadId).pipe(
-      Effect.andThen(
-        dispatch({ type: "run.interrupt", commandId: CommandId.make(newId("command")), ...input }),
-      ),
-    ),
-  );
-
-  yield* Command.handle(Respond, (input, caller) =>
-    (caller.thread === input.threadId
-      ? refuse(`An agent cannot answer its own thread's requests; the person using ADE does.`)
-      : mayDrive(caller, input.threadId, "answering its requests")
-    ).pipe(
-      Effect.andThen(
-        dispatch({
-          type: "runtime-request.respond",
+    Effect.gen(function* () {
+      const threadId = yield* threadOf(caller, input.threadId);
+      yield* ownThread(caller, threadId);
+      const thread = yield* threadRecord(threadId);
+      const result = yield* threads
+        .interruptThread({
+          projectId: thread.projectId,
           commandId: CommandId.make(newId("command")),
-          ...input,
-        }),
-      ),
+          threadId,
+          ...(input.runId === undefined ? {} : { runId: input.runId }),
+          ...(input.reason === undefined ? {} : { reason: input.reason }),
+        })
+        .pipe(Effect.mapError(failure));
+      switch (result.type) {
+        case "no_active_run":
+          return { threadId, runId: null, status: "no_active_run" } as const;
+        case "already_terminal":
+          return { threadId, runId: result.run.id, status: result.run.status };
+        case "interrupt_requested":
+          return { threadId, runId: result.run.id, status: "interrupt_requested" } as const;
+      }
+    }),
+  );
+
+  yield* Command.handle(Respond, ({ threadId: named, ...input }, caller) =>
+    Effect.gen(function* () {
+      const threadId = yield* threadOf(caller, named);
+      yield* caller.thread === threadId
+        ? refuse(`An agent cannot answer its own thread's requests; the person using ADE does.`)
+        : mayDrive(caller, threadId, "answering its requests");
+      return yield* dispatch({
+        type: "runtime-request.respond",
+        commandId: CommandId.make(newId("command")),
+        threadId,
+        ...input,
+      });
+    }),
+  );
+
+  yield* Command.handle(List, ({ cursor = 0, limit = ThreadRead.DEFAULT_LIST_LIMIT }) =>
+    threads.getShellSnapshot({ location: "active" }).pipe(
+      Effect.mapError(failure),
+      Effect.map(({ threads: shells }) => {
+        const newestFirst = shells.toSorted(
+          (left, right) =>
+            DateTime.toEpochMillis(right.updatedAt) - DateTime.toEpochMillis(left.updatedAt) ||
+            right.id.localeCompare(left.id),
+        );
+        const end = cursor + limit;
+        return {
+          threads: newestFirst.slice(cursor, end).map(ThreadRead.listItem),
+          nextCursor: end < newestFirst.length ? end : null,
+          total: newestFirst.length,
+        };
+      }),
     ),
   );
 
-  yield* Command.handle(List, () =>
-    threads.getShellSnapshot({ location: "active" }).pipe(Effect.mapError(failure)),
+  yield* Command.handle(Read, (input, caller) =>
+    Effect.gen(function* () {
+      const threadId = yield* threadOf(caller, input.threadId);
+      const shell = yield* threads.getThreadShell(threadId).pipe(Effect.mapError(failure));
+      if (shell === null || shell.deletedAt !== null) {
+        return yield* refuse(`There is no thread ${threadId}.`);
+      }
+      const runLimit = input.runLimit ?? ThreadRead.DEFAULT_RUN_LIMIT;
+      const target = { projectId: shell.projectId, threadId };
+      const [records, runCount] = yield* Effect.all([
+        threads.getProjectThreadRecords(target, ["runs", "runtimeRequests"], {
+          latestRunLimit: runLimit,
+          runStatuses: ThreadManagementService.ACTIVE_RUN_STATUSES,
+          runtimeRequestStatuses: ["pending"],
+        }),
+        threads.getRunCount(threadId),
+      ]).pipe(Effect.mapError(failure));
+      const { providerTurns } = yield* threads
+        .getProjectThreadRecords(target, ["providerTurns"], {
+          providerTurnAttemptIds: records.runs.flatMap((run) => run.activeAttemptId ?? []),
+        })
+        .pipe(Effect.mapError(failure));
+      const newestFirst = input.beforePosition !== undefined || input.afterPosition === undefined;
+      const timeline = yield* threads
+        .getTimelinePage(threadId, {
+          ...(input.afterPosition === undefined ? {} : { afterPosition: input.afterPosition }),
+          ...(newestFirst
+            ? { beforePosition: input.beforePosition ?? Number.POSITIVE_INFINITY }
+            : {}),
+          limit: input.limit ?? ThreadRead.DEFAULT_READ_LIMIT,
+          view: input.view ?? "messages",
+          ...(input.itemId === undefined ? {} : { itemId: input.itemId }),
+        })
+        .pipe(Effect.mapError(failure));
+      const messageIds = Map.groupBy(
+        timeline.items.flatMap((row) =>
+          row.item.type === "user_message" || row.item.type === "assistant_message"
+            ? [{ threadId: row.sourceThreadId, messageId: row.item.messageId }]
+            : [],
+        ),
+        (entry) => entry.threadId,
+      );
+      const messages = yield* Effect.forEach(
+        messageIds,
+        ([source, entries]) =>
+          threads
+            .getThreadRecords(source, ["messages"], {
+              messageIds: entries.map((entry) => entry.messageId),
+            })
+            .pipe(Effect.map((found) => found.messages)),
+        { concurrency: 1 },
+      ).pipe(Effect.mapError(failure));
+      return ThreadRead.readPage({
+        thread: ThreadRead.threadDetail({
+          shell,
+          runCount,
+          pendingRequestIds: records.runtimeRequests
+            .filter((request) => request.status === "pending")
+            .map((request) => request.id),
+        }),
+        recentRuns: records.runs
+          .toSorted((left, right) => right.ordinal - left.ordinal)
+          .slice(0, runLimit)
+          .map((run) => ThreadRead.threadRun(providerTurns, run)),
+        rows: timeline.items,
+        hasMore: timeline.hasMore,
+        hasEarlier: timeline.hasEarlier,
+        newestFirst,
+        maxChars: input.maxCharsPerItem ?? ThreadRead.DEFAULT_ITEM_MAX_CHARS,
+        ...(input.itemId === undefined ? {} : { textOffset: input.textOffset ?? 0 }),
+        messages: new Map(messages.flat().map((message) => [message.id, message])),
+      });
+    }),
   );
 
   yield* Command.handle(Get, ({ threadId }) =>
@@ -379,8 +570,9 @@ export const register = Effect.fnUntraced(function* (agents: Agents) {
 
   yield* Command.handle(Providers, () => agents.list);
 
-  yield* Command.handle(Diff, ({ threadId, turn }) =>
+  yield* Command.handle(Diff, ({ threadId: named, turn }, caller) =>
     Effect.gen(function* () {
+      const threadId = yield* threadOf(caller, named);
       if (turn !== undefined) {
         return yield* diffs.getTurnDiff({
           threadId,
@@ -403,8 +595,7 @@ export const register = Effect.fnUntraced(function* (agents: Agents) {
   yield* Command.handle(Rollback, ({ threadId, turn }, caller) =>
     Effect.gen(function* () {
       yield* notOwnAgent(caller, threadId, "roll back");
-      yield* mayDrive(caller, threadId, "rolling it back");
-      const thread = yield* projections.getThread(threadId).pipe(Effect.mapError(failure));
+      const thread = yield* mayDrive(caller, threadId, "rolling it back");
       if (!(yield* workspaces.ownsWorktree(thread))) {
         return yield* refuse(
           `Thread ${threadId} works in its project folder, not in a worktree ADE made for it, so its files cannot be rolled back.`,

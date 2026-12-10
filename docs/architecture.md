@@ -577,8 +577,10 @@ export class KernelRpcs extends RpcGroup.make(
 - **Inside a thread** the same rule holds with the thread's access mode as the
   level, and a child thread can never have a broader one than its parent.
   A command that takes a thread id decides whether a thread's agent may name
-  another thread: `threads.get` and `threads.list` read any thread, while
-  `threads.send`, `interrupt` and `respond` take only the caller's own.
+  another thread: `threads.read`, `threads.list` and `threads.diff` read any
+  thread, while `threads.send`, `interrupt` and `respond` take only the
+  caller's own. A thread's agent leaves `threadId` out to mean its own
+  thread; any other caller has to pass it.
 - **No caller hands an agent more access than it has.** For every caller,
   `threads.create` refuses an access mode above the caller's level, and
   `threads.send` and `threads.respond` refuse a thread whose access mode is
@@ -729,10 +731,24 @@ Upstream's own tests for the ported files run beside it.
   contributes as `agent-claude` does.
 - `extensions/threads` runs the orchestrator in its own data folder and
   defines `threads/provider`. Its commands are `threads.create`, `send`,
-  `interrupt`, `respond`, `list`, `get` and `providers`; its streams are
-  `threads.shell` and `threads.thread`, served through the ported stream and
-  wire modules, with sequences that survive a restart. `ade watch <stream>`
-  prints any stream in a terminal.
+  `interrupt`, `respond`, `list`, `read`, `get`, `providers`, `diff`,
+  `rollback` and `removeWorktree`; its streams are `threads.shell` and
+  `threads.thread`, served through the ported stream and wire modules, with
+  sequences that survive a restart. `ade watch <stream>` prints any stream in
+  a terminal.
+- `threads.send` goes through the ported `ThreadManagementService.sendToThread`
+  with a mode of `auto`, `queue`, `steer` or `restart`, and answers with the
+  run the message went to and whether it started, queued, steered or
+  restarted it. `threads.interrupt` with no run stops the running one and
+  answers `no_active_run` when nothing runs.
+- What an agent reads is sized for its context, as upstream's MCP tools are:
+  `threads.list` pages compact rows (ten by default), and `threads.read` gives
+  the thread, its recent runs and a page of its items cut to 30,000 bytes,
+  the size past which Claude Code saves a tool result to a file, and says how
+  to read the rest. `threads.get` is the full detail snapshot the
+  `threads.thread` stream starts with, for clients and the CLI; agents are
+  not offered it. A model choice is advertised as an agent's `instanceId` and
+  a model `slug`, both from `threads.providers`.
 - A contribution to `threads/provider` is a descriptor (name, driver,
   capabilities, whether it is available and why not, its models, the access
   modes it supports) and an Effect that builds the adapter with the runtime's
@@ -778,7 +794,7 @@ Upstream's own tests for the ported files run beside it.
   agent; removal is refused while the worktree has uncommitted changes or
   commits on no branch, unless `discardChanges` says to drop them. Reading
   is by level, acting is own-thread: any caller at `read` can read any
-  thread's diff, as with `threads.get`. There is no cleanup sweeper: a
+  thread's diff, as with `threads.read`. There is no cleanup sweeper: a
   thread removed without it leaves its worktree, branch and refs in the
   repository.
 - `extensions/agent-claude` contributes Claude Code through the ported
@@ -835,10 +851,10 @@ Two streams, as in T3 Code (`orchestration.subscribeShell` and
   a resend with the same id is answered from its receipt.
 - With no run active, it starts one. With a run active, it steers the agent if
   the provider can be steered, and queues otherwise. The user can also choose
-  queue, steer or restart.
+  queue, steer or restart. `threads.send` does the same with its `mode`.
 - Queued messages can be edited, reordered, cancelled, started now or turned
   into a steer.
-- `run.interrupt` stops the active run.
+- `run.interrupt` stops the active run; `threads.interrupt` reaches it.
 - Access mode (ask, accept edits, approve for me, full access) belongs to the
   thread, not to a message.
 - **Approvals and questions** are runtime requests: the provider asks, the

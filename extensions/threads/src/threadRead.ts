@@ -1,0 +1,366 @@
+// Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/mcp/OrchestratorMcpService.ts
+// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169: its thread read's text, paging and byte budget,
+// copied by hand because the rest of that file serves tools ADE does not have.
+// Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
+
+import {
+  idleCompactionOf,
+  IsoDateTime,
+  latestProviderTurnForAttempt,
+  NonNegativeInt,
+  type OrchestrationV2ConversationMessage,
+  type OrchestrationV2ProjectedTurnItem,
+  type OrchestrationV2ProviderTurn,
+  type OrchestrationV2Run,
+  OrchestrationV2ShellThreadStatus,
+  type OrchestrationV2ThreadShell,
+  type OrchestrationV2TurnItem,
+  OrchestratorMcpThreadRun,
+  OrchestratorMcpThreadTimelineItem,
+  ProviderInstanceId,
+  RunId,
+  RuntimeMode,
+  RuntimeRequestId,
+  ThreadId,
+} from "@ade/orchestration-contracts";
+import * as DateTime from "effect/DateTime";
+import * as Schema from "effect/Schema";
+
+export const DEFAULT_LIST_LIMIT = 10;
+export const DEFAULT_READ_LIMIT = 10;
+export const DEFAULT_RUN_LIMIT = 10;
+export const DEFAULT_ITEM_MAX_CHARS = 500;
+/** Claude Code saves MCP results over about 25k tokens to a file instead of showing them. */
+export const RESULT_MAX_BYTES = 30_000;
+
+const OLDER_NOTE = "Older items: read again with `beforePosition` set to `earlierPosition`.";
+const NEWER_NOTE = "Newer items: read again with `afterPosition` set to `nextPosition`.";
+const TRUNCATED_NOTE =
+  "Some items are cut off (`textTruncated`). For the rest, raise `maxCharsPerItem`, or read again with that `itemId` and `textOffset` set to its `nextTextOffset`.";
+
+export const ThreadListItem = Schema.Struct({
+  threadId: ThreadId,
+  title: Schema.String,
+  status: OrchestrationV2ShellThreadStatus,
+  latestRunId: Schema.NullOr(RunId),
+  providerInstanceId: ProviderInstanceId,
+  model: Schema.String,
+  accessMode: RuntimeMode,
+  waitingForInput: Schema.Boolean,
+  branch: Schema.NullOr(Schema.String),
+  worktreePath: Schema.NullOr(Schema.String),
+  itemCount: NonNegativeInt,
+  createdAt: IsoDateTime,
+  updatedAt: IsoDateTime,
+});
+export type ThreadListItem = typeof ThreadListItem.Type;
+
+export const ThreadDetail = Schema.Struct({
+  ...ThreadListItem.fields,
+  activeRunId: Schema.NullOr(RunId),
+  runCount: NonNegativeInt,
+  pendingRequestIds: Schema.optional(
+    Schema.Array(RuntimeRequestId).annotate({
+      description: "Approvals and questions the thread waits on; answer them with threads.respond.",
+    }),
+  ),
+});
+export type ThreadDetail = typeof ThreadDetail.Type;
+
+export const ThreadReadResult = Schema.Struct({
+  thread: ThreadDetail,
+  recentRuns: Schema.Array(OrchestratorMcpThreadRun),
+  items: Schema.Array(OrchestratorMcpThreadTimelineItem),
+  nextPosition: Schema.NullOr(NonNegativeInt),
+  hasMore: Schema.Boolean,
+  earlierPosition: Schema.NullOr(NonNegativeInt),
+  note: Schema.optional(Schema.String),
+});
+export type ThreadReadResult = typeof ThreadReadResult.Type;
+
+const iso = (dateTime: DateTime.Utc) => DateTime.formatIso(dateTime);
+
+const threadStatus = (shell: OrchestrationV2ThreadShell) => shell.activityRunStatus ?? shell.status;
+
+export const listItem = (shell: OrchestrationV2ThreadShell): ThreadListItem => ({
+  threadId: shell.id,
+  title: shell.title,
+  status: threadStatus(shell),
+  latestRunId: shell.latestRunId,
+  providerInstanceId: shell.modelSelection.instanceId,
+  model: shell.modelSelection.model,
+  accessMode: shell.runtimeMode,
+  waitingForInput: shell.pendingRuntimeRequest !== null,
+  branch: shell.branch,
+  worktreePath: shell.worktreePath,
+  itemCount: shell.visibleItemCount,
+  createdAt: iso(shell.createdAt),
+  updatedAt: iso(shell.updatedAt),
+});
+
+export const threadDetail = (input: {
+  readonly shell: OrchestrationV2ThreadShell;
+  readonly runCount: number;
+  readonly pendingRequestIds: ReadonlyArray<RuntimeRequestId>;
+}): ThreadDetail => ({
+  ...listItem(input.shell),
+  activeRunId: input.shell.activeRunId,
+  runCount: input.runCount,
+  ...(input.pendingRequestIds.length === 0 ? {} : { pendingRequestIds: input.pendingRequestIds }),
+});
+
+export const threadRun = (
+  providerTurns: ReadonlyArray<OrchestrationV2ProviderTurn>,
+  run: OrchestrationV2Run,
+): OrchestratorMcpThreadRun => ({
+  runId: run.id,
+  ordinal: run.ordinal,
+  status: run.status,
+  providerInstanceId: run.modelSelection.instanceId,
+  model: run.modelSelection.model,
+  executedModel: latestProviderTurnForAttempt(providerTurns, run.activeAttemptId)?.model ?? null,
+  requestedAt: iso(run.requestedAt),
+  startedAt: run.startedAt === null ? null : iso(run.startedAt),
+  completedAt: run.completedAt === null ? null : iso(run.completedAt),
+});
+
+const jsonText = (value: unknown) => {
+  try {
+    return JSON.stringify(value, null, 2);
+  } catch {
+    return String(value);
+  }
+};
+
+const lines = (parts: ReadonlyArray<string | undefined>) =>
+  parts.filter((line): line is string => line !== undefined).join("\n");
+
+const turnItemText = (item: OrchestrationV2TurnItem): string | null => {
+  switch (item.type) {
+    case "notification":
+      return lines([item.summary, item.detail]);
+    case "user_message":
+    case "assistant_message":
+    case "reasoning":
+      return item.text;
+    case "proposed_plan":
+      return item.markdown;
+    case "todo_list":
+      return lines([
+        item.explanation,
+        ...item.steps.map((step) => `[${step.status}] ${step.text}`),
+      ]);
+    case "user_input_request":
+      return item.questionAnswer === undefined
+        ? jsonText(item.questions)
+        : jsonText({ answers: item.questionAnswer.answers, questions: item.questions });
+    case "file_change":
+      return lines([
+        item.fileName,
+        item.additions === undefined && item.deletions === undefined
+          ? undefined
+          : `+${item.additions ?? 0} -${item.deletions ?? 0}`,
+        item.diffStr ?? item.newStr,
+      ]);
+    case "command_execution":
+      return lines([`$ ${item.input}`, item.output]);
+    case "file_search":
+      return jsonText({ pattern: item.pattern, results: item.results });
+    case "web_search":
+      return jsonText({ patterns: item.patterns, results: item.results });
+    case "approval_request":
+      return lines([item.prompt ?? item.requestKind, item.reason]);
+    case "checkpoint":
+      return jsonText(item.files);
+    case "run_interrupt_request":
+    case "run_interrupt_result":
+    case "system_notice":
+      return item.message;
+    case "error":
+      return item.failure.message;
+    case "compaction":
+      return item.summary ?? null;
+    case "handoff":
+      return item.summary ?? `${item.strategy} handoff to ${item.toProviderInstanceId}`;
+    case "fork":
+      return `Forked to thread ${item.targetThreadId}.`;
+    case "thread_created":
+      return `Created thread ${item.targetThreadId} with ${item.targetProviderInstanceId} (${item.targetModel}).`;
+    case "secret_request":
+      return `Asked the user for ${item.label}: ${item.secretStatus}.`;
+    case "feedback_request":
+      return `Asked the user to approve a ${item.preview.kind} report about ${item.preview.subject}: ${item.feedbackStatus}.`;
+    case "handoff_request":
+      return `Asked the user to move this thread${item.label === undefined ? "" : ` to ${item.label}`}: ${
+        item.failure === undefined
+          ? `${item.handoffStatus}.`
+          : `${item.handoffStatus}, but the move failed: ${item.failure}`
+      }`;
+    case "link_request":
+      return item.linkStatus === "linked"
+        ? `Linked ${item.linkedLabel ?? item.url ?? "an environment"} (${item.linkedAccess}).`
+        : `Asked the user to link ${item.url ?? "an environment"}: ${item.linkStatus}.`;
+    case "subagent":
+      return item.result ?? item.progress ?? item.prompt;
+    case "dynamic_tool":
+      return jsonText({ toolName: item.toolName, input: item.input, output: item.output });
+  }
+};
+
+/** A cut inside a surrogate pair would leave half an emoji on each page. */
+const textPageEnd = (text: string | null, offset: number, maxChars: number) => {
+  const end = offset + maxChars;
+  if (text === null || end >= text.length) return end;
+  const last = text.charCodeAt(end - 1);
+  if (last < 0xd800 || last > 0xdbff) return end;
+  return end - 1 > offset ? end - 1 : end + 1;
+};
+
+const textPageStart = (text: string | null, offset: number) => {
+  if (text === null || offset <= 0 || offset >= text.length) return offset;
+  const code = text.charCodeAt(offset);
+  const previous = text.charCodeAt(offset - 1);
+  return code >= 0xdc00 && code <= 0xdfff && previous >= 0xd800 && previous <= 0xdbff
+    ? offset - 1
+    : offset;
+};
+
+interface ItemInput {
+  readonly row: OrchestrationV2ProjectedTurnItem;
+  readonly maxChars: number;
+  readonly textOffset?: number;
+  readonly messages: ReadonlyMap<string, OrchestrationV2ConversationMessage>;
+}
+
+const timelineItem = (input: ItemInput): OrchestratorMcpThreadTimelineItem => {
+  const text = turnItemText(input.row.item);
+  const offset = textPageStart(text, input.textOffset ?? 0);
+  const end = textPageEnd(text, offset, input.maxChars);
+  const textTruncated = text !== null && text.length > end;
+  const messageId =
+    input.row.item.type === "user_message" || input.row.item.type === "assistant_message"
+      ? input.row.item.messageId
+      : null;
+  const message = messageId === null ? undefined : input.messages.get(messageId);
+  return {
+    position: input.row.position,
+    visibility: input.row.visibility,
+    sourceThreadId: input.row.sourceThreadId,
+    itemId: input.row.sourceItemId,
+    ...(input.row.item.type === "subagent" ? { subagentId: input.row.item.subagentId } : {}),
+    runId: input.row.item.runId,
+    messageId,
+    createdBy:
+      message === undefined ? null : idleCompactionOf(message) ? "system" : message.createdBy,
+    creationSource: message?.creationSource ?? null,
+    ...(message?.senderThreadId === undefined ? {} : { senderThreadId: message.senderThreadId }),
+    type: input.row.item.type,
+    status: input.row.item.status,
+    title: input.row.item.title,
+    text: text === null ? null : text.slice(offset, end),
+    textTruncated,
+    nextTextOffset: textTruncated ? end : null,
+    updatedAt: iso(input.row.item.updatedAt),
+  };
+};
+
+const jsonBytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value), "utf8");
+
+/** The longest length in [low, high] that `fits`, or `low - 1`. */
+const longestFitting = (low: number, high: number, fits: (length: number) => boolean) => {
+  let best = low - 1;
+  while (low <= high) {
+    const middle = Math.floor((low + high) / 2);
+    if (fits(middle)) {
+      best = middle;
+      low = middle + 1;
+    } else {
+      high = middle - 1;
+    }
+  }
+  return best;
+};
+
+/** The item with its text cut, and an oversized title too, until its JSON fits `maxBytes`. */
+const timelineItemWithin = (input: ItemInput, maxBytes: number) => {
+  const longestText = (title: string | null) => {
+    const withText = (maxChars: number) => ({ ...timelineItem({ ...input, maxChars }), title });
+    const chars = longestFitting(2, input.maxChars - 1, (n) => jsonBytes(withText(n)) <= maxBytes);
+    return withText(Math.max(chars, 1));
+  };
+  const item = longestText(input.row.item.title);
+  const title = item.title;
+  if (title === null || jsonBytes(item) <= maxBytes) return item;
+  const cutTitle = (chars: number) =>
+    title.slice(0, chars === 0 ? 0 : textPageEnd(title, 0, chars));
+  const titleChars = longestFitting(
+    1,
+    title.length - 1,
+    (n) => jsonBytes({ ...item, title: cutTitle(n) }) <= maxBytes / 2,
+  );
+  return longestText(cutTitle(Math.max(titleChars, 0)));
+};
+
+/**
+ * One page of a thread's items that fits RESULT_MAX_BYTES with the thread and its runs,
+ * read from the end the caller pages toward. A page that does not fit keeps the items
+ * nearest that end and says where the rest begin.
+ */
+export const readPage = (input: {
+  readonly thread: ThreadDetail;
+  readonly recentRuns: ReadonlyArray<OrchestratorMcpThreadRun>;
+  readonly rows: ReadonlyArray<OrchestrationV2ProjectedTurnItem>;
+  readonly hasMore: boolean;
+  readonly hasEarlier: boolean;
+  readonly newestFirst: boolean;
+  readonly maxChars: number;
+  readonly textOffset?: number;
+  readonly messages: ReadonlyMap<string, OrchestrationV2ConversationMessage>;
+}): ThreadReadResult => {
+  const envelope = {
+    thread: input.thread,
+    recentRuns: input.recentRuns,
+    items: [],
+    nextPosition: null,
+    hasMore: false,
+    earlierPosition: null,
+    note: [OLDER_NOTE, NEWER_NOTE, TRUNCATED_NOTE].join(" "),
+  };
+  const budget = Math.max(RESULT_MAX_BYTES - jsonBytes(envelope), RESULT_MAX_BYTES / 2);
+  const inputs = input.rows.map((row) => ({
+    row,
+    maxChars: input.maxChars,
+    messages: input.messages,
+    ...(input.textOffset === undefined ? {} : { textOffset: input.textOffset }),
+  }));
+  const kept: Array<OrchestratorMcpThreadTimelineItem> = [];
+  let bytes = 0;
+  for (const each of input.newestFirst ? inputs.toReversed() : inputs) {
+    const item = timelineItem(each);
+    bytes += jsonBytes(item) + (kept.length === 0 ? 0 : 1);
+    if (bytes <= budget) {
+      kept.push(item);
+      continue;
+    }
+    if (kept.length === 0) kept.push(timelineItemWithin(each, budget));
+    break;
+  }
+  const items = input.newestFirst ? kept.toReversed() : kept;
+  const start = input.newestFirst ? inputs.length - items.length : 0;
+  const hasMore = input.hasMore || (!input.newestFirst && items.length < inputs.length);
+  const earlierPosition = input.hasEarlier || start > 0 ? (items[0]?.position ?? null) : null;
+  const notes = [
+    earlierPosition === null ? undefined : OLDER_NOTE,
+    hasMore ? NEWER_NOTE : undefined,
+    items.some((item) => item.textTruncated) ? TRUNCATED_NOTE : undefined,
+  ].filter((note) => note !== undefined);
+  return {
+    thread: input.thread,
+    recentRuns: input.recentRuns,
+    items,
+    nextPosition: items.at(-1)?.position ?? null,
+    hasMore,
+    earlierPosition,
+    ...(notes.length === 0 ? {} : { note: notes.join(" ") }),
+  };
+};
