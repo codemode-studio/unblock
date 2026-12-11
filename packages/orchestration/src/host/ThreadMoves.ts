@@ -18,10 +18,13 @@ import {
   type OrchestratorMcpImportedMessage,
   type OrchestratorMcpThreadImportInput,
   type ProjectId,
+  type RepositoryIdentity,
   type RunId,
   type RuntimeMode,
   ThreadId,
 } from "@unblock/orchestration-contracts";
+import { isSshRemoteUrl } from "@unblock/orchestration-shared/sourceControl";
+import { parseGitRemoteHost } from "@unblock/source-control-core/shared/definition";
 import * as KeyedLock from "@unblock/orchestration-shared/KeyedLock";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -36,6 +39,7 @@ import type * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import type * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import type * as HandoffGit from "../peer/handoff/HandoffGit.ts";
 import type * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
+import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 import type * as ThreadWorkspaces from "./ThreadWorkspaces.ts";
 
 export const CHUNK_BYTES = 160 * 1024;
@@ -232,6 +236,8 @@ export interface Place {
   readonly cwd: string;
   /** The repository's key there, or null without a remote. */
   readonly repository: string | null;
+  /** The remote another machine clones it from, without credentials or an SSH host alias; null without a remote. */
+  readonly url: string | null;
   readonly folderInRepository: string;
   readonly name: string;
 }
@@ -468,6 +474,8 @@ export interface HandoffOption {
   readonly usable: boolean;
   readonly reason?: string;
   readonly targets: ReadonlyArray<Target>;
+  /** The repository the machine has no checkout of, and where it can clone it from. */
+  readonly missing?: { readonly repository: string; readonly url: string };
   readonly sends: string;
   readonly stays: string;
 }
@@ -516,8 +524,15 @@ const linkProblem = (link: Link) =>
     ? `${link.name}'s link is ${link.level} there, so nothing can be moved over it.`
     : undefined);
 
-const noTarget = (link: Link, repository: string) =>
-  `${link.name} has no checkout of ${repository} in a folder it knows. Start a thread in that repository there once, or add its folder to threads.linkFolders there. Cloning it from here comes later.`;
+const noTarget = (
+  link: Link,
+  place: { readonly repository: string; readonly url: string | null },
+) => {
+  const url = place.url ?? "<its URL>";
+  return link.level === "full-access"
+    ? `${link.name} has no checkout of ${place.repository}. Clone it there with \`un run machines.call --input '${JSON.stringify({ machine: link.name, command: "threads.clone", input: { url } })}'\`, then move the thread again.`
+    : `${link.name} has no checkout of ${place.repository} in a folder this link may use, and a link below full access can't clone there. A person there can run \`un run threads.clone --input '${JSON.stringify({ url, folder: "<a folder listed in threads.linkFolders>" })}'\`, or link to ${link.name} again at full access.`;
+};
 
 const INTERNAL_ERROR =
   "An internal error stopped the move before anything was imported, so the thread stays here. Move it again; the kernel's log has the details.";
@@ -1047,13 +1062,16 @@ export const make = Effect.fnUntraced(function* (options: MovesOptions) {
           const why = !agent.available
             ? (agent.reason ?? `${link.name} doesn't offer this thread's agent.`)
             : targets.length === 0
-              ? noTarget(link, place.repository)
+              ? noTarget(link, { ...place, repository: place.repository })
               : undefined;
           return {
             ...base,
             targets,
             usable: why === undefined,
             ...(why === undefined ? {} : { reason: why }),
+            ...(targets.length === 0 && place.url !== null
+              ? { missing: { repository: place.repository, url: place.url } }
+              : {}),
           };
         }),
       );
@@ -1100,7 +1118,7 @@ export const make = Effect.fnUntraced(function* (options: MovesOptions) {
       if (named === undefined && targets.length !== 1) {
         return yield* refuse(
           targets.length === 0
-            ? noTarget(link, repository)
+            ? noTarget(link, { repository, url: place.url })
             : `Several checkouts on ${link.name} have this repository (${repository}); pick one as project: ${targets.map((target) => target.projectId).join(", ")}.`,
         );
       }
@@ -1389,6 +1407,26 @@ const isInside = (folder: string, parent: string) => {
   );
 };
 
+/**
+ * The remote another machine clones the repository from. An SSH host alias, which means nothing
+ * there, is replaced by the host the identity resolved it to.
+ */
+export const portableUrl = (identity: RepositoryIdentity) => {
+  const url = identity.locator.remoteUrl;
+  const alias = parseGitRemoteHost(url)?.hostname;
+  const host = identity.canonicalKey.split("/")[0];
+  if (
+    !isSshRemoteUrl(url) ||
+    alias === undefined ||
+    host === undefined ||
+    alias.toLowerCase() === host ||
+    sourceControlDefinitions.findByPublicHost(alias) !== undefined
+  ) {
+    return url;
+  }
+  return url.replace(/^((?:ssh:\/\/)?(?:[^@/]*@)?)[^:/@]+/, `$1${host}`);
+};
+
 /** The `Threads` a kernel's orchestration runtime gives a move. */
 export const threadsFrom = (services: {
   readonly threads: ThreadManagementService.ThreadManagementService["Service"];
@@ -1483,6 +1521,7 @@ export const threadsFrom = (services: {
         return {
           cwd,
           repository: identity?.canonicalKey ?? null,
+          url: identity === null ? null : portableUrl(identity),
           folderInRepository: isInside(realCwd, realRoot)
             ? NodePath.relative(realRoot, realCwd).split(NodePath.sep).join("/")
             : "",

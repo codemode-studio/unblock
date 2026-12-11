@@ -5,6 +5,7 @@ import * as NodeURL from "node:url";
 
 import {
   EnvironmentId,
+  GitRefName,
   ProjectId,
   ProviderInstanceId,
   ThreadId,
@@ -336,6 +337,7 @@ class Here {
       Effect.succeed({
         cwd: "/home/fsearch/monodrive",
         repository: REPOSITORY,
+        url: "https://git.example.invalid/donnes/monodrive.git",
         folderInRepository: "",
         name: "monodrive",
       }),
@@ -1007,3 +1009,33 @@ it.effect("a second cancel waits for the first and answers from what the move be
     }),
   ),
 );
+
+const portable = (remoteUrl: string, canonicalKey = "github.com/donnes/monodrive") =>
+  ThreadMoves.portableUrl({
+    canonicalKey,
+    locator: { source: "git-remote", remoteName: GitRefName.make("origin"), remoteUrl },
+  });
+
+it("gives another machine the remote with the host an SSH alias stands for", () => {
+  assert.deepStrictEqual(
+    [
+      portable("git@github-personal:donnes/monodrive.git"),
+      portable("ssh://git@github-personal/donnes/monodrive.git"),
+      portable("github-personal:donnes/monodrive.git"),
+      portable("git@github.com:donnes/monodrive.git"),
+      portable("https://github.com/donnes/monodrive.git"),
+      portable(
+        "git@git.example.invalid:donnes/monodrive.git",
+        "git.example.invalid/donnes/monodrive",
+      ),
+    ],
+    [
+      "git@github.com:donnes/monodrive.git",
+      "ssh://git@github.com/donnes/monodrive.git",
+      "github.com:donnes/monodrive.git",
+      "git@github.com:donnes/monodrive.git",
+      "https://github.com/donnes/monodrive.git",
+      "git@git.example.invalid:donnes/monodrive.git",
+    ],
+  );
+});

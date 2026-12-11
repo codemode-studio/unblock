@@ -219,6 +219,14 @@ export const HandoffOption = Schema.Struct({
   usable: Schema.Boolean,
   reason: Schema.optional(Schema.String),
   targets: Schema.Array(Target),
+  missing: Schema.optional(
+    Schema.Struct({
+      repository: Schema.String,
+      url: Schema.String.annotate({
+        description: "Where that machine can clone it from with threads.clone.",
+      }),
+    }).annotate({ description: "The repository that machine has no checkout of." }),
+  ),
   sends: Schema.String,
   stays: Schema.String,
 });

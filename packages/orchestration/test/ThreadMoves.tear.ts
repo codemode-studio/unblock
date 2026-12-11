@@ -287,6 +287,7 @@ class MovesApp {
       Effect.succeed({
         cwd: "/home/fsearch/monodrive",
         repository: "example.invalid/donnes/monodrive",
+        url: "https://git.example.invalid/donnes/monodrive.git",
         folderInRepository: "",
         name: "monodrive",
       }),

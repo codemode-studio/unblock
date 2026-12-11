@@ -30,12 +30,30 @@ const CHUNK = 160 * 1024;
 const STILL_FENCED =
   "This thread arrived over a limited link. Its user here makes it a normal thread with `un run threads.adopt` before it can move on.";
 
+const VOREA = "https://github.com/donnes/vorea.git";
+
 let root: string;
+
+/** Git fetches VOREA from the bare repository `seed` makes for it, never from the network. */
+const voreaFromRoot = () => {
+  const count = Number(process.env.GIT_CONFIG_COUNT ?? "0");
+  return {
+    GIT_CONFIG_COUNT: String(count + 1),
+    [`GIT_CONFIG_KEY_${count}`]: `url.${NodePath.join(root, "vorea.git")}.insteadOf`,
+    [`GIT_CONFIG_VALUE_${count}`]: VOREA,
+  };
+};
 
 const un = (home: string, args: ReadonlyArray<string>, input?: string) =>
   new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve) => {
     const child = NodeChildProcess.spawn(process.execPath, [MAIN, ...args], {
-      env: { ...process.env, UNBLOCK_HOME: home, UNBLOCK_MACHINE: "", UNBLOCK_LOG_LEVEL: "" },
+      env: {
+        ...process.env,
+        ...voreaFromRoot(),
+        UNBLOCK_HOME: home,
+        UNBLOCK_MACHINE: "",
+        UNBLOCK_LOG_LEVEL: "",
+      },
       stdio: [input === undefined ? "ignore" : "pipe", "pipe", "pipe"],
     });
     if (input !== undefined) child.stdin!.end(input);
@@ -725,7 +743,7 @@ describe("moving a thread between two real kernels", () => {
         "This thread's folder is not a Git repository with a commit, so it cannot move.",
       );
       expect(noCheckout).toBe(
-        "bot-box has no checkout of git.example.invalid/donnes/fsearch in a folder it knows. Start a thread in that repository there once, or add its folder to threads.linkFolders there. Cloning it from here comes later.",
+        `bot-box has no checkout of git.example.invalid/donnes/fsearch in a folder this link may use, and a link below full access can't clone there. A person there can run \`un run threads.clone --input '{"url":"https://git.example.invalid/donnes/fsearch.git","folder":"<a folder listed in threads.linkFolders>"}'\`, or link to bot-box again at full access.`,
       );
       expect(relinked).toBe("Linked again to bot-box, now at read-only (was auto-accept-edits).");
       expect(overReadOnly).toBe(
@@ -1010,6 +1028,81 @@ describe("moving a thread between two real kernels", () => {
       expect(landed).toHaveLength(1);
       expect(waited.move).toEqual({ state: "departed", machine: "bot-box", threadId: landed[0] });
       expect(startsOf(botBox, fromB, "threads.import").length).toBeGreaterThan(1);
+    },
+  );
+
+  it(
+    "says how to clone a repository bot-box lacks, clones it there over a full-access link, and moves the thread into it",
+    SLOW,
+    async () => {
+      seed("vorea");
+      const vorea = NodePath.join(fsearch.home, "repos", "vorea");
+      gitIn(root, "clone", "-q", "--origin", "local", NodePath.join(root, "vorea.git"), vorea);
+      gitIn(vorea, "remote", "add", "origin", VOREA);
+      const { threadId, worktreePath } = await newThread(vorea);
+      work(worktreePath);
+      const before = stateOf(worktreePath);
+      const clones = NodePath.join(root, "clones");
+      await botBox.run(invoke("settings.set", { id: "threads.cloneFolder", value: clones }));
+      const options = () =>
+        fsearch.run(
+          invoke<{ options: ReadonlyArray<Option_ & { missing?: object }> }>(
+            "threads.handoffOptions",
+            { threadId, machine: "bot-box" },
+          ),
+        );
+      const clone = (input: object) =>
+        invoke<{
+          output: { clone: { path: string; state: string }; done: boolean; next: string };
+        }>("machines.call", { machine: "bot-box", command: "threads.clone", input });
+
+      const limited = await options();
+      const byLevel = await fsearch.run(why(clone({ url: VOREA })));
+      await link(fsearch, botBox, "full-access", relayUrl);
+      const full = await options();
+      const refused = await refusal(threadId);
+      const cloned = await fsearch.run(clone({ url: VOREA, timeoutSeconds: 120 }));
+      const again = await fsearch.run(clone({ url: VOREA }));
+      const moved = await handoff(threadId);
+      const arrivedHere = moved.handoff.threadId ?? "";
+      await finishRun(botBox, arrivedHere);
+      const arrived = await botBox.run(
+        Effect.gen(function* () {
+          const detail = yield* invoke<Detail>("threads.get", { threadId: arrivedHere });
+          const { thread } = yield* invoke<Read>("threads.read", { threadId: arrivedHere });
+          return { detail, worktree: thread.worktreePath ?? "" };
+        }),
+      );
+
+      const cloneFolder = NodePath.join(clones, "vorea");
+      const missing = { repository: "github.com/donnes/vorea", url: VOREA };
+      expect(limited.options[0]).toMatchObject({
+        usable: false,
+        missing,
+        reason: `bot-box has no checkout of github.com/donnes/vorea in a folder this link may use, and a link below full access can't clone there. A person there can run \`un run threads.clone --input '{"url":"${VOREA}","folder":"<a folder listed in threads.linkFolders>"}'\`, or link to bot-box again at full access.`,
+      });
+      expect(byLevel).toContain(
+        "threads.clone needs the full-access level; this caller has auto-accept-edits.",
+      );
+      const howToClone = `bot-box has no checkout of github.com/donnes/vorea. Clone it there with \`un run machines.call --input '{"machine":"bot-box","command":"threads.clone","input":{"url":"${VOREA}"}}'\`, then move the thread again.`;
+      expect(full.options[0]).toMatchObject({ usable: false, missing, reason: howToClone });
+      expect(refused).toBe(howToClone);
+      expect(cloned.output).toMatchObject({
+        clone: {
+          path: cloneFolder,
+          url: VOREA,
+          repository: "github.com/donnes/vorea",
+          state: "done",
+        },
+        done: true,
+      });
+      expect(again.output.clone).toEqual(cloned.output.clone);
+      expect(moved).toMatchObject({ done: true, handoff: { state: "departed" } });
+      expect(arrived.detail.projection.thread.projectId).toBe(`project:${cloneFolder}`);
+      expect(NodeFS.realpathSync(gitIn(arrived.worktree, "rev-parse", "--git-common-dir"))).toBe(
+        NodePath.join(cloneFolder, ".git"),
+      );
+      expect(stateOf(arrived.worktree)).toEqual(before);
     },
   );
 });
