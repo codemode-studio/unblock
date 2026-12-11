@@ -1217,7 +1217,9 @@ from the first:
   needs the new mode's level, as starting a thread at it does, and no
   thread's agent raises one; lowering is open to anyone who may drive the
   thread. An agent whose capabilities say it cannot switch mode within a
-  session has its session ended, and the result says so with `newSession`.
+  session has its session ended, and the result says so with `newSession`;
+  since ending the session would stop a running turn, that change is refused
+  while a run is in progress.
 - The new-thread screen picks a folder with `threads.browse`: a folder's
   subfolders (up to 500, hidden ones last, symbolic links left out, each
   marked when it is a Git repository) and the projects threads already work

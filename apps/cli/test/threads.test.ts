@@ -785,6 +785,47 @@ describe("the threads extension", () => {
   );
 
   it(
+    "refuses an access mode change during a run when the agent can't change mode within a session, and leaves the run going",
+    SLOW,
+    async () => {
+      const result = await run(
+        Effect.gen(function* () {
+          yield* invoke("scripted.offer-again", { switchesModeInSession: false });
+          const threadId = yield* createThread;
+          const thread = yield* watchThread(threadId);
+          yield* send(threadId, "Keep working");
+          const turn = yield* nextTurn;
+          const during = yield* Effect.result(
+            invoke("threads.setAccessMode", { threadId, accessMode: "approval-required" }),
+          );
+          yield* complete(turn.turn);
+          const ended = yield* thread.waitFor(runSettled(turn.runId));
+          const after = yield* invoke<{ newSession: boolean }>("threads.setAccessMode", {
+            threadId,
+            accessMode: "approval-required",
+          });
+          return {
+            during: during._tag === "Failure" ? refusalText(during.failure) : "changed",
+            run: ended.item.event?.payload.status,
+            sessionDetachedDuringRun: thread.seen.some(
+              ({ item, sequence }) =>
+                sequence < ended.sequence && event("provider-session.detached")(item),
+            ),
+            after: after.newSession,
+          };
+        }).pipe(Effect.ensuring(Effect.orDie(invoke("scripted.offer-again", {})))),
+      );
+
+      expect(result).toEqual({
+        during: expect.stringContaining("Change it once the run ends."),
+        run: "completed",
+        sessionDetachedDuringRun: false,
+        after: true,
+      });
+    },
+  );
+
+  it(
     "interrupts the running run when no run is named, the thread settles as interrupted, and interrupting it idle does nothing",
     SLOW,
     async () => {
@@ -1985,10 +2026,11 @@ const turnWriting = (
     return { ...turn, checkpoint: captured.item.event?.payload };
   });
 
+const refusalText = (error: { readonly _tag: string }) =>
+  "reason" in error && typeof error.reason === "string" ? error.reason : error._tag;
+
 const refusalOf = <A, E extends { readonly _tag: string }, R>(effect: Effect.Effect<A, E, R>) =>
-  Effect.map(Effect.flip(effect), (error) =>
-    "reason" in error && typeof error.reason === "string" ? error.reason : error._tag,
-  );
+  Effect.map(Effect.flip(effect), refusalText);
 
 const submoduleFiles = (created: Created) =>
   NodeFS.readdirSync(NodePath.join(created.worktreePath ?? "", "lib"))

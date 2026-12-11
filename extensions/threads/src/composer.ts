@@ -47,7 +47,7 @@ const SetModel = Command.make("threads.setModel", {
 const SetAccessMode = Command.make("threads.setAccessMode", {
   title: "Change a thread's access mode",
   description:
-    "Sets the access mode a thread's agent works at from its next turn. Raising it needs the new mode's level and is never done by a thread's agent; anyone who may drive the thread may lower it. newSession says the agent can't change mode within a session, so its session ends and its next turn starts a new one.",
+    "Sets the access mode a thread's agent works at from its next turn. Raising it needs the new mode's level and is never done by a thread's agent; anyone who may drive the thread may lower it. newSession says the agent can't change mode within a session, so its session ends and its next turn starts a new one; for such an agent the change is refused while a run is in progress.",
   access: "write",
   expose: ["palette", "cli", "agent"],
   acceptsLinks: true,
@@ -151,16 +151,26 @@ export const register = Effect.fnUntraced(function* (
         }
         yield* atLeast(caller, accessMode, `Raising thread ${threadId} to ${accessMode}`);
       }
+      const newSession = !switchesModeInSession(yield* agents, thread.modelSelection.instanceId);
+      if (newSession) {
+        const { runs } = yield* threads
+          .getProjectThreadRecords({ projectId: thread.projectId, threadId }, ["runs"], {
+            runStatuses: ThreadManagementService.ACTIVE_RUN_STATUSES,
+          })
+          .pipe(Effect.mapError(failure));
+        if (runs.some(ThreadManagementService.isActiveRun)) {
+          return yield* refuse(
+            `Thread ${threadId}'s agent can't change its access mode within a session, and changing it now would stop the running turn. Change it once the run ends.`,
+          );
+        }
+      }
       const { sequence } = yield* dispatch({
         type: "thread.runtime-mode.set",
         commandId: CommandId.make(newId("command")),
         threadId,
         runtimeMode: accessMode,
       });
-      return {
-        sequence,
-        newSession: !switchesModeInSession(yield* agents, thread.modelSelection.instanceId),
-      };
+      return { sequence, newSession };
     }),
   );
 

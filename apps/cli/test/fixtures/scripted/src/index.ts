@@ -31,11 +31,17 @@ export default Extension.make({
   activate: Effect.gen(function* () {
     const id = ProviderInstanceId.make("scripted");
     const driver = ProviderDriverKind.make("scripted");
-    const provider = yield* ScriptedProvider.make({
-      instanceId: id,
-      driver,
-      capabilities: CodexProviderCapabilitiesV2,
-    });
+    let modeSwitchInSession = true;
+    const capabilities = {
+      ...CodexProviderCapabilitiesV2,
+      get sessions() {
+        return {
+          ...CodexProviderCapabilitiesV2.sessions,
+          supportsRuntimeModeSwitchInSession: modeSwitchInSession,
+        };
+      },
+    };
+    const provider = yield* ScriptedProvider.make({ instanceId: id, driver, capabilities });
     const outer = yield* Effect.scope;
     let held = false;
     const titles = yield* Queue.unbounded<{
@@ -54,8 +60,9 @@ export default Extension.make({
       }),
     );
     let offered: Scope.Closeable | undefined;
-    const offer = (unavailable?: string, textGeneration = true) =>
+    const offer = (unavailable?: string, textGeneration = true, switchesModeInSession = true) =>
       Effect.gen(function* () {
+        modeSwitchInSession = switchesModeInSession;
         if (offered !== undefined) yield* Scope.close(offered, Exit.void);
         offered = yield* Scope.fork(outer);
         yield* ExtensionPoint.contribute(Provider.point, {
@@ -63,7 +70,7 @@ export default Extension.make({
             id,
             name: "Scripted agent",
             driver,
-            capabilities: CodexProviderCapabilitiesV2,
+            capabilities,
             available: unavailable === undefined,
             ...(unavailable === undefined ? {} : { reason: unavailable }),
             supportedRuntimeModes: ["approval-required", "auto-accept-edits", "full-access"],
@@ -79,10 +86,12 @@ export default Extension.make({
         Schema.Struct({
           unavailable: Schema.optional(Schema.String),
           textGeneration: Schema.optional(Schema.Boolean),
+          switchesModeInSession: Schema.optional(Schema.Boolean),
         }),
         Schema.Struct({}),
       ),
-      ({ unavailable, textGeneration }) => offer(unavailable, textGeneration).pipe(Effect.as({})),
+      ({ unavailable, textGeneration, switchesModeInSession }) =>
+        offer(unavailable, textGeneration, switchesModeInSession).pipe(Effect.as({})),
     );
     yield* Command.handle(
       command("hold-titles", Schema.Struct({ held: Schema.Boolean }), Schema.Struct({})),
