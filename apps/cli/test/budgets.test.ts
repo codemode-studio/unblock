@@ -1,0 +1,482 @@
+import * as NodeChildProcess from "node:child_process";
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+import * as NodeReadline from "node:readline";
+import * as NodeURL from "node:url";
+
+import * as KernelClient from "@unblock/client";
+import { PROTOCOL_VERSION } from "@unblock/contracts/kernel";
+import type { StreamItem } from "@unblock/contracts/stream";
+import * as NodeSocket from "@effect/platform-node/NodeSocket";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
+import * as Schema from "effect/Schema";
+import type * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
+import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
+
+import { socketPaths } from "../src/paths.ts";
+import "./fakeClaude.ts";
+import "./fakeTailscale.ts";
+import { post } from "./httpMcp.ts";
+
+interface Measured {
+  readonly bytes?: number;
+  readonly items?: number;
+  readonly tools?: number;
+}
+
+const FLEET = { settled: 40, active: 8 };
+const SIDEBAR_SNAPSHOT_ROWS = FLEET.active + 25;
+const BIG_TOOL_OUTPUT_BYTES = 200 * 1024;
+const LONG_THREAD_TURNS = [30, 60] as const;
+
+const CEILINGS = {
+  "sidebar cold": { bytes: 19_500 },
+  "sidebar one change": { bytes: 650 },
+  "thread during a plain turn": { items: 29, bytes: 39_500 },
+  "thread during a 200-delta turn": { items: 32, bytes: 48_000 },
+  "thread during a 2000-delta turn": { items: 32, bytes: 125_000 },
+  "threads.read of a long thread": { bytes: 10_300 },
+  "threads.history page": { bytes: 165_000 },
+  "big tool output in the lists": { bytes: 120 },
+  "big tool output on the thread": { items: 28, bytes: 38_500 },
+  "agent's MCP tools": { bytes: 32_400, tools: 56 },
+  "kernel.hello": { bytes: 300 },
+  "command.list": { bytes: 750_000 },
+} satisfies Record<string, Measured>;
+
+type Scenario = keyof typeof CEILINGS;
+
+const STREAMED_TURNS = [
+  [200, "thread during a 200-delta turn"],
+  [2000, "thread during a 2000-delta turn"],
+] as const satisfies ReadonlyArray<readonly [number, Scenario]>;
+
+const RAISE_ON_PURPOSE = ". If you added a tool on purpose, raise the ceiling in the same change.";
+
+const violations = (scenario: Scenario, observed: Measured) => {
+  const ceiling: Measured = CEILINGS[scenario];
+  return (["bytes", "items", "tools"] as const).flatMap((metric) => {
+    const value = observed[metric];
+    const limit = ceiling[metric];
+    if (value === undefined || limit === undefined || value <= limit) return [];
+    const advice = scenario === "agent's MCP tools" ? RAISE_ON_PURPOSE : "";
+    return [`${scenario}: ${metric} ${value} exceeded ceiling ${limit}${advice}`];
+  });
+};
+
+const REPO = NodeURL.fileURLToPath(new URL("../../../", import.meta.url));
+const MAIN = NodePath.join(REPO, "apps/cli/src/main.ts");
+const SCRIPTED = NodeURL.fileURLToPath(new URL("./fixtures/scripted", import.meta.url));
+const SLOW = { timeout: 120_000 };
+const MODEL = { instanceId: "scripted", model: "scripted-model" };
+
+let home: string;
+let kernel: NodeChildProcess.ChildProcess;
+
+const bytesOf = (value: unknown) =>
+  Buffer.byteLength(
+    JSON.stringify(value)
+      .replaceAll(home, "<home>")
+      .replaceAll(REPO, "<repo>/")
+      .replaceAll(NodeOS.hostname(), "<host>"),
+  );
+
+const run = <A, E>(effect: Effect.Effect<A, E, KernelClient.KernelClient | Scope.Scope>) =>
+  Effect.runPromise(
+    effect.pipe(
+      Effect.provide(
+        KernelClient.layerSocket.pipe(
+          Layer.provide(NodeSocket.layerNet({ path: socketPaths(home).socket })),
+        ),
+      ),
+      Effect.scoped,
+    ),
+  );
+
+const invoke = <A>(id: string, input: object, output: Schema.Codec<A, unknown>) =>
+  Effect.gen(function* () {
+    const client = yield* KernelClient.KernelClient;
+    const answer = yield* client["command.invoke"]({ id, input });
+    return yield* Schema.decodeUnknownEffect(output)(answer);
+  });
+
+const invokeRaw = (id: string, input: object) =>
+  Effect.flatMap(KernelClient.KernelClient, (client) => client["command.invoke"]({ id, input }));
+
+const Empty = Schema.Struct({});
+const Created = Schema.Struct({ threadId: Schema.String });
+const Sent = Schema.Struct({ runId: Schema.String });
+const NextTurn = Schema.Struct({
+  turn: Schema.Number,
+  mcp: Schema.optional(Schema.Struct({ url: Schema.String, authorization: Schema.String })),
+});
+type NextTurn = typeof NextTurn.Type;
+const Row = Schema.Struct({
+  threadId: Schema.String,
+  title: Schema.String,
+  working: Schema.Boolean,
+});
+const Item = Schema.Struct({
+  kind: Schema.String,
+  row: Schema.optional(Row),
+  rows: Schema.optional(Schema.Array(Row)),
+  event: Schema.optional(
+    Schema.Struct({
+      type: Schema.String,
+      payload: Schema.Struct({
+        id: Schema.optional(Schema.String),
+        status: Schema.optional(Schema.String),
+        checkpointId: Schema.optional(Schema.NullOr(Schema.String)),
+      }),
+    }),
+  ),
+});
+type Item = typeof Item.Type;
+const decodeItem = Schema.decodeUnknownOption(Item);
+
+interface Received {
+  readonly sequence: number;
+  readonly item: Item;
+  readonly bytes: number;
+}
+
+const follow = (id: string, input: object, after?: number) =>
+  Effect.gen(function* () {
+    const client = yield* KernelClient.KernelClient;
+    const items = yield* Queue.unbounded<StreamItem>();
+    yield* client["stream.subscribe"]({
+      id,
+      input,
+      ...(after === undefined ? {} : { after }),
+    }).pipe(
+      Stream.runForEach((item) => Queue.offer(items, item)),
+      Effect.forkScoped,
+    );
+    const next = Effect.map(Queue.take(items), ({ sequence, item }): Received => ({
+      sequence,
+      item: Option.getOrElse(decodeItem(item), () => ({ kind: "undecoded" })),
+      bytes: bytesOf(item),
+    }));
+    const until = (done: (item: Item) => boolean) =>
+      Effect.gen(function* () {
+        const received: Array<Received> = [];
+        while (true) {
+          const entry = yield* next;
+          received.push(entry);
+          if (done(entry.item)) return received;
+        }
+      });
+    return { next, until };
+  });
+type Follower = Effect.Success<ReturnType<typeof follow>>;
+
+const total = (received: ReadonlyArray<Received>) => ({
+  items: received.length,
+  bytes: received.reduce((sum, entry) => sum + entry.bytes, 0),
+});
+
+const isSnapshot = (item: Item) => item.kind === "snapshot";
+
+const followThread = (threadId: string) =>
+  Effect.gen(function* () {
+    const thread = yield* follow("threads.thread", {
+      threadId,
+      acceptBoundedSnapshot: true,
+      acceptTextDeltas: true,
+    });
+    yield* thread.until(isSnapshot);
+    return thread;
+  });
+
+const createIn = (name: string, title: string) =>
+  Effect.gen(function* () {
+    const folder = NodePath.join(home, name);
+    NodeFS.mkdirSync(folder, { recursive: true });
+    const { threadId } = yield* invoke(
+      "threads.create",
+      { folder, modelSelection: MODEL, accessMode: "full-access", title },
+      Created,
+    );
+    return threadId;
+  });
+
+type Play = (next: NextTurn) => Effect.Effect<unknown, unknown, KernelClient.KernelClient>;
+
+const answer: Play = (next) =>
+  invoke(
+    "scripted.text",
+    { turn: next.turn, itemId: `answer-${next.turn}`, text: "A plain answer.", completed: true },
+    Empty,
+  );
+
+const turnOn = (thread: Follower, threadId: string, play: Play = answer) =>
+  Effect.gen(function* () {
+    const { runId } = yield* invoke("threads.send", { threadId, text: "Go on." }, Sent);
+    const next = yield* invoke("scripted.next-turn", {}, NextTurn);
+    yield* play(next);
+    yield* invoke("scripted.complete", { turn: next.turn }, Empty);
+    return yield* thread.until(
+      ({ event }) =>
+        event?.type === "run.updated" &&
+        event.payload.id === runId &&
+        event.payload.status === "completed" &&
+        typeof event.payload.checkpointId === "string",
+    );
+  });
+
+const startKernel = async () => {
+  kernel = NodeChildProcess.spawn(process.execPath, [MAIN, "serve"], {
+    env: { ...process.env, UNBLOCK_HOME: home },
+    stdio: ["ignore", "pipe", "inherit"],
+  });
+  const lines = NodeReadline.createInterface({ input: kernel.stdout! });
+  await new Promise<void>((resolve, reject) => {
+    lines.on("line", (line) => {
+      if (line.includes("Kernel listening")) resolve();
+    });
+    kernel.once("exit", (code) => reject(new Error(`The kernel exited with code ${code}.`)));
+  });
+};
+
+const activeExtensions = Effect.gen(function* () {
+  const client = yield* KernelClient.KernelClient;
+  yield* client["extension.watch"]().pipe(
+    Stream.scan(
+      (): ReadonlyMap<string, string> => new Map(),
+      (states, event) => {
+        if (event._tag === "Snapshot") {
+          return new Map(event.extensions.map((status) => [status.id, status.state]));
+        }
+        const next = new Map(states);
+        if (event._tag === "Removed") next.delete(event.id);
+        else next.set(event.status.id, event.status.state);
+        return next;
+      },
+    ),
+    Stream.filter(
+      (states) => states.get("threads") === "active" && states.get("scripted") === "active",
+    ),
+    Stream.runHead,
+  );
+});
+
+const McpTools = Schema.fromJsonString(
+  Schema.Struct({ result: Schema.Struct({ tools: Schema.Array(Schema.Unknown) }) }),
+);
+
+const messageOf = async (response: Response) => {
+  const body = await response.text();
+  return response.headers.get("content-type")?.includes("text/event-stream")
+    ? (body
+        .split("\n")
+        .find((line) => line.startsWith("data:"))
+        ?.slice(5) ?? "")
+    : body;
+};
+
+const toolsOf = async (url: string, authorization: string) => {
+  const initialized = await post(
+    url,
+    { authorization },
+    {
+      jsonrpc: "2.0",
+      id: 0,
+      method: "initialize",
+      params: {
+        protocolVersion: "2025-06-18",
+        capabilities: {},
+        clientInfo: { name: "test", version: "0.0.0" },
+      },
+    },
+  );
+  await messageOf(initialized);
+  const session = {
+    authorization,
+    "mcp-session-id": initialized.headers.get("mcp-session-id") ?? "",
+    "mcp-protocol-version": "2025-06-18",
+  };
+  await post(url, session, { jsonrpc: "2.0", method: "notifications/initialized" });
+  const listed = await post(url, session, { jsonrpc: "2.0", id: 1, method: "tools/list" });
+  return Schema.decodeUnknownSync(McpTools)(await messageOf(listed)).result.tools;
+};
+
+beforeAll(async () => {
+  const scratch = NodePath.join(REPO, ".scratch", "tmp");
+  NodeFS.mkdirSync(scratch, { recursive: true });
+  home = NodeFS.mkdtempSync(NodePath.join(scratch, "budgets-"));
+  const target = NodePath.join(home, "spaces", "default", "extensions", "scripted");
+  NodeFS.cpSync(NodePath.join(SCRIPTED, "src"), NodePath.join(target, "src"), { recursive: true });
+  NodeFS.copyFileSync(
+    NodePath.join(SCRIPTED, "extension.json"),
+    NodePath.join(target, "extension.json"),
+  );
+  await startKernel();
+  await run(activeExtensions);
+});
+
+afterAll(async () => {
+  const exited = new Promise((resolve) => kernel.once("exit", resolve));
+  kernel.kill();
+  await exited;
+  NodeFS.rmSync(home, { recursive: true, force: true });
+});
+
+describe("what the kernel sends stays within its budget", () => {
+  it("sends a bounded sidebar snapshot, and one small row for one change", SLOW, async () => {
+    const result = await run(
+      Effect.gen(function* () {
+        const threadIds: Array<string> = [];
+        for (let n = 0; n < FLEET.settled + FLEET.active; n++) {
+          threadIds.push(yield* createIn("fleet", `Fleet thread ${String(n).padStart(2, "0")}`));
+        }
+        for (const threadId of threadIds.slice(0, FLEET.settled)) {
+          yield* invokeRaw("threads.settle", { threadId });
+        }
+        const sidebar = yield* follow("threads.sidebar", {});
+        const [snapshot] = yield* sidebar.until(isSnapshot);
+        yield* invokeRaw("threads.rename", {
+          threadId: threadIds.at(-1),
+          title: "Fleet thread renamed",
+        });
+        const change = yield* sidebar.until(({ row }) => row?.title === "Fleet thread renamed");
+        return {
+          rows: snapshot?.item.rows?.length,
+          change: change.map(({ item }) => item.kind),
+          violations: [
+            ...violations("sidebar cold", { bytes: snapshot?.bytes ?? 0 }),
+            ...violations("sidebar one change", total(change)),
+          ],
+        };
+      }),
+    );
+    expect(result).toEqual({
+      rows: SIDEBAR_SNAPSHOT_ROWS,
+      change: ["row.updated"],
+      violations: [],
+    });
+  });
+
+  it(
+    "sends a turn in a few items, and a streamed answer in far fewer items than deltas",
+    SLOW,
+    async () => {
+      const result = await run(
+        Effect.gen(function* () {
+          const threadId = yield* createIn("turns", "Turns");
+          const thread = yield* followThread(threadId);
+          yield* turnOn(thread, threadId);
+          const found = violations(
+            "thread during a plain turn",
+            total(yield* turnOn(thread, threadId)),
+          );
+          for (const [count, scenario] of STREAMED_TURNS) {
+            const deltas: Play = (next) =>
+              invoke(
+                "scripted.text-deltas",
+                { turn: next.turn, itemId: `deltas-${next.turn}`, count },
+                Empty,
+              );
+            found.push(...violations(scenario, total(yield* turnOn(thread, threadId, deltas))));
+          }
+          return found;
+        }),
+      );
+      expect(result).toEqual([]);
+    },
+  );
+
+  it("reads a long thread within a bound that does not grow with its turns", SLOW, async () => {
+    const result = await run(
+      Effect.gen(function* () {
+        const threadId = yield* createIn("long", "Long");
+        const thread = yield* followThread(threadId);
+        const reads: Array<number> = [];
+        let turns = 0;
+        for (const target of LONG_THREAD_TURNS) {
+          for (; turns < target; turns++) yield* turnOn(thread, threadId);
+          reads.push(bytesOf(yield* invokeRaw("threads.read", { threadId })));
+        }
+        const page = bytesOf(yield* invokeRaw("threads.history", { threadId }));
+        return [
+          ...reads.flatMap((bytes) => violations("threads.read of a long thread", { bytes })),
+          ...violations("threads.history page", { bytes: page }),
+        ];
+      }),
+    );
+    expect(result).toEqual([]);
+  });
+
+  it("keeps a big tool output out of the lists and the thread's stream", SLOW, async () => {
+    const result = await run(
+      Effect.gen(function* () {
+        const threadId = yield* createIn("tool", "Tool");
+        const thread = yield* followThread(threadId);
+        yield* turnOn(thread, threadId);
+        const lists = Effect.gen(function* () {
+          const sidebar = yield* Effect.scoped(
+            Effect.flatMap(follow("threads.sidebar", {}), ({ next }) => next),
+          );
+          return sidebar.bytes + bytesOf(yield* invokeRaw("threads.list", {}));
+        });
+        const before = yield* lists;
+        const onThread = yield* turnOn(thread, threadId, (next) =>
+          invoke(
+            "scripted.tool",
+            {
+              turn: next.turn,
+              itemId: `tool-${next.turn}`,
+              command: "cat build.log",
+              output: "x".repeat(BIG_TOOL_OUTPUT_BYTES),
+              completed: true,
+            },
+            Empty,
+          ),
+        );
+        const after = yield* lists;
+        return [
+          ...violations("big tool output in the lists", { bytes: after - before }),
+          ...violations("big tool output on the thread", total(onThread)),
+        ];
+      }),
+    );
+    expect(result).toEqual([]);
+  });
+
+  it("gives a thread's agent a tool list of bounded size", SLOW, async () => {
+    const result = await run(
+      Effect.gen(function* () {
+        const threadId = yield* createIn("mcp", "Tools");
+        const thread = yield* followThread(threadId);
+        let tools: ReadonlyArray<unknown> = [];
+        yield* turnOn(thread, threadId, (next) =>
+          Effect.promise(async () => {
+            if (next.mcp === undefined) throw new Error("The scripted turn got no MCP endpoint.");
+            tools = await toolsOf(next.mcp.url, next.mcp.authorization);
+          }),
+        );
+        return violations("agent's MCP tools", { bytes: bytesOf(tools), tools: tools.length });
+      }),
+    );
+    expect(result).toEqual([]);
+  });
+
+  it("answers hello and the command list within a bound", SLOW, async () => {
+    const result = await run(
+      Effect.gen(function* () {
+        const client = yield* KernelClient.KernelClient;
+        const hello = yield* client["kernel.hello"]({ protocol: PROTOCOL_VERSION });
+        const commands = yield* client["command.list"]();
+        return [
+          ...violations("kernel.hello", { bytes: bytesOf(hello) }),
+          ...violations("command.list", { bytes: bytesOf(commands) }),
+        ];
+      }),
+    );
+    expect(result).toEqual([]);
+  });
+});

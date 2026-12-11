@@ -2978,7 +2978,20 @@ clears both 10% of the old median and the metric's floor, and only with two or
 more runs a side; `noise` runs a checkout against itself to learn each
 metric's floor on a machine and marks the ones too noisy to gate. Each run
 records the machine's load and the CPU other node and agent processes took, and
-warns when it was busy. Timing is never asserted in the test suite.
+warns when it was busy. Timing is never asserted in the test suite; bytes and
+counts are. `apps/cli/test/budgets.test.ts`, after T3 Code's wire and transfer
+budgets, builds fixed situations on a real kernel with the scripted agent and
+holds what a client receives to one table of ceilings: bytes of the sidebar's
+snapshot and of one change, items and bytes of a turn on `threads.thread`,
+plain and with 200 and 2,000 streamed deltas, `threads.read` of a thread at 30
+and at 60 turns under one ceiling, a history page, what a 200 KB tool output
+adds to the lists and the thread, a thread's MCP tools, `kernel.hello` and
+`command.list`. Bytes are counted on the decoded items re-serialized as JSON,
+with the home, the checkout and the host name replaced by fixed tokens. A
+ceiling is set about 15% above what was measured, or 120 bytes above it for a
+small one, and the tool count exactly; it is lowered when the wire gets
+smaller, and raised only on purpose, in the change that needs it, with the
+reason in the commit.
 
 What it measures, from the kernel outwards: in one process, a command's
 dispatch with its Schema decode, one stream fanned out to 100 subscribers,
