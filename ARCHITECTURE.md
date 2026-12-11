@@ -3001,7 +3001,8 @@ What it measures, from the kernel outwards: in one process, a command's
 dispatch with its Schema decode, one stream fanned out to 100 subscribers,
 loading and unloading 20 extensions of 20 commands, and the store's writes and
 reads; on a real kernel started with `un serve --detach` and the scripted
-agent, startup, `kernel.status` on one connection and on a new one each time,
+agent, startup (the second start in a home, its compile cache warm; the first
+is printed as information), `kernel.status` on one connection and on a new one each time,
 `un run` as a process, listing MCP tools as a thread's agent, starting threads
 in a folder and in a worktree, scripted turns, a burst of 2,000 text deltas
 watched on `threads.thread` and `threads.sidebar`, the first sidebar snapshot,
@@ -3026,6 +3027,12 @@ Invariants we hold, each with the code that holds it:
   delta.
 - **Older settled threads stay out of the sidebar's snapshot.** It counts them
   per project, and `threads.olderSettled` lists them.
+- **Compiled modules are cached.** `apps/cli/src/main.ts` is a bootstrap that
+  turns on Node's compile cache in `<home>/cache/compile` before it imports
+  the CLI, so `un` and the kernel strip types and compile each module once,
+  until its source changes. `NODE_COMPILE_CACHE` names another folder and
+  `NODE_DISABLE_COMPILE_CACHE` turns it off. Tests and scratch kernels share
+  `.scratch/cache/compile`, since each has a home of its own.
 
 ## Layout
 

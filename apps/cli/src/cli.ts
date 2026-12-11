@@ -1,0 +1,969 @@
+#!/usr/bin/env node
+import * as NodeOS from "node:os";
+
+import * as KernelClient from "@unblock/client";
+import { AccessLevel } from "@unblock/contracts/caller";
+import { LinkName, LinkState } from "@unblock/contracts/link";
+import {
+  DeviceName,
+  DeviceState,
+  type KeyId,
+  LinkCode,
+  ListenAddress,
+  NearbyMachine,
+  type Open,
+  PairingCode,
+  PendingRequest,
+  RouteAddress,
+  RouteState,
+} from "@unblock/contracts/machine";
+import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as Cause from "effect/Cause";
+import * as Console from "effect/Console";
+import type * as Duration from "effect/Duration";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
+import * as Option from "effect/Option";
+import * as Runtime from "effect/Runtime";
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
+import { Argument, Command, Flag } from "effect/cli";
+
+import * as Identity from "./identity.ts";
+import { chosenMachine, kernelClient, lost } from "./kernel.ts";
+import * as KnownMachines from "./knownMachines.ts";
+import * as Lifecycle from "./lifecycle.ts";
+import { chosenLevel, LEVELS } from "./logFile.ts";
+import { mcp } from "./mcp.ts";
+import { givenCode, typedCode } from "./pairingCode.ts";
+import { resolvePaths } from "./paths.ts";
+import { oneLine, printable } from "./printable.ts";
+import * as Remote from "./remote.ts";
+import { serve } from "./serve.ts";
+
+const VERSION = "0.0.0";
+
+/** How long a pipe on stdin gets to give a code once the machine proved a key this home paired with. */
+const KNOWN_CODE_WAIT = "1 second";
+
+class InputNotJson extends Schema.TaggedError<InputNotJson>()("InputNotJson", {}) {
+  override get message() {
+    return "--input must be JSON.";
+  }
+}
+
+class UsageError extends Schema.TaggedError<UsageError>()("UsageError", {
+  detail: Schema.String,
+}) {
+  override get message() {
+    return this.detail;
+  }
+}
+
+const usage = (detail: string) => new UsageError({ detail });
+
+/** A command that failed says why in one line and sets the exit code. */
+const reported = <A, R>(self: Effect.Effect<A, { readonly message: string }, R>) =>
+  self.pipe(
+    Effect.catch((error) =>
+      Console.error(printable(error.message)).pipe(
+        Effect.andThen(
+          Effect.sync(() => {
+            process.exitCode = 1;
+          }),
+        ),
+      ),
+    ),
+  );
+
+const machineFlag = Flag.String("machine").pipe(
+  Flag.withDescription(
+    "A paired machine to talk to, by its alias or address, instead of this one. UNBLOCK_MACHINE sets it too.",
+  ),
+  Flag.optional,
+);
+
+/** Runs `self` against the kernel `target` names, or this machine's. */
+const onKernel =
+  (target: Option.Option<string>) =>
+  <A, E extends { readonly _tag: string; readonly message: string }, R>(
+    self: Effect.Effect<A, E, R>,
+  ) =>
+    self.pipe(
+      Effect.provide(kernelClient(target)),
+      Effect.scoped,
+      Effect.catchIf(
+        (error): error is Extract<E, { readonly _tag: "RpcClientError" }> =>
+          error._tag === "RpcClientError",
+        () => lost(target),
+      ),
+      Effect.catchCause((cause) =>
+        Option.isSome(target) && Cause.hasInterruptsOnly(cause)
+          ? lost(target)
+          : Effect.failCause(cause),
+      ),
+    );
+
+/** Runs `self` against this machine's kernel, or the paired machine `machine` names. */
+const withKernel =
+  (machine: Option.Option<string>) =>
+  <A, E extends { readonly _tag: string; readonly message: string }, R>(
+    self: Effect.Effect<A, E, R>,
+  ) =>
+    self.pipe(onKernel(chosenMachine(machine)), reported);
+
+const invoke = <A>(id: string, input: unknown, output: Schema.Codec<A, unknown>) =>
+  Effect.gen(function* () {
+    const kernel = yield* KernelClient.KernelClient;
+    const answer = yield* kernel["command.invoke"]({ id, input });
+    return yield* Effect.orDie(Schema.decodeUnknownEffect(output)(answer));
+  });
+
+const serveCommand = Command.make("serve", {
+  detach: Flag.Boolean("detach").pipe(
+    Flag.withDescription(
+      "Run the kernel in the background, logging to the home's logs/kernel.log, and return once it answers, printing its pid, home, socket and log as JSON.",
+    ),
+    Flag.withDefault(false),
+  ),
+  level: Flag.Literals("log-level", LEVELS).pipe(
+    Flag.withDescription(
+      "The least severe log entries to keep. It wins over UNBLOCK_LOG_LEVEL; info by default.",
+    ),
+    Flag.optional,
+  ),
+}).pipe(
+  Command.withDescription("Start the kernel on this machine."),
+  Command.withHandler(({ detach, level }) =>
+    Effect.gen(function* () {
+      const chosen = yield* chosenLevel(Option.getOrUndefined(level));
+      if (detach) return yield* Lifecycle.detach({ level: chosen, version: VERSION });
+      return yield* serve({ level: chosen, version: VERSION });
+    }).pipe(reported),
+  ),
+);
+
+const stopCommand = Command.make("stop").pipe(
+  Command.withDescription(
+    "Stop this machine's kernel in order, unloading its extensions, and return once it is gone. Says so when none is running.",
+  ),
+  Command.withHandler(() => reported(Lifecycle.stop)),
+);
+
+const statusCommand = Command.make("status", {
+  json: Flag.Boolean("json").pipe(
+    Flag.withDescription("Print one JSON object instead of a line."),
+    Flag.withDefault(false),
+  ),
+}).pipe(
+  Command.withDescription(
+    `Whether this machine's kernel runs, its pid, uptime, extensions, listeners, devices and runs in progress. Exits ${Lifecycle.NOT_RUNNING} when no kernel runs.`,
+  ),
+  Command.withHandler(({ json }) => reported(Lifecycle.status(json))),
+);
+
+const logsCommand = Command.make("logs", {
+  lines: Flag.Int("lines").pipe(
+    Flag.withDescription("How many of the last lines to print."),
+    Flag.withDefault(50),
+  ),
+  follow: Flag.Boolean("follow").pipe(
+    Flag.withDescription("Keep printing new lines until Ctrl-C."),
+    Flag.withDefault(false),
+  ),
+  level: Flag.Literals("level", LEVELS).pipe(
+    Flag.withDescription("Only lines at this level or more severe."),
+    Flag.withDefault("debug"),
+  ),
+}).pipe(
+  Command.withDescription(
+    "Print the log of this machine's kernel, started with `un serve --detach`.",
+  ),
+  Command.withHandler((options) => reported(Lifecycle.logs(options))),
+);
+
+const parseInput = (input: string) =>
+  Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown))(input).pipe(
+    Effect.mapError(() => new InputNotJson()),
+  );
+
+const runCommand = Command.make("run", {
+  id: Argument.String("command").pipe(
+    Argument.withDescription("A command id, such as themes.list."),
+  ),
+  input: Flag.String("input").pipe(
+    Flag.withDescription("The command's input as JSON."),
+    Flag.withDefault("{}"),
+  ),
+  machine: machineFlag,
+}).pipe(
+  Command.withDescription("Run a command and print its output as JSON."),
+  Command.withHandler(({ id, input, machine }) =>
+    Effect.gen(function* () {
+      const parsed = yield* parseInput(input);
+      const kernel = yield* KernelClient.KernelClient;
+      const output = yield* kernel["command.invoke"]({ id, input: parsed });
+      yield* Console.log(printable(JSON.stringify(output, null, 2)));
+    }).pipe(withKernel(machine)),
+  ),
+);
+
+const watchCommand = Command.make("watch", {
+  id: Argument.String("stream").pipe(
+    Argument.withDescription(
+      "A stream id, such as settings.changes. Without one, lists the streams you may watch.",
+    ),
+    Argument.optional,
+  ),
+  input: Flag.String("input").pipe(
+    Flag.withDescription("The stream's input as JSON."),
+    Flag.withDefault("{}"),
+  ),
+  after: Flag.Int("after").pipe(
+    Flag.withDescription("Resume after this sequence, the last one you applied."),
+    Flag.optional,
+  ),
+  machine: machineFlag,
+}).pipe(
+  Command.withDescription(
+    "Subscribe to a stream and print each item as one line of JSON with its sequence.",
+  ),
+  Command.withHandler(({ id, input, after, machine }) =>
+    Effect.gen(function* () {
+      const kernel = yield* KernelClient.KernelClient;
+      if (Option.isNone(id)) {
+        const streams = yield* kernel["stream.list"]();
+        for (const stream of streams.toSorted((a, b) => a.id.localeCompare(b.id))) {
+          yield* Console.log(oneLine(`${stream.id}  ${stream.title}`));
+        }
+        return;
+      }
+      const parsed = yield* parseInput(input);
+      yield* kernel["stream.subscribe"]({
+        id: id.value,
+        input: parsed,
+        ...(Option.isSome(after) ? { after: after.value } : {}),
+      }).pipe(Stream.runForEach((item) => Console.log(printable(JSON.stringify(item)))));
+    }).pipe(withKernel(machine)),
+  ),
+);
+
+const extListCommand = Command.make("list", { machine: machineFlag }).pipe(
+  Command.withDescription("List extensions and whether each one loaded."),
+  Command.withHandler(({ machine }) =>
+    Effect.gen(function* () {
+      const kernel = yield* KernelClient.KernelClient;
+      const extensions = yield* kernel["extension.list"]();
+      for (const extension of extensions.toSorted((a, b) => a.id.localeCompare(b.id))) {
+        const version = extension.version === undefined ? "" : ` ${extension.version}`;
+        yield* Console.log(
+          oneLine(`${extension.id}${version}  ${extension.state}  ${extension.source}`),
+        );
+        if (extension.error !== undefined) yield* Console.log(`  ${printable(extension.error)}`);
+      }
+    }).pipe(withKernel(machine)),
+  ),
+);
+
+const mcpCommand = Command.make("mcp", {
+  level: Flag.Literals("level", AccessLevel.literals).pipe(
+    Flag.withDescription("The access level every tool call is made with."),
+    Flag.withDefault("read-only"),
+  ),
+  machine: machineFlag,
+}).pipe(
+  Command.withDescription("Serve the kernel's commands to an agent as MCP tools over stdio."),
+  Command.withHandler(({ level, machine }) =>
+    mcp(level).pipe(withKernel(machine), Effect.provideService(Logger.LogToStderr, true)),
+  ),
+);
+
+const extCommand = Command.make("ext").pipe(
+  Command.withDescription("Inspect extensions."),
+  Command.withSubcommands([extListCommand]),
+);
+
+const timeOf = (epochMs: number) => new Date(epochMs).toTimeString().slice(0, 8);
+
+const Pairing = Schema.Struct({
+  code: Schema.Union([PairingCode, LinkCode]),
+  level: AccessLevel,
+  expiresAt: Schema.Number,
+  url: Schema.optional(Schema.String),
+  addresses: Schema.optional(Schema.Array(RouteAddress)),
+});
+
+const isLoopback = (url: string) => {
+  const host = URL.canParse(url) ? new URL(url).hostname.replace(/^\[(.*)\]$/, "$1") : "";
+  return host === "localhost" || host === "::1" || host.startsWith("127.");
+};
+
+const Listening = Schema.Struct({ value: ListenAddress });
+
+/** Where the other side should dial this machine, or undefined when it isn't listening. */
+const reachableAt = (pairing: typeof Pairing.Type) => {
+  const addresses = pairing.addresses ?? [];
+  const best = addresses.find((address) => !isLoopback(address.url)) ?? addresses[0];
+  if (best !== undefined && best.route !== "direct") {
+    return { at: oneLine(best.url), direct: false };
+  }
+  if (pairing.url === undefined) return undefined;
+  const listening = new URL(pairing.url);
+  return {
+    at:
+      listening.hostname === "0.0.0.0" || listening.hostname === "[::]"
+        ? `<this machine's address>:${listening.port}`
+        : oneLine(pairing.url),
+    direct: true,
+  };
+};
+
+const pairCommand = Command.make("pair", {
+  level: Flag.Literals("level", AccessLevel.literals).pipe(
+    Flag.withDescription(
+      "The most the device may do, read-only by default; for a link, the most its agents may do here.",
+    ),
+    Flag.optional,
+  ),
+  link: Flag.Boolean("link").pipe(
+    Flag.withDescription(
+      "Make a code that links another machine to this one instead, so its agents can run commands here. Needs --level.",
+    ),
+    Flag.withDefault(false),
+  ),
+  forDevice: Flag.String("for").pipe(
+    Flag.withDescription("Only the device with this key may use the code."),
+    Flag.optional,
+  ),
+  machine: machineFlag,
+}).pipe(
+  Command.withDescription(
+    "Make a code that pairs one device with this machine, or with --link one that links another machine to it.",
+  ),
+  Command.withHandler(({ level, link, forDevice, machine }) =>
+    Effect.gen(function* () {
+      if (link && Option.isNone(level)) {
+        return yield* usage(
+          "Say what the other machine's agents may do here with --level, such as un pair --link --level auto-accept-edits.",
+        );
+      }
+      const pairing = yield* invoke(
+        "machines.pair",
+        {
+          level: Option.getOrElse(level, () => "read-only"),
+          ...(link ? { kind: "link" } : {}),
+          ...(Option.isSome(forDevice) ? { forDevice: forDevice.value } : {}),
+        },
+        Pairing,
+      );
+      yield* Console.log(pairing.code);
+      if (!link) {
+        yield* Console.log(
+          `Pairs one device at ${pairing.level} until ${timeOf(pairing.expiresAt)}.`,
+        );
+      }
+      const reached = reachableAt(pairing);
+      if (reached === undefined) {
+        return yield* Console.error(
+          "This machine isn't listening for devices. Turn it on in the machines.listen setting.",
+        );
+      }
+      if (link) {
+        yield* Console.log(`On the other machine: un link ${reached.at}`);
+        yield* Console.log(
+          pairing.level === "full-access"
+            ? "Its agents will run commands here at up to full-access, in any folder."
+            : `Its agents will run commands here at up to ${pairing.level}, on threads it starts in folders listed in threads.linkFolders.`,
+        );
+        yield* Console.log(
+          pairing.level === "full-access"
+            ? "At full-access those agents run shell commands here without asking, and a shell reaches Unblock and its home folder as you:\nlink at full-access only a machine you trust as you trust this one."
+            : "Below full access, a person here approves each shell command those agents run.",
+        );
+      } else {
+        yield* Console.log(`On the device: un connect ${reached.at}`);
+      }
+      if (!reached.direct) return;
+      const setting = yield* Effect.option(
+        invoke("settings.get", { id: "machines.listen" }, Listening),
+      );
+      if (Option.isSome(setting) && setting.value.value.port === 0) {
+        yield* Console.error(
+          "The kernel chose this port when it started, so the address changes when it restarts. Set a port in the machines.listen setting to keep it.",
+        );
+      }
+    }).pipe(withKernel(machine)),
+  ),
+);
+
+const Waiting = Schema.Struct({ requests: Schema.Array(PendingRequest) });
+const Routes = Schema.Struct({ routes: Schema.optional(Schema.Array(RouteState)) });
+
+const approveCommand = Command.make("approve", {
+  request: Argument.String("request").pipe(
+    Argument.withDescription("The request to answer. Without it, list the waiting ones."),
+    Argument.optional,
+  ),
+  level: Flag.Literals("level", AccessLevel.literals).pipe(
+    Flag.withDescription("The most the device may do."),
+    Flag.optional,
+  ),
+  deny: Flag.Boolean("deny").pipe(
+    Flag.withDescription("Refuse the request."),
+    Flag.withDefault(false),
+  ),
+  machine: machineFlag,
+}).pipe(
+  Command.withDescription(
+    "List the devices waiting for approval, or approve or deny one. Approve only when the device shows the same phrase.",
+  ),
+  Command.withHandler(({ request, level, deny, machine }) =>
+    Effect.gen(function* () {
+      if (Option.isNone(request)) {
+        const { requests } = yield* invoke("machines.devices", {}, Waiting);
+        if (requests.length === 0)
+          return yield* Console.error("No device is waiting for approval.");
+        const { routes = [] } = yield* invoke("machines.status", {}, Routes);
+        for (const waiting of requests) {
+          const from = waiting.address === undefined ? "" : ` from ${waiting.address}`;
+          yield* Console.log(
+            oneLine(
+              `${waiting.id}  ${JSON.stringify(waiting.name)}  phrase ${waiting.phrase ?? "-"}  via ${waiting.route}${from}  until ${timeOf(waiting.expiresAt)}  ${waiting.device}`,
+            ),
+          );
+          if (waiting.hint !== undefined) {
+            const title =
+              routes.find((route) => route.id === waiting.route)?.title ?? waiting.route;
+            yield* Console.log(
+              oneLine(
+                `    ${title} says: ${waiting.hint.replace(/\s+/g, " ")} (a hint, not proof; compare the phrase)`,
+              ),
+            );
+          }
+        }
+        return;
+      }
+      if (deny) {
+        yield* invoke("machines.deny", { request: request.value }, Schema.Unknown);
+        return yield* Console.log("Denied.");
+      }
+      if (Option.isNone(level)) {
+        return yield* usage("Say the level to approve at with --level, or refuse with --deny.");
+      }
+      const device = yield* invoke(
+        "machines.approve",
+        { request: request.value, level: level.value },
+        DeviceState,
+      );
+      yield* Console.log(oneLine(`Approved ${device.name} at ${device.level}.`));
+    }).pipe(withKernel(machine)),
+  ),
+);
+
+const Status = Schema.Struct({
+  name: Schema.String,
+  addresses: Schema.optional(Schema.Array(RouteAddress)),
+});
+
+const aliasFrom = (name: string) =>
+  name
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 63) || "machine";
+
+/** The port a machine is reached on by default, the one routes listen on unless told otherwise. */
+const DEFAULT_PORT = 7300;
+
+const Nearby = Schema.Struct({
+  routes: Schema.Array(RouteState),
+  machines: Schema.Array(NearbyMachine),
+  leftOut: Schema.optional(
+    Schema.Array(Schema.Struct({ route: Schema.String, count: Schema.Int })),
+  ),
+});
+
+const ago = (at: number) => {
+  const minutes = Math.round((Date.now() - at) / 60_000);
+  const [amount, unit] =
+    minutes < 60
+      ? [minutes, "minute"]
+      : minutes < 48 * 60
+        ? [Math.round(minutes / 60), "hour"]
+        : [Math.round(minutes / (24 * 60)), "day"];
+  return amount < 1 ? "just now" : `${amount} ${unit}${amount === 1 ? "" : "s"} ago`;
+};
+
+const portOf = (machine: NearbyMachine) => {
+  const url = machine.addresses.find((address) => address.startsWith("ws://"));
+  return url !== undefined && URL.canParse(url) ? new URL(url).port || "80" : "?";
+};
+
+const stateOf = (machine: NearbyMachine) => {
+  switch (machine.answers) {
+    case "unblock":
+      return "runs Unblock";
+    case "none":
+      return `no Unblock on port ${portOf(machine)}`;
+    case "other":
+      return `something else on port ${portOf(machine)}`;
+    case "no-answer":
+      return `no answer on port ${portOf(machine)}`;
+    case "offline":
+      return machine.lastSeen === undefined ? "offline" : `offline (seen ${ago(machine.lastSeen)})`;
+    case "not-probed":
+      return "not checked";
+  }
+};
+
+/** Why `un connect <name>` sends nothing to `machine`. */
+const notAnswering = (machine: NearbyMachine, route: RouteState | undefined) => {
+  const name = oneLine(machine.name);
+  const title = oneLine(route?.title ?? machine.route);
+  const port = portOf(machine);
+  switch (machine.answers) {
+    case "offline":
+      return `${name} is offline in ${title}${machine.lastSeen === undefined ? "" : ` (last seen ${ago(machine.lastSeen)})`}. Wake it or start ${title} there.`;
+    case "none":
+      return `${name} is on ${title} but nothing listens on port ${port}. Start Unblock there${route?.setting === undefined ? "" : ` and turn on ${route.setting}`}.`;
+    case "no-answer":
+      return `${name} didn't answer on port ${port} within 2 seconds. Unblock may not listen there, or ${title}'s access rules block the port.`;
+    case "other":
+      return `Something other than Unblock answers on ${name}:${port}. Nothing was sent to it. If Unblock uses another port there, run \`un connect ${name}:<port>\`.`;
+    default:
+      return `${name} has no address Unblock can check. Give one: \`un connect host:port\`.`;
+  }
+};
+
+const NO_ROUTE =
+  "No route can look for machines here. Turn on the tailscale extension, or give an address: `un connect host:port`.";
+
+const padded = (rows: ReadonlyArray<ReadonlyArray<string>>) => {
+  const widths = rows.reduce<Array<number>>(
+    (most, row) => row.map((cell, index) => Math.max(most[index] ?? 0, cell.length)),
+    [],
+  );
+  return rows.map((row) =>
+    `  ${row.map((cell, index) => cell.padEnd(widths[index] ?? 0)).join("  ")}`.trimEnd(),
+  );
+};
+
+/** Lists the machines this machine's routes see, each with what to run next. */
+const listNearby = Effect.gen(function* () {
+  const {
+    routes,
+    machines,
+    leftOut = [],
+  } = yield* invoke("machines.nearby", {}, Nearby).pipe(onKernel(Option.none()));
+  if (routes.length === 0) return yield* usage(NO_ROUTE);
+  for (const route of routes) {
+    if (route.status._tag === "Unavailable") {
+      yield* Console.error(printable(`${route.title}: ${route.status.message}`));
+    }
+    const seen = machines.filter((machine) => machine.route === route.id);
+    if (seen.length === 0) continue;
+    yield* Console.log(oneLine(`Machines on ${route.title}:`));
+    for (const line of padded(
+      seen.map((machine) => [
+        machine.name,
+        stateOf(machine),
+        machine.answers === "unblock" ? `un connect ${machine.name} --request` : "",
+      ]),
+    )) {
+      yield* Console.log(oneLine(line));
+    }
+    const more = leftOut.find((left) => left.route === route.id)?.count;
+    if (more !== undefined) yield* Console.log(`  and ${more} more, not listed`);
+  }
+  if (machines.length > 0) return;
+  if (routes.every((route) => route.status._tag === "Unavailable")) {
+    return yield* Effect.sync(() => {
+      process.exitCode = 1;
+    });
+  }
+  yield* Console.error(
+    oneLine(`No machines on ${routes.map((route) => route.title).join(" or ")}.`),
+  );
+});
+
+const typed = (url: string) => ({ urls: [url], route: "given" });
+
+/**
+ * Where to dial `target`: its URL when it has a port, or the addresses of the
+ * one machine of that name a route sees, when it answers as Unblock. Several
+ * of that name are listed and refused; one that doesn't answer gets nothing
+ * sent. A name no route knows, or any name while no kernel runs here, is
+ * tried on the default port.
+ */
+const urlsFor = (target: string) =>
+  Effect.gen(function* () {
+    if (target.includes(":") || target.includes("/")) {
+      return typed(yield* KnownMachines.urlOf(target));
+    }
+    const found = yield* invoke("machines.nearby", { name: target }, Nearby).pipe(
+      onKernel(Option.none()),
+      Effect.option,
+    );
+    const { routes, machines } = Option.getOrElse(found, () => ({ routes: [], machines: [] }));
+    const [machine, ...more] = machines;
+    if (machine === undefined) {
+      return typed(yield* KnownMachines.urlOf(`${target}:${DEFAULT_PORT}`));
+    }
+    const routeOf = (each: NearbyMachine) => routes.find((route) => route.id === each.route);
+    if (more.length > 0) {
+      return yield* usage(
+        [
+          `Several machines are called ${target}:`,
+          ...machines.map(
+            (each) =>
+              `  ${oneLine(`${each.dnsName ?? each.name}  ${routeOf(each)?.title ?? each.route}  ${stateOf(each)}`)}`,
+          ),
+          "Give its full name or an address: `un connect <full name>` or `un connect host:port`.",
+        ].join("\n"),
+      );
+    }
+    if (machine.answers !== "unblock") return yield* usage(notAnswering(machine, routeOf(machine)));
+    return {
+      urls: machine.addresses.filter((address) => address.startsWith("ws://")),
+      route: machine.route,
+    };
+  });
+
+const waiting = (phrase: string) =>
+  Console.error(
+    `Compare this phrase on the machine: ${phrase}\nWaiting for its owner to approve this device.`,
+  );
+
+const connectCommand = Command.make("connect", {
+  address: Argument.String("address").pipe(
+    Argument.withDescription(
+      "The machine: host:port, ws://host:port/ws, or a name a route sees. Without it, list the machines the routes see.",
+    ),
+    Argument.optional,
+  ),
+  request: Flag.Boolean("request").pipe(
+    Flag.withDescription("Ask the machine's owner to approve this device."),
+    Flag.withDefault(false),
+  ),
+  alias: Flag.String("as").pipe(
+    Flag.withDescription("What to call the machine here. Its own name by default."),
+    Flag.optional,
+  ),
+  name: Flag.String("name").pipe(
+    Flag.withDescription("What the machine calls this device. Its host name by default."),
+    Flag.optional,
+  ),
+}).pipe(
+  Command.withDescription(
+    "Pair this device with another machine, with a code from `un pair` there (asked for, piped in, or in UNBLOCK_PAIRING_CODE) or by asking its owner. A machine already paired is connected to and its address updated, unless a code or --request is given, which pairs it again at a new level.",
+  ),
+  Command.withHandler(({ address, request, alias, name }) =>
+    Effect.gen(function* () {
+      if (Option.isNone(address)) return yield* listNearby;
+      const device = yield* Schema.decodeUnknownEffect(DeviceName)(
+        Option.getOrElse(name, () => NodeOS.hostname()),
+      ).pipe(
+        Effect.mapError(() =>
+          usage("--name must be 1 to 64 characters, with no control or invisible characters."),
+        ),
+      );
+      const chosenAlias = yield* Option.match(alias, {
+        onNone: () => Effect.succeed(undefined),
+        onSome: (given) =>
+          Schema.decodeUnknownEffect(KnownMachines.Alias)(given).pipe(
+            Effect.mapError(() =>
+              usage("--as must be lowercase letters, digits and dashes, such as monodrive."),
+            ),
+          ),
+      });
+      const { urls, route } = yield* urlsFor(address.value);
+      const paths = resolvePaths();
+      const key = yield* Identity.load(paths.clientKey);
+      const known = yield* KnownMachines.all(paths.knownMachines);
+      const knownAs = (kernel: string) => known.find((machine) => machine.id === kernel);
+      const asking: Open = { _tag: "Request", name: device };
+      const reading = request ? undefined : yield* Effect.forkScoped(givenCode);
+      let refused = false;
+
+      const attempt = (url: string, reachWithin: Duration.Input | undefined) => {
+        let proven: KeyId | undefined;
+        return Remote.connect({
+          url,
+          key,
+          pin: { _tag: "Phrase" },
+          open: (kernel) => {
+            proven = kernel;
+            if (request) return asking;
+            const read = reading?.pollUnsafe();
+            return knownAs(kernel) !== undefined &&
+              read !== undefined &&
+              Exit.isSuccess(read) &&
+              read.value === undefined
+              ? { _tag: "Connect" }
+              : undefined;
+          },
+          reachWithin,
+          waiting,
+        }).pipe(
+          Effect.map((connected) => ({ ...connected, url })),
+          Effect.catchIf(
+            (error) =>
+              error._tag === "RemoteRefused" &&
+              (error.reason === "unpaired" || error.reason === "expired") &&
+              proven !== undefined &&
+              knownAs(proven) !== undefined,
+            () => {
+              refused = true;
+              return Effect.fail(new Remote.Declined({ url, kernel: proven ?? "" }));
+            },
+          ),
+        );
+      };
+      const found = yield* Remote.firstOf(
+        urls,
+        attempt,
+        (error) => error._tag === "CantReach",
+      ).pipe(Effect.catchTag("Declined", (declined) => Effect.succeed(declined)));
+      if (found._tag === "Unreached") {
+        return yield* found.passed.at(-1)?.error ?? new Remote.CantReach({ url: urls[0] ?? "" });
+      }
+      const redeem = (url: string, code: string) =>
+        Schema.decodeUnknownEffect(PairingCode)(code).pipe(
+          Effect.mapError(() =>
+            usage(
+              Schema.is(LinkCode)(code)
+                ? "That's a link code. On the machine that should call this one, run `un link <address>`."
+                : "That isn't a pairing code. Copy it whole from `un pair` on the machine.",
+            ),
+          ),
+          Effect.flatMap((valid) =>
+            Remote.connect({
+              url,
+              key,
+              pin: { _tag: "Code", fingerprint: valid.split("-")[1] ?? "" },
+              open: { _tag: "Redeem", code: valid, name: device },
+            }),
+          ),
+        );
+      const afterDeclined = Effect.fnUntraced(function* ({ url, kernel }: Remote.Declined) {
+        const pinned = (open: Open) =>
+          Remote.connect({ url, key, pin: { _tag: "Key", id: kernel }, open, waiting });
+        if (reading === undefined) return yield* pinned(asking);
+        const paired = knownAs(kernel) !== undefined && !refused;
+        const code = paired
+          ? yield* Fiber.join(reading).pipe(
+              Effect.timeoutOption(KNOWN_CODE_WAIT),
+              Effect.map(Option.getOrUndefined),
+              Effect.orElseSucceed(() => undefined),
+            )
+          : yield* Fiber.join(reading);
+        if (code !== undefined) return yield* redeem(url, code);
+        if (paired) return yield* pinned({ _tag: "Connect" });
+        return yield* Effect.flatMap(typedCode, (entered) => redeem(url, entered));
+      });
+      const connected =
+        found._tag === "Reached"
+          ? found.value
+          : { ...(yield* afterDeclined(found)), url: found.url };
+
+      const status = yield* invoke("machines.status", {}, Status).pipe(
+        Effect.provide(Layer.succeedContext(connected.client)),
+        Effect.option,
+      );
+      const machineName = Option.match(status, {
+        onNone: () => new URL(connected.url).hostname,
+        onSome: (answer) => answer.name,
+      });
+      const before = knownAs(connected.kernel);
+      const again = connected.opened._tag === "Connect" && before !== undefined;
+      const saved = chosenAlias ?? before?.alias ?? aliasFrom(machineName);
+      const replaced = yield* KnownMachines.save(
+        paths.knownMachines,
+        {
+          alias: saved,
+          id: connected.kernel,
+          level: connected.accepted.level,
+          pairedAt: again ? before.pairedAt : Date.now(),
+        },
+        { url: connected.url, route, order: 0 },
+        Option.match(status, { onNone: () => [], onSome: (answer) => answer.addresses ?? [] }),
+      );
+      const level = connected.accepted.level;
+      yield* Console.log(
+        again
+          ? `Already paired with ${saved}; its address is updated.`
+          : before === undefined
+            ? `Paired with ${oneLine(machineName)} as ${saved}, at ${level}. Use it with --machine ${saved}.`
+            : before.level === level
+              ? `Paired again with ${saved}, at ${level}.`
+              : `Paired again with ${saved}, now at ${level} (was ${before.level}).`,
+      );
+      for (const old of replaced) {
+        yield* Console.log(`It replaces ${old}, saved here for the same machine or address.`);
+      }
+    }).pipe(Effect.scoped, reported),
+  ),
+);
+
+const Linked = Schema.Struct({
+  link: LinkState,
+  again: Schema.Boolean,
+  was: Schema.optional(AccessLevel),
+  replacedDevice: Schema.Boolean,
+});
+const Links = Schema.Struct({ links: Schema.Array(LinkState) });
+const Unlinked = Schema.Struct({ there: Schema.Literals(["left", "already-gone", "unreachable"]) });
+const Named = Schema.Struct({ name: Schema.String });
+
+const linkCommand = Command.make("link", {
+  target: Argument.String("address").pipe(
+    Argument.withDescription(
+      "The machine to link to: host:port, ws://host:port/ws, or a name a route sees.",
+    ),
+  ),
+  name: Flag.String("as").pipe(
+    Flag.withDescription("What to call the machine here. Its own name by default."),
+    Flag.optional,
+  ),
+}).pipe(
+  Command.withDescription(
+    "Link this machine to another, with a code from `un pair --link` there (asked for, piped in, or in UNBLOCK_PAIRING_CODE), so every agent here can run commands there with machines.call.",
+  ),
+  Command.withHandler(({ target, name }) =>
+    Effect.gen(function* () {
+      const chosen = yield* Option.match(name, {
+        onNone: () => Effect.succeed(undefined),
+        onSome: (given) =>
+          Schema.decodeUnknownEffect(LinkName)(given).pipe(
+            Effect.mapError(() =>
+              usage("--as must be lowercase letters, digits and dashes, such as bot-box."),
+            ),
+          ),
+      });
+      const there = oneLine(chosen ?? target);
+      const given = (yield* givenCode) ?? (yield* typedCode);
+      if (Schema.is(PairingCode)(given)) {
+        return yield* usage(
+          `That's a code for pairing a device. On ${there}, make a link code with \`un pair --link --level <level>\`.`,
+        );
+      }
+      const code = yield* Schema.decodeUnknownEffect(LinkCode)(given).pipe(
+        Effect.mapError(() =>
+          usage("That isn't a link code. Copy it whole from `un pair --link` on the machine."),
+        ),
+      );
+      const { urls, route } = yield* urlsFor(target);
+      const { link, again, was, replacedDevice } = yield* invoke(
+        "machines.link",
+        {
+          candidates: urls.map((url) => ({ url, route })),
+          code,
+          ...(chosen === undefined ? {} : { name: chosen }),
+        },
+        Linked,
+      ).pipe(onKernel(Option.none()));
+      yield* Console.log(
+        !again
+          ? `Linked to ${link.name} at ${link.level}.`
+          : was === undefined || was === link.level
+            ? `Linked again to ${link.name}, at ${link.level}.`
+            : `Linked again to ${link.name}, now at ${link.level} (was ${was}).`,
+      );
+      yield* Console.log(
+        `Every agent on this machine can now run commands on ${link.name}, up to the lower of its own level and ${link.level}.`,
+      );
+      if (replacedDevice) {
+        yield* Console.log(
+          `${link.name} had this machine's key paired as a device; that pairing is replaced by the link.`,
+        );
+      }
+    }).pipe(reported),
+  ),
+);
+
+const linksCommand = Command.make("links").pipe(
+  Command.withDescription("List the machines this one links to."),
+  Command.withHandler(() =>
+    Effect.gen(function* () {
+      const { links } = yield* invoke("machines.links", {}, Links);
+      if (links.length === 0) {
+        return yield* Console.error(
+          "No machine is linked here. Link one with `un link <address>`.",
+        );
+      }
+      for (const line of padded(
+        links.map((link) => [
+          link.name,
+          JSON.stringify(link.label),
+          link.status === "expired" ? `${link.level}, expired` : link.level,
+          link.addresses[0]?.url ?? "",
+          `reached ${ago(link.lastReachedAt)}`,
+        ]),
+      )) {
+        yield* Console.log(oneLine(line));
+      }
+    }).pipe(onKernel(Option.none()), reported),
+  ),
+);
+
+const unlinkCommand = Command.make("unlink", {
+  name: Argument.String("name").pipe(
+    Argument.withDescription("The linked machine, as un links names it."),
+  ),
+}).pipe(
+  Command.withDescription(
+    "Remove a link here and ask the other machine to forget it. Calls to it that are out end with their outcome unknown.",
+  ),
+  Command.withHandler(({ name }) =>
+    Effect.gen(function* () {
+      const { there } = yield* invoke("machines.unlink", { name }, Unlinked);
+      const shown = oneLine(name);
+      if (there !== "unreachable") return yield* Console.log(`Unlinked ${shown} here and there.`);
+      const self = yield* Effect.option(invoke("machines.status", {}, Named));
+      const here = Option.match(self, {
+        onNone: () => "this machine",
+        onSome: (status) => status.name,
+      });
+      yield* Console.log(
+        oneLine(
+          `Unlinked ${shown} here. It didn't answer, so it lists ${here} until that link expires after thirty days unused, or until its owner forgets it there.`,
+        ),
+      );
+    }).pipe(onKernel(Option.none()), reported),
+  ),
+);
+
+const cli = Command.make("un").pipe(
+  Command.withDescription("The Unblock kernel and its command line."),
+  Command.withSubcommands([
+    serveCommand,
+    stopCommand,
+    statusCommand,
+    logsCommand,
+    runCommand,
+    watchCommand,
+    mcpCommand,
+    extCommand,
+    pairCommand,
+    approveCommand,
+    connectCommand,
+    linkCommand,
+    linksCommand,
+    unlinkCommand,
+  ]),
+);
+
+Command.run(cli, { version: VERSION }).pipe(
+  Effect.scoped,
+  Effect.provide(NodeServices.layer),
+  Effect.tapCause((cause) =>
+    Cause.hasInterruptsOnly(cause) || !Runtime.getErrorReported(Cause.squash(cause))
+      ? Effect.void
+      : Effect.logError(cause).pipe(Effect.provideService(Logger.LogToStderr, true)),
+  ),
+  NodeRuntime.runMain({ disableErrorReporting: true }),
+);

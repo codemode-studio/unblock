@@ -3,6 +3,8 @@ import * as path from "node:path";
 
 const REPO = path.join(import.meta.dirname, "..");
 export const SCRATCH = path.join(REPO, ".scratch");
+
+export const COMPILE_CACHE_ENV = { NODE_COMPILE_CACHE: path.join(SCRATCH, "cache", "compile") };
 const HOME = path.join(SCRATCH, "tmp", "home");
 const CONFIG = path.join(HOME, ".gitconfig");
 

@@ -39,6 +39,7 @@ interface Kernel {
 
 const SAMPLER = pathToFileURL(path.join(import.meta.dirname, "sampler.ts")).href;
 const THREAD_VARIABLES = new Set(["UNBLOCK_THREAD_CREDENTIAL", "UNBLOCK_THREAD_SOCKET"]);
+const OWN_VARIABLES = new Set(["NODE_OPTIONS", "NODE_COMPILE_CACHE"]);
 
 const describe = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -255,7 +256,7 @@ export const runOnKernel = async (context: Context) => {
   const baseEnv = (folder: string, home: string): Record<string, string> => ({
     ...Object.fromEntries(
       Object.entries(process.env).flatMap(([key, value]) =>
-        value === undefined || THREAD_VARIABLES.has(key) || key === "NODE_OPTIONS"
+        value === undefined || THREAD_VARIABLES.has(key) || OWN_VARIABLES.has(key)
           ? []
           : [[key, value]],
       ),
@@ -333,7 +334,19 @@ export const runOnKernel = async (context: Context) => {
   const plain = path.join(work, "plain");
   fs.mkdirSync(plain, { recursive: true });
 
-  const kernel = await start("a", true);
+  const firstStart = async () => {
+    if (!wanted("startup")) return start("a", true);
+    const cold = await start("a", true);
+    await active(cold, ["threads", "scripted"]);
+    context.record({
+      "startup.coldReadyMs": cold.readyMs,
+      "startup.coldExtensionsMs": performance.now() - cold.spawnedAt,
+    });
+    await stop(cold);
+    return start("a", true);
+  };
+
+  const kernel = await firstStart();
   try {
     if (wanted("startup")) context.record({ "startup.readyMs": kernel.readyMs });
     await active(kernel, ["threads", "scripted"]);

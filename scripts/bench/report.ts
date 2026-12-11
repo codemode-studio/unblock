@@ -126,6 +126,7 @@ export const NOISE_RULES: ReadonlyArray<NoiseRule> = [
   informational(/Count$/),
   informational(/^mcp\.toolsBytes$/),
   informational(/^fleet\.setupMs$/),
+  informational(/^startup\.cold/),
   { pattern: /^idle\.cpuPct$/, floor: 2, gate: "uncalibrated" },
   { pattern: /^idle\.loopDelayP99Ms$/, floor: 5, gate: "uncalibrated" },
   { pattern: /^idle\.rssMB$/, floor: 100, gate: "gated" },

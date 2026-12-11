@@ -3,7 +3,14 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { parseArgs } from "node:util";
 
-import { GIT_ENV, SCRATCH, TEST_HOME_ENV, gitEnvWith, writeGitConfig } from "./gitIsolation.ts";
+import {
+  COMPILE_CACHE_ENV,
+  GIT_ENV,
+  SCRATCH,
+  TEST_HOME_ENV,
+  gitEnvWith,
+  writeGitConfig,
+} from "./gitIsolation.ts";
 
 const REPO = path.join(import.meta.dirname, "..");
 const ROOT = path.join(SCRATCH, "tmp");
@@ -168,6 +175,7 @@ const up = (
   const env = {
     UNBLOCK_HOME: home,
     PATH: [...fakes, process.env.PATH ?? ""].join(path.delimiter),
+    ...COMPILE_CACHE_ENV,
     ...agentEnv,
   };
   const scratch: Scratch = { name, folder, home, repo, remotes: options.remotes, env };

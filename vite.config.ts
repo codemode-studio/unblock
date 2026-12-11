@@ -2,7 +2,13 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { defineConfig } from "vite-plus";
 
-import { GIT_ENV, SCRATCH, TEST_HOME_ENV, writeGitConfig } from "./scripts/gitIsolation.ts";
+import {
+  COMPILE_CACHE_ENV,
+  GIT_ENV,
+  SCRATCH,
+  TEST_HOME_ENV,
+  writeGitConfig,
+} from "./scripts/gitIsolation.ts";
 
 const TEST_TMP = path.join(SCRATCH, "tmp", "os");
 fs.mkdirSync(TEST_TMP, { recursive: true });
@@ -148,6 +154,7 @@ export default defineConfig({
       UNBLOCK_THREAD_CREDENTIAL: "",
       ...TEST_HOME_ENV,
       ...GIT_ENV,
+      ...COMPILE_CACHE_ENV,
     },
     exclude: ["**/node_modules/**", "**/dist/**", "refs/**", ".claude/**", ".scratch/**"],
     retry: 0,

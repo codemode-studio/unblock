@@ -7,6 +7,8 @@ import * as NodeURL from "node:url";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
+import { homeFolder } from "./home.ts";
+
 /**
  * Linux limits a socket's path to 107 bytes, so the socket lives in the
  * user's runtime folder under a hash of the home's real path: short wherever
@@ -25,9 +27,9 @@ export const socketPaths = (home: string) => {
   return { runDirectory, socket: NodePath.join(runDirectory, `${hash}.sock`) };
 };
 
-/** Where this kernel keeps its state. `UNBLOCK_HOME` keeps a dev build apart from an installed one. */
+/** Where this kernel keeps its state, in the home `homeFolder` names. */
 export const resolvePaths = () => {
-  const home = process.env.UNBLOCK_HOME ?? NodePath.join(NodeOS.homedir(), ".un");
+  const home = homeFolder();
   const space = NodePath.join(home, "spaces", "default");
   return {
     home,
