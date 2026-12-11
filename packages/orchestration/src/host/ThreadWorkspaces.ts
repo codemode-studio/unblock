@@ -178,6 +178,8 @@ export class ThreadWorkspaces extends Context.Service<
       readonly folder: string;
       readonly workspace: Workspace | undefined;
     }) => Effect.Effect<PreparedWorkspace, ThreadWorkspaceError, Scope.Scope>;
+    /** The project for `folder`, made once, so the folder is known before any thread works in it. */
+    readonly ensureProject: (folder: string) => Effect.Effect<ProjectId, ThreadWorkspaceError>;
     /** The root of the Git repository `folder` is in; null outside one. */
     readonly repositoryRoot: (folder: string) => Effect.Effect<string | null, ThreadWorkspaceError>;
     /** The branches of `folder`'s repository, local ones only unless `remote`, at most `limit`. */
@@ -1194,6 +1196,8 @@ export const make = Effect.gen(function* () {
 
   return ThreadWorkspaces.of({
     prepare,
+    ensureProject: (folder) =>
+      ensureProject(folder).pipe(explained(`Could not record ${folder} as a project.`)),
     repositoryRoot,
     branches,
     hasLocalBranch,

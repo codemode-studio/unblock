@@ -94,6 +94,7 @@ import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
+import * as RepositoryClones from "./RepositoryClones.ts";
 import * as ThreadWorkspaces from "./ThreadWorkspaces.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
@@ -734,6 +735,9 @@ export const layer = <E>(options: OrchestrationRuntimeOptions<E>) => {
   const layerServices = Layer.mergeAll(
     layerThreadWorkspaces,
     layerHandoff,
+    RepositoryClones.layer.pipe(
+      Layer.provide(Layer.merge(layerThreadWorkspaces, RepositoryIdentityResolver.layer)),
+    ),
     CheckpointDiffQuery.layer.pipe(
       Layer.provide(Layer.merge(layerThreadManagement, layerCheckpointStore)),
     ),
