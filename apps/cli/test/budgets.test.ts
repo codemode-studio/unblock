@@ -42,8 +42,6 @@ const CEILINGS = {
   "thread during a plain turn": { items: 29, bytes: 39_500 },
   "thread during a 200-delta turn": { items: 30, bytes: 44_000 },
   "thread during a 2000-delta turn": { items: 30, bytes: 82_500 },
-  "thread during a 200-delta turn, live text": { items: 32, bytes: 48_000 },
-  "thread during a 2000-delta turn, live text": { items: 32, bytes: 125_000 },
   "thread during a paced answer": { items: 30, bytes: 72_000 },
   "thread during a paced answer, live text": { items: 41, bytes: 87_000 },
   "threads.read of a long thread": { bytes: 10_300 },
@@ -62,12 +60,10 @@ const STREAMED_TURNS = [
   {
     deltas: { count: 200 },
     plain: "thread during a 200-delta turn",
-    live: "thread during a 200-delta turn, live text",
   },
   {
     deltas: { count: 2000 },
     plain: "thread during a 2000-delta turn",
-    live: "thread during a 2000-delta turn, live text",
   },
   {
     deltas: { count: 6, intervalMs: 450, paragraphChars: 4000 },
@@ -77,7 +73,7 @@ const STREAMED_TURNS = [
 ] as const satisfies ReadonlyArray<{
   readonly deltas: object;
   readonly plain: Scenario;
-  readonly live: Scenario;
+  readonly live?: Scenario;
 }>;
 
 const RAISE_ON_PURPOSE = ". If you added a tool on purpose, raise the ceiling in the same change.";
@@ -430,10 +426,8 @@ describe("what the kernel sends stays within its budget", () => {
                 Empty,
               );
             const { received, alsoReceived } = yield* turnOn(thread, threadId, deltas, live);
-            found.push(
-              ...violations(streamed.plain, total(received)),
-              ...violations(streamed.live, total(alsoReceived)),
-            );
+            found.push(...violations(streamed.plain, total(received)));
+            if ("live" in streamed) found.push(...violations(streamed.live, total(alsoReceived)));
           }
           return found;
         }),

@@ -3063,8 +3063,11 @@ counts are. `apps/cli/test/budgets.test.ts`, after T3 Code's wire and transfer
 budgets, builds fixed situations on a real kernel with the scripted agent and
 holds what a client receives to one table of ceilings: bytes of the sidebar's
 snapshot, of one change and of a resume with nothing changed (no rows), items and bytes of a turn on `threads.thread`,
-plain and with 200 and 2,000 streamed deltas and a paced answer, each also for a
-client that accepts live text, `threads.read` of a thread at 30
+plain and with 200 and 2,000 streamed deltas and a paced answer, the paced
+answer also for a client that accepts live text (live text is delivered at most
+every 400 ms, so what such a client gets of a burst grows with the time the
+kernel takes over it, while a paced answer's count is bounded by its
+paragraphs), `threads.read` of a thread at 30
 and at 60 turns under one ceiling, a history page, what a 200 KB tool output
 adds to the lists and the thread, a thread's MCP tools, `kernel.hello`, and
 `command.list` without schemas and with input schemas, as `un mcp` lists it. Bytes are counted on the decoded items re-serialized as JSON,
