@@ -421,18 +421,16 @@ export const register = Command.handle(
             threadManagement.readShellSnapshot({ location: "active", threadIds }),
           )).threads.map((shell) => [shell.id, shell] as const),
         );
-        found.push(
-          ...threadIds.flatMap((threadId) => {
-            const shell = shells.get(threadId);
-            return shell !== undefined && Fence.sees(caller, shell) ? [shell] : [];
-          }),
-        );
-        const lastId = threadIds.at(-1);
-        const last = lastId === undefined ? undefined : shells.get(lastId);
+        const settled = threadIds.flatMap((threadId) => {
+          const shell = shells.get(threadId);
+          return shell?.settledAt == null ? [] : [{ shell, settledAt: shell.settledAt }];
+        });
+        found.push(...settled.flatMap(({ shell }) => (Fence.sees(caller, shell) ? [shell] : [])));
+        const last = settled.at(-1);
         before =
-          threadIds.length < OLDER_SETTLED_BATCH || last?.settledAt == null
+          threadIds.length < OLDER_SETTLED_BATCH || last === undefined
             ? null
-            : { settledAt: DateTime.formatIso(last.settledAt), threadId: last.id };
+            : { settledAt: DateTime.formatIso(last.settledAt), threadId: last.shell.id };
       }
       const page = found.slice(0, limit);
       const last = page.at(-1);
