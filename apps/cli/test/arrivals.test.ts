@@ -514,11 +514,11 @@ describe("receiving a moved thread", () => {
             threadId: "thread:on-fsearch",
             handoffId: work.handoffId,
           });
+          const late = yield* move(link.call, cancelled, { projectId: `project:${listed}` });
           const tombstone = yield* link.call("threads.importCancel", {
             threadId: "thread:on-fsearch",
             handoffId: cancelled.handoffId,
           });
-          const late = yield* move(link.call, cancelled, { projectId: `project:${listed}` });
           const refused = yield* why(late.imported);
           const missingAgent = yield* why(
             link.call("threads.import", {

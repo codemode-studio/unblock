@@ -375,11 +375,17 @@ export const makeUploads = Effect.fnUntraced(function* (options: UploadsOptions)
       }),
     );
 
+  const ofMove = (input: { readonly link: string; readonly handoffId: string }) =>
+    [...uploads].filter(
+      ([, meta]) => meta.link === input.link && meta.handoffId === input.handoffId,
+    );
+
+  const holds = (input: { readonly link: string; readonly handoffId: string }) =>
+    ofMove(input).length > 0;
+
   const cancel = (input: { readonly link: string; readonly handoffId: string }) =>
     Effect.gen(function* () {
-      const matching = [...uploads].filter(
-        ([, meta]) => meta.link === input.link && meta.handoffId === input.handoffId,
-      );
+      const matching = ofMove(input);
       yield* Effect.forEach(matching, ([uploadId]) => remove(uploadId), { discard: true });
       return { removed: matching.length };
     });
@@ -409,7 +415,7 @@ export const makeUploads = Effect.fnUntraced(function* (options: UploadsOptions)
     startImmediately: true,
   });
 
-  return { begin, chunk, finish, cancel, take, remove, sweep };
+  return { begin, chunk, finish, holds, cancel, take, remove, sweep };
 });
 
 export type Uploads = Effect.Success<ReturnType<typeof makeUploads>>;
@@ -471,6 +477,8 @@ const answered = (
       }
     : result;
 
+const tombstoneOf = (threadId: ThreadId) => threadId.slice("thread:import:".length);
+
 /**
  * The receiving half of a move: uploads from a link, the repositories that can take a moved
  * thread, and the import that writes it here, once per move, in a new worktree.
@@ -488,15 +496,20 @@ export const make = Effect.fnUntraced(function* (options: UploadsOptions) {
   NodeFS.mkdirSync(cancelled, { recursive: true });
   const moves = yield* KeyedLock.make<ThreadId>();
 
-  const tombstone = (threadId: ThreadId) =>
-    NodePath.join(cancelled, threadId.slice("thread:import:".length));
+  const tombstones = new Map(
+    NodeFS.readdirSync(cancelled).map(
+      (entry) =>
+        [entry, Number(NodeFS.readFileSync(NodePath.join(cancelled, entry), "utf8"))] as const,
+    ),
+  );
   const sweepTombstones = Effect.gen(function* () {
     const now = yield* Clock.currentTimeMillis;
-    for (const entry of NodeFS.readdirSync(cancelled)) {
-      const at = Number(NodeFS.readFileSync(NodePath.join(cancelled, entry), "utf8"));
-      if (!(now - at <= TOMBSTONE_KEPT_MS)) {
-        NodeFS.rmSync(NodePath.join(cancelled, entry), { force: true });
-      }
+    for (const [entry, at] of tombstones) {
+      if (now - at <= TOMBSTONE_KEPT_MS) continue;
+      tombstones.delete(entry);
+      yield* Effect.promise(() =>
+        NodeFS.promises.rm(NodePath.join(cancelled, entry), { force: true }),
+      );
     }
   });
   yield* Effect.forkScoped(
@@ -653,7 +666,7 @@ export const make = Effect.fnUntraced(function* (options: UploadsOptions) {
             yield* spend(arrival);
             return answered(arrival, result);
           }
-          if (NodeFS.existsSync(tombstone(threadId))) {
+          if (tombstones.has(tombstoneOf(threadId))) {
             return yield* refuse(
               `This move was cancelled on ${arrival.label}, so nothing was imported.`,
             );
@@ -719,12 +732,15 @@ export const make = Effect.fnUntraced(function* (options: UploadsOptions) {
       threadId,
       Effect.gen(function* () {
         if ((yield* existing(threadId)) !== null) return { arrived: threadId } as const;
+        if (!uploads.holds(input)) return { cancelled: true } as const;
+        const entry = tombstoneOf(threadId);
         const at = yield* Clock.currentTimeMillis;
         yield* io(
-          () => NodeFS.promises.writeFile(tombstone(threadId), String(at)),
+          () => NodeFS.promises.writeFile(NodePath.join(cancelled, entry), String(at)),
           "This machine could not record the cancelled move.",
         );
-        yield* uploads.cancel({ link: input.link, handoffId: input.handoffId });
+        tombstones.set(entry, at);
+        yield* uploads.cancel(input);
         return { cancelled: true } as const;
       }),
     );

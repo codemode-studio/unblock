@@ -637,9 +637,22 @@ it.live(
             admit: Effect.succeed(admitted(box)),
           }),
         );
+        const unknown = yield* Effect.forEach(["a", "b", "c"], (suffix) =>
+          arrivals.cancelImport({
+            link: LINK,
+            threadId: early.request.source.threadId,
+            handoffId: `${early.move}-${suffix}`,
+          }),
+        );
         assert.isTrue(waited);
         assert.deepStrictEqual(settled, { arrived: imported.threadId });
         assert.deepStrictEqual(cancelled, { cancelled: true });
+        assert.deepStrictEqual(unknown, [
+          { cancelled: true },
+          { cancelled: true },
+          { cancelled: true },
+        ]);
+        assert.lengthOf(NodeFS.readdirSync(NodePath.join(laptop, "..", "handoff", "cancelled")), 1);
         assert.strictEqual(refused, "This move was cancelled on fsearch, so nothing was imported.");
       }),
     ),

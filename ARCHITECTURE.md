@@ -2035,8 +2035,10 @@ or the `error`); B's row carries `arrived { from, fenced }`.
 **Cancel and force.** `threads.handoffCancel` stops the move's fiber and waits
 for it before it reads the state. A move never sent is released at once. One
 whose import may have landed asks B with `importCancel`, under the import's
-lock: B names the thread that arrived (the move becomes `departed`) or writes
-a tombstone that refuses that import for 30 days (the thread is released).
+lock: B names the thread that arrived (the move becomes `departed`) or says
+it is cancelled (the thread is released). While B still holds an upload of
+that move, it first writes a tombstone that refuses that import for 30 days;
+without one the import could never land, so B writes nothing.
 When B can't be asked, the cancel says it cannot know and stays read-only;
 `force` releases it anyway as `failed` with "Cancelled without word from
 bot-box; it may hold a copy." A failed move is dismissed; a departed one is
