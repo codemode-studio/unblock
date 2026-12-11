@@ -9,16 +9,19 @@ import type { ExtensionStatus } from "@unblock/contracts/extension";
 import * as NodeSocket from "@effect/platform-node/NodeSocket";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
-import { afterAll, describe, expect, it } from "vite-plus/test";
+import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 
 import * as Identity from "../src/identity.ts";
 import { socketPaths } from "../src/paths.ts";
 import * as Remote from "../src/remote.ts";
 import "./fakeClaude.ts";
 import "./fakeTailscale.ts";
+import { connect } from "./httpMcp.ts";
+import { forwarding } from "./relay.ts";
 
 const REPO = NodeURL.fileURLToPath(new URL("../../../", import.meta.url));
 const MAIN = NodePath.join(REPO, "apps/cli/src/main.ts");
@@ -79,7 +82,31 @@ const active = (ids: ReadonlyArray<string>) =>
     );
   });
 
-const installScripted = (home: string) => {
+const NOTES = `import { Command, Extension } from "@unblock/sdk";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+
+const Write = Command.make("notes.write", {
+  title: "Write a note",
+  access: "write",
+  expose: ["cli", "agent"],
+  input: Schema.Struct({ text: Schema.String }),
+  output: Schema.Struct({}),
+});
+
+export default Extension.make({ activate: Command.handle(Write, () => Effect.succeed({})) });
+`;
+
+/** The scripted agent, and `notes`: a space extension whose write command doesn't accept links. */
+const installExtensions = (home: string) => {
+  const notes = NodePath.join(home, "spaces", "default", "extensions", "notes");
+  NodeFS.mkdirSync(NodePath.join(notes, "src"), { recursive: true });
+  NodeFS.writeFileSync(NodePath.join(notes, "src", "index.ts"), NOTES);
+  NodeFS.writeFileSync(
+    NodePath.join(notes, "extension.json"),
+    JSON.stringify({ name: "Notes", version: "0.1.0" }),
+  );
+
   const target = NodePath.join(home, "spaces", "default", "extensions", "scripted");
   NodeFS.cpSync(NodePath.join(SCRIPTED, "src"), NodePath.join(target, "src"), { recursive: true });
   NodeFS.copyFileSync(
@@ -94,7 +121,7 @@ const installScripted = (home: string) => {
  */
 const startKernel = async (name: string) => {
   const home = newHome(name);
-  installScripted(home);
+  installExtensions(home);
   const child = NodeChildProcess.spawn(process.execPath, [MAIN, "serve", "--log-level", "debug"], {
     env: { ...process.env, UNBLOCK_HOME: home },
     stdio: ["ignore", "pipe", "inherit"],
@@ -136,7 +163,7 @@ const startKernel = async (name: string) => {
     });
   const url = await run(
     Effect.gen(function* () {
-      yield* active(["threads", "scripted", "machines"]);
+      yield* active(["threads", "scripted", "machines", "notes"]);
       yield* invoke("settings.set", { id: "machines.name", value: name });
       yield* invoke("settings.set", {
         id: "machines.listen",
@@ -147,8 +174,130 @@ const startKernel = async (name: string) => {
     }),
   );
   const { machine } = await run(invoke<{ machine: string }>("machines.status"));
-  return { name, home, url, machine, process: child, log, logged, run };
+  const folder = NodePath.join(home, "project");
+  NodeFS.mkdirSync(folder);
+  return { name, home, url, machine, folder, process: child, log, logged, run };
 };
+
+type Kernel = Awaited<ReturnType<typeof startKernel>>;
+
+interface Ran {
+  readonly code: number | null;
+  readonly stdout: string;
+  readonly stderr: string;
+}
+
+/** Runs `un` on `home` to its end, with `input` on its stdin when given. */
+const un = (home: string, args: ReadonlyArray<string>, input?: string) =>
+  new Promise<Ran>((resolve) => {
+    const child = NodeChildProcess.spawn(process.execPath, [MAIN, ...args], {
+      env: {
+        ...process.env,
+        UNBLOCK_HOME: home,
+        UNBLOCK_MACHINE: "",
+        UNBLOCK_PAIRING_CODE: "",
+        UNBLOCK_LOG_LEVEL: "",
+      },
+      stdio: [input === undefined ? "ignore" : "pipe", "pipe", "pipe"],
+    });
+    if (input !== undefined) child.stdin!.end(input);
+    let stdout = "";
+    let stderr = "";
+    child.stdout!.on("data", (chunk: Buffer) => (stdout += chunk.toString()));
+    child.stderr!.on("data", (chunk: Buffer) => (stderr += chunk.toString()));
+    child.once("close", (code) => resolve({ code, stdout, stderr }));
+  });
+
+/** `un run` on `home`, its output parsed. */
+const unRun = async <A>(home: string, id: string, input: unknown = {}) => {
+  const ran = await un(home, ["run", id, "--input", JSON.stringify(input)]);
+  if (ran.code !== 0) throw new Error(`un run ${id} failed: ${ran.stderr}`);
+  return JSON.parse(ran.stdout) as A;
+};
+
+/** A link code from `un pair --link` on `to`. */
+const linkCode = async (to: Kernel, level: string) => {
+  const pairing = await un(to.home, ["pair", "--link", "--level", level]);
+  expect(pairing.code, pairing.stderr).toBe(0);
+  return { code: pairing.stdout.split("\n")[0] ?? "", pairing };
+};
+
+/** Links `from` to `to` at `level` as a person would, with `un pair --link` and `un link`. */
+const link = async (from: Kernel, to: Kernel, level: string, name = to.name) => {
+  const { code } = await linkCode(to, level);
+  const linked = await un(from.home, ["link", to.url, "--as", name], `${code}\n`);
+  expect(linked.code, linked.stderr).toBe(0);
+  return linked;
+};
+
+const gitIn = (cwd: string, ...args: Array<string>) =>
+  NodeChildProcess.execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
+
+/** A Git repository with one commit at `<home>/repos/<name>`. */
+const repository = (kernel: Kernel, name: string) => {
+  const repo = NodePath.join(kernel.home, "repos", name);
+  NodeFS.mkdirSync(repo, { recursive: true });
+  gitIn(repo, "init", "-q");
+  NodeFS.writeFileSync(NodePath.join(repo, "README.md"), "# readme\n");
+  gitIn(repo, "add", ".");
+  gitIn(repo, "commit", "-q", "-m", "first");
+  return repo;
+};
+
+const allowRepos = (kernel: Kernel) =>
+  kernel.run(
+    invoke("settings.set", {
+      id: "threads.linkFolders",
+      value: [NodePath.join(kernel.home, "repos")],
+    }),
+  );
+
+const scripted = { instanceId: "scripted", model: "scripted-model" };
+
+interface Turn {
+  readonly turn: number;
+  readonly runId: string;
+  readonly mcp?: { readonly url: string; readonly authorization: string };
+}
+
+const nextTurn = invoke<Turn>("scripted.next-turn");
+const complete = (turn: number) => invoke("scripted.complete", { turn });
+
+/** Runs `command` on the machine linked as `machine`, from this machine's local person. */
+const call = <A>(machine: string, command: string, input: object = {}) =>
+  Effect.map(
+    invoke<{ output: A }>("machines.call", { machine, command, input }),
+    ({ output }) => output,
+  );
+
+/** A thread on `kernel` at `accessMode` with a turn in progress, and an MCP session as its agent. */
+const agentOn = (kernel: Kernel, accessMode: string) =>
+  kernel.run(
+    Effect.gen(function* () {
+      const { threadId } = yield* invoke<{ threadId: string }>("threads.create", {
+        folder: kernel.folder,
+        modelSelection: scripted,
+        accessMode,
+      });
+      yield* invoke("threads.send", { threadId, text: "Go" });
+      const turn = yield* nextTurn;
+      const agent = yield* Effect.promise(() =>
+        connect(turn.mcp?.url ?? "", turn.mcp?.authorization ?? ""),
+      );
+      return { threadId, turn: turn.turn, agent };
+    }),
+  );
+
+const fenced = (id: string, from: string) =>
+  `${id} isn't open to work that came from ${from} through a link below full access. Run it on this machine itself.`;
+const notOwned = (threadId: string, from: string) =>
+  `Thread ${threadId} wasn't started through ${from}'s link, so work from that link can't see or change it.`;
+const refusedThere = (command: string, detail: string) =>
+  `machines.call failed: bot-box refused ${command}: ${detail}`;
+const failedThere = (command: string, detail: string) =>
+  `machines.call failed: ${command} failed on bot-box: ${detail}`;
+const admitted = (kernel: Kernel) =>
+  kernel.log.filter((line) => line.includes('message="Remote connection admitted"')).length;
 
 describe("Remote.connect", () => {
   it(
@@ -179,6 +328,559 @@ describe("Remote.connect", () => {
       expect(answered).toBe(
         "machines.status isn't open to work that came from fsearch through a link below full access. Run it on this machine itself.",
       );
+    },
+  );
+});
+
+describe("links between kernels", () => {
+  let a: Kernel;
+  let b: Kernel;
+  let c: Kernel;
+
+  beforeAll(async () => {
+    [a, b, c] = await Promise.all([
+      startKernel("fsearch"),
+      startKernel("bot-box"),
+      startKernel("monodrive"),
+    ]);
+  }, 120_000);
+
+  it(
+    "links by a code that only a person enters, and runs a thread on the other machine through it",
+    SLOW,
+    async () => {
+      const repo = repository(b, "linked");
+      await allowRepos(b);
+      const noLevel = await un(b.home, ["pair", "--link"]);
+      const { code, pairing } = await linkCode(b, "auto-accept-edits");
+      const onCommandLine = await un(a.home, ["link", b.url, code]);
+      const linked = await un(a.home, ["link", b.url, "--as", "bot-box"], `${code}\n`);
+
+      const there = await b.run(
+        invoke<{ devices: ReadonlyArray<{ id: string; name: string; kind?: string }> }>(
+          "machines.devices",
+        ),
+      );
+      const listed = await unRun<{
+        links: ReadonlyArray<{ name: string; machine: string; label: string; level: string }>;
+      }>(a.home, "machines.links");
+      const links = await un(a.home, ["links"]);
+      const callThere = (command: string, input: object) =>
+        unRun<{ machine: string; output: Record<string, unknown> }>(a.home, "machines.call", {
+          machine: "bot-box",
+          command,
+          input,
+        });
+      const created = await callThere("threads.create", {
+        folder: repo,
+        modelSelection: scripted,
+        accessMode: "auto-accept-edits",
+      });
+      const threadId = String(created.output.threadId);
+      await callThere("threads.send", { threadId, text: "Index the files" });
+      const turn = await b.run(nextTurn);
+      await b.run(complete(turn.turn));
+      const waited = await callThere("threads.wait", { threadId, timeoutSeconds: 60 });
+      const origin = await b.run(
+        Effect.map(
+          invoke<{ projection: { thread: { linkOrigin?: { sessionId: string } } } }>(
+            "threads.get",
+            { threadId },
+          ),
+          (got) => got.projection.thread.linkOrigin?.sessionId,
+        ),
+      );
+      const status = JSON.parse((await un(a.home, ["status", "--json"])).stdout) as {
+        machines: { links: unknown };
+      };
+
+      expect({
+        noLevel: [noLevel.code, noLevel.stderr],
+        pairing: pairing.stdout.split("\n").slice(1),
+        onCommandLine: onCommandLine.code === 0,
+        linked: linked.stdout,
+        there: there.devices.map(({ id, name, kind }) => ({ id, name, kind })),
+        listed: listed.links.map(({ name, machine, label, level }) => ({
+          name,
+          machine,
+          label,
+          level,
+        })),
+        links: links.stdout.startsWith("  bot-box  "),
+        created: created.machine,
+        waited: waited.output.status,
+        origin,
+        status: status.machines.links,
+      }).toEqual({
+        noLevel: [
+          1,
+          "Say what the other machine's agents may do here with --level, such as un pair --link --level auto-accept-edits.\n",
+        ],
+        pairing: [
+          `On the other machine: un link ${b.url}`,
+          "Its agents will run commands here at up to auto-accept-edits, on threads it starts in folders listed in threads.linkFolders.",
+          "",
+        ],
+        onCommandLine: false,
+        linked:
+          "Linked to bot-box at auto-accept-edits.\nEvery agent on this machine can now run commands on bot-box, up to the lower of its own level and auto-accept-edits.\n",
+        there: [{ id: a.machine, name: "fsearch", kind: "link" }],
+        listed: [
+          { name: "bot-box", machine: b.machine, label: "127.0.0.1", level: "auto-accept-edits" },
+        ],
+        links: true,
+        created: b.machine,
+        waited: "completed",
+        origin: a.machine,
+        status: { count: 1, expired: 0 },
+      });
+    },
+  );
+
+  it(
+    "lets a thread's agent start a thread on a linked machine over MCP and wait for it",
+    SLOW,
+    async () => {
+      const repo = repository(b, "delegated");
+      const here = await agentOn(a, "auto-accept-edits");
+      const tool = async <A>(command: string, input: object) => {
+        const answer = await here.agent.call("machines_call", {
+          machine: "bot-box",
+          command,
+          input,
+        });
+        if (answer.isError === true) throw new Error(answer.text);
+        return (JSON.parse(answer.text) as { output: A }).output;
+      };
+      const { threadId } = await tool<{ threadId: string }>("threads.create", {
+        folder: repo,
+        modelSelection: scripted,
+        accessMode: "auto-accept-edits",
+      });
+      await tool("threads.send", { threadId, text: "Fix the parser" });
+      const turn = await b.run(nextTurn);
+      await b.run(complete(turn.turn));
+      const waited = await tool<{ status: string }>("threads.wait", {
+        threadId,
+        timeoutSeconds: 60,
+      });
+      await a.run(complete(here.turn));
+
+      expect(waited.status).toBe("completed");
+    },
+  );
+
+  it(
+    "holds what comes through a link below full access to the threads that link started",
+    SLOW,
+    async () => {
+      const { threadId: person } = await b.run(
+        invoke<{ threadId: string }>("threads.create", {
+          folder: b.folder,
+          modelSelection: scripted,
+          accessMode: "full-access",
+        }),
+      );
+      const result = await a.run(
+        Effect.gen(function* () {
+          const refused = (command: string, input: object) => why(call("bot-box", command, input));
+          const listed = yield* call<{ threads: ReadonlyArray<{ threadId: string }> }>(
+            "bot-box",
+            "threads.list",
+            { limit: 100 },
+          );
+          return {
+            person,
+            read: yield* refused("threads.read", { threadId: person }),
+            send: yield* refused("threads.send", { threadId: person, text: "Hi" }),
+            listed: listed.threads.some((thread) => thread.threadId === person),
+            settings: yield* refused("settings.set", {
+              id: "threads.linkFolders",
+              value: ["/"],
+            }),
+            status: yield* refused("machines.status", {}),
+            notes: yield* refused("notes.write", { text: "Hi" }),
+            outside: yield* refused("threads.create", {
+              folder: b.folder,
+              modelSelection: scripted,
+              accessMode: "auto-accept-edits",
+            }),
+          };
+        }),
+      );
+
+      expect(result).toEqual({
+        person: result.person,
+        read: failedThere("threads.read", notOwned(result.person, "fsearch")),
+        send: failedThere("threads.send", notOwned(result.person, "fsearch")),
+        listed: false,
+        settings: refusedThere(
+          "settings.set",
+          "settings.set needs the full-access level; this caller has auto-accept-edits.",
+        ),
+        status: refusedThere("machines.status", fenced("machines.status", "fsearch")),
+        notes: refusedThere("notes.write", fenced("notes.write", "fsearch")),
+        outside: failedThere(
+          "threads.create",
+          `This machine doesn't let linked machines start work in ${NodeFS.realpathSync(b.folder)}. Its owner can add the folder to the threads.linkFolders setting on this machine.`,
+        ),
+      });
+    },
+  );
+
+  it(
+    "follows the level of each call, so a thread's agent stays fenced over a full-access link where the person is not",
+    SLOW,
+    async () => {
+      const { pairing } = await linkCode(c, "full-access");
+      const code = pairing.stdout.split("\n")[0] ?? "";
+      await un(a.home, ["link", c.url, "--as", "monodrive"], `${code}\n`);
+      const { threadId: person } = await c.run(
+        invoke<{ threadId: string }>("threads.create", {
+          folder: c.folder,
+          modelSelection: scripted,
+          accessMode: "full-access",
+        }),
+      );
+      const read = await a.run(
+        call<{ thread: { threadId: string } }>("monodrive", "threads.read", { threadId: person }),
+      );
+      const here = await agentOn(a, "auto-accept-edits");
+      const byAgent = await here.agent.call("machines_call", {
+        machine: "monodrive",
+        command: "threads.read",
+        input: { threadId: person },
+      });
+      await a.run(complete(here.turn));
+      const listed = await unRun<{ links: ReadonlyArray<{ name: string; label: string }> }>(
+        a.home,
+        "machines.links",
+      );
+
+      expect({
+        pairing: pairing.stdout.split("\n").slice(1),
+        read: read.thread.threadId,
+        byAgent,
+        label: listed.links.find((each) => each.name === "monodrive")?.label,
+      }).toEqual({
+        pairing: [
+          `On the other machine: un link ${c.url}`,
+          "Its agents will run commands here at up to full-access, in any folder.",
+          "At auto or full-access those agents run shell commands here without asking, and a shell can reach Unblock as you:",
+          "grant auto only to a machine you would give full access.",
+          "",
+        ],
+        read: person,
+        byAgent: {
+          text: `machines.call failed: threads.read failed on monodrive: ${notOwned(person, "fsearch")}`,
+          isError: true,
+        },
+        label: "monodrive",
+      });
+    },
+  );
+
+  it(
+    "never chains: work through a link and a paired device can't call a machine linked to the one they reach",
+    SLOW,
+    async () => {
+      const repo = repository(b, "chained");
+      const linked = c.logged('message="Remote connection admitted"');
+      await link(b, c, "auto-accept-edits");
+      await linked;
+      const device = newHome("device");
+      const pairing = await un(b.home, ["pair", "--level", "full-access"]);
+      await un(device, ["connect", b.url, "--as", "b"], `${pairing.stdout.split("\n")[0]}\n`);
+      const onward = { machine: "monodrive", command: "threads.providers", input: {} };
+      const calledDirectly = c.logged('message="Remote connection admitted"');
+      const throughFull = await a.run(why(call("monodrive", "machines.call", onward)));
+      await calledDirectly;
+      const before = admitted(c);
+      const throughLimited = await a.run(why(call("bot-box", "machines.call", onward)));
+      const { threadId } = await a.run(
+        call<{ threadId: string }>("bot-box", "threads.create", {
+          folder: repo,
+          modelSelection: scripted,
+          accessMode: "auto-accept-edits",
+        }),
+      );
+      await a.run(call("bot-box", "threads.send", { threadId, text: "Ask monodrive" }));
+      const turn = await b.run(nextTurn);
+      const agent = await connect(turn.mcp?.url ?? "", turn.mcp?.authorization ?? "");
+      const byAgent = await agent.call("machines_call", onward);
+      await b.run(complete(turn.turn));
+      const byDevice = await un(device, [
+        "run",
+        "--machine",
+        "b",
+        "machines.call",
+        "--input",
+        JSON.stringify(onward),
+      ]);
+
+      const reached = c.logged('message="Remote connection admitted"');
+      await b.run(call("monodrive", "threads.providers"));
+      await reached;
+
+      expect({
+        throughLimited,
+        throughFull,
+        byAgent,
+        byDevice: [byDevice.code, byDevice.stderr],
+        connections: admitted(c) - before,
+      }).toEqual({
+        throughLimited: `machines.call failed: bot-box refused machines.call: ${fenced("machines.call", "fsearch")}`,
+        throughFull:
+          "machines.call failed: machines.call failed on monodrive: Work that came through a link can't call another machine: links don't chain. Ask the user on the machine it came from to link it to that machine directly.",
+        byAgent: {
+          text: `machines.call isn't open to work that came from fsearch through a link below full access. Run it on this machine itself.`,
+          isError: true,
+        },
+        byDevice: [
+          1,
+          "machines.call failed: A paired device can't call other machines through this one. Pair with that machine directly: `un connect <its address>`.\n",
+        ],
+        connections: 1,
+      });
+    },
+  );
+
+  it(
+    "keeps codes to their kind, and lets no agent make a link code, link or unlink",
+    SLOW,
+    async () => {
+      const toConnect = (await linkCode(b, "read-only")).code;
+      const intoConnect = await un(
+        newHome("connecting"),
+        ["connect", b.url, "--as", "b"],
+        `${toConnect}\n`,
+      );
+      const clientCode = (await un(b.home, ["pair"])).stdout.split("\n")[0] ?? "";
+      const intoLink = await un(a.home, ["link", b.url, "--as", "bot-box"], `${clientCode}\n`);
+
+      const raw = (await linkCode(b, "read-only")).code;
+      const opening = (code: string) =>
+        Effect.gen(function* () {
+          const key = yield* Effect.orDie(
+            Identity.load(NodePath.join(b.home, "raw", `${code.slice(4, 12)}.key`)),
+          );
+          return yield* Remote.connect({
+            url: b.url,
+            key,
+            pin: { _tag: "Key", id: b.machine },
+            open: { _tag: "Redeem", code, name: "stranger" },
+          }).pipe(
+            Effect.map((connected) => connected.accepted.kind ?? "client"),
+            Effect.catchTag("RemoteRefused", (refused) => Effect.succeed(refused.reason)),
+            Effect.scoped,
+          );
+        });
+      const kinds = await Effect.runPromise(
+        Effect.gen(function* () {
+          return {
+            notConsumed: yield* opening(toConnect),
+            asClient: yield* opening(raw.replace(/^ul1-/, "un1-")),
+            thenAsLink: yield* opening(raw),
+          };
+        }).pipe(Effect.orDie),
+      );
+
+      const here = await agentOn(a, "full-access");
+      const tools = await here.agent.tools();
+      const agentLinkCode = await here.agent.call("machines_pair", {
+        kind: "link",
+        level: "read-only",
+      });
+      const agentClientCode = await here.agent.call("machines_pair", { level: "full-access" });
+      await a.run(complete(here.turn));
+      const asAgent = newHome("as-agent");
+      const paired = await un(
+        asAgent,
+        ["connect", a.url, "--as", "a"],
+        `${(JSON.parse(agentClientCode.text) as { code: string }).code}\n`,
+      );
+      const agentDevice = await un(asAgent, [
+        "run",
+        "--machine",
+        "a",
+        "machines.unlink",
+        "--input",
+        JSON.stringify({ name: "bot-box" }),
+      ]);
+      const personDevice = newHome("person");
+      const pairing = await un(a.home, ["pair", "--level", "full-access"]);
+      await un(personDevice, ["connect", a.url, "--as", "a"], `${pairing.stdout.split("\n")[0]}\n`);
+      const remotePerson = await un(personDevice, [
+        "run",
+        "--machine",
+        "a",
+        "machines.unlink",
+        "--input",
+        JSON.stringify({ name: "bot-box" }),
+      ]);
+      const stillLinked = await unRun<{ links: ReadonlyArray<{ name: string }> }>(
+        a.home,
+        "machines.links",
+      );
+
+      expect({
+        intoConnect: [intoConnect.code, intoConnect.stderr],
+        intoLink: [intoLink.code, intoLink.stderr],
+        kinds,
+        tools: tools.filter((name) => name === "machines_link" || name === "machines_unlink"),
+        agentLinkCode,
+        paired: paired.code,
+        agentDevice: agentDevice.stderr,
+        remotePerson: remotePerson.stderr,
+        stillLinked: stillLinked.links.map((each) => each.name).toSorted(),
+      }).toEqual({
+        intoConnect: [
+          1,
+          "That's a link code. On the machine that should call this one, run `un link <address>`.\n",
+        ],
+        intoLink: [
+          1,
+          "That's a code for pairing a device. On bot-box, make a link code with `un pair --link --level <level>`.\n",
+        ],
+        kinds: { notConsumed: "link", asClient: "code-invalid", thenAsLink: "code-invalid" },
+        tools: [],
+        agentLinkCode: {
+          text: "machines.pair failed: Making a link code needs a person at this machine, not an agent, a paired device or a linked machine. Ask the user to run `un pair --link --level <level>` here.",
+          isError: true,
+        },
+        paired: 0,
+        agentDevice: "machines.unlink is not available to agents.\n",
+        remotePerson:
+          "machines.unlink failed: Unlinking needs a person at this machine, not an agent, a paired device or a linked machine. Ask the user to run `un unlink <name>` here.\n",
+        stillLinked: ["bot-box", "monodrive"],
+      });
+    },
+  );
+});
+
+describe("a link's life", () => {
+  let a: Kernel;
+  let b: Kernel;
+
+  beforeAll(async () => {
+    [a, b] = await Promise.all([startKernel("fsearch"), startKernel("bot-box")]);
+    await allowRepos(b);
+  }, 120_000);
+
+  const linkedNames = async () =>
+    (await unRun<{ links: ReadonlyArray<{ name: string }> }>(a.home, "machines.links")).links.map(
+      (each) => each.name,
+    );
+  const linksThere = async () =>
+    (
+      await b.run(invoke<{ devices: ReadonlyArray<{ kind?: string }> }>("machines.devices"))
+    ).devices.filter((device) => device.kind === "link").length;
+
+  it(
+    "holds calls to the level the other machine narrows the link to, and ends it when that machine forgets it",
+    SLOW,
+    async () => {
+      const repo = repository(b, "narrowed");
+      await link(a, b, "auto-accept-edits");
+      await b.run(invoke("machines.narrow", { device: a.machine, level: "read-only" }));
+      const narrowed = await a.run(
+        why(
+          call("bot-box", "threads.create", {
+            folder: repo,
+            modelSelection: scripted,
+            accessMode: "approval-required",
+          }),
+        ),
+      );
+      const listed = await a.run(
+        call<{ threads: ReadonlyArray<unknown> }>("bot-box", "threads.list"),
+      );
+      await b.run(invoke("machines.forget", { device: a.machine }));
+      const forgotten = await a.run(why(call("bot-box", "threads.list")));
+      const ended = await unRun<{
+        links: ReadonlyArray<{ status?: string; ended?: { reason: string } }>;
+      }>(a.home, "machines.links");
+      const again = await link(a, b, "auto-accept-edits");
+
+      expect({
+        narrowed,
+        listed: Array.isArray(listed.threads),
+        forgotten,
+        ended: ended.links.map((each) => [each.status, each.ended?.reason]),
+        again: again.stdout.split("\n")[0],
+      }).toEqual({
+        narrowed:
+          "machines.call failed: bot-box refused threads.create: threads.create needs the auto-accept-edits level; this caller has read-only.",
+        listed: true,
+        forgotten:
+          "machines.call failed: Nothing was sent to bot-box: it no longer has this link. Link again with a code from `un pair --link` there.",
+        ended: [["expired", "unpaired"]],
+        again: "Linked again to bot-box, at auto-accept-edits.",
+      });
+    },
+  );
+
+  it("unlinks on both machines", SLOW, async () => {
+    const unlinked = await un(a.home, ["unlink", "bot-box"]);
+    const none = await un(a.home, ["links"]);
+
+    expect({
+      unlinked: unlinked.stdout,
+      here: await linkedNames(),
+      there: await linksThere(),
+      none: none.stderr,
+    }).toEqual({
+      unlinked: "Unlinked bot-box here and there.\n",
+      here: [],
+      there: 0,
+      none: "No machine is linked here. Link one with `un link <address>`.\n",
+    });
+  });
+
+  it(
+    "says a call may have run when its connection ends while it is out, then that nothing was sent, and unlinks here alone once the other machine stops",
+    SLOW,
+    async () => {
+      const repo = repository(b, "stopped");
+      const relay = await forwarding(b.url);
+      const { code } = await linkCode(b, "auto-accept-edits");
+      const linked = await un(a.home, ["link", relay.url, "--as", "bot-box"], `${code}\n`);
+      expect(linked.code, linked.stderr).toBe(0);
+      const result = await a.run(
+        Effect.gen(function* () {
+          const { threadId } = yield* call<{ threadId: string }>("bot-box", "threads.create", {
+            folder: repo,
+            modelSelection: scripted,
+            accessMode: "auto-accept-edits",
+          });
+          yield* call("bot-box", "threads.send", { threadId, text: "Take your time" });
+          const started = b.logged('message="Command started"', "command=threads.wait");
+          const waiting = yield* Effect.forkScoped(
+            why(call("bot-box", "threads.wait", { threadId, timeoutSeconds: 300 })),
+          );
+          yield* Effect.promise(() => started);
+          yield* Effect.promise(relay.close);
+          const inFlight = yield* Fiber.join(waiting);
+          const stopped = yield* Effect.promise(() => un(b.home, ["stop"]));
+          if (stopped.code !== 0) return yield* Effect.die(stopped.stderr);
+          const next = yield* why(call("bot-box", "threads.list"));
+          const tooLarge = yield* why(
+            call("bot-box", "threads.list", { padding: "x".repeat(256 * 1024) }),
+          );
+          return { inFlight, next, tooLarge };
+        }),
+      );
+      const unlinked = await un(a.home, ["unlink", "bot-box"]);
+
+      expect({ ...result, unlinked: unlinked.stdout, here: await linkedNames() }).toEqual({
+        inFlight:
+          "machines.call failed: bot-box may have run threads.wait: the connection ended before it answered. Don't send it again; check with threads.read or threads.list there first.",
+        next: `machines.call failed: Nothing was sent to bot-box: it didn't answer at ${relay.url}. If it moved, link it again with a new code: \`un link <new address>\`.`,
+        tooLarge: "machines.call failed: Nothing was sent to bot-box: the input is over 256 KiB.",
+        unlinked:
+          "Unlinked bot-box here. It didn't answer, so it lists fsearch until that link expires after thirty days unused, or until its owner forgets it there.\n",
+        here: [],
+      });
     },
   );
 });

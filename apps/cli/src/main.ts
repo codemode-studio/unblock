@@ -3,10 +3,12 @@ import * as NodeOS from "node:os";
 
 import * as KernelClient from "@unblock/client";
 import { AccessLevel } from "@unblock/contracts/caller";
+import { LinkName, LinkState } from "@unblock/contracts/link";
 import {
   DeviceName,
   DeviceState,
   type KeyId,
+  LinkCode,
   ListenAddress,
   NearbyMachine,
   type Open,
@@ -278,7 +280,7 @@ const extCommand = Command.make("ext").pipe(
 const timeOf = (epochMs: number) => new Date(epochMs).toTimeString().slice(0, 8);
 
 const Pairing = Schema.Struct({
-  code: PairingCode,
+  code: Schema.Union([PairingCode, LinkCode]),
   level: AccessLevel,
   expiresAt: Schema.Number,
   url: Schema.optional(Schema.String),
@@ -292,10 +294,36 @@ const isLoopback = (url: string) => {
 
 const Listening = Schema.Struct({ value: ListenAddress });
 
+/** Where the other side should dial this machine, or undefined when it isn't listening. */
+const reachableAt = (pairing: typeof Pairing.Type) => {
+  const addresses = pairing.addresses ?? [];
+  const best = addresses.find((address) => !isLoopback(address.url)) ?? addresses[0];
+  if (best !== undefined && best.route !== "direct") {
+    return { at: oneLine(best.url), direct: false };
+  }
+  if (pairing.url === undefined) return undefined;
+  const listening = new URL(pairing.url);
+  return {
+    at:
+      listening.hostname === "0.0.0.0" || listening.hostname === "[::]"
+        ? `<this machine's address>:${listening.port}`
+        : oneLine(pairing.url),
+    direct: true,
+  };
+};
+
 const pairCommand = Command.make("pair", {
   level: Flag.Literals("level", AccessLevel.literals).pipe(
-    Flag.withDescription("The most the device may do."),
-    Flag.withDefault("read-only"),
+    Flag.withDescription(
+      "The most the device may do, read-only by default; for a link, the most its agents may do here.",
+    ),
+    Flag.optional,
+  ),
+  link: Flag.Boolean("link").pipe(
+    Flag.withDescription(
+      "Make a code that links another machine to this one instead, so its agents can run commands here. Needs --level.",
+    ),
+    Flag.withDefault(false),
   ),
   forDevice: Flag.String("for").pipe(
     Flag.withDescription("Only the device with this key may use the code."),
@@ -303,34 +331,53 @@ const pairCommand = Command.make("pair", {
   ),
   machine: machineFlag,
 }).pipe(
-  Command.withDescription("Make a code that pairs one device with this machine."),
-  Command.withHandler(({ level, forDevice, machine }) =>
+  Command.withDescription(
+    "Make a code that pairs one device with this machine, or with --link one that links another machine to it.",
+  ),
+  Command.withHandler(({ level, link, forDevice, machine }) =>
     Effect.gen(function* () {
+      if (link && Option.isNone(level)) {
+        return yield* usage(
+          "Say what the other machine's agents may do here with --level, such as un pair --link --level auto-accept-edits.",
+        );
+      }
       const pairing = yield* invoke(
         "machines.pair",
-        { level, ...(Option.isSome(forDevice) ? { forDevice: forDevice.value } : {}) },
+        {
+          level: Option.getOrElse(level, () => "read-only"),
+          ...(link ? { kind: "link" } : {}),
+          ...(Option.isSome(forDevice) ? { forDevice: forDevice.value } : {}),
+        },
         Pairing,
       );
       yield* Console.log(pairing.code);
-      yield* Console.log(
-        `Pairs one device at ${pairing.level} until ${timeOf(pairing.expiresAt)}.`,
-      );
-      const addresses = pairing.addresses ?? [];
-      const best = addresses.find((address) => !isLoopback(address.url)) ?? addresses[0];
-      if (best !== undefined && best.route !== "direct") {
-        return yield* Console.log(`On the device: un connect ${oneLine(best.url)}`);
+      if (!link) {
+        yield* Console.log(
+          `Pairs one device at ${pairing.level} until ${timeOf(pairing.expiresAt)}.`,
+        );
       }
-      if (pairing.url === undefined) {
+      const reached = reachableAt(pairing);
+      if (reached === undefined) {
         return yield* Console.error(
           "This machine isn't listening for devices. Turn it on in the machines.listen setting.",
         );
       }
-      const listening = new URL(pairing.url);
-      yield* Console.log(
-        listening.hostname === "0.0.0.0" || listening.hostname === "[::]"
-          ? `On the device: un connect <this machine's address>:${listening.port}`
-          : `On the device: un connect ${oneLine(pairing.url)}`,
-      );
+      if (link) {
+        yield* Console.log(`On the other machine: un link ${reached.at}`);
+        yield* Console.log(
+          pairing.level === "full-access"
+            ? "Its agents will run commands here at up to full-access, in any folder."
+            : `Its agents will run commands here at up to ${pairing.level}, on threads it starts in folders listed in threads.linkFolders.`,
+        );
+        if (pairing.level === "auto" || pairing.level === "full-access") {
+          yield* Console.log(
+            "At auto or full-access those agents run shell commands here without asking, and a shell can reach Unblock as you:\ngrant auto only to a machine you would give full access.",
+          );
+        }
+      } else {
+        yield* Console.log(`On the device: un connect ${reached.at}`);
+      }
+      if (!reached.direct) return;
       const setting = yield* Effect.option(
         invoke("settings.get", { id: "machines.listen" }, Listening),
       );
@@ -677,7 +724,11 @@ const connectCommand = Command.make("connect", {
       const redeem = (url: string, code: string) =>
         Schema.decodeUnknownEffect(PairingCode)(code).pipe(
           Effect.mapError(() =>
-            usage("That isn't a pairing code. Copy it whole from `un pair` on the machine."),
+            usage(
+              Schema.is(LinkCode)(code)
+                ? "That's a link code. On the machine that should call this one, run `un link <address>`."
+                : "That isn't a pairing code. Copy it whole from `un pair` on the machine.",
+            ),
           ),
           Effect.flatMap((valid) =>
             Remote.connect({
@@ -748,6 +799,134 @@ const connectCommand = Command.make("connect", {
   ),
 );
 
+const Linked = Schema.Struct({
+  link: LinkState,
+  again: Schema.Boolean,
+  was: Schema.optional(AccessLevel),
+  replacedDevice: Schema.Boolean,
+});
+const Links = Schema.Struct({ links: Schema.Array(LinkState) });
+const Unlinked = Schema.Struct({ there: Schema.Literals(["left", "already-gone", "unreachable"]) });
+const Named = Schema.Struct({ name: Schema.String });
+
+const linkCommand = Command.make("link", {
+  target: Argument.String("address").pipe(
+    Argument.withDescription(
+      "The machine to link to: host:port, ws://host:port/ws, or a name a route sees.",
+    ),
+  ),
+  name: Flag.String("as").pipe(
+    Flag.withDescription("What to call the machine here. Its own name by default."),
+    Flag.optional,
+  ),
+}).pipe(
+  Command.withDescription(
+    "Link this machine to another, with a code from `un pair --link` there (asked for, piped in, or in UNBLOCK_PAIRING_CODE), so every agent here can run commands there with machines.call.",
+  ),
+  Command.withHandler(({ target, name }) =>
+    Effect.gen(function* () {
+      const chosen = yield* Option.match(name, {
+        onNone: () => Effect.succeed(undefined),
+        onSome: (given) =>
+          Schema.decodeUnknownEffect(LinkName)(given).pipe(
+            Effect.mapError(() =>
+              usage("--as must be lowercase letters, digits and dashes, such as bot-box."),
+            ),
+          ),
+      });
+      const there = oneLine(chosen ?? target);
+      const given = (yield* givenCode) ?? (yield* typedCode);
+      if (Schema.is(PairingCode)(given)) {
+        return yield* usage(
+          `That's a code for pairing a device. On ${there}, make a link code with \`un pair --link --level <level>\`.`,
+        );
+      }
+      const code = yield* Schema.decodeUnknownEffect(LinkCode)(given).pipe(
+        Effect.mapError(() =>
+          usage("That isn't a link code. Copy it whole from `un pair --link` on the machine."),
+        ),
+      );
+      const { urls, route } = yield* urlsFor(target);
+      const { link, again, was, replacedDevice } = yield* invoke(
+        "machines.link",
+        {
+          candidates: urls.map((url) => ({ url, route })),
+          code,
+          ...(chosen === undefined ? {} : { name: chosen }),
+        },
+        Linked,
+      ).pipe(onKernel(Option.none()));
+      yield* Console.log(
+        !again
+          ? `Linked to ${link.name} at ${link.level}.`
+          : was === undefined || was === link.level
+            ? `Linked again to ${link.name}, at ${link.level}.`
+            : `Linked again to ${link.name}, now at ${link.level} (was ${was}).`,
+      );
+      yield* Console.log(
+        `Every agent on this machine can now run commands on ${link.name}, up to the lower of its own level and ${link.level}.`,
+      );
+      if (replacedDevice) {
+        yield* Console.log(
+          `${link.name} had this machine's key paired as a device; that pairing is replaced by the link.`,
+        );
+      }
+    }).pipe(reported),
+  ),
+);
+
+const linksCommand = Command.make("links").pipe(
+  Command.withDescription("List the machines this one links to."),
+  Command.withHandler(() =>
+    Effect.gen(function* () {
+      const { links } = yield* invoke("machines.links", {}, Links);
+      if (links.length === 0) {
+        return yield* Console.error(
+          "No machine is linked here. Link one with `un link <address>`.",
+        );
+      }
+      for (const line of padded(
+        links.map((link) => [
+          link.name,
+          JSON.stringify(link.label),
+          link.status === "expired" ? `${link.level}, expired` : link.level,
+          link.addresses[0]?.url ?? "",
+          `reached ${ago(link.lastReachedAt)}`,
+        ]),
+      )) {
+        yield* Console.log(oneLine(line));
+      }
+    }).pipe(onKernel(Option.none()), reported),
+  ),
+);
+
+const unlinkCommand = Command.make("unlink", {
+  name: Argument.String("name").pipe(
+    Argument.withDescription("The linked machine, as un links names it."),
+  ),
+}).pipe(
+  Command.withDescription(
+    "Remove a link here and ask the other machine to forget it. Calls to it that are out end with their outcome unknown.",
+  ),
+  Command.withHandler(({ name }) =>
+    Effect.gen(function* () {
+      const { there } = yield* invoke("machines.unlink", { name }, Unlinked);
+      const shown = oneLine(name);
+      if (there !== "unreachable") return yield* Console.log(`Unlinked ${shown} here and there.`);
+      const self = yield* Effect.option(invoke("machines.status", {}, Named));
+      const here = Option.match(self, {
+        onNone: () => "this machine",
+        onSome: (status) => status.name,
+      });
+      yield* Console.log(
+        oneLine(
+          `Unlinked ${shown} here. It didn't answer, so it lists ${here} until that link expires after thirty days unused, or until its owner forgets it there.`,
+        ),
+      );
+    }).pipe(onKernel(Option.none()), reported),
+  ),
+);
+
 const cli = Command.make("un").pipe(
   Command.withDescription("The Unblock kernel and its command line."),
   Command.withSubcommands([
@@ -762,6 +941,9 @@ const cli = Command.make("un").pipe(
     pairCommand,
     approveCommand,
     connectCommand,
+    linkCommand,
+    linksCommand,
+    unlinkCommand,
   ]),
 );
 

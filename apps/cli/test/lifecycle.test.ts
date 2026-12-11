@@ -257,6 +257,7 @@ describe("a kernel's log and who may stop it", () => {
   let a: string;
   let b: string;
   let code: string;
+  let linkCode: string;
   let url: string;
 
   beforeAll(async () => {
@@ -308,12 +309,18 @@ export default Extension.make({
     expect(connected.code, connected.stderr).toBe(0);
     const remote = await un(b, "run", "--machine", "a", "themes.list");
     expect(remote.code, remote.stderr).toBe(0);
+    await detach(b, "--log-level", "debug");
+    const linking = await un(a, "pair", "--link", "--level", "read-only");
+    linkCode = linking.stdout.split("\n")[0] ?? "";
+    const linked = await unWith(b, `${linkCode}\n`, "link", url, "--as", "a");
+    expect(linked.code, linked.stderr).toBe(0);
   });
 
   afterAll(stopAll);
 
-  it("follows commands, extensions and remote connections at debug, never with a secret or a pairing code", async () => {
+  it("follows commands, extensions and remote connections at debug, never with a secret, a pairing code or a link code", async () => {
     const log = NodeFS.readFileSync(NodePath.join(a, "logs", "kernel.log"), "utf8");
+    const linkingLog = NodeFS.readFileSync(NodePath.join(b, "logs", "kernel.log"), "utf8");
     const lines = log.split("\n");
     const has = (...parts: ReadonlyArray<string>) =>
       lines.some((line) => parts.every((part) => line.includes(part)));
@@ -321,6 +328,8 @@ export default Extension.make({
     expect({
       secret: log.includes(SECRET),
       code: log.includes(code),
+      linkCode: log.includes(linkCode) || linkingLog.includes(linkCode),
+      linked: has('message="Remote connection admitted"', "level=read-only"),
       settingsSet: has('message="Command ended"', "command=settings.set", "outcome=ok"),
       remoteCommand: has('message="Command ended"', "command=themes.list", "device="),
       vaultLoaded: has('message="Extension loaded"', "extension=vault"),
@@ -329,6 +338,8 @@ export default Extension.make({
     }).toEqual({
       secret: false,
       code: false,
+      linkCode: false,
+      linked: true,
       settingsSet: true,
       remoteCommand: true,
       vaultLoaded: true,
@@ -341,14 +352,16 @@ export default Extension.make({
     const last = await un(a, "logs", "--lines", "2");
     const warnings = await un(a, "logs", "--level", "warn");
 
-    const follow = spawnUn(a, ["logs", "--follow", "--lines", "0"]);
+    const follow = spawnUn(a, ["logs", "--follow", "--lines", "1"]);
     const exited = new Promise<number | null>((resolve) => follow.once("close", resolve));
     const lines = NodeReadline.createInterface({ input: follow.stdout! });
+    const following = new Promise<void>((resolve) => lines.once("line", () => resolve()));
     const followed = new Promise<string>((resolve) =>
       lines.on("line", (line) => {
         if (line.includes("command=machines.devices")) resolve(line);
       }),
     );
+    await following;
     await un(a, "run", "machines.devices");
     const line = await followed;
     follow.kill("SIGINT");

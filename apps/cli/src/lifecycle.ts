@@ -7,6 +7,7 @@ import * as NodeURL from "node:url";
 import * as KernelClient from "@unblock/client";
 import type { ExtensionStatus } from "@unblock/contracts/extension";
 import type { KernelInfo } from "@unblock/contracts/kernel";
+import { LinkState } from "@unblock/contracts/link";
 import { DeviceState, ListenStatus, PendingRequest, RouteState } from "@unblock/contracts/machine";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
@@ -180,6 +181,7 @@ const Devices = Schema.Struct({
   devices: Schema.Array(DeviceState),
   requests: Schema.Array(PendingRequest),
 });
+const Links = Schema.Struct({ links: Schema.Array(LinkState) });
 const ThreadPage = Schema.Struct({
   threads: Schema.Array(Schema.Struct({ status: Schema.String, waitingForInput: Schema.Boolean })),
   nextCursor: Schema.NullOr(Schema.String),
@@ -198,6 +200,7 @@ const ask = <A>(id: string, input: unknown, output: Schema.Codec<A, unknown>) =>
 const machinesSummary = Effect.gen(function* () {
   const { listen, routes } = yield* ask("machines.status", {}, Status);
   const { devices, requests } = yield* ask("machines.devices", {}, Devices);
+  const { links } = yield* ask("machines.links", {}, Links);
   return {
     listen,
     routes: routes.map((route) => ({ id: route.id, status: route.status._tag })),
@@ -205,6 +208,10 @@ const machinesSummary = Effect.gen(function* () {
       paired: devices.length,
       connected: devices.reduce((sum, device) => sum + device.connections, 0),
       waitingForApproval: requests.length,
+    },
+    links: {
+      count: links.length,
+      expired: links.filter((link) => link.status === "expired").length,
     },
   };
 }).pipe(Effect.option, Effect.map(Option.getOrNull));
