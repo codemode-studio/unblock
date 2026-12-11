@@ -31,6 +31,7 @@ import {
 import { deriveThreadTitleSeed } from "@unblock/orchestration-client-runtime/operations/threadTitle";
 import * as CheckpointDiffQuery from "@unblock/orchestration/checkpointing/CheckpointDiffQuery";
 import type * as ThreadMoves from "@unblock/orchestration/host/ThreadMoves";
+import { listThreadPage } from "@unblock/orchestration/host/threadListPage";
 import * as ThreadWorkspaces from "@unblock/orchestration/host/ThreadWorkspaces";
 import * as ProjectionStore from "@unblock/orchestration/orchestration-v2/ProjectionStore";
 import * as ThreadManagementService from "@unblock/orchestration/orchestration-v2/ThreadManagementService";
@@ -874,26 +875,14 @@ export const register = Effect.fnUntraced(function* (
       Effect.gen(function* () {
         const after = cursor === undefined ? undefined : ThreadRead.decodeListCursor(cursor);
         if (after === null) return yield* refuse("That cursor is not one threads.list gave.");
-        const snapshot = yield* threads
-          .getShellSnapshot({ location: "active" })
-          .pipe(Effect.mapError(failure));
-        const newestFirst = snapshot.threads
-          .filter((shell) => ThreadRead.isSettled(shell) === settled)
-          .map((shell) => ({ shell, key: ThreadRead.listKey(shell) }))
-          .toSorted((left, right) => ThreadRead.compareListKeys(left.key, right.key));
-        const rest =
-          after === undefined
-            ? newestFirst
-            : newestFirst.filter(({ key }) => ThreadRead.compareListKeys(key, after) > 0);
-        const page = rest.slice(0, limit);
-        const last = page.at(-1);
+        const page = yield* listThreadPage({ settled, after, limit }).pipe(
+          Effect.mapError(failure),
+        );
+        const last = page.threads.at(-1);
         return {
-          threads: page.map(({ shell }) => ThreadRead.listItem(shell)),
-          nextCursor:
-            rest.length > limit && last !== undefined
-              ? ThreadRead.encodeListCursor(last.key)
-              : null,
-          total: newestFirst.length,
+          threads: page.threads.map(ThreadRead.listItem),
+          nextCursor: page.more && last !== undefined ? ThreadRead.encodeListCursor(last) : null,
+          total: page.total,
         };
       }),
   );

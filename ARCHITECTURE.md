@@ -986,7 +986,12 @@ Upstream's own tests for the ported files run beside it.
   it. Upstream's options to also wait for delegated work or a run's output are
   left out until delegation exists here.
 - What an agent reads is sized for its context, as upstream's MCP tools are:
-  `threads.list` pages compact rows (ten by default), and `threads.read` gives
+  `threads.list` pages compact rows (ten by default), most recently updated
+  first and then by id as SQLite compares text; the order, the `settled`
+  filter and the cursor run in SQL over the active shell index of migration
+  98 (`packages/orchestration/src/host/threadListPage.ts`), and only the
+  page's threads are decoded, so a page costs the same at 30 threads as at
+  3,000. `threads.read` gives
   the thread, its recent runs and a page of its items cut to 30,000 bytes,
   the size past which Claude Code saves a tool result to a file, and says how
   to read the rest. `threads.get` is the full detail snapshot the
@@ -3034,6 +3039,9 @@ Invariants we hold, each with the code that holds it:
   `threads.shell` replays the events after its sequence (`planShellResume`),
   and `threads.sidebar` sends the difference from the rows that client held,
   which its journal kept (`sidebar.ts`), then `resumed`.
+- **A page decodes only its rows.** `threads.list` orders, filters and cuts
+  in SQL and decodes the page (`threadListPage.ts`); `threads.olderSettled`
+  reads its ids in SQL batches of 50.
 - **No raw tool bodies on the wire.** Command output and file changes' bodies
   are left out of thread snapshots and events (`WireProjection.ts`); a client
   that needs them asks for them.

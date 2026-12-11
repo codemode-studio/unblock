@@ -23,6 +23,7 @@ import {
   RuntimeRequestId,
   ThreadId,
 } from "@unblock/orchestration-contracts";
+import type { ThreadListPosition } from "@unblock/orchestration/host/threadListPage";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -144,31 +145,28 @@ export const listItem = (shell: OrchestrationV2ThreadShell): ThreadListItem => {
   };
 };
 
-/** Where a thread sits in threads.list: most recently updated first, then by id. */
-export interface ListKey {
-  readonly updatedAt: number;
-  readonly id: string;
-}
-
-export const listKey = (shell: OrchestrationV2ThreadShell): ListKey => ({
-  updatedAt: DateTime.toEpochMillis(shell.updatedAt),
-  id: shell.id,
-});
-
-export const compareListKeys = (left: ListKey, right: ListKey) =>
-  right.updatedAt - left.updatedAt || right.id.localeCompare(left.id);
-
 const ListCursor = Schema.fromJsonString(Schema.Tuple([Schema.Number, Schema.String]));
 
-export const encodeListCursor = (key: ListKey) =>
-  Buffer.from(Schema.encodeSync(ListCursor)([key.updatedAt, key.id])).toString("base64url");
+/** A cursor that continues threads.list after this thread. */
+export const encodeListCursor = (shell: OrchestrationV2ThreadShell) =>
+  Buffer.from(
+    Schema.encodeSync(ListCursor)([DateTime.toEpochMillis(shell.updatedAt), shell.id]),
+  ).toString("base64url");
 
-/** The key a cursor from encodeListCursor holds, or null when it is not one. */
-export const decodeListCursor = (cursor: string): ListKey | null => {
+/** Where a cursor from encodeListCursor continues, or null when it is not one. */
+export const decodeListCursor = (cursor: string): ThreadListPosition | null => {
   const decoded = Schema.decodeUnknownOption(ListCursor)(
     Buffer.from(cursor, "base64url").toString("utf8"),
   );
-  return Option.isSome(decoded) ? { updatedAt: decoded.value[0], id: decoded.value[1] } : null;
+  if (Option.isNone(decoded)) return null;
+  const [updatedAtMs, threadId] = decoded.value;
+  return Option.match(DateTime.make(updatedAtMs), {
+    onNone: () => null,
+    onSome: (updatedAt) => ({
+      updatedAt: DateTime.formatIso(updatedAt),
+      threadId: ThreadId.make(threadId),
+    }),
+  });
 };
 
 export const threadDetail = (input: {

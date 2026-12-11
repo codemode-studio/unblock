@@ -1,0 +1,65 @@
+import { type OrchestrationV2ThreadShell, ThreadId } from "@unblock/orchestration-contracts";
+import * as Effect from "effect/Effect";
+import * as SqlClient from "effect/sql/SqlClient";
+
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+
+/** A place in the list: the last thread a page held. */
+export interface ThreadListPosition {
+  readonly updatedAt: string;
+  readonly threadId: ThreadId;
+}
+
+export interface ThreadListPage {
+  readonly threads: ReadonlyArray<OrchestrationV2ThreadShell>;
+  readonly more: boolean;
+  readonly total: number;
+}
+
+const field = (path: string) =>
+  `CASE WHEN json_valid(t.payload_json) THEN json_extract(t.payload_json, '${path}') END`;
+
+/**
+ * One page of the active threads, settled or not, most recently updated first, then by id from
+ * last to first as SQLite compares text. The order and filters run in SQL over the active shell
+ * index of migration 98, whose expressions `field` repeats, and only the page's threads are read.
+ */
+export const listThreadPage = Effect.fn("listThreadPage")(function* (input: {
+  readonly settled: boolean;
+  readonly after: ThreadListPosition | undefined;
+  readonly limit: number;
+}) {
+  const sql = yield* SqlClient.SqlClient;
+  const projections = yield* ProjectionStore.ProjectionStoreV2;
+  const settledOverride = sql.literal(field("$.settledOverride"));
+  const settledAt = sql.literal(field("$.settledAt"));
+  const listed = sql`t.deleted_at IS NULL AND t.archived_at IS NULL AND ${
+    input.settled
+      ? sql`(${settledOverride} IS 'settled' OR ${settledAt} IS NOT NULL)`
+      : sql`${settledOverride} IS NOT 'settled' AND ${settledAt} IS NULL`
+  }`;
+  const rows = yield* sql<{ readonly thread_id: string }>`
+    SELECT t.thread_id FROM orchestration_v2_projection_threads t
+    WHERE ${listed}${
+      input.after === undefined
+        ? sql``
+        : sql` AND (t.updated_at, t.thread_id) < (${input.after.updatedAt}, ${input.after.threadId})`
+    }
+    ORDER BY t.updated_at DESC, t.thread_id DESC
+    LIMIT ${input.limit + 1}
+  `;
+  const counted = yield* sql<{ readonly total: number }>`
+    SELECT COUNT(*) AS total FROM orchestration_v2_projection_threads t WHERE ${listed}
+  `;
+  const threadIds = rows.slice(0, input.limit).map((row) => ThreadId.make(row.thread_id));
+  const shells =
+    threadIds.length === 0
+      ? []
+      : (yield* projections.getShellSnapshot({ location: "active", threadIds })).threads;
+  const byId = new Map(shells.map((shell) => [shell.id, shell] as const));
+  return {
+    threads: threadIds.flatMap((threadId) => byId.get(threadId) ?? []),
+    more: rows.length > input.limit,
+    total: counted[0]?.total ?? 0,
+  } satisfies ThreadListPage;
+});
