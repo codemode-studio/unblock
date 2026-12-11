@@ -576,6 +576,12 @@ export class KernelRpcs extends RpcGroup.make(
   may only narrow `who` from a person to an agent, never set `thread`,
   `space` or `device`; `un mcp --machine` does, so the kernel holds a remote
   MCP session to the commands exposed to agents.
+- **A thread's credential narrows the Unix socket.** A request on it may
+  carry the header `unblock-credential` with a credential the kernel issued
+  to a thread; the kernel resolves it on each request, as `/mcp` resolves a
+  bearer, and runs the request as that caller, which the request's own
+  caller can only narrow further. An unknown or revoked credential, or one on
+  any other transport, fails with `CredentialInvalid` and runs nothing.
 - **The kernel's HTTP server** listens on 127.0.0.1 only, on a free port
   chosen at start, and is a service the host provides (`apps/cli` gives it
   Node's). Its ceiling for a request is the caller of the bearer token the
@@ -700,6 +706,19 @@ export class KernelRpcs extends RpcGroup.make(
   agent calls another machine with `machines.call`, which never chains.
 - **The Unix socket is the user.** `un run` typed in a terminal acts with the
   user's full rights, as anything in their terminal already can.
+- **`un` in a thread's shell is that thread's agent.** `threads` hands each
+  provider session's MCP credential to the agent's process as
+  `UNBLOCK_THREAD_CREDENTIAL` (through the MCP session's
+  `agentDeviceEnvironment`, which the Claude adapter adds to Claude Code's
+  environment), and `un` presents it as `unblock-credential` on every
+  request to the local kernel, so `un run`, `watch`, `ext list`, `status`,
+  `stop`, `pair`, `approve`, `link`, `links`, `unlink`, `mcp` and `connect`'s
+  lookups run at the thread's mode, link origin and fence. A credential the
+  kernel doesn't know fails closed: "This shell belongs to a thread whose
+  credential is no longer valid here". `--machine` and `UNBLOCK_MACHINE` are
+  refused there; another machine is reached with `machines.call`. This keeps
+  honest agents within their thread and is not a boundary (see Kernel
+  links).
 - Managing extensions is itself an extension, `extensions`. Its commands are
   what an agent uses to change the app: `extensions.list`,
   `extensions.create`, `extensions.check`, `extensions.diff`,
@@ -1475,6 +1494,8 @@ as a wire that anyone may be listening on.
   side's public key and the access level it was given, which is the most that
   device may do: read is `read-only`, operate is `auto-accept-edits` or
   `auto`, changing settings and managing the machine are `full-access`. A
+  link is never `auto`: fenced work stops at `auto-accept-edits`, where a
+  person approves each shell command (see Kernel links). A
   level can narrow later, never widen; widening is pairing again. A code or
   an approval grants no more than its granter has.
 - **Every connection proves its key** and is encrypted end to end between the
@@ -1725,12 +1746,13 @@ Later it carries delegation and handoff.
   above its level. Any caller with an origin stamps the threads it creates,
   removes no worktree by path, and is refused a ninth thread with a run in
   progress and a thirty-third thread per link that still exists, settled
-  or not, so a link below `auto`, which can't delete what it made, can't
-  fill the disk. A command's refusal reaches A as a
+  or not, so a fenced link, which can't delete what it made, can't fill the
+  disk. A command's refusal reaches A as a
   failure there, so `threads`' refusals name "the machine this ran on" and
   say that nothing was started.
 - **The level follows the link device.** For any caller with an origin, B
-  caps the level on every command at the level of the origin's device, and
+  caps the level on every command at the level of the origin's device, then
+  below `full-access` at `auto-accept-edits` (see below), and
   only while that device is still a link, so narrowing it holds the link's
   agents at once, and once it is forgotten, expired or paired again as a
   client they get `LinkGone`.
@@ -1762,15 +1784,31 @@ Later it carries delegation and handoff.
   answer, A says so and B's record expires after thirty days unused. On B, a
   local person's `machines.forget` ends the link, and A's next call records
   it.
-- **The shell is outside the fence.** At `auto` or `full-access`, the agents a
-  link starts run shell commands on B without asking, and a shell reaches
-  B's kernel socket as the user, so the fence holds only up to
-  `auto-accept-edits`: there a link can't start a thread above its level or
-  answer approvals (`threads.respond` needs `auto`). Grant `auto` only to a
-  machine you would give full access; `un pair --link` says so. With Claude
-  Code, the fence at `auto-accept-edits` relies on Claude Code asking before
-  it edits its own settings files (`.claude/settings.local.json` and the
-  rest of `.claude/`, `.mcp.json`), which version 2.1.337 does.
+- **Fenced work never gets a shell that runs without a person.** An agent's
+  shell runs as the user, and nothing isolates it yet, so B caps every caller
+  with an origin at `auto-accept-edits` unless its level, after the link
+  device's, is `full-access`: it can't start a thread at `auto`, answer an
+  approval (`threads.respond` needs `auto`), roll back or delete, and
+  `command.list` doesn't show it what it can't reach. At that level a person
+  on B approves each shell command, and Claude Code asks before it edits its
+  own settings files (`.claude/settings.local.json` and the rest of
+  `.claude/`, `.mcp.json`), which version 2.1.337 does. So the fence below
+  full access rests on the provider asking, not on isolation. A link code
+  is at most `auto-accept-edits`, or `full-access`, and a link can't be
+  narrowed to `auto` (`LinkLevelRefused`); a link recorded at `auto` acts at
+  `auto-accept-edits`. A full-access link calling at full access is the
+  trust its owner chose: it may start a thread at `auto` here, and that
+  thread's agent is still capped when it calls back through its origin.
+- **What a shell still reaches.** Any thread at `auto` or `full-access` that a
+  person here or a full-access link starts has a shell that reaches the
+  kernel's socket and the home folder as the user: the identity keys, the
+  devices and links, settings and secrets, and the extension folders the
+  kernel loads code from. `un` run from a thread's shell acts as that
+  thread's agent (see MCP and the `un` command), which keeps honest agents
+  within their thread's level; it is no boundary, since an agent can unset
+  the variable or read the files. A boundary needs the agent isolated from
+  the socket and the home across all of a provider's tools, not only its
+  shell, which is a later slice.
 
 ### Continuing on another machine
 
@@ -2715,8 +2753,8 @@ Waiting on the user, about kernel links:
    per machine rather than per link. The recommendation is both: empty
    means linking alone grants no place to work, and a per-link list waits
    until two links on one machine need different folders.
-3. **Agents' shells reach the kernel's socket as the user.** The
-   recommendation is a follow-up that makes `un` in a thread's shell act as
-   that thread, for instance through a credential in the thread's
-   environment, with a sandbox later. Until then the rule stands: grant
-   `auto` only to a machine you would give full access.
+3. **Agents' shells reach the kernel's socket and home as the user.** Links
+   below full access are capped at `auto-accept-edits` and `un` in a thread's
+   shell acts as that thread, but neither isolates an agent. The
+   recommendation is to isolate the agent from the socket and the home
+   across all of a provider's tools, in a later slice.
