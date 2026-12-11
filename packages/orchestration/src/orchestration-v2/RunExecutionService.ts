@@ -14,6 +14,7 @@ import {
   type OrchestrationV2AppThread,
   type OrchestrationV2CheckpointScope,
   type OrchestrationV2ContextHandoff,
+  type OrchestrationV2ConversationMessage,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ExecutionNode,
   type OrchestrationV2ProviderFailure,
@@ -203,6 +204,23 @@ function streamedThreadId(event: ProviderAdapter.ProviderAdapterV2Event): Thread
   if (event.type === "message.updated") return event.message.threadId;
   if (event.type === "turn_item.updated") return event.turnItem.threadId;
   return null;
+}
+
+type StreamedText =
+  | OrchestrationV2ConversationMessage
+  | Extract<OrchestrationV2TurnItem, { readonly type: "assistant_message" | "reasoning" }>;
+
+function streamedTextOf(event: ProviderAdapter.ProviderAdapterV2Event): StreamedText | undefined {
+  if (event.type === "message.updated" && event.message.role === "assistant") {
+    return event.message;
+  }
+  if (
+    event.type === "turn_item.updated" &&
+    (event.turnItem.type === "assistant_message" || event.turnItem.type === "reasoning")
+  ) {
+    return event.turnItem;
+  }
+  return undefined;
 }
 
 function childTurnsContinue(terminal: ProviderTerminalEvent): boolean {
@@ -762,6 +780,7 @@ export const layer: Layer.Layer<
         readonly abandonedProviderTurn?: OrchestrationV2ProviderTurn;
         // Stored root tool calls still open when the provider runtime was lost; nothing else ends them.
         readonly lostToolCalls?: ReadonlyArray<OrchestrationV2TurnItem>;
+        readonly openText?: ReadonlyArray<StreamedText>;
         readonly restoredHandoffs?: ReadonlyArray<OrchestrationV2ContextHandoff>;
         readonly terminal: ProviderTerminalEvent;
         readonly completedAt?: DateTime.Utc;
@@ -884,6 +903,41 @@ export const layer: Layer.Layer<
           status: finalProviderThreadStatus(input.terminal.threadDisposition),
           updatedAt: completedAt,
         };
+        const closedTextEvents = yield* Effect.forEach(
+          input.openText ?? [],
+          Effect.fnUntraced(function* (record): Effect.fn.Return<
+            OrchestrationV2DomainEvent,
+            IdAllocator.IdAllocatorV2AllocationError
+          > {
+            const base = {
+              id: yield* allocateEventId(),
+              threadId: record.threadId,
+              runId: input.run.id,
+              ...(record.nodeId === null ? {} : { nodeId: record.nodeId }),
+              providerInstanceId: input.run.providerInstanceId,
+              occurredAt: completedAt,
+            };
+            const close = <R extends StreamedText>(closed: R) =>
+              assistantTextHub?.close(closed) ?? closed;
+            return "role" in record
+              ? {
+                  ...base,
+                  type: "message.updated",
+                  payload: close({ ...record, streaming: false, updatedAt: completedAt }),
+                }
+              : {
+                  ...base,
+                  type: "turn-item.updated",
+                  payload: close({
+                    ...record,
+                    streaming: false,
+                    status: persistedStatus,
+                    completedAt,
+                    updatedAt: completedAt,
+                  }),
+                };
+          }),
+        );
         const restoredHandoffEvents = yield* buildRestoredHandoffEvents();
         const runEventId = yield* allocateEventId();
         const nodeEventId = yield* allocateEventId();
@@ -912,6 +966,7 @@ export const layer: Layer.Layer<
               : [],
           events: [
             ...cascadedSubagentEvents,
+            ...closedTextEvents,
             ...(yield* interruptLostToolCalls({
               run: input.run,
               toolCalls: input.lostToolCalls ?? [],
@@ -1317,6 +1372,14 @@ export const layer: Layer.Layer<
         let rootTurnOwnershipChecked = false;
         const assistantStreaming = makeAssistantStreamingFilter(responseStreamingMode);
         const deliveredText = AssistantTextHub.makeLedger();
+        const openRootText = new Map<string, StreamedText>();
+        const trackRootText = (event: ProviderAdapter.ProviderAdapterV2Event) => {
+          const text = streamedTextOf(event);
+          if (text?.threadId !== input.run.threadId || text.runId !== input.run.id) return;
+          const key = `${"role" in text ? "message" : "turn-item"}:${text.id}`;
+          if (text.streaming) openRootText.set(key, text);
+          else openRootText.delete(key);
+        };
         // Set when ingestion ends or finalization settles the run's open items, which a later
         // streaming snapshot must not reopen.
         let idleFlushClosed = false;
@@ -1370,6 +1433,7 @@ export const layer: Layer.Layer<
                   : { loadRunInterruptReason: input.loadRunInterruptReason }),
                 openRunOwnedSubagents: openSubagents,
                 openRunOwnedSubagentsTerminal: terminal,
+                openText: [...openRootText.values()],
                 ...(abandonedProviderTurn === undefined ? {} : { abandonedProviderTurn }),
                 ...(restoredHandoffs === undefined ? {} : { restoredHandoffs }),
                 terminal: settledTerminal,
@@ -1899,7 +1963,10 @@ export const layer: Layer.Layer<
             yield* Ref.set(providerThreadOwnerLost, true);
           }
           const firstStored = storedEvents[0];
-          if (firstStored !== undefined) deliveredText.stored(deliveredEvent);
+          if (firstStored !== undefined) {
+            deliveredText.stored(deliveredEvent);
+            trackRootText(deliveredEvent);
+          }
           if (assistantTextHub !== undefined && firstStored !== undefined && !storingDeliveredText) {
             yield* assistantTextHub.deliver({
               attemptId: input.attempt.id,
@@ -2305,6 +2372,7 @@ export const layer: Layer.Layer<
                       ? {}
                       : { restoredHandoffs: recoveredHandoffs }),
                     lostToolCalls,
+                    openText: [...openRootText.values()],
                     completedAt,
                     terminal: {
                       ...makeFailedTerminalEvent(

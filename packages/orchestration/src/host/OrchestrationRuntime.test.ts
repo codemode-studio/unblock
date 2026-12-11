@@ -474,7 +474,9 @@ const storedAnswer = Effect.gen(function* () {
       .filter((message) => message.role === "assistant")
       .map(({ text, streaming }) => ({ text, streaming })),
     turnItem: projection.turnItems.flatMap((item) =>
-      item.type === "assistant_message" ? [{ text: item.text, streaming: item.streaming }] : [],
+      item.type === "assistant_message"
+        ? [{ text: item.text, streaming: item.streaming, status: item.status }]
+        : [],
     ),
   };
 });
@@ -504,14 +506,15 @@ const deliverAB = (
   });
 
 it.effect.each([
-  { ending: "the turn ends without a final snapshot", status: "completed", closed: false },
-  { ending: "Stop ends the turn", status: "interrupted", closed: false },
-  { ending: "Stop ends the turn while an approval waits", status: "interrupted", closed: false },
-  { ending: "Stop settles a turn whose terminal is lost", status: "interrupted", closed: true },
-  { ending: "the provider runtime crashes", status: "failed", closed: false },
+  { ending: "the turn ends without a final snapshot", status: "completed" },
+  { ending: "Stop ends the turn", status: "interrupted" },
+  { ending: "Stop ends the turn while an approval waits", status: "interrupted" },
+  { ending: "Stop settles a turn whose terminal is lost", status: "interrupted" },
+  { ending: "the provider fails the turn", status: "failed" },
+  { ending: "the provider runtime crashes", status: "failed" },
 ] as const)(
-  "text delivered and not yet stored is kept when $ending",
-  ({ ending, status, closed }) =>
+  "text delivered and not yet stored is kept, and the answer closed, when $ending",
+  ({ ending, status }) =>
     withRuntime((provider, thread) =>
       Effect.gen(function* () {
         const delivered = yield* liveTexts;
@@ -543,12 +546,30 @@ it.effect.each([
           yield* interrupt;
           yield* settleAfterInterrupt(turn);
         }
+        if (ending === "the provider fails the turn") {
+          yield* turn.emit({
+            type: "turn.terminal",
+            driver: turn.input.providerThread.driver,
+            providerThreadId: turn.input.providerThread.id,
+            providerTurnId: turn.providerTurnId,
+            runOrdinal: turn.input.runOrdinal,
+            failureItemOrdinal: turn.input.providerTurnOrdinal * 100 + 50,
+            status: "failed",
+            failure: {
+              class: "unknown",
+              message: "The agent failed.",
+              code: null,
+              retryable: null,
+            },
+            threadDisposition: "reusable",
+          });
+        }
         if (ending === "the provider runtime crashes") yield* turn.crash;
         yield* awaitRunEnd(thread, turn.input.runId, status);
 
         assert.deepStrictEqual(yield* storedAnswer, {
-          message: [{ text: AB, streaming: !closed }],
-          turnItem: [{ text: AB, streaming: !closed }],
+          message: [{ text: AB, streaming: false }],
+          turnItem: [{ text: AB, streaming: false, status }],
         });
       }),
     ),
@@ -613,15 +634,17 @@ it.effect.each([
       yield* turn.complete;
       yield* awaitRunEnd(thread, turn.input.runId, "completed");
 
+      const closing = streaming ? [`message.updated: ${last}`, `turn-item.updated: ${last}`] : [];
       assert.deepStrictEqual(yield* storedAnswerTexts, [
         `message.updated: ${A}`,
         `turn-item.updated: ${A}`,
         `message.updated: ${last}`,
         `turn-item.updated: ${last}`,
+        ...closing,
       ]);
       assert.deepStrictEqual(yield* storedAnswer, {
-        message: [{ text: last, streaming }],
-        turnItem: [{ text: last, streaming }],
+        message: [{ text: last, streaming: false }],
+        turnItem: [{ text: last, streaming: false, status: "completed" }],
       });
     }),
   ),
@@ -702,8 +725,8 @@ it.effect.each([
             { text: after, streaming: true },
           ],
           turnItem: [
-            { text: AB, streaming: false },
-            { text: after, streaming: true },
+            { text: AB, streaming: false, status: "interrupted" },
+            { text: after, streaming: true, status: "running" },
           ],
         });
       }),

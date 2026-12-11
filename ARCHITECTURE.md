@@ -1272,7 +1272,11 @@ from the first:
   thread's text is written only while the run is still running, so it never
   reopens an answer something else closed. What closes an answer without the
   agent closes it through the hub (`AssistantTextHub.close`): Stop's
-  settlement and the ended turns of native subagents (`Orchestrator.ts`).
+  settlement and the ended turns of native subagents (`Orchestrator.ts`), and
+  the run's terminal write (`RunExecutionService.ts`), which closes the run's
+  answers still streaming when it ended without a final snapshot (completed,
+  interrupted, failed or its event stream lost), each item with the run's
+  status.
   The closed item takes the latest delivered text, and from then on the hub
   refuses text for it: nothing later is shown live, held or stored as
   streaming, so what a client was shown is never more than what the closed
