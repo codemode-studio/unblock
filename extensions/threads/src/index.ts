@@ -2,7 +2,7 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
-import { THREAD_CREDENTIAL_ENV } from "@unblock/contracts/kernel";
+import { THREAD_CREDENTIAL_ENV, THREAD_SOCKET_ENV } from "@unblock/contracts/kernel";
 import { DeviceId } from "@unblock/contracts/machine";
 import {
   DEFAULT_SERVER_SETTINGS,
@@ -180,7 +180,10 @@ const mcpCredentials = (
               providerInstanceId,
               endpoint: credential.url,
               authorizationHeader: `Bearer ${credential.token}`,
-              agentDeviceEnvironment: { [THREAD_CREDENTIAL_ENV]: credential.token },
+              agentDeviceEnvironment: {
+                [THREAD_CREDENTIAL_ENV]: credential.token,
+                [THREAD_SOCKET_ENV]: credential.socket,
+              },
               browserToolsAvailable: false,
             },
           };

@@ -37,6 +37,9 @@ export class StopRefused extends Schema.TaggedError<StopRefused>()("StopRefused"
 /** The variable a thread's agent process gets its credential in, which `un` presents to the kernel. */
 export const THREAD_CREDENTIAL_ENV = "UNBLOCK_THREAD_CREDENTIAL";
 
+/** The variable that names the socket of the kernel that issued the thread's credential; `un` presents the credential only there. */
+export const THREAD_SOCKET_ENV = "UNBLOCK_THREAD_SOCKET";
+
 /** The request header that carries a thread's credential on the kernel's socket. */
 export const CREDENTIAL_HEADER = "unblock-credential";
 

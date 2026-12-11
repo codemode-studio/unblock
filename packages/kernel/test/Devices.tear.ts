@@ -162,7 +162,7 @@ class DevicesApp {
     const layer = Remote.layer.pipe(
       Layer.provideMerge(Layer.mergeAll(Commands.layer, Streams.layer)),
       Layer.provideMerge(
-        Layer.succeed(Credentials.Credentials, Credentials.make("http://127.0.0.1:0/mcp")),
+        Layer.succeed(Credentials.Credentials, Credentials.make("http://127.0.0.1:0/mcp", "")),
       ),
       Layer.provideMerge(Devices.layer),
       Layer.provideMerge(Registry.layer),

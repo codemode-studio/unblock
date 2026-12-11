@@ -8,6 +8,8 @@ import type * as Scope from "effect/Scope";
 export interface Credential {
   readonly token: string;
   readonly url: string;
+  /** The kernel's local socket, where `un` presents the token. */
+  readonly socket: string;
   /** Stops the token working before its scope closes. */
   readonly revoke: Effect.Effect<void>;
 }

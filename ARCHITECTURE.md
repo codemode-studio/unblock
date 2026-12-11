@@ -592,8 +592,8 @@ export class KernelRpcs extends RpcGroup.make(
   `Authorization` must hold a live token; the first two fail with 403, the
   last with 401.
 - **Credentials.** `Credentials.issue(caller)` in the SDK, behind the
-  `credentials` capability, returns a random 256-bit token and the address
-  to send it to. The token lives in the kernel's memory only, is compared in
+  `credentials` capability, returns a random 256-bit token, the address
+  to send it to and the kernel's local socket. The token lives in the kernel's memory only, is compared in
   constant time, and stops working when the issuing Scope closes or its
   `revoke` runs. `caller` may be an Effect the kernel runs on every request,
   so a bearer's level can follow something that changes, such as a thread's
@@ -708,10 +708,11 @@ export class KernelRpcs extends RpcGroup.make(
   user's full rights, as anything in their terminal already can.
 - **`un` in a thread's shell is that thread's agent.** `threads` hands each
   provider session's MCP credential to the agent's process as
-  `UNBLOCK_THREAD_CREDENTIAL` (through the MCP session's
+  `UNBLOCK_THREAD_CREDENTIAL`, with the issuing kernel's socket as
+  `UNBLOCK_THREAD_SOCKET` (through the MCP session's
   `agentDeviceEnvironment`, which the Claude adapter adds to Claude Code's
   environment), and `un` presents it as `unblock-credential` on every
-  request to the local kernel, so `un run`, `watch`, `ext list`, `status`,
+  request to that kernel and to no other local kernel, so `un run`, `watch`, `ext list`, `status`,
   `stop`, `pair`, `approve`, `link`, `links`, `unlink`, `mcp` and `connect`'s
   lookups run at the thread's mode, link origin and fence. A credential the
   kernel doesn't know fails closed: "This shell belongs to a thread whose

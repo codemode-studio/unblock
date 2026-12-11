@@ -292,7 +292,7 @@ const kernel = () =>
       Layer.mergeAll(
         Store.layer,
         settings(),
-        Layer.succeed(Credentials.Credentials, Credentials.make("http://127.0.0.1:0/mcp")),
+        Layer.succeed(Credentials.Credentials, Credentials.make("http://127.0.0.1:0/mcp", "")),
         devices,
         links,
       ),

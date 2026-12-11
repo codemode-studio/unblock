@@ -50,10 +50,15 @@ const read = (name: string): Scratch => {
   return JSON.parse(fs.readFileSync(marker, "utf8")) as Scratch;
 };
 
+const THREAD_VARIABLES = ["UNBLOCK_THREAD_CREDENTIAL", "UNBLOCK_THREAD_SOCKET"];
+
+const withoutThread = (env: NodeJS.ProcessEnv) =>
+  Object.fromEntries(Object.entries(env).filter(([key]) => !THREAD_VARIABLES.includes(key)));
+
 const un = (env: Record<string, string>, ...args: string[]) =>
   spawnSync(process.execPath, [MAIN, ...args], {
     cwd: REPO,
-    env: { ...process.env, ...env },
+    env: { ...withoutThread(process.env), ...env },
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -163,7 +168,7 @@ const up = (name: string, options: { scripted: boolean; repo: boolean; fakeAgent
         socket: kernel.socket,
         log: kernel.log,
         env,
-        export: `export ${exported.join(" ")}`,
+        export: `export ${exported.join(" ")}; unset ${THREAD_VARIABLES.join(" ")}`,
         stop: `UNBLOCK_HOME=${shellQuote(home)} vp run un stop`,
         down: `vp run scratch down ${name}`,
       },

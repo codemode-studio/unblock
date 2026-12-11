@@ -475,7 +475,7 @@ describe("the listener", () => {
       Layer.provideMerge(
         Layer.succeed(
           Kernel.Credentials.Credentials,
-          Kernel.Credentials.make("http://127.0.0.1:0/mcp"),
+          Kernel.Credentials.make("http://127.0.0.1:0/mcp", ""),
         ),
       ),
       Layer.provideMerge(Kernel.Devices.layer),

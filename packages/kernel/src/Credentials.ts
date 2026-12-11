@@ -7,6 +7,7 @@ import * as Base64Url from "effect/encoding/Base64Url";
 import * as Exit from "effect/Exit";
 import * as HttpServer from "effect/http/HttpServer";
 import * as Layer from "effect/Layer";
+import * as SocketServer from "effect/socket/SocketServer";
 
 type Bearer = Caller | Effect.Effect<Caller, unknown>;
 
@@ -58,7 +59,7 @@ const allowed = (
       : Effect.fail(new Sdk.CredentialsNotAllowed({ id: extension.id })),
 });
 
-export const make = (url: string) => {
+export const make = (url: string, socket: string) => {
   const issued = new Set<Issued>();
 
   const issue: Sdk.Credentials["Service"]["issue"] = (bearer) =>
@@ -70,7 +71,7 @@ export const make = (url: string) => {
         Effect.sync(() => void issued.add(entry)),
         () => revoke,
       );
-      return { token, url, revoke };
+      return { token, url, socket, revoke };
     });
 
   const resolve = (token: string) =>
@@ -94,14 +95,19 @@ export const make = (url: string) => {
     resolve,
     forExtension: (extension) => allowed(extension, issue),
     forTrial: (extension) =>
-      allowed(extension, () => Effect.succeed({ token: newToken(), url, revoke: Effect.void })),
+      allowed(extension, () =>
+        Effect.succeed({ token: newToken(), url, socket, revoke: Effect.void }),
+      ),
   });
 };
 
-/** Issues tokens for the `/mcp` route of the kernel's HTTP server. */
+/** Issues tokens for the `/mcp` route of the kernel's HTTP server and for its local socket. */
 export const layer = Layer.effect(
   Credentials,
-  Effect.map(HttpServer.HttpServer, (server) =>
-    make(`${HttpServer.formatAddress(server.address)}/mcp`),
+  Effect.map(Effect.all([HttpServer.HttpServer, SocketServer.SocketServer]), ([http, local]) =>
+    make(
+      `${HttpServer.formatAddress(http.address)}/mcp`,
+      local.address._tag === "UnixPathAddress" ? local.address.path : "",
+    ),
   ),
 );

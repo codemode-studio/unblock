@@ -13,7 +13,9 @@ import {
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as NetAddress from "effect/net/NetAddress";
 import * as Schema from "effect/Schema";
+import * as SocketServer from "effect/socket/SocketServer";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { describe, expect, it } from "vite-plus/test";
@@ -64,6 +66,12 @@ const kernel = Layer.mergeAll(Commands.layer, Streams.layer).pipe(
 
 const withHttp = Http.layer.pipe(
   Layer.provideMerge(Credentials.layer),
+  Layer.provide(
+    Layer.succeed(SocketServer.SocketServer, {
+      address: NetAddress.unixPathAddress("unused.sock"),
+      run: () => Effect.never,
+    }),
+  ),
   Layer.provideMerge(kernel),
   Layer.provide(
     Layer.succeed(ExtensionHost.ExtensionHost, { list: Effect.succeed([]), watch: Stream.empty }),

@@ -1232,7 +1232,7 @@ describe("the threads extension", () => {
   );
 
   it(
-    "runs `un` from a thread's shell as that thread's agent, and refuses everything with a credential the kernel doesn't know",
+    "runs `un` from a thread's shell as that thread's agent only on the kernel that issued its credential, and refuses everything with a credential that kernel doesn't know or no longer accepts",
     SLOW,
     async () => {
       const own = await run(
@@ -1243,8 +1243,12 @@ describe("the threads extension", () => {
         }),
       );
       const credential = own.environment.UNBLOCK_THREAD_CREDENTIAL ?? "";
-      const shell = (args: ReadonlyArray<string>, presented = credential) =>
-        unWith({ UNBLOCK_THREAD_CREDENTIAL: presented }, args);
+      const issuer = own.environment.UNBLOCK_THREAD_SOCKET ?? "";
+      const shell = (args: ReadonlyArray<string>, presented = credential, at = home) =>
+        unWith(
+          { UNBLOCK_HOME: at, UNBLOCK_THREAD_CREDENTIAL: presented, UNBLOCK_THREAD_SOCKET: issuer },
+          args,
+        );
       const read = await shell(["run", "threads.read"]);
       const stop = await shell(["stop"]);
       const linkCode = await shell(["pair", "--link", "--level", "auto-accept-edits"]);
@@ -1261,7 +1265,17 @@ describe("the threads extension", () => {
       const stillRunning = await run(
         invoke<{ threads: ReadonlyArray<unknown> }>("threads.list", {}),
       );
+      const other = NodeFS.mkdtempSync(NodePath.join(REPO, ".scratch", "tmp", "other-"));
+      await unWith({ UNBLOCK_HOME: other }, ["serve", "--detach"]);
+      const otherKernel = await Promise.all([
+        shell(["run", "threads.list"], credential, other),
+        shell(["run", "threads.read"], credential, other),
+      ]);
+      await unWith({ UNBLOCK_HOME: other }, ["stop"]);
+      NodeFS.rmSync(other, { recursive: true, force: true });
       await run(complete(own.turn));
+      await run(invoke("threads.delete", { threadId: own.threadId }));
+      const deleted = await shell(["run", "threads.list"]);
 
       expect({
         sameAsMcp: own.mcp?.authorization === `Bearer ${credential}`,
@@ -1272,6 +1286,8 @@ describe("the threads extension", () => {
         elsewhere,
         garbage,
         stillRunning: stillRunning.threads.length > 0,
+        otherKernel: otherKernel.map(({ code, stderr }) => ({ code, stderr })),
+        deleted,
       }).toEqual({
         sameAsMcp: true,
         read: { code: 0, threadId: own.threadId },
@@ -1304,6 +1320,20 @@ describe("the threads extension", () => {
             "This shell belongs to a thread whose credential is no longer valid here: its agent session ended, or the thread is gone. Nothing was run.\n",
         })),
         stillRunning: true,
+        otherKernel: [
+          { code: 0, stderr: "" },
+          {
+            code: 1,
+            stderr:
+              "threads.read failed: Pass threadId: only a thread's own agent can leave it out.\n",
+          },
+        ],
+        deleted: {
+          code: 1,
+          stdout: "",
+          stderr:
+            "This shell belongs to a thread whose credential is no longer valid here: its agent session ended, or the thread is gone. Nothing was run.\n",
+        },
       });
     },
   );

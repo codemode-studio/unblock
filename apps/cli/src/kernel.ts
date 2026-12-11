@@ -1,5 +1,5 @@
 import * as KernelClient from "@unblock/client";
-import { THREAD_CREDENTIAL_ENV } from "@unblock/contracts/kernel";
+import { THREAD_CREDENTIAL_ENV, THREAD_SOCKET_ENV } from "@unblock/contracts/kernel";
 import * as NodeSocket from "@effect/platform-node/NodeSocket";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
@@ -51,8 +51,11 @@ export class ThreadShellElsewhere extends Schema.TaggedError<ThreadShellElsewher
   }
 }
 
-/** The credential of the thread whose agent started this process, if one did. */
-const threadCredential = () => process.env[THREAD_CREDENTIAL_ENV] || undefined;
+/** The credential of the thread whose agent started this process, if one did and its kernel is this home's. */
+const threadCredential = () =>
+  process.env[THREAD_SOCKET_ENV] === resolvePaths().socket
+    ? process.env[THREAD_CREDENTIAL_ENV] || undefined
+    : undefined;
 
 /** How long trying every saved address of a machine may take in all. */
 const ALL_ADDRESSES = "30 seconds";
