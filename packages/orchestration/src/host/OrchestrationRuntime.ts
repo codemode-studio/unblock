@@ -94,6 +94,7 @@ import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
+import * as AssistantTextHub from "./AssistantTextHub.ts";
 import * as RepositoryClones from "./RepositoryClones.ts";
 import * as ThreadWorkspaces from "./ThreadWorkspaces.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
@@ -577,6 +578,7 @@ export const layer = <E>(options: OrchestrationRuntimeOptions<E>) => {
   const layerRunExecutionService = RunExecutionService.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
+        AssistantTextHub.layer,
         McpAppModelContext.layer,
         PreviewAgentActivity.layer,
         layerCheckpointService,
@@ -733,6 +735,7 @@ export const layer = <E>(options: OrchestrationRuntimeOptions<E>) => {
     ),
   );
   const layerServices = Layer.mergeAll(
+    AssistantTextHub.layer,
     layerThreadWorkspaces,
     layerHandoff,
     RepositoryClones.layer.pipe(

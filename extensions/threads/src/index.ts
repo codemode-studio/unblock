@@ -113,7 +113,7 @@ const SidebarStream = Stream.make("threads.sidebar", {
 const Thread = Stream.make("threads.thread", {
   title: "A thread",
   description:
-    "One thread: a snapshot, then its events and text deltas in order. Pass acceptBoundedSnapshot and acceptTextDeltas, as the app does.",
+    "One thread: a snapshot, then its events and text deltas in order. Pass acceptBoundedSnapshot and acceptTextDeltas, as the app does. With acceptLiveText as well, an answer's text also arrives as it is delivered, in text deltas marked live that repeat the last sequence sent: apply one only to a streaming record whose text is offset long, and ignore it otherwise.",
   input: ThreadStream.Input,
   item: OrchestrationV2ThreadStreamItem,
   access: "read",

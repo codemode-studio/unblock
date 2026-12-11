@@ -1250,6 +1250,19 @@ from the first:
 - **Assistant text** is delivered by paragraph by default: up to the last
   Markdown block boundary, at most one delivery per 400 ms, flushed after
   800 ms idle. Updates to one item within 50 ms collapse into the latest.
+  Each delivery is stored, and also kept in memory as its item's latest text
+  in `AssistantTextHub` (`packages/orchestration/src/host/`), for the run
+  attempt that delivered it, until the item's final snapshot or the end of
+  that attempt's ingestion; it holds 64 streaming items and drops the least
+  recently delivered past that. A client that passes `acceptLiveText` with
+  `acceptTextDeltas` gets that text as it is delivered, in text deltas marked
+  `live` that repeat the last sequence sent; it applies one only to a
+  streaming record whose text is `offset` long, and ignores it otherwise.
+  The stream's encoder sends a stored snapshot older than the text a client
+  was sent live as an empty delta, and a provider rewrite as the full event,
+  so the client's text never shrinks except at a rewrite and is never behind
+  what a client without the flag shows. A resume with `after` while the
+  thread has streaming text takes a snapshot, followed by the live text.
 - **Reconnect** resumes after the last sequence the client applied. The kernel
   replays a short gap (128 events or 1 MiB for a thread) and sends a fresh
   snapshot for a longer one. A delta that does not fit forces a snapshot.
@@ -3073,6 +3086,9 @@ Invariants we hold, each with the code that holds it:
   that needs them asks for them.
 - **Live command output bypasses orchestration events.** An adapter sends a
   command's raw output to `CommandOutputHub`, never through turn-item events.
+  Streaming assistant text reaches clients that accept live text from
+  `AssistantTextHub` as well; it is still stored on every delivery until the
+  storage switch the streamed-answer gate above enforces.
 - **Streamed text is coalesced.** An agent's streaming answer reaches clients
   at Markdown boundaries at most every 400 ms (`assistantStreaming.ts`), so a
   burst of deltas costs clients a few items, and the sidebar does not move per

@@ -703,7 +703,8 @@
     {
       "upstream": "apps/server/src/orchestration-v2/RunExecutionService.ts",
       "local": "src/orchestration-v2/RunExecutionService.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169",
+      "patch": "Ingestion hands each stored assistant text delivery to Unblock's AssistantTextHub (src/host/), when the host provides one, and releases the attempt's items when ingestion ends, so live text can reach thread subscribers from memory."
     },
     {
       "upstream": "apps/server/src/orchestration-v2/RunFinalizationQueue.test.ts",
@@ -862,7 +863,8 @@
     {
       "upstream": "apps/server/src/orchestration-v2/ThreadStream.ts",
       "local": "src/orchestration-v2/ThreadStream.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169",
+      "patch": "withLiveTextDeltas takes AssistantTextHub frames and a lookup of each item's latest text: it sends text a subscriber with acceptLiveText lacks as text-delta items marked live, rechecks the hub when it first learns a streaming item, sends a stored snapshot older than that text as an empty delta and a provider rewrite (a new hub epoch) as the full event, and sends nothing for a batch that only held stale live text."
     },
     {
       "upstream": "apps/server/src/orchestration-v2/ThreadTitleRegenerationService.test.ts",

@@ -38,12 +38,14 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
+import * as AssistantTextHub from "../host/AssistantTextHub.ts";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as PreviewAgentActivity from "../preview/PreviewAgentActivity.ts";
@@ -740,6 +742,9 @@ export const layer: Layer.Layer<
     const finalizationObserver = yield* RunFinalizationService.RunFinalizationObserver;
     const turnAnalytics = yield* ProviderUsageAnalytics.ProviderTurnAnalytics;
     const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
+    const assistantTextHub = Option.getOrUndefined(
+      yield* Effect.serviceOption(AssistantTextHub.AssistantTextHub),
+    );
 
     const writeFinalRunEvents = Effect.fn("RunExecutionService.writeFinalRunEvents")(
       function* (input: {
@@ -1869,6 +1874,14 @@ export const layer: Layer.Layer<
           if (isRootProviderThreadUpdate && rootTerminalAlreadySeen && storedEvents.length === 0) {
             yield* Ref.set(providerThreadOwnerLost, true);
           }
+          const firstStored = storedEvents[0];
+          if (assistantTextHub !== undefined && firstStored !== undefined) {
+            yield* assistantTextHub.deliver({
+              attemptId: input.attempt.id,
+              event: deliveredEvent,
+              occurredAt: firstStored.event.occurredAt,
+            });
+          }
           return storedEvents.length;
         });
         // The timer only wakes ingestion. The flush runs as an ingestion step outside any provider
@@ -2072,6 +2085,7 @@ export const layer: Layer.Layer<
           )
           .pipe(
             Effect.ensuring(closeIdleFlush),
+            Effect.ensuring(assistantTextHub?.release(input.attempt.id) ?? Effect.void),
             Effect.mapError((cause) => new RunExecutionIngestError({ runId: input.run.id, cause })),
             Effect.flatMap(() =>
               Effect.gen(function* () {

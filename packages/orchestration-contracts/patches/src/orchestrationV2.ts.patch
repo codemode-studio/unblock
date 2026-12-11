@@ -1,0 +1,28 @@
+--- a/src/orchestrationV2.ts
++++ b/src/orchestrationV2.ts
+@@ -4879,6 +4879,8 @@ export const OrchestrationV2SubscribeThreadInput = Schema.Struct({
+   acceptCompactIds: Schema.optionalKey(Schema.Boolean),
+   /** The client applies incremental text-delta items for streaming text, reasoning, and plans. */
+   acceptTextDeltas: Schema.optionalKey(Schema.Boolean),
++  /** With acceptTextDeltas, the client applies `live` text-deltas of streaming text sent between stored events. */
++  acceptLiveText: Schema.optionalKey(Schema.Boolean),
+   /** The client accepts preview-only collapsed reasoning, settled subagent, and checkpoint turn items and fetches full bodies via `getTurnItem`. */
+   acceptCompactItemBodies: Schema.optionalKey(Schema.Boolean),
+   /** The client accepts bounded snapshots that omit off-window completed assistant messages. */
+@@ -5001,6 +5003,8 @@ const OrchestrationV2ThreadTextDelta = Schema.Union([
+     updatedAt: Schema.optionalKey(Schema.DateTimeUtc),
+     mirrorUpdatedAt: Schema.optionalKey(Schema.DateTimeUtc),
+     done: Schema.optionalKey(Schema.Literal(true)),
++    /** Not stored: apply only to a streaming record whose text length is `offset`; `sequence` is the last one sent. */
++    live: Schema.optionalKey(Schema.Literal(true)),
+   }),
+   Schema.Struct({
+     kind: Schema.Literal("text-delta"),
+@@ -5012,6 +5016,7 @@ const OrchestrationV2ThreadTextDelta = Schema.Union([
+     occurredAt: Schema.DateTimeUtc,
+     updatedAt: Schema.optionalKey(Schema.DateTimeUtc),
+     done: Schema.optionalKey(Schema.Literal(true)),
++    live: Schema.optionalKey(Schema.Literal(true)),
+   }),
+   Schema.Struct({
+     kind: Schema.Literal("text-delta"),

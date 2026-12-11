@@ -2,6 +2,7 @@ import {
   OrchestrationV2SubscribeThreadInput,
   type OrchestrationV2ThreadStreamItem,
 } from "@unblock/orchestration-contracts";
+import * as AssistantTextHub from "@unblock/orchestration/host/AssistantTextHub";
 import * as OrchestrationEventStore from "@unblock/orchestration/persistence/OrchestrationEventStore";
 import {
   coalesceLiveUpdatedEvents,
@@ -59,15 +60,25 @@ export const subscribe = (input: Input, after: number | undefined) =>
     Effect.gen(function* () {
       const threadManagement = yield* ThreadManagementService.ThreadManagementService;
       const applicationEvents = yield* OrchestrationEventStore.OrchestrationEventStore;
+      const assistantText = yield* AssistantTextHub.AssistantTextHub;
       const dedupeBodies = input.acceptDedupedBodies === true;
       const textDeltas = input.acceptTextDeltas === true;
+      const liveText = textDeltas && input.acceptLiveText === true;
       const compactItemBodies = input.acceptCompactItemBodies === true;
       const pruneOffWindowMessages =
         input.acceptBoundedSnapshot === true && input.acceptPrunedOffWindowMessages === true;
+      const liveTexts = liveText ? yield* assistantText.subscribe(input.threadId) : undefined;
       const withLiveDedupe = <E, R>(
         stream: Stream.Stream<OrchestrationV2ThreadStreamItem, E, R>,
       ) => {
-        const withDeltas = textDeltas ? withLiveTextDeltas(stream) : stream;
+        const withDeltas = !textDeltas
+          ? stream
+          : liveTexts === undefined
+            ? withLiveTextDeltas(stream)
+            : withLiveTextDeltas(
+                Stream.merge(stream, liveTexts, { haltStrategy: "left" }),
+                (target, id) => assistantText.latest(input.threadId, target, id),
+              );
         const compacted = compactItemBodies
           ? Stream.map(withDeltas, compactThreadStreamItemForWire)
           : withDeltas;
@@ -158,7 +169,9 @@ export const subscribe = (input: Input, after: number | undefined) =>
         return initialThenLive([snapshotItem], snapshotSequence);
       });
 
-      if (after === undefined) return yield* snapshotThenLive;
+      if (after === undefined || (liveText && assistantText.holds(input.threadId))) {
+        return yield* snapshotThenLive;
+      }
 
       const prepareFailed = failed(`Failed to prepare the replay of thread ${input.threadId}`);
       const highWater = yield* applicationEvents

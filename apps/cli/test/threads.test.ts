@@ -143,6 +143,7 @@ interface Payload {
   readonly type?: string;
   readonly role?: string;
   readonly text?: string;
+  readonly streaming?: boolean;
   readonly status?: string;
   readonly createdBy?: string;
   readonly creationSource?: string;
@@ -157,7 +158,14 @@ interface Item {
   readonly sequence?: number;
   readonly event?: { readonly type: string; readonly payload: Payload };
   readonly target?: string;
+  readonly id?: string;
+  readonly offset?: number;
   readonly chunk?: string;
+  readonly live?: boolean;
+  readonly done?: boolean;
+  readonly projection?: {
+    readonly messages: ReadonlyArray<{ id: string; text: string; streaming: boolean }>;
+  };
   readonly thread?: ShellThread;
   readonly threadId?: string;
   readonly row?: SidebarRow;
@@ -373,6 +381,38 @@ afterAll(async () => {
   NodeFS.rmSync(home, { recursive: true, force: true });
 });
 
+const shownAtStoredEvents = (seen: ReadonlyArray<Seen>) => {
+  const messages = new Map<string, { text: string; streaming: boolean }>();
+  const answers: Array<string> = [];
+  for (const { item } of seen) {
+    if (item.kind === "snapshot") {
+      messages.clear();
+      for (const message of item.projection?.messages ?? []) messages.set(message.id, message);
+      continue;
+    }
+    const payload = item.event?.payload;
+    if (item.event?.type === "message.updated" && payload?.role === "assistant") {
+      const text = payload.text ?? "";
+      messages.set(payload.id ?? "", { text, streaming: payload.streaming === true });
+      answers.push(text);
+      continue;
+    }
+    if (item.kind !== "text-delta" || item.target !== "message") continue;
+    const message = messages.get(item.id ?? "");
+    const fits = message !== undefined && message.streaming && message.text.length === item.offset;
+    if (!fits) {
+      if (item.live === true) continue;
+      throw new Error(`A stored delta does not fit: ${JSON.stringify(item)}`);
+    }
+    messages.set(item.id ?? "", {
+      text: message.text + (item.chunk ?? ""),
+      streaming: item.done !== true,
+    });
+    if (item.live !== true) answers.push(message.text + (item.chunk ?? ""));
+  }
+  return answers;
+};
+
 describe("the threads extension", () => {
   it(
     "streams a turn's text and tool item in order, and lists the thread as running, then completed",
@@ -451,6 +491,49 @@ describe("the threads extension", () => {
           "delta:One file: README.md.",
         ],
       });
+    },
+  );
+
+  it(
+    "a client that accepts live text shows a streamed answer no later than one that does not, and ends with the same text",
+    SLOW,
+    async () => {
+      const result = await run(
+        Effect.gen(function* () {
+          const threadId = yield* createThread;
+          const input = { threadId, acceptBoundedSnapshot: true, acceptTextDeltas: true };
+          const plain = yield* follow("threads.thread", input);
+          const live = yield* follow("threads.thread", { ...input, acceptLiveText: true });
+          yield* plain.waitFor((item) => item.kind === "snapshot");
+          yield* live.waitFor((item) => item.kind === "snapshot");
+
+          yield* send(threadId, "Stream a paced answer.");
+          const { turn, runId } = yield* nextTurn;
+          yield* invoke("scripted.text-deltas", {
+            turn,
+            itemId: "paced",
+            count: 4,
+            intervalMs: 450,
+            paragraphChars: 200,
+          });
+          yield* complete(turn);
+          yield* plain.waitFor(runEnded(runId, "completed"));
+          yield* live.waitFor(runEnded(runId, "completed"));
+          return {
+            plain: shownAtStoredEvents(plain.seen),
+            live: shownAtStoredEvents(live.seen),
+            plainLiveDeltas: plain.seen.filter(({ item }) => item.live === true).length,
+          };
+        }),
+      );
+
+      expect(result.plainLiveDeltas).toBe(0);
+      expect(result.live.length).toBe(result.plain.length);
+      result.plain.forEach((text, index) => {
+        expect(result.live[index]!.startsWith(text)).toBe(true);
+      });
+      expect(result.live.at(-1)).toBe(result.plain.at(-1));
+      expect(result.plain.at(-1)).toContain("Paragraph 4.");
     },
   );
 
