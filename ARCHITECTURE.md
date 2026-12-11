@@ -934,9 +934,14 @@ Upstream's own tests for the ported files run beside it.
 - `threads.send` goes through the ported `ThreadManagementService.sendToThread`
   with a mode of `auto`, `queue`, `steer` or `restart`, and answers with the
   run the message went to and whether it started, queued, steered or
-  restarted it. A sender may choose the `messageId`; the command id is
-  derived from it, so a send repeated with the same id, after a lost
-  connection, is answered from the first one's receipt and sends nothing.
+  restarted it. A sender may choose the `messageId`, 1 to 128 letters,
+  digits, `.`, `_`, `:` or `-`. The stored message id is `sent:` and a hash
+  of the thread and that id, so it never names a message the kernel made or
+  one in another thread, and the command id is `send:` and a hash of the
+  thread, that id and the text, mode and model. A send repeated with the
+  same id and the same request, after a lost connection, is answered from
+  the first one's receipt and sends nothing; the same id with anything else
+  changed is refused.
   `threads.interrupt` with no run stops the running one and answers
   `no_active_run` when nothing runs.
 - `threads.wait` is how a caller waits for a thread instead of polling, as

@@ -320,6 +320,20 @@ const nextTurn = invoke<{
   environment: Record<string, string>;
 }>("scripted.next-turn", {});
 const complete = (turn: number) => invoke("scripted.complete", { turn });
+const userMessages = (threadId: string) =>
+  Effect.map(
+    invoke<{ projection: { messages: ReadonlyArray<Payload> } }>("threads.get", { threadId }),
+    ({ projection }) =>
+      projection.messages
+        .filter((message) => message.role === "user")
+        .map(({ id, text }) => ({ id, text })),
+  );
+const sendAndFinish = (threadId: string, text: string, messageId: string) =>
+  Effect.gen(function* () {
+    yield* invoke("threads.send", { threadId, text, messageId });
+    yield* complete((yield* nextTurn).turn);
+    yield* invoke("threads.wait", { threadId, timeoutSeconds: 60 });
+  });
 const longAnswer = (turn: number) => `Turn ${turn} answer. ${"x".repeat(150_000)}`;
 
 interface Waited {
@@ -492,7 +506,8 @@ describe("the threads extension", () => {
             });
           const first = yield* sendOnce("List the files");
           const turn = yield* nextTurn;
-          const repeated = yield* sendOnce("List the files again");
+          const repeated = yield* sendOnce("List the files");
+          const changed = yield* refusalOf(sendOnce("List the files again"));
           yield* complete(turn.turn);
           yield* thread.waitFor(runEnded(turn.runId, "completed"));
           const afterRun = yield* sendOnce("List the files");
@@ -510,6 +525,7 @@ describe("the threads extension", () => {
             repeated: pick(repeated),
             afterRun: pick(afterRun),
             ranFirst: first.runId === turn.runId,
+            changed,
             userMessages: projection.messages
               .filter((message) => message.role === "user")
               .map((message) => message.text),
@@ -518,12 +534,51 @@ describe("the threads extension", () => {
       );
 
       expect(result).toEqual({
-        first: { ...result.first, messageId: "message:retried", delivery: "started" },
+        first: { ...result.first, delivery: "started" },
         repeated: result.first,
         afterRun: result.first,
         ranFirst: true,
+        changed: expect.stringContaining("message:retried was already used for another message"),
         userMessages: ["List the files"],
       });
+    },
+  );
+
+  it(
+    "keeps every existing message when a send names its id, in the same thread or another",
+    SLOW,
+    async () => {
+      const result = await run(
+        Effect.gen(function* () {
+          const first = yield* createThread;
+          for (const text of ["The first original", "The second original"]) {
+            yield* send(first, text);
+            yield* complete((yield* nextTurn).turn);
+            yield* invoke("threads.wait", { threadId: first, timeoutSeconds: 60 });
+          }
+          const originals = yield* userMessages(first);
+          const ids = originals.map((message) => message.id ?? "");
+          yield* sendAndFinish(first, "Rewritten in place", ids[0] ?? "");
+          const second = yield* createThread;
+          yield* sendAndFinish(second, "Moved here", ids[1] ?? "");
+          return {
+            originals,
+            first: yield* userMessages(first),
+            second: (yield* userMessages(second)).map((message) => ({
+              text: message.text,
+              reused: ids.includes(message.id ?? ""),
+            })),
+          };
+        }),
+      );
+
+      expect(result.first.slice(0, 2)).toEqual(result.originals);
+      expect(result.first.map((message) => message.text)).toEqual([
+        "The first original",
+        "The second original",
+        "Rewritten in place",
+      ]);
+      expect(result.second).toEqual([{ text: "Moved here", reused: false }]);
     },
   );
 

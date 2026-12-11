@@ -214,9 +214,9 @@ const Send = Command.make("threads.send", {
     modelSelection: Schema.optional(AgentModelSelection),
     mode: Schema.optional(Schema.Literals(["auto", "queue", "steer", "restart"])),
     messageId: Schema.optional(
-      MessageId.annotate({
+      Schema.String.check(Schema.isPattern(/^[A-Za-z0-9._:-]{1,128}$/)).annotate({
         description:
-          "An id the sender chooses for the message, new for each message, so a send retried after a lost connection is not sent twice.",
+          "An id the sender chooses for the message, new for each message, so a send retried after a lost connection is not sent twice: 1 to 128 letters, digits, '.', '_', ':' or '-'. The message is stored under an id made from it and the thread, which the output gives.",
       }),
     ),
   }),
@@ -383,6 +383,9 @@ const Providers = Command.make("threads.providers", {
 });
 
 export const newId = (prefix: string) => `${prefix}:${NodeCrypto.randomUUID()}`;
+
+const digest = (...parts: ReadonlyArray<string>) =>
+  NodeCrypto.createHash("sha256").update(JSON.stringify(parts)).digest("base64url");
 
 const provenance = (caller: Caller) =>
   caller.who === "agent"
@@ -751,13 +754,32 @@ export const register = Effect.fnUntraced(function* (
         yield* underLinkCaps(caller.origin, { except: threadId, starting: false });
       }
       if (input.modelSelection !== undefined) yield* checkModel(input.modelSelection);
-      const messageId = input.messageId ?? MessageId.make(newId("message"));
+      const { messageId, commandId } =
+        input.messageId === undefined
+          ? {
+              messageId: MessageId.make(newId("message")),
+              commandId: CommandId.make(newId("command")),
+            }
+          : {
+              messageId: MessageId.make(`sent:${digest(threadId, input.messageId)}`),
+              commandId: CommandId.make(
+                `send:${digest(threadId, input.messageId, JSON.stringify([input.text, input.mode ?? "auto", input.modelSelection ?? null]))}`,
+              ),
+            };
+      if (input.messageId !== undefined && !(yield* threads.hasReceipt(commandId))) {
+        const { messages } = yield* threads
+          .getThreadRecords(threadId, ["messages"], { messageIds: [messageId] })
+          .pipe(Effect.mapError(failure));
+        if (messages.length > 0) {
+          return yield* refuse(
+            `The messageId ${input.messageId} was already used for another message in thread ${threadId}. Send this one with a new messageId.`,
+          );
+        }
+      }
       const sent = yield* threads
         .sendToThread({
           projectId: thread.projectId,
-          commandId: CommandId.make(
-            input.messageId === undefined ? newId("command") : `send:${input.messageId}`,
-          ),
+          commandId,
           threadId,
           messageId,
           ...(caller.thread === undefined ? {} : { senderThreadId: ThreadId.make(caller.thread) }),
