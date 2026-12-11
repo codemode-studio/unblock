@@ -1,0 +1,118 @@
+--- a/src/orchestration-v2/CheckpointService.test.ts
++++ b/src/orchestration-v2/CheckpointService.test.ts
+@@ -2,6 +2,8 @@
+ // at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+ // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
+ 
++import * as NodeChildProcess from "node:child_process";
++
+ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+ import * as NodeServices from "@effect/platform-node/NodeServices";
+ import { assert, it } from "@effect/vitest";
+@@ -22,6 +24,7 @@ import * as DateTime from "effect/DateTime";
+ import * as Deferred from "effect/Deferred";
+ import * as Effect from "effect/Effect";
+ import * as Fiber from "effect/Fiber";
++import * as FileSystem from "effect/FileSystem";
+ import * as Layer from "effect/Layer";
+ import * as Logger from "effect/Logger";
+ import * as Option from "effect/Option";
+@@ -29,6 +32,8 @@ import * as Ref from "effect/Ref";
+ import * as TestClock from "effect/testing/TestClock";
+ 
+ import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
++import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
++import * as VcsProcess from "../vcs/VcsProcess.ts";
+ import * as CheckpointService from "./CheckpointService.ts";
+ import * as IdAllocator from "@unblock/provider-core/server/IdAllocator";
+ import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
+@@ -590,3 +595,89 @@ it.effect(
+       }
+     }),
+ );
++
++it.live("probes a plain folder once over five turns, and checkpoints the turn after git init", () =>
++  Effect.gen(function* () {
++    const fileSystem = yield* FileSystem.FileSystem;
++    const folder = yield* fileSystem.makeTempDirectoryScoped({ prefix: "plain-folder-" });
++    const probes = yield* Ref.make(0);
++    const countingProcess = Layer.effect(
++      VcsProcess.VcsProcess,
++      Effect.map(VcsProcess.VcsProcess, (vcsProcess) =>
++        VcsProcess.VcsProcess.of({
++          run: (input) =>
++            Effect.andThen(
++              input.args.includes("--is-inside-work-tree")
++                ? Ref.update(probes, (count) => count + 1)
++                : Effect.void,
++              vcsProcess.run(input),
++            ),
++        }),
++      ),
++    ).pipe(Layer.provide(VcsProcess.layer), Layer.provide(NodeServices.layer));
++    const layerTest = CheckpointService.layer.pipe(
++      Layer.provide(
++        Layer.mergeAll(
++          IdAllocator.layer,
++          layerNoTrackedFolders,
++          CheckpointStore.layer.pipe(
++            Layer.provide(VcsDriverRegistry.layer),
++            Layer.provide(countingProcess),
++            Layer.provide(NodeServices.layer),
++          ),
++        ),
++      ),
++      Layer.provideMerge(NodeCrypto.layer),
++    );
++    const scope: OrchestrationV2CheckpointScope = {
++      id: CheckpointScopeId.make("checkpoint-scope:plain"),
++      threadId: ThreadId.make("thread:plain"),
++      runId: RunId.make("run:plain:1"),
++      nodeId: NodeId.make("node:plain:1"),
++      parentScopeId: null,
++      providerThreadId: ProviderThreadId.make("provider-thread:plain"),
++      kind: "root_run",
++      ordinalWithinParent: 0,
++      advancesAppRunCount: true,
++      cwd: folder,
++      createdAt: DateTime.makeUnsafe("2026-07-28T00:00:00.000Z"),
++    };
++
++    yield* Effect.gen(function* () {
++      const checkpoints = yield* CheckpointService.CheckpointServiceV2;
++      const turn = (ordinal: number) =>
++        Effect.andThen(
++          checkpoints.captureBaseline({ scope, ordinalWithinScope: ordinal - 1 }),
++          checkpoints.capture({
++            scope,
++            ordinalWithinScope: ordinal,
++            runId: scope.runId!,
++            nodeId: scope.nodeId!,
++            appRunOrdinal: ordinal,
++            capturedAt: scope.createdAt,
++          }),
++        );
++      const plainTurns: Array<string> = [];
++      for (let ordinal = 1; ordinal <= 5; ordinal++) {
++        plainTurns.push((yield* turn(ordinal)).status);
++      }
++      const probesInPlainFolder = yield* Ref.get(probes);
++      for (const args of [
++        ["init", "-q"],
++        ["commit", "-q", "--allow-empty", "-m", "start"],
++      ]) {
++        NodeChildProcess.execFileSync("git", args, { cwd: folder });
++      }
++      const afterInit = (yield* turn(6)).status;
++
++      assert.deepEqual(
++        { plainTurns, probesInPlainFolder, afterInit },
++        {
++          plainTurns: Array(5).fill("missing"),
++          probesInPlainFolder: 1,
++          afterInit: "ready",
++        },
++      );
++    }).pipe(Effect.provide(layerTest));
++  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
++);

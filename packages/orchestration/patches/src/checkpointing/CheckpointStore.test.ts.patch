@@ -1,0 +1,29 @@
+--- a/src/checkpointing/CheckpointStore.test.ts
++++ b/src/checkpointing/CheckpointStore.test.ts
+@@ -124,6 +124,26 @@ it.layer(layerTest)("CheckpointStore.layer", (it) => {
+       expect(yield* checkpointStore.isGitRepository(nested)).toBe(true);
+     }),
+   );
++  it.effect("fails on a repository Git cannot read each time, where detect reads it as none", () =>
++    Effect.gen(function* () {
++      const tmp = yield* makeTmpDir();
++      yield* git(tmp, ["init"]);
++      yield* writeTextFile(
++        NodePath.join(tmp, ".git", "config"),
++        "[core]\n\trepositoryformatversion = 99\n",
++      );
++      const checkpointStore = yield* CheckpointStore.CheckpointStore;
++      const registry = yield* VcsDriverRegistry.VcsDriverRegistry;
++      const first = yield* Effect.flip(checkpointStore.isGitRepository(tmp));
++      const detected = yield* registry.detect({ cwd: tmp });
++      const again = yield* Effect.flip(checkpointStore.isGitRepository(tmp));
++      expect([first._tag, detected, again._tag]).toEqual([
++        "VcsProcessExitError",
++        null,
++        "VcsProcessExitError",
++      ]);
++    }),
++  );
+   describe("diffCheckpoints", () => {
+     it.effect("returns full oversized checkpoint diffs without truncation", () =>
+       Effect.gen(function* () {

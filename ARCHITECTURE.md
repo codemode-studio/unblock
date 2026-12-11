@@ -3040,6 +3040,12 @@ Invariants we hold, each with the code that holds it:
   `mcp.ts` and `remote.ts` (with `ws`) only in the commands that run them. A
   test in `apps/cli/test/kernel.test.ts` records the modules `un run` loads
   and fails on any of them.
+- **A folder that is not a repository is asked about once.** The VCS
+  registry remembers that answer for 30 seconds and checks it at each use
+  against a stat of the folder and of `.git` in it and every folder above
+  it, so a `git init` is seen at the next check and any other change within
+  30 seconds. A repository Git cannot read is never remembered: checkpoints
+  get its error (`detectReadable`) and status reads it as none.
 
 ## Layout
 

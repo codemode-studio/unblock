@@ -1,0 +1,167 @@
+--- a/src/vcs/VcsDriverRegistry.ts
++++ b/src/vcs/VcsDriverRegistry.ts
+@@ -20,6 +20,7 @@ import * as VcsDriver from "./VcsDriver.ts";
+ const DETECTION_CACHE_CAPACITY = 2_048;
+ // Cached hits still stat disk, so the TTL bounds only undetectable changes.
+ const DETECTION_CACHE_TTL = Duration.minutes(5);
++const NO_REPOSITORY_CACHE_TTL = Duration.seconds(30);
+ 
+ export interface VcsDriverResolveInput {
+   readonly cwd: string;
+@@ -39,6 +40,9 @@ export class VcsDriverRegistry extends Context.Service<
+     readonly detect: (
+       input: VcsDriverResolveInput,
+     ) => Effect.Effect<VcsDriverHandle | null, VcsError>;
++    readonly detectReadable: (
++      input: VcsDriverResolveInput,
++    ) => Effect.Effect<VcsDriverHandle | null, VcsError>;
+     readonly resolve: (input: VcsDriverResolveInput) => Effect.Effect<VcsDriverHandle, VcsError>;
+   }
+ >()("un/vcs/VcsDriverRegistry") {}
+@@ -85,31 +89,6 @@ export const make = Effect.gen(function* () {
+     return Effect.succeed(driver);
+   };
+ 
+-  const detectWithDriver = Effect.fn("VcsDriverRegistry.detectWithDriver")(function* (
+-    kind: VcsDriverKind,
+-    driver: VcsDriver.VcsDriver["Service"],
+-    cwd: string,
+-  ) {
+-    // Status, review and source control show a repository Git cannot read as none at all.
+-    // Checkpoints need the failure, so CheckpointStore asks the driver directly.
+-    const repository = yield* driver.detectRepository(cwd).pipe(
+-      Effect.catchTags({
+-        VcsProcessExitError: (error) =>
+-          error.operation === GitVcsDriver.WORK_TREE_PROBE_OPERATION
+-            ? Effect.succeed(null)
+-            : Effect.fail(error),
+-      }),
+-    );
+-    if (!repository) {
+-      return null;
+-    }
+-    return {
+-      kind,
+-      repository,
+-      driver,
+-    } satisfies VcsDriverHandle;
+-  });
+-
+   // Symlinks can put cwd outside root; then inspect cwd alone.
+   const foldersBelowRoot = (cwd: string, rootPath: string) => {
+     const relative = path.relative(path.resolve(rootPath), path.resolve(cwd));
+@@ -134,48 +113,84 @@ export const make = Effect.gen(function* () {
+       ).pipe(Effect.map((results) => results.every(Boolean))),
+     }).pipe(Effect.orElseSucceed(() => null));
+ 
++  const foldersUpFrom = (cwd: string): ReadonlyArray<string> => {
++    const folder = path.resolve(cwd);
++    const parent = path.dirname(folder);
++    return parent === folder ? [folder] : [folder, ...foldersUpFrom(parent)];
++  };
++
++  const readNoRepositoryState = (cwd: string) =>
++    Effect.all([
++      fileSystem.exists(cwd),
++      ...foldersUpFrom(cwd).map((folder) => fileSystem.exists(path.join(folder, ".git"))),
++    ]).pipe(Effect.orElseSucceed(() => null));
++
+   const detectionCache = yield* Cache.makeWith<
+     string,
+-    { readonly handle: VcsDriverHandle; readonly gitEntries: ReadonlyArray<boolean> } | null,
++    {
++      readonly handle: VcsDriverHandle | null;
++      readonly gitEntries: ReadonlyArray<boolean> | null;
++    },
+     VcsError
+   >(
+     (key) =>
+       Effect.gen(function* () {
+         const { cwd, kind } = parseDetectionCacheKey(key);
+         const driver = yield* get(kind);
+-        const handle = yield* detectWithDriver(kind, driver, cwd);
+-        if (handle === null) return null;
+-        const disk = yield* readDiskState(cwd, handle.repository);
+-        return { handle, gitEntries: disk?.gitEntries ?? [] };
++        const repository = yield* driver.detectRepository(cwd);
++        if (!repository) return { handle: null, gitEntries: yield* readNoRepositoryState(cwd) };
++        const disk = yield* readDiskState(cwd, repository);
++        return {
++          handle: { kind, repository, driver } satisfies VcsDriverHandle,
++          gitEntries: disk?.gitEntries ?? [],
++        };
+       }),
+     {
+       capacity: DETECTION_CACHE_CAPACITY,
+       timeToLive: Exit.match({
+-        onSuccess: (detected) => (detected === null ? Duration.zero : DETECTION_CACHE_TTL),
++        onSuccess: (detected) =>
++          detected.handle === null ? NO_REPOSITORY_CACHE_TTL : DETECTION_CACHE_TTL,
+         onFailure: () => Duration.zero,
+       }),
+     },
+   );
+ 
+-  const detect: VcsDriverRegistry["Service"]["detect"] = Effect.fn("VcsDriverRegistry.detect")(
+-    function* (input) {
+-      const requestedKind = yield* projectConfig.resolveKind(input);
+-      // Share cached Git probes across explicit checkpoint checks ("git") and project auto-detection.
+-      const key = detectionCacheKey(input.cwd, normalizeDetectionKind(requestedKind));
+-      const cached = yield* Cache.get(detectionCache, key);
+-      if (cached === null) return null;
++  const sameEntries = (a: ReadonlyArray<boolean> | null, b: ReadonlyArray<boolean> | null) =>
++    a !== null &&
++    b !== null &&
++    a.length === b.length &&
++    a.every((exists, index) => exists === b[index]);
++
++  const detectReadable: VcsDriverRegistry["Service"]["detectReadable"] = Effect.fn(
++    "VcsDriverRegistry.detectReadable",
++  )(function* (input) {
++    const requestedKind = yield* projectConfig.resolveKind(input);
++    // Share cached Git probes across explicit checkpoint checks ("git") and project auto-detection.
++    const key = detectionCacheKey(input.cwd, normalizeDetectionKind(requestedKind));
++    const cached = yield* Cache.get(detectionCache, key);
++    if (cached.handle === null) {
++      if (sameEntries(yield* readNoRepositoryState(input.cwd), cached.gitEntries)) return null;
++    } else {
+       const disk = yield* readDiskState(input.cwd, cached.handle.repository);
+-      if (
+-        disk?.repositoryOnDisk &&
+-        disk.gitEntries.length === cached.gitEntries.length &&
+-        disk.gitEntries.every((exists, index) => exists === cached.gitEntries[index])
+-      ) {
++      if (disk?.repositoryOnDisk && sameEntries(disk.gitEntries, cached.gitEntries)) {
+         return cached.handle;
+       }
+-      yield* Cache.invalidate(detectionCache, key);
+-      return (yield* Cache.get(detectionCache, key))?.handle ?? null;
+-    },
+-  );
++    }
++    yield* Cache.invalidate(detectionCache, key);
++    return (yield* Cache.get(detectionCache, key)).handle;
++  });
++
++  // Status, review and source control show a repository Git cannot read as none at all.
++  // Checkpoints need the failure, so CheckpointStore uses detectReadable.
++  const detect = (input: VcsDriverResolveInput) =>
++    detectReadable(input).pipe(
++      Effect.catchTags({
++        VcsProcessExitError: (error) =>
++          error.operation === GitVcsDriver.WORK_TREE_PROBE_OPERATION
++            ? Effect.succeed(null)
++            : Effect.fail(error),
++      }),
++    );
+ 
+   // Like an unreadable one, a work tree Git redirects elsewhere reads as none; resolve says why.
+   const detectOrNone: VcsDriverRegistry["Service"]["detect"] = (input) =>
+@@ -205,6 +220,7 @@ export const make = Effect.gen(function* () {
+   return VcsDriverRegistry.of({
+     get,
+     detect: detectOrNone,
++    detectReadable,
+     resolve,
+   });
+ });

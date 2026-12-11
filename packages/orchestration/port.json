@@ -140,12 +140,14 @@
     {
       "upstream": "apps/server/src/checkpointing/CheckpointStore.test.ts",
       "local": "src/checkpointing/CheckpointStore.test.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169",
+      "patch": "Checks that a repository Git cannot read fails isGitRepository each time and is not remembered as none."
     },
     {
       "upstream": "apps/server/src/checkpointing/CheckpointStore.ts",
       "local": "src/checkpointing/CheckpointStore.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169",
+      "patch": "isGitRepository asks the registry's detectReadable, which remembers a plain folder and fails on a repository Git cannot read, instead of asking Git a second time whenever the registry says no."
     },
     {
       "upstream": "apps/server/src/checkpointing/Diffs.test.ts",
@@ -360,7 +362,8 @@
     {
       "upstream": "apps/server/src/orchestration-v2/CheckpointService.test.ts",
       "local": "src/orchestration-v2/CheckpointService.test.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169",
+      "patch": "Counts the git rev-parse probes five turns in a plain folder make (one), and checks that the turn after git init checkpoints."
     },
     {
       "upstream": "apps/server/src/orchestration-v2/CheckpointService.ts",
@@ -3452,7 +3455,8 @@
     {
       "upstream": "apps/server/src/vcs/VcsDriverRegistry.ts",
       "local": "src/vcs/VcsDriverRegistry.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169",
+      "patch": "Remember that a folder is not a repository for 30 seconds, checked against a stat of the folder and of .git in it and every folder above it, so a turn in a plain folder no longer spawns git rev-parse eight times; a repository Git cannot read is never remembered, and detectReadable surfaces its failure for checkpoints."
     },
     {
       "upstream": "apps/server/src/vcs/VcsProcess.test.ts",
