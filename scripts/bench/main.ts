@@ -27,6 +27,7 @@ const RESULTS = path.join(SCRATCH, "bench");
 const TMP = path.join(SCRATCH, "tmp");
 const MARKER = "bench.json";
 const COMMIT_FILE = ".bench-commit";
+const UNPACKED_FILE = ".bench-unpacked";
 const THREAD_VARIABLES = new Set(["UNBLOCK_THREAD_CREDENTIAL", "UNBLOCK_THREAD_SOCKET"]);
 
 const USAGE = `Usage: vp run bench <command>
@@ -340,7 +341,14 @@ const ab = async (args: string[]) => {
   if (a === undefined || b === undefined) throw new BenchError(USAGE);
   const profile: Profile = values.quick ? "quick" : "full";
   const rounds = positive(values.rounds, "--rounds") ?? PROFILES[profile].runs;
+  if (a === "" || b === "")
+    throw new BenchError("ab needs two checkout paths; one given is empty.");
   const checkouts = [checkoutOf(a), checkoutOf(b)] as const;
+  if (checkouts[0] === checkouts[1]) {
+    throw new BenchError(
+      `Both paths are ${checkouts[0]}. To measure one checkout against itself, use \`noise\`.`,
+    );
+  }
   const scenarios = scenariosOf(values.only);
   const options = { threshold: threshold(values.threshold), floors: floorsOf(values.floors) };
   recoverLeftovers();
@@ -410,17 +418,23 @@ const exportCommit = (args: string[]) => {
     console.log(dir);
     return;
   }
-  if (fs.existsSync(dir) && fs.readdirSync(dir).length > 0) {
-    throw new BenchError(`${dir} exists and is not an export of ${sha}. Choose another --to.`);
-  }
-  fs.mkdirSync(dir, { recursive: true });
   const started = performance.now();
-  const archive = git("archive", "--format=tar", sha);
-  if (archive.status !== 0)
-    throw new BenchError(`git archive failed: ${archive.stderr.toString().trim()}`);
-  const unpacked = spawnSync("tar", ["-x", "-C", dir], { input: archive.stdout });
-  if (unpacked.status !== 0)
-    throw new BenchError(`tar failed: ${unpacked.stderr.toString().trim()}`);
+  const unpackedFile = path.join(dir, UNPACKED_FILE);
+  const alreadyUnpacked =
+    fs.existsSync(unpackedFile) && fs.readFileSync(unpackedFile, "utf8").trim() === sha;
+  if (!alreadyUnpacked) {
+    if (fs.existsSync(dir) && fs.readdirSync(dir).length > 0) {
+      throw new BenchError(`${dir} exists and is not an export of ${sha}. Choose another --to.`);
+    }
+    fs.mkdirSync(dir, { recursive: true });
+    const archive = git("archive", "--format=tar", sha);
+    if (archive.status !== 0)
+      throw new BenchError(`git archive failed: ${archive.stderr.toString().trim()}`);
+    const unpacked = spawnSync("tar", ["-x", "-C", dir], { input: archive.stdout });
+    if (unpacked.status !== 0)
+      throw new BenchError(`tar failed: ${unpacked.stderr.toString().trim()}`);
+    fs.writeFileSync(unpackedFile, `${sha}\n`);
+  }
   const installed = spawnSync("vp", ["i", "--offline"], {
     cwd: dir,
     env: withoutThread(),
