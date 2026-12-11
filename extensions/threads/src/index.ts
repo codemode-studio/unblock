@@ -30,6 +30,7 @@ import * as Scope from "effect/Scope";
 import * as EffectStream from "effect/Stream";
 
 import { register } from "./commands.ts";
+import * as Clone from "./clone.ts";
 import * as Composer from "./composer.ts";
 import * as Handoff from "./handoff.ts";
 import * as Lifecycle from "./lifecycle.ts";
@@ -79,6 +80,14 @@ const LinkFolders = Setting.make("threads.linkFolders", {
     ),
   ),
   default: [],
+});
+
+const CloneFolder = Setting.make("threads.cloneFolder", {
+  title: "Folder for cloned repositories",
+  description:
+    "Where threads.clone puts a repository when no folder is given. Empty means your home folder.",
+  schema: Schema.String,
+  default: "",
 });
 
 const Shell = Stream.make("threads.shell", {
@@ -216,6 +225,7 @@ export default Extension.make({
     yield* Setting.declare(Submodules);
     yield* Setting.declare(AutoSettleAfterDays);
     yield* Setting.declare(LinkFolders);
+    yield* Setting.declare(CloneFolder);
     const settings = yield* Setting.Settings;
     const registry = yield* Registry;
     const { path: folder } = yield* DataDirectory;
@@ -283,6 +293,12 @@ export default Extension.make({
         Effect.orElseSucceed(() => "none" as const),
       ),
       folder,
+    }).pipe(Effect.provideContext(services));
+    yield* Clone.register({
+      cloneFolder: Setting.get(CloneFolder).pipe(
+        Effect.provideService(Setting.Settings, settings),
+        Effect.orElseSucceed(() => ""),
+      ),
     }).pipe(Effect.provideContext(services));
     yield* ShellStream.register.pipe(Effect.provideContext(services));
     yield* Stream.handle(Shell, (input, { after }) => ShellStream.subscribe(input, after)).pipe(

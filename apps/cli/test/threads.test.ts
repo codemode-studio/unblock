@@ -1220,6 +1220,8 @@ describe("the threads extension", () => {
           tools: [
             "threads_branches",
             "threads_browse",
+            "threads_clone",
+            "threads_cloneCancel",
             "threads_create",
             "threads_delete",
             "threads_diff",
@@ -1579,7 +1581,7 @@ describe("the threads extension", () => {
         names: own.instructions.includes("The `un` MCP server in this session"),
         unserved: unserved.filter((name) => own.instructions.includes(name)),
       }).toEqual({
-        tools: 31,
+        tools: 33,
         listed: true,
         read: { threadId: own.threadId, title: "Own thread" },
         sent: { delivery: "queued", isNext: true },
