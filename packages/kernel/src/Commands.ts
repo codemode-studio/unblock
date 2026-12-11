@@ -1,4 +1,10 @@
-import { type AccessLevel, type Caller, fenced, rank } from "@unblock/contracts/caller";
+import {
+  type AccessLevel,
+  type Caller,
+  fenced,
+  LINK_FENCED_MOST,
+  rank,
+} from "@unblock/contracts/caller";
 import {
   type CommandAccess,
   type CommandDescriptor,
@@ -28,18 +34,23 @@ export const needs: Record<CommandAccess, AccessLevel> = {
   admin: "full-access",
 };
 
+const lower = (a: AccessLevel, b: AccessLevel) => (rank(a) < rank(b) ? a : b);
+
 /**
  * `caller` as it stands now: one that came through a link is held to the link
- * device's current level, and is gone once that device is.
+ * device's current level, below full access to `LINK_FENCED_MOST`, and is gone
+ * once that device is.
  */
 export const capped = Effect.fnUntraced(function* (
   linkLevelOf: Devices["Service"]["linkLevelOf"],
   caller: Caller,
 ) {
   if (caller.origin === undefined) return caller;
-  const level = yield* linkLevelOf(caller.origin.link);
-  if (level === undefined) return yield* new LinkGone({ link: caller.origin.label });
-  return rank(level) < rank(caller.level) ? { ...caller, level } : caller;
+  const linked = yield* linkLevelOf(caller.origin.link);
+  if (linked === undefined) return yield* new LinkGone({ link: caller.origin.label });
+  const level = lower(linked, caller.level);
+  const most = level === "full-access" ? level : lower(level, LINK_FENCED_MOST);
+  return most === caller.level ? caller : { ...caller, level: most };
 });
 
 /** Who a log line is about: never what they sent or got back. */
@@ -82,7 +93,7 @@ export class Commands extends Context.Service<
     readonly list: Effect.Effect<ReadonlyArray<CommandDescriptor>>;
     /**
      * The commands `caller` may reach at all, at its link's level now: a
-     * fenced caller sees only those that accept links, and one whose link is
+     * fenced caller sees only those that accept links and its level reaches, and one whose link is
      * gone sees none.
      */
     readonly listFor: (caller: Caller) => Effect.Effect<ReadonlyArray<CommandDescriptor>>;
@@ -143,7 +154,13 @@ export const layer = Layer.effect(
         capped(devices.linkLevelOf, sent).pipe(
           Effect.flatMap((caller) =>
             fenced(caller)
-              ? Effect.map(list, (all) => all.filter((command) => command.acceptsLinks === true))
+              ? Effect.map(list, (all) =>
+                  all.filter(
+                    (command) =>
+                      command.acceptsLinks === true &&
+                      rank(caller.level) >= rank(needs[command.access]),
+                  ),
+                )
               : list,
           ),
           Effect.catchTag("LinkGone", () => Effect.succeed([])),

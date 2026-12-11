@@ -379,6 +379,7 @@ describe("links between kernels", () => {
       const repo = repository(b, "linked");
       await allowRepos(b);
       const noLevel = await un(b.home, ["pair", "--link"]);
+      const atAuto = await un(b.home, ["pair", "--link", "--level", "auto"]);
       const { code, pairing } = await linkCode(b, "auto-accept-edits");
       const onCommandLine = await un(a.home, ["link", b.url, code]);
       const linked = await un(a.home, ["link", b.url, "--as", "bot-box"], `${code}\n`);
@@ -423,6 +424,7 @@ describe("links between kernels", () => {
 
       expect({
         noLevel: [noLevel.code, noLevel.stderr],
+        atAuto: [atAuto.code, atAuto.stdout, atAuto.stderr],
         pairing: pairing.stdout.split("\n").slice(1),
         onCommandLine: onCommandLine.code === 0,
         linked: linked.stdout,
@@ -443,9 +445,15 @@ describe("links between kernels", () => {
           1,
           "Say what the other machine's agents may do here with --level, such as un pair --link --level auto-accept-edits.\n",
         ],
+        atAuto: [
+          1,
+          "",
+          "machines.pair failed: A link is at most auto-accept-edits, or full-access. Until agents run isolated, a link at auto could run shell commands here without anyone approving them.\n",
+        ],
         pairing: [
           `On the other machine: un link ${b.url}`,
           "Its agents will run commands here at up to auto-accept-edits, on threads it starts in folders listed in threads.linkFolders.",
+          "Below full access, a person here approves each shell command those agents run.",
           "",
         ],
         onCommandLine: false,
@@ -579,7 +587,7 @@ describe("links between kernels", () => {
   );
 
   it(
-    "follows the level of each call, so a thread's agent stays fenced over a full-access link where the person is not",
+    "follows the level of each call, so a thread's agent at auto stays fenced at auto-accept-edits over a full-access link where the person is not",
     SLOW,
     async () => {
       const { pairing } = await linkCode(c, "full-access");
@@ -595,11 +603,16 @@ describe("links between kernels", () => {
       const read = await a.run(
         call<{ thread: { threadId: string } }>("monodrive", "threads.read", { threadId: person }),
       );
-      const here = await agentOn(a, "auto-accept-edits");
+      const here = await agentOn(a, "auto");
       const byAgent = await here.agent.call("machines_call", {
         machine: "monodrive",
         command: "threads.read",
         input: { threadId: person },
+      });
+      const respondByAgent = await here.agent.call("machines_call", {
+        machine: "monodrive",
+        command: "threads.respond",
+        input: { threadId: person, requestId: "request:none", decision: "accept" },
       });
       await a.run(complete(here.turn));
       const listed = await unRun<{ links: ReadonlyArray<{ name: string; label: string }> }>(
@@ -611,18 +624,23 @@ describe("links between kernels", () => {
         pairing: pairing.stdout.split("\n").slice(1),
         read: read.thread.threadId,
         byAgent,
+        respondByAgent,
         label: listed.links.find((each) => each.name === "monodrive")?.label,
       }).toEqual({
         pairing: [
           `On the other machine: un link ${c.url}`,
           "Its agents will run commands here at up to full-access, in any folder.",
-          "At auto or full-access those agents run shell commands here without asking, and a shell can reach Unblock as you:",
-          "grant auto only to a machine you would give full access.",
+          "At full-access those agents run shell commands here without asking, and a shell reaches Unblock and its home folder as you:",
+          "link at full-access only a machine you trust as you trust this one.",
           "",
         ],
         read: person,
         byAgent: {
           text: `machines.call failed: threads.read failed on monodrive: ${notOwned(person, "fsearch")}`,
+          isError: true,
+        },
+        respondByAgent: {
+          text: "machines.call failed: monodrive refused threads.respond: threads.respond needs the auto level; this caller has auto-accept-edits.",
           isError: true,
         },
         label: "monodrive",

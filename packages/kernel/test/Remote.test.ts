@@ -328,7 +328,7 @@ describe("Remote", () => {
           input: {},
           caller: { level: "auto" },
         }).pipe(Effect.flip);
-        const fencedClient = yield* (yield* redeemAt("auto", { kind: "link" })).client;
+        const fencedClient = yield* (yield* redeemAt("auto-accept-edits", { kind: "link" })).client;
         const listedNarrowed = yield* fencedClient["command.list"]();
         const fencedKernel = yield* Effect.all([
           Effect.flip(fencedClient["extension.list"]()),

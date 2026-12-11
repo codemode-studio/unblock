@@ -87,6 +87,14 @@ const open = Command.make("echo.open", {
   expose: ["cli", "agent"],
   acceptsLinks: true,
 });
+const approve = Command.make("echo.approve", {
+  title: "Approve",
+  input: Schema.Struct({}),
+  output: Schema.String,
+  access: "destructive",
+  expose: ["cli", "agent"],
+  acceptsLinks: true,
+});
 const ticks = SdkStream.make("echo.ticks", {
   title: "Ticks",
   input: Schema.Struct({}),
@@ -106,6 +114,7 @@ const registerEcho = Effect.gen(function* () {
   yield* Effect.gen(function* () {
     yield* Command.handle(read, (_, caller) => callerOf(caller));
     yield* Command.handle(open, (_, caller) => callerOf(caller));
+    yield* Command.handle(approve, (_, caller) => callerOf(caller));
     yield* SdkStream.handle(ticks, () => Stream.succeed({ sequence: 1, item: 1 }));
     yield* SdkStream.handle(openTicks, () => Stream.succeed({ sequence: 1, item: 1 }));
   }).pipe(
@@ -171,7 +180,7 @@ const fencedText =
   "echo.read isn't open to work that came from fsearch through a link below full access. Its owner can run it on the machine this ran on.";
 
 describe("Commands", () => {
-  it("lets work from a link below full access reach only what accepts links, reads included", async () => {
+  it("lets work from a link below full access reach only what accepts links, reads included, at auto-accept-edits at most", async () => {
     const result = await run(
       Effect.gen(function* () {
         const link = yield* linkAt("full-access");
@@ -181,7 +190,9 @@ describe("Commands", () => {
         return {
           fencedRead: yield* invoke("echo.read", fenced),
           fencedOpen: yield* invoke("echo.open", fenced),
+          fencedApprove: yield* invoke("echo.approve", fenced),
           unfencedRead: yield* invoke("echo.read", unfenced),
+          unfencedApprove: yield* invoke("echo.approve", unfenced),
           localRead: yield* invoke("echo.read", local),
           fencedTicks: yield* subscribe("echo.ticks", fenced),
           fencedOpenTicks: yield* subscribe("echo.open-ticks", fenced),
@@ -197,8 +208,10 @@ describe("Commands", () => {
 
     expect(result).toMatchObject({
       fencedRead: { refused: "CommandFenced", message: fencedText },
-      fencedOpen: { who: "agent", level: "auto", origin: { label: "fsearch" } },
+      fencedOpen: { who: "agent", level: "auto-accept-edits", origin: { label: "fsearch" } },
+      fencedApprove: { refused: "CommandNotAllowed" },
       unfencedRead: { level: "full-access", origin: { label: "fsearch" } },
+      unfencedApprove: { level: "full-access", origin: { label: "fsearch" } },
       localRead: { level: "read-only" },
       fencedTicks:
         "echo.ticks isn't open to work that came from fsearch through a link below full access. Its owner can run it on the machine this ran on.",
@@ -206,8 +219,8 @@ describe("Commands", () => {
       unfencedTicks: "subscribed",
       listed: {
         fenced: ["echo.open"],
-        unfenced: ["echo.open", "echo.read"],
-        local: ["echo.open", "echo.read"],
+        unfenced: ["echo.approve", "echo.open", "echo.read"],
+        local: ["echo.approve", "echo.open", "echo.read"],
       },
     });
   });
@@ -277,7 +290,7 @@ describe("Commands", () => {
             Effect.map((session) => session.tools),
           );
         const atFull = yield* toolsOf(linked);
-        yield* (yield* machine).narrow(link.key, "auto", owner);
+        yield* (yield* machine).narrow(link.key, "auto-accept-edits", owner);
         const narrowed = yield* toolsOf(linked);
         yield* (yield* machine).forget(link.key, owner);
         return { ...sessions, linked: { atFull, narrowed, gone: yield* toolsOf(linked) } };
@@ -287,10 +300,14 @@ describe("Commands", () => {
     expect(result).toEqual({
       fenced: { tools: ["echo_open"], read: { text: fencedText, isError: true } },
       agent: {
-        tools: ["echo_open", "echo_read"],
+        tools: ["echo_approve", "echo_open", "echo_read"],
         read: { text: expect.stringContaining("agent"), isError: false },
       },
-      linked: { atFull: ["echo_open", "echo_read"], narrowed: ["echo_open"], gone: [] },
+      linked: {
+        atFull: ["echo_approve", "echo_open", "echo_read"],
+        narrowed: ["echo_open"],
+        gone: [],
+      },
     });
   });
 });

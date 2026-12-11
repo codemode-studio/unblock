@@ -10,6 +10,7 @@ import type {
   KeyIsLinked,
   LevelTooHigh,
   LinkCode,
+  LinkLevelRefused,
   LinkNeedsPerson,
   ListenAddress,
   ListenFailed,
@@ -105,6 +106,7 @@ export class Machine extends Context.Service<
       | DevicesUnavailable
       | OriginManagesNoDevice
       | LinkNeedsPerson
+      | LinkLevelRefused
     >;
     /** Pairs a waiting device at a level no higher than `by`'s. */
     readonly approve: (
@@ -136,6 +138,7 @@ export class Machine extends Context.Service<
       | DevicesUnavailable
       | OriginManagesNoDevice
       | LinkNeedsPerson
+      | LinkLevelRefused
     >;
     /** Unpairs a device and ends its connections. A linked machine needs a person as `by`. */
     readonly forget: (

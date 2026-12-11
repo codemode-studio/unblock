@@ -369,11 +369,11 @@ const pairCommand = Command.make("pair", {
             ? "Its agents will run commands here at up to full-access, in any folder."
             : `Its agents will run commands here at up to ${pairing.level}, on threads it starts in folders listed in threads.linkFolders.`,
         );
-        if (pairing.level === "auto" || pairing.level === "full-access") {
-          yield* Console.log(
-            "At auto or full-access those agents run shell commands here without asking, and a shell can reach Unblock as you:\ngrant auto only to a machine you would give full access.",
-          );
-        }
+        yield* Console.log(
+          pairing.level === "full-access"
+            ? "At full-access those agents run shell commands here without asking, and a shell reaches Unblock and its home folder as you:\nlink at full-access only a machine you trust as you trust this one."
+            : "Below full access, a person here approves each shell command those agents run.",
+        );
       } else {
         yield* Console.log(`On the device: un connect ${reached.at}`);
       }

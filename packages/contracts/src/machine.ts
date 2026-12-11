@@ -357,6 +357,14 @@ export class LinkNeedsPerson extends Schema.TaggedError<LinkNeedsPerson>()("Link
   }
 }
 
+export class LinkLevelRefused extends Schema.TaggedError<LinkLevelRefused>()("LinkLevelRefused", {
+  level: AccessLevel,
+}) {
+  override get message() {
+    return "A link is at most auto-accept-edits, or full-access. Until agents run isolated, a link at auto could run shell commands here without anyone approving them.";
+  }
+}
+
 export class OriginManagesNoDevice extends Schema.TaggedError<OriginManagesNoDevice>()(
   "OriginManagesNoDevice",
   { link: Schema.String },

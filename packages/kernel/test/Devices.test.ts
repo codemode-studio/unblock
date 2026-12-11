@@ -526,7 +526,7 @@ describe("Devices", () => {
     const result = await run(
       Effect.gen(function* () {
         const service = yield* machine;
-        const link = yield* service.pair({ level: "auto", by: owner, kind: "link" });
+        const link = yield* service.pair({ level: "auto-accept-edits", by: owner, kind: "link" });
         const client = yield* service.pair({ level: "auto", by: owner });
         const linkAsClient = yield* tried(peer(), {
           _tag: "Redeem",
@@ -548,7 +548,7 @@ describe("Devices", () => {
           code: client.code,
           name: "laptop",
         });
-        const fresh = yield* service.pair({ level: "auto", by: owner, kind: "link" });
+        const fresh = yield* service.pair({ level: "auto-accept-edits", by: owner, kind: "link" });
         const bot = peer();
         const linked = yield* tried(bot, { _tag: "Redeem", code: fresh.code, name: "fsearch" });
         return {
@@ -563,7 +563,7 @@ describe("Devices", () => {
     expect(result).toEqual({
       prefixes: ["ul1-", "un1-"],
       refusals: Array(4).fill(codeInvalid),
-      linked: { accepted: "auto" },
+      linked: { accepted: "auto-accept-edits" },
       kind: "link",
     });
   });
@@ -589,7 +589,10 @@ describe("Devices", () => {
             );
         const kinds = () =>
           Effect.map(service.devices, (all) => all.map((each) => [each.name, each.kind]));
-        yield* redeem(bot, (yield* service.pair({ level: "auto", by: owner, kind: "link" })).code);
+        yield* redeem(
+          bot,
+          (yield* service.pair({ level: "auto-accept-edits", by: owner, kind: "link" })).code,
+        );
         const byAgent = yield* redeem(
           bot,
           (yield* service.pair({ level: "auto", by: agent })).code,
@@ -602,7 +605,7 @@ describe("Devices", () => {
         yield* redeem(laptop, (yield* service.pair({ level: "auto", by: agent })).code);
         const relinked = yield* redeem(
           laptop,
-          (yield* service.pair({ level: "auto", by: owner, kind: "link" })).code,
+          (yield* service.pair({ level: "auto-accept-edits", by: owner, kind: "link" })).code,
         );
         return { byAgent, keptLink, byOwner, relinked, after: yield* kinds() };
       }),
@@ -626,7 +629,11 @@ describe("Devices", () => {
     const result = await run(
       Effect.gen(function* () {
         const service = yield* machine;
-        const { code } = yield* service.pair({ level: "auto", by: owner, kind: "link" });
+        const { code } = yield* service.pair({
+          level: "auto-accept-edits",
+          by: owner,
+          kind: "link",
+        });
         yield* tried(bot, { _tag: "Redeem", code, name: "fsearch" });
         const { request } = yield* asking(bot);
         const approval = yield* Effect.flip(
@@ -660,7 +667,11 @@ describe("Devices", () => {
     const result = await run(
       Effect.gen(function* () {
         const service = yield* machine;
-        const { code } = yield* service.pair({ level: "auto", by: owner, kind: "link" });
+        const { code } = yield* service.pair({
+          level: "auto-accept-edits",
+          by: owner,
+          kind: "link",
+        });
         yield* tried(bot, { _tag: "Redeem", code, name: "fsearch" });
         const codes = yield* tags(
           notPeople.flatMap((by) => (by ? [by] : [])),
@@ -724,7 +735,7 @@ describe("Devices", () => {
     });
   });
 
-  it("reports a link's level now, and none once it is forgotten, has expired or the key is a client", async () => {
+  it("reports a link's level now, never auto, and none once it is forgotten, has expired or the key is a client", async () => {
     const bot = peer();
     const monodrive = peer();
     const laptop = peer();
@@ -738,9 +749,13 @@ describe("Devices", () => {
             tried(at, { _tag: "Redeem", code, name: "fsearch" }),
           );
         yield* linked(bot, "full-access");
-        yield* linked(monodrive, "auto");
+        yield* linked(monodrive, "auto-accept-edits");
         yield* paired(laptop);
         const atFirst = yield* devices.linkLevelOf(bot.key);
+        const atAuto = [
+          (yield* Effect.flip(service.pair({ level: "auto", by: owner, kind: "link" }))).message,
+          (yield* Effect.flip(service.narrow(bot.key, "auto", owner))).message,
+        ];
         yield* service.narrow(bot.key, "auto-accept-edits", owner);
         const narrowed = yield* devices.linkLevelOf(bot.key);
         yield* service.forget(bot.key, owner);
@@ -749,6 +764,7 @@ describe("Devices", () => {
         const before = yield* devices.linkLevelOf(monodrive.key);
         yield* TestClock.adjust("31 days");
         return {
+          atAuto,
           levels: [atFirst, narrowed, forgotten, client, before],
           expired: yield* devices.linkLevelOf(monodrive.key),
         };
@@ -756,7 +772,10 @@ describe("Devices", () => {
     );
 
     expect(result).toEqual({
-      levels: ["full-access", "auto-accept-edits", undefined, undefined, "auto"],
+      atAuto: Array(2).fill(
+        "A link is at most auto-accept-edits, or full-access. Until agents run isolated, a link at auto could run shell commands here without anyone approving them.",
+      ),
+      levels: ["full-access", "auto-accept-edits", undefined, undefined, "auto-accept-edits"],
       expired: undefined,
     });
   });

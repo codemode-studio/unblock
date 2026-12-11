@@ -212,6 +212,7 @@ const refusedHere = (at: string) =>
   `The machine this ran on doesn't let linked machines start work in ${at}, so nothing was started. Its owner can allow a folder there with the setting threads.linkFolders.`;
 const notLocalBranch = (base: string, at: string) =>
   `Work from a link starts only from a local branch, and ${base} isn't one in ${at}.`;
+const needsAuto = (id: string) => `${id} needs the auto level; this caller has auto-accept-edits.`;
 const fence = (threadId: string) =>
   `Thread ${threadId} wasn't started through monodrive's link, so work from that link can't see or change it.`;
 
@@ -474,8 +475,8 @@ describe("work from a link", () => {
       const result = await run(
         Effect.gen(function* () {
           yield* allowRepos;
-          const a = yield* linkAs("monodrive", "auto");
-          const b = yield* linkAs("vorea", "auto");
+          const a = yield* linkAs("monodrive", "auto-accept-edits");
+          const b = yield* linkAs("vorea", "auto-accept-edits");
           const createBy = (link: typeof a) =>
             Effect.map(
               link.call<{ threadId: string }>("threads.create", {
@@ -596,7 +597,10 @@ describe("work from a link", () => {
             nativeId: "own-approval",
           });
           const waited = yield* a.call<Waited>("threads.wait", { threadId: own });
-          yield* a.call("threads.respond", { threadId: own, requestId, decision: "accept" });
+          const ownRespond = yield* why(
+            a.call("threads.respond", { threadId: own, requestId, decision: "accept" }),
+          );
+          yield* invoke("threads.respond", { threadId: own, requestId, decision: "accept" });
           yield* invoke("scripted.next-response");
           const checkpointed = yield* Effect.forkScoped(checkpointAfter(own, 1));
           yield* complete(ownTurn.turn);
@@ -627,9 +631,13 @@ describe("work from a link", () => {
                 event.payload.status === "rolled_back",
             ),
           );
-          yield* a.call("threads.rollback", { threadId: own, turn: 0 });
+          const ownRollback = yield* why(a.call("threads.rollback", { threadId: own, turn: 0 }));
+          yield* invoke("threads.rollback", { threadId: own, turn: 0 });
           yield* Fiber.join(rolledBack);
-          const deleted = yield* a.call<{ worktree: { removed: boolean } | null }>(
+          const ownDelete = yield* why(
+            a.call("threads.delete", { threadId: own, discardChanges: true }),
+          );
+          const deleted = yield* invoke<{ worktree: { removed: boolean } | null }>(
             "threads.delete",
             { threadId: own, discardChanges: true },
           );
@@ -643,6 +651,7 @@ describe("work from a link", () => {
           yield* complete(personTurn.turn);
           return {
             notOwned,
+            ownDestructive: { respond: ownRespond, rollback: ownRollback, delete: ownDelete },
             person,
             other,
             own,
@@ -685,9 +694,9 @@ describe("work from a link", () => {
           send: fence(person),
           interrupt: fence(person),
           interruptRun: `Run ${result.personRun} does not belong to thread ${own}.`,
-          respond: fence(person),
-          respondRequest: expect.stringContaining("was not found"),
-          rollback: fence(other),
+          respond: needsAuto("threads.respond"),
+          respondRequest: needsAuto("threads.respond"),
+          rollback: needsAuto("threads.rollback"),
           settle: fence(other),
           unsettle: fence(other),
           pin: fence(other),
@@ -698,8 +707,13 @@ describe("work from a link", () => {
           rename: fence(other),
           visit: "threads.visit is not available to agents.",
           markUnread: "threads.markUnread is not available to agents.",
-          delete: fence(other),
+          delete: needsAuto("threads.delete"),
           stream: fence(person),
+        },
+        ownDestructive: {
+          respond: needsAuto("threads.respond"),
+          rollback: needsAuto("threads.rollback"),
+          delete: needsAuto("threads.delete"),
         },
         listed: [own],
         settled: [own],
@@ -747,7 +761,7 @@ describe("work from a link", () => {
       const result = await run(
         Effect.gen(function* () {
           yield* allowRepos;
-          const link = yield* linkAs("monodrive-sidebar", "auto");
+          const link = yield* linkAs("monodrive-sidebar", "auto-accept-edits");
           const createBy = Effect.map(
             link.call<{ threadId: string }>("threads.create", {
               folder: repo,
@@ -852,7 +866,7 @@ describe("work from a link", () => {
       const result = await run(
         Effect.gen(function* () {
           yield* allowRepos;
-          const link = yield* linkAs("monodrive-settled", "auto");
+          const link = yield* linkAs("monodrive-settled", "auto-accept-edits");
           const { threadId: own } = yield* link.call<{ threadId: string }>("threads.create", {
             folder: repo,
             modelSelection: scripted,
@@ -904,7 +918,7 @@ describe("work from a link", () => {
       const result = await run(
         Effect.gen(function* () {
           yield* allowRepos;
-          const link = yield* linkAs("fsearch-agents", "auto");
+          const link = yield* linkAs("fsearch-agents", "auto-accept-edits");
           const { threadId: person } = yield* invoke<{ threadId: string }>("threads.create", {
             folder: folder(),
             modelSelection: scripted,
@@ -983,7 +997,7 @@ describe("work from a link", () => {
   );
 
   it(
-    "holds a link's agents to the link's level as it is narrowed, and refuses them once it is forgotten",
+    "holds a link's agents at auto-accept-edits even in a thread a full-access link started at auto, to the link's level as it is narrowed, and refuses them once it is forgotten",
     SLOW,
     async () => {
       const result = await run(
@@ -1007,18 +1021,52 @@ describe("work from a link", () => {
             }),
           );
           const before = yield* create;
+          const tools = yield* Effect.promise(() => agent.tools());
+          const atAuto = yield* Effect.promise(() =>
+            agent.call("threads_create", {
+              folder: NodePath.join(home, "missing"),
+              modelSelection: scripted,
+              accessMode: "auto",
+            }),
+          );
+          const respond = yield* Effect.promise(() =>
+            agent.call("threads_respond", {
+              threadId,
+              requestId: "request:none",
+              decision: "accept",
+            }),
+          );
           yield* invoke("machines.narrow", { device: link.id, level: "read-only" });
           const narrowed = yield* create;
           const listed = yield* Effect.promise(() => agent.call("threads_list", {}));
           yield* invoke("machines.forget", { device: link.id });
           const forgotten = yield* Effect.promise(() => agent.call("threads_list", {}));
           yield* complete(turn.turn);
-          return { before, narrowed, listed: listed.isError, forgotten };
+          return {
+            before,
+            destructiveTools: tools.filter((name) =>
+              ["threads_respond", "threads_rollback", "threads_delete"].includes(name),
+            ),
+            atAuto,
+            respond,
+            narrowed,
+            listed: listed.isError,
+            forgotten,
+          };
         }),
       );
       expect(result).toEqual({
         before: {
           text: `threads.create failed: ${refusedHere(NodePath.join(home, "missing"))}`,
+          isError: true,
+        },
+        destructiveTools: [],
+        atAuto: {
+          text: "threads.create failed: Starting a thread at auto needs the auto level; this caller has auto-accept-edits.",
+          isError: true,
+        },
+        respond: {
+          text: "threads.respond needs the auto level; this caller has auto-accept-edits.",
           isError: true,
         },
         narrowed: {

@@ -23,6 +23,12 @@ export type CallerKind = typeof CallerKind.Type;
 
 export const rank = (level: AccessLevel) => AccessLevel.literals.indexOf(level);
 
+/**
+ * The most work that came through a link below full access may do: a person
+ * on this machine still approves each shell command its agents run.
+ */
+export const LINK_FENCED_MOST: AccessLevel = "auto-accept-edits";
+
 /** The link a caller came through, set only by the kernel: the link device here and its name. */
 export const LinkOrigin = Schema.Struct({ link: DeviceId, label: Schema.String });
 export type LinkOrigin = typeof LinkOrigin.Type;

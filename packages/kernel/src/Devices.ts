@@ -14,6 +14,7 @@ import {
   type DeviceState,
   KeyIsLinked,
   LevelTooHigh,
+  LinkLevelRefused,
   LinkNeedsPerson,
   NotNarrower,
   type Open,
@@ -194,6 +195,9 @@ const managing =
     current.get(id)?.kind === "link" && (by === undefined || !localPerson(by))
       ? Effect.fail(new LinkNeedsPerson({ action }))
       : Effect.void;
+
+const linkLevel = (level: AccessLevel) =>
+  level === "auto" ? Effect.fail(new LinkLevelRefused({ level })) : Effect.void;
 
 const PREFIX: Record<DeviceKind, string> = { client: "un1", link: "ul1" };
 const kindOf = (device: Device) => device.kind ?? "client";
@@ -539,6 +543,7 @@ const make = Effect.gen(function* () {
       if (kind === "link" && !localPerson(options.by)) {
         return yield* new LinkNeedsPerson({ action: "code" });
       }
+      if (kind === "link") yield* linkLevel(options.level);
       yield* notAbove(options.level, options.by.level);
       const secret = base32(crypto.getRandomValues(new Uint8Array(10)));
       return { kind, secret, code: `${PREFIX[kind]}-${fingerprint}-${secret}` };
@@ -650,6 +655,7 @@ const make = Effect.gen(function* () {
         if (rank(level) >= rank(device.level)) {
           return yield* new NotNarrower({ id, level, current: device.level });
         }
+        if (kindOf(device) === "link") yield* linkLevel(level);
         yield* save((next) => {
           const current = next.get(id);
           if (current !== undefined && rank(level) < rank(current.level)) {
