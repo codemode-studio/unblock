@@ -1131,6 +1131,18 @@ describe("work from a link", () => {
             modelSelection: scripted,
             accessMode: "approval-required",
           });
+          for (let ordinal = 1; ordinal <= 30; ordinal++) {
+            yield* link.call("threads.send", { threadId: own, text: `Turn ${ordinal}` });
+            const { turn } = yield* nextTurn;
+            yield* invoke("scripted.text", {
+              turn,
+              itemId: `answer-${ordinal}`,
+              text: `Turn ${ordinal} answer.`,
+              completed: true,
+            });
+            yield* complete(turn);
+            yield* invoke("threads.wait", { threadId: own, timeoutSeconds: 60 });
+          }
           const refused = (id: string, input: object) => why(link.call(id, input));
           const browsedRoot = yield* link.call<Browsed>("threads.browse", {});
           const browsedRepos = yield* link.call<Browsed>("threads.browse", { path: repos() });
@@ -1149,9 +1161,19 @@ describe("work from a link", () => {
               modelSelection: scripted,
             }),
             otherHistory: yield* refused("threads.history", { threadId: person }),
-            ownHistory: (yield* link.call<{ items: ReadonlyArray<unknown> }>("threads.history", {
-              threadId: own,
-            })).items.length,
+            ownHistory: yield* link
+              .call<{
+                items: ReadonlyArray<{
+                  readonly sourceThreadId: string;
+                  readonly item: { readonly type: string; readonly text?: string };
+                }>;
+              }>("threads.history", { threadId: own })
+              .pipe(
+                Effect.map(({ items }) => ({
+                  allOwn: items.length > 0 && items.every((row) => row.sourceThreadId === own),
+                  first: items.find((row) => row.item.type === "user_message")?.item.text,
+                })),
+              ),
             branches: branches.branches.map((branch) => branch.name).toSorted(),
             remoteBranches: branches.branches.filter((branch) => branch.remote !== null).length,
             branchesOutside: yield* refused("threads.branches", { folder: folder() }),
@@ -1184,7 +1206,7 @@ describe("work from a link", () => {
         otherHistory: expect.stringMatching(
           /^Thread \S+ wasn't started through monodrive-pickers's link/,
         ),
-        ownHistory: 0,
+        ownHistory: { allOwn: true, first: "Turn 1" },
         branches: ["feature", "main"],
         remoteBranches: 0,
         branchesOutside: refusedHere(folder()),
