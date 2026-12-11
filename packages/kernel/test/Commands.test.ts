@@ -103,6 +103,21 @@ const approve = Command.make("echo.approve", {
   expose: ["cli", "agent"],
   acceptsLinks: true,
 });
+const receive = Command.make("echo.receive", {
+  title: "Receive",
+  input: Schema.Struct({}),
+  output: Schema.String,
+  access: "write",
+  expose: ["link"],
+  acceptsLinks: true,
+});
+const replace = Command.make("echo.replace", {
+  title: "Replace",
+  input: Schema.Struct({}),
+  output: Schema.String,
+  access: "write",
+  expose: ["link"],
+});
 const ticks = SdkStream.make("echo.ticks", {
   title: "Ticks",
   input: Schema.Struct({}),
@@ -123,6 +138,8 @@ const registerEcho = Effect.gen(function* () {
     yield* Command.handle(read, (_, caller) => callerOf(caller));
     yield* Command.handle(open, (_, caller) => callerOf(caller));
     yield* Command.handle(approve, (_, caller) => callerOf(caller));
+    yield* Command.handle(receive, (_, caller) => callerOf(caller));
+    yield* Command.handle(replace, (_, caller) => callerOf(caller));
     yield* SdkStream.handle(ticks, () => Stream.succeed({ sequence: 1, item: 1 }));
     yield* SdkStream.handle(openTicks, () => Stream.succeed({ sequence: 1, item: 1 }));
   }).pipe(
@@ -155,6 +172,12 @@ const linkAt = (level: Caller["level"]) =>
       from: (at: Caller["level"]): Caller => ({
         who: "agent",
         level: at,
+        origin: { link: key, label: "fsearch" },
+      }),
+      connection: (at: Caller["level"]): Caller => ({
+        who: "agent",
+        level: at,
+        device: key,
         origin: { link: key, label: "fsearch" },
       }),
     };
@@ -318,6 +341,112 @@ describe("Commands", () => {
       },
     });
   });
+
+  it("lets only a link connection itself reach a command exposed to links, at its level and fence as usual, and lists it to no one else", async () => {
+    const notExposed = {
+      refused: "CommandNotExposed",
+      message: "echo.receive is only for a machine linked to this one, calling over its link.",
+    };
+    const result = await run(
+      Effect.gen(function* () {
+        const link = yield* linkAt("full-access");
+        const device = newKey();
+        const others: Record<string, Caller> = {
+          localPerson: owner,
+          clientDevice: { who: "person", level: "full-access", device },
+          agentDevice: { who: "agent", level: "full-access", device },
+          localThreadAgent: { who: "agent", level: "full-access", thread: "thread-1" },
+          linkThreadAgent: { ...link.from("full-access"), thread: "thread-2" },
+          fencedLinkThreadAgent: { ...link.from("auto-accept-edits"), thread: "thread-3" },
+        };
+        const refused: Record<string, unknown> = {};
+        for (const [name, caller] of Object.entries(others)) {
+          refused[name] = {
+            receive: yield* invoke("echo.receive", caller),
+            listed: (yield* listed(caller)).filter(
+              (id) => id.startsWith("echo.rec") || id.startsWith("echo.rep"),
+            ),
+          };
+        }
+        const full = link.connection("full-access");
+        const fenced = link.connection("auto");
+        const readOnly = link.connection("read-only");
+        return {
+          refused,
+          full: {
+            receive: yield* invoke("echo.receive", full),
+            replace: yield* invoke("echo.replace", full),
+            listed: yield* listed(full),
+          },
+          fenced: {
+            receive: yield* invoke("echo.receive", fenced),
+            replace: yield* invoke("echo.replace", fenced),
+            listed: yield* listed(fenced),
+          },
+          readOnly: yield* invoke("echo.receive", readOnly),
+        };
+      }),
+    );
+
+    const none = { receive: notExposed, listed: [] };
+    expect(result).toMatchObject({
+      refused: {
+        localPerson: none,
+        clientDevice: none,
+        agentDevice: none,
+        localThreadAgent: none,
+        linkThreadAgent: none,
+        fencedLinkThreadAgent: none,
+      },
+      full: {
+        receive: { level: "full-access", origin: { label: "fsearch" } },
+        replace: { level: "full-access" },
+        listed: ["echo.approve", "echo.open", "echo.read", "echo.receive", "echo.replace"],
+      },
+      fenced: {
+        receive: { level: "auto-accept-edits", origin: { label: "fsearch" } },
+        replace: { refused: "CommandFenced" },
+        listed: ["echo.open", "echo.receive"],
+      },
+      readOnly: { refused: "CommandNotAllowed" },
+    });
+  });
+
+  it("never offers or runs a command exposed to links as an MCP tool, whoever holds the credential", async () => {
+    const result = await Effect.runPromise(
+      Effect.gen(function* () {
+        yield* registerEcho;
+        const link = yield* linkAt("full-access");
+        const credentials = yield* Credentials.Credentials;
+        const bearers: Record<string, Caller> = {
+          localThreadAgent: { who: "agent", level: "full-access", thread: "thread-1" },
+          linkThreadAgent: { ...link.from("full-access"), thread: "thread-2" },
+          linkConnection: link.connection("full-access"),
+        };
+        const sessions: Record<string, unknown> = {};
+        for (const [name, caller] of Object.entries(bearers)) {
+          const issued = yield* credentials.issue(caller);
+          const session = yield* Effect.promise(() =>
+            mcpSession(issued.url, issued.token, "echo_receive"),
+          );
+          sessions[name] = {
+            offered: session.tools.filter(
+              (tool) => tool.startsWith("echo_rec") || tool.startsWith("echo_rep"),
+            ),
+            called: session.read,
+          };
+        }
+        return sessions;
+      }).pipe(Effect.scoped, Effect.provide(withHttp)),
+    );
+
+    const never = { offered: [], called: { error: true } };
+    expect(result).toEqual({
+      localThreadAgent: never,
+      linkThreadAgent: never,
+      linkConnection: never,
+    });
+  });
 });
 
 interface McpReply {
@@ -327,10 +456,11 @@ interface McpReply {
     readonly content?: ReadonlyArray<{ readonly text: string }>;
     readonly isError?: boolean;
   };
+  readonly error?: { readonly message: string };
 }
 
-/** Opens an MCP session as the bearer of `token`, lists its tools and calls `echo_read`. */
-const mcpSession = async (url: string, token: string) => {
+/** Opens an MCP session as the bearer of `token`, lists its tools and calls `tool`. */
+const mcpSession = async (url: string, token: string, tool = "echo_read") => {
   let nextId = 0;
   let headers: Record<string, string> = { authorization: `Bearer ${token}` };
   const send = async (method: string, params: object = {}) => {
@@ -364,9 +494,13 @@ const mcpSession = async (url: string, token: string) => {
     "mcp-protocol-version": "2025-06-18",
   };
   const tools = (await send("tools/list")).reply?.result?.tools ?? [];
-  const called = (await send("tools/call", { name: "echo_read", arguments: {} })).reply?.result;
+  const reply = (await send("tools/call", { name: tool, arguments: {} })).reply;
+  const called = reply?.result;
   return {
-    tools: tools.map((tool) => tool.name).toSorted(),
-    read: { text: called?.content?.[0]?.text, isError: called?.isError },
+    tools: tools.map((each) => each.name).toSorted(),
+    read:
+      reply?.error === undefined
+        ? { text: called?.content?.[0]?.text, isError: called?.isError }
+        : { error: true },
   };
 };

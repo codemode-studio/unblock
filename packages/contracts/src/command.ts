@@ -12,7 +12,7 @@ export type CommandId = typeof CommandId.Type;
 export const CommandAccess = Schema.Literals(["read", "write", "destructive", "admin"]);
 export type CommandAccess = typeof CommandAccess.Type;
 
-export const CommandExposure = Schema.Literals(["palette", "cli", "agent"]);
+export const CommandExposure = Schema.Literals(["palette", "cli", "agent", "link"]);
 export type CommandExposure = typeof CommandExposure.Type;
 
 export const CommandDescriptor = Schema.Struct({
@@ -66,10 +66,12 @@ export class CommandNotAllowed extends Schema.TaggedError<CommandNotAllowed>()(
 
 export class CommandNotExposed extends Schema.TaggedError<CommandNotExposed>()(
   "CommandNotExposed",
-  { id: Schema.String },
+  { id: Schema.String, only: Schema.optional(Schema.Literals(["link"])) },
 ) {
   override get message() {
-    return `${this.id} is not available to agents.`;
+    return this.only === "link"
+      ? `${this.id} is only for a machine linked to this one, calling over its link.`
+      : `${this.id} is not available to agents.`;
   }
 }
 

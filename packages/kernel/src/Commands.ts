@@ -3,11 +3,13 @@ import {
   type Caller,
   fenced,
   LINK_FENCED_MOST,
+  linkConnection,
   rank,
 } from "@unblock/contracts/caller";
 import {
   type CommandAccess,
   type CommandDescriptor,
+  type CommandExposure,
   type CommandFailed,
   CommandFenced,
   type CommandInputInvalid,
@@ -79,6 +81,17 @@ export const listedFor = <
     ),
     Effect.catchTag("LinkGone", () => Effect.succeed([])),
   );
+
+const linkOnly = (expose: ReadonlyArray<CommandExposure>) =>
+  expose.includes("link") && expose.every((each) => each === "link");
+
+/** Whether `caller` may reach a command exposed to `expose`, or the refusal if not. */
+const exposureRefusal = (id: string, caller: Caller, expose: ReadonlyArray<CommandExposure>) => {
+  if (linkConnection(caller) && expose.includes("link")) return undefined;
+  if (linkOnly(expose)) return new CommandNotExposed({ id, only: "link" });
+  if (caller.who === "agent" && !expose.includes("agent")) return new CommandNotExposed({ id });
+  return undefined;
+};
 
 /** Who a log line is about: never what they sent or got back. */
 const callerAnnotations = (caller: Caller) => ({
@@ -158,9 +171,8 @@ export const layer = Layer.effect(
         (contribution) => contribution.descriptor.id === id,
       );
       if (command === undefined) return yield* new CommandNotFound({ id });
-      if (caller.who === "agent" && !command.descriptor.expose.includes("agent")) {
-        return yield* new CommandNotExposed({ id });
-      }
+      const refusal = exposureRefusal(id, caller, command.descriptor.expose);
+      if (refusal !== undefined) return yield* refusal;
       const needed = needs[command.descriptor.access];
       if (rank(caller.level) < rank(needed)) {
         return yield* new CommandNotAllowed({ id, level: caller.level, needs: needed });
@@ -177,7 +189,12 @@ export const layer = Layer.effect(
 
     return Commands.of({
       list,
-      listFor: (sent) => listedFor(devices.linkLevelOf, sent, list),
+      listFor: (sent) =>
+        listedFor(devices.linkLevelOf, sent, list).pipe(
+          Effect.map((all) =>
+            linkConnection(sent) ? all : all.filter((command) => !linkOnly(command.expose)),
+          ),
+        ),
       invoke: (id, input, caller) => logged(id, caller, invoke(id, input, caller)),
     });
   }),

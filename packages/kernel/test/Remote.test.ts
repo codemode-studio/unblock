@@ -167,6 +167,24 @@ const registerEcho = Effect.gen(function* () {
   );
 });
 
+const receive = Command.make("echo.receive", {
+  title: "Receive",
+  input: Schema.Struct({}),
+  output: Schema.String,
+  access: "write",
+  expose: ["link"],
+  acceptsLinks: true,
+});
+
+/** Registers `echo.receive`, which only a link connection reaches, for the rest of the test. */
+const registerReceive = Effect.gen(function* () {
+  const registry = yield* SdkRegistry;
+  yield* Command.handle(receive, (_, caller) => Effect.succeed(JSON.stringify(caller))).pipe(
+    Effect.provideService(ExtensionContext, { id: echo, manifest: { name: "echo", version: "1" } }),
+    Effect.provideService(SdkRegistry, Registry.forExtension(registry, echo)),
+  );
+});
+
 /** Reads one line from `stream` and leaves what follows it unread. */
 const readLine = (stream: Duplex) =>
   Effect.callback<string>((resume) => {
@@ -472,6 +490,96 @@ describe("Remote", () => {
       who: "person",
       level: "full-access",
       device: result.deviceKey,
+    });
+  });
+
+  it("runs a command exposed to links for a linked machine's connection, and for no device, agent or local caller", async () => {
+    const result = await run(
+      Effect.gen(function* () {
+        yield* registerReceive;
+        const admitted = Effect.fnUntraced(function* (
+          level: Caller["level"],
+          options: { readonly by?: Caller; readonly kind?: "client" | "link" } = {},
+        ) {
+          const connection = yield* redeemAt(level, options);
+          yield* connection.reply();
+          return { key: connection.key, client: yield* connection.client };
+        });
+        const fullLink = yield* admitted("full-access", { kind: "link" });
+        const fencedLink = yield* admitted("auto-accept-edits", { kind: "link" });
+        const device = yield* admitted("full-access");
+        const byAgent = yield* admitted("full-access", {
+          by: { who: "agent", level: "full-access" },
+        });
+        const person = yield* local;
+        type Client = typeof person;
+        const reach = Effect.fnUntraced(function* (client: Client, caller?: Caller) {
+          const answer = yield* Effect.result(
+            client["command.invoke"]({
+              id: "echo.receive",
+              input: {},
+              ...(caller === undefined ? {} : { caller }),
+            }),
+          );
+          const listing = yield* client["command.list"](
+            caller === undefined ? undefined : { caller },
+          );
+          return {
+            ran:
+              answer._tag === "Success"
+                ? callerFrom(answer.success)
+                : { refused: answer.failure._tag, message: answer.failure.message },
+            listed: listing.some((command) => command.id === "echo.receive"),
+          };
+        });
+        return {
+          keys: { full: fullLink.key, fenced: fencedLink.key },
+          fullLink: yield* reach(fullLink.client),
+          fencedLink: yield* reach(fencedLink.client),
+          device: yield* reach(device.client),
+          byAgent: yield* reach(byAgent.client),
+          person: yield* reach(person),
+          personPosingAsLink: yield* reach(person, {
+            who: "agent",
+            level: "full-access",
+            device: fullLink.key,
+            origin: { link: fullLink.key, label: "laptop" },
+          }),
+        };
+      }),
+    );
+
+    const refused = {
+      ran: {
+        refused: "CommandNotExposed",
+        message: "echo.receive is only for a machine linked to this one, calling over its link.",
+      },
+      listed: false,
+    };
+    expect(result).toEqual({
+      keys: result.keys,
+      fullLink: {
+        ran: {
+          who: "agent",
+          level: "full-access",
+          device: result.keys.full,
+          origin: { link: result.keys.full, label: "laptop" },
+        },
+        listed: true,
+      },
+      fencedLink: {
+        ran: {
+          who: "agent",
+          level: "auto-accept-edits",
+          device: result.keys.fenced,
+          origin: { link: result.keys.fenced, label: "laptop" },
+        },
+        listed: true,
+      },
+      device: refused,
+      byAgent: refused,
+      person: refused,
+      personPosingAsLink: refused,
     });
   });
 

@@ -56,3 +56,11 @@ export const localPerson = (caller: Caller) =>
   caller.device === undefined &&
   caller.origin === undefined &&
   caller.level === "full-access";
+
+/** A linked machine's kernel calling over its link itself, not the agent of a thread that link started. */
+export const linkConnection = (
+  caller: Caller,
+): caller is Caller & { readonly origin: LinkOrigin } =>
+  caller.origin !== undefined &&
+  caller.device === caller.origin.link &&
+  caller.thread === undefined;

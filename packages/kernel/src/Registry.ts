@@ -81,9 +81,10 @@ const MAX_AGENT_COMMAND_ID = 64;
 const decodeCommand = Schema.decodeUnknownEffect(CommandDescriptor);
 const validateCommand: Validate = (descriptor) =>
   Effect.flatMap(decodeCommand(descriptor), (command) =>
-    command.expose.includes("agent") && command.id.length > MAX_AGENT_COMMAND_ID
+    (command.expose.includes("agent") || command.expose.includes("link")) &&
+    command.id.length > MAX_AGENT_COMMAND_ID
       ? Effect.fail({
-          message: `a command exposed to agents needs an id of ${MAX_AGENT_COMMAND_ID} characters or less`,
+          message: `a command exposed to agents or links needs an id of ${MAX_AGENT_COMMAND_ID} characters or less`,
         })
       : Effect.void,
   );

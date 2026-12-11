@@ -89,13 +89,15 @@ export const handle = Effect.fnUntraced(function* <Input, Output, R>(
   const inputSchema = takesObject
     ? { type: "object", ...jsonSchema(command.input) }
     : jsonSchema(command.input);
-  if (command.expose.includes("agent")) {
+  if (command.expose.includes("agent") || command.expose.includes("link")) {
     if (!takesObject) {
-      return yield* notRegistered("a command exposed to agents must take an object as input");
+      return yield* notRegistered(
+        "a command exposed to agents or links must take an object as input",
+      );
     }
     if (id.length > 64) {
       return yield* notRegistered(
-        "a command exposed to agents needs an id of 64 characters or less",
+        "a command exposed to agents or links needs an id of 64 characters or less",
       );
     }
   }
