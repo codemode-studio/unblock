@@ -3033,6 +3033,13 @@ Invariants we hold, each with the code that holds it:
   until its source changes. `NODE_COMPILE_CACHE` names another folder and
   `NODE_DISABLE_COMPILE_CACHE` turns it off. Tests and scratch kernels share
   `.scratch/cache/compile`, since each has a home of its own.
+- **A command that only talks to a kernel loads no kernel code.** `un run`,
+  `watch`, `status`, `stop`, `pair`, `connect`, `link` and the rest, and the
+  `serve --detach` parent, import neither `@unblock/kernel`, the SQLite
+  client, the HTTP server nor the MCP server; `cli.ts` imports `serve.ts`,
+  `mcp.ts` and `remote.ts` (with `ws`) only in the commands that run them. A
+  test in `apps/cli/test/kernel.test.ts` records the modules `un run` loads
+  and fails on any of them.
 
 ## Layout
 

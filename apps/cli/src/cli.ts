@@ -38,12 +38,10 @@ import { chosenMachine, kernelClient, lost } from "./kernel.ts";
 import * as KnownMachines from "./knownMachines.ts";
 import * as Lifecycle from "./lifecycle.ts";
 import { chosenLevel, LEVELS } from "./logFile.ts";
-import { mcp } from "./mcp.ts";
 import { givenCode, typedCode } from "./pairingCode.ts";
 import { resolvePaths } from "./paths.ts";
 import { oneLine, printable } from "./printable.ts";
-import * as Remote from "./remote.ts";
-import { serve } from "./serve.ts";
+import type { Declined } from "./remote.ts";
 
 const VERSION = "0.0.0";
 
@@ -142,6 +140,7 @@ const serveCommand = Command.make("serve", {
     Effect.gen(function* () {
       const chosen = yield* chosenLevel(Option.getOrUndefined(level));
       if (detach) return yield* Lifecycle.detach({ level: chosen, version: VERSION });
+      const { serve } = yield* Effect.promise(() => import("./serve.ts"));
       return yield* serve({ level: chosen, version: VERSION });
     }).pipe(reported),
   ),
@@ -278,7 +277,11 @@ const mcpCommand = Command.make("mcp", {
 }).pipe(
   Command.withDescription("Serve the kernel's commands to an agent as MCP tools over stdio."),
   Command.withHandler(({ level, machine }) =>
-    mcp(level).pipe(withKernel(machine), Effect.provideService(Logger.LogToStderr, true)),
+    Effect.promise(() => import("./mcp.ts")).pipe(
+      Effect.flatMap(({ mcp }) => mcp(level)),
+      withKernel(machine),
+      Effect.provideService(Logger.LogToStderr, true),
+    ),
   ),
 );
 
@@ -664,6 +667,7 @@ const connectCommand = Command.make("connect", {
   Command.withHandler(({ address, request, alias, name }) =>
     Effect.gen(function* () {
       if (Option.isNone(address)) return yield* listNearby;
+      const Remote = yield* Effect.promise(() => import("./remote.ts"));
       const device = yield* Schema.decodeUnknownEffect(DeviceName)(
         Option.getOrElse(name, () => NodeOS.hostname()),
       ).pipe(
@@ -749,7 +753,7 @@ const connectCommand = Command.make("connect", {
             }),
           ),
         );
-      const afterDeclined = Effect.fnUntraced(function* ({ url, kernel }: Remote.Declined) {
+      const afterDeclined = Effect.fnUntraced(function* ({ url, kernel }: Declined) {
         const pinned = (open: Open) =>
           Remote.connect({ url, key, pin: { _tag: "Key", id: kernel }, open, waiting });
         if (reading === undefined) return yield* pinned(asking);

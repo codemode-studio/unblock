@@ -1880,6 +1880,39 @@ const outcome = (ran: { code: number | null; stdout: string; stderr: string }) =
 });
 
 describe("the command line", () => {
+  it("loads no kernel code to run a command on a kernel", () => {
+    const record = NodePath.join(home, "modules.txt");
+    const ran = NodeChildProcess.spawnSync(
+      process.execPath,
+      [
+        "--import",
+        NodePath.join(REPO, "apps/cli/test/fixtures/recordModules.ts"),
+        MAIN,
+        "run",
+        "themes.list",
+      ],
+      {
+        env: { ...process.env, UNBLOCK_HOME: home, RECORD_MODULES_FILE: record },
+        encoding: "utf8",
+      },
+    );
+    const heavy = [
+      "/packages/kernel/",
+      "/@effect/sql-sqlite-node/",
+      "/NodeHttpServer.",
+      "/McpServer.",
+      "/apps/cli/src/serve.ts",
+      "/apps/cli/src/mcp.ts",
+      "/apps/cli/src/remote.ts",
+    ];
+    const loaded = NodeFS.readFileSync(record, "utf8").split("\n");
+
+    expect({
+      status: ran.status,
+      heavy: loaded.filter((url) => heavy.some((part) => url.includes(part))),
+    }).toEqual({ status: 0, heavy: [] });
+  });
+
   it("keeps stdout clean when a crash in the kernel's answer ends `un run` or `un watch`", async () => {
     const runtime = NodePath.join(home, "crashing-runtime");
     const runDirectory = NodePath.join(runtime, `un-${NodeOS.userInfo().uid}`);

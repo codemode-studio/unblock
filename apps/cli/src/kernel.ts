@@ -11,7 +11,6 @@ import * as Identity from "./identity.ts";
 import * as KnownMachines from "./knownMachines.ts";
 import { resolvePaths, runDirectoryExists } from "./paths.ts";
 import { printable } from "./printable.ts";
-import * as Remote from "./remote.ts";
 
 export class KernelNotRunning extends Schema.TaggedError<KernelNotRunning>()(
   "KernelNotRunning",
@@ -82,6 +81,7 @@ const local = Layer.unwrap(
  */
 const connectTo = (target: string) =>
   Effect.gen(function* () {
+    const Remote = yield* Effect.promise(() => import("./remote.ts"));
     const paths = resolvePaths();
     const machine = yield* KnownMachines.find(paths.knownMachines, target);
     const key = yield* Identity.load(paths.clientKey);

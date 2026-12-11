@@ -20,7 +20,7 @@ import { kernelClient } from "./kernel.ts";
 import { atLeast, type Level } from "./logFile.ts";
 import { resolvePaths, runDirectoryExists } from "./paths.ts";
 import { printable } from "./printable.ts";
-import { isListening, KernelAlreadyRunning, LOG_FILE_ENV, READY } from "./serve.ts";
+import { isListening, KernelAlreadyRunning, LOG_FILE_ENV, READY } from "./serving.ts";
 
 /** `un status` exits with this when no kernel runs on the home; 1 stays every other failure. */
 export const NOT_RUNNING = 3;

@@ -1,6 +1,5 @@
 import * as NodeFS from "node:fs";
 import * as NodeHttp from "node:http";
-import * as NodeNet from "node:net";
 import * as NodePath from "node:path";
 
 import { MachineId } from "@unblock/contracts/machine";
@@ -30,28 +29,7 @@ import * as NodeRemoteDialer from "./NodeRemoteDialer.ts";
 import * as NodeRemoteListener from "./NodeRemoteListener.ts";
 import { resolvePaths, runDirectoryExists } from "./paths.ts";
 import * as RecursiveWatch from "./RecursiveWatch.ts";
-
-export class KernelAlreadyRunning extends Schema.TaggedError<KernelAlreadyRunning>()(
-  "KernelAlreadyRunning",
-  { socket: Schema.String },
-) {
-  override get message() {
-    return `A kernel is already running on ${this.socket}.`;
-  }
-}
-
-export const isListening = (socket: string) =>
-  Effect.promise(
-    () =>
-      new Promise<boolean>((resolve) => {
-        const connection = NodeNet.connect(socket);
-        connection.once("connect", () => {
-          connection.destroy();
-          resolve(true);
-        });
-        connection.once("error", () => resolve(false));
-      }),
-  );
+import { isListening, KernelAlreadyRunning, LOG_FILE_ENV, READY } from "./serving.ts";
 
 /** A kernel that died without closing leaves its socket file behind. */
 const claimSocket = Effect.fnUntraced(function* (paths: ReturnType<typeof resolvePaths>) {
@@ -105,12 +83,6 @@ const ownHomeClosed = (home: string) =>
       NodeFS.chmodSync(home, info.mode & 0o700);
     }
   });
-
-/** What `serve --detach` hears from the kernel it started once that kernel answers on its socket. */
-export const READY = "unblock-kernel-ready";
-
-/** The file a detached kernel logs to; `serve --detach` sets it for the kernel it starts. */
-export const LOG_FILE_ENV = "UNBLOCK_LOG_FILE";
 
 /**
  * Runs the kernel until it is asked to stop, through `kernel.stop` or a
