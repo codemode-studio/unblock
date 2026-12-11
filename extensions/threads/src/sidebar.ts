@@ -163,10 +163,19 @@ export const fromShell = <E, R, CountE>(
         shownProjects = next.projects;
       };
 
-      const mayChangeCounts = (shell: OrchestrationV2ThreadShell | undefined) =>
+      const counted = (shell: OrchestrationV2ThreadShell) =>
+        cut !== undefined && sources.sees(shell) && isOlderSettledThreadShell(shell, cut.beforeMs);
+
+      const mayChangeCounts = (
+        before: OrchestrationV2ThreadShell | undefined,
+        after: OrchestrationV2ThreadShell | undefined,
+      ) =>
         cut !== undefined &&
-        (shell === undefined ||
-          (sources.sees(shell) && DateTime.toEpochMillis(shell.createdAt) < cut.beforeMs));
+        (before === undefined
+          ? after === undefined ||
+            counted(after) ||
+            DateTime.toEpochMillis(after.createdAt) < cut.beforeMs
+          : counted(before) || (after !== undefined && counted(after)));
 
       const step = Effect.fnUntraced(function* (source: Source) {
         if (source.kind === "shell" && source.item.kind === "snapshot") {
@@ -199,14 +208,16 @@ export const fromShell = <E, R, CountE>(
         if (source.kind === "shell") {
           const item = source.item;
           switch (item.kind) {
-            case "thread.updated":
+            case "thread.updated": {
+              const before = shells.get(item.thread.id);
               shells.set(item.thread.id, item.thread);
-              if (mayChangeCounts(item.thread)) countsChanged = yield* recount;
+              if (mayChangeCounts(before, item.thread)) countsChanged = yield* recount;
               break;
+            }
             case "thread.removed": {
               const removed = shells.get(item.threadId);
               shells.delete(item.threadId);
-              if (mayChangeCounts(removed)) countsChanged = yield* recount;
+              if (mayChangeCounts(removed, undefined)) countsChanged = yield* recount;
               break;
             }
             case "project.updated":

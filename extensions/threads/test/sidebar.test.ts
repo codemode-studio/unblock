@@ -429,6 +429,54 @@ describe("the sidebar's changes", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("recounts only when a thread becomes or stops being an older settled one", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(nowMs);
+      let recounts = 0;
+      const sidebar = yield* sidebarOver({
+        counts: () => {
+          recounts++;
+          return [];
+        },
+      });
+      const early = { createdAt: at("2026-05-01T00:00:00.000Z") };
+      yield* sidebar.offer(
+        snapshotOf([shell("early", early)], [project("project-a")], {
+          before: "2026-05-20T00:00:00.000Z",
+        }),
+      );
+      yield* sidebar.take;
+      yield* sidebar.offer(updated(2, shell("early", { ...early, title: "Renamed" })));
+      yield* sidebar.take;
+      yield* sidebar.offer(
+        updated(3, shell("early", { ...early, title: "Renamed again", itemCount: 1 })),
+      );
+      yield* sidebar.take;
+      const afterRenames = recounts;
+
+      yield* sidebar.offer(
+        updated(
+          4,
+          shell("early", {
+            ...early,
+            title: "Renamed again",
+            itemCount: 1,
+            settledOverride: "settled",
+            settledAt: at("2026-05-02T00:00:00.000Z"),
+          }),
+        ),
+      );
+      yield* sidebar.take;
+      assert.deepStrictEqual(
+        { afterRenames, afterSettling: recounts },
+        {
+          afterRenames: 1,
+          afterSettling: 2,
+        },
+      );
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("sends nothing about a thread the caller may not see", () =>
     Effect.gen(function* () {
       yield* TestClock.setTime(nowMs);
