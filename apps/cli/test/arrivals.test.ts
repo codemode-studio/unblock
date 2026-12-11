@@ -6,7 +6,7 @@ import * as NodeReadline from "node:readline";
 import * as NodeURL from "node:url";
 
 import * as KernelClient from "@unblock/client";
-import type { AccessLevel } from "@unblock/contracts/caller";
+import type { AccessLevel, Caller } from "@unblock/contracts/caller";
 import type { ExtensionStatus } from "@unblock/contracts/extension";
 import { importedThreadId } from "@unblock/orchestration/host/ThreadArrivals";
 import * as HandoffGit from "@unblock/orchestration/peer/handoff/HandoffGit";
@@ -176,7 +176,7 @@ const history = Buffer.from(
 type Call = <A>(
   id: string,
   input: object,
-  asLevel?: AccessLevel,
+  caller?: Caller,
 ) => Effect.Effect<A, { readonly message: string }>;
 
 /** Pairs a new key as a link at `level` over the channel; what it runs comes from that link. */
@@ -193,12 +193,12 @@ const linkAs = (name: string, level: AccessLevel) =>
       }),
     );
     const client = Context.get(linked.client, KernelClient.KernelClient);
-    const call: Call = (id, input, asLevel) =>
+    const call: Call = (id, input, caller) =>
       // The command's output Schema decided this shape on the kernel's side.
       client["command.invoke"]({
         id,
         input,
-        ...(asLevel === undefined ? {} : { caller: { level: asLevel } }),
+        ...(caller === undefined ? {} : { caller }),
       }) as never;
     return { id: key.id, call };
   });
@@ -355,7 +355,7 @@ afterAll(async () => {
 
 describe("receiving a moved thread", () => {
   it(
-    "answers only a link connection at auto-accept-edits or above, never a person, a lower link or a thread's agent",
+    "answers only a link connection at auto-accept-edits or above, never a person, a lower link, a call it relays for an agent or a thread's agent",
     SLOW,
     async () => {
       const result = await run(
@@ -377,6 +377,9 @@ describe("receiving a moved thread", () => {
             size: history.length,
             sha256: sha256(history),
           };
+          const relayed = yield* Effect.forEach(receiving, (id) =>
+            why(link.call(id, {}, { who: "agent", level: "auto-accept-edits" })),
+          );
           const begun = yield* link.call<State>("threads.uploadBegin", begin);
           const { threadId } = yield* link.call<{ threadId: string }>("threads.create", {
             folder: NodePath.join(repos(), "monodrive"),
@@ -399,6 +402,7 @@ describe("receiving a moved thread", () => {
           yield* complete(turn.turn);
           return {
             local,
+            relayed,
             lower,
             offered: tools.filter((name) => receiving.includes(name.replace("_", "."))),
             chunk: chunk.isError === true || chunk.text === "",
@@ -407,7 +411,9 @@ describe("receiving a moved thread", () => {
         }),
       );
       expect(result.local).toHaveLength(receiving.length);
-      for (const refused of result.local) expect(refused).toContain("link");
+      for (const refused of [...result.local, ...result.relayed]) {
+        expect(refused).toContain("is only for a machine linked to this one");
+      }
       expect(result.lower).toContain("auto-accept-edits");
       expect(result.offered).toEqual([]);
       expect(result.chunk).toBe(true);

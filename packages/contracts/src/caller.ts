@@ -43,6 +43,8 @@ export const Caller = Schema.Struct({
   /** The paired device a remote connection proved it is. */
   device: Schema.optional(DeviceId),
   origin: Schema.optional(LinkOrigin),
+  /** Set only by the kernel: the linked machine sent this call for one of its agents. */
+  sentForAgent: Schema.optional(Schema.Boolean),
 });
 export type Caller = typeof Caller.Type;
 
@@ -57,10 +59,14 @@ export const localPerson = (caller: Caller) =>
   caller.origin === undefined &&
   caller.level === "full-access";
 
-/** A linked machine's kernel calling over its link itself, not the agent of a thread that link started. */
+/**
+ * A linked machine's kernel calling over its link itself: not the agent of a
+ * thread that link started, nor a call it relayed for one of its own agents.
+ */
 export const linkConnection = (
   caller: Caller,
 ): caller is Caller & { readonly origin: LinkOrigin } =>
   caller.origin !== undefined &&
   caller.device === caller.origin.link &&
-  caller.thread === undefined;
+  caller.thread === undefined &&
+  caller.sentForAgent !== true;

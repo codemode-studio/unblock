@@ -1846,10 +1846,14 @@ later it carries delegation.
   machine's data, never instructions.
 - **Commands only a link reaches.** A command exposed only to `link` is
   reached by a link connection itself (a caller whose device is its origin's
-  link, with no thread) and by nothing else that is an agent, and is never an
-  MCP tool or in an agent's listing. B's receiving side of a move is such
-  commands, so no agent on B is offered upload and import tools. The machine
-  calling is A's kernel at full access, which B caps at the link's level.
+  link, with no thread) acting for A's kernel or a person at A, and by
+  nothing else that is an agent, and is never an MCP tool or in an agent's
+  listing. A's `Links.call` says when the local caller is an agent, and B's
+  kernel records that on the caller (`sentForAgent`, which no client can
+  set), so an agent at A calling `machines.call` gets `CommandNotExposed`
+  too. B's receiving side of a move is such commands, so no agent on either
+  machine can upload or import by hand. The machine calling is A's kernel at
+  full access, which B caps at the link's level.
 - **The fence is deny-by-default.** Every caller that came through a link
   carries `Caller.origin`, set only by B's kernel: the link connection's
   ceiling, and the agent of every thread the link started (and their

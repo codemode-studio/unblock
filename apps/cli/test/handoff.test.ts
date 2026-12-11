@@ -614,10 +614,9 @@ describe("moving a thread between two real kernels", () => {
   );
 
   it(
-    "refuses a move by the thread's own agent, a paired device, a linked machine, a running or non-Git thread, a read-only link, and a machine without the repository",
+    "refuses a move by the thread's own agent or by hand through machines.call, a paired device, a linked machine, a running or non-Git thread, a read-only link, and a machine without the repository",
     SLOW,
     async () => {
-      const fromB = mark(botBox);
       const { threadId: busy } = await newThread();
       const byAgent = await fsearch.run(
         Effect.gen(function* () {
@@ -629,9 +628,29 @@ describe("moving a thread between two real kernels", () => {
           const tried = yield* Effect.promise(() =>
             agent.call("threads_handoff", { threadId: busy, machine: "bot-box" }),
           );
-          return { tried, turn: turn.turn };
+          const byHand = yield* Effect.forEach(
+            [
+              {
+                command: "threads.uploadBegin",
+                input: {
+                  handoffId: "0".repeat(32),
+                  kind: "history",
+                  size: 2,
+                  sha256: "0".repeat(64),
+                },
+              },
+              {
+                command: "threads.importCancel",
+                input: { threadId: busy, handoffId: "0".repeat(32) },
+              },
+            ],
+            (call) =>
+              Effect.promise(() => agent.call("machines_call", { machine: "bot-box", ...call })),
+          );
+          return { tried, byHand, turn: turn.turn };
         }),
       );
+      const fromB = mark(botBox);
       const running = await refusal(busy);
       await fsearch.run(complete(byAgent.turn));
       await fsearch.run(invoke("threads.wait", { threadId: busy, timeoutSeconds: 60 }));
@@ -677,6 +696,12 @@ describe("moving a thread between two real kernels", () => {
       expect(byAgent.tried.text).toContain(
         "A thread's agent can't move its own thread. Ask the user to move it",
       );
+      for (const [index, command] of ["threads.uploadBegin", "threads.importCancel"].entries()) {
+        expect(byAgent.byHand[index]?.isError).toBe(true);
+        expect(byAgent.byHand[index]?.text).toContain(
+          `${command} is only for a machine linked to this one, calling over its link.`,
+        );
+      }
       expect(running).toBe("The thread is running a turn. Stop it, then move it.");
       expect([byDevice.code, byDevice.stderr]).toEqual([
         1,

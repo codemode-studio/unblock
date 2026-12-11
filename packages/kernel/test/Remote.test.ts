@@ -493,7 +493,7 @@ describe("Remote", () => {
     });
   });
 
-  it("runs a command exposed to links for a linked machine's connection, and for no device, agent or local caller", async () => {
+  it("runs a command exposed to links for a linked machine's connection, and for no device, agent, call it relays for an agent or local caller", async () => {
     const result = await run(
       Effect.gen(function* () {
         yield* registerReceive;
@@ -536,6 +536,8 @@ describe("Remote", () => {
           keys: { full: fullLink.key, fenced: fencedLink.key },
           fullLink: yield* reach(fullLink.client),
           fencedLink: yield* reach(fencedLink.client),
+          linkForKernel: yield* reach(fullLink.client, { level: "full-access" }),
+          linkForAgent: yield* reach(fullLink.client, { who: "agent", level: "full-access" }),
           device: yield* reach(device.client),
           byAgent: yield* reach(byAgent.client),
           person: yield* reach(person),
@@ -576,6 +578,16 @@ describe("Remote", () => {
         },
         listed: true,
       },
+      linkForKernel: {
+        ran: {
+          who: "agent",
+          level: "full-access",
+          device: result.keys.full,
+          origin: { link: result.keys.full, label: "laptop" },
+        },
+        listed: true,
+      },
+      linkForAgent: refused,
       device: refused,
       byAgent: refused,
       person: refused,

@@ -1,4 +1,4 @@
-import { type Caller, fenced } from "@unblock/contracts/caller";
+import { type Caller, fenced, linkConnection } from "@unblock/contracts/caller";
 import { CommandFenced } from "@unblock/contracts/command";
 import {
   type CallerSummary,
@@ -43,11 +43,17 @@ const narrowed = (ceiling: Caller, sent: Caller | undefined): Caller => {
   if (sent === undefined) return ceiling;
   const level = rank(sent.level) < rank(ceiling.level) ? sent.level : ceiling.level;
   if (ceiling === localUser) {
-    const { device: _device, ...claimed } = sent;
+    const { device: _device, sentForAgent: _sentForAgent, ...claimed } = sent;
     return { ...claimed, level };
   }
   const asAgent = ceiling.who === "person" && sent.who === "agent";
-  return { ...ceiling, level, ...(asAgent ? { who: "agent" } : {}) };
+  const forAgent = linkConnection(ceiling) && sent.who === "agent";
+  return {
+    ...ceiling,
+    level,
+    ...(asAgent ? { who: "agent" } : {}),
+    ...(forAgent ? { sentForAgent: true } : {}),
+  };
 };
 
 /** What `kernel.hello` says about a caller: never its thread, space or link's name. */
