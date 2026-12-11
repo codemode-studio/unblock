@@ -1,0 +1,707 @@
+import * as NodeCrypto from "node:crypto";
+
+import type { Caller } from "@unblock/contracts/caller";
+import {
+  CommandFailed,
+  CommandFenced,
+  CommandInputInvalid,
+  CommandNotAllowed,
+  CommandNotExposed,
+  CommandNotFound,
+  LinkGone,
+} from "@unblock/contracts/command";
+import { ExtensionId } from "@unblock/contracts/extension";
+import type { Link, LinksFile } from "@unblock/contracts/link";
+import { SettingsUnavailable } from "@unblock/contracts/setting";
+import {
+  base32,
+  codeFingerprint,
+  DeviceId,
+  type LinkCode,
+  MachineId,
+  type Open,
+} from "@unblock/contracts/machine";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
+import type * as Scope from "effect/Scope";
+import * as TestClock from "effect/testing/TestClock";
+import { describe, expect, it } from "vite-plus/test";
+
+import { Links, MachineIdentity, RemoteDialer, Settings } from "../src/index.ts";
+
+const newKey = () => `ed25519:${NodeCrypto.randomBytes(32).toString("base64url")}`;
+const SELF = Schema.decodeSync(MachineId)(newKey());
+const BOT_BOX = Schema.decodeSync(MachineId)(newKey());
+const MONODRIVE = Schema.decodeSync(MachineId)(newKey());
+const DAY = 24 * 60 * 60_000;
+const owner: Caller = { who: "person", level: "full-access" };
+const machines = Schema.decodeSync(ExtensionId)("machines");
+const manifest = { name: "machines", version: "1.0.0", capabilities: ["links" as const] };
+
+const codeFor = (machine: MachineId): LinkCode => {
+  const digest = NodeCrypto.createHash("sha256")
+    .update(Buffer.from(machine.slice("ed25519:".length), "base64url"))
+    .digest();
+  return `ul1-${codeFingerprint(digest)}-${base32(NodeCrypto.randomBytes(10))}`;
+};
+
+const linkTo = (machine: MachineId, fields: Partial<Link> = {}): Link => ({
+  name: "bot-box",
+  machine,
+  label: "bot-box",
+  level: "auto-accept-edits",
+  addresses: [{ url: "ws://127.0.0.1:7300/ws", route: "direct", order: 0 }],
+  linkedAt: 0,
+  linkedBy: { who: "person" },
+  lastReachedAt: 0,
+  ...fields,
+});
+
+const fileOf = (...links: Array<Link>) =>
+  new Map([["links.json", JSON.stringify({ version: 1, links } satisfies LinksFile)]]);
+
+type Invoke = RemoteDialer.Dialed["invoke"];
+
+/** A dialer that records what it was asked and answers as `answer` says. */
+class FakeDialer {
+  dials: Array<{ readonly urls: ReadonlyArray<string>; readonly open: Open }> = [];
+  invoked: Array<{ readonly id: string; readonly input: unknown; readonly caller: Caller }> = [];
+  left: Array<MachineId> = [];
+  leaveWith: "left" | "unpaired" | "unreachable" = "left";
+  answer: (
+    urls: ReadonlyArray<string>,
+  ) => Effect.Effect<RemoteDialer.Dialed, RemoteDialer.DialFailed> = (urls) =>
+    Effect.succeed(this.reached(urls[0] ?? "", () => Effect.succeed("ok")));
+
+  reached(
+    url: string,
+    invoke: Invoke,
+    accepted: Partial<RemoteDialer.Accepted> = {},
+    machine: MachineId = BOT_BOX,
+  ): RemoteDialer.Dialed {
+    return {
+      machine,
+      url,
+      accepted: {
+        _tag: "Accepted",
+        machine,
+        device: Schema.decodeSync(DeviceId)(SELF),
+        level: "auto-accept-edits",
+        kind: "link",
+        ...accepted,
+      },
+      invoke: (id, input, caller) =>
+        Effect.andThen(
+          Effect.sync(() => this.invoked.push({ id, input, caller })),
+          invoke(id, input, caller),
+        ),
+    };
+  }
+
+  get layer() {
+    return Layer.succeed(RemoteDialer.RemoteDialer, {
+      dial: ({ urls, open }) =>
+        Effect.andThen(
+          Effect.sync(() => this.dials.push({ urls, open })),
+          Effect.suspend(() => this.answer(urls)),
+        ),
+      leave: (_, id) =>
+        Effect.sync(() => {
+          this.left.push(id);
+          return this.leaveWith;
+        }),
+    });
+  }
+}
+
+const run = <A, E>(
+  effect: Effect.Effect<A, E, Links.Links | Scope.Scope>,
+  dialer = new FakeDialer(),
+  files = new Map<string, string>(),
+  store?: Partial<Settings.SecretStore["Service"]>,
+) =>
+  Effect.runPromise(
+    effect.pipe(
+      Effect.provide(
+        Links.layer.pipe(
+          Layer.provide(Layer.succeed(MachineIdentity.MachineIdentity, { id: SELF })),
+          Layer.provide(Layer.succeed(Links.LinksConfig, { file: "links.json" })),
+          Layer.provide(dialer.layer),
+          Layer.provide(
+            Layer.succeed(Settings.SecretStore, {
+              read: (path) => Effect.sync(() => files.get(path)),
+              write: (path, value) => Effect.sync(() => void files.set(path, value)),
+              remove: (path) => Effect.sync(() => void files.delete(path)),
+              ...store,
+            }),
+          ),
+        ),
+      ),
+      Effect.scoped,
+      Effect.provide(TestClock.layer()),
+    ),
+  );
+
+const links = Effect.map(Links.Links, (service) =>
+  service.forExtension({ id: machines, manifest }),
+);
+
+const outcome = <A, E extends { readonly message: string }>(effect: Effect.Effect<A, E>) =>
+  effect.pipe(
+    Effect.map((value) => ({ ok: value })),
+    Effect.catch((error) => Effect.succeed({ error: error.message })),
+  );
+
+const call = (command = "threads.list", input: unknown = {}, caller: Caller = owner) =>
+  Effect.flatMap(links, (service) => outcome(service.call("bot-box", { command, input, caller })));
+
+describe("calls to a linked machine", () => {
+  it("sends the caller's level, as an agent only when it is one, and maps each answer to whether it ran", async () => {
+    const dialer = new FakeDialer();
+    const failures = {
+      notFound: new CommandNotFound({ id: "threads.nope" }),
+      invalid: new CommandInputInvalid({ id: "threads.read", issue: "missing threadId" }),
+      notAllowed: new CommandNotAllowed({
+        id: "threads.delete",
+        level: "auto-accept-edits",
+        needs: "auto",
+      }),
+      notExposed: new CommandNotExposed({ id: "threads.get" }),
+      fenced: new CommandFenced({ id: "settings.set", link: "fsearch" }),
+      gone: new LinkGone({ link: "fsearch" }),
+      failed: new CommandFailed({ id: "threads.create", reason: "the folder is gone" }),
+      lost: new RemoteDialer.DialLost({ url: "ws://127.0.0.1:7300/ws" }),
+      tooLarge: new RemoteDialer.DialAnswerTooLarge({ url: "ws://127.0.0.1:7300/ws" }),
+    };
+    dialer.answer = (urls) =>
+      Effect.succeed(
+        dialer.reached(urls[0]!, (id) => {
+          const failure = failures[id.split(".")[1] as keyof typeof failures];
+          if (id === "threads.hang") return Effect.never;
+          return failure === undefined ? Effect.succeed({ threads: [] }) : Effect.fail(failure);
+        }),
+      );
+    const result = await run(
+      Effect.gen(function* () {
+        const answered = yield* call(
+          "threads.list",
+          {},
+          { who: "agent", level: "auto", thread: "t1" },
+        );
+        const asPerson = yield* call("threads.list", {}, { level: "read-only" });
+        const each: Record<string, unknown> = {};
+        for (const name of Object.keys(failures)) each[name] = yield* call(`x.${name}`);
+        const hanging = yield* Effect.forkChild(call("threads.hang"));
+        yield* TestClock.adjust("330 seconds");
+        return { answered, asPerson, each, deadline: yield* Fiber.join(hanging) };
+      }),
+      dialer,
+      fileOf(linkTo(BOT_BOX)),
+    );
+
+    expect(result).toEqual({
+      answered: { ok: { threads: [] } },
+      asPerson: { ok: { threads: [] } },
+      each: {
+        notFound: { error: "bot-box refused x.notFound: No command named threads.nope." },
+        invalid: {
+          error: "bot-box refused x.invalid: Input for threads.read is invalid: missing threadId",
+        },
+        notAllowed: {
+          error:
+            "bot-box refused x.notAllowed: threads.delete needs the auto level; this caller has auto-accept-edits.",
+        },
+        notExposed: {
+          error: "bot-box refused x.notExposed: threads.get is not available to agents.",
+        },
+        fenced: {
+          error:
+            "bot-box refused x.fenced: settings.set isn't open to work that came from fsearch through a link below full access. Run it on this machine itself.",
+        },
+        gone: {
+          error:
+            "bot-box refused x.gone: The link from fsearch that started this work was removed.",
+        },
+        failed: { error: "x.failed failed on bot-box: the folder is gone" },
+        lost: {
+          error:
+            "bot-box may have run x.lost: the connection ended before it answered. Don't send it again; check with threads.read or threads.list there first.",
+        },
+        tooLarge: {
+          error:
+            "x.tooLarge ran on bot-box, but its answer was over 4 MiB and was dropped. Ask for less.",
+        },
+      },
+      deadline: {
+        error:
+          "bot-box didn't answer threads.hang within 330 seconds, and it may have run. Don't repeat it; check first.",
+      },
+    });
+    expect(dialer.invoked.slice(0, 2).map((each) => each.caller)).toEqual([
+      { who: "agent", level: "auto" },
+      { level: "read-only" },
+    ]);
+    expect(dialer.dials.every((each) => each.open._tag === "Connect")).toBe(true);
+    expect(dialer.invoked.map((each) => each.id)).toEqual([
+      "threads.list",
+      "threads.list",
+      ...Object.keys(failures).map((name) => `x.${name}`),
+      "threads.hang",
+    ]);
+  });
+
+  it("refuses work from a link or a paired device before it dials anything", async () => {
+    const dialer = new FakeDialer();
+    const result = await run(
+      Effect.gen(function* () {
+        const fromLink = yield* call(
+          "threads.list",
+          {},
+          {
+            who: "agent",
+            level: "full-access",
+            device: Schema.decodeSync(DeviceId)(MONODRIVE),
+            origin: { link: Schema.decodeSync(DeviceId)(MONODRIVE), label: "fsearch" },
+          },
+        );
+        const fromDevice = yield* call(
+          "threads.list",
+          {},
+          {
+            who: "person",
+            level: "full-access",
+            device: Schema.decodeSync(DeviceId)(MONODRIVE),
+          },
+        );
+        return { fromLink, fromDevice };
+      }),
+      dialer,
+      fileOf(linkTo(BOT_BOX)),
+    );
+
+    expect(result).toEqual({
+      fromLink: {
+        error:
+          "Work that came through a link can't call another machine: links don't chain. Ask the user on the machine it came from to link it to that machine directly.",
+      },
+      fromDevice: {
+        error:
+          "A paired device can't call other machines through this one. Pair with that machine directly: `un connect <its address>`.",
+      },
+    });
+    expect(dialer.dials).toEqual([]);
+  });
+
+  it("dials no link that ended, went unused for thirty days or is given too much input, and records one the other side unpaired", async () => {
+    const dialer = new FakeDialer();
+    const files = fileOf(
+      linkTo(BOT_BOX),
+      linkTo(MONODRIVE, { name: "monodrive", lastReachedAt: 0 }),
+    );
+    const result = await run(
+      Effect.gen(function* () {
+        const service = yield* links;
+        const big = yield* call("threads.send", { text: "x".repeat(256 * 1024) });
+        dialer.answer = (urls) =>
+          Effect.fail(
+            new RemoteDialer.DialFailed({
+              reason: "refused",
+              refusal: "unpaired",
+              urls,
+              detail: "This device isn't paired with this machine.",
+            }),
+          );
+        const unpaired = yield* call();
+        const dialsThen = dialer.dials.length;
+        const again = yield* call();
+        yield* TestClock.adjust(31 * DAY);
+        const old = yield* outcome(
+          service.call("monodrive", { command: "threads.list", input: {}, caller: owner }),
+        );
+        const listed = yield* service.list;
+        return {
+          big,
+          unpaired,
+          again,
+          old,
+          dialsThen,
+          listed: listed.map((each) => [each.name, each.status, each.problem, each.ended?.reason]),
+        };
+      }),
+      dialer,
+      files,
+    );
+
+    expect(result).toEqual({
+      big: { error: "Nothing was sent to bot-box: the input is over 256 KiB." },
+      unpaired: {
+        error:
+          "Nothing was sent to bot-box: it no longer has this link. Link again with a code from `un pair --link` there.",
+      },
+      again: {
+        error:
+          "Nothing was sent to bot-box: it no longer has this link. Link again with a code from `un pair --link` there.",
+      },
+      old: {
+        error:
+          "Nothing was sent to monodrive: its link expired after thirty days unused. Link again with a code from `un pair --link` there.",
+      },
+      dialsThen: 1,
+      listed: [
+        [
+          "bot-box",
+          "expired",
+          "bot-box no longer has this link. Link again with a code from `un pair --link` there.",
+          "unpaired",
+        ],
+        [
+          "monodrive",
+          "expired",
+          "The link to monodrive expired after thirty days unused. Link again with a code from `un pair --link` there.",
+          undefined,
+        ],
+      ],
+    });
+    expect(dialer.dials).toHaveLength(1);
+    expect(dialer.invoked).toEqual([]);
+  });
+
+  it("holds eight calls open to one machine and refuses a ninth before dialing", async () => {
+    const dialer = new FakeDialer();
+    dialer.answer = (urls) => Effect.succeed(dialer.reached(urls[0]!, () => Effect.never));
+    const result = await run(
+      Effect.gen(function* () {
+        const held = yield* Effect.forEach(Array.from({ length: 8 }), () =>
+          Effect.forkChild(call("threads.wait")),
+        );
+        yield* Effect.yieldNow;
+        const ninth = yield* call("threads.wait");
+        yield* Fiber.interrupt(held[0]!);
+        dialer.answer = (urls) => Effect.succeed(dialer.reached(urls[0]!, () => Effect.succeed(1)));
+        return { ninth, dialed: dialer.dials.length, tenth: yield* call("threads.list") };
+      }),
+      dialer,
+      fileOf(linkTo(BOT_BOX, { lastReachedAt: 0 })),
+    );
+
+    expect(result).toEqual({
+      ninth: {
+        error:
+          "Nothing was sent to bot-box: 8 calls to it are already open. Wait for one to finish.",
+      },
+      dialed: 8,
+      tenth: { ok: 1 },
+    });
+  });
+
+  it("says nothing was sent when no address answers, another machine answers, or the link is an old kernel's device", async () => {
+    const dialer = new FakeDialer();
+    const result = await run(
+      Effect.gen(function* () {
+        dialer.answer = (urls) =>
+          Effect.fail(new RemoteDialer.DialFailed({ reason: "cant-reach", urls, detail: "" }));
+        const unreachable = yield* call();
+        dialer.answer = (urls) =>
+          Effect.fail(new RemoteDialer.DialFailed({ reason: "wrong-machine", urls, detail: "" }));
+        const wrong = yield* call();
+        dialer.answer = (urls) =>
+          Effect.succeed(dialer.reached(urls[0]!, () => Effect.succeed(1), { kind: "client" }));
+        return { unreachable, wrong, old: yield* call() };
+      }),
+      dialer,
+      fileOf(linkTo(BOT_BOX)),
+    );
+
+    expect(result).toEqual({
+      unreachable: {
+        error:
+          "Nothing was sent to bot-box: it didn't answer at ws://127.0.0.1:7300/ws. If it moved, link it again with a new code: `un link <new address>`.",
+      },
+      wrong: {
+        error:
+          "Nothing was sent to bot-box: another machine answers at its saved addresses. It may have been reinstalled; run `un unlink bot-box` and link again.",
+      },
+      old: {
+        error:
+          "bot-box paired this machine as a device, not a link, so it runs an older Unblock. Update it, forget this machine there, then link again.",
+      },
+    });
+    expect(dialer.invoked).toEqual([]);
+  });
+});
+
+describe("the links file", () => {
+  it.each([
+    { problem: "doesn't decode", files: new Map([["links.json", "{ not json"]]), read: undefined },
+    {
+      problem: "others can reach it",
+      files: new Map<string, string>(),
+      read: () =>
+        Effect.fail(
+          new SettingsUnavailable({
+            reason: "it can be reached by other users (its mode is 644).",
+          }),
+        ),
+    },
+  ])("refuses every call and change when it $problem, and is never rewritten", async (store) => {
+    const dialer = new FakeDialer();
+    let writes = 0;
+    const before = new Map(store.files);
+    const result = await run(
+      Effect.gen(function* () {
+        const service = yield* links;
+        return [
+          yield* outcome(service.list),
+          yield* call(),
+          yield* outcome(
+            service.link({
+              candidates: [{ url: "ws://127.0.0.1:7300/ws", route: "direct" }],
+              code: codeFor(BOT_BOX),
+              as: "fsearch",
+              by: owner,
+            }),
+          ),
+          yield* outcome(service.unlink("bot-box", owner)),
+        ].map((each) => ("error" in each ? each.error.split(":")[0] : "ok"));
+      }),
+      dialer,
+      store.files,
+      {
+        ...(store.read === undefined ? {} : { read: store.read }),
+        write: () => Effect.sync(() => void (writes += 1)),
+      },
+    );
+
+    expect(result).toEqual([
+      "The links in links.json can't be used",
+      "The links in links.json can't be used",
+      "The links in links.json can't be used",
+      "The links in links.json can't be used",
+    ]);
+    expect({ writes, dials: dialer.dials.length, files: store.files }).toEqual({
+      writes: 0,
+      dials: 0,
+      files: before,
+    });
+  });
+});
+
+describe("linking", () => {
+  const candidates = [
+    { url: "http://127.0.0.1:7300/", route: "direct" },
+    { url: "ws://127.0.0.1:7300/ws?x=1", route: "direct" },
+    { url: "ws://100.64.0.2:7300/ws", route: "tailscale" },
+    { url: "wss://bot-box.tailnet.ts.net:7300/ws", route: "tailscale" },
+  ];
+
+  it("dials only the addresses it was given in their exact form, saves the one that answered first, and nothing the other machine says about itself but its name", async () => {
+    const dialer = new FakeDialer();
+    dialer.answer = (urls) =>
+      Effect.succeed(
+        dialer.reached(urls[1]!, () =>
+          Effect.succeed({
+            name: "bot-box",
+            addresses: [{ route: "direct", url: "ws://evil.example:1/ws", order: 0 }],
+          }),
+        ),
+      );
+    const code = codeFor(BOT_BOX);
+    const files = new Map<string, string>();
+    const result = await run(
+      Effect.gen(function* () {
+        const service = yield* links;
+        yield* TestClock.setTime(5 * DAY);
+        return yield* service.link({ candidates, code, as: "fsearch", by: owner });
+      }),
+      dialer,
+      files,
+    );
+
+    expect(dialer.dials).toEqual([
+      {
+        urls: ["ws://100.64.0.2:7300/ws", "wss://bot-box.tailnet.ts.net:7300/ws"],
+        open: { _tag: "Redeem", code, name: "fsearch" },
+      },
+    ]);
+    expect(dialer.invoked).toEqual([
+      { id: "machines.status", input: {}, caller: { level: "auto-accept-edits" } },
+    ]);
+    const saved = {
+      name: "bot-box",
+      machine: BOT_BOX,
+      label: "bot-box",
+      level: "auto-accept-edits",
+      addresses: [
+        { url: "wss://bot-box.tailnet.ts.net:7300/ws", route: "tailscale", order: 0 },
+        { url: "ws://100.64.0.2:7300/ws", route: "tailscale", order: 1 },
+      ],
+      linkedAt: 5 * DAY,
+      linkedBy: { who: "person" },
+      lastReachedAt: 5 * DAY,
+    };
+    expect(result).toEqual({ link: saved, again: false, replacedDevice: false });
+    expect(JSON.parse(files.get("links.json")!)).toEqual({ version: 1, links: [saved] });
+  });
+
+  it("needs a person at this machine to link or unlink", async () => {
+    const dialer = new FakeDialer();
+    const link = Schema.decodeSync(DeviceId)(MONODRIVE);
+    const callers: Array<Caller> = [
+      { who: "agent", level: "full-access" },
+      { who: "person", level: "full-access", device: link },
+      { who: "person", level: "full-access", origin: { link, label: "fsearch" } },
+      { who: "person", level: "auto" },
+    ];
+    const result = await run(
+      Effect.gen(function* () {
+        const service = yield* links;
+        return yield* Effect.forEach(callers, (by) =>
+          Effect.all([
+            outcome(service.link({ candidates, code: codeFor(BOT_BOX), as: "fsearch", by })),
+            outcome(service.unlink("bot-box", by)),
+          ]),
+        );
+      }),
+      dialer,
+      fileOf(linkTo(BOT_BOX)),
+    );
+
+    expect(new Set(result.flat().map((each) => ("error" in each ? each.error : "ok")))).toEqual(
+      new Set([
+        "Linking needs a person at this machine, not an agent, a paired device or a linked machine. Ask the user to run `un link <address>` here.",
+        "Unlinking needs a person at this machine, not an agent, a paired device or a linked machine. Ask the user to run `un unlink <name>` here.",
+      ]),
+    );
+    expect({ dials: dialer.dials, left: dialer.left }).toEqual({ dials: [], left: [] });
+  });
+
+  it("keeps a relinked machine's name, refuses a name another machine holds, and refuses this machine itself", async () => {
+    const dialer = new FakeDialer();
+    let answering = BOT_BOX;
+    dialer.answer = (urls) =>
+      Effect.succeed(
+        dialer.reached(
+          urls[0]!,
+          () => Effect.succeed({ name: "monodrive" }),
+          { level: "auto", replaced: "client" },
+          answering,
+        ),
+      );
+    const result = await run(
+      Effect.gen(function* () {
+        const service = yield* links;
+        const ws = [{ url: "ws://127.0.0.1:7301/ws", route: "direct" }];
+        const relinked = yield* service.link({
+          candidates: ws,
+          code: codeFor(BOT_BOX),
+          as: "fsearch",
+          by: owner,
+        });
+        const taken = yield* outcome(
+          service.link({
+            candidates: ws,
+            code: codeFor(MONODRIVE),
+            name: "bot-box",
+            as: "fsearch",
+            by: owner,
+          }),
+        );
+        const dialsThen = dialer.dials.length;
+        answering = MONODRIVE;
+        yield* service.link({ candidates: ws, code: codeFor(MONODRIVE), as: "fsearch", by: owner });
+        answering = Schema.decodeSync(MachineId)(newKey());
+        const derivedTaken = yield* outcome(
+          service.link({ candidates: ws, code: codeFor(answering), as: "fsearch", by: owner }),
+        );
+        const self = yield* outcome(
+          service.link({ candidates: ws, code: codeFor(SELF), as: "fsearch", by: owner }),
+        );
+        return {
+          relinked: [relinked.link.name, relinked.again, relinked.was, relinked.replacedDevice],
+          taken,
+          dialsThen,
+          derivedTaken,
+          left: dialer.left.length,
+          self,
+          names: (yield* service.list).map((each) => [each.name, each.label]),
+        };
+      }),
+      dialer,
+      fileOf(linkTo(BOT_BOX)),
+    );
+
+    expect(result).toEqual({
+      relinked: ["bot-box", true, "auto-accept-edits", true],
+      taken: {
+        error: "A link named bot-box already goes to another machine. Name this one with --as.",
+      },
+      dialsThen: 1,
+      derivedTaken: {
+        error: "A link named monodrive already goes to another machine. Name this one with --as.",
+      },
+      left: 1,
+      self: {
+        error:
+          "Nothing was sent to 127.0.0.1: that is this machine. A machine can't link to itself.",
+      },
+      names: [
+        ["bot-box", "monodrive"],
+        ["monodrive", "monodrive"],
+      ],
+    });
+    expect(dialer.dials).toHaveLength(3);
+  });
+});
+
+describe("unlinking", () => {
+  it("removes the link, ends its calls in flight as unknown, and asks the other machine to forget it", async () => {
+    const dialer = new FakeDialer();
+    const started = Deferred.makeUnsafe<void>();
+    dialer.answer = (urls) =>
+      Effect.succeed(
+        dialer.reached(urls[0]!, () =>
+          Effect.andThen(Deferred.succeed(started, undefined), Effect.never),
+        ),
+      );
+    const files = fileOf(linkTo(BOT_BOX), linkTo(MONODRIVE, { name: "monodrive" }));
+    const result = await run(
+      Effect.gen(function* () {
+        const service = yield* links;
+        const out = yield* Effect.forkChild(call("threads.send"));
+        yield* Deferred.await(started);
+        const unlinked = yield* service.unlink("bot-box", owner);
+        const ended = yield* Fiber.join(out);
+        dialer.leaveWith = "unreachable";
+        const unreachable = yield* service.unlink("monodrive", owner);
+        return {
+          unlinked,
+          ended,
+          unreachable,
+          after: yield* call(),
+          left: dialer.left,
+          remaining: (yield* service.list).length,
+        };
+      }),
+      dialer,
+      files,
+    );
+
+    expect(result).toEqual({
+      unlinked: { there: "left" },
+      ended: {
+        error: "bot-box was unlinked while threads.send was out, and it may have run there.",
+      },
+      unreachable: { there: "unreachable" },
+      after: {
+        error:
+          "No machine named bot-box is linked here. Linking needs a person: ask the user to run `un link <bot-box's address>` here, with a code from `un pair --link` on bot-box.",
+      },
+      left: [BOT_BOX, MONODRIVE],
+      remaining: 0,
+    });
+    expect(JSON.parse(files.get("links.json")!)).toEqual({ version: 1, links: [] });
+  });
+});

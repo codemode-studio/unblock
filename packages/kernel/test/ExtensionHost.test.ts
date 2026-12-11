@@ -39,8 +39,10 @@ import {
   ExtensionHost,
   ExtensionLoader,
   KernelProcess,
+  Links,
   MachineIdentity,
   Registry,
+  RemoteDialer,
   RemoteListener,
   Rpc,
   Settings,
@@ -262,6 +264,28 @@ const devices = Devices.layer.pipe(
   ),
 );
 
+const links = Links.layer.pipe(
+  Layer.provide(
+    Layer.succeed(MachineIdentity.MachineIdentity, {
+      id: Schema.decodeSync(MachineId)(`ed25519:${"A".repeat(43)}`),
+    }),
+  ),
+  Layer.provide(Layer.succeed(Links.LinksConfig, { file: "links.json" })),
+  Layer.provide(
+    Layer.succeed(RemoteDialer.RemoteDialer, {
+      dial: () => Effect.die("This test does not dial."),
+      leave: () => Effect.succeed("unreachable"),
+    }),
+  ),
+  Layer.provide(
+    Layer.succeed(Settings.SecretStore, {
+      read: () => Effect.undefined,
+      write: () => Effect.void,
+      remove: () => Effect.void,
+    }),
+  ),
+);
+
 const kernel = () =>
   Layer.mergeAll(Commands.layer, Streams.layer, ExtensionHost.layer).pipe(
     Layer.provideMerge(
@@ -270,6 +294,7 @@ const kernel = () =>
         settings(),
         Layer.succeed(Credentials.Credentials, Credentials.make("http://127.0.0.1:0/mcp")),
         devices,
+        links,
       ),
     ),
     Layer.provide(

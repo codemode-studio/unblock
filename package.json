@@ -7,7 +7,7 @@
     "fmt": "vp fmt",
     "lint": "vp lint",
     "test": "vp run -r --cache test",
-    "tear": "tear test packages/kernel/test/Devices.tear.ts --runs 300 --schedule random",
+    "tear": "tear test packages/kernel/test/Devices.tear.ts --runs 300 --schedule random && tear test packages/kernel/test/Links.tear.ts --runs 300 --schedule random",
     "typecheck": "vp run -r --cache typecheck",
     "un": "UNBLOCK_HOME=${UNBLOCK_HOME:-$PWD/.scratch/home} node apps/cli/src/main.ts",
     "port": "node scripts/port.ts",
