@@ -719,32 +719,39 @@ describe("Devices", () => {
     });
   });
 
-  it("reports a device's level now, and none once it is forgotten or has expired", async () => {
+  it("reports a link's level now, and none once it is forgotten, has expired or the key is a client", async () => {
+    const bot = peer();
+    const monodrive = peer();
     const laptop = peer();
-    const phone = peer();
 
     const result = await run(
       Effect.gen(function* () {
         const devices = yield* Devices.Devices;
         const service = yield* machine;
-        yield* paired(laptop, "full-access");
-        yield* paired(phone);
-        const atFirst = yield* devices.levelOf(laptop.key);
-        yield* service.narrow(laptop.key, "auto-accept-edits");
-        const narrowed = yield* devices.levelOf(laptop.key);
-        yield* service.forget(laptop.key);
-        const forgotten = yield* devices.levelOf(laptop.key);
-        const phoneBefore = yield* devices.levelOf(phone.key);
+        const linked = (at: Devices.Peer, level: Caller["level"]) =>
+          Effect.flatMap(service.pair({ level, by: owner, kind: "link" }), ({ code }) =>
+            tried(at, { _tag: "Redeem", code, name: "fsearch" }),
+          );
+        yield* linked(bot, "full-access");
+        yield* linked(monodrive, "auto");
+        yield* paired(laptop);
+        const atFirst = yield* devices.linkLevelOf(bot.key);
+        yield* service.narrow(bot.key, "auto-accept-edits", owner);
+        const narrowed = yield* devices.linkLevelOf(bot.key);
+        yield* service.forget(bot.key, owner);
+        const forgotten = yield* devices.linkLevelOf(bot.key);
+        const client = yield* devices.linkLevelOf(laptop.key);
+        const before = yield* devices.linkLevelOf(monodrive.key);
         yield* TestClock.adjust("31 days");
         return {
-          levels: [atFirst, narrowed, forgotten, phoneBefore],
-          expired: yield* devices.levelOf(phone.key),
+          levels: [atFirst, narrowed, forgotten, client, before],
+          expired: yield* devices.linkLevelOf(monodrive.key),
         };
       }),
     );
 
     expect(result).toEqual({
-      levels: ["full-access", "auto-accept-edits", undefined, "auto"],
+      levels: ["full-access", "auto-accept-edits", undefined, undefined, "auto"],
       expired: undefined,
     });
   });

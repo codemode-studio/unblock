@@ -33,11 +33,11 @@ export const needs: Record<CommandAccess, AccessLevel> = {
  * device's current level, and is gone once that device is.
  */
 export const capped = Effect.fnUntraced(function* (
-  levelOf: Devices["Service"]["levelOf"],
+  linkLevelOf: Devices["Service"]["linkLevelOf"],
   caller: Caller,
 ) {
   if (caller.origin === undefined) return caller;
-  const level = yield* levelOf(caller.origin.link);
+  const level = yield* linkLevelOf(caller.origin.link);
   if (level === undefined) return yield* new LinkGone({ link: caller.origin.label });
   return rank(level) < rank(caller.level) ? { ...caller, level } : caller;
 });
@@ -111,7 +111,7 @@ export const layer = Layer.effect(
       input: unknown,
       sent: Caller,
     ) {
-      const caller = yield* capped(devices.levelOf, sent);
+      const caller = yield* capped(devices.linkLevelOf, sent);
       const command = (yield* contributions).find(
         (contribution) => contribution.descriptor.id === id,
       );

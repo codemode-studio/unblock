@@ -212,7 +212,7 @@ describe("Commands", () => {
     });
   });
 
-  it("holds a link's work to the link device's level now, and refuses it once the device is forgotten", async () => {
+  it("holds a link's work to the link device's level now, and refuses it once the device is forgotten, even after its key pairs as a client", async () => {
     const result = await run(
       Effect.gen(function* () {
         const link = yield* linkAt("full-access");
@@ -224,11 +224,22 @@ describe("Commands", () => {
           read: yield* invoke("echo.read", caller),
         };
         yield* (yield* machine).forget(link.key, owner);
+        const forgotten = yield* invoke("echo.open", caller);
+        const stream = yield* subscribe("echo.open-ticks", caller);
+        const { code } = yield* (yield* machine).pair({ level: "full-access", by: owner });
+        yield* (yield* Devices.Devices)
+          .admit(
+            { key: link.key, binding: new Uint8Array(8), route: "direct", address: "a" },
+            { _tag: "Redeem", code, name: "fsearch" },
+            () => Effect.void,
+          )
+          .pipe(Effect.scoped);
         return {
           before,
           narrowed,
-          forgotten: yield* invoke("echo.open", caller),
-          stream: yield* subscribe("echo.open-ticks", caller),
+          forgotten,
+          stream,
+          pairedAsClient: yield* invoke("echo.open", caller),
         };
       }),
     );
@@ -244,6 +255,7 @@ describe("Commands", () => {
         message: "The link from fsearch that started this work was removed.",
       },
       stream: "The link from fsearch that started this work was removed.",
+      pairedAsClient: { refused: "LinkGone" },
     });
   });
 

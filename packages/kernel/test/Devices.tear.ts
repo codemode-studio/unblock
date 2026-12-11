@@ -4,7 +4,8 @@
  * each device holds, on a virtual clock with up to two actions overlapping.
  * Every check reads what `Devices` reports: its access feed, its replies and
  * the `ended` signal of each connection it admitted. A device's kind changes
- * only when it redeems a code of the other kind that a local person made.
+ * only when it redeems a code of the other kind that a local person made, and
+ * a link is narrowed or forgotten only by a local person, which no action here is.
  *
  * Run it with `vp run tear`; it needs Bun on PATH.
  */
@@ -93,6 +94,7 @@ const Reply = Schema.Union([
   Schema.Struct({ op: Schema.Literal("admitted"), level: AccessLevel, at: Schema.Number }),
   Schema.Struct({ op: Schema.Literal("waiting"), request: Schema.Number }),
   Schema.Struct({ op: Schema.Literal("approved"), level: AccessLevel }),
+  Schema.Struct({ op: Schema.Literal("narrowed"), kind: Schema.Literals(KINDS) }),
   Schema.Struct({ op: Schema.Literal("refused"), reason: Schema.String }),
   Schema.Struct({ op: Schema.Literal("failed"), error: Schema.String }),
   Schema.Struct({ op: Schema.Literal("done") }),
@@ -144,6 +146,8 @@ class DevicesApp {
   asked: Array<Asked> = [];
   devices = new Map<string, DeviceState>();
   ended = new Map<RequestId, Array<string>>();
+  /** Links the feed showed removed before they expired: no action here forgets as a person. */
+  linksForgotten: Array<number> = [];
 
   get service() {
     return Context.get(this.context, Devices.Devices);
@@ -216,9 +220,14 @@ class DevicesApp {
       case "DeviceChanged":
         this.devices.set(event.device.id, event.device);
         return;
-      case "DeviceRemoved":
+      case "DeviceRemoved": {
+        const before = this.devices.get(event.id);
+        if (before?.kind === "link" && before.status !== "expired") {
+          this.linksForgotten.push(KEYS.indexOf(event.id));
+        }
         this.devices.delete(event.id);
         return;
+      }
       case "RequestAdded":
         return;
       case "RequestEnded":
@@ -408,7 +417,7 @@ class DevicesApp {
       case "narrow":
         return this.sched.run(
           this.machine.narrow(KEYS[action.device]!, LEVELS[action.level]!).pipe(
-            Effect.as(done),
+            Effect.map((device): Reply => ({ op: "narrowed", kind: device.kind ?? "client" })),
             Effect.catch((error) => Effect.succeed(failed(error))),
           ),
         );
@@ -439,6 +448,7 @@ class DevicesApp {
         status: device.status,
         connections: device.connections,
       })),
+      linksForgotten: this.linksForgotten,
       open: KEYS.map((_, device) =>
         connections.filter((each) => each.device === device).map((each) => each.level),
       ),
@@ -606,6 +616,9 @@ export default test<Act, State, { devices: typeof devicesHost }>({
         byPerson: code.by === 0,
       });
     }
+    if (reply.op === "narrowed") {
+      expect(reply.kind, "link-narrowed-only-by-person").toEqual("client");
+    }
     if (action.op === "connect" && reply.op === "admitted") {
       w.state.connectedNow.push(action.device);
     }
@@ -666,6 +679,7 @@ export default test<Act, State, { devices: typeof devicesHost }>({
       }
       if (each.status === "expired") expect(open.length, "expired-has-no-connection").toEqual(0);
     }
+    expect(snapshot.linksForgotten, "link-forgotten-only-by-person").toEqual([]);
     for (const connected of w.state.connectedNow) {
       assert(
         !w.state.expiredBefore.includes(connected) ||

@@ -139,8 +139,8 @@ export class Devices extends Context.Service<
     ) => Effect.Effect<Admitted, Refused, Scope.Scope>;
     /** Unpairs the peer's key, whatever its kind, and ends every connection it has. */
     readonly leave: (peer: Peer) => Effect.Effect<Left, Refused>;
-    /** A device's level now, or undefined once it is forgotten or has expired. */
-    readonly levelOf: (id: DeviceId) => Effect.Effect<AccessLevel | undefined>;
+    /** A linked machine's level now, or undefined once it is no longer a link or has expired. */
+    readonly linkLevelOf: (id: DeviceId) => Effect.Effect<AccessLevel | undefined>;
     /**
      * Sets what serves the connections `Machine.listen` accepts. Until it is
      * set, they wait.
@@ -186,6 +186,14 @@ const noOrigin = (by: Caller | undefined) =>
   by?.origin === undefined
     ? Effect.void
     : Effect.fail(new OriginManagesNoDevice({ link: by.origin.label }));
+
+/** Narrowing or forgetting a linked machine needs a person at this machine. */
+const managing =
+  (id: DeviceId, by: Caller | undefined, action: "narrow" | "forget") =>
+  (current: ReadonlyMap<DeviceId, Device>) =>
+    current.get(id)?.kind === "link" && (by === undefined || !localPerson(by))
+      ? Effect.fail(new LinkNeedsPerson({ action }))
+      : Effect.void;
 
 const PREFIX: Record<DeviceKind, string> = { client: "un1", link: "ul1" };
 const kindOf = (device: Device) => device.kind ?? "client";
@@ -267,11 +275,18 @@ const make = Effect.gen(function* () {
       publish({ _tag: "DeviceChanged", device: stateOf(device, now) }),
     );
 
-  /** Writes the device list `change` makes, then makes it current, one change at a time. */
-  const save = (change: (next: Map<DeviceId, Device>) => void) =>
+  /**
+   * Writes the device list `change` makes, then makes it current, one change
+   * at a time. `check` sees the list as it stands under the same lock.
+   */
+  const save = <E = never>(
+    change: (next: Map<DeviceId, Device>) => void,
+    check?: (current: ReadonlyMap<DeviceId, Device>) => Effect.Effect<void, E>,
+  ) =>
     writing.withPermit(
       Effect.gen(function* () {
         yield* ready;
+        if (check !== undefined) yield* check(records);
         const next = new Map(records);
         change(next);
         const contents: DevicesFile = { version: 1, devices: [...next.values()] };
@@ -288,9 +303,12 @@ const make = Effect.gen(function* () {
     });
 
   /** Records `device`, ending any connection it had at its previous grant. */
-  const pairDevice = (device: Device) =>
+  const pairDevice = <E = never>(
+    device: Device,
+    check?: (current: ReadonlyMap<DeviceId, Device>) => Effect.Effect<void, E>,
+  ) =>
     Effect.gen(function* () {
-      yield* save((next) => next.set(device.id, device));
+      yield* save((next) => next.set(device.id, device), check);
       announcedExpired.delete(device.id);
       yield* revoke(device.id);
       yield* changed(device);
@@ -383,29 +401,40 @@ const make = Effect.gen(function* () {
         if (sameSecret(entry.secret, given)) found = entry;
       }
       if (found !== undefined) codes.delete(found);
-      const existing = records.get(peer.key);
       if (
         found === undefined ||
         prefix !== PREFIX[found.kind] ||
         mark !== fingerprint ||
         found.expiresAt <= now ||
-        (found.forDevice !== undefined && found.forDevice !== peer.key) ||
-        (existing !== undefined && kindOf(existing) !== found.kind && !localPerson(found.by))
+        (found.forDevice !== undefined && found.forDevice !== peer.key)
       ) {
         return yield* Effect.fail(refused("code-invalid"));
       }
-      yield* pairDevice({
-        id: peer.key,
-        name,
-        level: found.level,
-        pairedAt: now,
-        pairedBy: "code",
-        ...granted(found.by),
-        lastUsedAt: now,
-        lastRoute: peer.route,
-        kind: found.kind,
-      }).pipe(Effect.mapError(() => refused("unavailable")));
-      return existing === undefined ? undefined : kindOf(existing);
+      const redeemed = found;
+      let replaced: DeviceKind | undefined;
+      const sameKindUnlessPerson = (current: ReadonlyMap<DeviceId, Device>) => {
+        const existing = current.get(peer.key);
+        replaced = existing === undefined ? undefined : kindOf(existing);
+        return replaced !== undefined && replaced !== redeemed.kind && !localPerson(redeemed.by)
+          ? Effect.fail(refused("code-invalid"))
+          : Effect.void;
+      };
+      yield* sameKindUnlessPerson(records);
+      yield* pairDevice(
+        {
+          id: peer.key,
+          name,
+          level: found.level,
+          pairedAt: now,
+          pairedBy: "code",
+          ...granted(found.by),
+          lastUsedAt: now,
+          lastRoute: peer.route,
+          kind: found.kind,
+        },
+        sameKindUnlessPerson,
+      ).pipe(Effect.catchTag("DevicesUnavailable", () => Effect.fail(refused("unavailable"))));
+      return replaced;
     });
 
   const request = (
@@ -475,9 +504,12 @@ const make = Effect.gen(function* () {
       return replaced === undefined ? admitted : { ...admitted, replaced };
     });
 
-  const remove = (id: DeviceId) =>
+  const remove = <E = never>(
+    id: DeviceId,
+    check?: (current: ReadonlyMap<DeviceId, Device>) => Effect.Effect<void, E>,
+  ) =>
     Effect.gen(function* () {
-      yield* save((next) => next.delete(id));
+      yield* save((next) => next.delete(id), check);
       announcedExpired.delete(id);
       yield* revoke(id);
       yield* publish({ _tag: "DeviceRemoved", id });
@@ -492,22 +524,12 @@ const make = Effect.gen(function* () {
       return { _tag: "Left" } satisfies Left;
     });
 
-  const levelOf = (id: DeviceId) =>
+  const linkLevelOf = (id: DeviceId) =>
     Effect.map(Clock.currentTimeMillis, (now) => {
       const device = records.get(id);
-      return device === undefined || stateOf(device, now).status === "expired"
+      return device?.kind !== "link" || stateOf(device, now).status === "expired"
         ? undefined
         : device.level;
-    });
-
-  /** Narrowing or forgetting a linked machine needs a person at this machine. */
-  const managing = (id: DeviceId, by: Caller | undefined, action: "narrow" | "forget") =>
-    Effect.gen(function* () {
-      yield* noOrigin(by);
-      const device = records.get(id);
-      if (device?.kind === "link" && (by === undefined || !localPerson(by))) {
-        return yield* new LinkNeedsPerson({ action });
-      }
     });
 
   const mint = (options: { level: AccessLevel; by: Caller; kind: DeviceKind | undefined }) =>
@@ -581,8 +603,13 @@ const make = Effect.gen(function* () {
         yield* notAbove(level, by.level);
         yield* ready;
         const waiting = requests.get(id);
-        const linked = waiting === undefined ? undefined : records.get(waiting.request.device);
-        if (linked?.kind === "link") return yield* new KeyIsLinked({ name: linked.name });
+        const notLinked = (current: ReadonlyMap<DeviceId, Device>) => {
+          const linked = waiting === undefined ? undefined : current.get(waiting.request.device);
+          return linked?.kind === "link"
+            ? Effect.fail(new KeyIsLinked({ name: linked.name }))
+            : Effect.void;
+        };
+        yield* notLinked(records);
         const entry = take(id);
         if (entry === undefined) return yield* new RequestNotWaiting({ id });
         const now = yield* Clock.currentTimeMillis;
@@ -597,7 +624,7 @@ const make = Effect.gen(function* () {
           lastRoute: entry.request.route,
           kind: "client",
         };
-        yield* pairDevice(device).pipe(
+        yield* pairDevice(device, notLinked).pipe(
           Effect.tapError(() => settle(entry, "withdrawn", Effect.fail(refused("unavailable")))),
         );
         yield* settle(entry, "approved", Effect.void);
@@ -614,7 +641,9 @@ const make = Effect.gen(function* () {
       ),
     narrow: (id, level, by) =>
       Effect.gen(function* () {
-        yield* managing(id, by, "narrow");
+        yield* noOrigin(by);
+        const needsPerson = managing(id, by, "narrow");
+        yield* needsPerson(records);
         yield* ready;
         const device = records.get(id);
         if (device === undefined) return yield* new DeviceNotFound({ id });
@@ -626,7 +655,7 @@ const make = Effect.gen(function* () {
           if (current !== undefined && rank(level) < rank(current.level)) {
             next.set(id, { ...current, level });
           }
-        });
+        }, needsPerson);
         yield* revoke(id);
         const narrowed = records.get(id) ?? { ...device, level };
         yield* changed(narrowed);
@@ -634,10 +663,12 @@ const make = Effect.gen(function* () {
       }),
     forget: (id, by) =>
       Effect.gen(function* () {
-        yield* managing(id, by, "forget");
+        yield* noOrigin(by);
+        const needsPerson = managing(id, by, "forget");
+        yield* needsPerson(records);
         yield* ready;
         if (!records.has(id)) return yield* new DeviceNotFound({ id });
-        yield* remove(id);
+        yield* remove(id, needsPerson);
       }),
   };
 
@@ -705,7 +736,7 @@ const make = Effect.gen(function* () {
   return Devices.of({
     admit,
     leave,
-    levelOf,
+    linkLevelOf,
     serveWith: (accept) => Effect.asVoid(Deferred.succeed(acceptor, accept)),
     forExtension: (extension) => (allows(extension) ? service : forbidden(extension)),
     forTrial: (extension) =>

@@ -35,7 +35,7 @@ export const layer = Layer.effect(
       subscribe: ({ id, input, after }, sent) =>
         EffectStream.unwrap(
           Effect.gen(function* () {
-            const caller = yield* capped(devices.levelOf, sent).pipe(
+            const caller = yield* capped(devices.linkLevelOf, sent).pipe(
               Effect.mapError(
                 (gone) =>
                   new StreamNotAllowed({
