@@ -445,7 +445,7 @@ describe("work from a link", () => {
         link: result.link,
         child: { sessionId: result.link, label: "bot-box", access: "full-access" },
         childStatus: {
-          text: "machines.status isn't open to work that came from bot-box through a link below full access. Run it on this machine itself.",
+          text: "machines.status isn't open to work that came from bot-box through a link below full access. Its owner can run it on the machine this ran on.",
           isError: true,
         },
         full: { sessionId: result.link, label: "bot-box", access: "full-access" },
@@ -750,7 +750,7 @@ describe("work from a link", () => {
         ...result,
         tools: { threads: true, machines: [] },
         status: {
-          text: "machines.status isn't open to work that came from fsearch-agents through a link below full access. Run it on this machine itself.",
+          text: "machines.status isn't open to work that came from fsearch-agents through a link below full access. Its owner can run it on the machine this ran on.",
           isError: true,
         },
         read: refused,

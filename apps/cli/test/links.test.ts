@@ -289,7 +289,7 @@ const agentOn = (kernel: Kernel, accessMode: string) =>
   );
 
 const fenced = (id: string, from: string) =>
-  `${id} isn't open to work that came from ${from} through a link below full access. Run it on this machine itself.`;
+  `${id} isn't open to work that came from ${from} through a link below full access. Its owner can run it on the machine this ran on.`;
 const notOwned = (threadId: string, from: string) =>
   `Thread ${threadId} wasn't started through ${from}'s link, so work from that link can't see or change it.`;
 const refusedThere = (command: string, detail: string) =>
@@ -353,7 +353,7 @@ describe("Remote.connect", () => {
       );
 
       expect(answered).toBe(
-        "machines.status isn't open to work that came from fsearch through a link below full access. Run it on this machine itself.",
+        "machines.status isn't open to work that came from fsearch through a link below full access. Its owner can run it on the machine this ran on.",
       );
     },
   );
@@ -683,7 +683,7 @@ describe("links between kernels", () => {
         throughFull:
           "machines.call failed: machines.call failed on monodrive: Work that came through a link can't call another machine: links don't chain. Ask the user on the machine it came from to link it to that machine directly.",
         byAgent: {
-          text: `machines.call isn't open to work that came from fsearch through a link below full access. Run it on this machine itself.`,
+          text: `machines.call isn't open to work that came from fsearch through a link below full access. Its owner can run it on the machine this ran on.`,
           isError: true,
         },
         byDevice: [
@@ -795,13 +795,13 @@ describe("links between kernels", () => {
         kinds: { notConsumed: "link", asClient: "code-invalid", thenAsLink: "code-invalid" },
         tools: [],
         agentLinkCode: {
-          text: "machines.pair failed: Making a link code needs a person at this machine, not an agent, a paired device or a linked machine. Ask the user to run `un pair --link --level <level>` here.",
+          text: "machines.pair failed: Making a link code needs a person at the machine this ran on, not an agent, a paired device or a linked machine. Ask its owner to run `un pair --link --level <level>` there.",
           isError: true,
         },
         paired: 0,
         agentDevice: "machines.unlink is not available to agents.\n",
         remotePerson:
-          "machines.unlink failed: Unlinking needs a person at this machine, not an agent, a paired device or a linked machine. Ask the user to run `un unlink <name>` here.\n",
+          "machines.unlink failed: Unlinking needs a person at the machine this ran on, not an agent, a paired device or a linked machine. Ask its owner to run `un unlink <name>` there.\n",
         stillLinked: ["bot-box", "monodrive"],
       });
     },

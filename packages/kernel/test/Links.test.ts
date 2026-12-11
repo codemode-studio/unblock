@@ -223,7 +223,7 @@ describe("calls to a linked machine", () => {
         },
         fenced: {
           error:
-            "bot-box refused x.fenced: settings.set isn't open to work that came from fsearch through a link below full access. Run it on this machine itself.",
+            "bot-box refused x.fenced: settings.set isn't open to work that came from fsearch through a link below full access. Its owner can run it on the machine this ran on.",
         },
         gone: {
           error:
@@ -578,8 +578,8 @@ describe("linking", () => {
 
     expect(new Set(result.flat().map((each) => ("error" in each ? each.error : "ok")))).toEqual(
       new Set([
-        "Linking needs a person at this machine, not an agent, a paired device or a linked machine. Ask the user to run `un link <address>` here.",
-        "Unlinking needs a person at this machine, not an agent, a paired device or a linked machine. Ask the user to run `un unlink <name>` here.",
+        "Linking needs a person at the machine this ran on, not an agent, a paired device or a linked machine. Ask its owner to run `un link <address>` there.",
+        "Unlinking needs a person at the machine this ran on, not an agent, a paired device or a linked machine. Ask its owner to run `un unlink <name>` there.",
       ]),
     );
     expect({ dials: dialer.dials, left: dialer.left }).toEqual({ dials: [], left: [] });

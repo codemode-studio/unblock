@@ -62,7 +62,7 @@ export class StreamNotAllowed extends Schema.TaggedError<StreamNotAllowed>()("St
   override get message() {
     switch (this.because) {
       case "fenced":
-        return `${this.id} isn't open to work that came from ${this.link} through a link below full access. Run it on this machine itself.`;
+        return `${this.id} isn't open to work that came from ${this.link} through a link below full access. Its owner can run it on the machine this ran on.`;
       case "link-gone":
         return `The link from ${this.link} that started this work was removed.`;
       default:

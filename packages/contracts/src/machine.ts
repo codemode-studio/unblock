@@ -353,7 +353,7 @@ export class LinkNeedsPerson extends Schema.TaggedError<LinkNeedsPerson>()("Link
       narrow: ["Narrowing a linked machine", "`un run machines.narrow`"],
       forget: ["Forgetting a linked machine", "`un run machines.forget`"],
     }[this.action];
-    return `${what} needs a person at this machine, not an agent, a paired device or a linked machine. Ask the user to run ${run} here.`;
+    return `${what} needs a person at the machine this ran on, not an agent, a paired device or a linked machine. Ask its owner to run ${run} there.`;
   }
 }
 

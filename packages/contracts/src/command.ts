@@ -78,7 +78,7 @@ export class CommandFenced extends Schema.TaggedError<CommandFenced>()("CommandF
   link: Schema.String,
 }) {
   override get message() {
-    return `${this.id} isn't open to work that came from ${this.link} through a link below full access. Run it on this machine itself.`;
+    return `${this.id} isn't open to work that came from ${this.link} through a link below full access. Its owner can run it on the machine this ran on.`;
   }
 }
 

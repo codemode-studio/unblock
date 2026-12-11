@@ -168,7 +168,7 @@ const run = <A, E>(effect: Effect.Effect<A, E, Layer.Success<typeof kernel> | Sc
   );
 
 const fencedText =
-  "echo.read isn't open to work that came from fsearch through a link below full access. Run it on this machine itself.";
+  "echo.read isn't open to work that came from fsearch through a link below full access. Its owner can run it on the machine this ran on.";
 
 describe("Commands", () => {
   it("lets work from a link below full access reach only what accepts links, reads included", async () => {
@@ -201,7 +201,7 @@ describe("Commands", () => {
       unfencedRead: { level: "full-access", origin: { label: "fsearch" } },
       localRead: { level: "read-only" },
       fencedTicks:
-        "echo.ticks isn't open to work that came from fsearch through a link below full access. Run it on this machine itself.",
+        "echo.ticks isn't open to work that came from fsearch through a link below full access. Its owner can run it on the machine this ran on.",
       fencedOpenTicks: "subscribed",
       unfencedTicks: "subscribed",
       listed: {
