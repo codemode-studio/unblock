@@ -163,7 +163,8 @@ export interface UploadsOptions {
 export const makeUploads = Effect.fnUntraced(function* (options: UploadsOptions) {
   const root = NodePath.join(options.folder, "uploads");
   const freeBytes = options.freeBytes ?? statfsFree;
-  NodeFS.mkdirSync(root, { recursive: true });
+  NodeFS.mkdirSync(root, { recursive: true, mode: 0o700 });
+  NodeFS.chmodSync(root, 0o700);
   const uploads = new Map<string, Meta>();
   for (const entry of NodeFS.readdirSync(root)) {
     const meta = NodeFS.existsSync(NodePath.join(root, entry, "meta.json"))
@@ -180,7 +181,7 @@ export const makeUploads = Effect.fnUntraced(function* (options: UploadsOptions)
   const save = (uploadId: string, meta: Meta) =>
     io(async () => {
       const file = NodePath.join(root, uploadId, "meta.json");
-      await NodeFS.promises.writeFile(`${file}.tmp`, JSON.stringify(meta));
+      await NodeFS.promises.writeFile(`${file}.tmp`, JSON.stringify(meta), { mode: 0o600 });
       await NodeFS.promises.rename(`${file}.tmp`, file);
       uploads.set(uploadId, meta);
     }, "This machine could not record the upload.");
@@ -242,7 +243,12 @@ export const makeUploads = Effect.fnUntraced(function* (options: UploadsOptions)
           if (meta.size === input.size && meta.sha256 === input.sha256) {
             const touched = meta.finished ? meta : { ...meta, touchedAt: now };
             if (touched !== meta) yield* locks.withLock(uploadId, save(uploadId, touched));
-            return stateOf(uploadId, touched);
+            const state = stateOf(uploadId, touched);
+            yield* Effect.logDebug("threads.upload.begin", {
+              uploadId,
+              missing: state.missing.length,
+            });
+            return state;
           }
           yield* remove(uploadId);
         }
@@ -276,14 +282,19 @@ export const makeUploads = Effect.fnUntraced(function* (options: UploadsOptions)
           finished: false,
         };
         yield* io(async () => {
-          await NodeFS.promises.mkdir(NodePath.join(root, uploadId));
-          await NodeFS.promises.writeFile(dataOf(uploadId), "");
+          await NodeFS.promises.mkdir(NodePath.join(root, uploadId), { mode: 0o700 });
+          await NodeFS.promises.writeFile(dataOf(uploadId), "", { mode: 0o600 });
           await NodeFS.promises.truncate(dataOf(uploadId), input.size);
         }, "This machine could not make room for the upload.").pipe(
           Effect.tapError(() => removeNow(uploadId)),
         );
         yield* save(uploadId, meta).pipe(Effect.tapError(() => removeNow(uploadId)));
-        return stateOf(uploadId, meta);
+        const state = stateOf(uploadId, meta);
+        yield* Effect.logDebug("threads.upload.begin", {
+          uploadId,
+          missing: state.missing.length,
+        });
+        return state;
       }),
     );
 

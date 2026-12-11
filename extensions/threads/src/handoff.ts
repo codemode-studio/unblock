@@ -271,17 +271,22 @@ const HandoffCancel = Command.make("threads.handoffCancel", {
 
 const kernelCaller: Caller = { level: "full-access", who: "kernel" };
 
-const callError = (error: {
-  readonly _tag: string;
-  readonly message: string;
-  readonly reason?: unknown;
-  readonly detail?: unknown;
-}): ThreadMoves.CallError => {
+const callError = (
+  error: {
+    readonly _tag: string;
+    readonly message: string;
+    readonly reason?: unknown;
+    readonly detail?: unknown;
+    readonly machine?: unknown;
+  },
+  command = "",
+): ThreadMoves.CallError => {
   switch (error._tag) {
     case "CallNotSent":
       return new ThreadMoves.NotSent({
         reason: error.message,
         transient: error.reason === "unreachable" || error.reason === "busy",
+        busy: error.reason === "busy",
       });
     case "CallRefused":
       return new ThreadMoves.Refused({ reason: error.message });
@@ -290,6 +295,11 @@ const callError = (error: {
         reason: typeof error.detail === "string" ? error.detail : error.message,
       });
     case "CallOutcomeUnknown":
+      return new ThreadMoves.Unknown({
+        reason: command.startsWith("threads.upload")
+          ? `${String(error.machine)}'s answer to ${command} was lost. Parts of an upload are safe to send again, so the move resumes it.`
+          : error.message,
+      });
     case "AnswerTooLarge":
       return new ThreadMoves.Unknown({ reason: error.message });
     default:
@@ -301,7 +311,7 @@ const callError = (error: {
 const destinationOver = (links: Machine.Links["Service"]): ThreadMoves.Destination => {
   const call = <A>(machine: string, command: string, input: unknown, output: Schema.Decoder<A>) =>
     links.call(machine, { command, input, caller: kernelCaller }).pipe(
-      Effect.mapError(callError),
+      Effect.mapError((error) => callError(error, command)),
       Effect.flatMap((raw) =>
         Schema.decodeUnknownEffect(output)(raw).pipe(
           Effect.mapError(
@@ -326,7 +336,7 @@ const destinationOver = (links: Machine.Links["Service"]): ThreadMoves.Destinati
             : {}),
         })),
       ),
-      Effect.mapError(callError),
+      Effect.mapError((error) => callError(error)),
     ),
     targets: (machine, input) => call(machine, "threads.importTargets", input, TargetsOutput),
     uploadBegin: (machine, input) => call(machine, "threads.uploadBegin", input, UploadState),

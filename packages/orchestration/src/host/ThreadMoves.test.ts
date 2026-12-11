@@ -13,6 +13,7 @@ import { assert, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as Scope from "effect/Scope";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -41,7 +42,11 @@ type Outcome =
   | "unknown"
   | "notSent"
   | "unreachable"
+  | "busy"
+  | "slow"
   | "hang"
+  | "failsAfter"
+  | "die"
   | { readonly refuse: string };
 
 interface Upload {
@@ -117,6 +122,15 @@ class There {
       if (outcome === "unreachable") {
         return yield* new ThreadMoves.NotSent({ reason: "unreachable", transient: true });
       }
+      if (outcome === "slow") {
+        Deferred.doneUnsafe(this.hung(method), Effect.void);
+        yield* Effect.sleep("1 minute");
+        return yield* new ThreadMoves.NotSent({ reason: "unreachable", transient: true });
+      }
+      if (outcome === "busy") {
+        return yield* new ThreadMoves.NotSent({ reason: "busy", transient: true, busy: true });
+      }
+      if (outcome === "die") return yield* Effect.die(new Error("a bug"));
       if (outcome === "unknown") return yield* new ThreadMoves.Unknown({ reason: "no answer" });
       if (outcome === "hang") {
         Deferred.doneUnsafe(this.hung(method), Effect.void);
@@ -132,6 +146,9 @@ class There {
           }),
       });
       if (outcome === "lost") return yield* new ThreadMoves.Unknown({ reason: "lost" });
+      if (outcome === "failsAfter") {
+        return yield* new ThreadMoves.Refused({ reason: "It failed there while it answered." });
+      }
       return answer;
     });
   }
@@ -323,7 +340,15 @@ class Here {
         name: "monodrive",
       }),
     disclose: () =>
-      Effect.succeed({ commits: 2, staged: 1, unstaged: 1, untracked: 1, ignoredTracked: 0 }),
+      Effect.succeed({
+        commits: 2,
+        base: null,
+        remotes: 1,
+        staged: 1,
+        unstaged: 1,
+        untracked: 1,
+        ignoredTracked: 0,
+      }),
     conversation: () =>
       Effect.succeed({
         messages: [
@@ -387,29 +412,37 @@ const scratchFolder = Effect.acquireRelease(
 );
 
 /** This machine with bot-box and vorea linked, and a way to run its kernel and restart it. */
-const world = Effect.gen(function* () {
-  const folder = yield* scratchFolder;
-  const theres = new Map([BOT_BOX, VOREA, READER].map((machine) => [machine, new There(machine)]));
-  const here = new Here(theres);
-  /** Starts the kernel's moves; closing the scope it returns stops them, as a restart does. */
-  const boot = Effect.gen(function* () {
-    const scope = yield* Scope.make();
-    const moves = yield* ThreadMoves.make({
-      threads: here.threads,
-      destination: here.destination(),
-      outbox: ThreadMoves.diskOutbox(folder),
-      environmentId: EnvironmentId.make("environment:fsearch"),
-    }).pipe(Scope.provide(scope));
-    return { moves, stop: Scope.close(scope, Exit.void) };
+const worldWith = (wrap: (outbox: ThreadMoves.Outbox) => ThreadMoves.Outbox) =>
+  Effect.gen(function* () {
+    const folder = yield* scratchFolder;
+    const theres = new Map(
+      [BOT_BOX, VOREA, READER].map((machine) => [machine, new There(machine)]),
+    );
+    const here = new Here(theres);
+    /** Starts the kernel's moves; closing the scope it returns stops them, as a restart does. */
+    const boot = Effect.gen(function* () {
+      const scope = yield* Scope.make();
+      const moves = yield* ThreadMoves.make({
+        threads: here.threads,
+        destination: here.destination(),
+        outbox: wrap(ThreadMoves.diskOutbox(folder)),
+        environmentId: EnvironmentId.make("environment:fsearch"),
+      }).pipe(Scope.provide(scope));
+      return { moves, stop: Scope.close(scope, Exit.void) };
+    });
+    return {
+      here,
+      botBox: theres.get(BOT_BOX)!,
+      vorea: theres.get(VOREA)!,
+      boot,
+      folder,
+      kept: (handoffId: string) => NodeFS.existsSync(NodePath.join(folder, handoffId)),
+    };
   });
-  return {
-    here,
-    botBox: theres.get(BOT_BOX)!,
-    vorea: theres.get(VOREA)!,
-    boot,
-    kept: (handoffId: string) => NodeFS.existsSync(NodePath.join(folder, handoffId)),
-  };
-});
+
+const world = worldWith((outbox) => outbox);
+
+const modeOf = (file: string) => NodeFS.statSync(file).mode & 0o777;
 
 const handoffOf = (here: Here, threadId: ThreadId) => here.handoffs.get(threadId) ?? null;
 const isState = (state: string) => (handoff: ThreadMoves.Handoff | null) =>
@@ -782,6 +815,195 @@ it.effect("deleting or settling refuses a thread, or a parent of one, while it d
       );
       yield* moves.guard([here.thread("other")], deletion);
       assert.strictEqual(deleted, 1);
+    }),
+  ),
+);
+
+it.effect("an import that fails there after making the thread is settled by asking B", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { here, botBox, boot } = yield* world;
+      const { moves } = yield* boot;
+      const threadId = here.thread("search");
+      botBox.expect("importThread", "failsAfter");
+      const { handoffId } = yield* moves.start({ threadId, machine: "bot-box" });
+      const settled = yield* moves.settled(threadId, handoffId, 300);
+      assert.deepStrictEqual(settled, {
+        state: "departed",
+        handoffId,
+        environmentId: EnvironmentId.make(BOT_BOX),
+        label: "bot-box",
+        threadId: botBox.importedId(threadId, handoffId),
+      });
+      assert.isFalse(botBox.cancelled.has(handoffId));
+    }),
+  ),
+);
+
+it.effect("keeps the move's files to this user and removes those of moves that ended", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { here, botBox, boot, folder } = yield* world;
+      const stale = NodePath.join(folder, "0".repeat(32));
+      NodeFS.mkdirSync(stale);
+      NodeFS.writeFileSync(NodePath.join(stale, "history.json"), "[]");
+      const { moves } = yield* boot;
+      const threadId = here.thread("search");
+      botBox.expect("importThread", "hang");
+      const { handoffId } = yield* moves.start({ threadId, machine: "bot-box" });
+      yield* Deferred.await(botBox.hung("importThread"));
+      const kept = NodePath.join(folder, handoffId);
+      assert.deepStrictEqual(
+        {
+          folder: modeOf(kept),
+          files: ["history.json", "state.json"].map((file) => modeOf(NodePath.join(kept, file))),
+          stale: NodeFS.existsSync(stale),
+        },
+        { folder: 0o700, files: [0o600, 0o600], stale: false },
+      );
+    }),
+  ),
+);
+
+it.effect("an internal error releases a move before its import, and retries one after it", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { here, botBox, boot, kept } = yield* world;
+      const { moves } = yield* boot;
+      const sending = here.thread("sending");
+      botBox.expect("uploadChunk", "die");
+      const first = yield* moves.start({ threadId: sending, machine: "bot-box" });
+      const failed = yield* moves.settled(sending, first.handoffId, 300);
+      assert.strictEqual(
+        failed?.state === "failed" && failed.lastError,
+        "An internal error stopped the move before anything was imported, so the thread stays here. Move it again; the kernel's log has the details.",
+      );
+      assert.isFalse(kept(first.handoffId));
+
+      const importing = here.thread("importing");
+      botBox.expect("importThread", "die");
+      const second = yield* moves.start({ threadId: importing, machine: "bot-box" });
+      assert.isTrue(confirming(yield* moves.settled(importing, second.handoffId, 300)));
+      yield* TestClock.adjust("30 seconds");
+      const departed = yield* here.when(importing, isState("departed"));
+      assert.strictEqual(
+        departed?.state === "departed" && departed.threadId,
+        botBox.importedId(importing, second.handoffId),
+      );
+    }),
+  ),
+);
+
+it.effect("waits while the link is busy, and goes on once a chunk goes through", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { here, botBox, boot } = yield* world;
+      const { moves } = yield* boot;
+      const threadId = here.thread("search", ThreadMoves.CHUNK_BYTES - 1);
+      const busy = Array.from({ length: 8 }, () => "busy" as const);
+      botBox.expect("uploadChunk", ...busy);
+      yield* moves.start({ threadId, machine: "bot-box" });
+      const ended = here.when(threadId, (handoff) => handoff?.state !== "departing");
+      for (let count = 1; count <= busy.length; count++) {
+        yield* Effect.raceFirst(botBox.calledTimes("uploadChunk", count), ended);
+        yield* TestClock.adjust("16 seconds");
+      }
+      const departed = yield* ended;
+      assert.strictEqual(departed?.state, "departed");
+    }),
+  ),
+);
+
+it.effect("says a lost upload is the other machine's and a local read error is this one's", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { here, botBox, boot } = yield* worldWith((outbox) => ({
+        ...outbox,
+        slice: (handoffId, file, start, end) =>
+          file === "history.json"
+            ? Effect.fail(
+                new ThreadMoves.MoveRefused({
+                  reason:
+                    "This machine could not read the move's packed files here, so the move stopped.",
+                }),
+              )
+            : outbox.slice(handoffId, file, start, end),
+      }));
+      const { moves } = yield* boot;
+      const lost = here.thread("lost", ThreadMoves.CHUNK_BYTES - 1);
+      botBox.expect("uploadChunk", "unknown", "unknown", "unknown", "unknown");
+      const begins = botBox.calls.filter((call) => call === "uploadChunk").length;
+      yield* moves.start({ threadId: lost, machine: "bot-box" });
+      for (const [index, delay] of (["1 second", "4 seconds", "16 seconds"] as const).entries()) {
+        yield* botBox.calledTimes("uploadChunk", begins + index + 1);
+        yield* TestClock.adjust(delay);
+      }
+      const stopped = yield* here.when(lost, isState("failed"));
+      const local = here.thread("local", ThreadMoves.CHUNK_BYTES - 1);
+      yield* moves.start({ threadId: local, machine: "bot-box" });
+      const unread = yield* here.when(local, isState("failed"));
+      assert.deepStrictEqual(
+        [stopped, unread].map((handoff) => handoff?.state === "failed" && handoff.lastError),
+        [
+          "bot-box stopped answering mid-upload: its answers were lost each time the move sent a part again.",
+          "This machine could not read the move's packed files here, so the move stopped.",
+        ],
+      );
+    }),
+  ),
+);
+
+it.effect("offers no machine for a thread already moving or moved", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { here, botBox, boot } = yield* world;
+      const { moves } = yield* boot;
+      const moving = here.thread("moving");
+      botBox.expect("importThread", "hang");
+      yield* moves.start({ threadId: moving, machine: "bot-box" });
+      const moved = here.thread("moved");
+      const { handoffId } = yield* moves.start({ threadId: moved, machine: "vorea" });
+      yield* moves.settled(moved, handoffId, 300);
+      const offered = yield* Effect.forEach([moving, moved], (threadId) =>
+        moves.handoffOptions({ threadId }),
+      );
+      assert.deepStrictEqual(
+        offered.map((options) => [...new Set(options.map((option) => option.reason))]),
+        [
+          ["This thread is moving to bot-box."],
+          [`This thread moved to vorea, where it continues as thread:import:12-${handoffId}.`],
+        ],
+      );
+      assert.isTrue(offered.flat().every((option) => !option.usable));
+    }),
+  ),
+);
+
+it.effect("a second cancel waits for the first and answers from what the move became", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { here, botBox, boot } = yield* world;
+      const { moves } = yield* boot;
+      const threadId = here.thread("search");
+      botBox.expect("importThread", "lost", "lost").expect("importCancel", "slow", "unreachable");
+      const { handoffId } = yield* moves.start({ threadId, machine: "bot-box" });
+      assert.isTrue(confirming(yield* moves.settled(threadId, handoffId, 300)));
+      const forced = yield* Effect.forkChild(
+        Effect.result(moves.cancel({ threadId, force: true })),
+      );
+      yield* Deferred.await(botBox.hung("importCancel"));
+      const plain = yield* Effect.forkChild(Effect.result(moves.cancel({ threadId })));
+      yield* TestClock.adjust("1 minute");
+      const answers = [yield* Fiber.join(forced), yield* Fiber.join(plain)].map((ended) =>
+        ended._tag === "Success" ? ended.success : ended.failure.reason,
+      );
+      const now = handoffOf(here, threadId);
+      const told =
+        now?.state === "departed"
+          ? { outcome: "departed" as const, threadId: now.threadId }
+          : { outcome: "released" as const };
+      assert.deepStrictEqual(answers, [told, told]);
+      assert.strictEqual(now?.state, "failed");
     }),
   ),
 );

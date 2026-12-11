@@ -1,9 +1,10 @@
 /**
  * A tear model of `ThreadMoves` against two linked machines kept in memory: moves of two
  * threads to either machine, each machine answering, refusing, losing its answer, not taking
- * the call or holding it, held calls released, this machine's kernel restarting, cancels with
- * and without force, and the clock moving, with up to two actions overlapping. Every check
- * reads what this machine recorded and what each other machine holds.
+ * the call or holding it, an import that fails after making its thread, held calls released,
+ * this machine's kernel restarting, cancels with and without force, and the clock moving, with
+ * up to two actions overlapping. Every check reads what this machine recorded, what each other
+ * machine holds and what each cancel answered.
  *
  * Run it with `vp run tear`; it needs Bun on PATH.
  */
@@ -13,6 +14,8 @@ import {
   ProviderInstanceId,
   ThreadId,
 } from "@unblock/orchestration-contracts";
+import * as NodeCrypto from "node:crypto";
+
 import { EffectHostScheduler } from "@anomaly/tear/host/effect";
 import { assert, type Choice, g, generated, host, test } from "@anomaly/tear/mbt";
 import * as Deferred from "effect/Deferred";
@@ -26,7 +29,7 @@ import * as ThreadMoves from "../src/host/ThreadMoves.ts";
 const MACHINES = ["ed25519:bot-box", "ed25519:vorea"] as const;
 const NAMES = ["bot-box", "vorea"] as const;
 const THREADS = [ThreadId.make("thread:search"), ThreadId.make("thread:sync")] as const;
-const MODES = ["answer", "refuse", "lose", "notSent", "hang"] as const;
+const MODES = ["answer", "refuse", "lose", "notSent", "hang", "failAfter"] as const;
 type Mode = (typeof MODES)[number];
 const FORCED = "Cancelled without word from";
 
@@ -48,8 +51,14 @@ interface Upload {
   readonly handoffId: string;
   readonly kind: ThreadMoves.UploadKind;
   readonly size: number;
+  readonly sha256: string;
   readonly chunks: Set<number>;
   finished: boolean;
+}
+
+interface Imported {
+  readonly source: ThreadId;
+  readonly threadId: ThreadId;
 }
 
 /** A linked machine: its uploads, the threads moves made there and the moves it refused for good. */
@@ -58,8 +67,10 @@ class There {
   /** How imports end, apart from every other call. */
   importMode: Mode = "answer";
   readonly uploads = new Map<string, Upload>();
-  readonly imports = new Map<string, ThreadId>();
+  readonly imports = new Map<string, Imported>();
   readonly cancelled = new Set<string>();
+  /** Every digest a move's bundle was begun with, by handoff id. */
+  readonly begun = new Map<string, Set<string>>();
   readonly held = new Set<Deferred.Deferred<void>>();
   readonly foreign: Array<string> = [];
   next = 0;
@@ -87,6 +98,9 @@ class There {
         case "lose":
           yield* attempt;
           return yield* new ThreadMoves.Unknown({ reason: "lost" });
+        case "failAfter":
+          yield* attempt;
+          return yield* new ThreadMoves.Refused({ reason: `${this.name} failed after it ran.` });
         case "hang": {
           const gate = Deferred.makeUnsafe<void>();
           this.held.add(gate);
@@ -132,9 +146,14 @@ class There {
         })),
       uploadBegin: (_, input) =>
         this.call(() => {
+          if (input.kind === "bundle") {
+            const digests = this.begun.get(input.handoffId) ?? new Set();
+            this.begun.set(input.handoffId, digests.add(input.sha256));
+          }
           for (const [uploadId, upload] of this.uploads) {
             if (upload.handoffId === input.handoffId && upload.kind === input.kind) {
-              return this.stateOf(uploadId);
+              if (upload.sha256 === input.sha256) return this.stateOf(uploadId);
+              this.uploads.delete(uploadId);
             }
           }
           const uploadId = `${this.name}-upload-${this.next++}`;
@@ -142,6 +161,7 @@ class There {
             handoffId: input.handoffId,
             kind: input.kind,
             size: input.size,
+            sha256: input.sha256,
             chunks: new Set(),
             finished: false,
           });
@@ -175,15 +195,17 @@ class There {
         this.call(() => {
           const key = input.source.handoffId;
           const existing = this.imports.get(key);
-          if (existing !== undefined) return { threadId: existing, created: false, runId: null };
+          if (existing !== undefined) {
+            return { threadId: existing.threadId, created: false, runId: null };
+          }
           if (this.cancelled.has(key)) throw new Error("This move was cancelled.");
           for (const uploadId of [input.bundle.uploadId, input.history.uploadId]) {
             if (this.uploads.get(uploadId)?.finished !== true) {
               throw new Error(`There is no upload ${uploadId}. Begin it again.`);
             }
           }
-          const threadId = ThreadId.make(`thread:import:${this.name}-${key}`);
-          this.imports.set(key, threadId);
+          const threadId = ThreadId.make(`thread:import:${this.name}-${this.next++}`);
+          this.imports.set(key, { source: input.source.threadId, threadId });
           for (const uploadId of [input.bundle.uploadId, input.history.uploadId]) {
             this.uploads.delete(uploadId);
           }
@@ -192,7 +214,7 @@ class There {
       importCancel: (_, input) =>
         this.call(() => {
           const existing = this.imports.get(input.handoffId);
-          if (existing !== undefined) return { arrived: existing };
+          if (existing !== undefined) return { arrived: existing.threadId };
           this.cancelled.add(input.handoffId);
           for (const [uploadId, upload] of this.uploads) {
             if (upload.handoffId === input.handoffId) this.uploads.delete(uploadId);
@@ -218,7 +240,15 @@ class MovesApp {
   readonly moves = new Map<string, ThreadId>();
   readonly forced = new Set<string>();
   readonly outbox = new Map<string, Kept>();
+  /** What each cancel answered, with the move it saw when it began. */
+  readonly answers: Array<{
+    readonly thread: number;
+    readonly handoffId: string | undefined;
+    readonly outcome: string;
+    readonly arrived: ThreadId | undefined;
+  }> = [];
   ids = 0;
+  packs = 0;
   life!: { readonly scope: Scope.Closeable; readonly moves: ThreadMoves.ThreadMoves };
 
   readonly threads: ThreadMoves.Threads = {
@@ -261,7 +291,15 @@ class MovesApp {
         name: "monodrive",
       }),
     disclose: () =>
-      Effect.succeed({ commits: 1, staged: 0, unstaged: 1, untracked: 0, ignoredTracked: 0 }),
+      Effect.succeed({
+        commits: 1,
+        base: null,
+        remotes: 1,
+        staged: 0,
+        unstaged: 1,
+        untracked: 0,
+        ignoredTracked: 0,
+      }),
     conversation: () =>
       Effect.succeed({
         messages: [{ role: "user", text: "Faster.", createdAt: "2026-12-01T10:00:00.000Z" }],
@@ -269,9 +307,13 @@ class MovesApp {
       }),
     pack: ({ handoffId }) =>
       Effect.sync(() => {
+        this.packs += 1;
         this.outbox
           .get(handoffId)
-          ?.files.set("bundle", new Uint8Array(ThreadMoves.CHUNK_BYTES + 7).fill(handoffId.length));
+          ?.files.set(
+            "bundle",
+            new Uint8Array(ThreadMoves.CHUNK_BYTES + 7).fill((this.packs % 255) + 1),
+          );
         return {
           file: "bundle",
           branch: "un/3f2a",
@@ -293,7 +335,10 @@ class MovesApp {
     digest: (handoffId, file) =>
       Effect.sync(() => {
         const bytes = this.outbox.get(handoffId)?.files.get(file) ?? new Uint8Array();
-        return { size: bytes.length, sha256: `${handoffId}-${file}-${bytes.length}` };
+        return {
+          size: bytes.length,
+          sha256: NodeCrypto.createHash("sha256").update(bytes).digest("hex"),
+        };
       }),
     slice: (handoffId, file, start, end) =>
       Effect.sync(() =>
@@ -306,6 +351,7 @@ class MovesApp {
         if (kept !== undefined) kept.state = outgoing;
       }),
     remove: (handoffId) => Effect.sync(() => void this.outbox.delete(handoffId)),
+    kept: Effect.sync(() => [...this.outbox.keys()]),
   };
 
   destination(): ThreadMoves.Destination {
@@ -365,10 +411,26 @@ class MovesApp {
             machine: NAMES[action.machine]!,
           }),
         );
-      case "cancel":
+      case "cancel": {
+        const threadId = THREADS[action.thread]!;
         return this.background(
-          this.life.moves.cancel({ threadId: THREADS[action.thread]!, force: action.force }),
+          Effect.suspend(() => {
+            const handoffId = this.handoffs.get(threadId)?.handoffId;
+            return this.life.moves.cancel({ threadId, force: action.force }).pipe(
+              Effect.tap((answer) =>
+                Effect.sync(() =>
+                  this.answers.push({
+                    thread: action.thread,
+                    handoffId,
+                    outcome: answer.outcome,
+                    arrived: answer.outcome === "departed" ? answer.threadId : undefined,
+                  }),
+                ),
+              ),
+            );
+          }),
         );
+      }
       case "mode":
         return this.sched.run(
           Effect.sync(() => {
@@ -414,6 +476,10 @@ class MovesApp {
       moves: [...this.moves],
       forced: [...this.forced],
       imports: this.theres.map((there) => [...there.imports]),
+      begun: this.theres.flatMap((there) =>
+        [...there.begun].map(([handoffId, digests]) => [handoffId, digests.size] as const),
+      ),
+      answers: [...this.answers],
       foreign: this.theres.flatMap((there) => there.foreign),
     };
   }
@@ -479,13 +545,16 @@ export default test<Act, Record<string, never>, { moves: typeof movesHost }>({
     const owner = new Map(snapshot.moves);
     const forced = new Set(snapshot.forced);
     for (const [machine, imports] of snapshot.imports.entries()) {
-      const threadsThere = new Set(imports.map(([, threadId]) => threadId));
-      assert(
-        threadsThere.size === imports.length,
-        "one-thread-per-move",
-        `${NAMES[machine]} holds ${imports.length} imports as ${threadsThere.size} threads`,
-      );
-      for (const [handoffId, arrived] of imports) {
+      const live = imports.filter(([handoffId]) => !forced.has(handoffId));
+      for (const source of THREADS) {
+        const there = live.filter(([, imported]) => imported.source === source);
+        assert(
+          there.length <= 1,
+          "one-thread-per-move",
+          `${NAMES[machine]} holds ${there.length} threads moved from ${source}`,
+        );
+      }
+      for (const [handoffId, { threadId: arrived }] of imports) {
         const threadId = owner.get(handoffId);
         const index = THREADS.findIndex((each) => each === threadId);
         const handoff = snapshot.handoffs[index] ?? null;
@@ -512,9 +581,27 @@ export default test<Act, Record<string, never>, { moves: typeof movesHost }>({
       const machine = MACHINES.findIndex((each) => each === handoff.environmentId);
       const there = new Map(snapshot.imports[machine] ?? []);
       assert(
-        there.get(handoff.handoffId) === handoff.threadId,
+        there.get(handoff.handoffId)?.threadId === handoff.threadId,
         "departed-points-there",
         `${THREADS[index]} departed to a thread ${handoff.label} doesn't hold`,
+      );
+    }
+    for (const [handoffId, digests] of snapshot.begun) {
+      assert(
+        digests <= 1,
+        "one-snapshot-per-move",
+        `the bundle of ${handoffId} was begun with ${digests} different digests`,
+      );
+    }
+    for (const answer of snapshot.answers) {
+      const handoff = snapshot.handoffs[answer.thread] ?? null;
+      const departedThat = handoff?.state === "departed" && handoff.handoffId === answer.handoffId;
+      assert(
+        answer.outcome === "departed"
+          ? departedThat && handoff.threadId === answer.arrived
+          : answer.outcome !== "released" || !departedThat,
+        "cancel-tells-what-happened",
+        `a cancel of ${answer.handoffId} answered ${answer.outcome}, but ${THREADS[answer.thread]} is ${handoff?.state ?? "released"}`,
       );
     }
     assert(

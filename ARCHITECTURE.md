@@ -1987,16 +1987,22 @@ B.
    starts, and the thread refuses sends, renames, model and mode changes,
    rollbacks, deletes and settles.
 4. **Pack** with the ported `HandoffGit.pack` into
-   `<threads data>/handoff/outgoing/<handoffId>/`: a bundle of the commits no
-   remote has plus a snapshot commit of the working tree, and the newest
-   2,000 user and assistant messages, at most 4 MiB, as a history file. Its
-   record, `state.json`, is written last; a restart with it never packs again,
-   so the same snapshot is sent.
+   `<threads data>/handoff/outgoing/<handoffId>/` (mode 700, its files 600):
+   a bundle of the commits its base remote lacks (`origin`, else the
+   branch's remote; with neither, the commits no remote has, so a repository
+   without any remote sends its whole history and `sends` says so) plus a
+   snapshot commit of the working tree, and the newest 2,000 user and
+   assistant messages, at most 4 MiB, as a history file. Its record,
+   `state.json`, is written last; a restart with it never packs again, so
+   the same snapshot is sent. At each start A removes the folders of moves
+   that are no longer `departing`.
 5. **Upload** each file in numbered chunks of 160 KiB, base64, up to 4 calls
    in flight per link across all moves. `uploadBegin` answers which chunks
    are missing, so a cut or a restart on either side sends only those. Each
    call is retried up to 3 times (1, 4 and 16 seconds) when nothing was sent
-   or its answer was lost; then the move fails.
+   or its answer was lost; then the move fails. A call not sent because the
+   link already has 8 calls open waits and tries again for as long as the
+   upload made progress in the last 5 minutes.
 6. **`confirmingImport`** is written before the import is sent, and from then
    on the thread is released only by B's word or a forced cancel.
 7. **Import.** B takes the import's lock, keyed by a thread id derived from
@@ -2021,7 +2027,9 @@ B.
 
 **What is sent and what stays.** `sends` names what B's owner will be able to
 read: the conversation (how many messages, and whether older ones stay),
-commits no remote has, staged and unstaged changes, untracked files Git
+the commits the bundle carries, counted against the same remote it leaves
+out (`origin`, the branch's remote, or every remote) or the whole history
+when there is no remote, staged and unstaged changes, untracked files Git
 doesn't ignore, and tracked files an ignore rule matches. `stays`: untracked
 files Git ignores (`.env`, `node_modules`), attachments and checkpoints.
 `threads.handoff` returns the same `sends`, for a caller that skipped the
@@ -2031,15 +2039,20 @@ options.
 may have been sent), `departed` and `failed`; `pending` stays unused until
 agents can propose a move. Before `confirmingImport` every failure is
 definite: the move fails, its uploads are cancelled on B, and the thread is
-released. After it, a refusal releases it, an import whose answer was lost is
-retried at once and then every 30 seconds and at each start of A's kernel,
-and only B's answer settles it. Each move settles on its own fiber, so one
+released, and an internal error says so. After it, an import B refused or
+failed is settled by asking B with `importCancel`: the thread departs when B
+names it, is released when B says it is cancelled, and stays `departing`
+otherwise. An import whose answer was lost, or an internal error, is retried
+at once and then every 30 seconds and at each start of A's kernel, and only
+B's answer settles it. Each move settles on its own fiber, so one
 stuck machine holds up no other move. `threads.read`, `threads.list`, the
 shell and the sidebar row carry the move (`state`, `machine`, B's `threadId`
 or the `error`); B's row carries `arrived { from, fenced }`.
 
 **Cancel and force.** `threads.handoffCancel` stops the move's fiber and waits
-for it before it reads the state. A move never sent is released at once. One
+for it before it reads the state. One cancel of a thread runs at a time; a
+second waits, and when the first changed the move it answers with that, and
+every answer is read from the state the cancel left. A move never sent is released at once. One
 whose import may have landed asks B with `importCancel`, under the import's
 lock: B names the thread that arrived (the move becomes `departed`) or says
 it is cancelled (the thread is released). While B still holds an upload of
@@ -2083,7 +2096,8 @@ it packs, saying to push the branch first), a history of 4 MiB; 4 uploads and
 left after an upload, and a checkout within the free space; uploads expire 10
 minutes after their last chunk and a failed import keeps them until then, so
 a retry of a lost answer can use them; every upload is the link's own and is
-checked against its sha256 and, for a bundle, the bundle signature.
+checked against its sha256 and, for a bundle, the bundle signature. Uploads
+are kept in `<threads data>/handoff/uploads/` (mode 700, their files 600).
 
 **Ported and hand-written.** Ported from T3 Code: `HandoffGit.ts` (with a
 recorded patch for the fenced checks and our snapshot author),

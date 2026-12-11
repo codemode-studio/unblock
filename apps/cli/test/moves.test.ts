@@ -276,7 +276,7 @@ describe("moving a thread to a linked machine", () => {
       );
       expect(options.options[0]?.usable).toBe(true);
       expect(options.options[0]?.targets).toHaveLength(1);
-      expect(options.options[0]?.sends).toContain("1 commit no remote has");
+      expect(options.options[0]?.sends).toContain("2 commits origin doesn't have");
 
       const moved = await fsearch.run(
         invoke<{ handoff: { state: string; threadId: string }; done: boolean; sends: string }>(

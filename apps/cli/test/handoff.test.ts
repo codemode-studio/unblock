@@ -564,7 +564,7 @@ describe("moving a thread between two real kernels", () => {
           usable: true,
           targets: [target],
           sends:
-            "Moving sends bot-box this thread's conversation (2 messages) and its work in donnes/monodrive: 1 commit no remote has, staged changes to 1 file, unstaged changes to 1 file, 1 file Git doesn't track or ignore. bot-box's owner can read all of it.",
+            "Moving sends bot-box this thread's conversation (2 messages) and its work in donnes/monodrive: 2 commits origin doesn't have, staged changes to 1 file, unstaged changes to 1 file, 1 file Git doesn't track or ignore. bot-box's owner can read all of it.",
           stays:
             "Stays here: untracked files Git ignores, such as .env and node_modules, the thread's attachments and its checkpoints.",
         },
@@ -869,6 +869,7 @@ describe("moving a thread between two real kernels", () => {
     SLOW,
     async () => {
       const { threadId: refused, worktreePath } = await newThread();
+      const beforeRefused = await movedHere(botBox);
       NodeFS.mkdirSync(NodePath.join(worktreePath, ".claude"));
       NodeFS.writeFileSync(NodePath.join(worktreePath, ".claude", "settings.json"), "{}\n");
       const lost = loseImportReply();
@@ -880,6 +881,7 @@ describe("moving a thread between two real kernels", () => {
       open();
       const released = await fsearch.run(invoke("threads.handoffCancel", { threadId: refused }));
       const afterRelease = (await read(fsearch, refused)).thread.move;
+      const heldAfterRelease = await movedHere(botBox);
 
       const { threadId: forced } = await newThread();
       const before = await movedHere(botBox);
@@ -903,6 +905,7 @@ describe("moving a thread between two real kernels", () => {
       );
       expect(released).toEqual({ outcome: "released" });
       expect(afterRelease).toBeUndefined();
+      expect(heldAfterRelease).toEqual(beforeRefused);
       expect(forcedOut).toEqual({ outcome: "released" });
       expect(afterForce).toEqual({
         state: "failed",
@@ -932,6 +935,7 @@ describe("moving a thread between two real kernels", () => {
       const moving = await handoff(threadId, 0);
       await held;
       await stop(fsearch);
+      const fromRestart = mark(botBox);
       open();
       await serve(fsearch);
       const waited = await fsearch.run(
@@ -940,8 +944,15 @@ describe("moving a thread between two real kernels", () => {
       const chunks = chunksSince(botBox, fromB);
       const bundle = [...chunks.values()].find((indices) => indices.length > 1) ?? [];
       const calls = startsOf(botBox, fromB, "threads.uploadChunk").length;
+      const missingAfterRestart = loggedSince(botBox, fromRestart, "threads.upload.begin").map(
+        (line) => Number(/missing\D{0,8}(\d+)/.exec(line)?.[1]),
+      );
+      const sentAfterRestart = startsOf(botBox, fromRestart, "threads.uploadChunk").length;
       await finishRun(botBox, waited.move?.threadId ?? "");
 
+      expect(missingAfterRestart[0]).toBeGreaterThan(0);
+      expect(missingAfterRestart[0]).toBeLessThan(bundle.length - 2);
+      expect(sentAfterRestart).toBe(missingAfterRestart.reduce((sum, count) => sum + count, 0));
       expect(moving.handoff.state).toBe("departing");
       expect(waited.move).toMatchObject({ state: "departed", machine: "bot-box" });
       expect(chunks.size).toBe(2);

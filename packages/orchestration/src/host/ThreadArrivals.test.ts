@@ -132,6 +132,17 @@ it.effect("takes chunks in any order and once each, and resumes from what is mis
         bytes,
       ),
     );
+    const modeOf = (...parts: Array<string>) =>
+      NodeFS.statSync(NodePath.join(folder, "uploads", ...parts)).mode & 0o777;
+    assert.deepStrictEqual(
+      [
+        modeOf(),
+        modeOf(first.begun.uploadId),
+        modeOf(first.begun.uploadId, "data"),
+        modeOf(first.begun.uploadId, "meta.json"),
+      ],
+      [0o700, 0o700, 0o600, 0o600],
+    );
   }),
 );
 

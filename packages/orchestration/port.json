@@ -2337,7 +2337,7 @@
       "upstream": "apps/server/src/peer/handoff/HandoffGit.ts",
       "local": "src/peer/handoff/HandoffGit.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169",
-      "patch": "Names: snapshot commits are by Unblock <unblock@localhost>, as in GitVcsDriver; the renames would otherwise give someone else's noreply address. Safety: apply takes protectedPaths and checkoutLimitBytes, and a fenced apply never fetches a missing base, fetches with fsckObjects, runs no filter driver, refuses paths that collide here, moves no existing branch, keeps a relative core.hooksPath as HEAD has it, and writes at most MAX_FENCED_CHECKOUT_BYTES and MAX_FENCED_CHECKOUT_ENTRIES files and folders, stopping the tree scan once either is passed."
+      "patch": "Names: snapshot commits are by Unblock <unblock@localhost>, as in GitVcsDriver; the renames would otherwise give someone else's noreply address. Safety: apply takes protectedPaths and checkoutLimitBytes, and a fenced apply never fetches a missing base, fetches with fsckObjects, runs no filter driver, refuses paths that collide here, moves no existing branch, keeps a relative core.hooksPath as HEAD has it, and writes at most MAX_FENCED_CHECKOUT_BYTES and MAX_FENCED_CHECKOUT_ENTRIES files and folders, stopping the tree scan once either is passed. Disclosure: with neither origin nor the branch's remote, pack leaves out what any remote has, so a clone whose remote has another name sends only its unpushed commits, as the move discloses."
     },
     {
       "upstream": "apps/server/src/persistence/DatabaseMigrationProgress.ts",

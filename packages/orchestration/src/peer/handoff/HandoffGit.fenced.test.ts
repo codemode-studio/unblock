@@ -359,4 +359,37 @@ it.layer(layer)("a fenced handoff", (test) => {
       }),
     ),
   );
+
+  test.effect("sends only what no remote has when the remote is not named origin", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const handoff = yield* HandoffGit.HandoffGit;
+        const { root, outDir } = yield* repos;
+        const laptop = path.join(root, "upstream-only");
+        yield* sh(root, [
+          "clone",
+          "--quiet",
+          "--origin",
+          "upstream",
+          path.join(root, "origin.git"),
+          laptop,
+        ]);
+        yield* sh(laptop, ["checkout", "--quiet", "-b", "un/5c1e"]);
+        yield* write(laptop, "app.ts", "export const version = 2;\n");
+        yield* sh(laptop, ["commit", "--quiet", "-am", "Bump the version"]);
+        const pushed = yield* sh(laptop, ["rev-parse", "upstream/main"]);
+        const packed = yield* handoff.pack({ cwd: laptop, handoffId: "upstream", outDir });
+        const header = (yield* fileSystem.readFile(packed.bundlePath)).subarray(0, 4096);
+        const prerequisites = Buffer.from(header)
+          .toString("latin1")
+          .split("\n\n")[0]!
+          .split("\n")
+          .filter((line) => line.startsWith("-"))
+          .map((line) => line.slice(1).split(" ")[0]);
+        assert.deepStrictEqual(prerequisites, [pushed]);
+      }),
+    ),
+  );
 });

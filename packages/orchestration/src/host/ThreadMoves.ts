@@ -23,6 +23,8 @@ import {
   ThreadId,
 } from "@unblock/orchestration-contracts";
 import * as KeyedLock from "@unblock/orchestration-shared/KeyedLock";
+import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -43,6 +45,8 @@ export const HISTORY_BYTES_MAX = 4 * 1024 * 1024;
 const MESSAGE_CHARACTERS_MAX = 200_000;
 const RETRY_DELAYS = ["1 second", "4 seconds", "16 seconds"] as const;
 const RECOVERY_TICK = "30 seconds";
+const BUSY_WAIT = "2 seconds";
+const PATIENCE_MS = 5 * 60 * 1000;
 
 export const DEFAULT_CONTINUATION =
   "This thread was just moved here from another machine, with its conversation and its uncommitted work. Continue where it left off.";
@@ -72,6 +76,7 @@ export class MoveRefused extends Schema.TaggedError<MoveRefused>()("MoveRefused"
 export class NotSent extends Schema.TaggedError<NotSent>()("NotSent", {
   reason: Schema.String,
   transient: Schema.Boolean,
+  busy: Schema.optional(Schema.Boolean),
 }) {
   override get message() {
     return this.reason;
@@ -234,6 +239,9 @@ export interface Place {
 /** What a move would send of the work, counted. */
 export interface Disclosure {
   readonly commits: number;
+  /** The remote the commits are counted against, as the bundle leaves out what it has; null for every remote. */
+  readonly base: string | null;
+  readonly remotes: number;
   readonly staged: number;
   readonly unstaged: number;
   readonly untracked: number;
@@ -327,6 +335,8 @@ export interface Outbox {
   readonly state: (handoffId: string) => Effect.Effect<Outgoing | null>;
   readonly save: (outgoing: Outgoing) => Effect.Effect<void, MoveRefused>;
   readonly remove: (handoffId: string) => Effect.Effect<void>;
+  /** The handoff ids that have files kept. */
+  readonly kept: Effect.Effect<ReadonlyArray<string>>;
 }
 
 const noSpace = (error: unknown) =>
@@ -339,6 +349,15 @@ const noSpace = (error: unknown) =>
 
 const io = <A>(run: () => A) => Effect.try({ try: run, catch: noSpace });
 
+const reading = <A>(run: () => A) =>
+  Effect.try({
+    try: run,
+    catch: () =>
+      new MoveRefused({
+        reason: "This machine could not read the move's packed files here, so the move stopped.",
+      }),
+  });
+
 const decodeOutgoing = Schema.decodeUnknownOption(Schema.fromJsonString(Outgoing));
 
 /** Each move's files in `<folder>/<handoffId>/`, its record in `state.json` written last. */
@@ -348,13 +367,13 @@ export const diskOutbox = (folder: string): Outbox => {
     fresh: (handoffId) =>
       io(() => {
         NodeFS.rmSync(of(handoffId), { recursive: true, force: true });
-        NodeFS.mkdirSync(of(handoffId), { recursive: true });
+        NodeFS.mkdirSync(of(handoffId), { recursive: true, mode: 0o700 });
         return of(handoffId);
       }),
     write: (handoffId, file, bytes) =>
-      io(() => NodeFS.writeFileSync(NodePath.join(of(handoffId), file), bytes)),
+      io(() => NodeFS.writeFileSync(NodePath.join(of(handoffId), file), bytes, { mode: 0o600 })),
     digest: (handoffId, file) =>
-      io(() => {
+      reading(() => {
         const hash = NodeCrypto.createHash("sha256");
         const handle = NodeFS.openSync(NodePath.join(of(handoffId), file), "r");
         const buffer = Buffer.alloc(1024 * 1024);
@@ -372,7 +391,7 @@ export const diskOutbox = (folder: string): Outbox => {
         return { size, sha256: hash.digest("hex") };
       }),
     slice: (handoffId, file, start, end) =>
-      io(() => {
+      reading(() => {
         const handle = NodeFS.openSync(NodePath.join(of(handoffId), file), "r");
         try {
           const buffer = Buffer.alloc(end - start);
@@ -392,11 +411,12 @@ export const diskOutbox = (folder: string): Outbox => {
     save: (outgoing) =>
       io(() => {
         const file = NodePath.join(of(outgoing.handoffId), "state.json");
-        NodeFS.writeFileSync(`${file}.tmp`, JSON.stringify(outgoing));
+        NodeFS.writeFileSync(`${file}.tmp`, JSON.stringify(outgoing), { mode: 0o600 });
         NodeFS.renameSync(`${file}.tmp`, file);
       }),
     remove: (handoffId) =>
       Effect.sync(() => NodeFS.rmSync(of(handoffId), { recursive: true, force: true })),
+    kept: Effect.sync(() => (NodeFS.existsSync(folder) ? NodeFS.readdirSync(folder) : [])),
   };
 };
 
@@ -414,7 +434,13 @@ export const sendsLine = (input: {
   const count = conversation.messages.length;
   const messages = `${count} ${count === 1 ? "message" : "messages"}${conversation.cut ? ", the newest; older ones stay here" : ""}`;
   const work = [
-    disclosure.commits > 0 ? `${commits(disclosure.commits)} no remote has` : undefined,
+    disclosure.remotes === 0
+      ? `its whole history (${commits(disclosure.commits)})`
+      : disclosure.commits === 0
+        ? undefined
+        : disclosure.base === null
+          ? `${commits(disclosure.commits)} no remote has`
+          : `${commits(disclosure.commits)} ${disclosure.base} doesn't have`,
     disclosure.staged > 0 ? `staged changes to ${files(disclosure.staged)}` : undefined,
     disclosure.unstaged > 0 ? `unstaged changes to ${files(disclosure.unstaged)}` : undefined,
     disclosure.untracked > 0
@@ -460,15 +486,25 @@ type Reached =
   | { readonly _tag: "Failed"; readonly error: string }
   | { readonly _tag: "Waiting" };
 
-const retrying = <A>(call: () => Effect.Effect<A, CallError>) =>
+/** Calls again after a lost answer or a call not sent; while `progressAt` is recent, a busy link waits. */
+const retrying = <A>(call: () => Effect.Effect<A, CallError>, progressAt?: () => number) =>
   Effect.gen(function* () {
-    for (let attempt = 0; ; attempt++) {
+    for (let attempt = 0; ;) {
       const result = yield* Effect.result(call());
       if (result._tag === "Success") return result.success;
       const error = result.failure;
+      if (
+        progressAt !== undefined &&
+        error._tag === "NotSent" &&
+        error.busy === true &&
+        (yield* Clock.currentTimeMillis) - progressAt() < PATIENCE_MS
+      ) {
+        yield* Effect.sleep(BUSY_WAIT);
+        continue;
+      }
       const again =
         error._tag === "Unknown" || (error._tag === "NotSent" && error.transient === true);
-      const delay = RETRY_DELAYS[attempt];
+      const delay = RETRY_DELAYS[attempt++];
       if (!again || delay === undefined) return yield* Effect.fail(error);
       yield* Effect.sleep(delay);
     }
@@ -483,6 +519,9 @@ const linkProblem = (link: Link) =>
 const noTarget = (link: Link, repository: string) =>
   `${link.name} has no checkout of ${repository} in a folder it knows. Start a thread in that repository there once, or add its folder to threads.linkFolders there. Cloning it from here comes later.`;
 
+const INTERNAL_ERROR =
+  "An internal error stopped the move before anything was imported, so the thread stays here. Move it again; the kernel's log has the details.";
+
 const cannotKnow = (label: string) =>
   `${label} isn't answering, so Unblock can't tell whether this thread arrived there. It stays read-only here until ${label} answers; cancel again then. To keep working here now, cancel with force: if it did arrive, there will be two copies.`;
 
@@ -496,6 +535,7 @@ export const make = Effect.fnUntraced(function* (options: MovesOptions) {
   const newId = options.newId ?? (() => NodeCrypto.randomBytes(16).toString("hex"));
   const scope = yield* Effect.scope;
   const locks = yield* KeyedLock.make<ThreadId>();
+  const cancels = yield* KeyedLock.make<ThreadId>();
   const fibers = yield* FiberMap.make<string>();
   /** Moves confirming an import that a later tick should ask about again. */
   const recovering = new Map<ThreadId, string>();
@@ -539,14 +579,18 @@ export const make = Effect.fnUntraced(function* (options: MovesOptions) {
       const meta = kind === "bundle" ? outgoing.bundle : outgoing.history;
       const file = kind === "bundle" ? outgoing.bundle.file : HISTORY_FILE;
       const permits = permitsFor(machine);
+      let progressAt = yield* Clock.currentTimeMillis;
+      const patience = () => progressAt;
       const once = Effect.gen(function* () {
-        const begun = yield* retrying(() =>
-          destination.uploadBegin(machine, {
-            handoffId: outgoing.handoffId,
-            kind,
-            size: meta.size,
-            sha256: meta.sha256,
-          }),
+        const begun = yield* retrying(
+          () =>
+            destination.uploadBegin(machine, {
+              handoffId: outgoing.handoffId,
+              kind,
+              size: meta.size,
+              sha256: meta.sha256,
+            }),
+          patience,
         );
         if (begun.finished) return begun.uploadId;
         yield* Effect.forEach(
@@ -561,9 +605,11 @@ export const make = Effect.fnUntraced(function* (options: MovesOptions) {
                   Math.min(meta.size, (index + 1) * CHUNK_BYTES),
                 );
                 const data = Buffer.from(bytes).toString("base64");
-                yield* retrying(() =>
-                  destination.uploadChunk(machine, { uploadId: begun.uploadId, index, data }),
+                yield* retrying(
+                  () => destination.uploadChunk(machine, { uploadId: begun.uploadId, index, data }),
+                  patience,
                 );
+                progressAt = yield* Clock.currentTimeMillis;
                 yield* Effect.logDebug("threads.move.chunk", {
                   handoffId: outgoing.handoffId,
                   kind,
@@ -573,8 +619,9 @@ export const make = Effect.fnUntraced(function* (options: MovesOptions) {
             ),
           { concurrency: CHUNKS_IN_FLIGHT_PER_LINK, discard: true },
         );
-        const finished = yield* retrying(() =>
-          destination.uploadFinish(machine, { uploadId: begun.uploadId }),
+        const finished = yield* retrying(
+          () => destination.uploadFinish(machine, { uploadId: begun.uploadId }),
+          patience,
         );
         return finished.finished
           ? begun.uploadId
@@ -674,7 +721,7 @@ export const make = Effect.fnUntraced(function* (options: MovesOptions) {
 
   const departed = (threadId: ThreadId, handoff: Departing, arrived: ThreadId) =>
     Effect.gen(function* () {
-      yield* transition(
+      const applied = yield* transition(
         threadId,
         handoff.handoffId,
         "confirming",
@@ -687,6 +734,7 @@ export const make = Effect.fnUntraced(function* (options: MovesOptions) {
         },
         "departed",
       );
+      if (!applied) return false;
       yield* outbox.remove(handoff.handoffId);
       recovering.delete(threadId);
       yield* Effect.logInfo("threads.move.departed", {
@@ -694,13 +742,14 @@ export const make = Effect.fnUntraced(function* (options: MovesOptions) {
         handoffId: handoff.handoffId,
         arrived,
       });
+      return true;
     });
 
   const failed =
     (threadId: ThreadId, handoff: Departing, phase: "sending" | "confirming") =>
     (error: string, step = "failed") =>
       Effect.gen(function* () {
-        yield* transition(
+        const applied = yield* transition(
           threadId,
           handoff.handoffId,
           phase,
@@ -713,12 +762,14 @@ export const make = Effect.fnUntraced(function* (options: MovesOptions) {
           },
           step,
         );
+        if (!applied) return false;
         yield* destination
           .uploadCancel(handoff.environmentId, { handoffId: handoff.handoffId })
           .pipe(Effect.ignore, Effect.forkIn(scope));
         yield* outbox.remove(handoff.handoffId);
         recovering.delete(threadId);
         yield* Effect.logInfo("threads.move.failed", { threadId, handoffId: handoff.handoffId });
+        return true;
       });
 
   /** Asks the other machine to name the thread the move made or refuse it forever. */
@@ -749,14 +800,17 @@ export const make = Effect.fnUntraced(function* (options: MovesOptions) {
           Effect.gen(function* () {
             const kept = yield* packed(threadId, handoff);
             const uploaded = yield* uploadBoth(handoff.environmentId, kept).pipe(
-              Effect.mapError(
-                (error) =>
-                  new MoveRefused({
-                    reason:
-                      error._tag === "Refused"
-                        ? error.reason
-                        : `${handoff.label} stopped answering mid-upload. ${error.reason}`,
-                  }),
+              Effect.mapError((error) =>
+                error._tag === "MoveRefused"
+                  ? error
+                  : new MoveRefused({
+                      reason:
+                        error._tag === "Refused"
+                          ? error.reason
+                          : error._tag === "Unknown"
+                            ? `${handoff.label} stopped answering mid-upload: its answers were lost each time the move sent a part again.`
+                            : `${handoff.label} stopped answering mid-upload. ${error.reason}`,
+                    }),
               ),
             );
             const sent = uploaded.sent;
@@ -844,13 +898,7 @@ export const make = Effect.fnUntraced(function* (options: MovesOptions) {
             uploads = again.success.sent;
             continue;
           }
-          if (uncertain || again.failure._tag !== "Refused") {
-            return { _tag: "Waiting" } satisfies Reached;
-          }
-        }
-        if (!uncertain) {
-          yield* failed(threadId, handoff, "confirming")(error.reason);
-          return { _tag: "Failed", error: error.reason } satisfies Reached;
+          if (again.failure._tag !== "Refused") return { _tag: "Waiting" } satisfies Reached;
         }
         const settled = yield* settleThere(threadId, handoff, error.reason);
         if (!settled) return { _tag: "Waiting" } satisfies Reached;
@@ -869,9 +917,28 @@ export const make = Effect.fnUntraced(function* (options: MovesOptions) {
         return;
       }
       if (cancelling.has(handoff.handoffId)) return;
-      yield* departOnce(threadId, handoff);
+      yield* departOnce(threadId, handoff).pipe(
+        Effect.catchCause((cause) =>
+          Cause.hasInterruptsOnly(cause)
+            ? Effect.failCause(cause)
+            : Effect.gen(function* () {
+                yield* Effect.logWarning("threads.move.internal-error", { threadId, cause });
+                const now = yield* threads.handoff(threadId);
+                if (now?.state !== "departing" || now.handoffId !== handoff.handoffId) return;
+                if (now.confirmingImport === true) {
+                  recovering.set(threadId, handoff.handoffId);
+                  return;
+                }
+                yield* failed(threadId, handoff, "sending")(INTERNAL_ERROR);
+              }),
+        ),
+      );
     }).pipe(
-      Effect.catchCause((cause) => Effect.logWarning("threads.move.stalled", { threadId, cause })),
+      Effect.catchCause((cause) =>
+        Cause.hasInterruptsOnly(cause)
+          ? Effect.failCause(cause)
+          : Effect.logWarning("threads.move.stalled", { threadId, cause }),
+      ),
     );
 
   /** Starts the thread's move on its own fiber, unless one is already running. */
@@ -941,6 +1008,13 @@ export const make = Effect.fnUntraced(function* (options: MovesOptions) {
         Effect.mapError((error) => new MoveRefused({ reason: error.reason })),
       );
       const links = input.machine === undefined ? all : [yield* findLink(input.machine)];
+      const moving = subject.handoff;
+      const moved =
+        moving?.state === "departed"
+          ? `This thread moved to ${moving.label}, where it continues as ${moving.threadId}.`
+          : moving?.state === "departing"
+            ? `This thread is moving to ${moving.label}.`
+            : undefined;
       const reasonHere = subject.fenced
         ? STILL_FENCED
         : place === null
@@ -958,7 +1032,7 @@ export const make = Effect.fnUntraced(function* (options: MovesOptions) {
             sends: sends(link.name),
             stays: STAYS,
           };
-          const reason = linkProblem(link) ?? reasonHere;
+          const reason = moved ?? linkProblem(link) ?? reasonHere;
           if (reason !== undefined) return { ...base, usable: false, reason };
           if (input.machine === undefined || place === null || place.repository === null) {
             return { ...base, usable: true };
@@ -1070,77 +1144,106 @@ export const make = Effect.fnUntraced(function* (options: MovesOptions) {
       return yield* threads.handoff(threadId);
     });
 
+  /** What a cancel of the move `handoffId` reports, read from the state its change produced. */
+  const outcomeOf = (threadId: ThreadId, handoffId: string) =>
+    Effect.gen(function* () {
+      const now = yield* threads.handoff(threadId);
+      if (now?.handoffId !== handoffId) return { outcome: "released" as const };
+      switch (now.state) {
+        case "departed":
+          return { outcome: "departed" as const, threadId: now.threadId };
+        case "departing":
+          return yield* refuse("This thread's move changed while it was cancelled. Cancel again.");
+        default:
+          return { outcome: "released" as const };
+      }
+    });
+
   /** Ends the thread's move: releases it, dismisses a failed one, or learns it departed. */
   const cancel = (input: { readonly threadId: ThreadId; readonly force?: boolean | undefined }) =>
     Effect.gen(function* () {
       const { threadId } = input;
-      const handoff = yield* threads.handoff(threadId);
-      if (handoff === null) return yield* refuse("This thread has no move to cancel.");
-      if (handoff.state === "departed") {
-        return yield* refuse(`This thread moved to ${handoff.label}. Continue it there.`);
-      }
-      if (handoff.state === "failed" || handoff.state === "pending") {
-        yield* transition(
+      const seen = yield* threads.handoff(threadId);
+      return yield* cancels
+        .withLock(
           threadId,
-          handoff.handoffId,
-          handoff.state === "failed" ? "failed" : "departing",
-          null,
-          "dismiss",
-        );
-        return { outcome: "dismissed" as const };
-      }
-      const { handoffId } = handoff;
-      cancelling.add(handoffId);
-      return yield* Effect.gen(function* () {
-        yield* FiberMap.remove(fibers, handoffId);
-        const now = yield* threads.handoff(threadId);
-        if (now?.handoffId !== handoffId || now.state !== "departing") {
-          return now?.state === "departed"
-            ? { outcome: "departed" as const, threadId: now.threadId }
-            : { outcome: "released" as const };
-        }
-        if (now.confirmingImport !== true) {
-          yield* transition(threadId, handoffId, "sending", null, "cancel");
-          yield* destination
-            .uploadCancel(now.environmentId, { handoffId })
-            .pipe(Effect.ignore, Effect.forkIn(scope));
-          yield* outbox.remove(handoffId);
-          recovering.delete(threadId);
-          return { outcome: "released" as const };
-        }
-        const answer = yield* Effect.result(
-          destination.importCancel(now.environmentId, { threadId, handoffId }),
-        );
-        if (answer._tag === "Success" && "arrived" in answer.success) {
-          yield* departed(threadId, now, answer.success.arrived);
-          return { outcome: "departed" as const, threadId: answer.success.arrived };
-        }
-        if (answer._tag === "Success") {
-          yield* transition(threadId, handoffId, "confirming", null, "released");
-          yield* outbox.remove(handoffId);
-          recovering.delete(threadId);
-          return { outcome: "released" as const };
-        }
-        if (input.force !== true) return yield* refuse(cannotKnow(now.label));
-        yield* failed(
-          threadId,
-          now,
-          "confirming",
-        )(`Cancelled without word from ${now.label}; it may hold a copy.`, "forced");
-        return { outcome: "released" as const };
-      }).pipe(
-        Effect.ensuring(
           Effect.gen(function* () {
-            cancelling.delete(handoffId);
-            const after = yield* threads.handoff(threadId).pipe(Effect.orElseSucceed(() => null));
-            if (after?.state === "departing" && after.handoffId === handoffId) {
-              yield* launch(threadId, handoffId);
+            const handoff = yield* threads.handoff(threadId);
+            if (
+              seen !== null &&
+              (handoff?.handoffId !== seen.handoffId || handoff.state !== seen.state)
+            ) {
+              return yield* outcomeOf(threadId, seen.handoffId);
             }
+            if (handoff === null) return yield* refuse("This thread has no move to cancel.");
+            if (handoff.state === "departed") {
+              return yield* refuse(`This thread moved to ${handoff.label}. Continue it there.`);
+            }
+            if (handoff.state === "failed" || handoff.state === "pending") {
+              yield* transition(
+                threadId,
+                handoff.handoffId,
+                handoff.state === "failed" ? "failed" : "departing",
+                null,
+                "dismiss",
+              );
+              return { outcome: "dismissed" as const };
+            }
+            const { handoffId } = handoff;
+            cancelling.add(handoffId);
+            return yield* Effect.gen(function* () {
+              yield* FiberMap.remove(fibers, handoffId);
+              const now = yield* threads.handoff(threadId);
+              if (now?.handoffId !== handoffId || now.state !== "departing") {
+                return yield* outcomeOf(threadId, handoffId);
+              }
+              if (now.confirmingImport !== true) {
+                if (yield* transition(threadId, handoffId, "sending", null, "cancel")) {
+                  yield* destination
+                    .uploadCancel(now.environmentId, { handoffId })
+                    .pipe(Effect.ignore, Effect.forkIn(scope));
+                  yield* outbox.remove(handoffId);
+                  recovering.delete(threadId);
+                }
+                return yield* outcomeOf(threadId, handoffId);
+              }
+              const answer = yield* Effect.result(
+                destination.importCancel(now.environmentId, { threadId, handoffId }),
+              );
+              if (answer._tag === "Success" && "arrived" in answer.success) {
+                yield* departed(threadId, now, answer.success.arrived);
+                return yield* outcomeOf(threadId, handoffId);
+              }
+              if (answer._tag === "Success") {
+                if (yield* transition(threadId, handoffId, "confirming", null, "released")) {
+                  yield* outbox.remove(handoffId);
+                  recovering.delete(threadId);
+                }
+                return yield* outcomeOf(threadId, handoffId);
+              }
+              if (input.force !== true) return yield* refuse(cannotKnow(now.label));
+              yield* failed(
+                threadId,
+                now,
+                "confirming",
+              )(`Cancelled without word from ${now.label}; it may hold a copy.`, "forced");
+              return yield* outcomeOf(threadId, handoffId);
+            }).pipe(
+              Effect.ensuring(
+                Effect.gen(function* () {
+                  cancelling.delete(handoffId);
+                  const after = yield* threads
+                    .handoff(threadId)
+                    .pipe(Effect.orElseSucceed(() => null));
+                  if (after?.state === "departing" && after.handoffId === handoffId) {
+                    yield* launch(threadId, handoffId);
+                  }
+                }),
+              ),
+            );
           }),
-        ),
-        Effect.forkIn(scope),
-        Effect.flatMap(Fiber.join),
-      );
+        )
+        .pipe(Effect.forkIn(scope), Effect.flatMap(Fiber.join));
     });
 
   /**
@@ -1172,9 +1275,16 @@ export const make = Effect.fnUntraced(function* (options: MovesOptions) {
   };
 
   const sweep = Effect.gen(function* () {
+    const kept = yield* outbox.kept;
+    const live = new Set<string>();
     for (const threadId of yield* threads.departing) {
       const handoff = yield* threads.handoff(threadId).pipe(Effect.orElseSucceed(() => null));
-      if (handoff?.state === "departing") yield* launch(threadId, handoff.handoffId);
+      if (handoff?.state !== "departing") continue;
+      live.add(handoff.handoffId);
+      yield* launch(threadId, handoff.handoffId);
+    }
+    for (const handoffId of kept) {
+      if (!live.has(handoffId)) yield* outbox.remove(handoffId);
     }
   });
 
@@ -1214,6 +1324,17 @@ const realOrNull = (folder: string) =>
 
 const lines = (text: string) => text.split("\n").filter((line) => line !== "").length;
 
+/** The remote a move's bundle builds on, as `HandoffGit.pack` picks it: `origin`, else the branch's. */
+const baseRemoteAt = (cwd: string) =>
+  Effect.gen(function* () {
+    if ((yield* git(cwd, ["remote", "get-url", "origin"])).trim() !== "") return "origin";
+    const branch = (yield* git(cwd, ["symbolic-ref", "--quiet", "--short", "HEAD"])).trim();
+    if (branch === "") return null;
+    const configured = (yield* git(cwd, ["config", "--get", `branch.${branch}.remote`])).trim();
+    if (configured === "") return null;
+    return (yield* git(cwd, ["remote", "get-url", configured])).trim() === "" ? null : configured;
+  });
+
 /** What a move sends of the checkout at `cwd`, counted with read-only Git calls. */
 const discloseAt = (cwd: string) =>
   Effect.gen(function* () {
@@ -1234,10 +1355,21 @@ const discloseAt = (cwd: string) =>
       if (y !== " ") unstaged++;
       if (x === "R" || x === "C") index++;
     }
+    const remotes = lines(yield* git(cwd, ["remote"]));
+    const base = yield* baseRemoteAt(cwd);
     return {
       commits:
-        Number((yield* git(cwd, ["rev-list", "--count", "HEAD", "--not", "--remotes"])).trim()) ||
-        0,
+        Number(
+          (yield* git(cwd, [
+            "rev-list",
+            "--count",
+            "HEAD",
+            "--not",
+            base === null ? "--remotes" : `--remotes=${base}`,
+          ])).trim(),
+        ) || 0,
+      base,
+      remotes,
       staged,
       unstaged,
       untracked,
@@ -1396,6 +1528,7 @@ export const threadsFrom = (services: {
         ),
     pack: ({ handoffId, cwd, folder }) =>
       services.git.pack({ cwd, handoffId, outDir: folder, trackedFolders: [], extras: [] }).pipe(
+        Effect.tap((packed) => Effect.sync(() => NodeFS.chmodSync(packed.bundlePath, 0o600))),
         Effect.map((packed) => ({
           file: NodePath.basename(packed.bundlePath),
           branch: packed.branch,

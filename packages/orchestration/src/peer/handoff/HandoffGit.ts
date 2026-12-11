@@ -1497,7 +1497,8 @@ const make = Effect.gen(function* () {
             "create",
             bundlePath,
             ...refs.map(({ ref }) => ref),
-            ...(remote === null ? [] : ["--not", `--remotes=${remote}`]),
+            "--not",
+            remote === null ? "--remotes" : `--remotes=${remote}`,
           ]),
         ),
         Effect.ensuring(
