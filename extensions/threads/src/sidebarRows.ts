@@ -8,6 +8,8 @@ import {
   type EnvironmentId,
   IsoDateTime,
   isListedThreadLineage,
+  isMovedThreadId,
+  linkOriginIsFenced,
   OrchestrationV2ThreadShell,
   ProjectId,
   ProviderInstanceId,
@@ -39,6 +41,8 @@ import {
 } from "@unblock/orchestration-client-runtime/state/threadStatus";
 import * as Schema from "effect/Schema";
 
+import { moveOf, ThreadMove } from "./threadRead.ts";
+
 export const Section = Schema.Literals(["pinned", "active", "working", "snoozed", "settled"]);
 export type Section = typeof Section.Type;
 
@@ -66,6 +70,13 @@ export const Row = Schema.Struct({
   providerInstanceId: ProviderInstanceId,
   runtimeMode: OrchestrationV2ThreadShell.fields.runtimeMode,
   group: Schema.NullOr(ThreadGroup),
+  move: Schema.optional(ThreadMove),
+  arrived: Schema.optional(
+    Schema.Struct({
+      from: Schema.String.annotate({ description: "The link the thread moved here over." }),
+      fenced: Schema.Boolean,
+    }),
+  ),
 });
 export type Row = typeof Row.Type;
 
@@ -142,6 +153,7 @@ const rowOf = (
 ): Row => {
   const status = resolveThreadListRowStatus(thread);
   const working = WORKING.has(status);
+  const move = moveOf(thread.handoff);
   return {
     threadId: thread.id,
     projectId: thread.projectId,
@@ -162,6 +174,15 @@ const rowOf = (
     providerInstanceId: thread.providerInstanceId,
     runtimeMode: thread.runtimeMode,
     group: thread.group ?? null,
+    ...(move === undefined ? {} : { move }),
+    ...(thread.linkOrigin != null && isMovedThreadId(thread.id)
+      ? {
+          arrived: {
+            from: thread.linkOrigin.label,
+            fenced: linkOriginIsFenced(thread.linkOrigin),
+          },
+        }
+      : {}),
   };
 };
 

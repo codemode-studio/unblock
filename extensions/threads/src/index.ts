@@ -242,7 +242,10 @@ export default Extension.make({
       Effect.provideService(Setting.Settings, settings),
       Effect.orElseSucceed(() => []),
     );
-    const drive = yield* register(agents, linkFolders).pipe(Effect.provideContext(services));
+    const moves = yield* Handoff.moves({ folder, environmentId: machine }).pipe(
+      Effect.provideContext(services),
+    );
+    const drive = yield* register(agents, linkFolders, moves).pipe(Effect.provideContext(services));
     yield* Lifecycle.register(drive);
     yield* Composer.register(drive, agents.list).pipe(Effect.provideContext(services));
     yield* Pickers.register(drive, linkFolders).pipe(Effect.provideContext(services));

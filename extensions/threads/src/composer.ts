@@ -26,6 +26,7 @@ import {
   type Drive,
   fence,
   newId,
+  notMoved,
   notOwnAgent,
   refuse,
 } from "./commands.ts";
@@ -128,7 +129,10 @@ export const register = Effect.fnUntraced(function* (
 
   yield* Command.handle(SetModel, ({ threadId, modelSelection }, caller) =>
     Effect.gen(function* () {
-      yield* mayDrive(caller, threadId, "changing its model");
+      yield* notMoved(
+        yield* mayDrive(caller, threadId, "changing its model"),
+        "changing its model",
+      );
       yield* checkModel(modelSelection);
       return yield* dispatch({
         type: "thread.model-selection.set",
@@ -142,6 +146,7 @@ export const register = Effect.fnUntraced(function* (
   yield* Command.handle(SetAccessMode, ({ threadId, accessMode }, caller) =>
     Effect.gen(function* () {
       const thread = yield* mayDrive(caller, threadId, "changing its access mode");
+      yield* notMoved(thread, "changing its access mode");
       if (rank(accessMode) > rank(thread.runtimeMode)) {
         yield* notOwnAgent(caller, threadId, "raise the access mode of");
         if (caller.thread !== undefined) {

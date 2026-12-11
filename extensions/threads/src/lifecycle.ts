@@ -11,7 +11,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
-import { type Drive, newId, notOwnAgent, refuse } from "./commands.ts";
+import { type Drive, newId, notMoved, notOwnAgent, refuse } from "./commands.ts";
 
 type Upstream = Parameters<Drive["dispatch"]>[0];
 
@@ -121,7 +121,7 @@ const personOnly = (caller: Caller) =>
         "Only the person using Unblock marks a thread read or unread; an agent reading a thread leaves its unread state as it is.",
       );
 
-export const register = Effect.fnUntraced(function* ({ mayDrive, dispatch }: Drive) {
+export const register = Effect.fnUntraced(function* ({ mayDrive, dispatch, moves }: Drive) {
   const change = <Input extends { readonly threadId: ThreadId }>(
     command: Command.Command<Input, OrchestrationV2DispatchCommandResult>,
     rule: {
@@ -129,6 +129,10 @@ export const register = Effect.fnUntraced(function* ({ mayDrive, dispatch }: Dri
       /** What the thread's own agent may not do to it, in its refusal's words. */
       readonly notByOwnAgent?: string;
       readonly personOnly?: boolean;
+      /** Refused while the thread moves away or after it moved. */
+      readonly notWhenMoved?: boolean;
+      /** Takes the thread's subagent threads along, so none of them may be moving. */
+      readonly withFamily?: boolean;
     },
     upstream: (
       input: Input,
@@ -142,13 +146,27 @@ export const register = Effect.fnUntraced(function* ({ mayDrive, dispatch }: Dri
         if (rule.notByOwnAgent !== undefined) {
           yield* notOwnAgent(caller, input.threadId, rule.notByOwnAgent);
         }
-        yield* mayDrive(caller, input.threadId, rule.doing);
-        return yield* dispatch(yield* upstream(input, CommandId.make(newId("command")), caller));
+        const thread = yield* mayDrive(caller, input.threadId, rule.doing);
+        if (rule.notWhenMoved === true) yield* notMoved(thread, rule.doing);
+        const changed = Effect.flatMap(
+          upstream(input, CommandId.make(newId("command")), caller),
+          dispatch,
+        );
+        return rule.withFamily === true
+          ? yield* moves.family(input.threadId).pipe(
+              Effect.flatMap((family) => moves.guard(family, changed)),
+              Effect.mapError((error) =>
+                error instanceof Command.Failure
+                  ? error
+                  : new Command.Failure({ reason: error.message }),
+              ),
+            )
+          : yield* changed;
       }),
     );
   yield* change(
     Settle,
-    { doing: "settling it", notByOwnAgent: "settle" },
+    { doing: "settling it", notByOwnAgent: "settle", withFamily: true },
     ({ threadId }, commandId) => Effect.succeed({ type: "thread.settle", commandId, threadId }),
   );
   yield* change(Unsettle, { doing: "unsettling it" }, ({ threadId }, commandId) =>
@@ -195,7 +213,7 @@ export const register = Effect.fnUntraced(function* ({ mayDrive, dispatch }: Dri
   );
   yield* change(
     Rename,
-    { doing: "renaming it" },
+    { doing: "renaming it", notWhenMoved: true },
     ({ threadId, title, regenerate }, commandId, caller) =>
       title !== undefined && regenerate === undefined
         ? Effect.succeed({ type: "thread.metadata.update", commandId, threadId, title })

@@ -41,6 +41,32 @@ const runsLeftOutNote = (count: number) =>
 const TRUNCATED_NOTE =
   "Some items are cut off (`textTruncated`). For the rest, raise `maxCharsPerItem`, or read again with that `itemId` and `textOffset` set to its `nextTextOffset`.";
 
+export const ThreadMove = Schema.Struct({
+  state: Schema.Literals(["departing", "departed", "failed"]),
+  machine: Schema.String.annotate({ description: "The link the thread moves, or moved, over." }),
+  threadId: Schema.optional(
+    ThreadId.annotate({ description: "The thread it continues as there, once departed." }),
+  ),
+  error: Schema.optional(Schema.String),
+});
+export type ThreadMove = typeof ThreadMove.Type;
+
+/** Where a thread's move stands, for a list or a read; nothing while it has none. */
+export const moveOf = (
+  handoff: OrchestrationV2ThreadShell["handoff"] | null,
+): ThreadMove | undefined => {
+  switch (handoff?.state) {
+    case "departing":
+      return { state: "departing", machine: handoff.label };
+    case "departed":
+      return { state: "departed", machine: handoff.label, threadId: handoff.threadId };
+    case "failed":
+      return { state: "failed", machine: handoff.label, error: handoff.lastError };
+    default:
+      return undefined;
+  }
+};
+
 export const ThreadListItem = Schema.Struct({
   threadId: ThreadId,
   title: Schema.String,
@@ -55,6 +81,7 @@ export const ThreadListItem = Schema.Struct({
   itemCount: NonNegativeInt,
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
+  move: Schema.optional(ThreadMove),
 });
 export type ThreadListItem = typeof ThreadListItem.Type;
 
@@ -97,21 +124,25 @@ export const isSettled = (shell: OrchestrationV2ThreadShell) =>
 
 const threadStatus = (shell: OrchestrationV2ThreadShell) => shell.activityRunStatus ?? shell.status;
 
-export const listItem = (shell: OrchestrationV2ThreadShell): ThreadListItem => ({
-  threadId: shell.id,
-  title: shell.title,
-  status: threadStatus(shell),
-  latestRunId: shell.latestRunId,
-  providerInstanceId: shell.modelSelection.instanceId,
-  model: shell.modelSelection.model,
-  accessMode: shell.runtimeMode,
-  waitingForInput: shell.pendingRuntimeRequest !== null,
-  branch: shell.branch,
-  worktreePath: shell.worktreePath,
-  itemCount: shell.visibleItemCount,
-  createdAt: iso(shell.createdAt),
-  updatedAt: iso(shell.updatedAt),
-});
+export const listItem = (shell: OrchestrationV2ThreadShell): ThreadListItem => {
+  const move = moveOf(shell.handoff);
+  return {
+    threadId: shell.id,
+    title: shell.title,
+    status: threadStatus(shell),
+    latestRunId: shell.latestRunId,
+    providerInstanceId: shell.modelSelection.instanceId,
+    model: shell.modelSelection.model,
+    accessMode: shell.runtimeMode,
+    waitingForInput: shell.pendingRuntimeRequest !== null,
+    branch: shell.branch,
+    worktreePath: shell.worktreePath,
+    itemCount: shell.visibleItemCount,
+    createdAt: iso(shell.createdAt),
+    updatedAt: iso(shell.updatedAt),
+    ...(move === undefined ? {} : { move }),
+  };
+};
 
 /** Where a thread sits in threads.list: most recently updated first, then by id. */
 export interface ListKey {

@@ -2,6 +2,7 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
 import {
+  AccessLevel,
   type Caller,
   fenced,
   type LinkOrigin,
@@ -10,8 +11,10 @@ import {
 } from "@unblock/contracts/caller";
 import {
   CommandId,
+  type EnvironmentId,
   GitRefName,
   isMovedThreadId,
+  OrchestrationV2ThreadHandoff,
   OrchestratorMcpThreadImportInput,
   ProjectId,
   ProviderInstanceId,
@@ -22,14 +25,19 @@ import {
   type WorktreeSubmodules,
 } from "@unblock/orchestration-contracts";
 import * as ThreadArrivals from "@unblock/orchestration/host/ThreadArrivals";
+import * as ThreadMoves from "@unblock/orchestration/host/ThreadMoves";
+import * as ThreadWorkspaces from "@unblock/orchestration/host/ThreadWorkspaces";
+import * as ProjectionStore from "@unblock/orchestration/orchestration-v2/ProjectionStore";
 import { providerRuntimeMode } from "@unblock/orchestration/orchestration-v2/RuntimePolicy";
 import * as ProjectStore from "@unblock/orchestration/orchestration-v2/ProjectStore";
 import * as ThreadManagementService from "@unblock/orchestration/orchestration-v2/ThreadManagementService";
-import { Command } from "@unblock/sdk";
+import * as HandoffGit from "@unblock/orchestration/peer/handoff/HandoffGit";
+import * as RepositoryIdentityResolver from "@unblock/orchestration/project/RepositoryIdentityResolver";
+import { Command, Machine } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
-import { type Drive, realFolder, refuse } from "./commands.ts";
+import { atLeast, type Drive, realFolder, refuse } from "./commands.ts";
 import type * as Provider from "./Provider.ts";
 
 const hex = (length: number) =>
@@ -181,15 +189,17 @@ const Import = Command.make("threads.import", {
   output: ImportOutput,
 });
 
+const ImportCancelOutput = Schema.Union([
+  Schema.Struct({ arrived: ThreadId }),
+  Schema.Struct({ cancelled: Schema.Literal(true) }),
+]);
+
 const ImportCancel = Command.make("threads.importCancel", {
   title: "Settle a move's import",
   description: "Names the thread a move brought here, or makes sure that move is never imported.",
   ...linkOnly,
   input: Schema.Struct({ threadId: ThreadId, handoffId: HandoffId }),
-  output: Schema.Union([
-    Schema.Struct({ arrived: ThreadId }),
-    Schema.Struct({ cancelled: Schema.Literal(true) }),
-  ]),
+  output: ImportCancelOutput,
 });
 
 const Adopt = Command.make("threads.adopt", {
@@ -201,6 +211,181 @@ const Adopt = Command.make("threads.adopt", {
   input: Schema.Struct({ threadId: ThreadId }),
   output: Schema.Struct({ adopted: Schema.Boolean }),
 });
+
+export const HandoffOption = Schema.Struct({
+  machine: Schema.String.annotate({ description: "The link's name here." }),
+  label: Schema.String,
+  level: AccessLevel,
+  usable: Schema.Boolean,
+  reason: Schema.optional(Schema.String),
+  targets: Schema.Array(Target),
+  sends: Schema.String,
+  stays: Schema.String,
+});
+
+const HandoffOptions = Command.make("threads.handoffOptions", {
+  title: "Where a thread can move",
+  description:
+    "The machines this one links to and whether each can take the thread, with what moving sends and what stays. Without machine it asks no other machine; with machine it asks that one which checkouts of the thread's repository it has, which tells it the repository, agent and model.",
+  access: "read",
+  expose: ["palette", "cli", "agent"],
+  input: Schema.Struct({ threadId: ThreadId, machine: Schema.optional(Schema.String) }),
+  output: Schema.Struct({ options: Schema.Array(HandoffOption) }),
+});
+
+const HANDOFF_WAIT_DEFAULT = 30;
+
+const Handoff = Command.make("threads.handoff", {
+  title: "Move a thread to a linked machine",
+  description: `Moves a thread with its conversation and its work, committed or not, to a machine linked as machine, into its checkout of the same repository, and continues it there; the thread here then only reads and points there. Returns once it has departed or failed, or after timeoutSeconds (default ${HANDOFF_WAIT_DEFAULT}, max 300) with done false while it goes on. Read sends first with threads.handoffOptions. Refused while the thread runs a turn, and to the thread's own agent.`,
+  access: "admin",
+  expose: ["palette", "cli", "agent"],
+  input: Schema.Struct({
+    threadId: ThreadId,
+    machine: Schema.String,
+    project: Schema.optional(ProjectId),
+    timeoutSeconds: Schema.optional(
+      Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 300 })),
+    ),
+  }),
+  output: Schema.Struct({
+    handoff: OrchestrationV2ThreadHandoff,
+    done: Schema.Boolean,
+    next: Schema.String,
+    sends: Schema.String,
+  }),
+});
+
+const HandoffCancel = Command.make("threads.handoffCancel", {
+  title: "Cancel a thread's move",
+  description:
+    "Stops a thread's move and keeps it here, dismisses a failed one, or learns that it arrived. A move whose import was sent is settled by asking that machine; when it can't answer, force keeps the thread here anyway, at the risk of a second copy there.",
+  access: "write",
+  expose: ["palette", "cli", "agent"],
+  input: Schema.Struct({ threadId: ThreadId, force: Schema.optional(Schema.Boolean) }),
+  output: Schema.Struct({
+    outcome: Schema.Literals(["released", "departed", "dismissed"]),
+    threadId: Schema.optional(ThreadId),
+  }),
+});
+
+const kernelCaller: Caller = { level: "full-access", who: "kernel" };
+
+const callError = (error: {
+  readonly _tag: string;
+  readonly message: string;
+  readonly reason?: unknown;
+  readonly detail?: unknown;
+}): ThreadMoves.CallError => {
+  switch (error._tag) {
+    case "CallNotSent":
+      return new ThreadMoves.NotSent({
+        reason: error.message,
+        transient: error.reason === "unreachable" || error.reason === "busy",
+      });
+    case "CallRefused":
+      return new ThreadMoves.Refused({ reason: error.message });
+    case "CallFailed":
+      return new ThreadMoves.Refused({
+        reason: typeof error.detail === "string" ? error.detail : error.message,
+      });
+    case "CallOutcomeUnknown":
+    case "AnswerTooLarge":
+      return new ThreadMoves.Unknown({ reason: error.message });
+    default:
+      return new ThreadMoves.NotSent({ reason: error.message, transient: false });
+  }
+};
+
+/** The other machine through its link, called by this machine's kernel at full access. */
+const destinationOver = (links: Machine.Links["Service"]): ThreadMoves.Destination => {
+  const call = <A>(machine: string, command: string, input: unknown, output: Schema.Decoder<A>) =>
+    links.call(machine, { command, input, caller: kernelCaller }).pipe(
+      Effect.mapError(callError),
+      Effect.flatMap((raw) =>
+        Schema.decodeUnknownEffect(output)(raw).pipe(
+          Effect.mapError(
+            () =>
+              new ThreadMoves.Unknown({
+                reason: `${command} answered with something this machine doesn't read.`,
+              }),
+          ),
+        ),
+      ),
+    );
+  return {
+    links: links.list.pipe(
+      Effect.map((all) =>
+        all.map((link) => ({
+          name: link.name,
+          machine: link.machine,
+          label: link.label,
+          level: link.level,
+          ...(link.status === "expired" || link.ended !== undefined
+            ? { problem: link.problem ?? `The link to ${link.name} ended.` }
+            : {}),
+        })),
+      ),
+      Effect.mapError(callError),
+    ),
+    targets: (machine, input) => call(machine, "threads.importTargets", input, TargetsOutput),
+    uploadBegin: (machine, input) => call(machine, "threads.uploadBegin", input, UploadState),
+    uploadChunk: (machine, input) =>
+      call(machine, "threads.uploadChunk", input, Schema.Struct({ missing: Schema.Int })),
+    uploadFinish: (machine, input) => call(machine, "threads.uploadFinish", input, UploadState),
+    uploadCancel: (machine, input) => call(machine, "threads.uploadCancel", input, Schema.Unknown),
+    importThread: (machine, input) => call(machine, "threads.import", input, ImportOutput),
+    importCancel: (machine, input) =>
+      call(machine, "threads.importCancel", input, ImportCancelOutput),
+  };
+};
+
+/** Moves of this machine's threads to the machines it links to. */
+export const moves = Effect.fnUntraced(function* (options: {
+  readonly folder: string;
+  readonly environmentId: EnvironmentId;
+}) {
+  const links = yield* Machine.Links;
+  return yield* ThreadMoves.make({
+    threads: ThreadMoves.threadsFrom({
+      threads: yield* ThreadManagementService.ThreadManagementService,
+      projections: yield* ProjectionStore.ProjectionStoreV2,
+      workspaces: yield* ThreadWorkspaces.ThreadWorkspaces,
+      git: yield* HandoffGit.HandoffGit,
+      identities: yield* RepositoryIdentityResolver.RepositoryIdentityResolver,
+    }),
+    destination: destinationOver(links),
+    outbox: ThreadMoves.diskOutbox(NodePath.join(options.folder, "handoff", "outgoing")),
+    environmentId: options.environmentId,
+  });
+});
+
+/** A thread's own agent, or one of its subagents, never moves it. */
+const notFromItsAgents = (caller: Caller, threadId: ThreadId, family: ReadonlyArray<ThreadId>) =>
+  caller.thread !== undefined && family.some((member) => member === caller.thread)
+    ? refuse(
+        `A thread's agent can't move its own thread. Ask the user to move it: \`un run threads.handoff --input '{"threadId":"${threadId}","machine":"<machine>"}'\`.`,
+      )
+    : caller.origin !== undefined || caller.device !== undefined
+      ? refuse(
+          "Moving a thread is done on the machine that holds it, not through a link or a paired device.",
+        )
+      : Effect.void;
+
+const nextAfterMove = (handoff: ThreadMoves.Handoff) => {
+  switch (handoff.state) {
+    case "departed":
+      return `This thread continues on ${handoff.label} as ${handoff.threadId}: wait there with machines.call threads.wait.`;
+    case "departing":
+      return handoff.confirmingImport === true
+        ? `The move waits for ${handoff.label} to confirm it. Call threads.wait on this thread to learn when it departs, or threads.handoffCancel to settle it.`
+        : `The move goes on. Call threads.wait on this thread to learn when it departs.`;
+    case "failed":
+      return `The move to ${handoff.label} failed: ${handoff.lastError} The thread stays here.`;
+    case "pending":
+      return "The move waits for the thread's turn to end.";
+  }
+};
 
 interface Agents {
   readonly list: Effect.Effect<ReadonlyArray<Provider.Descriptor>>;
@@ -446,6 +631,43 @@ export const register = Effect.fnUntraced(function* (options: {
         threadId,
       });
       return { adopted: true };
+    }),
+  );
+
+  const { moves: moving } = drive;
+
+  yield* Command.handle(HandoffOptions, ({ threadId, machine }) =>
+    moving.handoffOptions({ threadId, ...(machine === undefined ? {} : { machine }) }).pipe(
+      Effect.map((found) => ({ options: found })),
+      Effect.mapError(explain),
+    ),
+  );
+
+  yield* Command.handle(Handoff, ({ threadId, machine, project, timeoutSeconds }, caller) =>
+    Effect.gen(function* () {
+      yield* notFromItsAgents(caller, threadId, yield* moving.family(threadId));
+      const { handoffId, sends } = yield* moving
+        .start({ threadId, machine, project })
+        .pipe(Effect.mapError(explain));
+      const handoff = yield* moving
+        .settled(threadId, handoffId, timeoutSeconds ?? HANDOFF_WAIT_DEFAULT)
+        .pipe(Effect.mapError(explain));
+      if (handoff === null || handoff.handoffId !== handoffId) {
+        return yield* refuse("The move was cancelled.");
+      }
+      if (handoff.state === "failed") return yield* refuse(handoff.lastError);
+      return { handoff, done: handoff.state !== "departing", next: nextAfterMove(handoff), sends };
+    }),
+  );
+
+  yield* Command.handle(HandoffCancel, ({ threadId, force }, caller) =>
+    Effect.gen(function* () {
+      yield* notFromItsAgents(caller, threadId, yield* moving.family(threadId));
+      const thread = yield* drive.mayDrive(caller, threadId, "cancelling its move");
+      if (thread.handoff?.state === "departing") {
+        yield* atLeast(caller, "full-access", "Cancelling a move in flight");
+      }
+      return yield* moving.cancel({ threadId, force }).pipe(Effect.mapError(explain));
     }),
   );
 });

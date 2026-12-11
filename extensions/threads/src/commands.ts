@@ -30,6 +30,7 @@ import {
 } from "@unblock/orchestration-contracts";
 import { deriveThreadTitleSeed } from "@unblock/orchestration-client-runtime/operations/threadTitle";
 import * as CheckpointDiffQuery from "@unblock/orchestration/checkpointing/CheckpointDiffQuery";
+import type * as ThreadMoves from "@unblock/orchestration/host/ThreadMoves";
 import * as ThreadWorkspaces from "@unblock/orchestration/host/ThreadWorkspaces";
 import * as ProjectionStore from "@unblock/orchestration/orchestration-v2/ProjectionStore";
 import * as ThreadManagementService from "@unblock/orchestration/orchestration-v2/ThreadManagementService";
@@ -328,13 +329,18 @@ const Wait = Command.make("threads.wait", {
     pendingRequestIds: Schema.Array(RuntimeRequestId),
     sequence: NonNegativeInt,
     next: Schema.String,
+    move: Schema.optional(ThreadRead.ThreadMove),
   }),
 });
 
 const STILL_WORKING = new Set(["preparing", "queued", "starting", "running"]);
 
-/** Whether a thread has stopped needing to be waited on: its run is over, or it waits for a person. */
+/**
+ * Whether a thread has stopped needing to be waited on: its run is over, it waits for a person,
+ * or its move has departed or failed.
+ */
 const doneWaiting = (shell: OrchestrationV2ThreadShell) => {
+  if (shell.handoff?.state === "departing") return false;
   const { status, waitingForInput } = ThreadRead.listItem(shell);
   return waitingForInput || !STILL_WORKING.has(status);
 };
@@ -348,14 +354,21 @@ const nextAfterWait = (wait: {
   readonly timedOut: boolean;
   readonly waitingForInput: boolean;
   readonly sequence: number;
+  readonly move?: ThreadRead.ThreadMove | undefined;
 }) =>
-  wait.waitingForInput
-    ? "It waits for a person: read the request with threads.read, then answer it with threads.respond and an id from pendingRequestIds."
-    : wait.timedOut
-      ? `Still ${wait.status}. Call threads.wait again with afterSequence ${wait.sequence}; don't poll threads.read in between.`
-      : wait.status === "idle"
-        ? "The thread has no run to wait for. Start one with threads.send."
-        : `The run is ${wait.status}. Read what it did with threads.read.`;
+  wait.move?.state === "departed"
+    ? `This thread continues on ${wait.move.machine} as ${wait.move.threadId}: wait there with machines.call threads.wait.`
+    : wait.move?.state === "departing" && wait.timedOut
+      ? `Still moving to ${wait.move.machine}. Call threads.wait again with afterSequence ${wait.sequence}.`
+      : wait.move?.state === "failed" && !STILL_WORKING.has(wait.status)
+        ? `The move to ${wait.move.machine} failed: ${wait.move.error} The thread stays here; threads.handoffCancel dismisses the failure.`
+        : wait.waitingForInput
+          ? "It waits for a person: read the request with threads.read, then answer it with threads.respond and an id from pendingRequestIds."
+          : wait.timedOut
+            ? `Still ${wait.status}. Call threads.wait again with afterSequence ${wait.sequence}; don't poll threads.read in between.`
+            : wait.status === "idle"
+              ? "The thread has no run to wait for. Start one with threads.send."
+              : `The run is ${wait.status}. Read what it did with threads.read.`;
 
 const Get = Command.make("threads.get", {
   title: "Read a thread in full",
@@ -407,6 +420,20 @@ export const fence = (
   Fence.sees(caller, thread) || caller.origin === undefined
     ? Effect.void
     : refuse(Fence.notStartedBy(caller.origin, threadId));
+
+type Handoff = NonNullable<OrchestrationV2ThreadShell["handoff"]>;
+
+/** A thread moving away, or moved, only reads here. */
+export const notMoved = (thread: { readonly handoff?: Handoff | undefined }, doing: string) =>
+  thread.handoff?.state === "departed"
+    ? refuse(
+        `This thread moved to ${thread.handoff.label}, where it continues as ${thread.handoff.threadId}, so it only reads here and ${doing} is refused. Continue it there with machines.call, machine ${thread.handoff.label}.`,
+      )
+    : thread.handoff?.state === "departing"
+      ? refuse(
+          `This thread is moving to ${thread.handoff.label}, so it only reads here and ${doing} is refused. Wait for the move with threads.wait, or cancel it with threads.handoffCancel.`,
+        )
+      : Effect.void;
 
 export const notOwnAgent = (caller: Caller, threadId: ThreadId, doing: string) =>
   caller.thread === threadId
@@ -498,6 +525,7 @@ export type Drive = Effect.Success<ReturnType<typeof register>>;
 export const register = Effect.fnUntraced(function* (
   agents: Agents,
   linkFolders: Effect.Effect<ReadonlyArray<string>>,
+  moves: ThreadMoves.ThreadMoves,
 ) {
   const failure = (cause: unknown) =>
     new Command.Failure({
@@ -750,6 +778,7 @@ export const register = Effect.fnUntraced(function* (
     Effect.gen(function* () {
       const threadId = yield* threadOf(caller, input.threadId);
       const thread = yield* mayDrive(caller, threadId, "sending to it");
+      yield* notMoved(thread, "sending to it");
       if (caller.origin !== undefined) {
         yield* underLinkCaps(caller.origin, { except: threadId, starting: false });
       }
@@ -830,9 +859,10 @@ export const register = Effect.fnUntraced(function* (
   yield* Command.handle(Respond, ({ threadId: named, ...input }, caller) =>
     Effect.gen(function* () {
       const threadId = yield* threadOf(caller, named);
-      yield* caller.thread === threadId
+      const thread = yield* caller.thread === threadId
         ? refuse(`An agent cannot answer its own thread's requests; the person using Unblock does.`)
         : mayDrive(caller, threadId, "answering its requests");
+      yield* notMoved(thread, "answering its requests");
       return yield* dispatch({
         type: "runtime-request.respond",
         commandId: CommandId.make(newId("command")),
@@ -974,9 +1004,15 @@ export const register = Effect.fnUntraced(function* (
         doneWaiting(first) && changedAfter(afterSequence, start)
           ? Option.some(first)
           : yield* Stream.mergeAll(
-              (["run.updated", "runtime-request.updated", "thread.deleted"] as const).map(
-                (eventType) =>
-                  threads.streamStoredEventsFrom({ threadId, afterSequence: start, eventType }),
+              (
+                [
+                  "run.updated",
+                  "runtime-request.updated",
+                  "thread.deleted",
+                  "thread.metadata-updated",
+                ] as const
+              ).map((eventType) =>
+                threads.streamStoredEventsFrom({ threadId, afterSequence: start, eventType }),
               ),
               { concurrency: "unbounded" },
             ).pipe(
@@ -1010,6 +1046,7 @@ export const register = Effect.fnUntraced(function* (
         pendingRequestIds,
         sequence,
         next: nextAfterWait({ ...item, timedOut, sequence }),
+        ...(item.move === undefined ? {} : { move: item.move }),
       };
     }),
   );
@@ -1057,6 +1094,7 @@ export const register = Effect.fnUntraced(function* (
     Effect.gen(function* () {
       yield* notOwnAgent(caller, threadId, "roll back");
       const thread = yield* mayDrive(caller, threadId, "rolling it back");
+      yield* notMoved(thread, "rolling it back");
       if (!(yield* workspaces.ownsWorktree(thread))) {
         return yield* refuse(
           `Thread ${threadId} works in its project folder, not in a worktree Unblock made for it, so its files cannot be rolled back.`,
@@ -1081,6 +1119,7 @@ export const register = Effect.fnUntraced(function* (
       });
       return { sequence, beforeRollback };
     }).pipe(
+      (rollback) => moves.guard([threadId], rollback),
       Effect.mapError((error) => (error instanceof Command.Failure ? error : explain(error))),
     ),
   );
@@ -1126,7 +1165,16 @@ export const register = Effect.fnUntraced(function* (
     Effect.gen(function* () {
       yield* notOwnAgent(caller, threadId, "delete");
       const thread = yield* mayDrive(caller, threadId, "deleting it");
-      const planRemoval = workspaces.planRemoval({ threadId, discardChanges });
+      const moved = thread.handoff?.state === "departed" ? thread.handoff : undefined;
+      const planRemoval = workspaces.planRemoval({ threadId, discardChanges }).pipe(
+        Effect.mapError((error) =>
+          moved === undefined
+            ? error
+            : new Command.Failure({
+                reason: `This thread moved to ${moved.label} with its work, and deleting it here removes the copy kept here. ${error.message}`,
+              }),
+        ),
+      );
       const owned = (yield* workspaces.ownsWorktree(thread)) ? yield* planRemoval : null;
       const stopped =
         owned === null
@@ -1183,6 +1231,8 @@ export const register = Effect.fnUntraced(function* (
         },
       };
     }).pipe(
+      (deletion) =>
+        Effect.flatMap(moves.family(threadId), (family) => moves.guard(family, deletion)),
       Effect.mapError((error) => (error instanceof Command.Failure ? error : explain(error))),
     ),
   );
@@ -1195,5 +1245,6 @@ export const register = Effect.fnUntraced(function* (
     linkFolder,
     linkRepository,
     underLinkCaps,
+    moves,
   };
 });
