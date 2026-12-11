@@ -45,7 +45,7 @@ const thread = (title: string, runCount: number) =>
     createdAt: AT,
     updatedAt: AT,
     agentFolder: "/home/me/.un/worktrees/thread-1",
-    archived: false,
+    settled: false,
     activeRunId: null,
     runCount,
   });

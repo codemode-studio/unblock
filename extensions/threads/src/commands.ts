@@ -199,10 +199,10 @@ const Delete = Command.make("threads.delete", {
   }),
 });
 
-const Archive = Command.make("threads.archive", {
-  title: "Archive a thread",
+const Settle = Command.make("threads.settle", {
+  title: "Settle a thread",
   description:
-    "Moves a thread out of threads.list into the archived threads, keeping its history and worktree. Refused while a run of it has not finished; threads.unarchive brings it back.",
+    "Marks a thread done: it leaves threads.list for threads.list with settled true, keeping its history and worktree. Refused while it runs, has a queued message or waits on an approval or question; threads.unsettle brings it back.",
   access: "write",
   expose: ["palette", "cli", "agent"],
   acceptsLinks: true,
@@ -210,9 +210,9 @@ const Archive = Command.make("threads.archive", {
   output: OrchestrationV2DispatchCommandResult,
 });
 
-const Unarchive = Command.make("threads.unarchive", {
-  title: "Unarchive a thread",
-  description: "Brings an archived thread back into threads.list.",
+const Unsettle = Command.make("threads.unsettle", {
+  title: "Unsettle a thread",
+  description: "Brings a settled thread back into threads.list.",
   access: "write",
   expose: ["palette", "cli", "agent"],
   acceptsLinks: true,
@@ -278,12 +278,12 @@ const Respond = Command.make("threads.respond", {
 const List = Command.make("threads.list", {
   title: "List threads",
   description:
-    "Lists the threads, most recently updated first, with whether each waits for input; archived true lists the archived ones instead. Page with cursor; read one with threads.read.",
+    "Lists the threads that are not settled, most recently updated first, with whether each waits for input; settled true lists the settled ones instead. Page with cursor; read one with threads.read.",
   access: "read",
   expose: ["palette", "cli", "agent"],
   acceptsLinks: true,
   input: Schema.Struct({
-    archived: Schema.optional(Schema.Boolean),
+    settled: Schema.optional(Schema.Boolean),
     cursor: Schema.optional(
       Schema.String.annotate({ description: "nextCursor of the last page." }),
     ),
@@ -347,7 +347,7 @@ const Wait = Command.make("threads.wait", {
 const STILL_WORKING = new Set(["preparing", "queued", "starting", "running"]);
 
 /** Whether a thread has stopped needing to be waited on: its run is over, or it waits for a person. */
-const settled = (shell: OrchestrationV2ThreadShell) => {
+const doneWaiting = (shell: OrchestrationV2ThreadShell) => {
   const { status, waitingForInput } = ThreadRead.listItem(shell);
   return waitingForInput || !STILL_WORKING.has(status);
 };
@@ -542,7 +542,7 @@ export const register = Effect.fnUntraced(function* (
     threadRecord(threadId).pipe(Effect.tap((thread) => fence(caller, threadId, thread)));
   /**
    * At most RUNNING_PER_LINK threads a link started have a run in progress, besides `except`,
-   * and with `starting`, fewer than KEPT_PER_LINK of them exist, archived or not.
+   * and with `starting`, fewer than KEPT_PER_LINK of them exist, settled or not.
    */
   const underLinkCaps = (origin: LinkOrigin, options: { except?: ThreadId; starting: boolean }) =>
     threads.getShellSnapshot().pipe(
@@ -553,14 +553,12 @@ export const register = Effect.fnUntraced(function* (
         );
         if (options.starting && started.length >= KEPT_PER_LINK) {
           return refuse(
-            `${KEPT_PER_LINK} threads started through ${origin.label}'s link are kept on the machine this ran on, archived ones included, so nothing was started. Its owner can delete them there.`,
+            `${KEPT_PER_LINK} threads started through ${origin.label}'s link are kept on the machine this ran on, settled ones included, so nothing was started. Its owner can delete them there.`,
           );
         }
         return started.filter(
           (shell) =>
-            shell.archivedAt === null &&
-            shell.id !== options.except &&
-            IN_PROGRESS.has(ThreadRead.listItem(shell).status),
+            shell.id !== options.except && IN_PROGRESS.has(ThreadRead.listItem(shell).status),
         ).length >= RUNNING_PER_LINK
           ? refuse(
               `${RUNNING_PER_LINK} threads started through ${origin.label}'s link are running on the machine this ran on, so nothing was started. Wait for one to finish.`,
@@ -749,16 +747,15 @@ export const register = Effect.fnUntraced(function* (
 
   yield* Command.handle(
     List,
-    ({ archived, cursor, limit = ThreadRead.DEFAULT_LIST_LIMIT }, caller) =>
+    ({ settled = false, cursor, limit = ThreadRead.DEFAULT_LIST_LIMIT }, caller) =>
       Effect.gen(function* () {
         const after = cursor === undefined ? undefined : ThreadRead.decodeListCursor(cursor);
         if (after === null) return yield* refuse("That cursor is not one threads.list gave.");
         const snapshot = yield* threads
-          .getShellSnapshot({ location: archived === true ? "archive" : "active" })
+          .getShellSnapshot({ location: "active" })
           .pipe(Effect.mapError(failure));
-        const shells = archived === true ? snapshot.archivedThreads : snapshot.threads;
-        const newestFirst = shells
-          .filter((shell) => Fence.sees(caller, shell))
+        const newestFirst = snapshot.threads
+          .filter((shell) => ThreadRead.isSettled(shell) === settled && Fence.sees(caller, shell))
           .map((shell) => ({ shell, key: ThreadRead.listKey(shell) }))
           .toSorted((left, right) => ThreadRead.compareListKeys(left.key, right.key));
         const rest =
@@ -877,7 +874,7 @@ export const register = Effect.fnUntraced(function* (
       yield* fence(caller, threadId, first);
       const seconds = Math.min(WAIT_MAX_SECONDS, timeoutSeconds ?? WAIT_DEFAULT_SECONDS);
       const waited =
-        settled(first) && changedAfter(afterSequence, start)
+        doneWaiting(first) && changedAfter(afterSequence, start)
           ? Option.some(first)
           : yield* Stream.mergeAll(
               (["run.updated", "runtime-request.updated", "thread.deleted"] as const).map(
@@ -888,7 +885,7 @@ export const register = Effect.fnUntraced(function* (
             ).pipe(
               Stream.mapError(failure),
               Stream.mapEffect(() => shellNow),
-              Stream.filter(settled),
+              Stream.filter(doneWaiting),
               Stream.runHead,
               Effect.timeoutOption(`${seconds} seconds`),
               Effect.map(Option.flatten),
@@ -896,7 +893,7 @@ export const register = Effect.fnUntraced(function* (
       const shell = Option.isSome(waited) ? waited.value : yield* shellNow;
       const sequence = yield* sequenceNow;
       const item = ThreadRead.listItem(shell);
-      const timedOut = !(settled(shell) && changedAfter(afterSequence, sequence));
+      const timedOut = !(doneWaiting(shell) && changedAfter(afterSequence, sequence));
       const pendingRequestIds = item.waitingForInput
         ? (yield* threads
             .getProjectThreadRecords(
@@ -1104,26 +1101,26 @@ export const register = Effect.fnUntraced(function* (
       ),
   );
 
-  yield* Command.handle(Archive, ({ threadId }, caller) =>
+  yield* Command.handle(Settle, ({ threadId }, caller) =>
     Effect.gen(function* () {
-      yield* notOwnAgent(caller, threadId, "archive");
-      yield* mayDrive(caller, threadId, "archiving it");
-      yield* workspaces.refuseWhileRunning(threadId, "archiving it").pipe(Effect.mapError(explain));
+      yield* notOwnAgent(caller, threadId, "settle");
+      yield* mayDrive(caller, threadId, "settling it");
       return yield* dispatch({
-        type: "thread.archive",
+        type: "thread.settle",
         commandId: CommandId.make(newId("command")),
         threadId,
       });
     }),
   );
 
-  yield* Command.handle(Unarchive, ({ threadId }, caller) =>
-    mayDrive(caller, threadId, "unarchiving it").pipe(
+  yield* Command.handle(Unsettle, ({ threadId }, caller) =>
+    mayDrive(caller, threadId, "unsettling it").pipe(
       Effect.andThen(
         dispatch({
-          type: "thread.unarchive",
+          type: "thread.unsettle",
           commandId: CommandId.make(newId("command")),
           threadId,
+          reason: "user",
         }),
       ),
     ),

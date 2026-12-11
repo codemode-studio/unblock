@@ -515,8 +515,8 @@ describe("work from a link", () => {
               decision: "accept",
             }),
             rollback: yield* refused("threads.rollback", { threadId: other, turn: 0 }),
-            archive: yield* refused("threads.archive", { threadId: other }),
-            unarchive: yield* refused("threads.unarchive", { threadId: other }),
+            settle: yield* refused("threads.settle", { threadId: other }),
+            unsettle: yield* refused("threads.unsettle", { threadId: other }),
             removeWorktree: yield* refused("threads.removeWorktree", { threadId: other }),
             delete: yield* refused("threads.delete", { threadId: other }),
             stream: yield* why(a.firstOf("threads.thread", { threadId: person })),
@@ -590,8 +590,12 @@ describe("work from a link", () => {
           const interrupted = yield* a.call<{ status: string }>("threads.interrupt", {
             threadId: own,
           });
-          yield* a.call("threads.archive", { threadId: own });
-          yield* a.call("threads.unarchive", { threadId: own });
+          yield* a.call("threads.settle", { threadId: own });
+          const settled = yield* a.call<{ threads: ReadonlyArray<{ threadId: string }> }>(
+            "threads.list",
+            { settled: true, limit: 100 },
+          );
+          yield* a.call("threads.unsettle", { threadId: own });
           yield* a.call("threads.rollback", { threadId: own, turn: 0 });
           yield* a.call("threads.removeWorktree", { threadId: own, discardChanges: true });
           yield* a.call("threads.delete", { threadId: own });
@@ -609,6 +613,7 @@ describe("work from a link", () => {
             other,
             own,
             listed: listed.threads.map((thread) => thread.threadId),
+            settled: settled.threads.map((thread) => thread.threadId),
             worktrees: worktrees.map((entry) => entry.threadIds),
             shell: {
               threads: snapshot.snapshot.threads.map((thread) => thread.id),
@@ -648,13 +653,14 @@ describe("work from a link", () => {
           respond: fence(person),
           respondRequest: expect.stringContaining("was not found"),
           rollback: fence(other),
-          archive: fence(other),
-          unarchive: fence(other),
+          settle: fence(other),
+          unsettle: fence(other),
           removeWorktree: fence(other),
           delete: fence(other),
           stream: fence(person),
         },
         listed: [own],
+        settled: [own],
         worktrees: [[own]],
         shell: {
           threads: [own],
@@ -855,7 +861,7 @@ describe("work from a link", () => {
   );
 
   it(
-    "refuses a thirty-third thread from one link, even at full access and with one archived, until one is deleted",
+    "refuses a thirty-third thread from one link, even at full access and with one settled, until one is deleted",
     SLOW,
     async () => {
       const result = await run(
@@ -870,16 +876,16 @@ describe("work from a link", () => {
             Effect.map(create, ({ threadId }) => threadId),
           );
           const thirtyThird = yield* why(create);
-          yield* link.call("threads.archive", { threadId: threads[0] });
-          const afterArchive = yield* why(create);
+          yield* link.call("threads.settle", { threadId: threads[0] });
+          const afterSettle = yield* why(create);
           yield* link.call("threads.delete", { threadId: threads[0] });
           const afterDelete = yield* create;
-          return { thirtyThird, afterArchive, afterDelete: afterDelete.threadId !== undefined };
+          return { thirtyThird, afterSettle, afterDelete: afterDelete.threadId !== undefined };
         }),
       );
       const kept =
-        "32 threads started through bot-box-kept's link are kept on the machine this ran on, archived ones included, so nothing was started. Its owner can delete them there.";
-      expect(result).toEqual({ thirtyThird: kept, afterArchive: kept, afterDelete: true });
+        "32 threads started through bot-box-kept's link are kept on the machine this ran on, settled ones included, so nothing was started. Its owner can delete them there.";
+      expect(result).toEqual({ thirtyThird: kept, afterSettle: kept, afterDelete: true });
     },
   );
 });

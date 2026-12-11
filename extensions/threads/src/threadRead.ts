@@ -64,7 +64,10 @@ export const ThreadDetail = Schema.Struct({
     description:
       "The folder the agent works in: worktreePath, or the folder inside it the thread was started on.",
   }),
-  archived: Schema.Boolean,
+  settled: Schema.Boolean.annotate({
+    description:
+      "Done: threads.list leaves it out unless settled is true; threads.unsettle brings it back.",
+  }),
   activeRunId: Schema.NullOr(RunId),
   runCount: NonNegativeInt,
   pendingRequestIds: Schema.optional(
@@ -87,6 +90,10 @@ export const ThreadReadResult = Schema.Struct({
 export type ThreadReadResult = typeof ThreadReadResult.Type;
 
 const iso = (dateTime: DateTime.Utc) => DateTime.formatIso(dateTime);
+
+/** Upstream's rule for a settled thread, as its unsettled-only shell query reads it. */
+export const isSettled = (shell: OrchestrationV2ThreadShell) =>
+  shell.settledOverride === "settled" || shell.settledAt !== null;
 
 const threadStatus = (shell: OrchestrationV2ThreadShell) => shell.activityRunStatus ?? shell.status;
 
@@ -141,7 +148,7 @@ export const threadDetail = (input: {
 }): ThreadDetail => ({
   ...listItem(input.shell),
   agentFolder: input.agentFolder,
-  archived: input.shell.archivedAt !== null,
+  settled: isSettled(input.shell),
   activeRunId: input.shell.activeRunId,
   runCount: input.runCount,
   ...(input.pendingRequestIds.length === 0 ? {} : { pendingRequestIds: input.pendingRequestIds }),

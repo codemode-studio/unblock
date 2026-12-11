@@ -821,7 +821,6 @@ describe("the threads extension", () => {
           author: { createdBy: written?.createdBy, creationSource: written?.creationSource },
         }).toEqual({
           tools: [
-            "threads_archive",
             "threads_create",
             "threads_delete",
             "threads_diff",
@@ -833,7 +832,8 @@ describe("the threads extension", () => {
             "threads_respond",
             "threads_rollback",
             "threads_send",
-            "threads_unarchive",
+            "threads_settle",
+            "threads_unsettle",
             "threads_wait",
             "threads_worktrees",
           ],
@@ -1521,10 +1521,10 @@ const submoduleFiles = (created: Created) =>
     .filter((name) => name !== ".git")
     .toSorted();
 
-const listed = (archived: boolean) =>
+const listed = (settled: boolean) =>
   Effect.map(
     invoke<{ threads: ReadonlyArray<{ threadId: string }> }>("threads.list", {
-      archived,
+      ...(settled ? { settled } : {}),
       limit: 100,
     }),
     ({ threads }) => threads.map((thread) => thread.threadId),
@@ -2081,7 +2081,51 @@ describe("a thread in a Git repository", () => {
   );
 
   it(
-    "archives and unarchives a thread, and deletes one keeping its worktree, removing it when asked, refusing to lose work before anything is deleted, and keeping a worktree another thread works in",
+    "settles a thread out of threads.list and unsettles it back, refusing while its run is unfinished",
+    SLOW,
+    async () => {
+      const result = await run(
+        Effect.gen(function* () {
+          const threadId = yield* createThread;
+          const thread = yield* watchThread(threadId);
+          yield* send(threadId, "Work");
+          const turn = yield* nextTurn;
+          const whileRunning = yield* refusalOf(invoke("threads.settle", { threadId }));
+          yield* complete(turn.turn);
+          yield* thread.waitFor(runEnded(turn.runId, "completed"));
+          const settledOf = Effect.map(
+            invoke<{ thread: { settled: boolean } }>("threads.read", { threadId }),
+            (detail) => detail.thread.settled,
+          );
+          const before = yield* settledOf;
+          yield* invoke("threads.settle", { threadId });
+          const settled = {
+            active: (yield* listed(false)).includes(threadId),
+            settled: (yield* listed(true)).includes(threadId),
+            read: yield* settledOf,
+          };
+          yield* invoke("threads.unsettle", { threadId });
+          const unsettled = {
+            active: (yield* listed(false)).includes(threadId),
+            settled: (yield* listed(true)).includes(threadId),
+            read: yield* settledOf,
+          };
+          return { threadId, whileRunning, before, settled, unsettled };
+        }),
+      );
+
+      expect(result).toEqual({
+        threadId: result.threadId,
+        whileRunning: `Thread ${result.threadId} is still running. Stop it before settling.`,
+        before: false,
+        settled: { active: false, settled: true, read: true },
+        unsettled: { active: true, settled: false, read: false },
+      });
+    },
+  );
+
+  it(
+    "deletes a thread keeping its worktree, removing it when asked, refusing to lose work before anything is deleted, and keeping a worktree another thread works in",
     SLOW,
     async () => {
       const scratch = scratchRepository("delete");
@@ -2091,17 +2135,6 @@ describe("a thread in a Git repository", () => {
           const edited = yield* createIn(scratch.repo);
           const thread = yield* watchThread(edited.threadId);
           yield* turnWriting(thread, edited.threadId, 1, { "notes.txt": "one\n" });
-
-          yield* invoke("threads.archive", { threadId: edited.threadId });
-          const archived = {
-            active: (yield* listed(false)).includes(edited.threadId),
-            archived: (yield* listed(true)).includes(edited.threadId),
-            read: (yield* invoke<{ thread: { archived: boolean } }>("threads.read", {
-              threadId: edited.threadId,
-            })).thread.archived,
-          };
-          yield* invoke("threads.unarchive", { threadId: edited.threadId });
-          const unarchived = (yield* listed(false)).includes(edited.threadId);
 
           const refused = yield* refusalOf(deleteThread(edited.threadId, true));
           const afterRefusal = {
@@ -2126,8 +2159,6 @@ describe("a thread in a Git repository", () => {
           const cleanDeleted = yield* deleteThread(clean.threadId, true);
           return {
             edited,
-            archived,
-            unarchived,
             refused,
             afterRefusal,
             inside: inside.threadId,
@@ -2156,8 +2187,6 @@ describe("a thread in a Git repository", () => {
         },
         refs: scratch.checkpointRefs(),
       }).toEqual({
-        archived: { active: false, archived: true, read: true },
-        unarchived: true,
         refused: `The worktree of thread ${result.edited.threadId} has changes that are not committed. Commit them, or pass discardChanges to remove them with it.`,
         afterRefusal: { thread: result.edited.threadId, refs: 2 },
         inside: result.inside,
@@ -2206,7 +2235,7 @@ describe("a thread in a Git repository", () => {
   );
 
   it(
-    "never lets a thread's agent delete or archive its own thread or act on another, nor anyone delete or archive a thread above their level",
+    "never lets a thread's agent delete or settle its own thread or act on another, nor anyone delete or settle a thread above their level",
     SLOW,
     async () => {
       const other = await run(createThread);
@@ -2223,10 +2252,10 @@ describe("a thread in a Git repository", () => {
       try {
         const result = {
           ownDelete: await ownAgent.call("threads_delete", { threadId: own.threadId }),
-          ownArchive: await ownAgent.call("threads_archive", { threadId: own.threadId }),
+          ownSettle: await ownAgent.call("threads_settle", { threadId: own.threadId }),
           otherDelete: await ownAgent.call("threads_delete", { threadId: other }),
           lowerDelete: await lower.call("threads_delete", { threadId: other }),
-          lowerArchive: await lower.call("threads_archive", { threadId: other }),
+          lowerSettle: await lower.call("threads_settle", { threadId: other }),
           stillListed: await run(
             Effect.map(
               invoke<{ threads: ReadonlyArray<{ threadId: string }> }>("threads.list", {
@@ -2250,8 +2279,8 @@ describe("a thread in a Git repository", () => {
             text: "threads.delete failed: A thread's agent cannot delete its own thread; the person using Unblock does.",
             isError: true,
           },
-          ownArchive: {
-            text: "threads.archive failed: A thread's agent cannot archive its own thread; the person using Unblock does.",
+          ownSettle: {
+            text: "threads.settle failed: A thread's agent cannot settle its own thread; the person using Unblock does.",
             isError: true,
           },
           otherDelete: {
@@ -2262,8 +2291,8 @@ describe("a thread in a Git repository", () => {
             text: `threads.delete failed: Thread ${other} runs at full-access, so deleting it needs the full-access level; this caller has auto.`,
             isError: true,
           },
-          lowerArchive: {
-            text: `threads.archive failed: Thread ${other} runs at full-access, so archiving it needs the full-access level; this caller has auto.`,
+          lowerSettle: {
+            text: `threads.settle failed: Thread ${other} runs at full-access, so settling it needs the full-access level; this caller has auto.`,
             isError: true,
           },
           stillListed: true,
