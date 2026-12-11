@@ -1993,7 +1993,7 @@ describe("a thread in a Git repository", () => {
   );
 
   it(
-    "refuses to roll back or delete a thread while a run works in its worktree, and never lets a thread's own agent roll back, delete or remove a worktree by path",
+    "refuses to roll back a thread while a run works in its worktree, refuses to delete it for its changes before stopping the run, and never lets a thread's own agent roll back, delete or remove a worktree by path",
     SLOW,
     async () => {
       const scratch = scratchRepository("busy");
@@ -2037,7 +2037,7 @@ describe("a thread in a Git repository", () => {
       expect(result).toEqual({
         threadId,
         rollback: `Thread ${threadId} has a run that has not finished. Stop it before rolling it back.`,
-        removal: `Thread ${threadId} has a run that has not finished. Stop it before deleting it.`,
+        removal: `The worktree of thread ${threadId} has changes that are not committed, which deleting it would lose. Commit them, or pass discardChanges: true to delete them anyway.`,
         byOwnAgent: {
           rollback: {
             text: "threads.rollback failed: A thread's agent cannot roll back its own thread; the person using Unblock does.",
@@ -2413,6 +2413,47 @@ describe("a thread in a Git repository", () => {
         cleanDeleted: expect.objectContaining({ worktree: removedWorktree(clean, [".env"]) }),
         exists: [false, false, false],
         branches: ["keep", "main"],
+        refs: [],
+      });
+    },
+  );
+
+  it(
+    "deletes a thread whose run is in progress once the run has stopped, with its worktree, its un/ branch and its checkpoints",
+    SLOW,
+    async () => {
+      const scratch = scratchRepository("delete-running");
+      const before = scratch.state();
+      const result = await run(
+        Effect.gen(function* () {
+          const created = yield* createIn(scratch.repo);
+          const thread = yield* watchThread(created.threadId);
+          yield* turnWriting(thread, created.threadId, 1, { "notes.txt": "one\n" });
+          yield* send(created.threadId, "Turn 2");
+          const turn = yield* nextTurn;
+          yield* invoke("scripted.write", { turn: turn.turn, path: "notes.txt", content: "two\n" });
+          const deleted = yield* deleteThread(created.threadId, true);
+          const stopped = yield* thread.waitFor(runSettled(turn.runId));
+          return { created, deleted, stopped: stopped.item.event?.payload.status };
+        }),
+      );
+
+      expect({
+        ...result,
+        created: undefined,
+        worktreeGone: !NodeFS.existsSync(result.created.worktreePath ?? ""),
+        main: scratch.state(),
+        refs: scratch.checkpointRefs(),
+      }).toEqual({
+        deleted: {
+          threadId: result.created.threadId,
+          sequence: expect.any(Number),
+          checkpointRefsDeleted: expect.any(Number),
+          worktree: removedWorktree(result.created),
+        },
+        stopped: "interrupted",
+        worktreeGone: true,
+        main: before,
         refs: [],
       });
     },

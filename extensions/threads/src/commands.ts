@@ -20,6 +20,7 @@ import {
   OrchestratorMcpThreadReadInput,
   OrchestratorMcpThreadSendResult,
   PositiveInt,
+  type ProjectId,
   ProviderOptionSelections,
   RunId,
   RuntimeRequestId,
@@ -168,10 +169,12 @@ const Worktrees = Command.make("threads.worktrees", {
   output: Schema.Array(ThreadWorkspaces.WorktreeEntry),
 });
 
+const DELETE_WAIT_SECONDS = 30;
+const CAPTURED_AFTER = new Set(["completed", "interrupted", "cancelled"]);
+
 const Delete = Command.make("threads.delete", {
   title: "Delete a thread",
-  description:
-    "Deletes a thread for good with its subagent threads, its checkpoints, and the worktree and un/… branch Unblock made for it, files Git ignores included. Refused before anything is deleted while a run in that worktree has not finished, or when the worktree has uncommitted changes or the branch has commits no other branch or remote has, unless discardChanges. A worktree another thread works in stays, with its branch. A thread in its project folder has its run stopped, and its folder and branch are never touched.",
+  description: `Deletes a thread for good with its subagent threads, its checkpoints, and the worktree and un/… branch Unblock made for it, files Git ignores included. Refused before anything is touched when the worktree has uncommitted changes or the branch has commits no other branch or remote has, unless discardChanges. A run in progress is stopped first and the thread deleted once it has ended; if it has not ended within ${DELETE_WAIT_SECONDS} seconds, the thread is kept. A worktree another thread works in stays, with its branch. A thread in its project folder has its run stopped, and its folder and branch are never touched.`,
   access: "destructive",
   expose: ["palette", "cli", "agent"],
   acceptsLinks: true,
@@ -607,6 +610,56 @@ export const register = Effect.fnUntraced(function* (
         ),
       ),
     );
+  /**
+   * Stops the thread's runs and waits, on what the orchestrator reports, until none is in progress
+   * and each stopped run's checkpoint is written. Says whether there was one to stop.
+   */
+  const stopRuns = (thread: { readonly id: ThreadId; readonly projectId: ProjectId }) =>
+    Effect.gen(function* () {
+      const threadId = thread.id;
+      const target = { projectId: thread.projectId, threadId };
+      const asked: Array<RunId> = [];
+      const inProgress = Effect.gen(function* () {
+        const { runs } = yield* threads.getProjectThreadRecords(target, ["runs"], {
+          runStatuses: ThreadManagementService.ACTIVE_RUN_STATUSES,
+        });
+        const active = runs.filter(ThreadManagementService.isActiveRun);
+        for (const run of active.filter((each) => !asked.includes(each.id))) {
+          asked.push(run.id);
+          yield* threads.interruptThread({
+            projectId: thread.projectId,
+            commandId: CommandId.make(newId("command")),
+            threadId,
+            runId: run.id,
+          });
+        }
+        if (active.length > 0) return true;
+        if (asked.length === 0) return false;
+        const stopped = yield* threads.getProjectThreadRecords(target, ["runs"], { runIds: asked });
+        return (
+          stopped.runs.some((run) => CAPTURED_AFTER.has(run.status) && run.checkpointId === null) &&
+          (yield* threads.hasUnsettledCheckpointCapture(threadId))
+        );
+      }).pipe(Effect.mapError(failure));
+      const start = yield* threads.getThreadEventSequence(threadId).pipe(Effect.mapError(failure));
+      if (!(yield* inProgress)) return false;
+      const ended = yield* threads
+        .streamStoredEventsFrom({ threadId, afterSequence: start, eventType: "run.updated" })
+        .pipe(
+          Stream.mapError(failure),
+          Stream.mapEffect(() => inProgress),
+          Stream.filter((running) => !running),
+          Stream.runHead,
+          Effect.timeoutOption(`${DELETE_WAIT_SECONDS} seconds`),
+          Effect.map(Option.flatten),
+        );
+      if (Option.isNone(ended)) {
+        return yield* refuse(
+          `Thread ${threadId} was asked to stop, but its run has not ended after ${DELETE_WAIT_SECONDS} seconds, so the thread is kept. Stop it with threads.interrupt, then delete it once it has ended.`,
+        );
+      }
+      return true;
+    });
   const dispatch = (command: Parameters<typeof threads.dispatch>[0]) =>
     threads.dispatch(command).pipe(
       Effect.map(({ sequence }) => ({ sequence })),
@@ -1008,9 +1061,9 @@ export const register = Effect.fnUntraced(function* (
     Effect.gen(function* () {
       yield* notOwnAgent(caller, threadId, "delete");
       const thread = yield* mayDrive(caller, threadId, "deleting it");
-      const plan = (yield* workspaces.ownsWorktree(thread))
-        ? yield* workspaces.planRemoval({ threadId, discardChanges })
-        : null;
+      const planRemoval = workspaces.planRemoval({ threadId, discardChanges });
+      const owned = (yield* workspaces.ownsWorktree(thread)) ? yield* planRemoval : null;
+      const plan = owned !== null && (yield* stopRuns(thread)) ? yield* planRemoval : owned;
       const checkpoints =
         plan === null ? yield* workspaces.checkpoints(threadId) : plan.checkpoints;
       const { sequence } = yield* dispatch({

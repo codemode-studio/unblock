@@ -820,7 +820,6 @@ export const make = Effect.gen(function* () {
           `Thread ${threadId} works in its project folder, not in a worktree Unblock made for it, so there is no worktree to remove.`,
         );
       }
-      yield* refuseWhileRunning(threadId, "deleting it");
       const project = yield* projects.get(thread.projectId);
       if (Option.isNone(project)) {
         return yield* fail(
