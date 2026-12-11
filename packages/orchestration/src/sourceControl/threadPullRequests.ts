@@ -44,7 +44,7 @@ export function legacyThreadPullRequestKey(
   };
 }
 
-const threadPullRequestKeyOf = (key: ThreadPullRequestKeySource) => {
+export const threadPullRequestKeyOf = (key: ThreadPullRequestKeySource) => {
   const normalized = normalizeThreadPullRequestKey(key);
   return `${normalized.host}/${normalized.repository}#${normalized.number}`;
 };

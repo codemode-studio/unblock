@@ -2,7 +2,7 @@
 // No code host is registered in this build, so a remote's repository key is its normalized URL. As
 // upstream's registry does, a remote on upstream's public hosts is recognized as that host, and one
 // on any other host as an unknown host; an SSH alias such as `github.com-personal` keys as the
-// public host it resolves to.
+// public host it resolves to. No URL reads as a change request, and no command closes one.
 
 import {
   SourceControlProviderKind,
@@ -10,7 +10,9 @@ import {
 } from "@unblock/orchestration-contracts";
 import { normalizeGitRemoteUrl } from "@unblock/orchestration-shared/git";
 import {
+  type ParsedChangeRequest,
   parseGitRemoteHost,
+  type SourceControlDefinition,
   unknownRemoteProvider,
 } from "@unblock/source-control-core/shared/definition";
 
@@ -22,6 +24,9 @@ const PUBLIC_HOSTS = new Map([
 ]);
 
 export const sourceControlDefinitions = {
+  definitions: [] as ReadonlyArray<SourceControlDefinition>,
+  parseChangeRequestUrl: (_url: string): ParsedChangeRequest | null => null,
+  canonicalRepositoryKey: (key: string) => key,
   repositoryKeyFromRemote: (remoteUrl: string) => normalizeGitRemoteUrl(remoteUrl),
   recognizeRemote: (remoteUrl: string): SourceControlProviderInfo | null => {
     const remote = parseGitRemoteHost(remoteUrl);

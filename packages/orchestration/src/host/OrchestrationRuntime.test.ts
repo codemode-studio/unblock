@@ -11,6 +11,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   type RunId,
+  type ServerSettings,
   TextGenerationError,
   ThreadId,
 } from "@unblock/orchestration-contracts";
@@ -21,12 +22,15 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Queue from "effect/Queue";
+import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
+import { TestClock } from "effect/testing";
 
 import { CodexProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/CodexAdapterV2.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import * as ThreadSettlementService from "../orchestration-v2/ThreadSettlementService.ts";
 import * as OrchestrationRuntime from "./OrchestrationRuntime.ts";
 import * as ScriptedProvider from "./testing/ScriptedProvider.ts";
 import * as ThreadWorkspaces from "./ThreadWorkspaces.ts";
@@ -47,10 +51,10 @@ type EventOf<T extends Event["type"]> = Event extends infer E
     : never
   : never;
 
-const threadStream = Effect.gen(function* () {
+const streamOf = Effect.fnUntraced(function* (id: ThreadId) {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const events = yield* Queue.unbounded<OrchestrationV2StoredEvent>();
-  yield* orchestrator.streamStoredEventsFrom({ threadId }).pipe(
+  yield* orchestrator.streamStoredEventsFrom({ threadId: id }).pipe(
     Stream.runForEach((stored) => Queue.offer(events, stored)),
     Effect.forkScoped,
   );
@@ -69,6 +73,8 @@ const threadStream = Effect.gen(function* () {
   return { seen, until };
 });
 
+const threadStream = streamOf(threadId);
+
 const isType = <T extends Event["type"]>(event: Event, type: T): event is EventOf<T> =>
   event.type === type;
 
@@ -84,11 +90,17 @@ const withRuntime = <A, E>(
   body: (
     provider: ScriptedProvider.ScriptedProvider,
     thread: ThreadStream,
-  ) => Effect.Effect<A, E, Orchestrator.OrchestratorV2 | Scope.Scope>,
+  ) => Effect.Effect<
+    A,
+    E,
+    Orchestrator.OrchestratorV2 | ThreadSettlementService.ThreadSettlementServiceV2 | Scope.Scope
+  >,
   options: {
     readonly title?: string;
     readonly writer?: OrchestrationRuntime.TextWriter;
     readonly helperWriter?: OrchestrationRuntime.TextWriter;
+    readonly settings?: Effect.Effect<ServerSettings>;
+    readonly settingsChanged?: Stream.Stream<void>;
   } = {},
 ) =>
   Effect.gen(function* () {
@@ -114,11 +126,18 @@ const withRuntime = <A, E>(
       environmentId,
       adapters: Effect.gen(function* () {
         const adapters = yield* OrchestrationRuntime.Adapters;
-        yield* adapters.add(yield* provider.adapter, { textGeneration: options.writer });
-        yield* adapters.add(yield* helper.adapter, { textGeneration: options.helperWriter });
+        yield* adapters.add(yield* provider.adapter, {
+          textGeneration: options.writer,
+        });
+        yield* adapters.add(yield* helper.adapter, {
+          textGeneration: options.helperWriter,
+        });
         return [];
       }),
-      settings: Effect.succeed(DEFAULT_SERVER_SETTINGS),
+      settings: options.settings ?? Effect.succeed(DEFAULT_SERVER_SETTINGS),
+      ...(options.settingsChanged === undefined
+        ? {}
+        : { settingsChanged: options.settingsChanged }),
       mcp: Effect.succeed({
         issue: (request) =>
           Effect.succeed({
@@ -141,7 +160,10 @@ const withRuntime = <A, E>(
     return yield* Effect.gen(function* () {
       const thread = yield* threadStream;
       const workspaces = yield* ThreadWorkspaces.ThreadWorkspaces;
-      const { projectId } = yield* workspaces.prepare({ folder: baseDir, workspace: undefined });
+      const { projectId } = yield* workspaces.prepare({
+        folder: baseDir,
+        workspace: undefined,
+      });
       yield* dispatch({
         type: "thread.create",
         commandId: CommandId.make("create"),
@@ -183,7 +205,9 @@ const sendMessage = (
 
 const startFirstRun = (provider: ScriptedProvider.ScriptedProvider, thread: ThreadStream) =>
   Effect.gen(function* () {
-    yield* sendMessage("first", "List the files", { type: "start_immediately" });
+    yield* sendMessage("first", "List the files", {
+      type: "start_immediately",
+    });
     const turn = yield* Queue.take(provider.turns);
     yield* thread.until("provider-turn.updated", (event) => event.payload.status === "running");
     return turn;
@@ -208,7 +232,11 @@ it.effect(
             "turn-item.updated",
             (event) => event.payload.type === type && event.payload.status === status,
           );
-        yield* turn.assistantText({ itemId: "answer", text: "Looking.\n\n", completed: false });
+        yield* turn.assistantText({
+          itemId: "answer",
+          text: "Looking.\n\n",
+          completed: false,
+        });
         yield* item("assistant_message", "running");
         yield* turn.command({ itemId: "ls", command: "ls", completed: false });
         yield* item("command_execution", "running");
@@ -251,7 +279,9 @@ it.effect(
       Effect.gen(function* () {
         const first = yield* startFirstRun(provider, thread);
 
-        yield* sendMessage("second", "Then run the tests", { type: "queue_after_active" });
+        yield* sendMessage("second", "Then run the tests", {
+          type: "queue_after_active",
+        });
         const queued = yield* thread.until(
           "run.created",
           (event) => event.payload.status === "queued",
@@ -331,7 +361,11 @@ it.effect(
           (event) => event.payload.id === requestId && event.payload.status === "resolved",
         );
 
-        yield* turn.assistantText({ itemId: "answer", text: "Approved; listed.", completed: true });
+        yield* turn.assistantText({
+          itemId: "answer",
+          text: "Approved; listed.",
+          completed: true,
+        });
         yield* turn.complete;
         yield* awaitRunEnd(thread, turn.input.runId, "completed");
       }),
@@ -378,7 +412,11 @@ const titleSettles = (thread: ThreadStream) =>
   thread.until("thread.metadata-updated", (event) => event.payload.titleRegeneration === null);
 
 it.effect.each([
-  { case: "the thread's own agent writes", own: "Own title", helper: "Helper title" },
+  {
+    case: "the thread's own agent writes",
+    own: "Own title",
+    helper: "Helper title",
+  },
   {
     case: "another agent writes when the thread's own cannot",
     own: undefined,
@@ -460,7 +498,10 @@ it.effect("a title the user gives while one is being written is kept", () =>
           });
           yield* Deferred.fail(
             yield* Queue.take(answers),
-            new TextGenerationError({ operation: "generateThreadTitle", detail: "No answer." }),
+            new TextGenerationError({
+              operation: "generateThreadTitle",
+              detail: "No answer.",
+            }),
           );
           const settled = yield* thread.until(
             "thread.metadata-updated",
@@ -470,6 +511,172 @@ it.effect("a title the user gives while one is being written is kept", () =>
           assert.strictEqual(settled.payload.lastTitleRegeneration?.status, "failed");
         }),
       { title: "New thread", writer },
+    );
+  }),
+);
+
+const settleAfter = (days: number | null): ServerSettings => ({
+  ...DEFAULT_SERVER_SETTINGS,
+  sidebarAutoSettleAfterDays: days,
+  sidebarAutoSettleOnMerge: false,
+});
+
+const settledOverride = (id: ThreadId) =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    return (yield* orchestrator.getThreadProjection(id)).thread.settledOverride;
+  });
+
+const idleFor = Effect.gen(function* () {
+  yield* TestClock.adjust("1 day");
+  yield* TestClock.adjust("1 minute");
+});
+
+it.effect(
+  "a thread idle past the setting settles; one pinned, snoozed, running, asking or kept is left alone",
+  () =>
+    withRuntime(
+      (provider, thread) =>
+        Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const { projectId } = (yield* orchestrator.getThreadProjection(threadId)).thread;
+          const create = (id: ThreadId) =>
+            dispatch({
+              type: "thread.create",
+              commandId: CommandId.make(`create:${id}`),
+              threadId: id,
+              projectId,
+              title: id,
+              modelSelection,
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              branch: null,
+              worktreePath: null,
+              createdBy: "user",
+              creationSource: "web",
+            });
+          const send = (
+            id: ThreadId,
+            key: string,
+            dispatchMode: {
+              readonly type: "start_immediately" | "queue_after_active";
+            },
+          ) =>
+            dispatch({
+              type: "message.dispatch",
+              commandId: CommandId.make(`command:${key}`),
+              threadId: id,
+              messageId: MessageId.make(`message:${key}`),
+              text: key,
+              attachments: [],
+              modelSelection,
+              dispatchMode,
+              createdBy: "user",
+              creationSource: "web",
+            });
+          const startRun = (id: ThreadId) =>
+            Effect.gen(function* () {
+              const events = yield* streamOf(id);
+              yield* send(id, `${id}:first`, { type: "start_immediately" });
+              const turn = yield* Queue.take(provider.turns);
+              yield* events.until(
+                "provider-turn.updated",
+                (event) => event.payload.status === "running",
+              );
+              return { turn, events };
+            });
+
+          const pinned = ThreadId.make("thread:pinned");
+          yield* create(pinned);
+          yield* dispatch({
+            type: "thread.pin",
+            commandId: CommandId.make("pin"),
+            threadId: pinned,
+          });
+
+          const snoozed = ThreadId.make("thread:snoozed");
+          yield* create(snoozed);
+          yield* dispatch({
+            type: "thread.snooze",
+            commandId: CommandId.make("snooze"),
+            threadId: snoozed,
+            snoozedUntil: new Date(30 * 24 * 60 * 60 * 1_000).toISOString(),
+          });
+
+          const kept = ThreadId.make("thread:kept");
+          yield* create(kept);
+          yield* dispatch({
+            type: "thread.auto-settle.set",
+            commandId: CommandId.make("keep"),
+            threadId: kept,
+            enabled: false,
+          });
+
+          const running = ThreadId.make("thread:running");
+          yield* create(running);
+          const runningRun = yield* startRun(running);
+          yield* send(running, "running:queued", {
+            type: "queue_after_active",
+          });
+          yield* runningRun.events.until(
+            "run.created",
+            (event) => event.payload.status === "queued",
+          );
+
+          const asking = ThreadId.make("thread:asking");
+          yield* create(asking);
+          const askingRun = yield* startRun(asking);
+          const requestId = yield* askingRun.turn.requestApproval("approve");
+          yield* askingRun.events.until(
+            "runtime-request.updated",
+            (event) => event.payload.id === requestId && event.payload.status === "pending",
+          );
+
+          yield* idleFor;
+          yield* thread.until("thread.settled");
+          yield* (yield* ThreadSettlementService.ThreadSettlementServiceV2).drain;
+          for (const id of [pinned, snoozed, kept, running, asking]) {
+            assert.strictEqual(yield* settledOverride(id), null, id);
+          }
+
+          yield* dispatch({
+            type: "runtime-request.respond",
+            commandId: CommandId.make("command:approve"),
+            threadId: asking,
+            requestId,
+            decision: "accept",
+          });
+          yield* Queue.take(provider.responses);
+          yield* askingRun.turn.complete;
+          yield* awaitRunEnd(askingRun.events, askingRun.turn.input.runId, "completed");
+          yield* runningRun.turn.complete;
+          const queued = yield* Queue.take(provider.turns);
+          yield* queued.complete;
+          yield* awaitRunEnd(runningRun.events, queued.input.runId, "completed");
+        }),
+      { settings: Effect.succeed(settleAfter(1)) },
+    ),
+);
+
+it.effect("with the setting off nothing settles, and turning it on settles without a restart", () =>
+  Effect.gen(function* () {
+    const settings = yield* Ref.make(settleAfter(null));
+    const changed = yield* Queue.unbounded<void>();
+    yield* withRuntime(
+      (_provider, thread) =>
+        Effect.gen(function* () {
+          yield* idleFor;
+          yield* (yield* ThreadSettlementService.ThreadSettlementServiceV2).drain;
+          assert.strictEqual(yield* settledOverride(threadId), null);
+
+          yield* Ref.set(settings, settleAfter(1));
+          yield* Queue.offer(changed, undefined);
+          yield* thread.until("thread.settled");
+        }),
+      {
+        settings: Ref.get(settings),
+        settingsChanged: Stream.fromQueue(changed),
+      },
     );
   }),
 );

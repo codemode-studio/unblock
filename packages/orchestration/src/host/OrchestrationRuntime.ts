@@ -30,7 +30,9 @@ import type * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import type * as Path from "effect/Path";
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as Option from "effect/Option";
 import type * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
 
 import * as CheckpointDiffQuery from "../checkpointing/CheckpointDiffQuery.ts";
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
@@ -50,6 +52,7 @@ import * as EffectWorker from "../orchestration-v2/EffectWorker.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as EventStore from "../orchestration-v2/EventStore.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import * as PendingSettleScripts from "../orchestration-v2/PendingSettleScripts.ts";
 import * as ProjectionMaintenance from "../orchestration-v2/ProjectionMaintenance.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
@@ -69,6 +72,7 @@ import * as ThreadForkService from "../orchestration-v2/ThreadForkService.ts";
 import * as ThreadImportService from "../orchestration-v2/ThreadImportService.ts";
 import * as LegacyV1ThreadImporter from "../orchestration-v2/legacy/LegacyV1ThreadImporter.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import * as ThreadSettlementService from "../orchestration-v2/ThreadSettlementService.ts";
 import * as ThreadTitleRegenerationService from "../orchestration-v2/ThreadTitleRegenerationService.ts";
 import * as ThreadViewers from "../orchestration-v2/ThreadViewers.ts";
 import * as TurnItemPositionStore from "../orchestration-v2/TurnItemPositionStore.ts";
@@ -87,7 +91,9 @@ import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolv
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
+import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as TerminalManager from "../terminal/Manager.ts";
 import * as ThreadWorkspaces from "./ThreadWorkspaces.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
@@ -153,6 +159,8 @@ export interface OrchestrationRuntimeOptions<E> {
   /** Runs while the runtime starts, before it recovers runs; returns adapters to keep for its lifetime. */
   readonly adapters: Effect.Effect<ReadonlyArray<Adapter>, E, AdapterHost | Adapters>;
   readonly settings: Effect.Effect<ServerSettingsValue, ServerSettingsError>;
+  /** Emits when the settings may have changed, so what reads them can act without a restart. */
+  readonly settingsChanged?: Stream.Stream<void>;
   /** Built once while the runtime starts: how each provider session gets its MCP credential. */
   readonly mcp?: Effect.Effect<
     McpSessionRegistry.McpCredentials,
@@ -422,9 +430,19 @@ export const layer = <E>(options: OrchestrationRuntimeOptions<E>) => {
   ).pipe(Layer.provide(layerLiveAdapters));
   const layerSettings = Layer.effect(
     ServerSettings.ServerSettingsService,
-    Effect.map(LiveAdapters, ({ withInstances }) => ({
-      getSettings: Effect.map(options.settings, withInstances),
-    })),
+    Effect.map(LiveAdapters, ({ withInstances }) => {
+      const getSettings = Effect.map(options.settings, withInstances);
+      return {
+        getSettings,
+        subscribeChanges: Effect.succeed(
+          (options.settingsChanged ?? Stream.empty).pipe(
+            Stream.mapEffect(() => Effect.option(getSettings)),
+            Stream.filter(Option.isSome),
+            Stream.map((settings) => settings.value),
+          ),
+        ),
+      };
+    }),
   ).pipe(Layer.provide(layerLiveAdapters));
 
   const layerVcs = Layer.mergeAll(GitVcsDriver.layer, VcsDriverRegistry.layer).pipe(
@@ -432,8 +450,12 @@ export const layer = <E>(options: OrchestrationRuntimeOptions<E>) => {
     Layer.provide(VcsAutomaticFetchInterval.layer.pipe(Layer.provide(layerSettings))),
   );
   const layerCheckpointStore = CheckpointStore.layer.pipe(Layer.provide(layerVcs));
+  const layerGitManager = GitManager.layer.pipe(
+    Layer.provide(layerSettings),
+    Layer.provide(layerVcs),
+  );
   const layerGitWorkflow = GitWorkflowService.layer.pipe(
-    Layer.provide(GitManager.layer.pipe(Layer.provide(layerSettings))),
+    Layer.provide(layerGitManager),
     Layer.provide(layerVcs),
   );
   const layerWorktreeRestore = ThreadWorktreeRestore.layerThreadWorktreeRestore.pipe(
@@ -692,6 +714,23 @@ export const layer = <E>(options: OrchestrationRuntimeOptions<E>) => {
     ),
     RepositoryIdentityResolver.layer,
   );
+  const layerThreadSettlement = Layer.effect(
+    ThreadSettlementService.ThreadSettlementServiceV2,
+    Effect.tap(ThreadSettlementService.make, (settlement) => settlement.start()),
+  ).pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        layerOrchestrator,
+        layerSettings,
+        layerGitManager,
+        PullRequestService.layer,
+        RepositoryIdentityResolver.layer,
+        TerminalManager.layer,
+        ProjectSetupScriptRunner.layer,
+        PendingSettleScripts.layer,
+      ),
+    ),
+  );
   const layerServices = Layer.mergeAll(
     layerThreadWorkspaces,
     layerHandoff,
@@ -704,6 +743,7 @@ export const layer = <E>(options: OrchestrationRuntimeOptions<E>) => {
     layerEventSink,
     layerProviderSessionManager,
     layerRecovery,
+    layerThreadSettlement,
   );
   const layerStarted = Layer.effectDiscard(
     Effect.gen(function* () {

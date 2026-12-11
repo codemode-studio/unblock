@@ -1,7 +1,8 @@
 // Stand-in for T3 Code's apps/server/src/git/GitManager.ts at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
 // Worktrees only: creation in the worktrees folder the settings name, without the copy-on-write cache or a
 // code host to tell the base branch to. Submodules follow the settings' worktreeSubmodules alone, never a
-// project's unblock.json, and stay empty when it is unset. Status, commits, pushes and pull requests are not in this build.
+// project's unblock.json, and stay empty when it is unset. Status, commits, pushes and pull requests are not in this build:
+// a branch has no pull request.
 
 import {
   GitManagerError,
@@ -19,6 +20,14 @@ import * as Layer from "effect/Layer";
 
 import * as ServerSettings from "../serverSettings.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+
+export type GitBranchPullRequest = NonNullable<VcsStatusResult["pr"]> & {
+  readonly repositoryKey: string | null;
+  readonly updatedAt: string | null;
+  readonly closedAt?: string | null;
+  readonly mergedAt?: string | null;
+  readonly headSha?: string | null;
+};
 
 export interface GitLocalStatusOptions {
   readonly includeBranchChanges?: boolean;
@@ -45,6 +54,16 @@ export class GitManager extends Context.Service<
     readonly invalidateLocalStatus: (cwd: string) => Effect.Effect<void, never>;
     readonly invalidateRemoteStatus: (cwd: string) => Effect.Effect<void, never>;
     readonly invalidateStatus: (cwd: string) => Effect.Effect<void, never>;
+    readonly branchPullRequest: (
+      input: { readonly cwd: string; readonly branch: string },
+      options?: {
+        readonly refresh?: boolean;
+        readonly retryFailure?: boolean;
+        readonly freshGitState?: boolean;
+        readonly confirmTerminal?: boolean;
+        readonly includeHeadRepository?: boolean;
+      },
+    ) => Effect.Effect<GitBranchPullRequest | null, GitManagerServiceError>;
   }
 >()("un/git/GitManager") {}
 
@@ -89,6 +108,7 @@ export const layer = Layer.effect(
       invalidateLocalStatus: () => Effect.void,
       invalidateRemoteStatus: () => Effect.void,
       invalidateStatus: () => Effect.void,
+      branchPullRequest: () => Effect.succeed(null),
     });
   }),
 );

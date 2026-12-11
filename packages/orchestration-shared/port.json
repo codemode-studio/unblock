@@ -118,6 +118,16 @@
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
+      "upstream": "packages/shared/src/DrainableWorker.test.ts",
+      "local": "src/DrainableWorker.test.ts",
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+    },
+    {
+      "upstream": "packages/shared/src/DrainableWorker.ts",
+      "local": "src/DrainableWorker.ts",
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+    },
+    {
       "upstream": "packages/shared/src/HostProcess.ts",
       "local": "src/HostProcess.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
