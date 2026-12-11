@@ -1,0 +1,204 @@
+import type { Caller } from "@unblock/contracts/caller";
+import {
+  CommandId,
+  IsoDateTime,
+  OrchestrationV2DispatchCommandResult,
+  ThreadId,
+  TrimmedNonEmptyString,
+} from "@unblock/orchestration-contracts";
+import { Command } from "@unblock/sdk";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+
+import { type Drive, newId, notOwnAgent, refuse } from "./commands.ts";
+
+type Upstream = Parameters<Drive["dispatch"]>[0];
+
+const OnThread = Schema.Struct({ threadId: ThreadId });
+
+const lifecycleCommand = <Input extends { readonly threadId: ThreadId }>(
+  id: string,
+  options: {
+    readonly title: string;
+    readonly description: string;
+    readonly input: Schema.Codec<Input, unknown>;
+    readonly expose?: ReadonlyArray<"palette" | "cli" | "agent">;
+  },
+) =>
+  Command.make(id, {
+    title: options.title,
+    description: options.description,
+    access: "write",
+    expose: options.expose ?? ["palette", "cli", "agent"],
+    acceptsLinks: true,
+    input: options.input,
+    output: OrchestrationV2DispatchCommandResult,
+  });
+
+const Settle = lifecycleCommand("threads.settle", {
+  title: "Settle a thread",
+  description:
+    "Marks a thread done: it leaves threads.list for threads.list with settled true, keeping its history and worktree. Refused while it runs, has a queued message or waits on an approval or question; threads.unsettle brings it back.",
+  input: OnThread,
+});
+
+const Unsettle = lifecycleCommand("threads.unsettle", {
+  title: "Unsettle a thread",
+  description: "Brings a settled thread back into threads.list.",
+  input: OnThread,
+});
+
+const Pin = lifecycleCommand("threads.pin", {
+  title: "Pin a thread",
+  description:
+    "Pins a thread to the top of the list, bringing it back from settled or snoozed. orderKey places it among the pinned threads; threads.reorder moves it later.",
+  input: Schema.Struct({ threadId: ThreadId, orderKey: Schema.optional(TrimmedNonEmptyString) }),
+});
+
+const Unpin = lifecycleCommand("threads.unpin", {
+  title: "Unpin a thread",
+  description: "Takes a thread off the pinned ones.",
+  input: OnThread,
+});
+
+const Reorder = lifecycleCommand("threads.reorder", {
+  title: "Move a thread in its section",
+  description:
+    "Gives a pinned thread (section pinned) or an active one (section active) a new orderKey, the key its section sorts by.",
+  input: Schema.Struct({
+    threadId: ThreadId,
+    section: Schema.Literals(["pinned", "active"]),
+    orderKey: TrimmedNonEmptyString,
+  }),
+});
+
+const Snooze = lifecycleCommand("threads.snooze", {
+  title: "Snooze a thread",
+  description:
+    "Hides a thread from the active ones until a time in the future, an ISO 8601 date and time. Refused while it has a queued message or waits on an approval; threads.unsnooze wakes it.",
+  input: Schema.Struct({ threadId: ThreadId, until: IsoDateTime }),
+});
+
+const Unsnooze = lifecycleCommand("threads.unsnooze", {
+  title: "Wake a snoozed thread",
+  description: "Brings a snoozed thread back before its time.",
+  input: OnThread,
+});
+
+const Rename = lifecycleCommand("threads.rename", {
+  title: "Rename a thread",
+  description: "Gives a thread a new title.",
+  input: Schema.Struct({ threadId: ThreadId, title: TrimmedNonEmptyString }),
+});
+
+const Visit = lifecycleCommand("threads.visit", {
+  title: "Mark a thread read",
+  description:
+    "Records that the person using Unblock has seen the thread as it is now, which clears its unread state. Not for agents.",
+  input: OnThread,
+  expose: ["palette", "cli"],
+});
+
+const MarkUnread = lifecycleCommand("threads.markUnread", {
+  title: "Mark a thread unread",
+  description:
+    "Marks the thread's last completed run as not seen yet. Not for agents, and refused for a thread with no completed run.",
+  input: OnThread,
+  expose: ["palette", "cli"],
+});
+
+/** Read state is what a person has seen; an agent reading a thread must never clear it. */
+const personOnly = (caller: Caller) =>
+  (caller.who ?? "person") === "person" && caller.thread === undefined
+    ? Effect.void
+    : refuse(
+        "Only the person using Unblock marks a thread read or unread; an agent reading a thread leaves its unread state as it is.",
+      );
+
+export const register = Effect.fnUntraced(function* ({ mayDrive, dispatch }: Drive) {
+  const change = <Input extends { readonly threadId: ThreadId }>(
+    command: Command.Command<Input, OrchestrationV2DispatchCommandResult>,
+    rule: {
+      readonly doing: string;
+      /** What the thread's own agent may not do to it, in its refusal's words. */
+      readonly notByOwnAgent?: string;
+      readonly personOnly?: boolean;
+    },
+    upstream: (input: Input, commandId: CommandId) => Effect.Effect<Upstream>,
+  ) =>
+    Command.handle(command, (input, caller) =>
+      Effect.gen(function* () {
+        if (rule.personOnly === true) yield* personOnly(caller);
+        if (rule.notByOwnAgent !== undefined) {
+          yield* notOwnAgent(caller, input.threadId, rule.notByOwnAgent);
+        }
+        yield* mayDrive(caller, input.threadId, rule.doing);
+        return yield* dispatch(yield* upstream(input, CommandId.make(newId("command"))));
+      }),
+    );
+  yield* change(
+    Settle,
+    { doing: "settling it", notByOwnAgent: "settle" },
+    ({ threadId }, commandId) => Effect.succeed({ type: "thread.settle", commandId, threadId }),
+  );
+  yield* change(Unsettle, { doing: "unsettling it" }, ({ threadId }, commandId) =>
+    Effect.succeed({ type: "thread.unsettle", commandId, threadId, reason: "user" }),
+  );
+  yield* change(
+    Pin,
+    { doing: "pinning it", notByOwnAgent: "pin" },
+    ({ threadId, orderKey }, commandId) =>
+      Effect.succeed({
+        type: "thread.pin",
+        commandId,
+        threadId,
+        ...(orderKey === undefined ? {} : { orderKey }),
+      }),
+  );
+  yield* change(
+    Unpin,
+    { doing: "unpinning it", notByOwnAgent: "unpin" },
+    ({ threadId }, commandId) => Effect.succeed({ type: "thread.unpin", commandId, threadId }),
+  );
+  yield* change(
+    Reorder,
+    { doing: "moving it", notByOwnAgent: "move" },
+    ({ threadId, section, orderKey }, commandId) =>
+      Effect.succeed({
+        type: section === "pinned" ? "thread.pin.reorder" : "thread.active.reorder",
+        commandId,
+        threadId,
+        orderKey,
+      }),
+  );
+  yield* change(
+    Snooze,
+    { doing: "snoozing it", notByOwnAgent: "snooze" },
+    ({ threadId, until }, commandId) =>
+      Effect.succeed({ type: "thread.snooze", commandId, threadId, snoozedUntil: until }),
+  );
+  yield* change(
+    Unsnooze,
+    { doing: "waking it", notByOwnAgent: "wake" },
+    ({ threadId }, commandId) =>
+      Effect.succeed({ type: "thread.unsnooze", commandId, threadId, reason: "user" }),
+  );
+  yield* change(Rename, { doing: "renaming it" }, ({ threadId, title }, commandId) =>
+    Effect.succeed({ type: "thread.metadata.update", commandId, threadId, title }),
+  );
+  yield* change(Visit, { doing: "marking it read", personOnly: true }, ({ threadId }, commandId) =>
+    Effect.map(DateTime.now, (now) => ({
+      type: "thread.visit",
+      commandId,
+      threadId,
+      visitedAt: DateTime.formatIso(now),
+    })),
+  );
+  yield* change(
+    MarkUnread,
+    { doing: "marking it unread", personOnly: true },
+    ({ threadId }, commandId) =>
+      Effect.succeed({ type: "thread.mark-unread", commandId, threadId }),
+  );
+});

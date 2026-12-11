@@ -27,6 +27,7 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 
 import { register } from "./commands.ts";
+import * as Lifecycle from "./lifecycle.ts";
 import * as Providers from "./providers.ts";
 import * as ShellStream from "./shellStream.ts";
 import * as ThreadStream from "./threadStream.ts";
@@ -221,7 +222,8 @@ export default Extension.make({
       Effect.provideService(Setting.Settings, settings),
       Effect.orElseSucceed(() => []),
     );
-    yield* register(agents, linkFolders).pipe(Effect.provideContext(services));
+    const drive = yield* register(agents, linkFolders).pipe(Effect.provideContext(services));
+    yield* Lifecycle.register(drive);
     yield* ShellStream.register.pipe(Effect.provideContext(services));
     yield* Stream.handle(Shell, (input, { after, caller }) =>
       ShellStream.subscribe(input, after, caller),

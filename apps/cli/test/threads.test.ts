@@ -168,10 +168,16 @@ interface ShellThread {
   readonly status: string;
   readonly title?: string;
   readonly pinnedAt?: string | null;
+  readonly pinOrderKey?: string | null;
+  readonly activeOrderKey?: string | null;
   readonly snoozedUntil?: string | null;
   readonly lastVisitedAt?: string | null;
   readonly latestRunCompletedAt?: string | null;
 }
+
+/** Whether a person has not seen the thread's last completed run. */
+const unread = (row: ShellThread) =>
+  Date.parse(row.lastVisitedAt ?? "") < Date.parse(row.latestRunCompletedAt ?? "");
 
 interface Seen {
   readonly sequence: number;
@@ -843,14 +849,20 @@ describe("the threads extension", () => {
             "threads_interrupt",
             "threads_list",
             "threads_olderSettled",
+            "threads_pin",
             "threads_providers",
             "threads_read",
             "threads_removeWorktree",
+            "threads_rename",
+            "threads_reorder",
             "threads_respond",
             "threads_rollback",
             "threads_send",
             "threads_settle",
+            "threads_snooze",
+            "threads_unpin",
             "threads_unsettle",
+            "threads_unsnooze",
             "threads_wait",
             "threads_worktrees",
           ],
@@ -1183,7 +1195,7 @@ describe("the threads extension", () => {
         names: own.instructions.includes("The `un` MCP server in this session"),
         unserved: unserved.filter((name) => own.instructions.includes(name)),
       }).toEqual({
-        tools: 16,
+        tools: 22,
         listed: true,
         read: { threadId: own.threadId, title: "Own thread" },
         sent: { delivery: "queued", isNext: true },
@@ -2148,6 +2160,121 @@ describe("a thread in a Git repository", () => {
         before: false,
         settled: { active: false, settled: true, read: true },
         unsettled: { active: true, settled: false, read: false },
+      });
+    },
+  );
+
+  it(
+    "pins, moves, snoozes, renames and marks a thread read and unread, each seen on the shell stream, and refuses an agent the read state",
+    SLOW,
+    async () => {
+      const result = await run(
+        Effect.gen(function* () {
+          const threadId = yield* createThread;
+          const thread = yield* watchThread(threadId);
+          yield* send(threadId, "Work");
+          const turn = yield* nextTurn;
+          yield* complete(turn.turn);
+          yield* thread.waitFor(runEnded(turn.runId, "completed"));
+          const shell = yield* follow("threads.shell", {});
+          yield* shell.waitFor((item) => item.kind === "snapshot");
+          const step = (id: string, input: object, seen: (row: ShellThread) => boolean) =>
+            Effect.andThen(
+              invoke(id, { threadId, ...input }),
+              Effect.map(
+                shell.waitFor(
+                  (item) =>
+                    item.kind === "thread.updated" &&
+                    item.thread?.id === threadId &&
+                    seen(item.thread),
+                ),
+                ({ item }) => item.thread,
+              ),
+            );
+          const wakeAt = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+          const pinned = yield* step(
+            "threads.pin",
+            { orderKey: "a" },
+            (row) => row.pinnedAt != null,
+          );
+          const movedPinned = yield* step(
+            "threads.reorder",
+            { section: "pinned", orderKey: "b" },
+            (row) => row.pinOrderKey === "b",
+          );
+          const unpinned = yield* step("threads.unpin", {}, (row) => row.pinnedAt == null);
+          const movedActive = yield* step(
+            "threads.reorder",
+            { section: "active", orderKey: "m" },
+            (row) => row.activeOrderKey === "m",
+          );
+          const snoozed = yield* step(
+            "threads.snooze",
+            { until: wakeAt },
+            (row) => row.snoozedUntil != null,
+          );
+          const woken = yield* step("threads.unsnooze", {}, (row) => row.snoozedUntil == null);
+          const renamed = yield* step(
+            "threads.rename",
+            { title: "  Tidy the sidebar  " },
+            (row) => row.title !== "New thread",
+          );
+          const visited = yield* step("threads.visit", {}, (row) => !unread(row));
+          const markedUnread = yield* step("threads.markUnread", {}, unread);
+          const agentVisit = yield* refusalOf(
+            Effect.flatMap(KernelClient.KernelClient, (client) =>
+              client["command.invoke"]({
+                id: "threads.visit",
+                input: { threadId },
+                caller: { who: "agent", level: "full-access" },
+              }),
+            ),
+          );
+          const botVisit = yield* refusalOf(
+            Effect.flatMap(KernelClient.KernelClient, (client) =>
+              client["command.invoke"]({
+                id: "threads.visit",
+                input: { threadId },
+                caller: { who: "bot", level: "full-access" },
+              }),
+            ),
+          );
+          const pastSnooze = yield* refusalOf(
+            invoke("threads.snooze", { threadId, until: "2020-01-01T00:00:00.000Z" }),
+          );
+          return {
+            pinned: { pinnedAt: pinned?.pinnedAt != null, pinOrderKey: pinned?.pinOrderKey },
+            movedPinned: movedPinned?.pinOrderKey,
+            unpinned: unpinned?.pinOrderKey,
+            movedActive: movedActive?.activeOrderKey,
+            snoozed: snoozed?.snoozedUntil === wakeAt,
+            woken: woken?.snoozedUntil,
+            renamed: renamed?.title,
+            visited: visited === undefined ? undefined : unread(visited),
+            markedUnread: markedUnread === undefined ? undefined : unread(markedUnread),
+            agentVisit,
+            botVisit,
+            pastSnooze,
+          };
+        }),
+      );
+
+      expect(result).toEqual({
+        pinned: { pinnedAt: true, pinOrderKey: "a" },
+        movedPinned: "b",
+        unpinned: null,
+        movedActive: "m",
+        snoozed: true,
+        woken: null,
+        renamed: "Tidy the sidebar",
+        visited: false,
+        markedUnread: true,
+        agentVisit: "CommandNotExposed",
+        botVisit:
+          "Only the person using Unblock marks a thread read or unread; an agent reading a thread leaves its unread state as it is.",
+        pastSnooze: expect.stringMatching(
+          /snooze wake time 2020-01-01T00:00:00.000Z is not in the future/,
+        ),
       });
     },
   );

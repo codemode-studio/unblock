@@ -197,27 +197,6 @@ const Delete = Command.make("threads.delete", {
   }),
 });
 
-const Settle = Command.make("threads.settle", {
-  title: "Settle a thread",
-  description:
-    "Marks a thread done: it leaves threads.list for threads.list with settled true, keeping its history and worktree. Refused while it runs, has a queued message or waits on an approval or question; threads.unsettle brings it back.",
-  access: "write",
-  expose: ["palette", "cli", "agent"],
-  acceptsLinks: true,
-  input: Schema.Struct({ threadId: ThreadId }),
-  output: OrchestrationV2DispatchCommandResult,
-});
-
-const Unsettle = Command.make("threads.unsettle", {
-  title: "Unsettle a thread",
-  description: "Brings a settled thread back into threads.list.",
-  access: "write",
-  expose: ["palette", "cli", "agent"],
-  acceptsLinks: true,
-  input: Schema.Struct({ threadId: ThreadId }),
-  output: OrchestrationV2DispatchCommandResult,
-});
-
 const Send = Command.make("threads.send", {
   title: "Send a message to a thread",
   description:
@@ -393,7 +372,7 @@ const Providers = Command.make("threads.providers", {
   output: Schema.Array(Provider.Descriptor),
 });
 
-const newId = (prefix: string) => `${prefix}:${NodeCrypto.randomUUID()}`;
+export const newId = (prefix: string) => `${prefix}:${NodeCrypto.randomUUID()}`;
 
 const provenance = (caller: Caller) =>
   caller.who === "agent"
@@ -405,14 +384,14 @@ const provenance = (caller: Caller) =>
 const explain = (error: { readonly message: string }) =>
   new Command.Failure({ reason: error.message });
 
-const refuse = (reason: string) => Effect.fail(new Command.Failure({ reason }));
+export const refuse = (reason: string) => Effect.fail(new Command.Failure({ reason }));
 
 const fence = (caller: Caller, threadId: ThreadId, thread: Parameters<typeof Fence.sees>[1]) =>
   Fence.sees(caller, thread) || caller.origin === undefined
     ? Effect.void
     : refuse(Fence.notStartedBy(caller.origin, threadId));
 
-const notOwnAgent = (caller: Caller, threadId: ThreadId, doing: string) =>
+export const notOwnAgent = (caller: Caller, threadId: ThreadId, doing: string) =>
   caller.thread === threadId
     ? refuse(`A thread's agent cannot ${doing} its own thread; the person using Unblock does.`)
     : Effect.void;
@@ -496,6 +475,8 @@ interface Agents {
   readonly list: Effect.Effect<ReadonlyArray<Provider.Descriptor>>;
   readonly reasonFor: (id: string) => string | undefined;
 }
+
+export type Drive = Effect.Success<ReturnType<typeof register>>;
 
 export const register = Effect.fnUntraced(function* (
   agents: Agents,
@@ -1077,28 +1058,5 @@ export const register = Effect.fnUntraced(function* (
     ),
   );
 
-  yield* Command.handle(Settle, ({ threadId }, caller) =>
-    Effect.gen(function* () {
-      yield* notOwnAgent(caller, threadId, "settle");
-      yield* mayDrive(caller, threadId, "settling it");
-      return yield* dispatch({
-        type: "thread.settle",
-        commandId: CommandId.make(newId("command")),
-        threadId,
-      });
-    }),
-  );
-
-  yield* Command.handle(Unsettle, ({ threadId }, caller) =>
-    mayDrive(caller, threadId, "unsettling it").pipe(
-      Effect.andThen(
-        dispatch({
-          type: "thread.unsettle",
-          commandId: CommandId.make(newId("command")),
-          threadId,
-          reason: "user",
-        }),
-      ),
-    ),
-  );
+  return { mayDrive, dispatch };
 });
