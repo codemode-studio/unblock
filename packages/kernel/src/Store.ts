@@ -95,6 +95,7 @@ export const layer = Layer.effect(
   Store,
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
+    yield* sql`PRAGMA synchronous = NORMAL`;
     yield* sql`CREATE TABLE IF NOT EXISTS store_documents (
       extension_id TEXT NOT NULL,
       collection TEXT NOT NULL,

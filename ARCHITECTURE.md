@@ -335,6 +335,10 @@ export const PullRequestOpened = Event.make("github.pull_request.opened", {
   one. This keeps unload and undo safe.
 - Orchestration does not use generic collections. It has its own tables,
   following T3 Code.
+- The store's database runs in WAL with `synchronous = NORMAL`, as the
+  orchestration database does, so a write commits without syncing to disk:
+  the last transactions before a power loss or an OS crash can be lost, while
+  a crash of the kernel loses nothing and the database stays consistent.
 - **Bus.** A durable event is stored with a sequence number and delivered at
   least once: each subscriber keeps the last sequence it handled, so a restart
   resumes where it stopped, and handlers must tolerate a repeat. Other events
