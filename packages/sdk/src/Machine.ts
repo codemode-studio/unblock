@@ -31,6 +31,7 @@ import type {
   LinkName,
   LinkNameTaken,
   LinkNotFound,
+  LinkOutcomeUnknown,
   LinksUnavailable,
   LinkState,
 } from "@unblock/contracts/link";
@@ -173,7 +174,12 @@ export class Links extends Context.Service<
         readonly was?: AccessLevel | undefined;
         readonly replacedDevice: boolean;
       },
-      MachineNotAllowed | LinksUnavailable | LinkNeedsPerson | LinkNameTaken | CallNotSent
+      | MachineNotAllowed
+      | LinksUnavailable
+      | LinkNeedsPerson
+      | LinkNameTaken
+      | CallNotSent
+      | LinkOutcomeUnknown
     >;
     /** Runs one command on the machine linked as `name`, as `caller` at no more than its level there. */
     readonly call: (

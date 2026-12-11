@@ -656,6 +656,117 @@ describe("linking", () => {
   });
 });
 
+const at = (port: number) => [{ url: `ws://127.0.0.1:${port}/ws`, route: "direct" }];
+
+describe("linking under way", () => {
+  it("saves one of two links that race for one name and asks the loser's machine to forget it", async () => {
+    const dialer = new FakeDialer();
+    const bothDialed = Deferred.makeUnsafe<void>();
+    const open = Deferred.makeUnsafe<void>();
+    const machineAt: Record<string, MachineId> = {
+      "ws://127.0.0.1:7301/ws": BOT_BOX,
+      "ws://127.0.0.1:7302/ws": MONODRIVE,
+    };
+    dialer.answer = (urls) =>
+      Effect.gen(function* () {
+        if (dialer.dials.length === 2) yield* Deferred.succeed(bothDialed, undefined);
+        yield* Deferred.await(open);
+        return dialer.reached(urls[0]!, () => Effect.succeed({}), {}, machineAt[urls[0]!]);
+      });
+    const files = new Map<string, string>();
+    const result = await run(
+      Effect.gen(function* () {
+        const service = yield* links;
+        const linking = (port: number, machine: MachineId) =>
+          Effect.forkChild(
+            outcome(
+              service.link({
+                candidates: at(port),
+                code: codeFor(machine),
+                name: "bot-box",
+                as: "fsearch",
+                by: owner,
+              }),
+            ),
+          );
+        const first = yield* linking(7301, BOT_BOX);
+        const second = yield* linking(7302, MONODRIVE);
+        yield* Deferred.await(bothDialed);
+        yield* Deferred.succeed(open, undefined);
+        const outcomes = [yield* Fiber.join(first), yield* Fiber.join(second)];
+        return {
+          outcomes: outcomes.map((each) => ("error" in each ? each.error : each.ok.link.name)),
+          saved: (yield* service.list).map((each) => each.machine),
+        };
+      }),
+      dialer,
+      files,
+      {
+        write: (path, value) =>
+          Effect.andThen(
+            Effect.yieldNow,
+            Effect.sync(() => void files.set(path, value)),
+          ),
+      },
+    );
+
+    expect(result).toEqual({
+      outcomes: [
+        "bot-box",
+        "A link named bot-box already goes to another machine. Name this one with --as.",
+      ],
+      saved: [BOT_BOX],
+    });
+    expect(dialer.left).toEqual([MONODRIVE]);
+  });
+
+  it("says the other machine may hold the link when the answer to its code is lost", async () => {
+    const dialer = new FakeDialer();
+    dialer.answer = (urls) =>
+      Effect.fail(
+        new RemoteDialer.DialFailed({ reason: "lost", urls, detail: "The connection closed." }),
+      );
+    const result = await run(
+      Effect.flatMap(links, (service) =>
+        outcome(
+          service.link({
+            candidates: at(7301),
+            code: codeFor(BOT_BOX),
+            name: "bot-box",
+            as: "fsearch",
+            by: owner,
+          }),
+        ),
+      ),
+      dialer,
+    );
+
+    expect(result).toEqual({
+      error:
+        "bot-box may have linked this machine: the connection ended before it answered. On bot-box, `un run machines.devices` shows whether it holds this link; forget it there, or link again with a new code from `un pair --link`.",
+    });
+  });
+
+  it("asks the other machine to forget a link it accepted when the record can't be saved", async () => {
+    const dialer = new FakeDialer();
+    const result = await run(
+      Effect.flatMap(links, (service) =>
+        outcome(
+          service.link({ candidates: at(7301), code: codeFor(BOT_BOX), as: "fsearch", by: owner }),
+        ),
+      ),
+      dialer,
+      new Map(),
+      {
+        write: () => Effect.fail(new SettingsUnavailable({ reason: "the disk is full." })),
+      },
+    );
+
+    expect(result).toEqual({ error: expect.stringContaining("the disk is full.") });
+    expect(dialer.left).toEqual([BOT_BOX]);
+  });
+});
+
 describe("unlinking", () => {
   it("removes the link, ends its calls in flight as unknown, and asks the other machine to forget it", async () => {
     const dialer = new FakeDialer();

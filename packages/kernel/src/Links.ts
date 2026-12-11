@@ -11,6 +11,7 @@ import {
   LinkName,
   LinkNameTaken,
   LinkNotFound,
+  LinkOutcomeUnknown,
   LinksFile,
   LinksUnavailable,
   type LinkState,
@@ -171,10 +172,15 @@ const make = Effect.gen(function* () {
   /** Each link's calls in flight, by its key: what tells each one its link was removed. */
   const calls = new Map<MachineId, Set<Deferred.Deferred<void>>>();
 
-  const save = (change: (links: ReadonlyArray<Link>) => ReadonlyArray<Link>) =>
+  /** Writes the links `change` makes, one change at a time; `check` sees them under the same lock. */
+  const save = <E = never>(
+    change: (links: ReadonlyArray<Link>) => ReadonlyArray<Link>,
+    check?: (current: ReadonlyArray<Link>) => Effect.Effect<void, E>,
+  ) =>
     writing.withPermit(
       Effect.gen(function* () {
         yield* ready;
+        if (check !== undefined) yield* check(records);
         const next = change(records);
         const contents: LinksFile = { version: 1, links: next };
         yield* store
@@ -349,22 +355,26 @@ const make = Effect.gen(function* () {
       if (fingerprint === ownFingerprint) {
         return yield* notSent("refused", "that is this machine. A machine can't link to itself.");
       }
+      const room = (
+        current: ReadonlyArray<Link>,
+        same: (link: Link) => boolean,
+        name: string | undefined,
+      ): Effect.Effect<void, LinkNameTaken | CallNotSent> =>
+        name !== undefined && current.some((each) => each.name === name && !same(each))
+          ? Effect.fail(new LinkNameTaken({ name }))
+          : !current.some(same) && current.length >= LINKS_LIMIT
+            ? Effect.fail(
+                notSent(
+                  "refused",
+                  `this machine already links to ${LINKS_LIMIT} machines. Unlink one first.`,
+                ),
+              )
+            : Effect.void;
       const fingerprints = yield* Effect.forEach(records, (each) =>
         Effect.map(fingerprintOf(each.machine), (print) => ({ link: each, print })),
       );
       const same = fingerprints.find((each) => each.print === fingerprint)?.link;
-      if (
-        options.name !== undefined &&
-        records.some((each) => each.name === options.name && each !== same)
-      ) {
-        return yield* new LinkNameTaken({ name: options.name });
-      }
-      if (same === undefined && records.length >= LINKS_LIMIT) {
-        return yield* notSent(
-          "refused",
-          `this machine already links to ${LINKS_LIMIT} machines. Unlink one first.`,
-        );
-      }
+      yield* room(records, (each) => each === same, options.name);
       return yield* Effect.gen(function* () {
         const dialed = yield* dialer
           .dial({
@@ -372,7 +382,13 @@ const make = Effect.gen(function* () {
             pin: { _tag: "Code", fingerprint },
             open: { _tag: "Redeem", code: options.code, name: options.as },
           })
-          .pipe(Effect.catch((failure) => notDialed({ name: target, machine: self }, failure)));
+          .pipe(
+            Effect.catch((failure): Effect.Effect<never, CallNotSent | LinkOutcomeUnknown> =>
+              failure.reason === "lost" || failure.reason === "no-answer"
+                ? Effect.fail(new LinkOutcomeUnknown({ machine: target }))
+                : notDialed({ name: target, machine: self }, failure),
+            ),
+          );
         if (dialed.machine === self) {
           return yield* notSent("refused", "that is this machine. A machine can't link to itself.");
         }
@@ -390,12 +406,6 @@ const make = Effect.gen(function* () {
         });
         const before = records.find((each) => each.machine === dialed.machine);
         const name = options.name ?? before?.name ?? nameFrom(label);
-        if (records.some((each) => each.name === name && each.machine !== dialed.machine)) {
-          yield* dialer
-            .leave([dialed.url], dialed.machine)
-            .pipe(Effect.timeoutOption(LEAVE_DEADLINE));
-          return yield* new LinkNameTaken({ name });
-        }
         const now = yield* Clock.currentTimeMillis;
         const answered = candidates.find((candidate) => candidate.url === dialed.url);
         const ordered = [
@@ -416,10 +426,20 @@ const make = Effect.gen(function* () {
           linkedBy: options.by.who === undefined ? {} : { who: options.by.who },
           lastReachedAt: now,
         };
-        yield* save((links) =>
-          links.some((each) => each.machine === record.machine)
-            ? links.map((each) => (each.machine === record.machine ? record : each))
-            : [...links, record],
+        yield* save(
+          (links) =>
+            links.some((each) => each.machine === record.machine)
+              ? links.map((each) => (each.machine === record.machine ? record : each))
+              : [...links, record],
+          (current) => room(current, (each) => each.machine === record.machine, name),
+        ).pipe(
+          Effect.tapError(() =>
+            records.some((each) => each.machine === record.machine)
+              ? Effect.void
+              : dialer
+                  .leave([dialed.url], dialed.machine)
+                  .pipe(Effect.timeoutOption(LEAVE_DEADLINE)),
+          ),
         );
         return {
           link: stateOf(record, now),

@@ -145,6 +145,16 @@ export class CallFailed extends Schema.TaggedError<CallFailed>()("CallFailed", {
   }
 }
 
+/** A link code was sent and the answer was lost: the other machine may hold the link. */
+export class LinkOutcomeUnknown extends Schema.TaggedError<LinkOutcomeUnknown>()(
+  "LinkOutcomeUnknown",
+  { machine: Schema.String },
+) {
+  override get message() {
+    return `${this.machine} may have linked this machine: the connection ended before it answered. On ${this.machine}, \`un run machines.devices\` shows whether it holds this link; forget it there, or link again with a new code from \`un pair --link\`.`;
+  }
+}
+
 /** A call that was sent and may have run: never send it again without reading there first. */
 export class CallOutcomeUnknown extends Schema.TaggedError<CallOutcomeUnknown>()(
   "CallOutcomeUnknown",
