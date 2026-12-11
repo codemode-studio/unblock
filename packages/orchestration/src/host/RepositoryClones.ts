@@ -118,15 +118,23 @@ const keyOf = (url: string) => normalizeGitRemoteUrl(withoutRemoteUrlCredentials
 
 const hostOf = (url: string) => cloneUrlRepositoryPath(url)?.split("/")[0] ?? "that server";
 
-/** The destination with its parent's real path, as the folder a thread names it by. */
-const real = (destination: string) => {
-  const parent = NodePath.dirname(destination);
+const realFolder = (folder: string): string => {
   try {
-    return NodePath.join(NodeFS.realpathSync.native(parent), NodePath.basename(destination));
+    return NodeFS.realpathSync.native(folder);
   } catch {
-    return destination;
+    const parent = NodePath.dirname(folder);
+    return parent === folder
+      ? folder
+      : NodePath.join(realFolder(parent), NodePath.basename(folder));
   }
 };
+
+/**
+ * The destination with its parent's real path, as the folder a thread names it by, whether or
+ * not the parent exists yet.
+ */
+const real = (destination: string) =>
+  NodePath.join(realFolder(NodePath.dirname(destination)), NodePath.basename(destination));
 
 const isDirectory = (folder: string) => {
   try {
@@ -136,12 +144,18 @@ const isDirectory = (folder: string) => {
   }
 };
 
+/** What is left to say when `folder` could not be removed. */
 const removeFolder = (folder: string) =>
-  Effect.sync(() => NodeFS.rmSync(folder, { recursive: true, force: true }));
+  Effect.try(() => NodeFS.rmSync(folder, { recursive: true, force: true })).pipe(
+    Effect.match({
+      onSuccess: () => "",
+      onFailure: () => ` This machine could not remove ${folder}; remove it by hand.`,
+    }),
+  );
 
 interface Running {
   readonly key: string;
-  readonly done: Deferred.Deferred<void>;
+  readonly done: Deferred.Deferred<Clone>;
   fiber: Fiber.Fiber<void> | undefined;
   clone: Clone;
 }
@@ -160,7 +174,7 @@ export class RepositoryClones extends Context.Service<
     }) => Effect.Effect<Clone, CloneRefused>;
     /** The clone into `path` once it is done or failed, or as it is after `timeout`. */
     readonly wait: (path: string, timeout: Duration.Input) => Effect.Effect<Clone | null>;
-    /** Stops the clone running into `folder` and removes what it wrote; false when none runs. */
+    /** Stops the clone running into `folder` and removes what it wrote; false when none runs or Git already finished. */
     readonly cancel: (folder: string) => Effect.Effect<boolean>;
   }
 >()("unblock/orchestration/host/RepositoryClones") {}
@@ -288,39 +302,54 @@ export const make = Effect.fnUntraced(function* (options: {
     Effect.gen(function* () {
       const failed = yield* runGit(entry, url, temporary);
       if (failed !== null) return yield* Effect.fail(failed);
-      const { path } = entry.clone;
+      yield* place(entry, temporary).pipe(Effect.uninterruptible);
+    }).pipe(
+      Effect.onExit((exit) =>
+        Effect.gen(function* () {
+          if (entry.clone.state === "cloning") {
+            const left = yield* removeFolder(temporary);
+            const error =
+              exit._tag === "Failure"
+                ? exit.cause.reasons.find((reason) => reason._tag === "Fail")?.error
+                : undefined;
+            entry.clone = {
+              path: entry.clone.path,
+              url: entry.clone.url,
+              state: "failed",
+              error: `${error ?? "The clone was cancelled."}${left}`,
+            };
+          }
+          yield* Deferred.succeed(entry.done, entry.clone);
+        }),
+      ),
+      Effect.ignore,
+    );
+
+  /** Puts the checkout Git finished at its destination; from then on the clone is done. */
+  const place = (entry: Running, temporary: string) =>
+    Effect.gen(function* () {
+      const { path, url } = entry.clone;
       yield* Effect.try({
         try: () => NodeFS.renameSync(temporary, path),
         catch: () => `Git cloned it, but it could not be put at ${path}.`,
       });
       const identity = yield* identities.resolve(path, { refresh: true });
-      yield* options
-        .known(path)
-        .pipe(Effect.mapError(() => `${path} was cloned, but this machine could not record it.`));
+      const recorded = yield* options.known(path).pipe(
+        Effect.match({
+          onSuccess: () => ({}),
+          onFailure: () => ({
+            error: `This machine could not record ${path}. Call threads.clone again to record it.`,
+          }),
+        }),
+      );
       entry.clone = {
         path,
-        url: entry.clone.url,
+        url,
         state: "done",
         ...(identity === null ? {} : { repository: identity.canonicalKey }),
+        ...recorded,
       };
-    }).pipe(
-      Effect.onExit((exit) =>
-        Effect.gen(function* () {
-          if (exit._tag === "Failure") {
-            yield* removeFolder(temporary);
-            const error = exit.cause.reasons.find((reason) => reason._tag === "Fail")?.error;
-            entry.clone = {
-              path: entry.clone.path,
-              url: entry.clone.url,
-              state: "failed",
-              error: error ?? "The clone was cancelled.",
-            };
-          }
-          yield* Deferred.succeed(entry.done, undefined);
-        }),
-      ),
-      Effect.ignore,
-    );
+    });
 
   const clone: RepositoryClones["Service"]["clone"] = (input) =>
     lock.withPermits(1)(
@@ -371,7 +400,7 @@ export const make = Effect.fnUntraced(function* (options: {
         );
         const entry: Running = {
           key: keyOf(url),
-          done: yield* Deferred.make<void>(),
+          done: yield* Deferred.make<Clone>(),
           fiber: undefined,
           clone: { path, url: shown, state: "cloning" },
         };
@@ -395,8 +424,8 @@ export const make = Effect.fnUntraced(function* (options: {
       const entry = running.get(real(NodePath.resolve(expanded))) ?? running.get(expanded);
       if (entry?.clone.state !== "cloning" || entry.fiber === undefined) return false;
       yield* Fiber.interrupt(entry.fiber);
-      yield* Deferred.await(entry.done);
-      return true;
+      const settled = yield* Deferred.await(entry.done);
+      return settled.state === "failed";
     });
 
   return RepositoryClones.of({ clone, wait, cancel });

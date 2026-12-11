@@ -2085,8 +2085,12 @@ the ported `gitCloneProgress.ts`. It clones into a hidden sibling,
 `.<name>.un-clone-<hex>`, and renames it into place, so a failed or cancelled
 clone, or one the extension's unloading stops, leaves nothing at the
 destination, and a clone removes such folders a dead kernel left for the same
-destination. One clone runs per destination: the same URL joins it, another is
-refused. A folder that already holds a checkout of that repository (the same
+destination; a temporary folder it can't remove is named in the error. Once
+renamed, the clone is done: a cancel then answers that none ran, and a
+checkout it couldn't record as a project is done with an `error` saying so,
+recorded by the next call. One clone runs per destination, keyed by the
+destination's real path even while part of it doesn't exist yet: the same URL
+joins it, another is refused. A folder that already holds a checkout of that repository (the same
 identity, or the same remote URL) is done at once, so a call whose answer was
 lost is simply made again; any other non-empty folder or a file is refused.
 A finished checkout becomes a project, as a thread's folder does

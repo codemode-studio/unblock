@@ -6,7 +6,9 @@ import * as NodeURL from "node:url";
 import * as HostProcess from "@unblock/orchestration-shared/HostProcess";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
@@ -74,11 +76,18 @@ const world = Effect.acquireRelease(
 );
 
 /** The clones of `world`, with its home and Git setup, recording each folder made known. */
-const clonesIn = (setup: Effect.Success<typeof world>) =>
+const clonesIn = (
+  setup: Effect.Success<typeof world>,
+  record: (folder: string) => Effect.Effect<unknown, unknown> = () => Effect.void,
+) =>
   Effect.gen(function* () {
     const known: Array<string> = [];
     const clones = yield* RepositoryClones.make({
-      known: (folder) => Effect.sync(() => known.push(folder)),
+      known: (folder) =>
+        Effect.andThen(
+          record(folder),
+          Effect.sync(() => known.push(folder)),
+        ),
     }).pipe(
       Effect.provideService(HostProcess.HomeDirectory, setup.home),
       Effect.provideService(HostProcess.Environment, setup.env),
@@ -262,5 +271,92 @@ it.live("a failed clone says why without credentials and leaves nothing behind",
     assert.notInclude(JSON.stringify(secret), "s3cret");
     assert.deepStrictEqual(known, []);
     assert.deepStrictEqual(contents(setup.home), []);
+  }).pipe(Effect.provide(services)),
+);
+
+it.live("keys a clone by one folder while a base through a symlink comes into being", () =>
+  Effect.gen(function* () {
+    const setup = yield* world;
+    const { clones } = yield* clonesIn(setup);
+    const target = NodePath.join(setup.root, "target");
+    NodeFS.mkdirSync(target);
+    NodeFS.symlinkSync(target, NodePath.join(setup.root, "link"));
+    const base = NodePath.join(setup.root, "link", "code");
+
+    const first = yield* clones.clone({ url: MONODRIVE, base });
+    const repeat = yield* clones.clone({ url: MONODRIVE, base });
+    const settled = yield* clones.wait(first.path, "1 minute");
+
+    const folder = NodePath.join(target, "code", "monodrive");
+    assert.strictEqual(repeat.path, first.path);
+    assert.strictEqual(first.path, folder);
+    assert.strictEqual(settled?.state, "done");
+    assert.deepStrictEqual(contents(NodePath.join(target, "code")), ["monodrive"]);
+    assert.deepStrictEqual(contents(folder), [".git", "README.md"]);
+  }).pipe(Effect.provide(services)),
+);
+
+it.live("a clone Git finished is done, even when a cancel comes then or recording it fails", () =>
+  Effect.gen(function* () {
+    const setup = yield* world;
+    const recording = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    const kept = NodePath.join(setup.home, "kept");
+    const unrecorded = NodePath.join(setup.home, "unrecorded");
+    const { clones } = yield* clonesIn(setup, (folder) =>
+      folder === unrecorded
+        ? Effect.fail("no room")
+        : Effect.andThen(Deferred.succeed(recording, undefined), Deferred.await(release)),
+    );
+
+    yield* clones.clone({ url: MONODRIVE, folder: kept, base: "" });
+    yield* Deferred.await(recording);
+    const cancelling = yield* Effect.forkChild(clones.cancel(kept));
+    yield* Effect.yieldNow;
+    yield* Deferred.succeed(release, undefined);
+    const cancelled = yield* Fiber.join(cancelling);
+    const afterCancel = yield* clones.wait(kept, "1 minute");
+    yield* clones.clone({ url: MONODRIVE, folder: unrecorded, base: "" });
+    const afterRecording = yield* clones.wait(unrecorded, "1 minute");
+
+    const done = {
+      url: MONODRIVE,
+      repository: "github.com/donnes/monodrive",
+      state: "done" as const,
+    };
+    assert.isFalse(cancelled);
+    assert.deepStrictEqual(afterCancel, { ...done, path: kept });
+    assert.deepStrictEqual(afterRecording, {
+      ...done,
+      path: unrecorded,
+      error: `This machine could not record ${unrecorded}. Call threads.clone again to record it.`,
+    });
+    assert.deepStrictEqual(contents(setup.home), ["kept", "unrecorded"]);
+    assert.deepStrictEqual(contents(unrecorded), [".git", "README.md"]);
+  }).pipe(Effect.provide(services)),
+);
+
+it.live("a clone settles when its temporary folder can't be removed, and names it", () =>
+  Effect.gen(function* () {
+    const setup = yield* world;
+    const { clones } = yield* clonesIn(setup);
+    const base = NodePath.join(setup.root, "locked");
+
+    const started = yield* clones.clone({ url: HANGS, base });
+    yield* Effect.promise(() => NodeFS.promises.readFile(setup.started));
+    const temporary = NodePath.join(base, contents(base)[0] ?? "");
+    NodeFS.chmodSync(base, 0o555);
+    const cancelled = yield* clones
+      .cancel(started.path)
+      .pipe(Effect.ensuring(Effect.sync(() => NodeFS.chmodSync(base, 0o755))));
+    const after = yield* clones.wait(started.path, "1 minute");
+
+    assert.isTrue(cancelled);
+    assert.deepStrictEqual(after, {
+      path: started.path,
+      url: HANGS,
+      state: "failed",
+      error: `The clone was cancelled. This machine could not remove ${temporary}; remove it by hand.`,
+    });
   }).pipe(Effect.provide(services)),
 );
