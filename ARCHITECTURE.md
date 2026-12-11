@@ -779,17 +779,27 @@ name: the header, the license, upstream links and package names in
 
 **Our packages mirror upstream's**, and depend on each other one way only:
 
-| Ours                               | Upstream                      |
-| ---------------------------------- | ----------------------------- |
-| `packages/orchestration-contracts` | `packages/contracts`          |
-| `packages/orchestration-shared`    | `packages/shared`             |
-| `packages/provider-core`           | `packages/provider-core`      |
-| `packages/orchestration`           | `apps/server/src` (see below) |
+| Ours                                    | Upstream                      |
+| --------------------------------------- | ----------------------------- |
+| `packages/orchestration-contracts`      | `packages/contracts`          |
+| `packages/orchestration-shared`         | `packages/shared`             |
+| `packages/provider-core`                | `packages/provider-core`      |
+| `packages/orchestration-client-runtime` | `packages/client-runtime`     |
+| `packages/orchestration`                | `apps/server/src` (see below) |
 
 - **Whole import chains come along.** Anything in upstream's contracts,
   shared code and provider core that a ported file imports is ported too,
   including T3 Code's settings contracts and its markdown code. Unused code
   is acceptable; a hand-written substitute that drifts from upstream is not.
+- **Upstream's client is the exception.** Its thread list rules sit in
+  `packages/client-runtime` on top of about seventy client files (connections,
+  RPC, atoms, translations), so only the leaf rule files are ported
+  (`threadSettled`, `threadSort`, `threadInbox`, `threadStatus` and the
+  `models` they read), with thin stand-ins for the client code `models`
+  imports. The partition into sections that `threadList.ts` does is written
+  in `extensions/threads/src/sidebarRows.ts`, naming the upstream file and
+  commit it follows, and its tests check each section's order against the
+  ported sorters, so an upstream change to either shows.
 - **The database is upstream's.** All its migrations are ported unchanged
   with its migration runner and its SQLite client, so the ported queries find
   every index they name and a new upstream migration ports one to one. The
@@ -852,8 +862,8 @@ Upstream's own tests for the ported files run beside it.
   `snooze`, `unsnooze`, `rename`, `visit`, `markUnread`, `delete`,
   `worktrees` and `removeWorktree`; its streams are `threads.shell` and
   `threads.thread`, served through the ported stream and wire modules, with
-  sequences that survive a restart. `un watch <stream>` prints any stream in
-  a terminal.
+  sequences that survive a restart, and `threads.sidebar`, built on the same
+  shell data. `un watch <stream>` prints any stream in a terminal.
 - `threads.send` goes through the ported `ThreadManagementService.sendToThread`
   with a mode of `auto`, `queue`, `steer` or `restart`, and answers with the
   run the message went to and whether it started, queued, steered or
@@ -1040,12 +1050,27 @@ replay too: 39 of 40 cases pass.
 
 ### What a client sees
 
-Two streams, as in T3 Code (`orchestration.subscribeShell` and
-`orchestration.subscribeThread`):
+Two streams as in T3 Code (`orchestration.subscribeShell` and
+`orchestration.subscribeThread`), and the sidebar T3 Code's client computes
+from the first:
 
-- **The shell stream** feeds the sidebar: a snapshot of active threads, then
-  `thread.updated`, `thread.patched` and `thread.removed`. The snapshot is
-  upstream's bounded one (`omitOlderSettled`): it keeps the 25 most recently
+- **The sidebar stream** (`threads.sidebar`) feeds the sidebar, so a view,
+  the phone app and an agent read the same list without computing it. Each
+  thread's section and order come from the kernel, computed with rules ported
+  from T3 Code's client (see "Upstream's client is the exception"): a
+  snapshot of rows, the projects they are in and the older settled counts,
+  then one `row.updated` or `row.removed` per change, so a thread that
+  changes section moves in one item. A row carries its section, an
+  `orderKey` its section sorts by (then `threadId`), whether it needs the
+  user and why, unread, woke, working with `workingSince`, `updatedAt`,
+  `wakesAt`, `settledAt` and the facts a hover card shows. The kernel keeps
+  one timer, on its clock, for the next snooze to end; ages and elapsed times
+  are the client's to compute from `updatedAt` and `workingSince`. A link
+  below full access sees its own rows, projects and counts. Resuming sends a
+  new snapshot, as the list is derived and the kernel keeps no history of it.
+- **The shell stream** carries upstream's thread shells: a snapshot of active
+  threads, then `thread.updated`, `thread.patched` and `thread.removed`. The
+  snapshot is upstream's bounded one (`omitOlderSettled`): it keeps the 25 most recently
   settled threads and any pinned, snoozed or live one, and counts the older
   settled threads per project under `olderSettled`; `threads.olderSettled`
   pages them, newest settle first, below the snapshot's cut. Work from a link
@@ -1059,8 +1084,10 @@ Two streams, as in T3 Code (`orchestration.subscribeShell` and
   replays a short gap (128 events or 1 MiB for a thread) and sends a fresh
   snapshot for a longer one. A delta that does not fit forces a snapshot.
 - **Where a thread sits in the sidebar** follows T3 Code: pinned, active,
-  working, snoozed or settled. There is no archive: a thread is kept, settled
-  when done, or deleted for good with its worktree and branch. A thread that
+  working, snoozed or settled, with Working on as upstream's default.
+  Pinned is a section of its own; a view may draw it at the top of Active.
+  There is no archive: a thread is kept, settled when done, or deleted for
+  good with its worktree and branch. A thread that
   needs the user returns to active.
   Snooze lasts until a time, and ends early when the thread needs an answer or
   fails. A thread settles by hand, after seven idle days, or when its pull
