@@ -1222,8 +1222,10 @@ from the first:
   since ending the session would stop a running turn, that change is refused
   while a run is in progress.
 - The new-thread screen picks a folder with `threads.browse`: a folder's
-  subfolders (up to 500, hidden ones last, symbolic links left out, each
-  marked when it is a Git repository) and the projects threads already work
+  subfolders (up to 500, read without blocking the kernel and stopping at
+  the cap, hidden ones last, each marked when it is a Git repository; a
+  symbolic link to a folder is listed under its own path, but left out for
+  work from a link) and the projects threads already work
   in. `threads.branches` lists a repository's current branch, its default
   (origin's HEAD) and up to 100 local and remote-tracking branches, current
   and default first, then by last commit, from `ThreadWorkspaces`. Both take

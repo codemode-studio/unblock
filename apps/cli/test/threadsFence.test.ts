@@ -1162,6 +1162,7 @@ describe("work from a link", () => {
               hasRepo: browsedRepos.entries.some(
                 (entry) => entry.path === NodeFS.realpathSync(repo),
               ),
+              hasLink: browsedRepos.entries.some((entry) => entry.path.endsWith("pickers-escape")),
             },
             browseOutside: yield* refused("threads.browse", { path: outside }),
             browseEscape: yield* refused("threads.browse", { path: escape }),
@@ -1188,7 +1189,12 @@ describe("work from a link", () => {
         remoteBranches: 0,
         branchesOutside: refusedHere(folder()),
         browsedRoot: [NodeFS.realpathSync(repos())],
-        browsedRepos: { path: NodeFS.realpathSync(repos()), parent: null, hasRepo: true },
+        browsedRepos: {
+          path: NodeFS.realpathSync(repos()),
+          parent: null,
+          hasRepo: true,
+          hasLink: false,
+        },
         browseOutside: refusedHere(outside),
         browseEscape: refusedHere(escape),
         browseUp: refusedHere(NodePath.join(repos(), "..")),

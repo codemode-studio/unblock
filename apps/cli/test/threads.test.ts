@@ -2790,6 +2790,9 @@ describe("a thread in a Git repository", () => {
           }
           const browsed = yield* invoke<Browsed>("threads.browse", { path: tree });
           const homeFolder = yield* invoke<Browsed>("threads.browse", {});
+          const intoLink = yield* invoke<Browsed>("threads.browse", {
+            path: NodePath.join(tree, "linked"),
+          });
           return {
             branches: {
               ...branches,
@@ -2805,6 +2808,7 @@ describe("a thread in a Git repository", () => {
               ),
             },
             home: homeFolder.path === NodeFS.realpathSync(NodeOS.homedir()),
+            intoLink: intoLink.path,
             missing: yield* refusalOf(
               invoke("threads.browse", { path: NodePath.join(tree, "missing") }),
             ),
@@ -2836,6 +2840,11 @@ describe("a thread in a Git repository", () => {
               isRepository: false,
             },
             {
+              name: "linked",
+              path: NodePath.join(NodeFS.realpathSync(tree), "linked"),
+              isRepository: true,
+            },
+            {
               name: "repository",
               path: NodePath.join(NodeFS.realpathSync(tree), "repository"),
               isRepository: true,
@@ -2849,6 +2858,7 @@ describe("a thread in a Git repository", () => {
           recent: true,
         },
         home: true,
+        intoLink: NodeFS.realpathSync(repo),
         missing: `There is no folder at ${NodePath.join(tree, "missing")}.`,
         relative: "The folder must be an absolute path, not browse.",
       });

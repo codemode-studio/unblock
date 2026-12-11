@@ -37,7 +37,7 @@ const Entry = Schema.Struct({
 
 const Browse = Command.make("threads.browse", {
   title: "Browse folders",
-  description: `The folders in path, or in the home folder when it is left out, up to ${BROWSE_MAX}, hidden ones last, each with whether it is a Git repository; symbolic links are left out. recent lists up to ${RECENT_MAX} project folders threads already work in, most recently used first. For choosing the folder of a new thread.`,
+  description: `The folders in path, or in the home folder when it is left out, up to ${BROWSE_MAX}, hidden ones last, each with whether it is a Git repository; a symbolic link to a folder is listed under its own path, except to work from a link. recent lists up to ${RECENT_MAX} project folders threads already work in, most recently used first. For choosing the folder of a new thread.`,
   access: "write",
   expose: ["palette", "cli", "agent"],
   acceptsLinks: true,
@@ -62,31 +62,48 @@ const Browse = Command.make("threads.browse", {
 const explain = (error: { readonly message: string }) =>
   new Command.Failure({ reason: error.message });
 
-const isRepository = (folder: string) => NodeFS.existsSync(NodePath.join(folder, ".git"));
+const isRepository = (folder: string) =>
+  NodeFS.promises.access(NodePath.join(folder, ".git")).then(
+    () => true,
+    () => false,
+  );
 
-const entryOf = (folder: string) => ({
+const entryOf = async (folder: string) => ({
   name: NodePath.basename(folder) || folder,
   path: folder,
-  isRepository: isRepository(folder),
+  isRepository: await isRepository(folder),
 });
 
 const byName = (left: string, right: string) =>
   left.localeCompare(right, undefined, { numeric: true });
 
-const subfolders = (folder: string) =>
-  Effect.sync(() => {
-    const found = NodeFS.readdirSync(folder, { withFileTypes: true })
-      .filter((entry) => entry.isDirectory())
-      .map((entry) => entry.name)
+const isFolder = async (entry: NodeFS.Dirent, folder: string, followLinks: boolean) =>
+  entry.isDirectory() ||
+  (followLinks &&
+    entry.isSymbolicLink() &&
+    (await NodeFS.promises.stat(NodePath.join(folder, entry.name)).then(
+      (stats) => stats.isDirectory(),
+      () => false,
+    )));
+
+const subfolders = (folder: string, followLinks: boolean) =>
+  Effect.tryPromise(async () => {
+    const found: Array<string> = [];
+    for await (const entry of await NodeFS.promises.opendir(folder)) {
+      if (await isFolder(entry, folder, followLinks)) found.push(entry.name);
+      if (found.length > BROWSE_MAX) break;
+    }
+    const kept = found
       .toSorted(
         (left, right) =>
           Number(left.startsWith(".")) - Number(right.startsWith(".")) || byName(left, right),
-      );
+      )
+      .slice(0, BROWSE_MAX);
     return {
-      entries: found.slice(0, BROWSE_MAX).map((name) => entryOf(NodePath.join(folder, name))),
+      entries: await Promise.all(kept.map((name) => entryOf(NodePath.join(folder, name)))),
       truncated: found.length > BROWSE_MAX,
     };
-  }).pipe(Effect.catchDefect(() => Effect.succeed({ entries: [], truncated: false })));
+  }).pipe(Effect.orElseSucceed(() => ({ entries: [], truncated: false })));
 
 export const register = Effect.fnUntraced(function* (
   { linkFolder, linkRepository }: Drive,
@@ -108,7 +125,7 @@ export const register = Effect.fnUntraced(function* (
         const at = DateTime.toEpochMillis(shell.updatedAt);
         lastUsed.set(shell.projectId, Math.max(at, lastUsed.get(shell.projectId) ?? 0));
       }
-      return (yield* projects.listShells().pipe(Effect.orElseSucceed(() => [])))
+      const recent = (yield* projects.listShells().pipe(Effect.orElseSucceed(() => [])))
         .filter(
           (project) =>
             lastUsed.has(project.id) &&
@@ -116,13 +133,17 @@ export const register = Effect.fnUntraced(function* (
             allowed(project.workspaceRoot),
         )
         .toSorted((left, right) => (lastUsed.get(right.id) ?? 0) - (lastUsed.get(left.id) ?? 0))
-        .slice(0, RECENT_MAX)
-        .map((project) => ({
-          projectId: project.id,
-          title: project.title,
-          path: project.workspaceRoot,
-          isRepository: isRepository(project.workspaceRoot),
-        }));
+        .slice(0, RECENT_MAX);
+      return yield* Effect.promise(() =>
+        Promise.all(
+          recent.map(async (project) => ({
+            projectId: project.id,
+            title: project.title,
+            path: project.workspaceRoot,
+            isRepository: await isRepository(project.workspaceRoot),
+          })),
+        ),
+      );
     });
 
   yield* Command.handle(Branches, ({ folder }, caller) =>
@@ -142,7 +163,7 @@ export const register = Effect.fnUntraced(function* (
         return {
           path: real,
           parent: parent === real ? null : parent,
-          ...(yield* subfolders(real)),
+          ...(yield* subfolders(real, true)),
           recent: yield* recentFor(caller, () => true),
         };
       }
@@ -150,7 +171,9 @@ export const register = Effect.fnUntraced(function* (
       const allowed = (folder: string) => insideAny(folder, listed);
       const recent = yield* recentFor(caller, allowed);
       if (path === undefined) {
-        const entries = [...new Set(listed)].toSorted(byName).map(entryOf);
+        const entries = yield* Effect.promise(() =>
+          Promise.all([...new Set(listed)].toSorted(byName).map(entryOf)),
+        );
         return { path: null, parent: null, entries, truncated: false, recent };
       }
       const real = yield* linkFolder(path);
@@ -158,7 +181,7 @@ export const register = Effect.fnUntraced(function* (
       return {
         path: real,
         parent: parent !== real && allowed(parent) ? parent : null,
-        ...(yield* subfolders(real)),
+        ...(yield* subfolders(real, false)),
         recent,
       };
     }),
