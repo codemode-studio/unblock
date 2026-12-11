@@ -20,6 +20,7 @@ import * as ProviderAdapter from "@unblock/provider-core/server/ProviderAdapter"
 import { buildRuntimeInstructions } from "@unblock/provider-core/server/runtimeInstructions";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Latch from "effect/Latch";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 
@@ -53,6 +54,9 @@ export interface ScriptedTurn {
   readonly ignoreInterrupts: Effect.Effect<void>;
   /** Fails the session's event stream, as a provider runtime that dies. */
   readonly crash: Effect.Effect<void>;
+  /** From now on the session's events wait on their way to Unblock until `releaseEvents`. */
+  readonly holdEvents: Effect.Effect<void>;
+  readonly releaseEvents: Effect.Effect<void>;
 }
 
 export interface ScriptedProvider {
@@ -92,6 +96,7 @@ export const make = Effect.fn("ScriptedProvider.make")(function* (options: {
         const sessionNow = yield* DateTime.now;
         const running = new Map<ProviderTurnId, TurnInput>();
         const ignoringInterrupts = new Set<ProviderTurnId>();
+        const eventsFlow = yield* Latch.make(true);
 
         const turnUpdated = (turn: TurnInput, status: "running" | "completed" | "interrupted") =>
           Effect.gen(function* () {
@@ -324,6 +329,8 @@ export const make = Effect.fn("ScriptedProvider.make")(function* (options: {
                 cause: "The scripted runtime crashed.",
               }),
             ).pipe(Effect.asVoid),
+            holdEvents: Latch.close(eventsFlow).pipe(Effect.asVoid),
+            releaseEvents: Latch.open(eventsFlow).pipe(Effect.asVoid),
           };
         };
 
@@ -361,7 +368,7 @@ export const make = Effect.fn("ScriptedProvider.make")(function* (options: {
             updatedAt: sessionNow,
             lastError: null,
           },
-          events: Stream.fromQueue(events),
+          events: Stream.fromQueue(events).pipe(Stream.tap(() => eventsFlow.await)),
           ensureThread: ({ threadId }) => Effect.succeed(providerThreadFor(threadId)),
           resumeThread: ({ providerThread }) => Effect.succeed(providerThread),
           startTurn: (turn) =>

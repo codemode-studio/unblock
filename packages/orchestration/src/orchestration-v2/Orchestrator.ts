@@ -1847,6 +1847,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const withLatestText = <R extends OrchestrationV2ConversationMessage | OrchestrationV2TurnItem>(
     record: R,
   ) => assistantTextHub?.withLatestText(record) ?? record;
+  const closeWithLatestText = <R extends OrchestrationV2ConversationMessage | OrchestrationV2TurnItem>(
+    record: R,
+  ) => assistantTextHub?.close(record) ?? record;
+  const closingWithLatestText = (events: ReadonlyArray<OrchestrationV2DomainEvent>) =>
+    events.map((event): OrchestrationV2DomainEvent => {
+      if (event.type === "message.updated") {
+        return { ...event, payload: closeWithLatestText(event.payload) };
+      }
+      if (event.type === "turn-item.updated") {
+        return { ...event, payload: closeWithLatestText(event.payload) };
+      }
+      return event;
+    });
   const nextTurnItemOrdinal = (
     projection: Pick<OrchestrationV2ThreadProjection, "thread"> &
       Partial<Pick<OrchestrationV2ThreadProjection, "turnItems">>,
@@ -14318,13 +14331,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         const childEnded = yield* endRunlessRootTurns({
           threadId: childThreadId,
           providerInstanceId: subagent.providerInstanceId,
-          projection: { ...child, turnItems: child.turnItems.map(withLatestText) },
+          projection: child,
           status: "interrupted",
           now: input.now,
           emitted: yield* Ref.get(input.events),
           allocateEventId,
         }).pipe(mapDispatchError(input.command));
-        yield* Ref.update(input.events, (events) => [...events, ...childEnded]);
+        yield* Ref.update(input.events, (events) => [
+          ...events,
+          ...closingWithLatestText(childEnded),
+        ]);
         for (const nested of child.turnItems) {
           if (nested.type === "subagent") dying.push({ projection: child, subagent: nested });
         }
@@ -14568,7 +14584,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...base,
         ...(message.nodeId === null ? {} : { nodeId: message.nodeId }),
         type: "message.updated",
-        payload: { ...withLatestText(message), streaming: false, updatedAt: input.now },
+        payload: closeWithLatestText({ ...message, streaming: false, updatedAt: input.now }),
       });
     }
     const delegatedNodeIds = new Set(
@@ -14607,20 +14623,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         turnItems: new Map(),
         childTurnItems: new Map(
           [
-            ...input.projection.turnItems
-              .filter(
-                (item) =>
-                  item.runId === run.id &&
-                  (item.type === "assistant_message" || item.type === "reasoning"),
-              )
-              .map(withLatestText),
+            ...input.projection.turnItems.filter(
+              (item) =>
+                item.runId === run.id &&
+                (item.type === "assistant_message" || item.type === "reasoning"),
+            ),
             ...requestCards.turnItems,
           ].map((item) => [item.id, item]),
         ),
         linkedChildThreadIds: new Set([run.threadId]),
       },
     }).pipe(mapDispatchError(input.command));
-    yield* Ref.update(input.events, (events) => [...events, ...cascaded]);
+    yield* Ref.update(input.events, (events) => [...events, ...closingWithLatestText(cascaded)]);
     for (const request of input.projection.runtimeRequests) {
       if (
         request.status !== "pending" ||
@@ -15075,14 +15089,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             const childEnded = yield* endRunlessRootTurns({
               threadId: subagent.childThreadId,
               providerInstanceId: subagent.providerInstanceId,
-              projection: { ...child, turnItems: child.turnItems.map(withLatestText) },
+              projection: child,
               status: outcome.status,
               completedAt: outcome.completedAt,
               now,
               emitted: yield* Ref.get(events),
               allocateEventId,
             }).pipe(mapDispatchError(command));
-            yield* Ref.update(events, (current) => [...current, ...childEnded]);
+            yield* Ref.update(events, (current) => [
+              ...current,
+              ...closingWithLatestText(childEnded),
+            ]);
           }
         }
         return;

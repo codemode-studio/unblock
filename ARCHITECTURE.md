@@ -1257,20 +1257,28 @@ from the first:
   recently delivered past that.
 - **Storing streamed text.** Ingestion (`RunExecutionService`, with its
   ledger from `AssistantTextHub.makeLedger`) stores an item's first streaming
-  delivery, so its record, position and `streaming` exist, and its final
-  snapshot. A delivery in between reaches only the hub, and the item's latest
+  delivery, so its record, position and `streaming` exist, its final
+  snapshot, and a delivery that does not extend the item's previous one (a
+  provider rewrite), which reaches every client at once as a full event. A
+  delivery in between reaches only the hub, and the item's latest
   text is stored when it has waited 30 seconds unstored (a deadline from the
   first unstored delivery, which fires while the agent waits too), when the
   hub evicts the item, before the run's terminal write, and when ingestion
   ends for any reason, Stop and `un stop` included. Such a store of the root
   thread's text is written only while the run is still running, so it never
   reopens an answer something else closed. What closes an answer without the
-  agent reads the hub's text, not the stored one: Stop's settlement and the
-  ended turns of native subagents (`Orchestrator.ts`) and the items a
-  provider handoff gives the next agent. Shutdown waits for every ingestion
-  to store its text before it settles the runs. A normal `un stop` keeps
-  every delivered paragraph; a crashed kernel loses up to 30 seconds of
-  delivered text on top of text not yet delivered. Commands that read a
+  agent closes it through the hub (`AssistantTextHub.close`): Stop's
+  settlement and the ended turns of native subagents (`Orchestrator.ts`).
+  The closed item takes the latest delivered text, and from then on the hub
+  refuses text for it: nothing later is shown live, held or stored as
+  streaming, so what a client was shown is never more than what the closed
+  item keeps, and a late store never reopens it. Text the agent sent after
+  Stop read the answer, which nobody was shown, is dropped; a final snapshot
+  the agent sends after that is still stored, closed. The items a provider
+  handoff gives the next agent carry the hub's text too. Shutdown waits for
+  every ingestion to store its text before it settles the runs. A normal `un
+  stop` keeps every delivered paragraph; a crashed kernel loses up to 30
+  seconds of delivered text on top of text not yet delivered. Commands that read a
   running thread (`threads.read`, `threads.history`, find) may see its text
   up to 30 seconds old.
 - **Live text on the thread stream.** A client that passes `acceptLiveText`
@@ -1278,9 +1286,9 @@ from the first:
   marked `live` that repeat the last sequence sent; it applies one only to a
   streaming record whose text is `offset` long, and ignores it otherwise.
   The stream's encoder sends a stored snapshot older than the text a client
-  was sent live as an empty delta, and a provider rewrite as the full event,
-  so the client's text never shrinks except at a rewrite and is never behind
-  what a client without the flag shows. A resume with `after` while the
+  was sent live as an empty delta, and a provider rewrite, which is stored at
+  once, as the full event, so the client's text never shrinks except at a
+  rewrite and is never behind what a client without the flag shows. A resume with `after` while the
   thread has streaming text takes a snapshot, followed by the live text. A
   client without the flag, such as plain `un watch threads.thread`, sees a
   streaming answer only as it is stored: at its first delivery, at 30-second
@@ -3114,8 +3122,9 @@ Invariants we hold, each with the code that holds it:
   Streaming assistant text reaches clients that accept live text from
   `AssistantTextHub` as well.
 - **Streamed text is not stored per delivery.** An answer's text is stored
-  at its first delivery, at most every 30 seconds while it streams, and at
-  its end (`AssistantTextHub.makeLedger`, `RunExecutionService.ts`); the
+  at its first delivery, at a provider rewrite, at most every 30 seconds
+  while it streams, and at its end (`AssistantTextHub.makeLedger`,
+  `RunExecutionService.ts`); the
   streamed-answer gate in `OrchestrationRuntime.test.ts` holds it.
 - **Streamed text is coalesced.** An agent's streaming answer reaches clients
   at Markdown boundaries at most every 400 ms (`assistantStreaming.ts`), so a

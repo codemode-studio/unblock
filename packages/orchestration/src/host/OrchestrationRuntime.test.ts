@@ -6,18 +6,22 @@ import {
   EnvironmentId,
   MessageId,
   type ModelSelection,
+  NodeId,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2StoredEvent,
+  type OrchestrationV2ThreadStreamItem,
   ProviderDriverKind,
   ProviderInstanceId,
   type RunId,
   type ServerSettings,
   TextGenerationError,
   ThreadId,
+  TurnItemId,
 } from "@unblock/orchestration-contracts";
 import * as TextGenerationOperations from "@unblock/provider-core/server/textGenerationOperations";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -33,6 +37,8 @@ import * as Tracer from "effect/Tracer";
 import { CodexProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/CodexAdapterV2.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadSettlementService from "../orchestration-v2/ThreadSettlementService.ts";
+import { withLiveTextDeltas } from "../orchestration-v2/ThreadStream.ts";
+import { threadStreamEventItem } from "../orchestration-v2/WireProjection.ts";
 import * as AssistantTextHub from "./AssistantTextHub.ts";
 import * as OrchestrationRuntime from "./OrchestrationRuntime.ts";
 import * as ScriptedProvider from "./testing/ScriptedProvider.ts";
@@ -395,10 +401,53 @@ const liveTexts = Effect.gen(function* () {
   );
   return (text: string) =>
     Effect.gen(function* () {
+      const seen: Array<string> = [];
       while (true) {
         const live = yield* Queue.take(texts);
-        if (live.target === "turn-item" && live.text === text) return;
+        seen.push(live.text);
+        if (live.target === "turn-item" && live.text === text) return seen;
       }
+    });
+});
+
+const liveClient = Effect.gen(function* () {
+  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const hub = yield* AssistantTextHub.AssistantTextHub;
+  const texts = new Map<string, string>();
+  const shown = yield* Queue.unbounded<string>();
+  const textAfter = (item: OrchestrationV2ThreadStreamItem) => {
+    if (
+      item.kind === "event" &&
+      item.event.type === "message.updated" &&
+      item.event.payload.role === "assistant"
+    ) {
+      return { id: item.event.payload.id, text: item.event.payload.text };
+    }
+    if (item.kind !== "text-delta" || item.target !== "message") return undefined;
+    const text = texts.get(item.id);
+    return text === undefined || text.length !== item.offset
+      ? undefined
+      : { id: item.id, text: text + item.chunk };
+  };
+  yield* withLiveTextDeltas(
+    Stream.merge(
+      orchestrator.streamStoredEventsFrom({ threadId }).pipe(Stream.map(threadStreamEventItem)),
+      yield* hub.subscribe(threadId),
+      { haltStrategy: "left" },
+    ),
+    (target, id) => hub.latest(threadId, target, id),
+  ).pipe(
+    Stream.runForEach((item) => {
+      const after = textAfter(item);
+      if (after === undefined) return Effect.void;
+      texts.set(after.id, after.text);
+      return Queue.offer(shown, after.text);
+    }),
+    Effect.forkScoped,
+  );
+  return (text: string) =>
+    Effect.gen(function* () {
+      while ((yield* Queue.take(shown)) !== text);
     });
 });
 
@@ -578,39 +627,243 @@ it.effect.each([
   ),
 );
 
-it.effect("text delivered after Stop settled the answer does not reopen it", () =>
+it.effect("a live client is shown a provider's rewrite and the text after it as they arrive", () =>
   withRuntime((provider, thread) =>
     Effect.gen(function* () {
+      const shows = yield* liveClient;
       const delivered = yield* liveTexts;
       const turn = yield* startFirstRun(provider, thread);
       yield* deliverAB(turn, delivered);
-      yield* turn.ignoreInterrupts;
-      yield* dispatch({
-        type: "run.interrupt",
-        commandId: CommandId.make("command:interrupt"),
-        threadId,
-        runId: turn.input.runId,
-      });
-      yield* settleAfterInterrupt(turn);
-      yield* awaitRunEnd(thread, turn.input.runId, "interrupted");
+      yield* shows(AB);
 
+      const rewritten = `${A}Paragraph X.\n\n`;
+      const extended = `${rewritten}Paragraph Y.\n\n`;
       yield* TestClock.adjust("500 millis");
-      const late = `${AB}Paragraph C.\n\n`;
-      yield* turn.assistantText({ itemId: "answer", text: late, completed: false });
-      yield* delivered(late);
-      yield* TestClock.adjust("1 minute");
-      yield* turn.command({ itemId: "ls", command: "ls", completed: false });
-      yield* thread.until(
-        "turn-item.updated",
-        (event) => event.payload.type === "command_execution",
-      );
+      yield* turn.assistantText({ itemId: "answer", text: rewritten, completed: false });
+      yield* shows(rewritten);
+      yield* TestClock.adjust("500 millis");
+      yield* turn.assistantText({ itemId: "answer", text: extended, completed: false });
+      yield* shows(extended);
 
-      assert.deepStrictEqual(yield* storedAnswer, {
-        message: [{ text: AB, streaming: false }],
-        turnItem: [{ text: AB, streaming: false }],
-      });
+      assert.deepStrictEqual(yield* storedAnswerTexts, [
+        `message.updated: ${A}`,
+        `turn-item.updated: ${A}`,
+        `message.updated: ${rewritten}`,
+        `turn-item.updated: ${rewritten}`,
+      ]);
     }),
   ),
+);
+
+it.effect.each([
+  { when: "was still on its way when Stop settled the answer", queued: true },
+  { when: "came after Stop settled the answer", queued: false },
+] as const)(
+  "text the agent sent that $when is never shown live, stored or reopens the answer",
+  ({ queued }) =>
+    withRuntime((provider, thread) =>
+      Effect.gen(function* () {
+        const delivered = yield* liveTexts;
+        const turn = yield* startFirstRun(provider, thread);
+        yield* deliverAB(turn, delivered);
+        yield* turn.ignoreInterrupts;
+        const late = `${AB}Paragraph C.\n\n`;
+        const sendLate = Effect.andThen(
+          TestClock.adjust("500 millis"),
+          turn.assistantText({ itemId: "answer", text: late, completed: false }),
+        );
+        if (queued) {
+          yield* turn.holdEvents;
+          yield* sendLate;
+        }
+        yield* dispatch({
+          type: "run.interrupt",
+          commandId: CommandId.make("command:interrupt"),
+          threadId,
+          runId: turn.input.runId,
+        });
+        yield* settleAfterInterrupt(turn);
+        yield* awaitRunEnd(thread, turn.input.runId, "interrupted");
+        yield* queued ? turn.releaseEvents : sendLate;
+
+        const after = "After.\n\n";
+        yield* turn.assistantText({ itemId: "after", text: after, completed: false });
+        assert.deepStrictEqual(yield* delivered(after), [after, after]);
+        yield* TestClock.adjust("1 minute");
+        yield* turn.command({ itemId: "ls", command: "ls", completed: false });
+        yield* thread.until(
+          "turn-item.updated",
+          (event) => event.payload.type === "command_execution",
+        );
+
+        assert.deepStrictEqual(yield* storedAnswer, {
+          message: [
+            { text: AB, streaming: false },
+            { text: after, streaming: true },
+          ],
+          turnItem: [
+            { text: AB, streaming: false },
+            { text: after, streaming: true },
+          ],
+        });
+      }),
+    ),
+);
+
+it.effect(
+  "a native subagent's answer ended while the run goes on is never reopened by text held for it",
+  () =>
+    withRuntime((provider, thread) =>
+      Effect.gen(function* () {
+        const turn = yield* startFirstRun(provider, thread);
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const hub = yield* AssistantTextHub.AssistantTextHub;
+        const root = yield* orchestrator.getThreadProjection(threadId);
+        const childThreadId = ThreadId.make(`${threadId}:helper`);
+        const subagentId = NodeId.make("node:helper");
+        const childNodeId = NodeId.make("node:helper-turn");
+        const childItemId = TurnItemId.make("turn-item:helper-answer");
+        const startedAt = yield* DateTime.now;
+        const childShown = yield* Queue.unbounded<string>();
+        yield* (yield* hub.subscribe(childThreadId)).pipe(
+          Stream.runForEach((frame) =>
+            Queue.offerAll(
+              childShown,
+              frame.texts.flatMap((live) => (live.target === "turn-item" ? [live.text] : [])),
+            ),
+          ),
+          Effect.forkScoped,
+        );
+
+        yield* turn.emit({
+          type: "app_thread.created",
+          driver: turn.input.providerThread.driver,
+          appThread: {
+            ...root.thread,
+            id: childThreadId,
+            title: "Helper",
+            activeProviderThreadId: null,
+            lineage: {
+              parentThreadId: threadId,
+              relationshipToParent: "subagent",
+              rootThreadId: threadId,
+            },
+          },
+        });
+        yield* turn.emit({
+          type: "subagent.updated",
+          driver: turn.input.providerThread.driver,
+          subagent: {
+            id: subagentId,
+            threadId,
+            runId: turn.input.runId,
+            parentNodeId: turn.input.rootNodeId,
+            origin: "provider_native",
+            createdBy: "agent",
+            driver: turn.input.providerThread.driver,
+            providerInstanceId: instanceId,
+            providerThreadId: null,
+            childThreadId,
+            nativeTaskRef: null,
+            prompt: "Look around.",
+            title: "Helper",
+            model: null,
+            status: "running",
+            result: null,
+            startedAt,
+            completedAt: null,
+            updatedAt: startedAt,
+          },
+        });
+        yield* turn.emit({
+          type: "node.updated",
+          driver: turn.input.providerThread.driver,
+          node: {
+            id: childNodeId,
+            threadId: childThreadId,
+            runId: null,
+            parentNodeId: null,
+            rootNodeId: childNodeId,
+            kind: "root_turn",
+            status: "running",
+            countsForRun: false,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            runtimeRequestId: null,
+            checkpointScopeId: null,
+            startedAt,
+            completedAt: null,
+          },
+        });
+        const childText = (text: string) =>
+          Effect.gen(function* () {
+            const now = yield* DateTime.now;
+            yield* turn.emit({
+              type: "turn_item.updated",
+              driver: turn.input.providerThread.driver,
+              turnItem: {
+                id: childItemId,
+                type: "assistant_message",
+                threadId: childThreadId,
+                runId: null,
+                nodeId: childNodeId,
+                providerThreadId: null,
+                providerTurnId: null,
+                nativeItemRef: null,
+                parentItemId: null,
+                ordinal: 1,
+                status: "running",
+                title: null,
+                startedAt,
+                completedAt: null,
+                updatedAt: now,
+                messageId: MessageId.make("message:helper-answer"),
+                text,
+                streaming: true,
+              },
+            });
+          });
+        const childItem = Effect.map(orchestrator.getThreadProjection(childThreadId), (child) =>
+          child.turnItems.flatMap((item) =>
+            item.id === childItemId && item.type === "assistant_message"
+              ? [{ text: item.text, streaming: item.streaming }]
+              : [],
+          ),
+        );
+        const takeShown = (text: string) =>
+          Effect.gen(function* () {
+            while ((yield* Queue.take(childShown)) !== text);
+          });
+
+        yield* childText(A);
+        yield* takeShown(A);
+        yield* TestClock.adjust("500 millis");
+        yield* childText(AB);
+        yield* takeShown(AB);
+        yield* dispatch({
+          type: "thread.background-work.settle",
+          commandId: CommandId.make("command:stop-helper"),
+          threadId,
+          providerThreadId: turn.input.providerThread.id,
+          providerTurnId: turn.providerTurnId,
+          subagent: {
+            id: subagentId,
+            stoppedAt: yield* DateTime.now,
+            outcome: { status: "cancelled", completedAt: yield* DateTime.now, result: null },
+          },
+        });
+        assert.deepStrictEqual(yield* childItem, [{ text: AB, streaming: false }]);
+
+        yield* TestClock.adjust("500 millis");
+        yield* childText(`${AB}Paragraph C.\n\n`);
+        yield* turn.complete;
+        yield* awaitRunEnd(thread, turn.input.runId, "completed");
+
+        assert.deepStrictEqual(yield* childItem, [{ text: AB, streaming: false }]);
+        assert.deepStrictEqual(yield* Queue.clear(childShown), []);
+      }),
+    ),
 );
 
 it.effect("an item the hub evicts at its bound is stored first", () =>

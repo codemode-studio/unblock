@@ -496,7 +496,7 @@
       "upstream": "apps/server/src/orchestration-v2/Orchestrator.ts",
       "local": "src/orchestration-v2/Orchestrator.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169",
-      "patch": "Titles a feedback request as a report: Unblock has no team inbox it goes to. Closers that end streaming assistant text without the provider (Stop's settlement of messages and text turn items, native subagents' runless turns) and the provider handoff's item read take the latest delivered text from Unblock's AssistantTextHub (src/host/) when the host provides one, since that text is stored only at checkpoints."
+      "patch": "Titles a feedback request as a report: Unblock has no team inbox it goes to. Closers that end streaming assistant text without the provider (Stop's settlement of messages and text turn items, native subagents' runless turns) close each item through Unblock's AssistantTextHub (src/host/) when the host provides one: the closing record takes the latest delivered text, since that text is stored only at checkpoints, and the hub takes no more text for the item, so nothing is shown that the closed item lacks. The provider handoff's item read takes the latest delivered text too."
     },
     {
       "upstream": "apps/server/src/orchestration-v2/PendingSettleScripts.test.ts",
@@ -704,7 +704,7 @@
       "upstream": "apps/server/src/orchestration-v2/RunExecutionService.ts",
       "local": "src/orchestration-v2/RunExecutionService.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169",
-      "patch": "Ingestion hands each delivered assistant text snapshot to Unblock's AssistantTextHub (src/host/), when the host provides one, so live text reaches thread subscribers from memory. With the hub, an item's later streaming snapshots go to the hub only and are stored at most 30 seconds after the first unstored one (the idle-flush timer also wakes for that), when the hub evicts the item, before the root run is finalized, and when ingestion ends for any reason; such a store of root-thread text is written only while the run is current, so it never reopens an answer Stop settled. The commit-batch hint keeps hub-only snapshots out of the shared commit."
+      "patch": "Ingestion hands each delivered assistant text snapshot to Unblock's AssistantTextHub (src/host/), when the host provides one, so live text reaches thread subscribers from memory. With the hub, an item's later streaming snapshots that extend its previous one go to the hub only and are stored at most 30 seconds after the first unstored one (the idle-flush timer also wakes for that), when the hub evicts the item, before the root run is finalized, and when ingestion ends for any reason; a snapshot that rewrites the item is stored at once. Such a store of root-thread text is written only while the run is current, so it never reopens an answer Stop settled, and no streaming snapshot of an item the hub closed is shown, held or stored. The commit-batch hint keeps hub-only snapshots out of the shared commit."
     },
     {
       "upstream": "apps/server/src/orchestration-v2/RunFinalizationQueue.test.ts",

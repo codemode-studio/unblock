@@ -52,8 +52,8 @@ export interface LiveTextFrame {
 export interface AssistantTextHubShape {
   /**
    * Keeps a delivered streaming snapshot as its item's latest text, owned by the run attempt
-   * that delivered it, and forgets the item on its final snapshot. Returns the text it evicted
-   * to stay within its bound.
+   * that delivered it, and forgets the item on its final snapshot. Refuses a delivery to an item
+   * something else closed. Returns the text it evicted to stay within its bound.
    */
   readonly deliver: (input: {
     readonly attemptId: RunAttemptId;
@@ -76,6 +76,15 @@ export interface AssistantTextHubShape {
   readonly withLatestText: <R extends OrchestrationV2ConversationMessage | OrchestrationV2TurnItem>(
     record: R,
   ) => R;
+  /**
+   * The record that closes a streaming item, given the latest text delivered for it. From then on
+   * the item takes no more text: nothing later is shown, held or stored as streaming.
+   */
+  readonly close: <R extends OrchestrationV2ConversationMessage | OrchestrationV2TurnItem>(
+    record: R,
+  ) => R;
+  /** Whether the event is streaming text for an item that was closed. */
+  readonly refuses: (event: ProviderAdapter.ProviderAdapterV2Event) => boolean;
   /** The item's latest text, or its final text for a while after it settled. */
   readonly latest: (
     threadId: ThreadId,
@@ -95,6 +104,7 @@ export class AssistantTextHub extends Context.Service<AssistantTextHub, Assistan
 
 const MAX_LIVE_TEXTS = 64;
 const MAX_SETTLED_TEXTS = 16;
+const MAX_CLOSED_TEXTS = 1024;
 
 interface Entry {
   readonly text: LiveText;
@@ -114,19 +124,38 @@ interface Subscriber {
 const keyOf = (threadId: ThreadId, target: LiveText["target"], id: string) =>
   `${threadId}\u0000${target}\u0000${id}`;
 
+const recordKeyOf = (
+  record: OrchestrationV2ConversationMessage | OrchestrationV2TurnItem,
+): string | undefined =>
+  "role" in record
+    ? record.role === "assistant"
+      ? keyOf(record.threadId, "message", record.id)
+      : undefined
+    : record.type === "assistant_message" || record.type === "reasoning"
+      ? keyOf(record.threadId, "turn-item", record.id)
+      : undefined;
+
 const textOf = (
   event: ProviderAdapter.ProviderAdapterV2Event,
-): { readonly key: string; readonly streaming: boolean } | undefined => {
+): { readonly key: string; readonly streaming: boolean; readonly text: string } | undefined => {
   if (event.type === "message.updated" && event.message.role === "assistant") {
     const { message } = event;
-    return { key: keyOf(message.threadId, "message", message.id), streaming: message.streaming };
+    return {
+      key: keyOf(message.threadId, "message", message.id),
+      streaming: message.streaming,
+      text: message.text,
+    };
   }
   if (
     event.type === "turn_item.updated" &&
     (event.turnItem.type === "assistant_message" || event.turnItem.type === "reasoning")
   ) {
     const item = event.turnItem;
-    return { key: keyOf(item.threadId, "turn-item", item.id), streaming: item.streaming };
+    return {
+      key: keyOf(item.threadId, "turn-item", item.id),
+      streaming: item.streaming,
+      text: item.text,
+    };
   }
   return undefined;
 };
@@ -136,35 +165,40 @@ export const STORE_DELIVERED_TEXT_WITHIN_MILLIS = 30_000;
 
 /**
  * What one run attempt's ingestion has stored of its streaming assistant text. An item's first
- * streaming snapshot is stored; later ones only reach the hub until they are due, at most
- * `STORE_DELIVERED_TEXT_WITHIN_MILLIS` after the first of them, or the hub evicts the item.
+ * streaming snapshot is stored, and so is one that does not extend the item's previous one; later
+ * ones only reach the hub until they are due, at most `STORE_DELIVERED_TEXT_WITHIN_MILLIS` after
+ * the first of them, or the hub evicts the item.
  */
 export const makeLedger = () => {
-  const recorded = new Set<string>();
+  const delivered = new Map<string, string>();
   const unstored = new Map<
     string,
     { readonly event: ProviderAdapter.ProviderAdapterV2Event; readonly dueAt: number }
   >();
+  const heldText = (event: ProviderAdapter.ProviderAdapterV2Event) => {
+    const text = textOf(event);
+    if (text === undefined || !text.streaming) return undefined;
+    const previous = delivered.get(text.key);
+    return previous !== undefined && text.text.startsWith(previous) ? text : undefined;
+  };
   return {
     /** Whether the delivered event only reaches the hub, which it then waits to be stored. */
     holds: (event: ProviderAdapter.ProviderAdapterV2Event, now: number) => {
-      const text = textOf(event);
-      if (text === undefined || !text.streaming || !recorded.has(text.key)) return false;
+      const text = heldText(event);
+      if (text === undefined) return false;
       const dueAt = unstored.get(text.key)?.dueAt ?? now + STORE_DELIVERED_TEXT_WITHIN_MILLIS;
       unstored.set(text.key, { event, dueAt });
+      delivered.set(text.key, text.text);
       return true;
     },
     /** Whether a delivery of the event would only reach the hub. */
-    wouldHold: (event: ProviderAdapter.ProviderAdapterV2Event) => {
-      const text = textOf(event);
-      return text !== undefined && text.streaming && recorded.has(text.key);
-    },
+    wouldHold: (event: ProviderAdapter.ProviderAdapterV2Event) => heldText(event) !== undefined,
     stored: (event: ProviderAdapter.ProviderAdapterV2Event) => {
       const text = textOf(event);
       if (text === undefined) return;
       unstored.delete(text.key);
-      if (text.streaming) recorded.add(text.key);
-      else recorded.delete(text.key);
+      if (text.streaming) delivered.set(text.key, text.text);
+      else delivered.delete(text.key);
     },
     evicted: (key: string) => {
       const entry = unstored.get(key);
@@ -243,6 +277,7 @@ const setBounded = <V>(map: Map<string, V>, key: string, value: V, max: number) 
 export const make = Effect.sync((): AssistantTextHubShape => {
   const entries = new Map<string, Entry>();
   const settled = new Map<string, LiveText>();
+  const closed = new Map<string, true>();
   const subscribers = new Map<ThreadId, Set<Subscriber>>();
   const owners = new Map<RunAttemptId, Owner>();
 
@@ -267,6 +302,7 @@ export const make = Effect.sync((): AssistantTextHubShape => {
         const live = liveTextOf(event, occurredAt);
         if (live === undefined) return Effect.undefined;
         const key = keyOf(live.text.threadId, live.text.target, live.text.id);
+        if (closed.has(key)) return Effect.undefined;
         const previous = entries.get(key)?.text ?? settled.get(key);
         const text: LiveText = {
           ...live.text,
@@ -308,16 +344,23 @@ export const make = Effect.sync((): AssistantTextHubShape => {
       Effect.forEach(owners.values(), (owner) => Deferred.await(owner.ended), { discard: true }),
     ),
     withLatestText: (record) => {
-      const key =
-        "role" in record
-          ? record.role === "assistant" && record.streaming
-            ? keyOf(record.threadId, "message", record.id)
-            : undefined
-          : (record.type === "assistant_message" || record.type === "reasoning") && record.streaming
-            ? keyOf(record.threadId, "turn-item", record.id)
-            : undefined;
-      const latest = key === undefined ? undefined : (entries.get(key)?.text ?? settled.get(key));
+      const key = recordKeyOf(record);
+      if (key === undefined || !("streaming" in record) || !record.streaming) return record;
+      const latest = entries.get(key)?.text ?? settled.get(key);
       return latest === undefined ? record : { ...record, text: latest.text };
+    },
+    close: (record) => {
+      const key = recordKeyOf(record);
+      if (key === undefined || !("streaming" in record) || record.streaming) return record;
+      setBounded(closed, key, true, MAX_CLOSED_TEXTS);
+      const entry = entries.get(key);
+      if (entry !== undefined) settle(key, entry.text);
+      const latest = entry?.text ?? settled.get(key);
+      return latest === undefined ? record : { ...record, text: latest.text };
+    },
+    refuses: (event) => {
+      const text = textOf(event);
+      return text !== undefined && text.streaming && closed.has(text.key);
     },
     latest: (threadId, target, id) => {
       const key = keyOf(threadId, target, id);

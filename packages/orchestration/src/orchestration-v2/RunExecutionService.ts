@@ -1824,6 +1824,7 @@ export const layer: Layer.Layer<
           deliveredEvent: ProviderAdapter.ProviderAdapterV2Event,
           storingDeliveredText = false,
         ) {
+          if (assistantTextHub?.refuses(deliveredEvent) === true) return 0;
           if (
             assistantTextHub !== undefined &&
             !storingDeliveredText &&
