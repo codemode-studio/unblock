@@ -847,9 +847,10 @@ Upstream's own tests for the ported files run beside it.
   contributes as `agent-claude` does.
 - `extensions/threads` runs the orchestrator in its own data folder and
   defines `threads/provider`. Its commands are `threads.create`, `send`,
-  `interrupt`, `respond`, `list`, `read`, `get`, `providers`, `diff`,
-  `rollback`, `settle`, `unsettle`, `delete`, `worktrees` and
-  `removeWorktree`; its streams are `threads.shell` and
+  `interrupt`, `respond`, `list`, `olderSettled`, `read`, `get`, `providers`,
+  `diff`, `rollback`, `settle`, `unsettle`, `pin`, `unpin`, `reorder`,
+  `snooze`, `unsnooze`, `rename`, `visit`, `markUnread`, `delete`,
+  `worktrees` and `removeWorktree`; its streams are `threads.shell` and
   `threads.thread`, served through the ported stream and wire modules, with
   sequences that survive a restart. `un watch <stream>` prints any stream in
   a terminal.
@@ -939,9 +940,9 @@ Upstream's own tests for the ported files run beside it.
   what the worktree held just before it under the thread's `before-rollback`
   ref, which its output names and the next rollback replaces, and
   `threads.rollback` with turn `beforeRollback` puts those files back,
-  keeping what it replaces in the same ref. Both commands are refused while a
-  run of the thread is unfinished and to the thread's own agent; removal is
-  refused while the worktree has uncommitted changes, or it or the `un/…`
+  keeping what it replaces in the same ref. Rollback is refused while a run
+  of the thread is unfinished; delete stops the run first, as below. Both are
+  refused to the thread's own agent; removal is refused while the worktree has uncommitted changes, or it or the `un/…`
   branch removal deletes has commits that no other local branch and no
   remote-tracking ref has, unless `discardChanges` says to drop them. A
   worktree stays while another thread works in it or in a folder inside it,
@@ -961,12 +962,33 @@ Upstream's own tests for the ported files run beside it.
   `settled` or `settledAt` is set), and with `settled` the settled ones;
   `threads.read` says `settled`, and `threads.get` and `threads.shell` carry
   upstream's fields.
+- The rest of a thread's place in the sidebar is upstream's too, one command
+  each in `extensions/threads/src/lifecycle.ts` beside settle: `threads.pin`
+  (with an optional `orderKey`) and `unpin`, `threads.reorder` with section
+  `pinned` or `active` and the `orderKey` upstream sorts that section by,
+  `threads.snooze` until a time and `unsnooze`, and `threads.rename`, each
+  dispatching `thread.pin`, `thread.unpin`, `thread.pin.reorder` or
+  `thread.active.reorder`, `thread.snooze`, `thread.unsnooze` and
+  `thread.metadata.update`, at settle's level, with settle's checks, and
+  upstream's refusals as they are. A thread's own agent may rename its thread
+  and nothing else of these. `threads.visit` and `threads.markUnread`
+  dispatch `thread.visit` (at the kernel's time) and `thread.mark-unread`,
+  which move `lastVisitedAt` on the shell: a thread is unread while it is
+  before `latestRunCompletedAt`. They record what a person has seen, so they
+  are not offered to agents, work from a link is an agent, and any caller
+  that is not a person is refused.
 - `threads.delete` deletes the thread for good with what it created. Upstream
   deletes its subagent threads and side chats with it; then the worktree
   Unblock made for it is removed, files Git ignores included, with its
-  `un/…` branch and its checkpoint refs. Every refusal is checked before
-  anything is deleted: a run in that worktree that has not finished, and the
-  work removal would lose, as above, unless `discardChanges`. Upstream keeps
+  `un/…` branch and its checkpoint refs. The work removal would lose, as
+  above, is checked before anything is touched, unless `discardChanges`. A
+  run in progress is then stopped, as T3 Code stops it, and the delete waits,
+  on the thread's `run.updated` events, until no run is in progress and each
+  stopped run's checkpoint is written, so nothing works in the folder when it
+  goes; the loss check runs again, then the thread is deleted and its
+  worktree removed. A run that has not ended within 30 seconds on the
+  kernel's clock keeps the thread, and the refusal says to stop it first.
+  Upstream keeps
   the branch; we delete it, but only a branch Unblock named for the thread,
   never one the user made, never the checkout of a thread that works in its
   project folder (whose run delete stops, as upstream does), and never a
@@ -1022,7 +1044,12 @@ Two streams, as in T3 Code (`orchestration.subscribeShell` and
 `orchestration.subscribeThread`):
 
 - **The shell stream** feeds the sidebar: a snapshot of active threads, then
-  `thread.updated`, `thread.patched` and `thread.removed`.
+  `thread.updated`, `thread.patched` and `thread.removed`. The snapshot is
+  upstream's bounded one (`omitOlderSettled`): it keeps the 25 most recently
+  settled threads and any pinned, snoozed or live one, and counts the older
+  settled threads per project under `olderSettled`; `threads.olderSettled`
+  pages them, newest settle first, below the snapshot's cut. Work from a link
+  below full access gets no counts, and only its own threads from either.
 - **The thread stream** feeds an open thread: a snapshot, then events with a
   sequence number, then text deltas (an offset and a chunk).
 - **Assistant text** is delivered by paragraph by default: up to the last
