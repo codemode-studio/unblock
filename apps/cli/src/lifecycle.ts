@@ -200,7 +200,15 @@ const ask = <A>(id: string, input: unknown, output: Schema.Codec<A, unknown>) =>
 const machinesSummary = Effect.gen(function* () {
   const { listen, routes } = yield* ask("machines.status", {}, Status);
   const { devices, requests } = yield* ask("machines.devices", {}, Devices);
-  const { links } = yield* ask("machines.links", {}, Links);
+  const links = yield* ask("machines.links", {}, Links).pipe(
+    Effect.match({
+      onSuccess: ({ links: all }) => ({
+        count: all.length,
+        expired: all.filter((link) => link.status === "expired").length,
+      }),
+      onFailure: (error) => ({ problem: error.message }),
+    }),
+  );
   return {
     listen,
     routes: routes.map((route) => ({ id: route.id, status: route.status._tag })),
@@ -209,10 +217,7 @@ const machinesSummary = Effect.gen(function* () {
       connected: devices.reduce((sum, device) => sum + device.connections, 0),
       waitingForApproval: requests.length,
     },
-    links: {
-      count: links.length,
-      expired: links.filter((link) => link.status === "expired").length,
-    },
+    links,
   };
 }).pipe(Effect.option, Effect.map(Option.getOrNull));
 

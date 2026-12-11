@@ -233,6 +233,28 @@ export default Extension.make({
     });
   });
 
+  it("reports the rest of the machines summary when links.json can't be read", async () => {
+    const home = newHome("links");
+    NodeFS.mkdirSync(NodePath.join(home, "access"), { mode: 0o700 });
+    NodeFS.writeFileSync(NodePath.join(home, "access", "links.json"), "{", { mode: 0o600 });
+
+    await detach(home);
+    const running = await un(home, "status", "--json");
+    const { machines } = JSON.parse(running.stdout) as {
+      machines: { devices?: unknown; links?: { problem?: string } } | null;
+    };
+
+    expect({
+      code: running.code,
+      devices: machines?.devices,
+      links: machines?.links,
+    }).toEqual({
+      code: 0,
+      devices: { paired: 0, connected: 0, waitingForApproval: 0 },
+      links: { problem: expect.stringContaining("links.json") },
+    });
+  });
+
   it("fails with the kernel's own startup error, and leaves nothing running", async () => {
     const home = newHome("broken");
     NodeFS.mkdirSync(NodePath.join(home, "identity"), { mode: 0o755 });
