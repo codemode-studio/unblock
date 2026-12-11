@@ -1,6 +1,9 @@
+import { type Caller, fenced } from "@unblock/contracts/caller";
 import {
   OrchestrationV2SubscribeShellInput,
   type OrchestrationV2ShellStreamItem,
+  type OrchestrationV2ThreadShell,
+  ThreadId,
 } from "@unblock/orchestration-contracts";
 import * as OrchestrationEventStore from "@unblock/orchestration/persistence/OrchestrationEventStore";
 import * as ProjectStore from "@unblock/orchestration/orchestration-v2/ProjectStore";
@@ -28,6 +31,8 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import * as Struct from "effect/Struct";
 
+import * as Fence from "./fence.ts";
+
 export const Input = OrchestrationV2SubscribeShellInput.mapFields(
   Struct.pick(["compactShell", "compactIds", "acceptShellDeltas"]),
 );
@@ -46,7 +51,80 @@ const sequenced = (
   return "sequence" in item ? [{ sequence: item.sequence, item }] : [];
 };
 
-export const subscribe = (input: Input, after: number | undefined) =>
+/**
+ * For work from a link below full access, only the threads it started, the
+ * projects they are in, and what keeps the stream going. Whether a thread is
+ * the link's is learned once, from its shell.
+ */
+const onlySeen = (caller: Caller) =>
+  Effect.gen(function* () {
+    const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+    const seen = new Map<string, boolean>();
+    const projects = new Set<string>();
+    const note = (shell: OrchestrationV2ThreadShell) => {
+      const sees = Fence.sees(caller, shell);
+      seen.set(shell.id, sees);
+      if (sees) projects.add(shell.projectId);
+      return sees;
+    };
+    const sees = (threadId: string) => {
+      const known = seen.get(threadId);
+      return known !== undefined
+        ? Effect.succeed(known)
+        : threadManagement.getThreadShell(ThreadId.make(threadId)).pipe(
+            Effect.map((shell) => shell !== null && note(shell)),
+            Effect.orElseSucceed(() => false),
+          );
+    };
+    return (item: OrchestrationV2ShellStreamItem): Effect.Effect<boolean> => {
+      switch (item.kind) {
+        case "thread.updated":
+          return Effect.succeed(note(item.thread));
+        case "thread.patched":
+        case "thread.removed":
+          return sees(item.threadId);
+        case "project.updated":
+          return Effect.succeed(projects.has(item.project.id));
+        case "project.removed":
+          return Effect.succeed(projects.has(item.projectId));
+        default:
+          return Effect.succeed(true);
+      }
+    };
+  });
+
+const seenSnapshot = (caller: Caller, item: OrchestrationV2ShellStreamItem) => {
+  if (item.kind !== "snapshot") return item;
+  const { olderSettled: _olderSettled, ...snapshot } = item.snapshot;
+  const threads = snapshot.threads.filter((shell) => Fence.sees(caller, shell));
+  const archivedThreads = snapshot.archivedThreads.filter((shell) => Fence.sees(caller, shell));
+  const projectIds = new Set([...threads, ...archivedThreads].map((shell) => shell.projectId));
+  return {
+    ...item,
+    snapshot: {
+      ...snapshot,
+      threads,
+      archivedThreads,
+      projects: snapshot.projects.filter((project) => projectIds.has(project.id)),
+    },
+  };
+};
+
+const fencedFor =
+  (caller: Caller) =>
+  <E, R>(stream: Stream.Stream<OrchestrationV2ShellStreamItem, E, R>) =>
+    fenced(caller)
+      ? Stream.unwrap(
+          Effect.map(onlySeen(caller), (keep) =>
+            stream.pipe(
+              Stream.map((item) => seenSnapshot(caller, item)),
+              Stream.filterEffect(keep),
+            ),
+          ),
+        )
+      : stream;
+
+export const subscribe = (input: Input, after: number | undefined, caller: Caller) =>
   Stream.unwrap(
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
@@ -201,6 +279,7 @@ export const subscribe = (input: Input, after: number | undefined) =>
       ),
     ),
   ).pipe(
+    fencedFor(caller),
     (stream) =>
       applyShellStreamWireOptions(
         input.acceptShellDeltas === true ? stream : skipUnchangedThreadShells(stream),

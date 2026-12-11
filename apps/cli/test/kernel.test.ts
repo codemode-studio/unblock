@@ -662,6 +662,7 @@ describe("an extension's data, streams and settings", () => {
         "tailscale.program",
         "themes.selected",
         "threads.continueAfterRestart",
+        "threads.linkFolders",
         "threads.responseStreaming",
         "threads.worktreeSubmodules",
       ],
@@ -755,6 +756,7 @@ describe("an extension's data, streams and settings", () => {
       "tailscale.program",
       "themes.selected",
       "threads.continueAfterRestart",
+      "threads.linkFolders",
       "threads.responseStreaming",
       "threads.worktreeSubmodules",
     ];

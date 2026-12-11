@@ -2,7 +2,7 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
-import { AccessLevel, type Caller } from "@unblock/contracts/caller";
+import { type Caller, fenced, type LinkOrigin, rank } from "@unblock/contracts/caller";
 import {
   clampedPositiveInt,
   CommandId,
@@ -41,6 +41,7 @@ import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 import * as Stream from "effect/Stream";
 
+import * as Fence from "./fence.ts";
 import * as Provider from "./Provider.ts";
 import * as ThreadRead from "./threadRead.ts";
 
@@ -89,6 +90,7 @@ const Create = Command.make("threads.create", {
     "Creates a thread that works on a folder with an agent and model from threads.providers. In a Git repository it gets its own worktree of the whole repository on a new branch unless workspace says folder, and its agent works in the same folder inside it (agentFolder). Send it a message with threads.send.",
   access: "write",
   expose: ["palette", "cli", "agent"],
+  acceptsLinks: true,
   input: Schema.Struct({
     folder: TrimmedNonEmptyString,
     modelSelection: AgentModelSelection,
@@ -112,6 +114,7 @@ const Diff = Command.make("threads.diff", {
     "The patch one turn made, or with no turn, everything the thread changed since it started. Omit threadId for this thread.",
   access: "read",
   expose: ["palette", "cli", "agent"],
+  acceptsLinks: true,
   input: Schema.Struct({ threadId: OwnThreadId, turn: Schema.optional(PositiveInt) }),
   output: OrchestrationGetTurnDiffResult,
 });
@@ -122,6 +125,7 @@ const Rollback = Command.make("threads.rollback", {
     "Restores the thread's worktree to how it was after a turn (0 is the thread's start) and rewinds the conversation to it. What the worktree had just before is kept under beforeRollback, and turn beforeRollback puts those files back without changing the conversation. Only for a thread in a worktree Unblock made.",
   access: "destructive",
   expose: ["palette", "cli", "agent"],
+  acceptsLinks: true,
   input: Schema.Struct({
     threadId: ThreadId,
     turn: Schema.Union([NonNegativeInt, Schema.Literal("beforeRollback")]),
@@ -138,6 +142,7 @@ const RemoveWorktree = Command.make("threads.removeWorktree", {
     "Deletes the worktree Unblock made for a thread, its branch when that is merged, and its checkpoints; a later message to the thread makes the worktree again. With path instead of threadId, deletes a worktree from threads.worktrees that no thread uses; only the person using Unblock does that, never a thread's agent. Refused when it, or a submodule checked out in it, has uncommitted changes or commits no branch has (in a submodule, no branch or remote), unless discardChanges. Files Git ignores, such as node_modules or .env, are deleted with it either way; ignoredFiles says which.",
   access: "destructive",
   expose: ["palette", "cli", "agent"],
+  acceptsLinks: true,
   input: Schema.Struct({
     threadId: Schema.optional(ThreadId),
     path: Schema.optional(Schema.String),
@@ -159,6 +164,7 @@ const Worktrees = Command.make("threads.worktrees", {
     "Every folder in Unblock's worktrees folder, with its repository, branch, the threads that work in it, and whether it has uncommitted changes or commits no other branch has. unused means no thread works or is being started in it and it has not changed for an hour; threads.removeWorktree with its path removes it.",
   access: "read",
   expose: ["palette", "cli", "agent"],
+  acceptsLinks: true,
   input: Schema.Struct({}),
   output: Schema.Array(ThreadWorkspaces.WorktreeEntry),
 });
@@ -169,6 +175,7 @@ const Delete = Command.make("threads.delete", {
     "Deletes a thread, stopping its run, and its checkpoints. Its worktree and branch stay unless removeWorktree, which is refused as threads.removeWorktree is before anything is deleted, and deletes the files Git ignores in it too. A worktree another thread works in always stays.",
   access: "destructive",
   expose: ["palette", "cli", "agent"],
+  acceptsLinks: true,
   input: Schema.Struct({
     threadId: ThreadId,
     removeWorktree: Schema.optional(Schema.Boolean),
@@ -198,6 +205,7 @@ const Archive = Command.make("threads.archive", {
     "Moves a thread out of threads.list into the archived threads, keeping its history and worktree. Refused while a run of it has not finished; threads.unarchive brings it back.",
   access: "write",
   expose: ["palette", "cli", "agent"],
+  acceptsLinks: true,
   input: Schema.Struct({ threadId: ThreadId }),
   output: OrchestrationV2DispatchCommandResult,
 });
@@ -207,6 +215,7 @@ const Unarchive = Command.make("threads.unarchive", {
   description: "Brings an archived thread back into threads.list.",
   access: "write",
   expose: ["palette", "cli", "agent"],
+  acceptsLinks: true,
   input: Schema.Struct({ threadId: ThreadId }),
   output: OrchestrationV2DispatchCommandResult,
 });
@@ -217,6 +226,7 @@ const Send = Command.make("threads.send", {
     "Sends a message to a thread and says whether it started a run, queued or steered. mode auto (the default) starts a run on an idle thread, and steers a running one when its agent can be steered or queues; queue waits for the running run to end; steer and restart need a running run. Omit threadId for this thread, and modelSelection to keep its model.",
   access: "write",
   expose: ["palette", "cli", "agent"],
+  acceptsLinks: true,
   input: Schema.Struct({
     threadId: OwnThreadId,
     text: MessageDispatch.text,
@@ -239,6 +249,7 @@ const Interrupt = Command.make("threads.interrupt", {
     "Stops a thread's running run, or the run runId names. When nothing is running it does nothing and says no_active_run. Omit threadId for this thread.",
   access: "write",
   expose: ["palette", "cli", "agent"],
+  acceptsLinks: true,
   input: Schema.Struct({
     threadId: OwnThreadId,
     runId: Schema.optional(RunId),
@@ -253,6 +264,7 @@ const Respond = Command.make("threads.respond", {
     "Approves or declines a request, or answers a question, that an agent is waiting on. threads.read lists the ids under pendingRequestIds.",
   access: "destructive",
   expose: ["palette", "cli", "agent"],
+  acceptsLinks: true,
   input: Schema.Struct({
     threadId: OwnThreadId,
     requestId: RuntimeRequestRespond.requestId,
@@ -269,6 +281,7 @@ const List = Command.make("threads.list", {
     "Lists the threads, most recently updated first, with whether each waits for input; archived true lists the archived ones instead. Page with cursor; read one with threads.read.",
   access: "read",
   expose: ["palette", "cli", "agent"],
+  acceptsLinks: true,
   input: Schema.Struct({
     archived: Schema.optional(Schema.Boolean),
     cursor: Schema.optional(
@@ -291,6 +304,7 @@ const Read = Command.make("threads.read", {
     "A thread, its recent runs and its latest items, cut to fit an agent's context. view messages (the default) or activity (every item). Older items: beforePosition set to earlierPosition; from the start: afterPosition -1, then nextPosition. Cut-off text: itemId with textOffset set to nextTextOffset. Omit threadId for this thread.",
   access: "read",
   expose: ["cli", "agent"],
+  acceptsLinks: true,
   input: Schema.Struct({
     threadId: OwnThreadId,
     view: OrchestratorMcpThreadReadInput.fields.view,
@@ -313,6 +327,7 @@ const Wait = Command.make("threads.wait", {
   description: `Returns once the thread's run ends or fails, or it waits for a person's answer or approval, or after timeoutSeconds (default ${WAIT_DEFAULT_SECONDS}, max ${WAIT_MAX_SECONDS}; 0 only looks) with timedOut true. An idle thread returns at once, unless afterSequence, the sequence a call returned, asks for a change after it. Call it instead of polling threads.read, and follow next. A thread's agent cannot wait on its own thread.`,
   access: "read",
   expose: ["cli", "agent"],
+  acceptsLinks: true,
   input: Schema.Struct({
     threadId: ThreadId,
     timeoutSeconds: Schema.optional(Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))),
@@ -361,6 +376,7 @@ const Get = Command.make("threads.get", {
     "The thread's detail snapshot with its latest history, as the threads.thread stream starts; threads.read is the form that fits an agent's context.",
   access: "read",
   expose: ["palette", "cli"],
+  acceptsLinks: true,
   input: Schema.Struct({ threadId: ThreadId }),
   output: Schema.Struct({
     ...OrchestrationV2ThreadDetailSnapshot.fields,
@@ -374,6 +390,7 @@ const Providers = Command.make("threads.providers", {
     "The agents a thread can run, and why one that is not available cannot. A model choice is an agent's id as instanceId and one of its models' slug as model.",
   access: "read",
   expose: ["palette", "cli", "agent"],
+  acceptsLinks: true,
   input: Schema.Struct({}),
   output: Schema.Array(Provider.Descriptor),
 });
@@ -391,6 +408,11 @@ const explain = (error: { readonly message: string }) =>
   new Command.Failure({ reason: error.message });
 
 const refuse = (reason: string) => Effect.fail(new Command.Failure({ reason }));
+
+const fence = (caller: Caller, threadId: ThreadId, thread: Parameters<typeof Fence.sees>[1]) =>
+  Fence.sees(caller, thread) || caller.origin === undefined
+    ? Effect.void
+    : refuse(Fence.notStartedBy(caller.origin, threadId));
 
 const notOwnAgent = (caller: Caller, threadId: ThreadId, doing: string) =>
   caller.thread === threadId
@@ -413,8 +435,6 @@ const threadOf = (caller: Caller, threadId: ThreadId | undefined) =>
       ? Effect.succeed(ThreadId.make(caller.thread))
       : refuse("Pass threadId: only a thread's own agent can leave it out.");
 
-const rank = (level: AccessLevel) => AccessLevel.literals.indexOf(level);
-
 /** Nobody hands an agent more access than they have themselves. */
 const atLeast = (caller: Caller, mode: RuntimeMode, doing: string) =>
   rank(caller.level) >= rank(mode)
@@ -433,12 +453,72 @@ const realFolder = (folder: string) =>
       : refuse(`${folder} is a file, not a folder.`);
   }).pipe(Effect.catchDefect(() => refuse(`There is no folder at ${folder}.`)));
 
+const isInside = (folder: string, parent: string) => {
+  const relative = NodePath.relative(parent, folder);
+  return (
+    relative === "" ||
+    (relative !== ".." &&
+      !relative.startsWith(`..${NodePath.sep}`) &&
+      !NodePath.isAbsolute(relative))
+  );
+};
+
+const realOrNothing = (folder: string) => {
+  try {
+    return [NodeFS.realpathSync.native(folder, { encoding: "utf8" })];
+  } catch {
+    return [];
+  }
+};
+
+/** Work from a link below full access starts threads only in a worktree of a listed repository. */
+const linkWorkspace = (
+  folder: string,
+  listed: ReadonlyArray<string>,
+  workspace: ThreadWorkspaces.Workspace | undefined,
+) => {
+  if (!listed.flatMap(realOrNothing).some((parent) => isInside(folder, parent))) {
+    return refuse(
+      `This machine doesn't let linked machines start work in ${folder}. Its owner can add the folder to the threads.linkFolders setting on this machine.`,
+    );
+  }
+  if (workspace?.type === "folder") {
+    return refuse(
+      "Work from a link always gets its own worktree: leave out workspace, or pass worktree.",
+    );
+  }
+  if (workspace?.fromRemote === true) {
+    return refuse("Work from a link can't fetch from a remote: leave out fromRemote.");
+  }
+  return Effect.succeed<ThreadWorkspaces.Workspace>({
+    type: "worktree",
+    ...(workspace?.baseBranch === undefined ? {} : { baseBranch: workspace.baseBranch }),
+  });
+};
+
+const IN_PROGRESS = new Set([...STILL_WORKING, "waiting"]);
+const RUNNING_PER_LINK = 8;
+
+const stamp = (caller: Caller) =>
+  caller.origin === undefined
+    ? {}
+    : {
+        linkOrigin: {
+          sessionId: TrimmedNonEmptyString.make(caller.origin.link),
+          label: caller.origin.label,
+          access: caller.level,
+        },
+      };
+
 interface Agents {
   readonly list: Effect.Effect<ReadonlyArray<Provider.Descriptor>>;
   readonly reasonFor: (id: string) => string | undefined;
 }
 
-export const register = Effect.fnUntraced(function* (agents: Agents) {
+export const register = Effect.fnUntraced(function* (
+  agents: Agents,
+  linkFolders: Effect.Effect<ReadonlyArray<string>>,
+) {
   const failure = (cause: unknown) =>
     new Command.Failure({
       reason:
@@ -473,10 +553,30 @@ export const register = Effect.fnUntraced(function* (agents: Agents) {
     );
   const threadRecord = (threadId: ThreadId) =>
     projections.getThread(threadId).pipe(Effect.mapError(failure));
+  /** The thread, when the caller may see it. */
+  const reachable = (caller: Caller, threadId: ThreadId) =>
+    threadRecord(threadId).pipe(Effect.tap((thread) => fence(caller, threadId, thread)));
+  /** At most RUNNING_PER_LINK threads a link started have a run in progress, besides `except`. */
+  const underRunningCap = (origin: LinkOrigin, except?: ThreadId) =>
+    threads.getShellSnapshot({ location: "active" }).pipe(
+      Effect.mapError(failure),
+      Effect.flatMap((snapshot) =>
+        snapshot.threads.filter(
+          (shell) =>
+            shell.id !== except &&
+            shell.linkOrigin?.sessionId === origin.link &&
+            IN_PROGRESS.has(ThreadRead.listItem(shell).status),
+        ).length >= RUNNING_PER_LINK
+          ? refuse(
+              `${RUNNING_PER_LINK} threads started through ${origin.label}'s link are running on this machine. Wait for one to finish.`,
+            )
+          : Effect.void,
+      ),
+    );
   /** Driving a thread's agent takes at least the access the thread gives it. */
   const mayDrive = (caller: Caller, threadId: ThreadId, doing: string) =>
     ownThread(caller, threadId).pipe(
-      Effect.andThen(threadRecord(threadId)),
+      Effect.andThen(reachable(caller, threadId)),
       Effect.tap((thread) =>
         atLeast(
           caller,
@@ -495,9 +595,13 @@ export const register = Effect.fnUntraced(function* (agents: Agents) {
     Effect.gen(function* () {
       yield* atLeast(caller, input.accessMode, `Starting a thread at ${input.accessMode}`);
       const folder = yield* realFolder(input.folder);
+      const workspace = fenced(caller)
+        ? yield* linkWorkspace(folder, yield* linkFolders, input.workspace)
+        : input.workspace;
+      if (caller.origin !== undefined) yield* underRunningCap(caller.origin);
       const threadId = ThreadId.make(newId("thread"));
       const prepared = yield* workspaces
-        .prepare({ folder, workspace: input.workspace })
+        .prepare({ folder, workspace })
         .pipe(Effect.mapError(explain));
       const { sequence } = yield* dispatch({
         type: "thread.create",
@@ -511,6 +615,7 @@ export const register = Effect.fnUntraced(function* (agents: Agents) {
         interactionMode: "default",
         branch: prepared.branch,
         worktreePath: prepared.worktreePath,
+        ...stamp(caller),
       }).pipe(Effect.onError(() => workspaces.discard({ folder, prepared })));
       return {
         threadId,
@@ -527,6 +632,7 @@ export const register = Effect.fnUntraced(function* (agents: Agents) {
     Effect.gen(function* () {
       const threadId = yield* threadOf(caller, input.threadId);
       const thread = yield* mayDrive(caller, threadId, "sending to it");
+      if (caller.origin !== undefined) yield* underRunningCap(caller.origin, threadId);
       const messageId = MessageId.make(newId("message"));
       const sent = yield* threads
         .sendToThread({
@@ -557,7 +663,7 @@ export const register = Effect.fnUntraced(function* (agents: Agents) {
     Effect.gen(function* () {
       const threadId = yield* threadOf(caller, input.threadId);
       yield* ownThread(caller, threadId);
-      const thread = yield* threadRecord(threadId);
+      const thread = yield* reachable(caller, threadId);
       const result = yield* threads
         .interruptThread({
           projectId: thread.projectId,
@@ -593,30 +699,35 @@ export const register = Effect.fnUntraced(function* (agents: Agents) {
     }),
   );
 
-  yield* Command.handle(List, ({ archived, cursor, limit = ThreadRead.DEFAULT_LIST_LIMIT }) =>
-    Effect.gen(function* () {
-      const after = cursor === undefined ? undefined : ThreadRead.decodeListCursor(cursor);
-      if (after === null) return yield* refuse("That cursor is not one threads.list gave.");
-      const snapshot = yield* threads
-        .getShellSnapshot({ location: archived === true ? "archive" : "active" })
-        .pipe(Effect.mapError(failure));
-      const shells = archived === true ? snapshot.archivedThreads : snapshot.threads;
-      const newestFirst = shells
-        .map((shell) => ({ shell, key: ThreadRead.listKey(shell) }))
-        .toSorted((left, right) => ThreadRead.compareListKeys(left.key, right.key));
-      const rest =
-        after === undefined
-          ? newestFirst
-          : newestFirst.filter(({ key }) => ThreadRead.compareListKeys(key, after) > 0);
-      const page = rest.slice(0, limit);
-      const last = page.at(-1);
-      return {
-        threads: page.map(({ shell }) => ThreadRead.listItem(shell)),
-        nextCursor:
-          rest.length > limit && last !== undefined ? ThreadRead.encodeListCursor(last.key) : null,
-        total: newestFirst.length,
-      };
-    }),
+  yield* Command.handle(
+    List,
+    ({ archived, cursor, limit = ThreadRead.DEFAULT_LIST_LIMIT }, caller) =>
+      Effect.gen(function* () {
+        const after = cursor === undefined ? undefined : ThreadRead.decodeListCursor(cursor);
+        if (after === null) return yield* refuse("That cursor is not one threads.list gave.");
+        const snapshot = yield* threads
+          .getShellSnapshot({ location: archived === true ? "archive" : "active" })
+          .pipe(Effect.mapError(failure));
+        const shells = archived === true ? snapshot.archivedThreads : snapshot.threads;
+        const newestFirst = shells
+          .filter((shell) => Fence.sees(caller, shell))
+          .map((shell) => ({ shell, key: ThreadRead.listKey(shell) }))
+          .toSorted((left, right) => ThreadRead.compareListKeys(left.key, right.key));
+        const rest =
+          after === undefined
+            ? newestFirst
+            : newestFirst.filter(({ key }) => ThreadRead.compareListKeys(key, after) > 0);
+        const page = rest.slice(0, limit);
+        const last = page.at(-1);
+        return {
+          threads: page.map(({ shell }) => ThreadRead.listItem(shell)),
+          nextCursor:
+            rest.length > limit && last !== undefined
+              ? ThreadRead.encodeListCursor(last.key)
+              : null,
+          total: newestFirst.length,
+        };
+      }),
   );
 
   yield* Command.handle(Read, (input, caller) =>
@@ -626,6 +737,7 @@ export const register = Effect.fnUntraced(function* (agents: Agents) {
       if (shell === null || shell.deletedAt !== null) {
         return yield* refuse(`There is no thread ${threadId}.`);
       }
+      yield* fence(caller, threadId, shell);
       const runLimit = input.runLimit ?? ThreadRead.DEFAULT_RUN_LIMIT;
       const target = { projectId: shell.projectId, threadId };
       const [records, runCount] = yield* Effect.all([
@@ -714,6 +826,7 @@ export const register = Effect.fnUntraced(function* (agents: Agents) {
       );
       const start = yield* sequenceNow;
       const first = yield* shellNow;
+      yield* fence(caller, threadId, first);
       const seconds = Math.min(WAIT_MAX_SECONDS, timeoutSeconds ?? WAIT_DEFAULT_SECONDS);
       const waited =
         settled(first) && changedAfter(afterSequence, start)
@@ -759,8 +872,9 @@ export const register = Effect.fnUntraced(function* (agents: Agents) {
     }),
   );
 
-  yield* Command.handle(Get, ({ threadId }) =>
+  yield* Command.handle(Get, ({ threadId }, caller) =>
     Effect.gen(function* () {
+      yield* reachable(caller, threadId);
       const snapshot = yield* threads
         .getThreadSnapshotWindow(threadId, { rowLimit: THREAD_HISTORY_SNAPSHOT_ROW_LIMIT })
         .pipe(Effect.mapError(failure));
@@ -777,6 +891,7 @@ export const register = Effect.fnUntraced(function* (agents: Agents) {
   yield* Command.handle(Diff, ({ threadId: named, turn }, caller) =>
     Effect.gen(function* () {
       const threadId = yield* threadOf(caller, named);
+      yield* reachable(caller, threadId);
       if (turn !== undefined) {
         return yield* diffs.getTurnDiff({
           threadId,
@@ -832,6 +947,11 @@ export const register = Effect.fnUntraced(function* (agents: Agents) {
     Effect.gen(function* () {
       if (path !== undefined) {
         if (threadId !== undefined) return yield* refuse("Pass threadId or path, not both.");
+        if (caller.origin !== undefined) {
+          return yield* refuse(
+            "Work that came through a link can't remove a worktree by its path; only a thread's own worktree, by its threadId.",
+          );
+        }
         if (caller.thread !== undefined) {
           return yield* refuse(
             "A thread's agent cannot remove a worktree by its path; the person using Unblock does.",
@@ -852,7 +972,24 @@ export const register = Effect.fnUntraced(function* (agents: Agents) {
     ),
   );
 
-  yield* Command.handle(Worktrees, () => workspaces.worktrees.pipe(Effect.mapError(explain)));
+  yield* Command.handle(Worktrees, (_, caller) =>
+    Effect.gen(function* () {
+      const all = yield* workspaces.worktrees.pipe(Effect.mapError(explain));
+      if (!fenced(caller)) return all;
+      const seen = yield* Effect.filter(
+        [...new Set(all.flatMap((entry) => entry.threadIds))],
+        (threadId) =>
+          projections.getThread(threadId).pipe(
+            Effect.map((thread) => Fence.sees(caller, thread)),
+            Effect.orElseSucceed(() => false),
+          ),
+      );
+      return all.flatMap((entry) => {
+        const threadIds = entry.threadIds.filter((threadId) => seen.includes(threadId));
+        return threadIds.length === 0 ? [] : [{ ...entry, threadIds }];
+      });
+    }),
+  );
 
   yield* Command.handle(
     Delete,

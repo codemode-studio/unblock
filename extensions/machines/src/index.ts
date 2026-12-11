@@ -4,9 +4,11 @@ import { AccessLevel, type Caller } from "@unblock/contracts/caller";
 import {
   AccessEvent,
   DeviceId,
+  DeviceKind,
   DeviceName,
   DeviceState,
   ListenAddress,
+  LinkCode,
   ListenStatus,
   MachineId,
   NearbyMachine,
@@ -101,9 +103,10 @@ const Pair = Command.make("machines.pair", {
   input: Schema.Struct({
     level: Schema.optional(AccessLevel),
     forDevice: Schema.optional(DeviceId),
+    kind: Schema.optional(DeviceKind),
   }),
   output: Schema.Struct({
-    code: PairingCode,
+    code: Schema.Union([PairingCode, LinkCode]),
     level: AccessLevel,
     expiresAt: Schema.Int,
     url: Schema.optional(Schema.String),
@@ -352,9 +355,12 @@ export default Extension.make({
         };
       }).pipe(Effect.mapError(failure)),
     );
-    yield* Command.handle(Pair, ({ level, forDevice }, by) =>
+    yield* Command.handle(Pair, ({ level, forDevice, kind }, by) =>
       Effect.gen(function* () {
-        const pairing = yield* machine.pair({ level: level ?? "read-only", by, forDevice });
+        if (kind === "link" && level === undefined) {
+          return yield* new Command.Failure({ reason: "A link code needs a level: pass level." });
+        }
+        const pairing = yield* machine.pair({ level: level ?? "read-only", by, forDevice, kind });
         yield* follow;
         const listen = yield* listeners.listenStatus;
         const addresses = yield* listeners.addresses(by.device !== undefined);
@@ -371,11 +377,11 @@ export default Extension.make({
     yield* Command.handle(Deny, ({ request }) =>
       machine.deny(request).pipe(Effect.as({}), Effect.mapError(failure)),
     );
-    yield* Command.handle(Narrow, ({ device, level }) =>
-      Effect.mapError(machine.narrow(device, level), failure),
+    yield* Command.handle(Narrow, ({ device, level }, by) =>
+      Effect.mapError(machine.narrow(device, level, by), failure),
     );
-    yield* Command.handle(Forget, ({ device }) =>
-      machine.forget(device).pipe(Effect.as({}), Effect.mapError(failure)),
+    yield* Command.handle(Forget, ({ device }, by) =>
+      machine.forget(device, by).pipe(Effect.as({}), Effect.mapError(failure)),
     );
     yield* Stream.handle(Routes, () =>
       listeners.routeChanges.pipe(

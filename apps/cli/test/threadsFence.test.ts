@@ -1,0 +1,704 @@
+import * as NodeChildProcess from "node:child_process";
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
+import * as NodeReadline from "node:readline";
+import * as NodeURL from "node:url";
+
+import * as KernelClient from "@unblock/client";
+import type { AccessLevel } from "@unblock/contracts/caller";
+import type { ExtensionStatus } from "@unblock/contracts/extension";
+import * as NodeSocket from "@effect/platform-node/NodeSocket";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import type * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
+import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
+
+import * as Identity from "../src/identity.ts";
+import { socketPaths } from "../src/paths.ts";
+import * as Remote from "../src/remote.ts";
+import "./fakeClaude.ts";
+import "./fakeTailscale.ts";
+import { connect } from "./httpMcp.ts";
+
+const REPO = NodeURL.fileURLToPath(new URL("../../../", import.meta.url));
+const MAIN = NodePath.join(REPO, "apps/cli/src/main.ts");
+const SCRIPTED = NodeURL.fileURLToPath(new URL("./fixtures/scripted", import.meta.url));
+const SLOW = { timeout: 120_000 };
+
+let home: string;
+let kernel: NodeChildProcess.ChildProcess;
+let url: string;
+const extensions = () => NodePath.join(home, "spaces", "default", "extensions");
+const folder = () => NodePath.join(home, "project");
+const repos = () => NodePath.join(home, "repos");
+
+const startKernel = async () => {
+  kernel = NodeChildProcess.spawn(process.execPath, [MAIN, "serve"], {
+    env: { ...process.env, UNBLOCK_HOME: home },
+    stdio: ["ignore", "pipe", "inherit"],
+  });
+  const lines = NodeReadline.createInterface({ input: kernel.stdout! });
+  await new Promise<void>((resolve, reject) => {
+    lines.on("line", (line) => {
+      if (line.includes("Kernel listening")) resolve();
+    });
+    kernel.once("exit", (code) => reject(new Error(`The kernel exited with code ${code}.`)));
+  });
+};
+
+const run = <A, E>(effect: Effect.Effect<A, E, KernelClient.KernelClient | Scope.Scope>) =>
+  Effect.runPromise(
+    effect.pipe(
+      Effect.provide(
+        KernelClient.layerSocket.pipe(
+          Layer.provide(NodeSocket.layerNet({ path: socketPaths(home).socket })),
+        ),
+      ),
+      Effect.scoped,
+    ),
+  );
+
+const active = Effect.gen(function* () {
+  const client = yield* KernelClient.KernelClient;
+  yield* client["extension.watch"]().pipe(
+    Stream.scan(
+      (): ReadonlyMap<string, ExtensionStatus> => new Map(),
+      (current, event) => {
+        if (event._tag === "Snapshot") {
+          return new Map(event.extensions.map((status) => [status.id, status]));
+        }
+        const next = new Map(current);
+        if (event._tag === "Removed") next.delete(event.id);
+        else next.set(event.status.id, event.status);
+        return next;
+      },
+    ),
+    Stream.filter((all) =>
+      ["threads", "scripted", "machines", "agent-claude"].every(
+        (id) => all.get(id)?.state === "active",
+      ),
+    ),
+    Stream.runHead,
+  );
+});
+
+const invoke = <A>(id: string, input: object = {}) =>
+  Effect.gen(function* () {
+    const client = yield* KernelClient.KernelClient;
+    // The command's output Schema decided this shape on the kernel's side.
+    return (yield* client["command.invoke"]({ id, input })) as A;
+  });
+
+const why = <A, E extends { readonly message: string }, R>(effect: Effect.Effect<A, E, R>) =>
+  Effect.map(Effect.flip(effect), (error) =>
+    "reason" in error && typeof error.reason === "string" ? error.reason : error.message,
+  );
+
+const scripted = { instanceId: "scripted", model: "scripted-model" };
+const nextTurn = invoke<{
+  turn: number;
+  runId: string;
+  mcp?: { url: string; authorization: string };
+}>("scripted.next-turn");
+const complete = (turn: number) => invoke("scripted.complete", { turn });
+
+interface Waited {
+  readonly status: string;
+  readonly runId: string | null;
+  readonly pendingRequestIds: ReadonlyArray<string>;
+}
+interface Stamped {
+  readonly projection: {
+    readonly thread: {
+      readonly linkOrigin?: { sessionId: string; label: string; access?: string };
+    };
+  };
+}
+
+const originOf = (threadId: string) =>
+  Effect.map(invoke<Stamped>("threads.get", { threadId }), (got) =>
+    Option.getOrNull(Option.fromNullishOr(got.projection.thread.linkOrigin)),
+  );
+
+/** Waits until the thread's checkpoint after `ordinal` runs is ready. */
+const checkpointAfter = (threadId: string, ordinal: number) =>
+  Effect.gen(function* () {
+    const client = yield* KernelClient.KernelClient;
+    yield* client["stream.subscribe"]({ id: "threads.thread", input: { threadId } }).pipe(
+      Stream.filter(({ item }) => {
+        // `threads.thread` declares this item's Schema.
+        const { event } = item as {
+          event?: { type: string; payload: { appRunOrdinal?: number; status?: string } };
+        };
+        return (
+          event?.type === "checkpoint.captured" &&
+          event.payload.appRunOrdinal === ordinal &&
+          event.payload.status === "ready"
+        );
+      }),
+      Stream.runHead,
+    );
+  });
+
+const allowRepos = Effect.suspend(() =>
+  invoke("settings.set", { id: "threads.linkFolders", value: [repos()] }),
+);
+
+const gitIn = (cwd: string, ...args: Array<string>) =>
+  NodeChildProcess.execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
+
+const repository = (name: string) => {
+  const repo = NodePath.join(repos(), name);
+  NodeFS.mkdirSync(repo, { recursive: true });
+  gitIn(repo, "init", "-q");
+  NodeFS.writeFileSync(NodePath.join(repo, "README.md"), "# readme\n");
+  gitIn(repo, "add", ".");
+  gitIn(repo, "commit", "-q", "-m", "first");
+  return repo;
+};
+
+/**
+ * Pairs a new key as a link at `level` by redeeming a link code over the
+ * channel, and keeps that connection for the scope: what it runs comes from
+ * the link, as `name`. Its client is built apart from the local one, which
+ * would otherwise stand in for it.
+ */
+const linkAs = (name: string, level: AccessLevel) =>
+  Effect.gen(function* () {
+    const { code } = yield* invoke<{ code: string }>("machines.pair", { kind: "link", level });
+    const key = yield* Effect.orDie(Identity.load(NodePath.join(home, "links", `${name}.key`)));
+    const linked = yield* Effect.orDie(
+      Remote.connect({
+        url,
+        key,
+        pin: { _tag: "Code", fingerprint: code.split("-")[1] ?? "" },
+        open: { _tag: "Redeem", code, name },
+      }).pipe(Effect.provideServiceEffect(Layer.CurrentMemoMap, Layer.makeMemoMap)),
+    );
+    const client = Context.get(linked.client, KernelClient.KernelClient);
+    const call = <A>(id: string, input: object, asLevel?: AccessLevel) =>
+      // The command's output Schema decided this shape on the kernel's side.
+      client["command.invoke"]({
+        id,
+        input,
+        ...(asLevel === undefined ? {} : { caller: { level: asLevel } }),
+      }) as Effect.Effect<A, Effect.Error<ReturnType<(typeof client)["command.invoke"]>>>;
+    const firstOf = (id: string, input: object) =>
+      client["stream.subscribe"]({ id, input }).pipe(Stream.runHead);
+    return { id: key.id, call, firstOf };
+  });
+
+const refusedHere = (at: string) =>
+  `This machine doesn't let linked machines start work in ${at}. Its owner can add the folder to the threads.linkFolders setting on this machine.`;
+const fence = (threadId: string) =>
+  `Thread ${threadId} wasn't started through monodrive's link, so work from that link can't see or change it.`;
+
+beforeAll(async () => {
+  const scratch = NodePath.join(REPO, ".scratch", "tmp");
+  NodeFS.mkdirSync(scratch, { recursive: true });
+  home = NodeFS.mkdtempSync(NodePath.join(scratch, "fence-"));
+  NodeFS.mkdirSync(folder());
+  const target = NodePath.join(extensions(), "scripted");
+  NodeFS.cpSync(NodePath.join(SCRIPTED, "src"), NodePath.join(target, "src"), { recursive: true });
+  NodeFS.copyFileSync(
+    NodePath.join(SCRIPTED, "extension.json"),
+    NodePath.join(target, "extension.json"),
+  );
+  await startKernel();
+  url = await run(
+    Effect.gen(function* () {
+      yield* active;
+      yield* invoke("settings.set", {
+        id: "machines.listen",
+        value: { enabled: true, host: "127.0.0.1", port: 0 },
+      });
+      const { listen } = yield* invoke<{ listen: { _tag: string; url?: string } }>(
+        "machines.status",
+      );
+      return listen.url ?? "";
+    }),
+  );
+});
+
+afterAll(async () => {
+  const exited = new Promise((resolve) => kernel.once("exit", resolve));
+  kernel.kill();
+  await exited;
+  NodeFS.rmSync(home, { recursive: true, force: true });
+});
+
+describe("work from a link", () => {
+  it(
+    "starts threads only in a worktree of a repository listed in threads.linkFolders, at no more than its level",
+    SLOW,
+    async () => {
+      const repo = repository("listed");
+      const result = await run(
+        Effect.gen(function* () {
+          const link = yield* linkAs("fsearch", "auto-accept-edits");
+          const create = (input: object) =>
+            link.call<{ threadId: string; worktreePath: string | null }>("threads.create", {
+              folder: repo,
+              modelSelection: scripted,
+              accessMode: "auto-accept-edits",
+              ...input,
+            });
+          const unlisted = yield* why(create({}));
+          yield* allowRepos;
+          const above = yield* why(create({ accessMode: "auto" }));
+          const outside = yield* why(create({ folder: folder() }));
+          const inFolder = yield* why(create({ workspace: { type: "folder" } }));
+          const fromRemote = yield* why(
+            create({ workspace: { type: "worktree", fromRemote: true } }),
+          );
+          const created = yield* create({});
+          const respond = yield* why(
+            link.call("threads.respond", {
+              threadId: created.threadId,
+              requestId: "request:none",
+              decision: "accept",
+            }),
+          );
+          return {
+            unlisted,
+            above,
+            outside,
+            inFolder,
+            fromRemote,
+            worktree: created.worktreePath !== null,
+            respond,
+          };
+        }),
+      );
+      expect(result).toEqual({
+        unlisted: refusedHere(NodeFS.realpathSync(repo)),
+        above: "Starting a thread at auto needs the auto level; this caller has auto-accept-edits.",
+        outside: refusedHere(NodeFS.realpathSync(folder())),
+        inFolder:
+          "Work from a link always gets its own worktree: leave out workspace, or pass worktree.",
+        fromRemote: "Work from a link can't fetch from a remote: leave out fromRemote.",
+        worktree: true,
+        respond: "threads.respond needs the auto level; this caller has auto-accept-edits.",
+      });
+    },
+  );
+
+  it(
+    "stamps the threads a link starts at any level, which no input sets or clears, and a full-access link still removes no worktree by its path",
+    SLOW,
+    async () => {
+      const repo = repository("stamped");
+      const result = await run(
+        Effect.gen(function* () {
+          yield* allowRepos;
+          const link = yield* linkAs("bot-box", "full-access");
+          const forged = { sessionId: "ed25519:forged", label: "forged", access: "full-access" };
+          const create = (level: AccessLevel, input: object) =>
+            Effect.map(
+              link.call<{ threadId: string }>(
+                "threads.create",
+                {
+                  modelSelection: scripted,
+                  accessMode: level,
+                  linkOrigin: forged,
+                  ...input,
+                },
+                level,
+              ),
+              ({ threadId }) => threadId,
+            );
+          const full = yield* create("full-access", { folder: folder() });
+          const below = yield* create("auto-accept-edits", { folder: repo });
+          const own = yield* invoke<{ threadId: string }>("threads.create", {
+            folder: folder(),
+            modelSelection: scripted,
+            accessMode: "full-access",
+            linkOrigin: forged,
+          });
+          const listed = yield* link.call<{ threads: ReadonlyArray<{ threadId: string }> }>(
+            "threads.list",
+            { limit: 100 },
+          );
+          return {
+            link: link.id,
+            full: yield* originOf(full),
+            below: yield* originOf(below),
+            own: yield* originOf(own.threadId),
+            seesOwn: listed.threads.some((thread) => thread.threadId === own.threadId),
+            byPath: yield* why(
+              link.call("threads.removeWorktree", { path: NodePath.join(home, "anything") }),
+            ),
+          };
+        }),
+      );
+      expect(result).toEqual({
+        link: result.link,
+        full: { sessionId: result.link, label: "bot-box", access: "full-access" },
+        below: { sessionId: result.link, label: "bot-box", access: "auto-accept-edits" },
+        own: null,
+        seesOwn: true,
+        byPath:
+          "Work that came through a link can't remove a worktree by its path; only a thread's own worktree, by its threadId.",
+      });
+    },
+  );
+
+  it(
+    "shows and changes, from a link below full access, only the threads that link started",
+    SLOW,
+    async () => {
+      const repo = repository("fenced");
+      const result = await run(
+        Effect.gen(function* () {
+          yield* allowRepos;
+          const a = yield* linkAs("monodrive", "auto");
+          const b = yield* linkAs("vorea", "auto");
+          const createBy = (link: typeof a) =>
+            Effect.map(
+              link.call<{ threadId: string }>("threads.create", {
+                folder: repo,
+                modelSelection: scripted,
+                accessMode: "auto-accept-edits",
+              }),
+              ({ threadId }) => threadId,
+            );
+          const other = yield* createBy(b);
+          const { threadId: person } = yield* invoke<{ threadId: string }>("threads.create", {
+            folder: folder(),
+            modelSelection: scripted,
+            accessMode: "full-access",
+          });
+          yield* invoke("threads.send", { threadId: person, text: "Hold on" });
+          const personTurn = yield* nextTurn;
+          const { requestId: personRequest } = yield* invoke<{ requestId: string }>(
+            "scripted.approval",
+            { turn: personTurn.turn, nativeId: "person-approval" },
+          );
+          yield* invoke<Waited>("threads.wait", { threadId: person });
+
+          const own = yield* createBy(a);
+          const refused = (id: string, input: object) => why(a.call(id, input));
+          const notOwned = {
+            read: yield* refused("threads.read", { threadId: person }),
+            readOther: yield* refused("threads.read", { threadId: other }),
+            wait: yield* refused("threads.wait", { threadId: person, timeoutSeconds: 0 }),
+            diff: yield* refused("threads.diff", { threadId: person }),
+            send: yield* refused("threads.send", { threadId: person, text: "Hi" }),
+            interrupt: yield* refused("threads.interrupt", { threadId: person }),
+            interruptRun: yield* refused("threads.interrupt", {
+              threadId: own,
+              runId: personTurn.runId,
+            }),
+            respond: yield* refused("threads.respond", {
+              threadId: person,
+              requestId: personRequest,
+              decision: "accept",
+            }),
+            respondRequest: yield* refused("threads.respond", {
+              threadId: own,
+              requestId: personRequest,
+              decision: "accept",
+            }),
+            rollback: yield* refused("threads.rollback", { threadId: other, turn: 0 }),
+            archive: yield* refused("threads.archive", { threadId: other }),
+            unarchive: yield* refused("threads.unarchive", { threadId: other }),
+            removeWorktree: yield* refused("threads.removeWorktree", { threadId: other }),
+            delete: yield* refused("threads.delete", { threadId: other }),
+            stream: yield* why(a.firstOf("threads.thread", { threadId: person })),
+          };
+
+          const listed = yield* a.call<{ threads: ReadonlyArray<{ threadId: string }> }>(
+            "threads.list",
+            { limit: 100 },
+          );
+          const worktrees = yield* a.call<ReadonlyArray<{ threadIds: ReadonlyArray<string> }>>(
+            "threads.worktrees",
+            {},
+          );
+          const shell = yield* a.firstOf("threads.shell", {});
+          const snapshot = Option.getOrThrow(shell).item as {
+            snapshot: {
+              threads: ReadonlyArray<{ id: string }>;
+              projects: ReadonlyArray<{ id: string }>;
+            };
+          };
+          const ownStream = Option.getOrThrow(yield* a.firstOf("threads.thread", { threadId: own }))
+            .item as { kind: string };
+
+          const sent = yield* a.call<{ runId: string }>("threads.send", {
+            threadId: own,
+            text: "Write it",
+          });
+          const ownTurn = yield* nextTurn;
+          const { requestId } = yield* invoke<{ requestId: string }>("scripted.approval", {
+            turn: ownTurn.turn,
+            nativeId: "own-approval",
+          });
+          const waited = yield* a.call<Waited>("threads.wait", { threadId: own });
+          yield* a.call("threads.respond", { threadId: own, requestId, decision: "accept" });
+          yield* invoke("scripted.next-response");
+          const checkpointed = yield* Effect.forkScoped(checkpointAfter(own, 1));
+          yield* complete(ownTurn.turn);
+          yield* Fiber.join(checkpointed);
+          const ended = yield* a.call<Waited>("threads.wait", {
+            threadId: own,
+            timeoutSeconds: 60,
+          });
+          const read = yield* a.call<{ thread: { threadId: string } }>("threads.read", {
+            threadId: own,
+          });
+          yield* a.call("threads.diff", { threadId: own });
+          const interrupted = yield* a.call<{ status: string }>("threads.interrupt", {
+            threadId: own,
+          });
+          yield* a.call("threads.archive", { threadId: own });
+          yield* a.call("threads.unarchive", { threadId: own });
+          yield* a.call("threads.rollback", { threadId: own, turn: 0 });
+          yield* a.call("threads.removeWorktree", { threadId: own, discardChanges: true });
+          yield* a.call("threads.delete", { threadId: own });
+
+          yield* invoke("threads.respond", {
+            threadId: person,
+            requestId: personRequest,
+            decision: "accept",
+          });
+          const personResponse = yield* invoke<{ requestId: string }>("scripted.next-response");
+          yield* complete(personTurn.turn);
+          return {
+            notOwned,
+            person,
+            other,
+            own,
+            listed: listed.threads.map((thread) => thread.threadId),
+            worktrees: worktrees.map((entry) => entry.threadIds),
+            shell: {
+              threads: snapshot.snapshot.threads.map((thread) => thread.id),
+              projects: snapshot.snapshot.projects.length,
+            },
+            ownStream: ownStream.kind,
+            run: { isSent: waited.runId === sent.runId, waiting: waited.pendingRequestIds },
+            ended: ended.status,
+            read: read.thread.threadId,
+            interrupted: interrupted.status,
+            requestId,
+            personAnswered: personResponse.requestId === personRequest,
+            personRun: personTurn.runId,
+          };
+        }),
+      );
+      const { person, other, own } = result;
+      expect(result).toEqual({
+        ...result,
+        notOwned: {
+          read: fence(person),
+          readOther: fence(other),
+          wait: fence(person),
+          diff: fence(person),
+          send: fence(person),
+          interrupt: fence(person),
+          interruptRun: `Run ${result.personRun} does not belong to thread ${own}.`,
+          respond: fence(person),
+          respondRequest: expect.stringContaining("was not found"),
+          rollback: fence(other),
+          archive: fence(other),
+          unarchive: fence(other),
+          removeWorktree: fence(other),
+          delete: fence(other),
+          stream: fence(person),
+        },
+        listed: [own],
+        worktrees: [[own]],
+        shell: { threads: [own], projects: 1 },
+        ownStream: "snapshot",
+        run: { isSent: true, waiting: [result.requestId] },
+        ended: "completed",
+        read: own,
+        interrupted: "no_active_run",
+        personAnswered: true,
+      });
+    },
+  );
+
+  it(
+    "fences the agent of a thread a link started, and of the threads that agent starts, through its credential",
+    SLOW,
+    async () => {
+      const repo = repository("agents");
+      const result = await run(
+        Effect.gen(function* () {
+          yield* allowRepos;
+          const link = yield* linkAs("fsearch-agents", "auto");
+          const { threadId: person } = yield* invoke<{ threadId: string }>("threads.create", {
+            folder: folder(),
+            modelSelection: scripted,
+            accessMode: "full-access",
+          });
+          const { threadId: started } = yield* link.call<{ threadId: string }>("threads.create", {
+            folder: repo,
+            modelSelection: scripted,
+            accessMode: "auto-accept-edits",
+          });
+          yield* link.call("threads.send", { threadId: started, text: "Start a helper" });
+          const turn = yield* nextTurn;
+          const agent = yield* Effect.promise(() =>
+            connect(turn.mcp?.url ?? "", turn.mcp?.authorization ?? ""),
+          );
+          const tools = yield* Effect.promise(() => agent.tools());
+          const call = (name: string, input: object) =>
+            Effect.promise(() => agent.call(name, input));
+          const status = yield* call("machines_status", {});
+          const read = yield* call("threads_read", { threadId: person });
+          const child = JSON.parse(
+            (yield* call("threads_create", {
+              folder: repo,
+              modelSelection: scripted,
+              accessMode: "auto-accept-edits",
+            })).text,
+          ) as { threadId: string };
+          const listed = JSON.parse((yield* call("threads_list", { limit: 100 })).text) as {
+            threads: ReadonlyArray<{ threadId: string }>;
+          };
+
+          yield* invoke("threads.send", { threadId: child.threadId, text: "Help" });
+          const childTurn = yield* nextTurn;
+          const childAgent = yield* Effect.promise(() =>
+            connect(childTurn.mcp?.url ?? "", childTurn.mcp?.authorization ?? ""),
+          );
+          const childRead = yield* Effect.promise(() =>
+            childAgent.call("threads_read", { threadId: person }),
+          );
+          yield* complete(childTurn.turn);
+          yield* complete(turn.turn);
+          return {
+            link: link.id,
+            person,
+            started,
+            tools: {
+              threads: tools.includes("threads_list"),
+              machines: tools.filter((name) => name.startsWith("machines_")),
+            },
+            status,
+            read,
+            child: yield* originOf(child.threadId),
+            listed: listed.threads.map((thread) => thread.threadId).toSorted(),
+            childId: child.threadId,
+            childRead,
+          };
+        }),
+      );
+      const refused = {
+        text: `threads.read failed: Thread ${result.person} wasn't started through fsearch-agents's link, so work from that link can't see or change it.`,
+        isError: true,
+      };
+      expect(result).toEqual({
+        ...result,
+        tools: { threads: true, machines: [] },
+        status: {
+          text: "machines.status isn't open to work that came from fsearch-agents through a link below full access. Run it on this machine itself.",
+          isError: true,
+        },
+        read: refused,
+        child: { sessionId: result.link, label: "fsearch-agents", access: "auto-accept-edits" },
+        listed: [result.started, result.childId].toSorted(),
+        childRead: refused,
+      });
+    },
+  );
+
+  it(
+    "holds a link's agents to the link's level as it is narrowed, and refuses them once it is forgotten",
+    SLOW,
+    async () => {
+      const result = await run(
+        Effect.gen(function* () {
+          const link = yield* linkAs("bot-box-narrowed", "full-access");
+          const { threadId } = yield* link.call<{ threadId: string }>("threads.create", {
+            folder: folder(),
+            modelSelection: scripted,
+            accessMode: "auto",
+          });
+          yield* link.call("threads.send", { threadId, text: "Keep going" });
+          const turn = yield* nextTurn;
+          const agent = yield* Effect.promise(() =>
+            connect(turn.mcp?.url ?? "", turn.mcp?.authorization ?? ""),
+          );
+          const create = Effect.promise(() =>
+            agent.call("threads_create", {
+              folder: NodePath.join(home, "missing"),
+              modelSelection: scripted,
+              accessMode: "approval-required",
+            }),
+          );
+          const before = yield* create;
+          yield* invoke("machines.narrow", { device: link.id, level: "read-only" });
+          const narrowed = yield* create;
+          const listed = yield* Effect.promise(() => agent.call("threads_list", {}));
+          yield* invoke("machines.forget", { device: link.id });
+          const forgotten = yield* Effect.promise(() => agent.call("threads_list", {}));
+          yield* complete(turn.turn);
+          return { before, narrowed, listed: listed.isError, forgotten };
+        }),
+      );
+      expect(result).toEqual({
+        before: {
+          text: `threads.create failed: There is no folder at ${NodePath.join(home, "missing")}.`,
+          isError: true,
+        },
+        narrowed: {
+          text: "threads.create needs the auto-accept-edits level; this caller has read-only.",
+          isError: true,
+        },
+        listed: false,
+        forgotten: {
+          text: "The link from bot-box-narrowed that started this work was removed.",
+          isError: true,
+        },
+      });
+    },
+  );
+
+  it(
+    "refuses a ninth thread with a run in progress from one link, to create and to send, even at full access",
+    SLOW,
+    async () => {
+      const result = await run(
+        Effect.gen(function* () {
+          const link = yield* linkAs("bot-box-busy", "full-access");
+          const create = link.call<{ threadId: string }>("threads.create", {
+            folder: folder(),
+            modelSelection: scripted,
+            accessMode: "full-access",
+          });
+          const threads = yield* Effect.forEach(Array.from({ length: 9 }), () =>
+            Effect.map(create, ({ threadId }) => threadId),
+          );
+          yield* Effect.forEach(threads.slice(0, 8), (threadId) =>
+            link.call("threads.send", { threadId, text: "Work" }),
+          );
+          const ninthCreate = yield* why(create);
+          const ninthSend = yield* why(
+            link.call("threads.send", { threadId: threads[8], text: "Work" }),
+          );
+          const turns = yield* Effect.forEach(threads.slice(0, 8), () => nextTurn);
+          yield* Effect.forEach(turns, (turn) => complete(turn.turn));
+          yield* Effect.forEach(threads.slice(0, 8), (threadId) =>
+            invoke("threads.wait", { threadId, timeoutSeconds: 60 }),
+          );
+          const afterwards = yield* link.call<{ status: string }>("threads.send", {
+            threadId: threads[8],
+            text: "Work",
+          });
+          yield* complete((yield* nextTurn).turn);
+          return { ninthCreate, ninthSend, afterwards: afterwards.status !== undefined };
+        }),
+      );
+      const busy =
+        "8 threads started through bot-box-busy's link are running on this machine. Wait for one to finish.";
+      expect(result).toEqual({ ninthCreate: busy, ninthSend: busy, afterwards: true });
+    },
+  );
+});

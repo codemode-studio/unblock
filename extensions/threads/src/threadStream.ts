@@ -1,3 +1,4 @@
+import { type Caller, fenced } from "@unblock/contracts/caller";
 import {
   OrchestrationV2SubscribeThreadInput,
   type OrchestrationV2ThreadStreamItem,
@@ -34,6 +35,8 @@ import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";
 import * as Stream from "effect/Stream";
 
+import * as Fence from "./fence.ts";
+
 export const Input = OrchestrationV2SubscribeThreadInput.mapFields(
   Struct.omit(["afterSequence", "requestCompletionMarker"]),
 );
@@ -54,10 +57,20 @@ const sequenced = (
     : [];
 };
 
-export const subscribe = (input: Input, after: number | undefined) =>
+export const subscribe = (input: Input, after: number | undefined, caller: Caller) =>
   Stream.unwrap(
     Effect.gen(function* () {
       const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+      if (fenced(caller)) {
+        const shell = yield* threadManagement
+          .getThreadShell(input.threadId)
+          .pipe(Effect.mapError(failed(`Failed to load thread ${input.threadId}`)));
+        if (shell === null || !Fence.sees(caller, shell)) {
+          return yield* new ThreadStreamFailed({
+            message: Fence.notStartedBy(caller.origin, input.threadId),
+          });
+        }
+      }
       const applicationEvents = yield* OrchestrationEventStore.OrchestrationEventStore;
       const dedupeBodies = input.acceptDedupedBodies === true;
       const textDeltas = input.acceptTextDeltas === true;

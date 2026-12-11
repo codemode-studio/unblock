@@ -2,9 +2,11 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
+import { DeviceId } from "@unblock/contracts/machine";
 import {
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
+  type OrchestrationV2LinkOrigin,
   OrchestrationV2ShellStreamItem,
   OrchestrationV2ThreadStreamItem,
   ResponseStreamingMode,
@@ -51,12 +53,21 @@ const Submodules = Setting.make("threads.worktreeSubmodules", {
   default: "none" as const,
 });
 
+const LinkFolders = Setting.make("threads.linkFolders", {
+  title: "Folders linked machines may work in",
+  description:
+    "Git repositories inside these folders can get threads from a machine linked below full access, each in its own worktree.",
+  schema: Schema.Array(Schema.String),
+  default: [],
+});
+
 const Shell = Stream.make("threads.shell", {
   title: "Threads",
   description: "The active threads and their status: a snapshot, then each change.",
   input: ShellStream.Input,
   item: OrchestrationV2ShellStreamItem,
   access: "read",
+  acceptsLinks: true,
 });
 
 const Thread = Stream.make("threads.thread", {
@@ -66,6 +77,7 @@ const Thread = Stream.make("threads.thread", {
   input: ThreadStream.Input,
   item: OrchestrationV2ThreadStreamItem,
   access: "read",
+  acceptsLinks: true,
 });
 
 /** This installation's id, made once and kept in the data folder. */
@@ -94,13 +106,23 @@ const mcpCredentials = (
       string,
       { readonly scope: McpThreadInvocationScope; readonly revoke: Effect.Effect<void> }
     >();
+    const decodeDevice = Schema.decodeUnknownEffect(DeviceId);
+    const originOf = (linkOrigin: OrchestrationV2LinkOrigin | undefined) =>
+      linkOrigin === undefined || linkOrigin.adopted === true
+        ? Effect.succeed({})
+        : Effect.map(decodeDevice(linkOrigin.sessionId), (link) => ({
+            origin: { link, label: linkOrigin.label },
+          }));
     const callerOf = (threadId: ThreadId) =>
-      Effect.map(projections.getThread(threadId), (thread) => ({
-        who: "agent" as const,
-        thread: threadId,
-        machine,
-        level: thread.runtimeMode,
-      }));
+      Effect.flatMap(projections.getThread(threadId), (thread) =>
+        Effect.map(originOf(thread.linkOrigin), (origin) => ({
+          who: "agent" as const,
+          thread: threadId,
+          machine,
+          level: thread.runtimeMode,
+          ...origin,
+        })),
+      );
     const revokeWhere = (matches: (scope: McpThreadInvocationScope) => boolean) =>
       Effect.forEach(
         [...issued].filter(([, entry]) => matches(entry.scope)),
@@ -156,6 +178,7 @@ export default Extension.make({
     yield* Setting.declare(ResponseStreaming);
     yield* Setting.declare(ContinueAfterRestart);
     yield* Setting.declare(Submodules);
+    yield* Setting.declare(LinkFolders);
     const settings = yield* Setting.Settings;
     const registry = yield* Registry;
     const { path: folder } = yield* DataDirectory;
@@ -189,12 +212,16 @@ export default Extension.make({
       ),
     );
 
-    yield* register(agents).pipe(Effect.provideContext(services));
-    yield* Stream.handle(Shell, (input, { after }) => ShellStream.subscribe(input, after)).pipe(
-      Effect.provideContext(services),
+    const linkFolders = Setting.get(LinkFolders).pipe(
+      Effect.provideService(Setting.Settings, settings),
+      Effect.orElseSucceed(() => []),
     );
-    yield* Stream.handle(Thread, (input, { after }) => ThreadStream.subscribe(input, after)).pipe(
-      Effect.provideContext(services),
-    );
+    yield* register(agents, linkFolders).pipe(Effect.provideContext(services));
+    yield* Stream.handle(Shell, (input, { after, caller }) =>
+      ShellStream.subscribe(input, after, caller),
+    ).pipe(Effect.provideContext(services));
+    yield* Stream.handle(Thread, (input, { after, caller }) =>
+      ThreadStream.subscribe(input, after, caller),
+    ).pipe(Effect.provideContext(services));
   }),
 });
