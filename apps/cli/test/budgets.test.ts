@@ -42,6 +42,10 @@ const CEILINGS = {
   "thread during a plain turn": { items: 29, bytes: 39_500 },
   "thread during a 200-delta turn": { items: 32, bytes: 48_000 },
   "thread during a 2000-delta turn": { items: 32, bytes: 125_000 },
+  "thread during a 200-delta turn, live text": { items: 32, bytes: 48_000 },
+  "thread during a 2000-delta turn, live text": { items: 32, bytes: 125_000 },
+  "thread during a paced answer": { items: 32, bytes: 95_000 },
+  "thread during a paced answer, live text": { items: 41, bytes: 87_000 },
   "threads.read of a long thread": { bytes: 10_300 },
   "threads.history page": { bytes: 165_000 },
   "big tool output in the lists": { bytes: 120 },
@@ -55,9 +59,26 @@ const CEILINGS = {
 type Scenario = keyof typeof CEILINGS;
 
 const STREAMED_TURNS = [
-  [200, "thread during a 200-delta turn"],
-  [2000, "thread during a 2000-delta turn"],
-] as const satisfies ReadonlyArray<readonly [number, Scenario]>;
+  {
+    deltas: { count: 200 },
+    plain: "thread during a 200-delta turn",
+    live: "thread during a 200-delta turn, live text",
+  },
+  {
+    deltas: { count: 2000 },
+    plain: "thread during a 2000-delta turn",
+    live: "thread during a 2000-delta turn, live text",
+  },
+  {
+    deltas: { count: 6, intervalMs: 450, paragraphChars: 4000 },
+    plain: "thread during a paced answer",
+    live: "thread during a paced answer, live text",
+  },
+] as const satisfies ReadonlyArray<{
+  readonly deltas: object;
+  readonly plain: Scenario;
+  readonly live: Scenario;
+}>;
 
 const RAISE_ON_PURPOSE = ". If you added a tool on purpose, raise the ceiling in the same change.";
 
@@ -185,12 +206,13 @@ const total = (received: ReadonlyArray<Received>) => ({
 
 const isSnapshot = (item: Item) => item.kind === "snapshot";
 
-const followThread = (threadId: string) =>
+const followThread = (threadId: string, acceptLiveText = false) =>
   Effect.gen(function* () {
     const thread = yield* follow("threads.thread", {
       threadId,
       acceptBoundedSnapshot: true,
       acceptTextDeltas: true,
+      ...(acceptLiveText ? { acceptLiveText } : {}),
     });
     yield* thread.until(isSnapshot);
     return thread;
@@ -217,19 +239,25 @@ const answer: Play = (next) =>
     Empty,
   );
 
-const turnOn = (thread: Follower, threadId: string, play: Play = answer) =>
+const turnEnded =
+  (runId: string) =>
+  ({ event }: Item) =>
+    event?.type === "run.updated" &&
+    event.payload.id === runId &&
+    event.payload.status === "completed" &&
+    typeof event.payload.checkpointId === "string";
+
+const turnOn = (thread: Follower, threadId: string, play: Play = answer, alsoOn?: Follower) =>
   Effect.gen(function* () {
     const { runId } = yield* invoke("threads.send", { threadId, text: "Go on." }, Sent);
     const next = yield* invoke("scripted.next-turn", {}, NextTurn);
     yield* play(next);
     yield* invoke("scripted.complete", { turn: next.turn }, Empty);
-    return yield* thread.until(
-      ({ event }) =>
-        event?.type === "run.updated" &&
-        event.payload.id === runId &&
-        event.payload.status === "completed" &&
-        typeof event.payload.checkpointId === "string",
-    );
+    const received = yield* thread.until(turnEnded(runId));
+    return {
+      received,
+      alsoReceived: alsoOn === undefined ? [] : yield* alsoOn.until(turnEnded(runId)),
+    };
   });
 
 const startKernel = async () => {
@@ -388,19 +416,24 @@ describe("what the kernel sends stays within its budget", () => {
         Effect.gen(function* () {
           const threadId = yield* createIn("turns", "Turns");
           const thread = yield* followThread(threadId);
-          yield* turnOn(thread, threadId);
+          const live = yield* followThread(threadId, true);
+          yield* turnOn(thread, threadId, answer, live);
           const found = violations(
             "thread during a plain turn",
-            total(yield* turnOn(thread, threadId)),
+            total((yield* turnOn(thread, threadId, answer, live)).received),
           );
-          for (const [count, scenario] of STREAMED_TURNS) {
+          for (const streamed of STREAMED_TURNS) {
             const deltas: Play = (next) =>
               invoke(
                 "scripted.text-deltas",
-                { turn: next.turn, itemId: `deltas-${next.turn}`, count },
+                { turn: next.turn, itemId: `deltas-${next.turn}`, ...streamed.deltas },
                 Empty,
               );
-            found.push(...violations(scenario, total(yield* turnOn(thread, threadId, deltas))));
+            const { received, alsoReceived } = yield* turnOn(thread, threadId, deltas, live);
+            found.push(
+              ...violations(streamed.plain, total(received)),
+              ...violations(streamed.live, total(alsoReceived)),
+            );
           }
           return found;
         }),
@@ -443,7 +476,7 @@ describe("what the kernel sends stays within its budget", () => {
           return sidebar.bytes + bytesOf(yield* invokeRaw("threads.list", {}));
         });
         const before = yield* lists;
-        const onThread = yield* turnOn(thread, threadId, (next) =>
+        const { received: onThread } = yield* turnOn(thread, threadId, (next) =>
           invoke(
             "scripted.tool",
             {
