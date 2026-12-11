@@ -74,3 +74,57 @@ describe("tests' Git", () => {
     });
   });
 });
+
+const node = (env: NodeJS.ProcessEnv, ...args: string[]) => {
+  const ran = spawnSync(process.execPath, args, {
+    cwd: repo,
+    env,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  expect(ran.status, ran.stderr).toBe(0);
+  return ran.stdout;
+};
+
+const scratchTool = (...args: string[]) => node(process.env, "scripts/scratch.ts", ...args);
+
+describe("a scratch kernel", () => {
+  it("clones inside its own folder, and its Git and scratch git fetch a --remote from the bare repository", () => {
+    const url = "https://git.example.invalid/donnes/monodrive.git";
+    const bare = path.join(dir, "monodrive.git");
+    ok(dir, "init", "-q");
+    ok(dir, "commit", "-q", "--allow-empty", "-m", "first");
+    ok(dir, "clone", "-q", "--bare", dir, bare);
+    const head = ok(dir, "rev-parse", "HEAD");
+    const name = `scratch-test-${process.pid}`;
+    const up = JSON.parse(scratchTool("up", name, "--repo", "--remote", `${url}=${bare}`)) as {
+      folder: string;
+      home: string;
+      clones: string;
+    };
+    try {
+      const setting = JSON.parse(
+        node(
+          { ...process.env, UNBLOCK_HOME: up.home },
+          "apps/cli/src/main.ts",
+          "run",
+          "settings.get",
+          "--input",
+          JSON.stringify({ id: "threads.cloneFolder" }),
+        ),
+      ) as { value: unknown };
+
+      expect({
+        clones: path.relative(up.folder, up.clones),
+        cloneFolder: setting.value,
+        lsRemote: scratchTool("git", name, "--", "ls-remote", url),
+      }).toEqual({
+        clones: "clones",
+        cloneFolder: up.clones,
+        lsRemote: `${head}\tHEAD\n${head}\trefs/heads/main\n`,
+      });
+    } finally {
+      scratchTool("down", name);
+    }
+  });
+});

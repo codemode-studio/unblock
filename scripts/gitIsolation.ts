@@ -14,7 +14,17 @@ const UPSTREAM_TEST_GIT_CONFIG = [
   ["commit.gpgsign", "false"],
   ["tag.gpgsign", "false"],
   ["init.defaultBranch", "main"],
-];
+] as const;
+
+const configEntries = (pairs: ReadonlyArray<readonly [string, string]>) => ({
+  GIT_CONFIG_COUNT: String(pairs.length),
+  ...Object.fromEntries(
+    pairs.flatMap(([key, value], index) => [
+      [`GIT_CONFIG_KEY_${index}`, key],
+      [`GIT_CONFIG_VALUE_${index}`, value],
+    ]),
+  ),
+});
 
 /**
  * How `git` runs in tests and scratch kernels: never the developer's global
@@ -29,14 +39,14 @@ export const GIT_ENV = {
   GIT_TERMINAL_PROMPT: "0",
   GIT_ASKPASS: "",
   SSH_ASKPASS: "",
-  GIT_CONFIG_COUNT: String(UPSTREAM_TEST_GIT_CONFIG.length),
-  ...Object.fromEntries(
-    UPSTREAM_TEST_GIT_CONFIG.flatMap(([key, value], index) => [
-      [`GIT_CONFIG_KEY_${index}`, key],
-      [`GIT_CONFIG_VALUE_${index}`, value],
-    ]),
-  ),
+  ...configEntries(UPSTREAM_TEST_GIT_CONFIG),
 };
+
+/** `GIT_ENV` with more settings after its own, such as `url.<bare>.insteadOf` pairs. */
+export const gitEnvWith = (pairs: ReadonlyArray<readonly [string, string]>) => ({
+  ...GIT_ENV,
+  ...configEntries([...UPSTREAM_TEST_GIT_CONFIG, ...pairs]),
+});
 
 /** A home of its own for tests, whose `.gitconfig` is the one `GIT_ENV` names. */
 export const TEST_HOME_ENV = { HOME, XDG_CONFIG_HOME: path.join(HOME, ".config") };

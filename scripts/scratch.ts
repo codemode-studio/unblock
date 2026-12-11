@@ -3,7 +3,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { parseArgs } from "node:util";
 
-import { GIT_ENV, SCRATCH, TEST_HOME_ENV, writeGitConfig } from "./gitIsolation.ts";
+import { GIT_ENV, SCRATCH, TEST_HOME_ENV, gitEnvWith, writeGitConfig } from "./gitIsolation.ts";
 
 const REPO = path.join(import.meta.dirname, "..");
 const ROOT = path.join(SCRATCH, "tmp");
@@ -12,11 +12,13 @@ const FIXTURES = path.join(REPO, "apps/cli/test/fixtures");
 const MARKER = "scratch.json";
 
 const USAGE = `Usage: vp run scratch <command>
-  up [name] [--scripted] [--repo] [--fake-agents]   make .scratch/tmp/<name> with a home, start its kernel, print what to export
+  up [name] [--scripted] [--repo] [--fake-agents] [--remote <url>=<bare repository>]...
+                                                    make .scratch/tmp/<name> with a home, start its kernel, print what to export
   down [name]                                       stop that kernel with un stop and remove the folder
   list                                              the scratch homes and whether a kernel runs on each
   git <name> -- <git arguments>                     run git in that scratch repository, isolated as tests are
-The name is "default" when left out. The fake tailscale is always first on PATH; --fake-agents puts the fake claude there too.`;
+The name is "default" when left out. Each --remote makes Git in that kernel and in scratch git fetch <url> from the bare repository.
+A kernel clones into .scratch/tmp/<name>/clones. The fake tailscale is always first on PATH; --fake-agents puts the fake claude there too.`;
 
 class ScratchError extends Error {}
 
@@ -25,8 +27,27 @@ interface Scratch {
   readonly folder: string;
   readonly home: string;
   readonly repo: string | null;
+  readonly remotes: ReadonlyArray<Remote>;
   readonly env: Record<string, string>;
 }
+
+interface Remote {
+  readonly url: string;
+  readonly bare: string;
+}
+
+const remoteOf = (option: string): Remote => {
+  const at = option.indexOf("=");
+  if (at <= 0 || at === option.length - 1) {
+    throw new ScratchError(
+      `--remote is <url>=<path to a bare repository>, not ${JSON.stringify(option)}.`,
+    );
+  }
+  return { url: option.slice(0, at), bare: path.resolve(option.slice(at + 1)) };
+};
+
+const gitEnvOf = (remotes: ReadonlyArray<Remote>) =>
+  gitEnvWith(remotes.map(({ url, bare }) => [`url.${bare}.insteadOf`, url] as const));
 
 const folderOf = (name: string) => {
   if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(name)) {
@@ -107,7 +128,15 @@ const statusOf = (env: Record<string, string>): Status => {
   return JSON.parse(ran.stdout) as Status;
 };
 
-const up = (name: string, options: { scripted: boolean; repo: boolean; fakeAgents: boolean }) => {
+const up = (
+  name: string,
+  options: {
+    scripted: boolean;
+    repo: boolean;
+    fakeAgents: boolean;
+    remotes: ReadonlyArray<Remote>;
+  },
+) => {
   const folder = folderOf(name);
   if (fs.existsSync(folder)) {
     throw new ScratchError(
@@ -117,6 +146,12 @@ const up = (name: string, options: { scripted: boolean; repo: boolean; fakeAgent
   const home = path.join(folder, "home");
   fs.mkdirSync(home, { recursive: true });
   if (options.scripted) installScripted(home);
+  const clones = path.join(folder, "clones");
+  fs.mkdirSync(clones);
+  fs.writeFileSync(
+    path.join(home, "settings.json"),
+    `${JSON.stringify({ "threads.cloneFolder": clones }, null, 2)}\n`,
+  );
   const repo = options.repo ? path.join(folder, "repo") : null;
   if (repo !== null) makeRepo(repo);
 
@@ -135,10 +170,10 @@ const up = (name: string, options: { scripted: boolean; repo: boolean; fakeAgent
     PATH: [...fakes, process.env.PATH ?? ""].join(path.delimiter),
     ...agentEnv,
   };
-  const scratch: Scratch = { name, folder, home, repo, env };
+  const scratch: Scratch = { name, folder, home, repo, remotes: options.remotes, env };
   fs.writeFileSync(path.join(folder, MARKER), `${JSON.stringify(scratch, null, 2)}\n`);
 
-  const started = un({ ...env, ...GIT_ENV }, "serve", "--detach");
+  const started = un({ ...env, ...gitEnvOf(options.remotes) }, "serve", "--detach");
   if (started.status !== 0) {
     throw new ScratchError(`${started.stderr.trim()} The folder is kept: ${folder}.`);
   }
@@ -164,6 +199,7 @@ const up = (name: string, options: { scripted: boolean; repo: boolean; fakeAgent
         folder,
         home,
         repo,
+        clones,
         pid: kernel.pid,
         socket: kernel.socket,
         log: kernel.log,
@@ -213,7 +249,7 @@ const gitIn = (name: string, args: string[]) => {
   writeGitConfig();
   const ran = spawnSync("git", args, {
     cwd: scratch.repo,
-    env: { ...process.env, ...TEST_HOME_ENV, ...GIT_ENV },
+    env: { ...process.env, ...TEST_HOME_ENV, ...gitEnvOf(scratch.remotes) },
     stdio: "inherit",
   });
   process.exitCode = ran.status ?? 1;
@@ -230,12 +266,14 @@ const main = () => {
           scripted: { type: "boolean", default: false },
           repo: { type: "boolean", default: false },
           "fake-agents": { type: "boolean", default: false },
+          remote: { type: "string", multiple: true, default: [] },
         },
       });
       return up(positionals[0] ?? "default", {
         scripted: values.scripted,
         repo: values.repo,
         fakeAgents: values["fake-agents"],
+        remotes: values.remote.map(remoteOf),
       });
     }
     case "down":
