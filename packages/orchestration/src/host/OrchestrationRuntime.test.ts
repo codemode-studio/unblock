@@ -33,6 +33,7 @@ import * as Tracer from "effect/Tracer";
 import { CodexProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/CodexAdapterV2.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadSettlementService from "../orchestration-v2/ThreadSettlementService.ts";
+import * as AssistantTextHub from "./AssistantTextHub.ts";
 import * as OrchestrationRuntime from "./OrchestrationRuntime.ts";
 import * as ScriptedProvider from "./testing/ScriptedProvider.ts";
 import * as ThreadWorkspaces from "./ThreadWorkspaces.ts";
@@ -92,9 +93,11 @@ const withRuntime = <A, E>(
   body: (
     provider: ScriptedProvider.ScriptedProvider,
     thread: ThreadStream,
+    helper: ScriptedProvider.ScriptedProvider,
   ) => Effect.Effect<
     A,
     E,
+    | AssistantTextHub.AssistantTextHub
     | Orchestrator.OrchestratorV2
     | ThreadSettlementService.ThreadSettlementServiceV2
     | FileSystem.FileSystem
@@ -184,7 +187,7 @@ const withRuntime = <A, E>(
         createdBy: "user",
         creationSource: "web",
       });
-      return yield* body(provider, thread);
+      return yield* body(provider, thread, helper);
     }).pipe(Effect.provide(layer));
   }).pipe(Effect.provide(NodeServices.layer));
 
@@ -195,6 +198,7 @@ const sendMessage = (
     | { readonly type: "start_immediately" }
     | { readonly type: "queue_after_active" }
     | { readonly type: "steer_active"; readonly targetRunId: RunId },
+  selection: ModelSelection = modelSelection,
 ) =>
   dispatch({
     type: "message.dispatch",
@@ -203,7 +207,7 @@ const sendMessage = (
     messageId: MessageId.make(`message:${id}`),
     text,
     attachments: [],
-    modelSelection,
+    modelSelection: selection,
     dispatchMode,
     createdBy: "user",
     creationSource: "web",
@@ -219,7 +223,11 @@ const startFirstRun = (provider: ScriptedProvider.ScriptedProvider, thread: Thre
     return turn;
   });
 
-const awaitRunEnd = (thread: ThreadStream, runId: RunId, status: "completed" | "interrupted") =>
+const awaitRunEnd = (
+  thread: ThreadStream,
+  runId: RunId,
+  status: "completed" | "interrupted" | "failed",
+) =>
   thread.until(
     "run.updated",
     (event) => event.payload.id === runId && event.payload.status === status,
@@ -378,6 +386,277 @@ it.effect(
     ),
 );
 
+const liveTexts = Effect.gen(function* () {
+  const hub = yield* AssistantTextHub.AssistantTextHub;
+  const texts = yield* Queue.unbounded<AssistantTextHub.LiveText>();
+  yield* (yield* hub.subscribe(threadId)).pipe(
+    Stream.runForEach((frame) => Queue.offerAll(texts, frame.texts)),
+    Effect.forkScoped,
+  );
+  return (text: string) =>
+    Effect.gen(function* () {
+      while (true) {
+        const live = yield* Queue.take(texts);
+        if (live.target === "turn-item" && live.text === text) return;
+      }
+    });
+});
+
+const storedAnswerTexts = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const rows = yield* sql<{ readonly type: string; readonly text: string }>`
+    SELECT event_type AS type, json_extract(payload_json, '$.text') AS text
+    FROM orchestration_events
+    WHERE stream_id = ${threadId}
+      AND (
+        (event_type = 'message.updated' AND json_extract(payload_json, '$.role') = 'assistant')
+        OR (event_type = 'turn-item.updated'
+          AND json_extract(payload_json, '$.type') = 'assistant_message')
+      )
+    ORDER BY sequence`;
+  return rows.map((row) => `${row.type}: ${row.text}`);
+});
+
+const storedAnswer = Effect.gen(function* () {
+  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const projection = yield* orchestrator.getThreadProjection(threadId);
+  return {
+    message: projection.messages
+      .filter((message) => message.role === "assistant")
+      .map(({ text, streaming }) => ({ text, streaming })),
+    turnItem: projection.turnItems.flatMap((item) =>
+      item.type === "assistant_message" ? [{ text: item.text, streaming: item.streaming }] : [],
+    ),
+  };
+});
+
+const A = "Paragraph A.\n\n";
+const AB = `${A}Paragraph B.\n\n`;
+
+const settleAfterInterrupt = (turn: ScriptedProvider.ScriptedTurn) =>
+  dispatch({
+    type: "thread.background-work.settle",
+    commandId: CommandId.make("command:settle"),
+    threadId,
+    providerThreadId: turn.input.providerThread.id,
+    providerTurnId: turn.providerTurnId,
+  });
+
+const deliverAB = (
+  turn: ScriptedProvider.ScriptedTurn,
+  delivered: (text: string) => Effect.Effect<void>,
+) =>
+  Effect.gen(function* () {
+    yield* turn.assistantText({ itemId: "answer", text: A, completed: false });
+    yield* delivered(A);
+    yield* TestClock.adjust("500 millis");
+    yield* turn.assistantText({ itemId: "answer", text: AB, completed: false });
+    yield* delivered(AB);
+  });
+
+it.effect.each([
+  { ending: "the turn ends without a final snapshot", status: "completed", closed: false },
+  { ending: "Stop ends the turn", status: "interrupted", closed: false },
+  { ending: "Stop ends the turn while an approval waits", status: "interrupted", closed: false },
+  { ending: "Stop settles a turn whose terminal is lost", status: "interrupted", closed: true },
+  { ending: "the provider runtime crashes", status: "failed", closed: false },
+] as const)(
+  "text delivered and not yet stored is kept when $ending",
+  ({ ending, status, closed }) =>
+    withRuntime((provider, thread) =>
+      Effect.gen(function* () {
+        const delivered = yield* liveTexts;
+        const turn = yield* startFirstRun(provider, thread);
+        yield* deliverAB(turn, delivered);
+        assert.deepStrictEqual(yield* storedAnswerTexts, [
+          `message.updated: ${A}`,
+          `turn-item.updated: ${A}`,
+        ]);
+
+        const interrupt = dispatch({
+          type: "run.interrupt",
+          commandId: CommandId.make("command:interrupt"),
+          threadId,
+          runId: turn.input.runId,
+        });
+        if (ending === "the turn ends without a final snapshot") yield* turn.complete;
+        if (ending === "Stop ends the turn") yield* interrupt;
+        if (ending === "Stop ends the turn while an approval waits") {
+          const requestId = yield* turn.requestApproval("approve-ls");
+          yield* thread.until(
+            "runtime-request.updated",
+            (event) => event.payload.id === requestId && event.payload.status === "pending",
+          );
+          yield* interrupt;
+        }
+        if (ending === "Stop settles a turn whose terminal is lost") {
+          yield* turn.ignoreInterrupts;
+          yield* interrupt;
+          yield* settleAfterInterrupt(turn);
+        }
+        if (ending === "the provider runtime crashes") yield* turn.crash;
+        yield* awaitRunEnd(thread, turn.input.runId, status);
+
+        assert.deepStrictEqual(yield* storedAnswer, {
+          message: [{ text: AB, streaming: !closed }],
+          turnItem: [{ text: AB, streaming: !closed }],
+        });
+      }),
+    ),
+);
+
+it.effect(
+  "delivered text waits at most 30 seconds to be stored, as one store, even while the agent waits",
+  () =>
+    withRuntime((provider, thread) =>
+      Effect.gen(function* () {
+        const delivered = yield* liveTexts;
+        const turn = yield* startFirstRun(provider, thread);
+        let text = A;
+        yield* turn.assistantText({ itemId: "answer", text, completed: false });
+        yield* delivered(text);
+        for (let n = 1; n <= 60; n++) {
+          yield* TestClock.adjust("500 millis");
+          text += `Paragraph ${n}.\n\n`;
+          yield* turn.assistantText({ itemId: "answer", text, completed: false });
+          yield* delivered(text);
+        }
+        const requestId = yield* turn.requestApproval("approve-ls");
+        yield* thread.until(
+          "runtime-request.updated",
+          (event) => event.payload.id === requestId && event.payload.status === "pending",
+        );
+        assert.deepStrictEqual(yield* storedAnswerTexts, [
+          `message.updated: ${A}`,
+          `turn-item.updated: ${A}`,
+        ]);
+
+        yield* TestClock.adjust("500 millis");
+        const checkpoint = text;
+        yield* thread.until(
+          "turn-item.updated",
+          (event) =>
+            event.payload.type === "assistant_message" && event.payload.text === checkpoint,
+        );
+        assert.deepStrictEqual(yield* storedAnswerTexts, [
+          `message.updated: ${A}`,
+          `turn-item.updated: ${A}`,
+          `message.updated: ${checkpoint}`,
+          `turn-item.updated: ${checkpoint}`,
+        ]);
+      }),
+    ),
+);
+
+it.effect.each([
+  { after: "the final snapshot", last: `${AB}Done.`, streaming: false },
+  { after: "a rewrite", last: "Rewritten.\n\n", streaming: true },
+] as const)("a store due after $after never brings older text back", ({ last, streaming }) =>
+  withRuntime((provider, thread) =>
+    Effect.gen(function* () {
+      const delivered = yield* liveTexts;
+      const turn = yield* startFirstRun(provider, thread);
+      yield* deliverAB(turn, delivered);
+      yield* TestClock.adjust("500 millis");
+      yield* turn.assistantText({ itemId: "answer", text: last, completed: !streaming });
+      if (streaming) yield* delivered(last);
+      yield* TestClock.adjust("1 minute");
+      yield* turn.complete;
+      yield* awaitRunEnd(thread, turn.input.runId, "completed");
+
+      assert.deepStrictEqual(yield* storedAnswerTexts, [
+        `message.updated: ${A}`,
+        `turn-item.updated: ${A}`,
+        `message.updated: ${last}`,
+        `turn-item.updated: ${last}`,
+      ]);
+      assert.deepStrictEqual(yield* storedAnswer, {
+        message: [{ text: last, streaming }],
+        turnItem: [{ text: last, streaming }],
+      });
+    }),
+  ),
+);
+
+it.effect("text delivered after Stop settled the answer does not reopen it", () =>
+  withRuntime((provider, thread) =>
+    Effect.gen(function* () {
+      const delivered = yield* liveTexts;
+      const turn = yield* startFirstRun(provider, thread);
+      yield* deliverAB(turn, delivered);
+      yield* turn.ignoreInterrupts;
+      yield* dispatch({
+        type: "run.interrupt",
+        commandId: CommandId.make("command:interrupt"),
+        threadId,
+        runId: turn.input.runId,
+      });
+      yield* settleAfterInterrupt(turn);
+      yield* awaitRunEnd(thread, turn.input.runId, "interrupted");
+
+      yield* TestClock.adjust("500 millis");
+      const late = `${AB}Paragraph C.\n\n`;
+      yield* turn.assistantText({ itemId: "answer", text: late, completed: false });
+      yield* delivered(late);
+      yield* TestClock.adjust("1 minute");
+      yield* turn.command({ itemId: "ls", command: "ls", completed: false });
+      yield* thread.until(
+        "turn-item.updated",
+        (event) => event.payload.type === "command_execution",
+      );
+
+      assert.deepStrictEqual(yield* storedAnswer, {
+        message: [{ text: AB, streaming: false }],
+        turnItem: [{ text: AB, streaming: false }],
+      });
+    }),
+  ),
+);
+
+it.effect("an item the hub evicts at its bound is stored first", () =>
+  withRuntime((provider, thread) =>
+    Effect.gen(function* () {
+      const delivered = yield* liveTexts;
+      const turn = yield* startFirstRun(provider, thread);
+      yield* deliverAB(turn, delivered);
+      for (let n = 2; n <= 65; n++) {
+        yield* turn.assistantText({
+          itemId: `item-${n}`,
+          text: `Item ${n}.\n\n`,
+          completed: false,
+        });
+        yield* delivered(`Item ${n}.\n\n`);
+      }
+      yield* thread.until(
+        "turn-item.updated",
+        (event) => event.payload.type === "assistant_message" && event.payload.text === AB,
+      );
+      assert.deepStrictEqual(
+        (yield* storedAnswerTexts).filter((row) => row.endsWith(AB)),
+        [`message.updated: ${AB}`, `turn-item.updated: ${AB}`],
+      );
+    }),
+  ),
+);
+
+it.effect("an agent switched in mid-answer is handed the text delivered so far", () =>
+  withRuntime((provider, thread, helper) =>
+    Effect.gen(function* () {
+      const delivered = yield* liveTexts;
+      const turn = yield* startFirstRun(provider, thread);
+      yield* deliverAB(turn, delivered);
+      yield* sendMessage(
+        "switch",
+        "Carry on",
+        { type: "steer_active", targetRunId: turn.input.runId },
+        { instanceId: helperId, model: "helper-model" },
+      );
+      const handedOff = yield* Queue.take(helper.turns);
+      assert.include(handedOff.input.message.text, "Paragraph B.");
+    }),
+  ),
+);
+
 const STREAMED_PARAGRAPHS = 100;
 const streamedParagraph = (n: number) =>
   `Paragraph ${String(n).padStart(3, "0")}. ${"Text streams in. ".repeat(58)}\n\n`;
@@ -386,27 +665,22 @@ const STREAMED_ANSWER_LENGTH = Array.from({ length: STREAMED_PARAGRAPHS }, (_, i
 ).join("").length;
 
 const streamedTextCost = {
-  rows: { today: 202, budget: 8 },
-  bytes: { today: 10_469_797, budget: 4 * STREAMED_ANSWER_LENGTH },
+  rows: { beforeStorageSwitch: 202, budget: 8 },
+  bytes: { beforeStorageSwitch: 10_469_797, budget: 4 * STREAMED_ANSWER_LENGTH },
 };
-const streamedTextCostHeldTo: "today" | "budget" = "today";
 
 it.effect(
   "a 100-paragraph answer streamed over 50 seconds writes the text cost it is held to",
   () =>
     withRuntime((provider, thread) =>
       Effect.gen(function* () {
+        const delivered = yield* liveTexts;
         const turn = yield* startFirstRun(provider, thread);
         let text = "";
         for (let n = 1; n <= STREAMED_PARAGRAPHS; n++) {
           text += streamedParagraph(n);
-          const delivered = text;
           yield* turn.assistantText({ itemId: "answer", text, completed: false });
-          yield* thread.until(
-            "turn-item.updated",
-            (event) =>
-              event.payload.type === "assistant_message" && event.payload.text === delivered,
-          );
+          yield* delivered(text);
           yield* TestClock.adjust("500 millis");
         }
         yield* turn.assistantText({ itemId: "answer", text, completed: true });
@@ -424,15 +698,8 @@ it.effect(
                 AND json_extract(payload_json, '$.type') IN ('assistant_message', 'reasoning'))
             )`;
         assert.strictEqual(text.length, STREAMED_ANSWER_LENGTH);
-        if (streamedTextCostHeldTo === "today") {
-          assert.deepStrictEqual(cost, {
-            rows: streamedTextCost.rows.today,
-            bytes: streamedTextCost.bytes.today,
-          });
-        } else {
-          assert.isAtMost(cost?.rows ?? Infinity, streamedTextCost.rows.budget);
-          assert.isAtMost(cost?.bytes ?? Infinity, streamedTextCost.bytes.budget);
-        }
+        assert.isAtMost(cost?.rows ?? Infinity, streamedTextCost.rows.budget);
+        assert.isAtMost(cost?.bytes ?? Infinity, streamedTextCost.bytes.budget);
       }),
     ),
 );

@@ -381,7 +381,7 @@ afterAll(async () => {
   NodeFS.rmSync(home, { recursive: true, force: true });
 });
 
-const shownAtStoredEvents = (seen: ReadonlyArray<Seen>) => {
+const shown = (seen: ReadonlyArray<Seen>) => {
   const messages = new Map<string, { text: string; streaming: boolean }>();
   const answers: Array<string> = [];
   for (const { item } of seen) {
@@ -410,8 +410,10 @@ const shownAtStoredEvents = (seen: ReadonlyArray<Seen>) => {
     });
     if (item.live !== true) answers.push(message.text + (item.chunk ?? ""));
   }
-  return answers;
+  return { answers, messages };
 };
+const shownAtStoredEvents = (seen: ReadonlyArray<Seen>) => shown(seen).answers;
+const shownAnswer = (seen: ReadonlyArray<Seen>) => [...shown(seen).messages.values()].at(-1)?.text;
 
 describe("the threads extension", () => {
   it(
@@ -528,6 +530,7 @@ describe("the threads extension", () => {
       );
 
       expect(result.plainLiveDeltas).toBe(0);
+      expect(result.plain.map((text) => text.split("\n\n").length - 1)).toEqual([1, 4]);
       expect(result.live.length).toBe(result.plain.length);
       result.plain.forEach((text, index) => {
         expect(result.live[index]!.startsWith(text)).toBe(true);
@@ -1179,6 +1182,55 @@ describe("the threads extension", () => {
       firstAfter: "event",
     });
   });
+
+  it(
+    "keeps every paragraph a watching client was shown when `un stop` stops the kernel mid-answer",
+    SLOW,
+    async () => {
+      const paragraphs = ["Paragraph 1.\n\n", "Paragraph 2.\n\n", "Paragraph 3.\n\n"];
+      const threadId = await run(
+        Effect.gen(function* () {
+          yield* invoke("settings.set", { id: "threads.continueAfterRestart", value: false });
+          const created = yield* createThread;
+          const live = yield* follow("threads.thread", {
+            threadId: created,
+            acceptBoundedSnapshot: true,
+            acceptTextDeltas: true,
+            acceptLiveText: true,
+          });
+          yield* live.waitFor((item) => item.kind === "snapshot");
+          yield* send(created, "Answer at length");
+          const { turn } = yield* nextTurn;
+          let text = "";
+          for (const paragraph of paragraphs) {
+            text += paragraph;
+            yield* invoke("scripted.text", { turn, itemId: "long", text, completed: false });
+            const sent = text;
+            yield* live.waitFor(() => shownAnswer(live.seen) === sent);
+          }
+          return created;
+        }),
+      );
+      const exited = new Promise((resolve) => kernel.once("exit", resolve));
+      const stopped = await unWith({}, ["stop"]);
+      await exited;
+      await startKernel();
+      const read = await run(
+        Effect.gen(function* () {
+          yield* bothActive;
+          return yield* invoke<{ items: ReadonlyArray<{ type: string; text: string | null }> }>(
+            "threads.read",
+            { threadId, maxCharsPerItem: 20_000 },
+          );
+        }),
+      );
+
+      expect(stopped.code).toBe(0);
+      expect(
+        read.items.filter((item) => item.type === "assistant_message").map((item) => item.text),
+      ).toEqual([paragraphs.join("")]);
+    },
+  );
 
   it(
     "checks the copied-in scripted agent without problems, through the modules threads offers",

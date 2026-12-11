@@ -1,5 +1,7 @@
 import type {
   MessageId,
+  OrchestrationV2ConversationMessage,
+  OrchestrationV2TurnItem,
   RunAttemptId,
   ThreadId,
   TurnItemId,
@@ -8,6 +10,7 @@ import type * as ProviderAdapter from "@unblock/provider-core/server/ProviderAda
 import type * as Arr from "effect/Array";
 import * as Context from "effect/Context";
 import type * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
@@ -57,8 +60,22 @@ export interface AssistantTextHubShape {
     readonly event: ProviderAdapter.ProviderAdapterV2Event;
     readonly occurredAt: DateTime.Utc;
   }) => Effect.Effect<LiveText | undefined>;
+  /**
+   * Registers a run attempt's ingestion, which stores an item of its own when told that the hub
+   * evicted it.
+   */
+  readonly track: (
+    attemptId: RunAttemptId,
+    evicted: (key: string) => Effect.Effect<void>,
+  ) => Effect.Effect<void>;
   /** Forgets every item the attempt owns, when its ingestion ends. */
   readonly release: (attemptId: RunAttemptId) => Effect.Effect<void>;
+  /** Waits until every tracked ingestion has ended. */
+  readonly drained: Effect.Effect<void>;
+  /** The record with the latest text delivered for it, while it is streaming. */
+  readonly withLatestText: <R extends OrchestrationV2ConversationMessage | OrchestrationV2TurnItem>(
+    record: R,
+  ) => R;
   /** The item's latest text, or its final text for a while after it settled. */
   readonly latest: (
     threadId: ThreadId,
@@ -84,6 +101,11 @@ interface Entry {
   readonly attemptId: RunAttemptId;
 }
 
+interface Owner {
+  readonly evicted: (key: string) => Effect.Effect<void>;
+  readonly ended: Deferred.Deferred<void>;
+}
+
 interface Subscriber {
   readonly changed: Set<string>;
   readonly wake: Queue.Queue<void>;
@@ -91,6 +113,81 @@ interface Subscriber {
 
 const keyOf = (threadId: ThreadId, target: LiveText["target"], id: string) =>
   `${threadId}\u0000${target}\u0000${id}`;
+
+const textOf = (
+  event: ProviderAdapter.ProviderAdapterV2Event,
+): { readonly key: string; readonly streaming: boolean } | undefined => {
+  if (event.type === "message.updated" && event.message.role === "assistant") {
+    const { message } = event;
+    return { key: keyOf(message.threadId, "message", message.id), streaming: message.streaming };
+  }
+  if (
+    event.type === "turn_item.updated" &&
+    (event.turnItem.type === "assistant_message" || event.turnItem.type === "reasoning")
+  ) {
+    const item = event.turnItem;
+    return { key: keyOf(item.threadId, "turn-item", item.id), streaming: item.streaming };
+  }
+  return undefined;
+};
+
+/** The longest a delivered streaming text stays unstored. */
+export const STORE_DELIVERED_TEXT_WITHIN_MILLIS = 30_000;
+
+/**
+ * What one run attempt's ingestion has stored of its streaming assistant text. An item's first
+ * streaming snapshot is stored; later ones only reach the hub until they are due, at most
+ * `STORE_DELIVERED_TEXT_WITHIN_MILLIS` after the first of them, or the hub evicts the item.
+ */
+export const makeLedger = () => {
+  const recorded = new Set<string>();
+  const unstored = new Map<
+    string,
+    { readonly event: ProviderAdapter.ProviderAdapterV2Event; readonly dueAt: number }
+  >();
+  return {
+    /** Whether the delivered event only reaches the hub, which it then waits to be stored. */
+    holds: (event: ProviderAdapter.ProviderAdapterV2Event, now: number) => {
+      const text = textOf(event);
+      if (text === undefined || !text.streaming || !recorded.has(text.key)) return false;
+      const dueAt = unstored.get(text.key)?.dueAt ?? now + STORE_DELIVERED_TEXT_WITHIN_MILLIS;
+      unstored.set(text.key, { event, dueAt });
+      return true;
+    },
+    /** Whether a delivery of the event would only reach the hub. */
+    wouldHold: (event: ProviderAdapter.ProviderAdapterV2Event) => {
+      const text = textOf(event);
+      return text !== undefined && text.streaming && recorded.has(text.key);
+    },
+    stored: (event: ProviderAdapter.ProviderAdapterV2Event) => {
+      const text = textOf(event);
+      if (text === undefined) return;
+      unstored.delete(text.key);
+      if (text.streaming) recorded.add(text.key);
+      else recorded.delete(text.key);
+    },
+    evicted: (key: string) => {
+      const entry = unstored.get(key);
+      if (entry !== undefined) unstored.set(key, { ...entry, dueAt: 0 });
+    },
+    nextDueAt: (): number | null => {
+      let next: number | null = null;
+      for (const { dueAt } of unstored.values())
+        next = next === null ? dueAt : Math.min(next, dueAt);
+      return next;
+    },
+    /** Takes the events due by `now`, or every one. */
+    takeDue: (now = Infinity): ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event> => {
+      const due: Array<ProviderAdapter.ProviderAdapterV2Event> = [];
+      for (const [key, { event, dueAt }] of unstored) {
+        if (dueAt > now) continue;
+        unstored.delete(key);
+        due.push(event);
+      }
+      return due;
+    },
+  };
+};
 
 const liveTextOf = (
   event: ProviderAdapter.ProviderAdapterV2Event,
@@ -147,6 +244,7 @@ export const make = Effect.sync((): AssistantTextHubShape => {
   const entries = new Map<string, Entry>();
   const settled = new Map<string, LiveText>();
   const subscribers = new Map<ThreadId, Set<Subscriber>>();
+  const owners = new Map<RunAttemptId, Owner>();
 
   const settle = (key: string, text: LiveText) => {
     entries.delete(key);
@@ -185,15 +283,42 @@ export const make = Effect.sync((): AssistantTextHubShape => {
         }
         settled.delete(key);
         const evicted = setBounded(entries, key, { text, attemptId }, MAX_LIVE_TEXTS);
-        if (evicted !== undefined) settle(evicted[0], evicted[1].text);
-        return Effect.as(changed(text.threadId, key), evicted?.[1].text);
+        if (evicted === undefined) return Effect.as(changed(text.threadId, key), undefined);
+        const [evictedKey, evictedEntry] = evicted;
+        settle(evictedKey, evictedEntry.text);
+        return changed(text.threadId, key).pipe(
+          Effect.andThen(owners.get(evictedEntry.attemptId)?.evicted(evictedKey) ?? Effect.void),
+          Effect.as(evictedEntry.text),
+        );
+      }),
+    track: (attemptId, evicted) =>
+      Effect.map(Deferred.make<void>(), (ended) => {
+        owners.set(attemptId, { evicted, ended });
       }),
     release: (attemptId) =>
-      Effect.sync(() => {
+      Effect.suspend(() => {
         for (const [key, entry] of entries) {
           if (entry.attemptId === attemptId) settle(key, entry.text);
         }
+        const owner = owners.get(attemptId);
+        owners.delete(attemptId);
+        return owner === undefined ? Effect.void : Deferred.succeed(owner.ended, undefined);
       }),
+    drained: Effect.suspend(() =>
+      Effect.forEach(owners.values(), (owner) => Deferred.await(owner.ended), { discard: true }),
+    ),
+    withLatestText: (record) => {
+      const key =
+        "role" in record
+          ? record.role === "assistant" && record.streaming
+            ? keyOf(record.threadId, "message", record.id)
+            : undefined
+          : (record.type === "assistant_message" || record.type === "reasoning") && record.streaming
+            ? keyOf(record.threadId, "turn-item", record.id)
+            : undefined;
+      const latest = key === undefined ? undefined : (entries.get(key)?.text ?? settled.get(key));
+      return latest === undefined ? record : { ...record, text: latest.text };
+    },
     latest: (threadId, target, id) => {
       const key = keyOf(threadId, target, id);
       return entries.get(key)?.text ?? settled.get(key);

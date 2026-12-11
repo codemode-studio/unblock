@@ -1316,6 +1316,7 @@ export const layer: Layer.Layer<
         const childSnapshotPendingWork = new Set<ProviderThreadId>();
         let rootTurnOwnershipChecked = false;
         const assistantStreaming = makeAssistantStreamingFilter(responseStreamingMode);
+        const deliveredText = AssistantTextHub.makeLedger();
         // Set when ingestion ends or finalization settles the run's open items, which a later
         // streaming snapshot must not reopen.
         let idleFlushClosed = false;
@@ -1331,6 +1332,7 @@ export const layer: Layer.Layer<
           if (yield* Ref.get(rootRunFinalized)) {
             return;
           }
+          yield* storeDeliveredText();
           const providerThread = yield* Ref.get(latestProviderThread);
           const openSubagents = yield* Ref.get(openRunOwnedSubagents);
           const writeTerminal = Effect.fnUntraced(
@@ -1820,7 +1822,20 @@ export const layer: Layer.Layer<
         const ingestDelivered = Effect.fnUntraced(function* (
           event: ProviderAdapter.ProviderAdapterV2Event,
           deliveredEvent: ProviderAdapter.ProviderAdapterV2Event,
+          storingDeliveredText = false,
         ) {
+          if (
+            assistantTextHub !== undefined &&
+            !storingDeliveredText &&
+            deliveredText.holds(deliveredEvent, DateTime.toEpochMillis(yield* DateTime.now))
+          ) {
+            yield* assistantTextHub.deliver({
+              attemptId: input.attempt.id,
+              event: deliveredEvent,
+              occurredAt: yield* DateTime.now,
+            });
+            return 0;
+          }
           const rootTerminalAlreadySeen = yield* Ref.get(rootTerminalSeen);
           const isRootProviderThreadUpdate =
             event.type === "provider_thread.updated" &&
@@ -1869,13 +1884,22 @@ export const layer: Layer.Layer<
                       expectedStatus: "running" as const,
                     },
                   }
-              : {}),
+              : storingDeliveredText && streamedThreadId(deliveredEvent) === input.run.threadId
+                ? {
+                    writeIfRunCurrent: {
+                      runId: input.run.id,
+                      activeAttemptId: input.attempt.id,
+                      expectedStatus: "running" as const,
+                    },
+                  }
+                : {}),
           });
           if (isRootProviderThreadUpdate && rootTerminalAlreadySeen && storedEvents.length === 0) {
             yield* Ref.set(providerThreadOwnerLost, true);
           }
           const firstStored = storedEvents[0];
-          if (assistantTextHub !== undefined && firstStored !== undefined) {
+          if (firstStored !== undefined) deliveredText.stored(deliveredEvent);
+          if (assistantTextHub !== undefined && firstStored !== undefined && !storingDeliveredText) {
             yield* assistantTextHub.deliver({
               attemptId: input.attempt.id,
               event: deliveredEvent,
@@ -1883,6 +1907,16 @@ export const layer: Layer.Layer<
             });
           }
           return storedEvents.length;
+        });
+        const storeDeliveredText = Effect.fnUntraced(function* (now?: number) {
+          for (const event of deliveredText.takeDue(now)) {
+            if (
+              streamedThreadId(event) !== input.run.threadId &&
+              !routeProviderEvent(event, routeIdentity, yield* Ref.get(eventRouting))[0]
+            )
+              continue;
+            yield* ingestDelivered(event, event, true);
+          }
         });
         // The timer only wakes ingestion. The flush runs as an ingestion step outside any provider
         // batch, so it stays ordered with routing and snapshots, and a write has committed when
@@ -1893,7 +1927,9 @@ export const layer: Layer.Layer<
         }>(1);
         let idleFlushWake: { readonly at: number; readonly fiber: Fiber.Fiber<void> } | undefined;
         const scheduleIdleFlush = Effect.suspend(() => {
-          const at = assistantStreaming.nextIdleFlushAt();
+          const idleAt = assistantStreaming.nextIdleFlushAt();
+          const dueAt = deliveredText.nextDueAt();
+          const at = idleAt === null || dueAt === null ? (idleAt ?? dueAt) : Math.min(idleAt, dueAt);
           if (
             idleFlushClosed ||
             at === null ||
@@ -1937,6 +1973,7 @@ export const layer: Layer.Layer<
             yield* ingestDelivered(event, event);
             yield* trackChildLifecycle(event, true);
           }
+          yield* storeDeliveredText(now);
           yield* scheduleIdleFlush;
         });
         const ingestEvent = Effect.fnUntraced(function* ({
@@ -2051,6 +2088,28 @@ export const layer: Layer.Layer<
           yield* trackChildLifecycle(event, deliveredEvent !== null);
           yield* scheduleIdleFlush;
         });
+        const withDeliveredText = <A, E, R>(ingestion: Effect.Effect<A, E, R>) =>
+          assistantTextHub === undefined
+            ? ingestion
+            : Effect.acquireUseRelease(
+                assistantTextHub.track(input.attempt.id, (key) =>
+                  Effect.sync(() => deliveredText.evicted(key)).pipe(
+                    Effect.andThen(Queue.offer(idleFlushTicks, { type: "idle_flush", at: 0 })),
+                    Effect.asVoid,
+                  ),
+                ),
+                () => ingestion,
+                () =>
+                  storeDeliveredText().pipe(
+                    Effect.catchCause((cause) =>
+                      Effect.logWarning("orchestration V2 could not store delivered text", {
+                        runId: input.run.id,
+                        cause,
+                      }),
+                    ),
+                    Effect.ensuring(assistantTextHub.release(input.attempt.id)),
+                  ),
+              );
         const providerEventFiber = yield* eventSink
           .consumeProviderEvents(
             eventSubscription.events.pipe(
@@ -2073,6 +2132,7 @@ export const layer: Layer.Layer<
               event: ProviderAdapter.ProviderAdapterV2Event | { readonly type: "idle_flush" },
             ) {
               if (event.type === "idle_flush" || (yield* Ref.get(rootTerminalSeen))) return false;
+              if (assistantTextHub !== undefined && deliveredText.wouldHold(event)) return false;
               // The first held snapshot of a turn item still reserves its position.
               if (
                 event.type === "turn_item.updated" &&
@@ -2085,7 +2145,7 @@ export const layer: Layer.Layer<
           )
           .pipe(
             Effect.ensuring(closeIdleFlush),
-            Effect.ensuring(assistantTextHub?.release(input.attempt.id) ?? Effect.void),
+            withDeliveredText,
             Effect.mapError((cause) => new RunExecutionIngestError({ runId: input.run.id, cause })),
             Effect.flatMap(() =>
               Effect.gen(function* () {

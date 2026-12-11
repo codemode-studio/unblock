@@ -1,6 +1,36 @@
 --- a/src/orchestration-v2/Orchestrator.ts
 +++ b/src/orchestration-v2/Orchestrator.ts
-@@ -12304,7 +12304,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -113,6 +113,7 @@ import { combinePullRequestWatchWakes, type PullRequestWatchWake } from "./pullR
+ import { outputRequestProblem } from "./runOutput.ts";
+ import { userFacingDispatchErrorMessage } from "./UserFacingErrors.ts";
+ import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
++import * as AssistantTextHub from "../host/AssistantTextHub.ts";
+ import { withoutParentSpan } from "../serverActivation.ts";
+ import { recordThreadOpen } from "@unblock/orchestration-shared/paletteSearch";
+ import { isSlashCommand } from "@unblock/orchestration-shared/composerTrigger";
+@@ -1840,6 +1841,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+   const worktreeSetupTracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
+   const projectionStore = yield* ProjectionStoreV2;
+   const effectOutbox = yield* EffectOutbox.EffectOutboxV2;
++  const assistantTextHub = Option.getOrUndefined(
++    yield* Effect.serviceOption(AssistantTextHub.AssistantTextHub),
++  );
++  const withLatestText = <R extends OrchestrationV2ConversationMessage | OrchestrationV2TurnItem>(
++    record: R,
++  ) => assistantTextHub?.withLatestText(record) ?? record;
+   const nextTurnItemOrdinal = (
+     projection: Pick<OrchestrationV2ThreadProjection, "thread"> &
+       Partial<Pick<OrchestrationV2ThreadProjection, "turnItems">>,
+@@ -2116,7 +2123,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+         runIds === undefined ? undefined : { turnItemRunIds: runIds },
+       )
+       .pipe(
+-        Effect.map((records) => records.turnItems),
++        Effect.map((records) => records.turnItems.map(withLatestText)),
+         Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })),
+       );
+ 
+@@ -12304,7 +12311,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
              : command.feedbackStatus === "sent"
                ? "completed"
                : "cancelled",
@@ -9,3 +39,49 @@
            startedAt: existing?.startedAt ?? now,
            completedAt: pending ? null : now,
            updatedAt: now,
+@@ -14311,7 +14318,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+         const childEnded = yield* endRunlessRootTurns({
+           threadId: childThreadId,
+           providerInstanceId: subagent.providerInstanceId,
+-          projection: child,
++          projection: { ...child, turnItems: child.turnItems.map(withLatestText) },
+           status: "interrupted",
+           now: input.now,
+           emitted: yield* Ref.get(input.events),
+@@ -14561,7 +14568,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+         ...base,
+         ...(message.nodeId === null ? {} : { nodeId: message.nodeId }),
+         type: "message.updated",
+-        payload: { ...message, streaming: false, updatedAt: input.now },
++        payload: { ...withLatestText(message), streaming: false, updatedAt: input.now },
+       });
+     }
+     const delegatedNodeIds = new Set(
+@@ -14600,11 +14607,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+         turnItems: new Map(),
+         childTurnItems: new Map(
+           [
+-            ...input.projection.turnItems.filter(
+-              (item) =>
+-                item.runId === run.id &&
+-                (item.type === "assistant_message" || item.type === "reasoning"),
+-            ),
++            ...input.projection.turnItems
++              .filter(
++                (item) =>
++                  item.runId === run.id &&
++                  (item.type === "assistant_message" || item.type === "reasoning"),
++              )
++              .map(withLatestText),
+             ...requestCards.turnItems,
+           ].map((item) => [item.id, item]),
+         ),
+@@ -15066,7 +15075,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+             const childEnded = yield* endRunlessRootTurns({
+               threadId: subagent.childThreadId,
+               providerInstanceId: subagent.providerInstanceId,
+-              projection: child,
++              projection: { ...child, turnItems: child.turnItems.map(withLatestText) },
+               status: outcome.status,
+               completedAt: outcome.completedAt,
+               now,

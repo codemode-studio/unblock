@@ -652,6 +652,7 @@ export const layer = <E>(options: OrchestrationRuntimeOptions<E>) => {
   const layerOrchestrator = Orchestrator.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
+        AssistantTextHub.layer,
         layerCheckpointService,
         CommandPolicy.layer,
         layerStores,
@@ -756,9 +757,14 @@ export const layer = <E>(options: OrchestrationRuntimeOptions<E>) => {
     Effect.gen(function* () {
       const recovery = yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService;
       const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const assistantText = yield* AssistantTextHub.AssistantTextHub;
       yield* Effect.addFinalizer(() =>
         recovery.prepareForShutdown.pipe(
-          Effect.ensuring(sessions.shutdown),
+          Effect.ensuring(
+            sessions.shutdown.pipe(
+              Effect.andThen(Effect.timeoutOption(assistantText.drained, "10 seconds")),
+            ),
+          ),
           Effect.andThen(recovery.reconcile("shutdown")),
           Effect.catchCause((cause) =>
             Effect.logWarning("Could not settle runs while shutting down", cause),

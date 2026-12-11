@@ -16,7 +16,7 @@ import * as IdAllocator from "@unblock/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@unblock/provider-core/server/McpProviderSessions";
 import type { McpProviderSessionConfig } from "@unblock/provider-core/server/mcpSession";
 import { unblockOrchestrationSystemPrompt } from "@unblock/provider-core/server/orchestrationInstructions";
-import type * as ProviderAdapter from "@unblock/provider-core/server/ProviderAdapter";
+import * as ProviderAdapter from "@unblock/provider-core/server/ProviderAdapter";
 import { buildRuntimeInstructions } from "@unblock/provider-core/server/runtimeInstructions";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -49,6 +49,10 @@ export interface ScriptedTurn {
   }) => Effect.Effect<void>;
   readonly requestApproval: (nativeRequestId: string) => Effect.Effect<RuntimeRequestId>;
   readonly complete: Effect.Effect<void>;
+  /** From now on an interrupt returns without ending the turn, as when its terminal is lost. */
+  readonly ignoreInterrupts: Effect.Effect<void>;
+  /** Fails the session's event stream, as a provider runtime that dies. */
+  readonly crash: Effect.Effect<void>;
 }
 
 export interface ScriptedProvider {
@@ -80,10 +84,14 @@ export const make = Effect.fn("ScriptedProvider.make")(function* (options: {
     ): ProviderAdapter.ProviderAdapterV2["Service"]["openSession"] =>
     (input) =>
       Effect.gen(function* () {
-        const events = yield* Queue.unbounded<AdapterEvent>();
+        const events = yield* Queue.unbounded<
+          AdapterEvent,
+          ProviderAdapter.ProviderAdapterEventStreamError
+        >();
         const emit = (event: AdapterEvent) => Queue.offer(events, event).pipe(Effect.asVoid);
         const sessionNow = yield* DateTime.now;
         const running = new Map<ProviderTurnId, TurnInput>();
+        const ignoringInterrupts = new Set<ProviderTurnId>();
 
         const turnUpdated = (turn: TurnInput, status: "running" | "completed" | "interrupted") =>
           Effect.gen(function* () {
@@ -305,6 +313,17 @@ export const make = Effect.fn("ScriptedProvider.make")(function* (options: {
                 return requestId;
               }),
             complete: finish(turn, "completed"),
+            ignoreInterrupts: Effect.sync(() => {
+              ignoringInterrupts.add(providerTurnId);
+            }),
+            crash: Queue.fail(
+              events,
+              new ProviderAdapter.ProviderAdapterEventStreamError({
+                driver,
+                providerSessionId: input.providerSessionId,
+                cause: "The scripted runtime crashed.",
+              }),
+            ).pipe(Effect.asVoid),
           };
         };
 
@@ -355,7 +374,9 @@ export const make = Effect.fn("ScriptedProvider.make")(function* (options: {
           interruptTurn: ({ providerTurnId }) =>
             Effect.gen(function* () {
               const turn = running.get(providerTurnId);
-              if (turn !== undefined) yield* finish(turn, "interrupted");
+              if (turn !== undefined && !ignoringInterrupts.has(providerTurnId)) {
+                yield* finish(turn, "interrupted");
+              }
             }),
           respondToRuntimeRequest: (response) =>
             Queue.offer(responses, response).pipe(Effect.asVoid),

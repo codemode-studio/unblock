@@ -56,6 +56,25 @@ describe("compare", () => {
     expect(compare(before, after).regressed).toEqual(["streaming.deltasPerSec"]);
   });
 
+  it("calls more stored text for the paced answer worse", () => {
+    const before = file(
+      [1, 2, 3].map(() => ({
+        "streaming.paced.eventRows": 6,
+        "streaming.paced.eventBytes": 212_181,
+      })),
+    );
+    const after = file(
+      [1, 2, 3].map(() => ({
+        "streaming.paced.eventRows": 28,
+        "streaming.paced.eventBytes": 1_459_460,
+      })),
+    );
+    expect(compare(before, after).regressed).toEqual([
+      "streaming.paced.eventBytes",
+      "streaming.paced.eventRows",
+    ]);
+  });
+
   it("gates nothing on one run a side, informational metrics, or uncalibrated ones without floors", () => {
     const one = compare(file([{ "turn.runMs.median": 50 }]), file([{ "turn.runMs.median": 90 }]));
     expect(one.rows.map((row) => [row.verdict, row.moved])).toEqual([["not gated", "worse"]]);
