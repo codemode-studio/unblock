@@ -1894,7 +1894,8 @@ later it carries delegation.
   `kernel.status` (version, pid, start time).
 - **What `threads` opts in.** Its streams and every `threads` command accept
   links, except moving a thread (`threads.handoff`, `handoffCancel`,
-  `handoffOptions`) and `threads.adopt`. As in T3 Code (`apps/server/src/mcp/linkOrigin.ts`), reads are not
+  `handoffOptions`) and `threads.adopt`. `threads.clone` and `cloneCancel`
+  accept links but need full access, so only a full-access link runs them. As in T3 Code (`apps/server/src/mcp/linkOrigin.ts`), reads are not
   fenced: a fenced caller lists, reads, waits on, diffs and streams every
   thread on this machine, the user's own included, with their whole
   conversations and tool output, as a paired device at its level would.
@@ -1984,19 +1985,19 @@ later it carries delegation.
 ### Continuing on another machine
 
 A thread on fsearch (A) moves to bot-box (B), a machine A links to at
-`auto-accept-edits` or `full-access` that already has a checkout of the same
-repository. B gets a new thread with the conversation and the work, and
-continues it in one run; the thread on A only reads from then on and points
-there. It follows T3 Code's `ThreadHandoff` (A) and `HandoffImport` (B): the
-same steps, state names and command ids, over a link instead of upstream's
-peer connection. Cloning a repository B lacks is the next slice.
+`auto-accept-edits` or `full-access` that has a checkout of the same
+repository; when B has none, `threads.clone` on B makes one first (below). B
+gets a new thread with the conversation and the work, and continues it in one
+run; the thread on A only reads from then on and points there. It follows
+T3 Code's `ThreadHandoff` (A) and `HandoffImport` (B): the same steps, state
+names and command ids, over a link instead of upstream's peer connection.
 
 **The commands.** On A, `threads.handoffOptions`, `threads.handoff` and
 `threads.handoffCancel`, open to people, the CLI and agents. On B, the
 receiving commands `threads.importTargets`, `uploadBegin`, `uploadChunk`,
 `uploadFinish`, `uploadCancel`, `import` and `importCancel`, which only a link
-connection reaches (see Kernel links), and `threads.adopt`, for a person at
-B.
+connection reaches (see Kernel links), `threads.adopt`, for a person at B,
+and `threads.clone` and `threads.cloneCancel`, which need full access.
 
 **The steps** (`packages/orchestration/src/host/ThreadMoves.ts` on A,
 `ThreadArrivals.ts` on B, `extensions/threads/src/handoff.ts` for both):
@@ -2017,7 +2018,9 @@ B.
    in a folder it knows. B finds checkouts by repository identity, a key made
    from the remote (ported `RepositoryIdentityResolver`), among
    `threads.linkFolders`, their subfolders and its projects; a fenced caller
-   only inside `threads.linkFolders`. Several matches need `project`.
+   only inside `threads.linkFolders`. Several matches need `project`. With
+   no checkout there, the option carries `missing { repository, url }` and
+   the option's reason and the refusal say how to clone it (below).
 3. **`departing`** is written with upstream's command id. From here no turn
    starts, and the thread refuses sends, renames, model and mode changes,
    rollbacks, deletes and settles.
@@ -2059,6 +2062,44 @@ B.
    pointer and says to wait there through `machines.call`. A keeps the
    worktree and its `un/…` branch until the departed thread is deleted with
    `discardChanges`.
+
+**Cloning a repository B lacks.** The move itself never clones, as in
+T3 Code, where cloning is its own tool on the receiving server, one that
+needs full access (`apps/server/src/mcp/toolkits/project/handlers.ts`). `threads.clone { url, folder?, timeoutSeconds? }`
+runs on B: over a full-access link through `machines.call`, or by a person
+or an agent at full access there; a link below full access is refused by
+its level. It uses B's own Git access, its SSH keys and agent and its
+credential helper; only the URL travels. It accepts `https://`, `http://`,
+`ssh://` and `user@host:path`, never a local path, `file:`, a transport
+helper such as `ext::` or anything starting with `-`, and credentials in the
+URL reach Git and nothing else: answers and errors carry the URL without
+them, and nothing logs it. The checkout goes in `folder` (`~` is the kernel user's home)
+or `<threads.cloneFolder>/<name>`, where the setting is empty by default,
+meaning the home folder, and `<name>` is the URL's last path segment without
+`.git`, as T3 Code's `getCloneDirectoryName` and `addProjectBaseDirectory`
+(`packages/client-runtime/src/operations/projects.ts`). Git runs as T3 Code's
+`runClone` (`apps/server/src/sourceControl/SourceControlRepositoryService.ts`):
+`git clone --progress -- <url> <name>` in the parent folder, with
+`GIT_TERMINAL_PROMPT=0`, stdin closed and no deadline, its progress parsed by
+the ported `gitCloneProgress.ts`. It clones into a hidden sibling,
+`.<name>.un-clone-<hex>`, and renames it into place, so a failed or cancelled
+clone, or one the extension's unloading stops, leaves nothing at the
+destination, and a clone removes such folders a dead kernel left for the same
+destination. One clone runs per destination: the same URL joins it, another is
+refused. A folder that already holds a checkout of that repository (the same
+identity, or the same remote URL) is done at once, so a call whose answer was
+lost is simply made again; any other non-empty folder or a file is refused.
+A finished checkout becomes a project, as a thread's folder does
+(`ThreadWorkspaces.ensureProject`), so `threads.importTargets` finds it. It
+answers like `threads.handoff`: `{ clone: { path, url, repository?, state,
+progress?, error? }, done, next }`, after `timeoutSeconds` with `done` false
+while it goes on. A failure gives Git's last lines and, when Git could not
+authenticate, says this machine needs Git access to that host.
+`threads.cloneCancel { folder }` stops one. `missing.url` is the thread's
+remote without credentials, with an SSH host alias (`git@github-personal:…`)
+replaced by the host the repository's identity resolved it to with `ssh -G`.
+Below full access, a person on B clones into a folder `threads.linkFolders`
+lists, since a fenced import lands only there.
 
 **What is sent and what stays.** `sends` names what B's owner will be able to
 read: the conversation (how many messages, and whether older ones stay),
@@ -2136,20 +2177,23 @@ are kept in `<threads data>/handoff/uploads/` (mode 700, their files 600).
 
 **Ported and hand-written.** Ported from T3 Code: `HandoffGit.ts` (with a
 recorded patch for the fenced checks and our snapshot author),
-`ThreadImportService.ts`, `RepositoryIdentityResolver.ts`, shared `cloneUrl.ts`
-and `sourceControl.ts`, and `packages/source-control-core`. Hand-written:
-`ThreadMoves.ts` in place of upstream's `ThreadHandoff.ts`, which sits on its
-peer links, MCP toolkits and signed-URL uploads; `ThreadArrivals.ts` in place
-of `HandoffImport.ts`, whose attachment store we don't have; and the commands
-in `handoff.ts`. `ThreadMoves.test.ts` and `ThreadArrivals.test.ts` cover each
+`ThreadImportService.ts`, `RepositoryIdentityResolver.ts`, `gitCloneProgress.ts`,
+contracts' `projectClone.ts`, shared `cloneUrl.ts` and `sourceControl.ts`, and
+`packages/source-control-core`. Hand-written: `ThreadMoves.ts` in place of
+upstream's `ThreadHandoff.ts`, which sits on its peer links, MCP toolkits and
+signed-URL uploads; `ThreadArrivals.ts` in place of `HandoffImport.ts`, whose
+attachment store we don't have; `RepositoryClones.ts` in place of upstream's
+clone in `SourceControlRepositoryService.ts` and `ProjectCloneTracker.ts`,
+which sit on its provider registry and Git driver; and the commands in
+`handoff.ts` and `clone.ts`. `RepositoryClones.test.ts` covers the clone. `ThreadMoves.test.ts` and `ThreadArrivals.test.ts` cover each
 side, `packages/orchestration/test/ThreadMoves.tear.ts` models moves against a
 model of B, and `apps/cli/test/handoff.test.ts` moves threads between two real
 kernels through a relay that cuts and holds connections.
 
-**Next.** Cloning a repository B lacks: `threads.importTargets` adds what a
-clone needs, a clone command reached only by full-access links runs before
-`threads.handoff`, and Git access to a private remote comes from the project's
-account (step 5) or the SSH agent on an SSH route. Later, the user chooses
+**Next.** For cloning: choosing SSH or HTTPS and falling back from one to the
+other, the ghq `host/owner/repo` layout, copying ignored files after a clone,
+a progress stream, and lending a token to a machine without Git access, from
+the project's account (step 5) or the SSH agent on an SSH route. Later, the user chooses
 whether a linked machine gets their space: the extensions repository and
 settings as one choice, secrets as a second, never written to a bundle.
 
@@ -3001,8 +3045,8 @@ not do before.
    repository: the conversation and the work, committed or not, move over a
    link and continue in one run, proven by `apps/cli/test/handoff.test.ts`
    between two real kernels, with connections cut and held and each kernel
-   stopped mid-move. Cloning for it, the installer and computers are not
-   built.
+   stopped mid-move, and `threads.clone` puts a missing repository on the
+   other machine first. The installer and computers are not built.
 5. **Code hosts.** Accounts per space and project, the `source-control`
    point, GitHub pull requests, checks and issues. Proof: an agent in a Work
    thread opens a pull request with the Work account while a Personal thread
