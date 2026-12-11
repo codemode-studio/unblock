@@ -1,0 +1,21 @@
+--- a/src/project/RepositoryIdentityResolver.test.ts
++++ b/src/project/RepositoryIdentityResolver.test.ts
+@@ -49,8 +49,7 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
+       expect(identity?.canonicalKey).toBe("github.com/unblock/unblock");
+       expect(normalizeResolvedPath(resolvedIdentityRoot)).toBe(normalizeResolvedPath(resolvedCwd));
+       expect(identity?.displayName).toBe("Unblock/unblock");
+-      expect(identity?.provider).toBe("github");
+-      expect(identity?.owner).toBe("UnblockTools");
++      expect(identity?.owner).toBe("Unblock");
+       expect(identity?.name).toBe("unblock");
+       expect(yield* resolver.resolve(path.join(cwd, ".git"))).toBeNull();
+     }).pipe(Effect.provide(RepositoryIdentityResolver.layer)),
+@@ -298,7 +297,7 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
+       expect(identity).not.toBeNull();
+       expect(identity?.canonicalKey).toBe("gitlab.com/unblock/platform/unblock");
+       expect(identity?.displayName).toBe("Unblock/platform/unblock");
+-      expect(identity?.owner).toBe("UnblockTools");
++      expect(identity?.owner).toBe("Unblock");
+       expect(identity?.name).toBe("unblock");
+     }).pipe(Effect.provide(RepositoryIdentityResolver.layer)),
+   );

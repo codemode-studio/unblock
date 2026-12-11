@@ -16,6 +16,7 @@
     "@unblock/orchestration-contracts": "workspace:*",
     "@unblock/orchestration-shared": "workspace:*",
     "@unblock/provider-core": "workspace:*",
+    "@unblock/source-control-core": "workspace:*",
     "@unblock/source-control-definitions": "workspace:*",
     "diff": "catalog:",
     "effect": "catalog:",

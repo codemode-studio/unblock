@@ -1,0 +1,14 @@
+--- a/src/peer/handoff/HandoffGit.ts
++++ b/src/peer/handoff/HandoffGit.ts
+@@ -211,9 +211,9 @@ export class HandoffGit extends Context.Service<
+ 
+ const IDENTITY = {
+   GIT_AUTHOR_NAME: "Unblock",
+-  GIT_AUTHOR_EMAIL: "unblock@users.noreply.github.com",
++  GIT_AUTHOR_EMAIL: "unblock@localhost",
+   GIT_COMMITTER_NAME: "Unblock",
+-  GIT_COMMITTER_EMAIL: "unblock@users.noreply.github.com",
++  GIT_COMMITTER_EMAIL: "unblock@localhost",
+ };
+ 
+ interface SubmoduleDeclaration {

@@ -819,6 +819,16 @@
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
+      "upstream": "apps/server/src/orchestration-v2/ThreadImportService.test.ts",
+      "local": "src/orchestration-v2/ThreadImportService.test.ts",
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/ThreadImportService.ts",
+      "local": "src/orchestration-v2/ThreadImportService.ts",
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+    },
+    {
       "upstream": "apps/server/src/orchestration-v2/ThreadLiveEventCoalescer.ts",
       "local": "src/orchestration-v2/ThreadLiveEventCoalescer.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
@@ -2318,6 +2328,18 @@
       "patch": "Drops resolveBaseDir: its default, ~/.un after the renames, is the kernel's home; a host always passes the orchestration folder."
     },
     {
+      "upstream": "apps/server/src/peer/handoff/HandoffGit.test.ts",
+      "local": "src/peer/handoff/HandoffGit.test.ts",
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169",
+      "patch": "Names: the hook names in the hook tests start with unblock."
+    },
+    {
+      "upstream": "apps/server/src/peer/handoff/HandoffGit.ts",
+      "local": "src/peer/handoff/HandoffGit.ts",
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169",
+      "patch": "Names: snapshot commits are by Unblock <unblock@localhost>, as in GitVcsDriver; the renames would otherwise give someone else's noreply address."
+    },
+    {
       "upstream": "apps/server/src/persistence/DatabaseMigrationProgress.ts",
       "local": "src/persistence/DatabaseMigrationProgress.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
@@ -3181,6 +3203,17 @@
     {
       "upstream": "apps/server/src/processRunner.ts",
       "local": "src/processRunner.ts",
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+    },
+    {
+      "upstream": "apps/server/src/project/RepositoryIdentityResolver.test.ts",
+      "local": "src/project/RepositoryIdentityResolver.test.ts",
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169",
+      "patch": "No code host is registered here, so the github provider assertion is cut (the key it checks is kept). The renames turn the remote's owner before a slash into Unblock but the bare owner into UnblockTools, so the owner assertions say Unblock."
+    },
+    {
+      "upstream": "apps/server/src/project/RepositoryIdentityResolver.ts",
+      "local": "src/project/RepositoryIdentityResolver.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {

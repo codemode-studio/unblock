@@ -107,6 +107,12 @@ export default defineConfig({
         },
       },
       {
+        files: PORTED.filter((file) => file.startsWith("packages/source-control-core/")),
+        rules: {
+          "unicorn/consistent-function-scoping": "off",
+        },
+      },
+      {
         files: PORTED.filter((file) => file.startsWith("packages/tailscale/")),
         rules: {
           "oxc/no-map-spread": "off",

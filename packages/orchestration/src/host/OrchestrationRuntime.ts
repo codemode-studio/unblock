@@ -66,11 +66,13 @@ import * as RuntimePolicy from "../orchestration-v2/RuntimePolicy.ts";
 import * as RuntimeRequestService from "../orchestration-v2/RuntimeRequestService.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ThreadForkService from "../orchestration-v2/ThreadForkService.ts";
+import * as ThreadImportService from "../orchestration-v2/ThreadImportService.ts";
 import * as LegacyV1ThreadImporter from "../orchestration-v2/legacy/LegacyV1ThreadImporter.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ThreadTitleRegenerationService from "../orchestration-v2/ThreadTitleRegenerationService.ts";
 import * as ThreadViewers from "../orchestration-v2/ThreadViewers.ts";
 import * as TurnItemPositionStore from "../orchestration-v2/TurnItemPositionStore.ts";
+import * as HandoffGit from "../peer/handoff/HandoffGit.ts";
 import * as OrchestrationCommandReceipts from "../persistence/OrchestrationCommandReceipts.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -81,6 +83,7 @@ import * as GitManager from "../git/GitManager.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
+import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
@@ -682,8 +685,16 @@ export const layer = <E>(options: OrchestrationRuntimeOptions<E>) => {
       Layer.mergeAll(layerEffectWorker, layerStores, layerEventSink, IdAllocator.layer),
     ),
   );
+  const layerHandoff = Layer.mergeAll(
+    HandoffGit.layer.pipe(Layer.provide(layerVcs)),
+    ThreadImportService.layer.pipe(
+      Layer.provide(Layer.merge(layerEventSink, layerThreadManagement)),
+    ),
+    RepositoryIdentityResolver.layer,
+  );
   const layerServices = Layer.mergeAll(
     layerThreadWorkspaces,
+    layerHandoff,
     CheckpointDiffQuery.layer.pipe(
       Layer.provide(Layer.merge(layerThreadManagement, layerCheckpointStore)),
     ),
