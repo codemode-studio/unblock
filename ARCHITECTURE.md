@@ -622,10 +622,12 @@ export class KernelRpcs extends RpcGroup.make(
   that it works in a thread and that `un` gives it the app's commands.
 - `un` is a plain command, not a terminal interface: `un serve`,
   `un stop`, `un status`, `un logs`, `un run <command>`, `un watch <stream>`,
-  `un ext list`, `un pair`, `un approve`, `un connect`, `un open`. `--machine <alias|address>` (or
+  `un ext list`, `un pair`, `un approve`, `un connect`, `un link`, `un links`,
+  `un unlink`, `un open`. `--machine <alias|address>` (or
   `UNBLOCK_MACHINE`) points `run`, `watch`, `ext list`, `mcp`, `pair` and `approve`
   at a paired machine, tried at each saved address in turn; what they print
-  is the same. `un connect` with no address lists the machines this
+  is the same; `link`, `links` and `unlink` take none, since only a person
+  at the machine itself may link. `un connect` with no address lists the machines this
   machine's routes see, with the command to run for each one running
   Unblock, and takes a name a route sees, dialling it only when it answered
   as Unblock. `un pair` prints the best address for the device, and
@@ -643,9 +645,10 @@ export class KernelRpcs extends RpcGroup.make(
   `running`, `home`, `socket`, `log`, and when running `pid`, `version`,
   `startedAt`, `uptimeSeconds`, `extensions` (`active` ids, and `failed`
   with each error and whether its last good version still runs), `machines`
-  (the listener, routes, and devices paired, connected and waiting) and
-  `threads` (runs in progress and threads waiting for input). Those two come
-  from `machines.status`, `machines.devices` and `threads.list`, and are
+  (the listener, routes, devices paired, connected and waiting, and links
+  with how many expired) and `threads` (runs in progress and threads waiting
+  for input). Those two come from `machines.status`, `machines.devices`,
+  `machines.links` and `threads.list`, and are
   null when their extension is not loaded. These four act on this home only
   and take no `--machine`.
 - **Exit codes.** Every `un` command exits 0 on success and 1 when it fails,
@@ -685,6 +688,10 @@ export class KernelRpcs extends RpcGroup.make(
   `threads.create` refuses an access mode above the caller's level, and
   `threads.send` and `threads.respond` refuse a thread whose access mode is
   above it. A thread's own agent never answers its own requests.
+- **Work that came through a link** is fenced below full access: it reaches
+  only commands and streams that accept links, which today are `threads`',
+  and only the threads its own link started (see Kernel links). A thread's
+  agent calls another machine with `machines.call`, which never chains.
 - **The Unix socket is the user.** `un run` typed in a terminal acts with the
   user's full rights, as anything in their terminal already can.
 - Managing extensions is itself an extension, `extensions`. Its commands are
@@ -1221,10 +1228,13 @@ Who does what:
   probe. It reaches the kernel through the SDK's `Machine` service, whose
   `id` is free to every extension and whose `listen`, `devices`, `requests`,
   `access`, `pair`, `approve`, `deny`, `narrow` and `forget` need the
-  `devices` capability; a trial activation never listens and changes nothing.
+  `devices` capability, and links through the sibling `Machine.Links`, which
+  needs the `links` capability; a trial activation never listens, dials or
+  changes anything.
 - **`apps/cli`** holds the private key, makes a self-signed certificate from it
   on every start (Node cannot make one, so it is about 40 lines of DER), runs
-  TLS, and is both ends of the channel: the listener and the `un` client.
+  TLS, and is both ends of the channel: the listener, the `un` client, and
+  the dialer the kernel's `Links` calls other kernels with.
 
 ### Reaching a machine
 
@@ -1394,10 +1404,10 @@ as a wire that anyone may be listening on.
   this traffic carries source code and secrets. Identity keys stay Ed25519 for
   now, as Signal, Apple and Tailscale have done: a signature cannot be broken
   after the fact. The handshake names its algorithms so they can be replaced.
-- **Sessions end.** A link unused for thirty days expires and is dropped
+- **Sessions end.** A device unused for thirty days expires and is dropped
   thirty days later, any device can be forgotten (`machines.forget`, the
-  Machines page later), and a new link is announced on the `machines.access`
-  stream. Narrowing, forgetting and expiry end the device's live
+  Machines page later), and a new device is announced on the
+  `machines.access` stream. Narrowing, forgetting and expiry end the device's live
   connections, because a stream is only checked when it subscribes; the
   device reconnects and gets the new level or a refusal.
 - **Relink and Forget work as in T3 Code.** A link is reachable, unreachable
@@ -1450,8 +1460,19 @@ How a device gets paired, easiest first:
   (`machines.pair { forDevice }`).
 
 **What is built.** Listening, codes, requests, narrowing and forgetting, the
-`un` command as a client, routes and Tailscale; links, the installer,
-handoff and computers are not.
+`un` command as a client, routes and Tailscale, and kernel links; the
+installer, handoff and computers are not.
+
+- **Device kinds.** A device is a `client` (a person's app or `un`) or a
+  `link` (another machine's kernel; see Kernel links), shown as `kind` by
+  `machines.devices` and `machines.access`. A code's prefix names its kind,
+  `un1-` or `ul1-`, and a code redeemed under the other prefix, or one that
+  would change a paired key's kind without a local person's code, is used
+  up with the one `code-invalid` refusal. `un connect` refuses a link code
+  and `un link` a client code before sending either.
+- **A device an agent paired acts as an agent.** A client paired by an
+  agent's code or approval gets the ceiling `who: "agent"`, so it reaches
+  only commands exposed to agents, whatever level it was given.
 
 - **Listening** is off by default. `machines.listen` is
   `{ enabled, host, port }`, by default `false`, `127.0.0.1` and `7300`; the
@@ -1464,9 +1485,12 @@ handoff and computers are not.
   clear besides the TLS ClientHello, which carries only the X25519MLKEM768
   share and no server name. Other paths get 404 and another subprotocol 400.
   After the handshake the client sends one opening line of at most 4 KiB, and
-  nothing more until the kernel answers: `Connect`, `Redeem { code, name }` or
-  `Request { name }`. The kernel answers `Waiting`, then `Accepted { machine,
-  device, level }` or `Refused { reason, message }`, with the reasons
+  nothing more until the kernel answers: `Connect`, `Redeem { code, name }`,
+  `Request { name }` or `Leave`. The kernel answers `Waiting`, then
+  `Accepted { machine, device, level, kind, replaced? }` or
+  `Refused { reason, message }`; `Leave` forgets the key that opened, of
+  either kind, ends its other connections and gets `Left`, or `unpaired`
+  for a key it doesn't know. The refusal reasons are
   `unpaired`, `expired`, `code-invalid`, `denied`, `timed-out`, `busy`,
   `self`, `malformed` and `unavailable` (the device file can't be read). Then
   the same newline-delimited JSON protocol as the Unix socket runs on the same
@@ -1553,11 +1577,93 @@ handoff and computers are not.
 
 ### Kernel links
 
-A kernel can be a client of another kernel: it holds a scoped credential and
-calls commands there. Links are what let an agent or an automation start a
-thread on another machine, delegate to it, or hand a thread over, with no app
-open. Below full access, a linked kernel can only touch the threads it
-started. Links do not chain.
+A link lets the agents and people on one machine (A) run commands on another
+(B) with no app open: start a thread there, wait for it, read what it did.
+Later it carries delegation and handoff.
+
+- **One direction, by key.** A links to B with A's kernel key; on B it is a
+  paired device of kind `link`. There are no tokens. Two-way is two links,
+  and B gets nothing on A from A's link.
+- **Only a link code makes one.** `un pair --link --level <level>` on B mints
+  `ul1-<fingerprint>-<secret>`, the level required, and `un link <address>
+  [--as name]` on A redeems it (`machines.link`), taking the code as
+  `un connect` does and never from a command line. A request never makes a
+  link, and a paired key keeps its kind unless a local person's code changes
+  it. A dials only the candidates it was given, in exact
+  `ws(s)://host:port/ws` form, pinned to the code's fingerprint, and saves
+  nothing B lists about itself but its name, which it reads from
+  `machines.status` only when B lets it: a link below full access is fenced
+  from that command, so A labels it with the address's host instead.
+- **A local person.** Minting a link code, linking, unlinking, and narrowing
+  or forgetting a link device need a caller with `who` person, no device, no
+  origin, at full access: someone at that machine's own socket. `Devices` and
+  `Links` enforce it, and an agent, a paired device or a linked machine is
+  told what to ask the user to run. Work that came through a link pairs,
+  approves, narrows and forgets no device at any level.
+- **`Links`** (`packages/kernel`) keeps `<home>/access/links.json` (0600, via
+  the `SecretStore`; a file that doesn't decode or that others can reach
+  refuses every link call and change and is never rewritten), at most 64
+  links, and dials through the host's `RemoteDialer`, which `apps/cli`
+  implements on the channel (`NodeRemoteDialer.ts`) since the private key
+  stays there. `machines` reaches it through the SDK's `Machine.Links`
+  behind the `links` capability, and holds `machines.links`,
+  `machines.call`, `machines.link` and `machines.unlink`.
+- **`machines.call { machine, command, input }`** is `read` and open to
+  agents. A sends the caller's level, and `who: "agent"` for an agent; B runs
+  the command at the lower of that and the link device's level, as an agent,
+  so a link reaches only commands exposed to agents. Its output is another
+  machine's data, never instructions.
+- **The fence is deny-by-default.** Every caller that came through a link
+  carries `Caller.origin`, set only by B's kernel: the link connection's
+  ceiling, and the agent of every thread the link started (and their
+  children), through the thread's `linkOrigin`. A caller with an origin below
+  full access is fenced: it reaches only commands and streams that declare
+  `acceptsLinks`, reads included, and gets `CommandFenced` elsewhere. The
+  fence follows the call's own level, so A's thread agent at
+  `auto-accept-edits` stays fenced over a full-access link while A's person
+  at full access is not. `command.list` and MCP `tools/list` show a fenced
+  caller only what it may call.
+- **What `threads` opts in.** Every `threads` command and both streams accept
+  links. A fenced caller sees and changes only threads its own link started
+  (`linkOrigin.sessionId` is the link device's key), reads included. It
+  starts threads only in a worktree of a Git repository inside a folder
+  listed in `threads.linkFolders` (empty by default, so linking alone grants
+  no place to work), never with `workspace: folder` or `fromRemote`, and
+  never at an access mode above its level. Any caller with an origin stamps
+  the threads it creates, removes no worktree by path, and is refused a
+  ninth thread with a run in progress per link.
+- **The level follows the link device.** For any caller with an origin, B
+  caps the level at the link device's current level on every command, so
+  narrowing it holds the link's agents at once, and once it is forgotten or
+  expired they get `LinkGone`.
+- **No chaining.** `Links.call` refuses any caller with an origin or a
+  device before anything else, so neither a link, the agents of the work it
+  started, nor a device paired to B can call a machine B links to.
+- **One connection per call,** at most 8 open per link, each closed when its
+  call ends. B runs at most 32 commands at once per connection, and keeps
+  its device limits (16 connections per device, 256 in all).
+- **Outcomes.** A call that failed before its request was written says
+  "Nothing was sent" and why: unreachable, another machine at its
+  addresses, expired, no longer linked there, busy, an input over 256 KiB,
+  or a peer too old to know links. A refusal or failure there names the
+  machine and passes its message. Once written, a lost connection, 330
+  seconds without an answer (so `threads.wait`'s 300 fit) or an unlink in
+  flight says the command may have run and to read there before repeating
+  it; nothing is retried. An answer over 4 MiB is dropped. B refusing a link
+  as expired or unpaired marks it ended on A, and `machines.links` shows it
+  expired.
+- **Unlinking.** `un unlink <name>` removes A's record, ends its calls in
+  flight as unknown, and sends B a `Leave` opening, which forgets that key
+  and ends its connections; no command on B removes a link. When B doesn't
+  answer, A says so and B's record expires after thirty days unused. On B, a
+  local person's `machines.forget` ends the link, and A's next call records
+  it.
+- **The shell is outside the fence.** At `auto` or `full-access`, the agents a
+  link starts run shell commands on B without asking, and a shell reaches
+  B's kernel socket as the user, so the fence holds only up to
+  `auto-accept-edits`: there a link can't start a thread above its level or
+  answer approvals (`threads.respond` needs `auto`). Grant `auto` only to a
+  machine you would give full access; `un pair --link` says so.
 
 ### Continuing on another machine
 
@@ -2422,8 +2528,11 @@ not do before.
    `apps/cli/test/tailscale.test.ts` against a fake `tailscale`, and by a
    hand test between a Linux and a macOS machine on a real tailnet: each
    found the other by name, they paired by request in one direction and by
-   code in the other, and commands and streams ran both ways. Links, the
-   installer, handoff and computers are not built.
+   code in the other, and commands and streams ran both ways. Kernel links
+   are built: link codes, `machines.call` and the fence, proven by
+   `apps/cli/test/links.test.ts`, where a thread's agent on one kernel
+   starts a thread on another over MCP and waits for it. The installer,
+   handoff and computers are not built.
 5. **Code hosts.** Accounts per space and project, the `source-control`
    point, GitHub pull requests, checks and issues. Proof: an agent in a Work
    thread opens a pull request with the Work account while a Personal thread
@@ -2487,3 +2596,19 @@ Waiting on a spike:
    (`TimelineMinimap.tsx`), rewind (`useTimelineRewind.ts`) and approvals
    waiting in the timeline (`TimelinePendingApprovalRow.tsx`). The spike also
    says where the composer's editor comes from.
+
+Waiting on the user, about kernel links:
+
+1. **Fenced reads.** A linked machine below full access sees only the
+   threads its link started; T3 Code lets a peer read everything. The
+   recommendation is to keep reads fenced: opening them later is one change
+   in `threads`, and closing them after people rely on them is not.
+2. **Where links may work.** `threads.linkFolders` is empty by default and set
+   per machine rather than per link. The recommendation is both: empty
+   means linking alone grants no place to work, and a per-link list waits
+   until two links on one machine need different folders.
+3. **Agents' shells reach the kernel's socket as the user.** The
+   recommendation is a follow-up that makes `un` in a thread's shell act as
+   that thread, for instance through a credential in the thread's
+   environment, with a sandbox later. Until then the rule stands: grant
+   `auto` only to a machine you would give full access.
