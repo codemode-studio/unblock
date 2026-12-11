@@ -52,7 +52,7 @@ const world = Effect.acquireRelease(
         "#!/bin/sh",
         'case "$*" in',
         "  *denied.invalid*) echo 'git@denied.invalid: Permission denied (publickey).' >&2; exit 255;;",
-        `  *) printf started > '${started}'; exec cat > /dev/null;;`,
+        `  *) printf started > '${started}'; exec cat;;`,
         "esac",
         "",
       ].join("\n"),

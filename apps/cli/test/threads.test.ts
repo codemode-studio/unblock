@@ -1256,8 +1256,13 @@ describe("the threads extension", () => {
               value: continueAfterRestart,
             });
             const threadId = yield* createThread;
+            const thread = yield* watchThread(threadId);
             yield* send(threadId, "Work for a while");
-            return { threadId, ...(yield* nextTurn) };
+            const turn = yield* nextTurn;
+            yield* thread.waitFor(
+              event("provider-turn.updated", (taken) => taken.status === "running"),
+            );
+            return { threadId, ...turn };
           }),
         );
         await stopKernel();

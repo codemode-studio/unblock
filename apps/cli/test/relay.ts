@@ -1,6 +1,5 @@
 import { once } from "node:events";
 import type { AddressInfo } from "node:net";
-import type { TLSSocket } from "node:tls";
 
 import { CHANNEL_SUBPROTOCOL } from "@unblock/contracts/machine";
 import * as Effect from "effect/Effect";
@@ -93,13 +92,12 @@ export const forwarding = async (
 export const terminating = async (target: string, key: KeyPair) => {
   const context = Effect.runSync(Tls.secureContext(key));
   const fromDevice: Array<Buffer> = [];
-  const opened = await relay(target, async (device, kernel) => {
+  const opened = await relay(target, (device, kernel) => {
     const toDevice = Tls.serverSocket(createWebSocketStream(device), context);
+    const toKernel = Tls.clientSocket(createWebSocketStream(kernel), context);
     toDevice.on("error", () => device.terminate());
-    toDevice.on("data", (chunk: Buffer) => fromDevice.push(chunk));
-    await once(kernel, "open");
-    const toKernel: TLSSocket = Tls.clientSocket(createWebSocketStream(kernel), context);
     toKernel.on("error", () => kernel.terminate());
+    toDevice.on("data", (chunk: Buffer) => fromDevice.push(chunk));
     toDevice.pipe(toKernel);
     toKernel.pipe(toDevice);
   });

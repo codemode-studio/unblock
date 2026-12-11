@@ -521,14 +521,22 @@ export default Extension.make({
   });
 
   it("logs a local client that goes away mid-stream at debug, and keeps serving", async () => {
-    const follow = spawnUn(a, ["logs", "--follow", "--lines", "0"]);
-    const followed = new Promise<string>((resolve) =>
-      NodeReadline.createInterface({ input: follow.stdout! }).on("line", (line) => {
-        if (line.includes('message="Local connection ended" reason=') || /level=ERROR/.test(line))
+    const follow = spawnUn(a, ["logs", "--follow", "--lines", "1"]);
+    const followLines = NodeReadline.createInterface({ input: follow.stdout! });
+    const following = new Promise((resolve) => followLines.once("line", resolve));
+    const followed = new Promise<string>((resolve) => {
+      let tail = true;
+      followLines.on("line", (line) => {
+        if (tail) tail = false;
+        else if (
+          line.includes('message="Local connection ended" reason=') ||
+          /level=ERROR/.test(line)
+        )
           resolve(line);
-      }),
-    );
+      });
+    });
     const followExited = new Promise((resolve) => follow.once("close", resolve));
+    await following;
     const watch = spawnUn(a, ["watch", "machines.access"]);
     const watchExited = new Promise((resolve) => watch.once("close", resolve));
     await new Promise((resolve) =>
