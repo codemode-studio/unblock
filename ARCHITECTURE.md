@@ -527,7 +527,10 @@ and a value for every token (color, font, radius). Tokens live in
 // packages/contracts
 export class KernelRpcs extends RpcGroup.make(
   Rpc.make("kernel.hello", { payload: ClientHello, success: KernelHello }),
-  Rpc.make("command.list", { success: Schema.Array(CommandDescriptor) }),
+  Rpc.make("command.list", {
+    payload: Schema.Union([Schema.Struct({ caller: Schema.optional(Caller) }), Schema.Void]),
+    success: Schema.Array(CommandDescriptor),
+  }),
   Rpc.make("command.invoke", {
     payload: CommandInvocation,
     success: Schema.Unknown,
@@ -593,8 +596,11 @@ export class KernelRpcs extends RpcGroup.make(
   `theme` it takes the owner from the extension that contributed, checks the
   descriptor against its contract, and requires the id to start with that
   extension's id. Theme ids are therefore `themes.dark`, not `dark`.
-- `command.list` returns JSON Schema for every command. The `un` command
-  builds its help from it, and the MCP server its tool list.
+- `command.list` returns JSON Schema for every command the caller may run. A
+  client may send a caller, narrowed as `command.invoke`'s is; a caller with
+  an origin is listed at its link's level as it is now, and nothing once the
+  link is gone. The `un` command builds its help from it, and the MCP server
+  its tool list.
 - `kernel.hello` exchanges versions. A kernel refuses a client it cannot serve
   and says which side to update.
 - Contracts only gain fields. Renaming or removing one needs a decision.
@@ -1230,7 +1236,11 @@ Who does what:
   `access`, `pair`, `approve`, `deny`, `narrow` and `forget` need the
   `devices` capability, and links through the sibling `Machine.Links`, which
   needs the `links` capability; a trial activation never listens, dials or
-  changes anything.
+  changes anything. Extensions granted `devices` or `links` are trusted to
+  pass the real caller as `by`: the kernel checks that `by` is a local person
+  with no origin or device, but cannot tell a caller the extension made up
+  from a real one, so either capability lets that extension pair, approve,
+  narrow, forget, link and unlink as a local person.
 - **`apps/cli`** holds the private key, makes a self-signed certificate from it
   on every start (Node cannot make one, so it is about 40 lines of DER), runs
   TLS, and is both ends of the channel: the listener, the `un` client, and
@@ -1607,7 +1617,9 @@ Later it carries delegation and handoff.
   implements on the channel (`NodeRemoteDialer.ts`) since the private key
   stays there. `machines` reaches it through the SDK's `Machine.Links`
   behind the `links` capability, and holds `machines.links`,
-  `machines.call`, `machines.link` and `machines.unlink`.
+  `machines.call`, `machines.link` and `machines.unlink`. `machines.links`
+  shows a paired device or a linked machine only each link's name, label,
+  level and whether it ended, never its key, addresses or who linked it.
 - **`machines.call { machine, command, input }`** is `read` and open to
   agents. A sends the caller's level, and `who: "agent"` for an agent; B runs
   the command at the lower of that and the link device's level, as an agent,
@@ -1626,22 +1638,35 @@ Later it carries delegation and handoff.
 - **What `threads` opts in.** Every `threads` command and both streams accept
   links. A fenced caller sees and changes only threads its own link started
   (`linkOrigin.sessionId` is the link device's key), reads included. It
-  starts threads only in a worktree of a Git repository inside a folder
-  listed in `threads.linkFolders` (empty by default, so linking alone grants
-  no place to work), never with `workspace: folder` or `fromRemote`, and
-  never at an access mode above its level. Any caller with an origin stamps
-  the threads it creates, removes no worktree by path, and is refused a
-  ninth thread with a run in progress per link.
+  starts threads only in a worktree of a Git repository whose root is inside
+  a folder listed in `threads.linkFolders` (absolute paths, which the setting
+  refuses otherwise; empty by default, so linking alone grants no place to
+  work), so listing a subfolder of a repository grants nothing. The folder is
+  checked as given and then as its real path, and every way it fails gets one
+  refusal that names only the path as given, so a link learns nothing about
+  the files there. Its base is only a local branch (`refs/heads/<name>`),
+  never a stash, a commit or a remote's ref; never with `workspace: folder`
+  or `fromRemote`, and never at an access mode above its level. Any caller
+  with an origin stamps the threads it creates, removes no worktree by path,
+  and is refused a ninth thread with a run in progress and a thirty-third
+  unarchived thread per link, so a link below `auto`, which can't delete
+  what it made, can't fill the disk. A command's refusal reaches A as a
+  failure there, so `threads`' refusals name "the machine this ran on" and
+  say that nothing was started.
 - **The level follows the link device.** For any caller with an origin, B
-  caps the level at the link device's current level on every command, so
-  narrowing it holds the link's agents at once, and once it is forgotten or
-  expired they get `LinkGone`.
+  caps the level on every command at the level of the origin's device, and
+  only while that device is still a link, so narrowing it holds the link's
+  agents at once, and once it is forgotten, expired or paired again as a
+  client they get `LinkGone`.
 - **No chaining.** `Links.call` refuses any caller with an origin or a
   device before anything else, so neither a link, the agents of the work it
   started, nor a device paired to B can call a machine B links to.
 - **One connection per call,** at most 8 open per link, each closed when its
-  call ends. B runs at most 32 commands at once per connection, and keeps
-  its device limits (16 connections per device, 256 in all).
+  call ends. On each remote connection B runs at most 32 commands at once,
+  and refuses a command past 64 waiting, or a stream past 32 open
+  (`extension.watch` included), with `ConnectionBusy`, which says to wait or
+  close one. It keeps its device limits (16 connections per device, 256 in
+  all).
 - **Outcomes.** A call that failed before its request was written says
   "Nothing was sent" and why: unreachable, another machine at its
   addresses, expired, no longer linked there, busy, an input over 256 KiB,
@@ -1651,7 +1676,10 @@ Later it carries delegation and handoff.
   flight says the command may have run and to read there before repeating
   it; nothing is retried. An answer over 4 MiB is dropped. B refusing a link
   as expired or unpaired marks it ended on A, and `machines.links` shows it
-  expired.
+  expired. A link whose `Redeem` lost its answer fails with
+  `LinkOutcomeUnknown`: B may hold the link, so A says to check
+  `un run machines.devices` there and forget it or link again with a new
+  code.
 - **Unlinking.** `un unlink <name>` removes A's record, ends its calls in
   flight as unknown, and sends B a `Leave` opening, which forgets that key
   and ends its connections; no command on B removes a link. When B doesn't
@@ -1663,7 +1691,10 @@ Later it carries delegation and handoff.
   B's kernel socket as the user, so the fence holds only up to
   `auto-accept-edits`: there a link can't start a thread above its level or
   answer approvals (`threads.respond` needs `auto`). Grant `auto` only to a
-  machine you would give full access; `un pair --link` says so.
+  machine you would give full access; `un pair --link` says so. With Claude
+  Code, the fence at `auto-accept-edits` relies on Claude Code asking before
+  it edits its own settings files (`.claude/settings.local.json` and the
+  rest of `.claude/`, `.mcp.json`), which version 2.1.337 does.
 
 ### Continuing on another machine
 
