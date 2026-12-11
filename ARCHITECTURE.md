@@ -691,13 +691,14 @@ export class KernelRpcs extends RpcGroup.make(
 - **Inside a thread** the same rule holds with the thread's access mode as the
   level, and a child thread can never have a broader one than its parent.
   A command that takes a thread id decides whether a thread's agent may name
-  another thread: `threads.read`, `threads.list`, `threads.diff` and
-  `threads.wait` read any thread, while `threads.send`, `interrupt` and
+  another thread: `threads.read`, `threads.history`, `threads.list`,
+  `threads.diff` and `threads.wait` read any thread, while `threads.send`, `interrupt` and
   `respond` take only the caller's own. `threads.wait` is the one that refuses
   the caller's own thread, which would never end while its agent waits. A thread's agent leaves `threadId` out to mean its own
   thread; any other caller has to pass it.
 - **No caller hands an agent more access than it has.** For every caller,
-  `threads.create` refuses an access mode above the caller's level, and
+  `threads.create` and `threads.setAccessMode` refuse an access mode above
+  the caller's level, no thread's agent raises one, and
   `threads.send` and `threads.respond` refuse a thread whose access mode is
   above it. A thread's own agent never answers its own requests.
 - **Work that came through a link** is fenced below full access: it reaches
@@ -877,18 +878,22 @@ Upstream's own tests for the ported files run beside it.
   contributes as `agent-claude` does.
 - `extensions/threads` runs the orchestrator in its own data folder and
   defines `threads/provider`. Its commands are `threads.create`, `send`,
-  `interrupt`, `respond`, `list`, `olderSettled`, `read`, `get`, `providers`,
-  `diff`, `rollback`, `settle`, `unsettle`, `pin`, `unpin`, `reorder`,
-  `snooze`, `unsnooze`, `rename`, `visit`, `markUnread`, `delete`,
-  `worktrees` and `removeWorktree`; its streams are `threads.shell` and
+  `interrupt`, `respond`, `list`, `olderSettled`, `read`, `get`, `history`,
+  `providers`, `setModel`, `setAccessMode`, `branches`, `browse`, `diff`,
+  `rollback`, `settle`, `unsettle`, `pin`, `unpin`, `reorder`, `snooze`,
+  `unsnooze`, `rename`, `visit`, `markUnread`, `delete`, `worktrees` and
+  `removeWorktree`; its streams are `threads.shell` and
   `threads.thread`, served through the ported stream and wire modules, with
   sequences that survive a restart, and `threads.sidebar`, built on the same
   shell data. `un watch <stream>` prints any stream in a terminal.
 - `threads.send` goes through the ported `ThreadManagementService.sendToThread`
   with a mode of `auto`, `queue`, `steer` or `restart`, and answers with the
   run the message went to and whether it started, queued, steered or
-  restarted it. `threads.interrupt` with no run stops the running one and
-  answers `no_active_run` when nothing runs.
+  restarted it. A sender may choose the `messageId`; the command id is
+  derived from it, so a send repeated with the same id, after a lost
+  connection, is answered from the first one's receipt and sends nothing.
+  `threads.interrupt` with no run stops the running one and answers
+  `no_active_run` when nothing runs.
 - `threads.wait` is how a caller waits for a thread instead of polling, as
   T3 Code's thread wait tool is (`apps/server/src/mcp/toolkits/orchestrator/`). It returns once the thread's run has ended
   or failed, or the thread waits for a person's answer or approval, or after
@@ -908,8 +913,14 @@ Upstream's own tests for the ported files run beside it.
   the size past which Claude Code saves a tool result to a file, and says how
   to read the rest. `threads.get` is the full detail snapshot the
   `threads.thread` stream starts with, for clients and the CLI; agents are
-  not offered it. A model choice is advertised as an agent's `instanceId` and
-  a model `slug`, both from `threads.providers`.
+  not offered it. `threads.history` pages the timeline back from where that
+  snapshot ends (its `historyCursor`, or nothing), through upstream's
+  `getThreadHistoryPage`, with at most 256 KiB of items a page: a longer
+  upstream page is cut from its oldest end and its cursor moved to the cut. A
+  model choice is advertised as an agent's `instanceId` and a model `slug`,
+  both from `threads.providers`; `threads.create`, `threads.send` and
+  `threads.setModel` refuse an agent that is not available or a model it does
+  not list.
 - A contribution to `threads/provider` is a descriptor (name, driver,
   capabilities, whether it is available and why not, its models, the access
   modes it supports) and an Effect that builds the adapter with the runtime's
@@ -1127,7 +1138,23 @@ from the first:
   into a steer.
 - `run.interrupt` stops the active run; `threads.interrupt` reaches it.
 - Access mode (ask, accept edits, approve for me, full access) belongs to the
-  thread, not to a message.
+  thread, not to a message, and so does the model. `threads.setModel` and
+  `threads.setAccessMode` dispatch upstream's `thread.model-selection.set` and
+  `thread.runtime-mode.set`, which apply from the next turn. Raising the mode
+  needs the new mode's level, as starting a thread at it does, and no
+  thread's agent raises one; lowering is open to anyone who may drive the
+  thread. An agent whose capabilities say it cannot switch mode within a
+  session has its session ended, and the result says so with `newSession`.
+- The new-thread screen picks a folder with `threads.browse`: a folder's
+  subfolders (up to 500, hidden ones last, symbolic links left out, each
+  marked when it is a Git repository) and the projects threads already work
+  in. `threads.branches` lists a repository's current branch, its default
+  (origin's HEAD) and up to 100 local and remote-tracking branches, current
+  and default first, then by last commit, from `ThreadWorkspaces`. Both take
+  the level starting a thread takes. Work from a link below full access
+  browses only inside `threads.linkFolders`, starting from those folders,
+  sees only local branches of a repository there, and gets `threads.create`'s
+  one refusal for anything else.
 - **Approvals and questions** are runtime requests: the provider asks, the
   thread stream carries the request, and `runtime-request.respond` answers it.
   A request is cancelled when its turn ends.
