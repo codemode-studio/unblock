@@ -43,26 +43,102 @@ export const chosenLevel = (flag: Level | undefined) =>
       : Effect.fail(new LogLevelInvalid({ given: fromEnv }));
   });
 
+const BATCH_BYTES = 64 * 1024;
+
+const openWriter = (file: string) => {
+  const fd = NodeFS.openSync(file, "a", 0o600);
+  let waiting: Array<string> = [];
+  let head = 0;
+  let unconfirmed: Buffer | undefined;
+  let busy = false;
+  let open = true;
+  let closed: PromiseWithResolvers<void> | undefined;
+
+  const writeRest = () => {
+    const rest = Buffer.concat([
+      unconfirmed ?? Buffer.alloc(0),
+      Buffer.from(waiting.slice(head).join("")),
+    ]);
+    waiting = [];
+    head = 0;
+    unconfirmed = undefined;
+    if (rest.length > 0) NodeFS.writeSync(fd, rest);
+  };
+  process.on("exit", writeRest);
+
+  const finish = () => {
+    process.off("exit", writeRest);
+    NodeFS.closeSync(fd);
+    closed?.resolve();
+  };
+
+  const rotateThenNext = () =>
+    NodeFS.fstat(fd, (statError, stats) => {
+      if (statError !== null || stats.size <= LOG_CAP_BYTES) return next();
+      NodeFS.copyFile(file, `${file}.1`, () => NodeFS.ftruncate(fd, 0, next));
+    });
+
+  const writeFrom = (batch: Buffer, offset: number) =>
+    NodeFS.write(fd, batch, offset, batch.length - offset, null, (error, written) => {
+      if (error === null && offset + written < batch.length) {
+        return writeFrom(batch, offset + written);
+      }
+      unconfirmed = undefined;
+      rotateThenNext();
+    });
+
+  const next = () => {
+    if (head === waiting.length) {
+      waiting = [];
+      head = 0;
+      busy = false;
+      if (!open) finish();
+      return;
+    }
+    busy = true;
+    const start = head;
+    let length = 0;
+    while (head < waiting.length && length < BATCH_BYTES) length += waiting[head++]?.length ?? 0;
+    const batch = Buffer.from(waiting.slice(start, head).join(""));
+    if (head > 4096) {
+      waiting = waiting.slice(head);
+      head = 0;
+    }
+    unconfirmed = batch;
+    writeFrom(batch, 0);
+  };
+
+  return {
+    write: (line: string) => {
+      if (!open) return;
+      waiting.push(`${line}\n`);
+      if (!busy) next();
+    },
+    close: () => {
+      open = false;
+      if (busy) {
+        closed = Promise.withResolvers<void>();
+        return closed.promise;
+      }
+      finish();
+      return Promise.resolve();
+    },
+  };
+};
+
 /**
- * Appends each entry to `file` as one logfmt line. Once the file passes
- * `LOG_CAP_BYTES` it is copied to `<file>.1` and emptied in place, so the
- * kernel's stdout and stderr, opened on the same file to append, follow it.
+ * Appends each entry to `file` as one logfmt line without blocking the kernel's thread: one
+ * write of up to `BATCH_BYTES` is in flight at a time, and the lines logged meanwhile go out
+ * together in the next ones. Once the file passes `LOG_CAP_BYTES` it is copied to `<file>.1` and emptied in place, so the
+ * kernel's stdout and stderr, opened on the same file to append, follow it. Closing waits for
+ * every line to be written. A process that exits without closing it writes what is left
+ * synchronously as it exits, the batch in flight included, which may then appear twice.
  */
 export const fileLogger = (file: string) =>
   Effect.acquireRelease(
-    Effect.sync(() => NodeFS.openSync(file, "a", 0o600)),
-    (fd) => Effect.sync(() => NodeFS.closeSync(fd)),
-  ).pipe(
-    Effect.map((fd) =>
-      Logger.map(Logger.formatLogFmt, (line) => {
-        NodeFS.writeSync(fd, `${line}\n`);
-        if (NodeFS.fstatSync(fd).size > LOG_CAP_BYTES) {
-          NodeFS.copyFileSync(file, `${file}.1`);
-          NodeFS.ftruncateSync(fd, 0);
-        }
-      }),
-    ),
-  );
+    Effect.sync(() => openWriter(file)),
+    (writer) => Effect.promise(writer.close),
+  ).pipe(Effect.map((writer) => Logger.map(Logger.formatLogFmt, writer.write)));
 
 const LEVEL_OF_LINE = /(?:^|\s)level=([A-Z]+)/;
 

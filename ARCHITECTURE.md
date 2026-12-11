@@ -734,7 +734,14 @@ export class KernelRpcs extends RpcGroup.make(
   readable format; piped, one logfmt line per entry. A detached kernel
   appends logfmt lines, and its own stdout and stderr, to
   `<home>/logs/kernel.log`; past 5 MB it is copied to `kernel.log.1` and
-  emptied in place. `UNBLOCK_LOG_FILE` names that file for the kernel
+  emptied in place. The kernel's lines go to the file off its thread
+  (`logFile.ts`): one asynchronous write of up to 64 KiB at a time, the lines
+  logged meanwhile waiting in memory for the next, so a slow disk never
+  stalls the kernel. Stopping waits for every line; an exit that skips the
+  stop (`process.exit`, an uncaught exception) writes what waits
+  synchronously from Node's `exit` event, where the batch in flight may
+  appear twice, and a `SIGKILL` loses the lines not yet written, at most the
+  batch in flight and those waiting. `UNBLOCK_LOG_FILE` names that file for the kernel
   `--detach` starts. `un logs [--lines N] [--level L] [--follow]` prints the
   end of it, both files read as one, and follows it until Ctrl-C.
 - An agent outside the app (Claude Code in a terminal) uses `un mcp` or
@@ -3053,6 +3060,10 @@ Invariants we hold, each with the code that holds it:
   delta.
 - **Older settled threads stay out of the sidebar's snapshot.** It counts them
   per project, and `threads.olderSettled` lists them.
+- **Asynchronous log writes.** The kernel's log file is written off its
+  thread, one write at a time, with the lines in between batched
+  (`apps/cli/src/logFile.ts`); 100,000 lines cost the kernel 3.5 to 4 us each,
+  most of it formatting, where a synchronous append and stat cost 8 to 9.
 - **Compiled modules are cached.** `apps/cli/src/main.ts` is a bootstrap that
   turns on Node's compile cache in `<home>/cache/compile` before it imports
   the CLI, so `un` and the kernel strip types and compile each module once,

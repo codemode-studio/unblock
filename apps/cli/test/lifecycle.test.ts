@@ -295,6 +295,87 @@ export default Extension.make({
     });
   });
 
+  it("keeps on disk the lines it logs last, as it stops and as it crashes", async () => {
+    const home = newHome("last-words");
+    const log = NodePath.join(home, "logs", "kernel.log");
+    writeExtension(
+      home,
+      "parting",
+      `import { Command, Extension } from "@unblock/sdk";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+
+const Crash = Command.make("parting.crash", {
+  title: "Crash",
+  access: "read",
+  expose: ["cli"],
+  input: Schema.Struct({}),
+  output: Schema.Struct({}),
+});
+
+const lines = (prefix: string) =>
+  Effect.forEach(Array.from({ length: 500 }, (_, n) => n), (n) => Effect.logInfo(\`\${prefix} \${n}\`), {
+    discard: true,
+  });
+
+export default Extension.make({
+  activate: Effect.gen(function* () {
+    yield* Effect.addFinalizer(() => lines("Stopping line"));
+    yield* Command.handle(Crash, () =>
+      lines("Crashing line").pipe(
+        Effect.andThen(
+          Effect.sync(() => {
+            queueMicrotask(() => {
+              throw new Error("Planned crash");
+            });
+            return {};
+          }),
+        ),
+      ),
+    );
+  }),
+});
+`,
+    );
+    const serve = async () => {
+      NodeFS.mkdirSync(NodePath.dirname(log), { recursive: true });
+      const fd = NodeFS.openSync(log, "a", 0o600);
+      const kernel = NodeChildProcess.spawn(process.execPath, [MAIN, "serve"], {
+        env: { ...process.env, UNBLOCK_HOME: home, UNBLOCK_LOG_FILE: log, UNBLOCK_LOG_LEVEL: "" },
+        stdio: ["ignore", fd, fd, "ipc"],
+      });
+      NodeFS.closeSync(fd);
+      const exited = new Promise<number | null>((resolve) => kernel.once("exit", resolve));
+      await new Promise<void>((resolve) => kernel.once("message", () => resolve()));
+      return { exited };
+    };
+    const has = (prefix: string) =>
+      NodeFS.readFileSync(log, "utf8").includes(`message="${prefix} 499"`);
+
+    const stopped = await serve();
+    await un(home, "stop");
+    const stopCode = await stopped.exited;
+    const stoppingOnDisk = has("Stopping line");
+
+    const crashed = await serve();
+    await un(home, "run", "parting.crash");
+    const crashCode = await crashed.exited;
+
+    expect({
+      stopCode,
+      stoppingOnDisk,
+      crashCode,
+      crashingOnDisk: has("Crashing line"),
+      crashOnDisk: NodeFS.readFileSync(log, "utf8").includes("Error: Planned crash"),
+    }).toEqual({
+      stopCode: 0,
+      stoppingOnDisk: true,
+      crashCode: 1,
+      crashingOnDisk: true,
+      crashOnDisk: true,
+    });
+  });
+
   it("fails with the kernel's own startup error, and leaves nothing running", async () => {
     const home = newHome("broken");
     NodeFS.mkdirSync(NodePath.join(home, "identity"), { mode: 0o755 });
