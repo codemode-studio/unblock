@@ -722,8 +722,6 @@ describe("Remote", () => {
         id: "echo.shared",
         extensionId: "echo",
         title: "Shared",
-        input: expect.objectContaining({ type: "object" }),
-        item: expect.objectContaining({ type: "string" }),
         access: "read",
         acceptsLinks: true,
       },

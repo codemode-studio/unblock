@@ -532,7 +532,10 @@ and a value for every token (color, font, radius). Tokens live in
 
 ```ts
 // packages/contracts/src/rpc.ts
-const Listing = Schema.Union([Schema.Struct({ caller: Schema.optional(Caller) }), Schema.Void]);
+const Listing = Schema.Union([
+  Schema.Struct({ caller: Schema.optional(Caller), schemas: Schema.optional(ListedSchemas) }),
+  Schema.Void,
+]); // ListedSchemas: "input" | "all"
 
 export class KernelRpcs extends RpcGroup.make(
   Rpc.make("kernel.hello", {
@@ -542,7 +545,7 @@ export class KernelRpcs extends RpcGroup.make(
   }),
   Rpc.make("command.list", {
     payload: Listing,
-    success: Schema.Array(CommandDescriptor),
+    success: Schema.Array(CommandEntry), // CommandDescriptor with input and output optional
     error: CredentialInvalid,
   }),
   Rpc.make("command.invoke", {
@@ -552,7 +555,7 @@ export class KernelRpcs extends RpcGroup.make(
   }),
   Rpc.make("stream.list", {
     payload: Listing,
-    success: Schema.Array(StreamDescriptor),
+    success: Schema.Array(StreamEntry), // StreamDescriptor with input and item optional
     error: CredentialInvalid,
   }),
   Rpc.make("stream.subscribe", {
@@ -641,15 +644,18 @@ export class KernelRpcs extends RpcGroup.make(
   `theme` it takes the owner from the extension that contributed, checks the
   descriptor against its contract, and requires the id to start with that
   extension's id. Theme ids are therefore `themes.dark`, not `dark`.
-- `command.list` returns every command's descriptor with its input and output
-  as JSON Schema, and `stream.list` every stream's with its input and item.
-  A client may send a caller, narrowed as `command.invoke`'s is. Both list
+- `command.list` returns every command's descriptor and `stream.list` every
+  stream's, without their JSON Schemas unless asked: `schemas: "input"` adds
+  each one's input, and `schemas: "all"` also a command's output and a
+  stream's item. Every command's schemas together are over 600 KB, so a client
+  asks only for what it uses. A client may send a caller, narrowed as `command.invoke`'s is. Both list
   through one filter (`Commands.listedFor`): a caller with an origin is held
   to its link's level as it is now, a fenced one sees only what accepts links
   and its level reaches, and one whose link is gone sees nothing; any other
-  caller sees everything and is refused at the call. The `un` command builds
-  its help from `command.list` and lists streams from `stream.list` (`un
-  watch` with no stream), and the MCP server its tool list from `command.list`.
+  caller sees everything and is refused at the call. The `un` command lists
+  streams from `stream.list` (`un watch` with no stream), and `un mcp` its
+  tool list from `command.list` with `schemas: "input"`; a thread's agent's
+  MCP server reads the kernel's commands directly.
 - **`kernel.hello` is a client's first call** on any transport. The client
   sends the protocol it speaks (`PROTOCOL_VERSION`, now 1) and may send a
   caller, narrowed as for `command.list`. The kernel answers with its
@@ -3008,8 +3014,8 @@ holds what a client receives to one table of ceilings: bytes of the sidebar's
 snapshot, of one change and of a resume with nothing changed (no rows), items and bytes of a turn on `threads.thread`,
 plain and with 200 and 2,000 streamed deltas, `threads.read` of a thread at 30
 and at 60 turns under one ceiling, a history page, what a 200 KB tool output
-adds to the lists and the thread, a thread's MCP tools, `kernel.hello` and
-`command.list`. Bytes are counted on the decoded items re-serialized as JSON,
+adds to the lists and the thread, a thread's MCP tools, `kernel.hello`, and
+`command.list` without schemas and with input schemas, as `un mcp` lists it. Bytes are counted on the decoded items re-serialized as JSON,
 with the home, the checkout and the host name replaced by fixed tokens. A
 ceiling is set about 15% above what was measured, or 120 bytes above it for a
 small one, and the tool count exactly; it is lowered when the wire gets

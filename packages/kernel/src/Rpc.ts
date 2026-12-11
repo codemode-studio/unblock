@@ -1,5 +1,5 @@
 import { type Caller, fenced, linkConnection } from "@unblock/contracts/caller";
-import { CommandFenced } from "@unblock/contracts/command";
+import { type CommandDescriptor, CommandFenced } from "@unblock/contracts/command";
 import {
   type CallerSummary,
   ConnectionBusy,
@@ -9,7 +9,8 @@ import {
   ProtocolUnsupported,
   StopRefused,
 } from "@unblock/contracts/kernel";
-import { KernelRpcs } from "@unblock/contracts/rpc";
+import { KernelRpcs, type ListedSchemas } from "@unblock/contracts/rpc";
+import type { StreamDescriptor } from "@unblock/contracts/stream";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import type * as Headers from "effect/http/Headers";
@@ -55,6 +56,22 @@ const narrowed = (ceiling: Caller, sent: Caller | undefined): Caller => {
     ...(forAgent ? { sentForAgent: true } : {}),
   };
 };
+
+const commandEntry =
+  (schemas: ListedSchemas | undefined) =>
+  ({ input, output, ...entry }: CommandDescriptor) => ({
+    ...entry,
+    ...(schemas === undefined ? {} : { input }),
+    ...(schemas === "all" ? { output } : {}),
+  });
+
+const streamEntry =
+  (schemas: ListedSchemas | undefined) =>
+  ({ input, item, ...entry }: StreamDescriptor) => ({
+    ...entry,
+    ...(schemas === undefined ? {} : { input }),
+    ...(schemas === "all" ? { item } : {}),
+  });
 
 /** What `kernel.hello` says about a caller: never its thread, space or link's name. */
 const summaryOf = (caller: Caller): CallerSummary => ({
@@ -185,7 +202,9 @@ const handlersFor = (transport: Caller, limits?: Limits) =>
           }),
         "command.list": (listing, { headers }) =>
           Effect.flatMap(ceilingOf(headers), (ceiling) =>
-            commands.listFor(narrowed(ceiling, listing?.caller)),
+            commands
+              .listFor(narrowed(ceiling, listing?.caller))
+              .pipe(Effect.map((all) => all.map(commandEntry(listing?.schemas)))),
           ),
         "command.invoke": ({ id, input, caller }, { headers }) => {
           const invoked = Effect.flatMap(ceilingOf(headers), (ceiling) =>
@@ -195,7 +214,9 @@ const handlersFor = (transport: Caller, limits?: Limits) =>
         },
         "stream.list": (listing, { headers }) =>
           Effect.flatMap(ceilingOf(headers), (ceiling) =>
-            streams.listFor(narrowed(ceiling, listing?.caller)),
+            streams
+              .listFor(narrowed(ceiling, listing?.caller))
+              .pipe(Effect.map((all) => all.map(streamEntry(listing?.schemas)))),
           ),
         "stream.subscribe": ({ caller, ...subscription }, { headers }) => {
           const stream = Stream.unwrap(

@@ -1,4 +1,4 @@
-import type { CommandDescriptor } from "@unblock/contracts/command";
+import type { CommandEntry } from "@unblock/contracts/command";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -25,7 +25,7 @@ const isToolInput = Schema.is(McpSchema.ToolJson);
 const text = (value: string, isError = false) =>
   new McpSchema.CallToolResult({ content: [{ type: "text", text: value }], isError });
 
-const toTool = (command: CommandDescriptor) =>
+const toTool = (command: CommandEntry) =>
   isToolInput(command.input)
     ? [
         new McpSchema.Tool({
@@ -37,7 +37,7 @@ const toTool = (command: CommandDescriptor) =>
       ]
     : [];
 
-const forAgents = (all: ReadonlyArray<CommandDescriptor>) =>
+const forAgents = (all: ReadonlyArray<CommandEntry>) =>
   all.filter((command) => command.expose.includes("agent"));
 
 /**
@@ -47,8 +47,8 @@ const forAgents = (all: ReadonlyArray<CommandDescriptor>) =>
  * message as an error result.
  */
 export const tools = <RList, R>(kernel: {
-  readonly list: Effect.Effect<ReadonlyArray<CommandDescriptor>, Failure>;
-  readonly listed: Effect.Effect<ReadonlyArray<CommandDescriptor>, Failure, RList>;
+  readonly list: Effect.Effect<ReadonlyArray<CommandEntry>, Failure>;
+  readonly listed: Effect.Effect<ReadonlyArray<CommandEntry>, Failure, RList>;
   readonly invoke: (id: string, input: unknown) => Effect.Effect<unknown, Failure, R>;
 }) => {
   const agentCommands = Effect.map(kernel.list, forAgents);

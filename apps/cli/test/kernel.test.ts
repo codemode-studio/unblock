@@ -151,6 +151,14 @@ const greet = Effect.gen(function* () {
  * The manifest is written last, so a kernel that reports `version` has read
  * every other file of that version too.
  */
+const keysOf = <A extends { readonly id: string }>(all: ReadonlyArray<A>, id: string) =>
+  Object.keys(all.find((each) => each.id === id) ?? {}).toSorted();
+
+const schemasOf = (all: ReadonlyArray<object>) => ({
+  input: all.filter((each) => "input" in each).length,
+  item: all.filter((each) => "item" in each).length,
+});
+
 const writeHello = (version: string, greeting: string) => {
   const root = NodePath.join(extensions(), "hello");
   NodeFS.mkdirSync(NodePath.join(root, "src"), { recursive: true });
@@ -317,12 +325,40 @@ const startMcp = (level = "read-only") => {
 };
 
 describe("un serve", () => {
-  it("runs an extension dropped into the space, reloads its edits and forgets it when deleted", async () => {
+  it("runs an extension dropped into the space, lists it without schemas unless asked, reloads its edits and forgets it when deleted", async () => {
     const result = await run(
       Effect.gen(function* () {
         writeHello("0.1.0", "Hello");
         yield* until((all) => all.get("hello")?.version === "0.1.0");
         const first = yield* greet;
+        const client = yield* KernelClient.KernelClient;
+        const listed = {
+          commands: {
+            plain: yield* client["command.list"](),
+            input: yield* client["command.list"]({ schemas: "input" }),
+            all: yield* client["command.list"]({ schemas: "all" }),
+          },
+          streams: {
+            plain: yield* client["stream.list"](),
+            input: yield* client["stream.list"]({ schemas: "input" }),
+            all: yield* client["stream.list"]({ schemas: "all" }),
+          },
+        };
+        const commandEntries = {
+          plain: keysOf(listed.commands.plain, "hello.greet"),
+          input: listed.commands.input.find(({ id }) => id === "hello.greet")?.input,
+          inputKeys: keysOf(listed.commands.input, "hello.greet"),
+          allKeys: keysOf(listed.commands.all, "hello.greet"),
+          withoutSchemas: listed.commands.plain.filter(
+            (each) => "input" in each || "output" in each,
+          ).length,
+        };
+        const streamEntries = {
+          count: listed.streams.plain.length,
+          plain: schemasOf(listed.streams.plain),
+          input: schemasOf(listed.streams.input),
+          all: schemasOf(listed.streams.all),
+        };
 
         writeHello("0.2.0", "Olá");
         yield* until((all) => all.get("hello")?.version === "0.2.0");
@@ -332,12 +368,26 @@ describe("un serve", () => {
         yield* until((all) => !all.has("hello"));
         const deleted = yield* Effect.flip(greet);
 
-        return { first, edited, deleted: deleted._tag };
+        return { first, commandEntries, streamEntries, edited, deleted: deleted._tag };
       }),
     );
 
+    const listedKeys = ["access", "expose", "extensionId", "id", "title"];
     expect(result).toEqual({
       first: { message: "Hello, Ana" },
+      commandEntries: {
+        plain: listedKeys,
+        input: expect.objectContaining({ properties: { name: { type: "string" } } }),
+        inputKeys: [...listedKeys, "input"].toSorted(),
+        allKeys: [...listedKeys, "input", "output"].toSorted(),
+        withoutSchemas: 0,
+      },
+      streamEntries: {
+        count: result.streamEntries.count,
+        plain: { input: 0, item: 0 },
+        input: { input: result.streamEntries.count, item: 0 },
+        all: { input: result.streamEntries.count, item: result.streamEntries.count },
+      },
       edited: { message: "Olá, Ana" },
       deleted: "CommandNotFound",
     });

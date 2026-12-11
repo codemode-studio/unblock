@@ -27,7 +27,7 @@ export const mcp = Effect.fnUntraced(function* (level: AccessLevel) {
       ...McpTools.server,
       registrations: McpTools.tools({
         list: reachable(kernel["command.list"]()),
-        listed: reachable(kernel["command.list"]()),
+        listed: reachable(kernel["command.list"]({ schemas: "input" })),
         invoke: (id, input) => reachable(kernel["command.invoke"]({ id, input, caller })),
       }),
     }),

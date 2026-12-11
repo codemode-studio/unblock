@@ -28,6 +28,13 @@ export const CommandDescriptor = Schema.Struct({
 });
 export type CommandDescriptor = typeof CommandDescriptor.Type;
 
+export const CommandEntry = Schema.Struct({
+  ...CommandDescriptor.fields,
+  input: Schema.optional(Schema.Unknown),
+  output: Schema.optional(Schema.Unknown),
+});
+export type CommandEntry = typeof CommandEntry.Type;
+
 export class CommandNotFound extends Schema.TaggedError<CommandNotFound>()("CommandNotFound", {
   id: Schema.String,
 }) {

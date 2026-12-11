@@ -5,7 +5,7 @@ import * as RpcSerialization from "effect/rpc/RpcSerialization";
 
 import { Caller } from "./caller.ts";
 import {
-  CommandDescriptor,
+  CommandEntry,
   CommandError,
   CommandFenced,
   CommandInvocation,
@@ -22,9 +22,22 @@ import {
   ProtocolUnsupported,
   StopRefused,
 } from "./kernel.ts";
-import { StreamDescriptor, StreamError, StreamItem, StreamSubscription } from "./stream.ts";
+import { StreamEntry, StreamError, StreamItem, StreamSubscription } from "./stream.ts";
 
-const Listing = Schema.Union([Schema.Struct({ caller: Schema.optional(Caller) }), Schema.Void]);
+export const ListedSchemas = Schema.Literals(["input", "all"]);
+export type ListedSchemas = typeof ListedSchemas.Type;
+
+const Listing = Schema.Union([
+  Schema.Struct({
+    caller: Schema.optional(Caller),
+    /**
+     * Which JSON Schemas each entry carries: `input` its input's, `all` also
+     * a command's output or a stream's item. Without it, none.
+     */
+    schemas: Schema.optional(ListedSchemas),
+  }),
+  Schema.Void,
+]);
 
 export class KernelRpcs extends RpcGroup.make(
   Rpc.make("kernel.hello", {
@@ -34,7 +47,7 @@ export class KernelRpcs extends RpcGroup.make(
   }),
   Rpc.make("command.list", {
     payload: Listing,
-    success: Schema.Array(CommandDescriptor),
+    success: Schema.Array(CommandEntry),
     error: CredentialInvalid,
   }),
   Rpc.make("command.invoke", {
@@ -44,7 +57,7 @@ export class KernelRpcs extends RpcGroup.make(
   }),
   Rpc.make("stream.list", {
     payload: Listing,
-    success: Schema.Array(StreamDescriptor),
+    success: Schema.Array(StreamEntry),
     error: CredentialInvalid,
   }),
   Rpc.make("stream.subscribe", {

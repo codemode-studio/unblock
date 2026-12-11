@@ -48,7 +48,8 @@ const CEILINGS = {
   "big tool output on the thread": { items: 28, bytes: 38_500 },
   "agent's MCP tools": { bytes: 32_400, tools: 56 },
   "kernel.hello": { bytes: 300 },
-  "command.list": { bytes: 750_000 },
+  "command.list": { bytes: 25_800 },
+  "command.list with input schemas": { bytes: 44_700 },
 } satisfies Record<string, Measured>;
 
 type Scenario = keyof typeof CEILINGS;
@@ -489,9 +490,11 @@ describe("what the kernel sends stays within its budget", () => {
         const client = yield* KernelClient.KernelClient;
         const hello = yield* client["kernel.hello"]({ protocol: PROTOCOL_VERSION });
         const commands = yield* client["command.list"]();
+        const withInputs = yield* client["command.list"]({ schemas: "input" });
         return [
           ...violations("kernel.hello", { bytes: bytesOf(hello) }),
           ...violations("command.list", { bytes: bytesOf(commands) }),
+          ...violations("command.list with input schemas", { bytes: bytesOf(withInputs) }),
         ];
       }),
     );

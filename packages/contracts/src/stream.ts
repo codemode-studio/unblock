@@ -22,6 +22,13 @@ export const StreamDescriptor = Schema.Struct({
 });
 export type StreamDescriptor = typeof StreamDescriptor.Type;
 
+export const StreamEntry = Schema.Struct({
+  ...StreamDescriptor.fields,
+  input: Schema.optional(Schema.Unknown),
+  item: Schema.optional(Schema.Unknown),
+});
+export type StreamEntry = typeof StreamEntry.Type;
+
 export const StreamSubscription = Schema.Struct({
   id: Schema.String,
   input: Schema.Unknown,
