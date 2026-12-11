@@ -521,10 +521,11 @@ export const runOnKernel = async (context: Context) => {
             Effect.gen(function* () {
               const client = yield* KernelClient.KernelClient;
               const sidebar: number[] = [];
+              const resume: number[] = [];
               const list: number[] = [];
               const read: number[] = [];
               const history: number[] = [];
-              const bytes = { sidebar: 0, list: 0, read: 0, history: 0 };
+              const bytes = { sidebar: 0, resume: 0, list: 0, read: 0, history: 0 };
               for (let n = 0; n < sizes.fleetReads; n++) {
                 const snapshot = yield* elapsed(
                   client["stream.subscribe"]({ id: "threads.sidebar", input: {} }).pipe(
@@ -533,6 +534,16 @@ export const runOnKernel = async (context: Context) => {
                 );
                 sidebar.push(snapshot.ms);
                 bytes.sidebar = bytesOf(Option.getOrUndefined(snapshot.value));
+                const after = Option.getOrUndefined(snapshot.value)?.sequence;
+                const resumed = yield* elapsed(
+                  client["stream.subscribe"]({
+                    id: "threads.sidebar",
+                    input: {},
+                    ...(after === undefined ? {} : { after }),
+                  }).pipe(Stream.runHead),
+                );
+                resume.push(resumed.ms);
+                bytes.resume = bytesOf(Option.getOrUndefined(resumed.value));
                 const listed = yield* elapsed(askRaw("threads.list", {}));
                 list.push(listed.ms);
                 bytes.list = bytesOf(listed.value);
@@ -547,6 +558,8 @@ export const runOnKernel = async (context: Context) => {
                 "fleet.setupMs": setup.ms,
                 "fleet.sidebarMs": median(sidebar),
                 "fleet.sidebarBytes": bytes.sidebar,
+                "fleet.sidebarResumeMs": median(resume),
+                "fleet.sidebarResumeBytes": bytes.resume,
                 "fleet.listMs": median(list),
                 "fleet.listBytes": bytes.list,
                 "fleet.readMs": median(read),

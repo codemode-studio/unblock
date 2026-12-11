@@ -299,21 +299,32 @@ const snapshotOf = (
 /** The sidebar over shell items a test offers, collecting what it sends. */
 const sidebarOver = (options: {
   readonly counts?: () => ReadonlyArray<{ readonly projectId: ProjectId; readonly count: number }>;
+  readonly journal?: Sidebar.Journal;
+  readonly after?: number;
 }) =>
   Effect.gen(function* () {
     const shellItems = yield* Queue.unbounded<OrchestrationV2ShellStreamItem>();
-    const out = yield* Queue.unbounded<Sidebar.Item>();
-    yield* Sidebar.fromShell(Stream.fromQueue(shellItems), {
-      environmentId,
-      countOlderSettled: () => Effect.sync(() => options.counts?.() ?? []),
-    }).pipe(
-      Stream.runForEach(({ item }) => Queue.offer(out, item)),
+    const out = yield* Queue.unbounded<{
+      readonly sequence: number;
+      readonly item: Sidebar.Item;
+    }>();
+    yield* Sidebar.fromShell(
+      Stream.fromQueue(shellItems),
+      {
+        environmentId,
+        countOlderSettled: () => Effect.sync(() => options.counts?.() ?? []),
+        journal: options.journal ?? (yield* Sidebar.makeJournal),
+      },
+      options.after,
+    ).pipe(
+      Stream.runForEach((sequenced) => Queue.offer(out, sequenced)),
       Effect.forkScoped,
     );
     const offer = (item: OrchestrationV2ShellStreamItem) => Queue.offer(shellItems, item);
-    const take = Queue.take(out);
+    const takeSequenced = Queue.take(out);
+    const take = Effect.map(takeSequenced, ({ item }) => item);
     const idle = Effect.map(Queue.poll(out), (next) => next._tag === "None");
-    return { offer, take, idle };
+    return { offer, take, takeSequenced, idle };
   });
 
 const updated = (
@@ -473,5 +484,173 @@ describe("the sidebar's changes", () => {
         },
       );
     }).pipe(Effect.scoped),
+  );
+});
+
+interface Client {
+  readonly rows: ReadonlyMap<string, Row>;
+  readonly projects: ReadonlyMap<string, Sidebar.Project>;
+  readonly olderSettled: ReadonlyArray<unknown>;
+}
+
+const fold = (client: Client, item: Sidebar.Item): Client => {
+  const nextRows = new Map(client.rows);
+  const nextProjects = new Map(client.projects);
+  switch (item.kind) {
+    case "snapshot":
+      return {
+        rows: new Map(item.rows.map((row) => [row.threadId, row])),
+        projects: new Map(item.projects.map((entry) => [entry.id, entry])),
+        olderSettled: item.olderSettled,
+      };
+    case "row.updated":
+      nextRows.set(item.row.threadId, item.row);
+      break;
+    case "row.removed":
+      nextRows.delete(item.threadId);
+      break;
+    case "project.updated":
+      nextProjects.set(item.project.id, item.project);
+      break;
+    case "project.removed":
+      nextProjects.delete(item.projectId);
+      break;
+    case "olderSettled":
+      return { rows: nextRows, projects: nextProjects, olderSettled: item.olderSettled };
+    case "resumed":
+      break;
+  }
+  return { rows: nextRows, projects: nextProjects, olderSettled: client.olderSettled };
+};
+
+const comparable = (client: Client) => ({
+  rows: [...client.rows.entries()].toSorted(([left], [right]) => left.localeCompare(right)),
+  projects: [...client.projects.entries()].toSorted(([left], [right]) => left.localeCompare(right)),
+  olderSettled: client.olderSettled,
+});
+
+describe("resuming the sidebar", () => {
+  it.effect(
+    "brings a client resuming from any sequence it saw to the rows a new subscriber gets, and sends one that is current only resumed",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(nowMs);
+        const journal = yield* Sidebar.makeJournal;
+        const inB = { projectId: ProjectId.make("project-b") };
+        const liveCounts = [{ projectId: ProjectId.make("project-a"), count: 1 }];
+        const latestCounts = [{ projectId: ProjectId.make("project-a"), count: 2 }];
+        const shells = new Map(
+          [
+            shell("plain"),
+            shell("napping", { snoozedUntil: minutes(30), snoozedAt: at(NOW) }),
+            shell("old", {
+              settledOverride: "settled",
+              settledAt: at("2026-05-10T00:00:00.000Z"),
+            }),
+            shell("elsewhere", inB),
+            shell("marker"),
+          ].map((entry) => [entry.id as string, entry]),
+        );
+        const projects = [project("project-a"), project("project-b"), project("project-c")];
+        const snapshotNow = (before: string) =>
+          snapshotOf([...shells.values()], projects, { before });
+
+        const live = yield* sidebarOver({ journal, counts: () => liveCounts });
+        let client: Client = { rows: new Map(), projects: new Map(), olderSettled: [] };
+        const points: Array<{ sequence: number; client: Client; batchEnd: boolean }> = [];
+        const takeUntil = (done: (item: Sidebar.Item) => boolean) =>
+          Effect.gen(function* () {
+            while (true) {
+              const { sequence, item } = yield* live.takeSequenced;
+              client = fold(client, item);
+              points.push({ sequence, client, batchEnd: done(item) });
+              if (done(item)) return;
+            }
+          });
+        let sequence = 1;
+        let marks = 0;
+        const change = (thread: OrchestrationV2ThreadShell) =>
+          Effect.gen(function* () {
+            shells.set(thread.id, thread);
+            yield* live.offer(updated(++sequence, thread));
+            const title = `marker ${++marks}`;
+            const marker = shell("marker", { title });
+            shells.set("marker", marker);
+            yield* live.offer(updated(++sequence, marker));
+            yield* takeUntil((item) => item.kind === "row.updated" && item.row.title === title);
+          });
+
+        yield* live.offer(snapshotNow("2026-05-20T00:00:00.000Z"));
+        yield* takeUntil((item) => item.kind === "snapshot");
+        yield* change(shell("plain", { title: "Renamed" }));
+        yield* change(shell("plain", { title: "Renamed", pinnedAt: at(NOW) }));
+        yield* change(shell("fresh", { projectId: ProjectId.make("project-c") }));
+        yield* change(
+          shell("settled-late", {
+            settledOverride: "settled",
+            settledAt: at("2026-05-22T00:00:00.000Z"),
+          }),
+        );
+        yield* TestClock.adjust("30 minutes");
+        yield* takeUntil(
+          (item) =>
+            item.kind === "row.updated" &&
+            item.row.threadId === "napping" &&
+            item.row.section === "active",
+        );
+        shells.delete("elsewhere");
+        yield* live.offer({
+          kind: "thread.removed",
+          location: "active",
+          sequence: ++sequence,
+          threadId: ThreadId.make("elsewhere"),
+        });
+        yield* change(shell("fresh", { projectId: ProjectId.make("project-c"), title: "Fresh" }));
+
+        const latest = snapshotNow("2026-05-25T00:00:00.000Z");
+        const fresh = yield* sidebarOver({ journal, counts: () => latestCounts });
+        yield* fresh.offer(latest);
+        const expected = comparable(
+          fold({ rows: new Map(), projects: new Map(), olderSettled: [] }, yield* fresh.take),
+        );
+
+        const resumes = yield* Effect.forEach(points, (point) =>
+          Effect.gen(function* () {
+            const resumed = yield* sidebarOver({
+              journal,
+              after: point.sequence,
+              counts: () => latestCounts,
+            });
+            yield* resumed.offer(latest);
+            const items: Array<Sidebar.Item> = [];
+            let folded = point.client;
+            while (items.at(-1)?.kind !== "resumed" && items.at(-1)?.kind !== "snapshot") {
+              const item = yield* resumed.take;
+              items.push(item);
+              folded = fold(folded, item);
+            }
+            return { point, items, folded: comparable(folded) };
+          }),
+        );
+
+        assert.isAbove(resumes.length, 10);
+        for (const { folded } of resumes) assert.deepStrictEqual(folded, expected);
+        assert.deepStrictEqual(
+          resumes.flatMap(({ point, items }) =>
+            point.batchEnd && items.some((item) => item.kind === "snapshot")
+              ? [point.sequence]
+              : [],
+          ),
+          [],
+        );
+
+        const current = yield* sidebarOver({
+          journal,
+          after: points.at(-1)!.sequence,
+          counts: () => liveCounts,
+        });
+        yield* current.offer(snapshotNow("2026-05-20T00:00:00.000Z"));
+        assert.deepStrictEqual(yield* current.take, { kind: "resumed" });
+      }).pipe(Effect.scoped),
   );
 });

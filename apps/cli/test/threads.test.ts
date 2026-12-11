@@ -3107,7 +3107,7 @@ describe("a thread in a Git repository", () => {
   );
 
   it(
-    "keeps a sidebar row per thread, in its section, moved by one change each, and resumed after a sequence starts from a snapshot holding a change made while no one was subscribed",
+    "keeps a sidebar row per thread, in its section, moved by one change each, and resumed after a sequence sends only the row changed while no one was subscribed",
     SLOW,
     async () => {
       const sidebarFolder = NodePath.join(home, "sidebar");
@@ -3187,7 +3187,7 @@ describe("a thread in a Git repository", () => {
 
           yield* invoke("threads.pin", { threadId });
           const resumed = yield* follow("threads.sidebar", {}, subscribed.last);
-          const { item: resumedFirst } = yield* resumed.next;
+          const caughtUp = yield* resumed.waitFor((item) => item.kind === "resumed");
 
           yield* invoke("threads.delete", { threadId });
           const removed = yield* resumed.waitFor(
@@ -3195,10 +3195,9 @@ describe("a thread in a Git repository", () => {
           );
           return {
             ...subscribed.seen,
-            resumed: {
-              kind: resumedFirst.kind,
-              section: resumedFirst.rows?.find((row) => row.threadId === threadId)?.section,
-            },
+            resumed: resumed.seen
+              .slice(0, resumed.seen.indexOf(caughtUp) + 1)
+              .map(({ item }) => ({ kind: item.kind, section: item.row?.section })),
             removed: removed.item.kind,
           };
         }),
@@ -3220,7 +3219,10 @@ describe("a thread in a Git repository", () => {
         wakesAt: true,
         settledAt: "string",
         renamed: "active",
-        resumed: { kind: "snapshot", section: "pinned" },
+        resumed: [
+          { kind: "row.updated", section: "pinned" },
+          { kind: "resumed", section: undefined },
+        ],
         removed: "row.removed",
       });
     },

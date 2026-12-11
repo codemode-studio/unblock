@@ -44,19 +44,56 @@ export const Item = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("project.updated"), project: Project }),
   Schema.Struct({ kind: Schema.Literal("project.removed"), projectId: ProjectId }),
   Schema.Struct({ kind: Schema.Literal("olderSettled"), olderSettled: OlderSettled }),
+  Schema.Struct({ kind: Schema.Literal("resumed") }).annotate({
+    description:
+      "Ends a resume: with the changes sent before it, the client's rows are current again.",
+  }),
 ]);
 export type Item = typeof Item.Type;
+
+interface State {
+  readonly rows: ReadonlyMap<string, Row>;
+  readonly projects: ReadonlyMap<string, Project>;
+  readonly olderSettled: OlderSettled;
+}
+
+/** What each subscription sent, by the sequence of its last item, so a client can resume from it. */
+export interface Journal {
+  readonly next: () => number;
+  readonly record: (sequence: number, state: State) => void;
+  readonly at: (sequence: number) => State | undefined;
+}
+
+const JOURNAL_STATES = 256;
+
+/**
+ * Sequences count up from the clock in microseconds, so a kernel that restarts never gives out
+ * one an earlier kernel gave, and a resume from a sequence it doesn't hold gets a snapshot.
+ */
+export const makeJournal = Effect.map(Clock.currentTimeMillis, (nowMs): Journal => {
+  let last = nowMs * 1000;
+  const states = new Map<number, State>();
+  return {
+    next: () => ++last,
+    record: (sequence, state) => {
+      states.set(sequence, state);
+      for (const oldest of states.keys()) {
+        if (states.size <= JOURNAL_STATES) break;
+        states.delete(oldest);
+      }
+    },
+    at: (sequence) => states.get(sequence),
+  };
+});
 
 export interface Sources<E> {
   readonly environmentId: EnvironmentId;
   /** The settled threads older than `before`, counted per project. */
   readonly countOlderSettled: (before: string) => Effect.Effect<OlderSettled, E>;
+  readonly journal: Journal;
 }
 
-interface View {
-  readonly rows: ReadonlyMap<string, Row>;
-  readonly projects: ReadonlyMap<string, Project>;
-}
+type View = Omit<State, "olderSettled">;
 
 type Source =
   | { readonly kind: "shell"; readonly item: OrchestrationV2ShellStreamItem }
@@ -72,13 +109,49 @@ const projectOf = (project: OrchestrationProjectShell): Project => ({
   ...(project.projectIcon === undefined ? {} : { projectIcon: project.projectIcon }),
 });
 
+/** The items that turn `from` into `to`, and `to` keeping `from`'s rows where they are the same. */
+const diff = (from: State, to: State) => {
+  const items: Array<Item> = [];
+  const keptRows = new Map<string, Row>();
+  const keptProjects = new Map<string, Project>();
+  for (const [id, project] of to.projects) {
+    const before = from.projects.get(id);
+    const kept = before !== undefined && same(before, project);
+    keptProjects.set(id, kept ? before : project);
+    if (!kept) items.push({ kind: "project.updated", project });
+  }
+  for (const [id, row] of to.rows) {
+    const before = from.rows.get(id);
+    const kept = before !== undefined && same(before, row);
+    keptRows.set(id, kept ? before : row);
+    if (!kept) items.push({ kind: "row.updated", row });
+  }
+  for (const id of from.rows.keys()) {
+    if (!to.rows.has(id)) items.push({ kind: "row.removed", threadId: ThreadId.make(id) });
+  }
+  for (const id of from.projects.keys()) {
+    if (!to.projects.has(id)) {
+      items.push({ kind: "project.removed", projectId: ProjectId.make(id) });
+    }
+  }
+  if (!same(from.olderSettled, to.olderSettled)) {
+    items.push({ kind: "olderSettled", olderSettled: to.olderSettled });
+  }
+  return {
+    items,
+    state: { rows: keptRows, projects: keptProjects, olderSettled: to.olderSettled },
+  };
+};
+
 /**
  * The sidebar over the shell's items: a snapshot, then each row, project and count that
- * changed, also when a snooze ends with nothing else happening.
+ * changed, also when a snooze ends with nothing else happening. A client resuming `after` a
+ * sequence the journal holds gets what changed since then and `resumed` in place of the snapshot.
  */
 export const fromShell = <E, R, CountE>(
   shellItems: Stream.Stream<OrchestrationV2ShellStreamItem, E, R>,
   sources: Sources<CountE>,
+  resumeAfter?: number,
 ): Stream.Stream<UnblockStream.Sequenced<Item>, E | CountE, R> =>
   Stream.unwrap(
     Effect.gen(function* () {
@@ -88,16 +161,12 @@ export const fromShell = <E, R, CountE>(
       const projects = new Map<string, OrchestrationProjectShell>();
       let cut: { readonly before: string; readonly beforeMs: number } | undefined;
       let counts: OlderSettled = [];
-      let shownRows: View["rows"] = new Map();
-      let shownProjects: View["projects"] = new Map();
-      let sequence = 0;
+      let shown = resumeAfter === undefined ? undefined : sources.journal.at(resumeAfter);
+      let resuming = shown !== undefined;
 
       const recount = Effect.gen(function* () {
-        if (cut === undefined) return false;
-        const next = yield* sources.countOlderSettled(cut.before);
-        const changed = !same(next, counts);
-        counts = next;
-        return changed;
+        if (cut === undefined) return;
+        counts = yield* sources.countOlderSettled(cut.before);
       });
 
       const isOlder = (shell: OrchestrationV2ThreadShell, nowMs: number) =>
@@ -136,31 +205,30 @@ export const fromShell = <E, R, CountE>(
         };
       });
 
-      const changes = (next: View, countsChanged: boolean): ReadonlyArray<Item> => {
-        const items: Array<Item> = [];
-        for (const [id, project] of next.projects) {
-          if (!same(shownProjects.get(id), project))
-            items.push({ kind: "project.updated", project });
-        }
-        for (const [id, row] of next.rows) {
-          if (!same(shownRows.get(id), row)) items.push({ kind: "row.updated", row });
-        }
-        for (const id of shownRows.keys()) {
-          if (!next.rows.has(id)) items.push({ kind: "row.removed", threadId: ThreadId.make(id) });
-        }
-        for (const id of shownProjects.keys()) {
-          if (!next.projects.has(id)) {
-            items.push({ kind: "project.removed", projectId: ProjectId.make(id) });
-          }
-        }
-        if (countsChanged) items.push({ kind: "olderSettled", olderSettled: counts });
-        return items;
+      const send = (items: ReadonlyArray<Item>, state: State) => {
+        shown = state;
+        const sequenced = items.map((item) => ({ sequence: sources.journal.next(), item }));
+        const last = sequenced.at(-1);
+        if (last !== undefined) sources.journal.record(last.sequence, state);
+        return sequenced;
       };
 
-      const show = (next: View) => {
-        shownRows = next.rows;
-        shownProjects = next.projects;
-      };
+      const sendChanges = Effect.gen(function* () {
+        const next: State = { ...(yield* view), olderSettled: counts };
+        if (shown === undefined) {
+          const snapshot: Item = {
+            kind: "snapshot",
+            rows: [...next.rows.values()],
+            projects: [...next.projects.values()],
+            olderSettled: next.olderSettled,
+          };
+          return send([snapshot], next);
+        }
+        const { items, state } = diff(shown, next);
+        if (!resuming) return send(items, state);
+        resuming = false;
+        return send([...items, { kind: "resumed" }], state);
+      });
 
       const counted = (shell: OrchestrationV2ThreadShell) =>
         cut !== undefined && isOlderSettledThreadShell(shell, cut.beforeMs);
@@ -179,7 +247,6 @@ export const fromShell = <E, R, CountE>(
       const step = Effect.fnUntraced(function* (source: Source) {
         if (source.kind === "shell" && source.item.kind === "snapshot") {
           const snapshot = source.item.snapshot;
-          sequence = snapshot.snapshotSequence;
           shells.clear();
           projects.clear();
           for (const thread of snapshot.threads) shells.set(thread.id, thread);
@@ -193,30 +260,21 @@ export const fromShell = <E, R, CountE>(
                 };
           counts = [];
           yield* recount;
-          const next = yield* view;
-          show(next);
-          const item: Item = {
-            kind: "snapshot",
-            rows: [...next.rows.values()],
-            projects: [...next.projects.values()],
-            olderSettled: counts,
-          };
-          return [{ sequence, item }];
+          return yield* sendChanges;
         }
-        let countsChanged = false;
         if (source.kind === "shell") {
           const item = source.item;
           switch (item.kind) {
             case "thread.updated": {
               const before = shells.get(item.thread.id);
               shells.set(item.thread.id, item.thread);
-              if (mayChangeCounts(before, item.thread)) countsChanged = yield* recount;
+              if (mayChangeCounts(before, item.thread)) yield* recount;
               break;
             }
             case "thread.removed": {
               const removed = shells.get(item.threadId);
               shells.delete(item.threadId);
-              if (mayChangeCounts(removed, undefined)) countsChanged = yield* recount;
+              if (mayChangeCounts(removed, undefined)) yield* recount;
               break;
             }
             case "project.updated":
@@ -228,12 +286,8 @@ export const fromShell = <E, R, CountE>(
             default:
               return [];
           }
-          sequence = item.sequence;
         }
-        const next = yield* view;
-        const items = changes(next, countsChanged);
-        show(next);
-        return items.map((item) => ({ sequence, item }));
+        return yield* sendChanges;
       });
 
       return Stream.merge(

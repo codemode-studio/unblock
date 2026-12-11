@@ -1210,9 +1210,16 @@ from the first:
   user and why, unread, woke, working with `workingSince`, `updatedAt`,
   `wakesAt`, `settledAt` and the facts a hover card shows. The kernel keeps
   one timer, on its clock, for the next snooze to end; ages and elapsed times
-  are the client's to compute from `updatedAt` and `workingSince`. A link
-  below full access sees its own rows, projects and counts. Resuming sends a
-  new snapshot, as the list is derived and the kernel keeps no history of it.
+  are the client's to compute from `updatedAt` and `workingSince`. Every
+  caller, a link's included, sees the same rows. The sidebar's sequences are
+  its own: each subscription numbers its items from one counter that starts
+  at the clock in microseconds, and the kernel keeps, for the last 256
+  batches it sent, the rows, projects and counts the client held after each.
+  A client resuming after one of those gets the difference between that and
+  a fresh computation, then `resumed`: a client that missed nothing gets
+  `resumed` alone, about 50 bytes, where a snapshot of 48 threads is 17 KB.
+  A sequence the kernel no longer holds (older, from inside a batch, or from
+  before a restart) gets a snapshot.
 - **The shell stream** carries upstream's thread shells: a snapshot of active
   threads, then `thread.updated`, `thread.patched` and `thread.removed`. The
   snapshot is upstream's bounded one (`omitOlderSettled`): it keeps the 25 most recently
@@ -2986,7 +2993,7 @@ warns when it was busy. Timing is never asserted in the test suite; bytes and
 counts are. `apps/cli/test/budgets.test.ts`, after T3 Code's wire and transfer
 budgets, builds fixed situations on a real kernel with the scripted agent and
 holds what a client receives to one table of ceilings: bytes of the sidebar's
-snapshot and of one change, items and bytes of a turn on `threads.thread`,
+snapshot, of one change and of a resume with nothing changed (no rows), items and bytes of a turn on `threads.thread`,
 plain and with 200 and 2,000 streamed deltas, `threads.read` of a thread at 30
 and at 60 turns under one ceiling, a history page, what a 200 KB tool output
 adds to the lists and the thread, a thread's MCP tools, `kernel.hello` and
@@ -3011,7 +3018,8 @@ agent, startup (the second start in a home, its compile cache warm; the first
 is printed as information), `kernel.status` on one connection and on a new one each time,
 `un run` as a process, listing MCP tools as a thread's agent, starting threads
 in a folder and in a worktree, scripted turns, a burst of 2,000 text deltas
-watched on `threads.thread` and `threads.sidebar`, the first sidebar snapshot,
+watched on `threads.thread` and `threads.sidebar`, the first sidebar snapshot and a
+resume from it,
 `threads.list`, `threads.read` and a history page over a fleet of settled
 threads and one long one, the idle kernel's memory, CPU and event-loop delay,
 and `kernel.status` and `machines.call` between two kernels over the channel.
@@ -3022,6 +3030,10 @@ Invariants we hold, each with the code that holds it:
   a row limit (`THREAD_HISTORY_SNAPSHOT_ROW_LIMIT`), a `threads.history` page to
   256 KiB, and a resume replays at most `THREAD_RESUME_MAX_REPLAY_EVENTS`
   events before it sends a snapshot instead.
+- **A client that missed nothing resumes without a snapshot.**
+  `threads.shell` replays the events after its sequence (`planShellResume`),
+  and `threads.sidebar` sends the difference from the rows that client held,
+  which its journal kept (`sidebar.ts`), then `resumed`.
 - **No raw tool bodies on the wire.** Command output and file changes' bodies
   are left out of thread snapshots and events (`WireProjection.ts`); a client
   that needs them asks for them.

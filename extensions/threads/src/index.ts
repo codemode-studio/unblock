@@ -103,7 +103,7 @@ const Shell = Stream.make("threads.shell", {
 const SidebarStream = Stream.make("threads.sidebar", {
   title: "Thread list",
   description:
-    "One row per thread with its section (pinned, active, working, snoozed or settled), its orderKey there and what the row shows; the projects the rows are in; and per project how many older settled threads threads.olderSettled lists. A snapshot, then each row, project or count that changed, also when a snooze ends. Resuming with after sends a new snapshot.",
+    "One row per thread with its section (pinned, active, working, snoozed or settled), its orderKey there and what the row shows; the projects the rows are in; and per project how many older settled threads threads.olderSettled lists. A snapshot, then each row, project or count that changed, also when a snooze ends. Resuming with after sends what changed since that sequence and then resumed, or a snapshot when this kernel no longer knows that sequence.",
   input: Schema.Struct({}),
   item: Sidebar.Item,
   access: "read",
@@ -304,9 +304,10 @@ export default Extension.make({
     yield* Stream.handle(Shell, (input, { after }) => ShellStream.subscribe(input, after)).pipe(
       Effect.provideContext(services),
     );
-    yield* Stream.handle(SidebarStream, () => ShellStream.sidebar(machine)).pipe(
-      Effect.provideContext(services),
-    );
+    const sidebarJournal = yield* Sidebar.makeJournal;
+    yield* Stream.handle(SidebarStream, (_, { after }) =>
+      ShellStream.sidebar(machine, sidebarJournal, after),
+    ).pipe(Effect.provideContext(services));
     yield* Stream.handle(Thread, (input, { after }) => ThreadStream.subscribe(input, after)).pipe(
       Effect.provideContext(services),
     );

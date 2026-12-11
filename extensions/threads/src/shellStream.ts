@@ -244,19 +244,28 @@ const countOlderSettled = Effect.fnUntraced(function* (before: string) {
   })).counts;
 });
 
-export const sidebar = (environmentId: EnvironmentId) =>
+export const sidebar = (
+  environmentId: EnvironmentId,
+  journal: Sidebar.Journal,
+  after: number | undefined,
+) =>
   Stream.unwrap(
     Effect.map(Effect.context<ThreadManagementService.ThreadManagementService>(), (services) =>
-      Sidebar.fromShell(shellItems(undefined), {
-        environmentId,
-        countOlderSettled: (before) =>
-          countOlderSettled(before).pipe(
-            Effect.provideContext(services),
-            Effect.mapError(
-              () => new ShellStreamFailed({ message: "Failed to count older settled threads." }),
+      Sidebar.fromShell(
+        shellItems(undefined),
+        {
+          environmentId,
+          countOlderSettled: (before) =>
+            countOlderSettled(before).pipe(
+              Effect.provideContext(services),
+              Effect.mapError(
+                () => new ShellStreamFailed({ message: "Failed to count older settled threads." }),
+              ),
             ),
-          ),
-      }),
+          journal,
+        },
+        after,
+      ),
     ),
   );
 

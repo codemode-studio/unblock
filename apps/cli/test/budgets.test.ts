@@ -26,6 +26,7 @@ import { post } from "./httpMcp.ts";
 interface Measured {
   readonly bytes?: number;
   readonly items?: number;
+  readonly rows?: number;
   readonly tools?: number;
 }
 
@@ -37,6 +38,7 @@ const LONG_THREAD_TURNS = [30, 60] as const;
 const CEILINGS = {
   "sidebar cold": { bytes: 19_500 },
   "sidebar one change": { bytes: 650 },
+  "sidebar, nothing changed": { bytes: 100, rows: 0 },
   "thread during a plain turn": { items: 29, bytes: 39_500 },
   "thread during a 200-delta turn": { items: 32, bytes: 48_000 },
   "thread during a 2000-delta turn": { items: 32, bytes: 125_000 },
@@ -60,7 +62,7 @@ const RAISE_ON_PURPOSE = ". If you added a tool on purpose, raise the ceiling in
 
 const violations = (scenario: Scenario, observed: Measured) => {
   const ceiling: Measured = CEILINGS[scenario];
-  return (["bytes", "items", "tools"] as const).flatMap((metric) => {
+  return (["bytes", "items", "rows", "tools"] as const).flatMap((metric) => {
     const value = observed[metric];
     const limit = ceiling[metric];
     if (value === undefined || limit === undefined || value <= limit) return [];
@@ -327,39 +329,55 @@ afterAll(async () => {
 });
 
 describe("what the kernel sends stays within its budget", () => {
-  it("sends a bounded sidebar snapshot, and one small row for one change", SLOW, async () => {
-    const result = await run(
-      Effect.gen(function* () {
-        const threadIds: Array<string> = [];
-        for (let n = 0; n < FLEET.settled + FLEET.active; n++) {
-          threadIds.push(yield* createIn("fleet", `Fleet thread ${String(n).padStart(2, "0")}`));
-        }
-        for (const threadId of threadIds.slice(0, FLEET.settled)) {
-          yield* invokeRaw("threads.settle", { threadId });
-        }
-        const sidebar = yield* follow("threads.sidebar", {});
-        const [snapshot] = yield* sidebar.until(isSnapshot);
-        yield* invokeRaw("threads.rename", {
-          threadId: threadIds.at(-1),
-          title: "Fleet thread renamed",
-        });
-        const change = yield* sidebar.until(({ row }) => row?.title === "Fleet thread renamed");
-        return {
-          rows: snapshot?.item.rows?.length,
-          change: change.map(({ item }) => item.kind),
-          violations: [
-            ...violations("sidebar cold", { bytes: snapshot?.bytes ?? 0 }),
-            ...violations("sidebar one change", total(change)),
-          ],
-        };
-      }),
-    );
-    expect(result).toEqual({
-      rows: SIDEBAR_SNAPSHOT_ROWS,
-      change: ["row.updated"],
-      violations: [],
-    });
-  });
+  it(
+    "sends a bounded sidebar snapshot, one small row for one change, and no rows to a client that resumes with nothing changed",
+    SLOW,
+    async () => {
+      const result = await run(
+        Effect.gen(function* () {
+          const threadIds: Array<string> = [];
+          for (let n = 0; n < FLEET.settled + FLEET.active; n++) {
+            threadIds.push(yield* createIn("fleet", `Fleet thread ${String(n).padStart(2, "0")}`));
+          }
+          for (const threadId of threadIds.slice(0, FLEET.settled)) {
+            yield* invokeRaw("threads.settle", { threadId });
+          }
+          const sidebar = yield* follow("threads.sidebar", {});
+          const [snapshot] = yield* sidebar.until(isSnapshot);
+          yield* invokeRaw("threads.rename", {
+            threadId: threadIds.at(-1),
+            title: "Fleet thread renamed",
+          });
+          const change = yield* sidebar.until(({ row }) => row?.title === "Fleet thread renamed");
+          const resumed = yield* follow("threads.sidebar", {}, change.at(-1)?.sequence);
+          const resume = yield* resumed.until(
+            (item) => item.kind === "resumed" || isSnapshot(item),
+          );
+          return {
+            rows: snapshot?.item.rows?.length,
+            change: change.map(({ item }) => item.kind),
+            violations: [
+              ...violations("sidebar cold", { bytes: snapshot?.bytes ?? 0 }),
+              ...violations("sidebar one change", total(change)),
+              ...violations("sidebar, nothing changed", {
+                bytes: total(resume).bytes,
+                rows: resume.reduce(
+                  (sum, { item }) =>
+                    sum + (item.rows?.length ?? 0) + (item.row === undefined ? 0 : 1),
+                  0,
+                ),
+              }),
+            ],
+          };
+        }),
+      );
+      expect(result).toEqual({
+        rows: SIDEBAR_SNAPSHOT_ROWS,
+        change: ["row.updated"],
+        violations: [],
+      });
+    },
+  );
 
   it(
     "sends a turn in a few items, and a streamed answer in far fewer items than deltas",
