@@ -945,8 +945,8 @@ Upstream's own tests for the ported files run beside it.
   defines `threads/provider`. Its commands are `threads.create`, `send`,
   `interrupt`, `respond`, `list`, `olderSettled`, `read`, `get`, `history`,
   `providers`, `setModel`, `setAccessMode`, `branches`, `browse`, `diff`,
-  `rollback`, `settle`, `unsettle`, `pin`, `unpin`, `reorder`, `snooze`,
-  `unsnooze`, `rename`, `visit`, `markUnread`, `delete`, `worktrees`,
+  `rollback`, `settle`, `unsettle`, `setAutoSettle`, `pin`, `unpin`, `reorder`,
+  `snooze`, `unsnooze`, `rename`, `visit`, `markUnread`, `delete`, `worktrees`,
   `removeWorktree`, `handoffOptions`, `handoff`, `handoffCancel` and `adopt`,
   and the link-only `importTargets`, `uploadBegin`, `uploadChunk`,
   `uploadFinish`, `uploadCancel`, `import` and `importCancel` (see Continuing
@@ -1079,6 +1079,17 @@ Upstream's own tests for the ported files run beside it.
   `settled` or `settledAt` is set), and with `settled` the settled ones;
   `threads.read` says `settled`, and `threads.get` and `threads.shell` carry
   upstream's fields.
+- A thread also settles by itself after `threads.autoSettleAfterDays` days
+  without activity (1 to 90, default 7, 0 turns it off): the runtime runs
+  upstream's `ThreadSettlementService`, which sweeps each minute, after each
+  run, and when the setting changes, and dispatches `thread.auto-settle` by
+  upstream's rule, so a pinned or snoozed thread, one that runs, waits for an
+  answer or has a message queued behind its run, and one whose
+  `threads.setAutoSettle` (`thread.auto-settle.set`, with settle's checks) is
+  off stay where they are. It settles a moved thread, which only reads here,
+  as upstream does. Its pull request half reads no code host yet (the stand-ins
+  find no pull request and no merge), and its settle scripts never run: the
+  runtime's `ProjectSetupScriptRunner` is a stand-in that reports no script.
 - The rest of a thread's place in the sidebar is upstream's too, one command
   each in `extensions/threads/src/lifecycle.ts` beside settle: `threads.pin`
   (with an optional `orderKey`) and `unpin`, `threads.reorder` with section
@@ -1218,8 +1229,10 @@ from the first:
   good with its worktree and branch. A thread that
   needs the user returns to active.
   Snooze lasts until a time, and ends early when the thread needs an answer or
-  fails. A thread settles by hand, after seven idle days, or when its pull
-  request merges or closes.
+  fails. A thread settles by hand, or by itself after
+  `threads.autoSettleAfterDays` idle days. Settling when its pull request
+  merges or closes waits for code hosts, and running a project's settle
+  script in its worktree waits until the fence covers it.
 - **Budgets** are T3 Code's: bounded snapshots and history pages, no raw tool
   output in snapshots, live command output on its own stream.
 
