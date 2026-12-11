@@ -328,9 +328,18 @@ describe("Remote", () => {
           input: {},
           caller: { level: "auto" },
         }).pipe(Effect.flip);
-        const listedNarrowed = yield* (yield* (yield* redeemAt("auto", { kind: "link" })).client)[
-          "command.list"
-        ]();
+        const fencedClient = yield* (yield* redeemAt("auto", { kind: "link" })).client;
+        const listedNarrowed = yield* fencedClient["command.list"]();
+        const fencedKernel = yield* Effect.all([
+          Effect.flip(fencedClient["extension.list"]()),
+          Effect.flip(Stream.runDrain(fencedClient["extension.watch"]())),
+          Effect.flip(fencedClient["kernel.status"]()),
+        ]);
+        const kernelAtFull = yield* Effect.all([
+          client["extension.list"](),
+          Stream.runDrain(client["extension.watch"]()),
+          client["kernel.status"](),
+        ]);
         const listedAtFull = yield* client["command.list"]();
         const listedSentNarrower = yield* client["command.list"]({ caller: { level: "auto" } });
 
@@ -346,17 +355,26 @@ describe("Remote", () => {
 
         const device = yield* redeemAt("full-access");
         yield* device.reply();
-        const forged = yield* (yield* device.client)["command.invoke"]({
+        const deviceClient = yield* device.client;
+        const forged = yield* deviceClient["command.invoke"]({
           id: "echo.caller",
           input: {},
           caller: { level: "full-access", origin: { link: newKey(), label: "elsewhere" } },
         });
+        const kernelForDevice = yield* Effect.all([
+          deviceClient["extension.list"](),
+          Stream.runDrain(deviceClient["extension.watch"]()),
+          deviceClient["kernel.status"](),
+        ]);
         return {
           accepted,
           key: link.key,
           asLink: callerFrom(asLink),
           narrowed: narrowed._tag,
           listedNarrowed: listedNarrowed.map((command) => command.id),
+          fencedKernel: fencedKernel.map((refusal) => refusal.message),
+          kernelAtFull,
+          kernelForDevice,
           listedAtFull: listedAtFull.map((command) => command.id).toSorted(),
           listedSentNarrower: listedSentNarrower.map((command) => command.id),
           asAgent: callerFrom(asAgent),
@@ -377,6 +395,15 @@ describe("Remote", () => {
     });
     expect(result.narrowed).toBe("CommandFenced");
     expect(result.listedNarrowed).toEqual([]);
+    expect(result.fencedKernel).toEqual(
+      ["extension.list", "extension.watch", "kernel.status"].map(
+        (id) =>
+          `${id} isn't open to work that came from laptop through a link below full access. Its owner can run it on the machine this ran on.`,
+      ),
+    );
+    const kernelAnswers = [[], undefined, { version: "0.0.0", pid: 1, startedAt: 0 }];
+    expect(result.kernelAtFull).toEqual(kernelAnswers);
+    expect(result.kernelForDevice).toEqual(kernelAnswers);
     expect(result.listedAtFull).toEqual(["echo.caller", "echo.hold", "echo.write"]);
     expect(result.listedSentNarrower).toEqual([]);
     expect(result.asAgent).toEqual({ who: "agent", level: "full-access", device: result.agentKey });

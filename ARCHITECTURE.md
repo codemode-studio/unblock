@@ -1634,7 +1634,9 @@ Later it carries delegation and handoff.
   fence follows the call's own level, so A's thread agent at
   `auto-accept-edits` stays fenced over a full-access link while A's person
   at full access is not. `command.list` and MCP `tools/list` show a fenced
-  caller only what it may call.
+  caller only what it may call. A link connection below full access also
+  gets `CommandFenced` for `extension.list`, `extension.watch` and
+  `kernel.status`.
 - **What `threads` opts in.** Every `threads` command and both streams accept
   links. A fenced caller sees and changes only threads its own link started
   (`linkOrigin.sessionId` is the link device's key), reads included. It

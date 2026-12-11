@@ -1,4 +1,5 @@
-import type { Caller } from "@unblock/contracts/caller";
+import { type Caller, fenced } from "@unblock/contracts/caller";
+import { CommandFenced } from "@unblock/contracts/command";
 import { ConnectionBusy, StopRefused } from "@unblock/contracts/kernel";
 import { KernelRpcs } from "@unblock/contracts/rpc";
 import * as Context from "effect/Context";
@@ -122,9 +123,22 @@ const handlersFor = (ceiling: Caller, limits?: Limits) =>
           const stream = streams.subscribe(subscription, narrowed(ceiling, caller));
           return limits === undefined ? stream : opened(limits, stream);
         },
-        "extension.list": () => host.list,
-        "extension.watch": () => (limits === undefined ? host.watch : opened(limits, host.watch)),
-        "kernel.status": () => process.info,
+        "extension.list": () =>
+          fenced(ceiling)
+            ? Effect.fail(new CommandFenced({ id: "extension.list", link: ceiling.origin.label }))
+            : host.list,
+        "extension.watch": () => {
+          if (fenced(ceiling)) {
+            return Stream.fail(
+              new CommandFenced({ id: "extension.watch", link: ceiling.origin.label }),
+            );
+          }
+          return limits === undefined ? host.watch : opened(limits, host.watch);
+        },
+        "kernel.status": () =>
+          fenced(ceiling)
+            ? Effect.fail(new CommandFenced({ id: "kernel.status", link: ceiling.origin.label }))
+            : process.info,
         "kernel.stop": ({ caller }) => {
           const reason = stopRefusal(ceiling, narrowed(ceiling, caller));
           return reason === undefined ? process.stop : Effect.fail(new StopRefused({ reason }));

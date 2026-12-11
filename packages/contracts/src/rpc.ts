@@ -4,7 +4,7 @@ import * as RpcGroup from "effect/rpc/RpcGroup";
 import * as RpcSerialization from "effect/rpc/RpcSerialization";
 
 import { Caller } from "./caller.ts";
-import { CommandDescriptor, CommandError, CommandInvocation } from "./command.ts";
+import { CommandDescriptor, CommandError, CommandFenced, CommandInvocation } from "./command.ts";
 import { ExtensionEvent, ExtensionStatus } from "./extension.ts";
 import { ConnectionBusy, KernelInfo, KernelStop, StopRefused } from "./kernel.ts";
 import { StreamError, StreamItem, StreamSubscription } from "./stream.ts";
@@ -25,9 +25,13 @@ export class KernelRpcs extends RpcGroup.make(
     error: Schema.Union([StreamError, ConnectionBusy]),
     stream: true,
   }),
-  Rpc.make("extension.list", { success: Schema.Array(ExtensionStatus) }),
-  Rpc.make("extension.watch", { success: ExtensionEvent, error: ConnectionBusy, stream: true }),
-  Rpc.make("kernel.status", { success: KernelInfo }),
+  Rpc.make("extension.list", { success: Schema.Array(ExtensionStatus), error: CommandFenced }),
+  Rpc.make("extension.watch", {
+    success: ExtensionEvent,
+    error: Schema.Union([CommandFenced, ConnectionBusy]),
+    stream: true,
+  }),
+  Rpc.make("kernel.status", { success: KernelInfo, error: CommandFenced }),
   Rpc.make("kernel.stop", { payload: KernelStop, error: StopRefused }),
 ) {}
 
