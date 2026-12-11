@@ -1063,7 +1063,18 @@ export const register = Effect.fnUntraced(function* (
       const thread = yield* mayDrive(caller, threadId, "deleting it");
       const planRemoval = workspaces.planRemoval({ threadId, discardChanges });
       const owned = (yield* workspaces.ownsWorktree(thread)) ? yield* planRemoval : null;
-      const plan = owned !== null && (yield* stopRuns(thread)) ? yield* planRemoval : owned;
+      const stopped =
+        owned === null
+          ? []
+          : yield* Effect.forEach(
+              owned.family,
+              (member) =>
+                member === threadId
+                  ? stopRuns(thread)
+                  : Effect.flatMap(threadRecord(member), stopRuns),
+              { concurrency: "unbounded" },
+            );
+      const plan = stopped.includes(true) ? yield* planRemoval : owned;
       const checkpoints =
         plan === null ? yield* workspaces.checkpoints(threadId) : plan.checkpoints;
       const { sequence } = yield* dispatch({

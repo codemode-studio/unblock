@@ -130,6 +130,8 @@ export interface PlannedRemoval {
   readonly force: boolean;
   /** Other threads that work in it, besides the thread's own children; when there are any, it stays. */
   readonly usedBy: ReadonlyArray<ThreadId>;
+  /** The thread and its live subagents and side chats, deleted with it. */
+  readonly family: ReadonlyArray<ThreadId>;
   readonly checkpoints: ThreadCheckpoints;
 }
 
@@ -840,6 +842,7 @@ export const make = Effect.gen(function* () {
         branch,
         force,
         usedBy,
+        family: [...family].map((member) => ThreadId.make(member)),
         checkpoints: { cwd, prefixes: yield* checkpointPrefixes(threadId) },
       };
     },

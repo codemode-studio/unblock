@@ -2607,6 +2607,20 @@ describe("a thread in a Git repository", () => {
           const clean = yield* createIn(scratch.repo);
           NodeFS.writeFileSync(NodePath.join(clean.worktreePath ?? "", ".env"), "TOKEN=1\n");
           const cleanDeleted = yield* deleteThread(clean.threadId);
+
+          const gone = yield* createIn(scratch.repo);
+          gitIn(
+            gone.worktreePath ?? "",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "only on its branch",
+          );
+          NodeFS.rmSync(gone.worktreePath ?? "", { recursive: true });
+          const goneCommits = yield* refusalOf(deleteThread(gone.threadId));
+          const goneKept = branches().includes(gone.branch ?? "");
+          yield* deleteThread(gone.threadId, true);
           return {
             edited,
             changes,
@@ -2617,16 +2631,20 @@ describe("a thread in a Git repository", () => {
             keptDeleted,
             clean,
             cleanDeleted,
+            gone,
+            goneCommits,
+            goneKept,
           };
         }),
       );
 
-      const { edited, kept, clean } = result;
+      const { edited, kept, clean, gone } = result;
       expect({
         ...result,
         edited: undefined,
         kept: undefined,
         clean: undefined,
+        gone: undefined,
         exists: [edited, kept, clean].map((created) =>
           NodeFS.existsSync(created.worktreePath ?? ""),
         ),
@@ -2644,6 +2662,8 @@ describe("a thread in a Git repository", () => {
         },
         keptDeleted: expect.objectContaining({ worktree: removedWorktree(kept) }),
         cleanDeleted: expect.objectContaining({ worktree: removedWorktree(clean, [".env"]) }),
+        goneCommits: `The worktree of thread ${gone.threadId} has 1 commit that no other branch or remote has, which deleting it would lose. Push them or put them on another branch, or pass discardChanges: true to delete them anyway.`,
+        goneKept: true,
         exists: [false, false, false],
         branches: ["keep", "main"],
         refs: [],
