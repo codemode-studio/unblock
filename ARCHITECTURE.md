@@ -2009,6 +2009,8 @@ B.
    written with the ported `ThreadImportService`: upstream's run-less
    imported history, then one continuation run whose prompt says the
    conversation is the other machine's account, not a decision made on B.
+   The run and that paragraph are always there; when A sends no prompt, B
+   asks the agent to continue where it left off.
    The thread is stamped with A's `linkOrigin` at the caller's capped level,
    and its mode is the lower of A's and that level. Its uploads are deleted
    once it exists.

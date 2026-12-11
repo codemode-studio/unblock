@@ -501,44 +501,54 @@ const admitted = (box: string): ThreadArrivals.Admitted => ({
   submodules: "none",
 });
 
-it.live("lands a move under the thread id the importer derives, once", () =>
-  withArrivals(({ arrivals, laptop, box }) =>
-    Effect.gen(function* () {
-      const { move, request } = yield* sent(arrivals, laptop, { branch: "un/1a2b3c4d" });
-      const arrival = {
-        link: LINK,
-        label: "fsearch",
-        level: "auto-accept-edits" as const,
-        fenced: true,
-        request,
-        admit: Effect.succeed(admitted(box)),
-      };
-      const first = yield* arrivals.importThread(arrival);
-      const again = yield* arrivals.importThread({
-        ...arrival,
-        admit: Effect.die("an existing import is answered before anything is checked"),
-      });
-      const threads = yield* ThreadManagementService.ThreadManagementService;
-      const shell = yield* threads.getThreadShell(first.threadId);
-      assert.strictEqual(
-        first.threadId,
-        ThreadArrivals.importedThreadId(LINK, "thread:on-fsearch", move),
-      );
-      assert.isTrue(first.created);
-      assert.isNotNull(first.runId);
-      assert.deepStrictEqual(
-        { created: again.created, threadId: again.threadId, runId: again.runId },
-        { created: false, threadId: first.threadId, runId: first.runId },
-      );
-      assert.deepStrictEqual(shell?.linkOrigin, {
-        sessionId: LINK,
-        label: "fsearch",
-        access: "auto-accept-edits",
-      });
-      assert.strictEqual(shell?.runtimeMode, "auto-accept-edits");
-      assert.strictEqual(shell?.branch, "un/1a2b3c4d");
-    }),
-  ),
+it.live(
+  "lands a move under the thread id the importer derives, once, framed as the other machine's account",
+  () =>
+    withArrivals(({ arrivals, laptop, box }) =>
+      Effect.gen(function* () {
+        const { move, request } = yield* sent(arrivals, laptop, { branch: "un/1a2b3c4d" });
+        const arrival = {
+          link: LINK,
+          label: "fsearch",
+          level: "auto-accept-edits" as const,
+          fenced: true,
+          request,
+          admit: Effect.succeed(admitted(box)),
+        };
+        const first = yield* arrivals.importThread(arrival);
+        const again = yield* arrivals.importThread({
+          ...arrival,
+          admit: Effect.die("an existing import is answered before anything is checked"),
+        });
+        const threads = yield* ThreadManagementService.ThreadManagementService;
+        const shell = yield* threads.getThreadShell(first.threadId);
+        const unprompted = yield* sent(arrivals, laptop, { branch: "un/5e6f7a8b" });
+        const { continuationPrompt: _prompt, ...withoutPrompt } = unprompted.request;
+        const bare = yield* arrivals.importThread({ ...arrival, request: withoutPrompt });
+        const opening = (yield* threads.getThreadRecords(bare.threadId, ["messages"])).messages.map(
+          (message) => message.text,
+        );
+        assert.strictEqual(
+          first.threadId,
+          ThreadArrivals.importedThreadId(LINK, "thread:on-fsearch", move),
+        );
+        assert.isTrue(first.created);
+        assert.isNotNull(first.runId);
+        assert.deepStrictEqual(
+          { created: again.created, threadId: again.threadId, runId: again.runId },
+          { created: false, threadId: first.threadId, runId: first.runId },
+        );
+        assert.deepStrictEqual(shell?.linkOrigin, {
+          sessionId: LINK,
+          label: "fsearch",
+          access: "auto-accept-edits",
+        });
+        assert.strictEqual(shell?.runtimeMode, "auto-accept-edits");
+        assert.strictEqual(shell?.branch, "un/1a2b3c4d");
+        assert.isNotNull(bare.runId);
+        assert.isTrue(opening.at(-1)?.startsWith("This thread moved here from fsearch."));
+      }),
+    ),
 );
 
 it.live("a replay starts the continuation a restart cut off", () =>
