@@ -14,6 +14,7 @@ import { resolveProjectFileBackedSetting } from "@unblock/orchestration-shared/p
 import { parseUnblockProjectFile } from "@unblock/orchestration-shared/unblockProjectFile";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -28,6 +29,8 @@ import * as VcsProcess from "../../vcs/VcsProcess.ts";
 export const MAX_HANDOFF_BUNDLE_BYTES = 50 * 1024 * 1024;
 /** The most a fenced import may write when it checks out the handed-off files. */
 export const MAX_FENCED_CHECKOUT_BYTES = 4 * 1024 * 1024 * 1024;
+/** The most files and folders a fenced import may write when it checks out the handed-off files. */
+export const MAX_FENCED_CHECKOUT_ENTRIES = 200_000;
 
 const SUBMODULE_CHECKOUT_TIMEOUT_MS = 120_000;
 const MAX_SUBMODULE_DEPTH = 16;
@@ -121,9 +124,17 @@ export class HandoffMissingBaseError extends Schema.TaggedError<HandoffMissingBa
 /** Checking out the handed-off files would write more than this machine takes. */
 export class HandoffCheckoutTooLargeError extends Schema.TaggedError<HandoffCheckoutTooLargeError>()(
   "HandoffCheckoutTooLargeError",
-  { checkoutBytes: Schema.Number, limitBytes: Schema.Number },
+  {
+    checkoutBytes: Schema.Number,
+    limitBytes: Schema.Number,
+    checkoutEntries: Schema.optional(Schema.Number),
+    limitEntries: Schema.optional(Schema.Number),
+  },
 ) {
   override get message(): string {
+    if (this.checkoutEntries !== undefined && this.limitEntries !== undefined) {
+      return `The handed-off work holds more than ${this.limitEntries} files and folders, the most this machine takes.`;
+    }
     return `The handed-off files take ${Math.ceil(this.checkoutBytes / 1024 / 1024)} MiB, over the ${Math.floor(this.limitBytes / 1024 / 1024)} MiB this machine takes.`;
   }
 }
@@ -1999,17 +2010,26 @@ const make = Effect.gen(function* () {
     repoRoot: string,
     snapshot: string,
     foldCase: boolean,
+    limits: { readonly bytes: number; readonly entries: number },
   ) {
     let bytes = 0;
+    let entries = 0;
     const seen = new Map<string, string>();
     const collisions: Array<string> = [];
-    yield* streamNullRecords(
+    const overLimit = yield* Deferred.make<void>();
+    const scan = streamNullRecords(
       repoRoot,
       ["ls-tree", "-r", "-t", "-l", "-z", "--full-tree", snapshot],
       (record) => {
+        if (Deferred.isDoneUnsafe(overLimit)) return;
+        entries += 1;
         const tab = record.indexOf("\t");
         const [, type, , size] = record.slice(0, tab).split(/ +/);
         if (type === "blob") bytes += Number(size);
+        if (bytes > limits.bytes || entries > limits.entries) {
+          Deferred.doneUnsafe(overLimit, Effect.void);
+          return;
+        }
         const entryPath = record.slice(tab + 1);
         const normalized = entryPath.normalize("NFC");
         const key = foldCase ? normalized.toLowerCase() : normalized;
@@ -2018,7 +2038,8 @@ const make = Effect.gen(function* () {
         else collisions.push(`${other} and ${entryPath}`);
       },
     );
-    return { bytes, collisions };
+    yield* Effect.raceFirst(scan, Deferred.await(overLimit));
+    return { bytes, entries, collisions };
   });
 
   const apply: HandoffGit["Service"]["apply"] = Effect.fn("HandoffGit.apply")(function* (input) {
@@ -2177,7 +2198,19 @@ const make = Effect.gen(function* () {
           (yield* git(repoRoot, ["config", "--bool", "--get", "core.ignorecase"], {
             allowNonZeroExit: true,
           })).stdout.trim() === "true";
-        const scanned = yield* scanSnapshotTree(repoRoot, input.snapshot, foldCase);
+        const entriesLimit = fenced ? MAX_FENCED_CHECKOUT_ENTRIES : Number.POSITIVE_INFINITY;
+        const scanned = yield* scanSnapshotTree(repoRoot, input.snapshot, foldCase, {
+          bytes: checkoutLimitBytes,
+          entries: entriesLimit,
+        });
+        if (scanned.entries > entriesLimit) {
+          return yield* new HandoffCheckoutTooLargeError({
+            checkoutBytes: scanned.bytes,
+            limitBytes: checkoutLimitBytes,
+            checkoutEntries: scanned.entries,
+            limitEntries: entriesLimit,
+          });
+        }
         if (scanned.bytes > checkoutLimitBytes) {
           return yield* new HandoffCheckoutTooLargeError({
             checkoutBytes: scanned.bytes,

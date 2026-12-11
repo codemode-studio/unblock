@@ -2058,7 +2058,7 @@ under `threads.linkFolders`, and:
   releases the thread on A with B's line;
 - it runs with `fetch.fsckObjects`, external filters off, no hooks, no LFS
   smudge and no new submodule URLs, refuses paths that collide on B's file
-  system, and checks out at most 4 GiB;
+  system, and checks out at most 4 GiB and 200,000 files and folders;
 - its agent folder must resolve inside the new worktree.
 
 **Adopt.** A thread that arrived over a limited link keeps its link's fence and

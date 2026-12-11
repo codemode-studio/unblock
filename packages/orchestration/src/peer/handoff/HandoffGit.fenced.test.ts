@@ -14,7 +14,7 @@ const layer = HandoffGit.layer.pipe(
   Layer.provideMerge(Layer.merge(NodeServices.layer, NodeCrypto.layer)),
 );
 
-const sh = (cwd: string, args: ReadonlyArray<string>) =>
+const sh = (cwd: string, args: ReadonlyArray<string>, stdin?: string) =>
   VcsProcess.VcsProcess.pipe(
     Effect.flatMap((processes) =>
       processes.run({
@@ -23,6 +23,7 @@ const sh = (cwd: string, args: ReadonlyArray<string>) =>
         cwd,
         args,
         allowNonZeroExit: true,
+        ...(stdin === undefined ? {} : { stdin }),
         env: {
           ...process.env,
           GIT_AUTHOR_NAME: "Test",
@@ -209,6 +210,53 @@ it.layer(layer)("a fenced handoff", (test) => {
         if (error._tag === "HandoffCheckoutTooLargeError") {
           assert.equal(error.limitBytes, 64);
           assert.isAbove(error.checkoutBytes, 64);
+        }
+      }),
+    ),
+  );
+
+  test.effect("refuses a small bundle that would write too many files", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const handoff = yield* HandoffGit.HandoffGit;
+        const { laptop, box, outDir, root } = yield* repos;
+        const tip = yield* sh(laptop, ["rev-parse", "HEAD"]);
+        let entry = `100644 blob ${yield* sh(laptop, ["hash-object", "-w", "/dev/null"])}`;
+        for (let depth = 0; depth < 3; depth += 1) {
+          const listing = Array.from({ length: 64 }, (_, index) => `${entry}\tn${index}\n`);
+          entry = `040000 tree ${yield* sh(laptop, ["mktree"], listing.join(""))}`;
+        }
+        const tipTree = yield* sh(laptop, ["ls-tree", "HEAD"]);
+        const tree = yield* sh(laptop, ["mktree"], `${tipTree}\n${entry}\twide\n`);
+        const snapshot = yield* sh(laptop, ["commit-tree", tree, "-p", tip, "-m", "snapshot"]);
+        yield* sh(laptop, ["update-ref", "refs/un/handoff/wide/snapshot", snapshot]);
+        const bundlePath = path.join(outDir, "wide.bundle");
+        yield* sh(laptop, [
+          "bundle",
+          "create",
+          bundlePath,
+          "refs/un/handoff/wide/snapshot",
+          "^main",
+        ]);
+        const worktree = path.join(root, "box-wide");
+        const error = yield* refusedWithNothingLeft(
+          handoff.apply({
+            repoRoot: box,
+            worktreePath: worktree,
+            handoffId: "wide",
+            bundlePath,
+            branch: null,
+            tip,
+            snapshot,
+            fenced: true,
+          }),
+          box,
+          worktree,
+        );
+        assert.equal(error._tag, "HandoffCheckoutTooLargeError");
+        if (error._tag === "HandoffCheckoutTooLargeError") {
+          assert.equal(error.limitEntries, HandoffGit.MAX_FENCED_CHECKOUT_ENTRIES);
         }
       }),
     ),
