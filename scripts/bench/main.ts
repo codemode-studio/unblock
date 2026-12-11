@@ -34,7 +34,7 @@ const USAGE = `Usage: vp run bench <command>
                          measure a checkout and write one JSON file (default under .scratch/bench/)
   compare <before.json> <after.json> [--threshold 10] [--floors <file>]
                          compare two files; exits 1 when a gated metric got worse
-  ab <checkoutA> <checkoutB> [--quick] [--rounds N] [--threshold 10] [--floors <file>]
+  ab <checkoutA> <checkoutB> [--quick] [--rounds N] [--only <scenario>]... [--threshold 10] [--floors <file>]
                          alternate A and B (A B, then B A) on this machine, then compare
   noise [--quick] [--rounds N] [--checkout <path>] [--out <floors file>]
                          A/A on one checkout: learn this machine's noise floor per metric
@@ -296,12 +296,13 @@ const compareFiles = (args: string[]) => {
 const alternate = async (
   checkouts: readonly [string, string],
   profile: Profile,
+  scenarios: ReadonlyArray<string>,
   rounds: number,
   dir: string,
 ) => {
   const files: [BenchFile, BenchFile] = [
-    fileFor(checkouts[0], profile, SCENARIOS),
-    fileFor(checkouts[1], profile, SCENARIOS),
+    fileFor(checkouts[0], profile, scenarios),
+    fileFor(checkouts[1], profile, scenarios),
   ];
   const names = ["a.json", "b.json"] as const;
   try {
@@ -310,7 +311,7 @@ const alternate = async (
     );
     await inSequence(order, async (side, index) => {
       console.error(`round ${Math.floor(index / 2) + 1}/${rounds}: ${side === 0 ? "A" : "B"}`);
-      const measured = await runOnce(checkouts[side], profile, SCENARIOS);
+      const measured = await runOnce(checkouts[side], profile, scenarios);
       files[side] = { ...files[side], runs: [...files[side].runs, measured] };
       writeJson(path.join(dir, names[side]), files[side]);
     });
@@ -330,6 +331,7 @@ const ab = async (args: string[]) => {
     options: {
       quick: { type: "boolean", default: false },
       rounds: { type: "string" },
+      only: { type: "string", multiple: true, default: [] },
       threshold: { type: "string" },
       floors: { type: "string" },
     },
@@ -339,11 +341,12 @@ const ab = async (args: string[]) => {
   const profile: Profile = values.quick ? "quick" : "full";
   const rounds = positive(values.rounds, "--rounds") ?? PROFILES[profile].runs;
   const checkouts = [checkoutOf(a), checkoutOf(b)] as const;
+  const scenarios = scenariosOf(values.only);
   const options = { threshold: threshold(values.threshold), floors: floorsOf(values.floors) };
   recoverLeftovers();
   const dir = path.join(RESULTS, `ab-${stamp()}`);
   const started = performance.now();
-  const [before, after] = await alternate(checkouts, profile, rounds, dir);
+  const [before, after] = await alternate(checkouts, profile, scenarios, rounds, dir);
   report(before, after, options);
   console.log(`${dir} (${Math.round((performance.now() - started) / 1_000)} s)`);
 };
@@ -365,7 +368,7 @@ const noiseRun = async (args: string[]) => {
   recoverLeftovers();
   const dir = path.join(RESULTS, `noise-${stamp()}`);
   const started = performance.now();
-  const pair = await alternate([checkout, checkout], profile, rounds, dir);
+  const pair = await alternate([checkout, checkout], profile, SCENARIOS, rounds, dir);
   const found = noise([pair], `${process.platform}-${process.arch}`);
   console.log(found.table);
   console.log("");
