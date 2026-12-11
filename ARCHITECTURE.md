@@ -3022,6 +3022,16 @@ small one, and the tool count exactly; it is lowered when the wire gets
 smaller, and raised only on purpose, in the change that needs it, with the
 reason in the commit.
 
+What a streamed answer writes is held in `packages/orchestration`
+(`OrchestrationRuntime.test.ts`, the 100-paragraph answer): the runtime with
+the scripted agent on SQLite under `TestClock` delivers a 100 KB answer one
+paragraph every 500 ms and counts the stored assistant text events. Today each
+delivery stores the whole text so far twice, 202 rows and 10.5 MB (104 times
+the answer), and nothing prunes them. The test holds that measured cost and
+names the budget beside it, 8 rows and 4 times the answer, which it enforces
+once the storage switch stores only the first delivery, the 30-second
+checkpoint and the final.
+
 CI runs `vp run check` on Linux x86_64 and arm64 and on macOS, so the budgets
 test fails a pull request that sends more bytes. Timing gates only `main`: a
 pull request gets `bench ab --quick` against its base on a shared Mac as a
@@ -3036,7 +3046,10 @@ agent, startup (the second start in a home, its compile cache warm; the first
 is printed as information), `kernel.status` on one connection and on a new one each time,
 `un run` as a process, listing MCP tools as a thread's agent, starting threads
 in a folder and in a worktree, scripted turns, a burst of 2,000 text deltas
-watched on `threads.thread` and `threads.sidebar`, the first sidebar snapshot and a
+watched on `threads.thread` and `threads.sidebar` and a paced answer of 12
+paragraphs of 8,000 characters 450 ms apart, each with what it wrote (the
+threads database and its WAL, and the assistant text events' rows and bytes,
+printed as information), the first sidebar snapshot and a
 resume from it,
 `threads.list`, `threads.read` and a history page over a fleet of settled
 threads and one long one, the idle kernel's memory, CPU and event-loop delay,

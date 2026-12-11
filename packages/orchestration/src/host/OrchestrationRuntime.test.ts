@@ -25,6 +25,7 @@ import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import { TestClock } from "effect/testing";
 import * as Tracer from "effect/Tracer";
@@ -97,6 +98,7 @@ const withRuntime = <A, E>(
     | Orchestrator.OrchestratorV2
     | ThreadSettlementService.ThreadSettlementServiceV2
     | FileSystem.FileSystem
+    | SqlClient.SqlClient
     | Scope.Scope
   >,
   options: {
@@ -372,6 +374,65 @@ it.effect(
         });
         yield* turn.complete;
         yield* awaitRunEnd(thread, turn.input.runId, "completed");
+      }),
+    ),
+);
+
+const STREAMED_PARAGRAPHS = 100;
+const streamedParagraph = (n: number) =>
+  `Paragraph ${String(n).padStart(3, "0")}. ${"Text streams in. ".repeat(58)}\n\n`;
+const STREAMED_ANSWER_LENGTH = Array.from({ length: STREAMED_PARAGRAPHS }, (_, index) =>
+  streamedParagraph(index + 1),
+).join("").length;
+
+const streamedTextCost = {
+  rows: { today: 202, budget: 8 },
+  bytes: { today: 10_469_797, budget: 4 * STREAMED_ANSWER_LENGTH },
+};
+const streamedTextCostHeldTo: "today" | "budget" = "today";
+
+it.effect(
+  "a 100-paragraph answer streamed over 50 seconds writes the text cost it is held to",
+  () =>
+    withRuntime((provider, thread) =>
+      Effect.gen(function* () {
+        const turn = yield* startFirstRun(provider, thread);
+        let text = "";
+        for (let n = 1; n <= STREAMED_PARAGRAPHS; n++) {
+          text += streamedParagraph(n);
+          const delivered = text;
+          yield* turn.assistantText({ itemId: "answer", text, completed: false });
+          yield* thread.until(
+            "turn-item.updated",
+            (event) =>
+              event.payload.type === "assistant_message" && event.payload.text === delivered,
+          );
+          yield* TestClock.adjust("500 millis");
+        }
+        yield* turn.assistantText({ itemId: "answer", text, completed: true });
+        yield* turn.complete;
+        yield* awaitRunEnd(thread, turn.input.runId, "completed");
+
+        const sql = yield* SqlClient.SqlClient;
+        const [cost] = yield* sql<{ readonly rows: number; readonly bytes: number }>`
+          SELECT COUNT(*) AS rows, COALESCE(SUM(LENGTH(payload_json)), 0) AS bytes
+          FROM orchestration_events
+          WHERE stream_id = ${threadId}
+            AND (
+              (event_type = 'message.updated' AND json_extract(payload_json, '$.role') = 'assistant')
+              OR (event_type = 'turn-item.updated'
+                AND json_extract(payload_json, '$.type') IN ('assistant_message', 'reasoning'))
+            )`;
+        assert.strictEqual(text.length, STREAMED_ANSWER_LENGTH);
+        if (streamedTextCostHeldTo === "today") {
+          assert.deepStrictEqual(cost, {
+            rows: streamedTextCost.rows.today,
+            bytes: streamedTextCost.bytes.today,
+          });
+        } else {
+          assert.isAtMost(cost?.rows ?? Infinity, streamedTextCost.rows.budget);
+          assert.isAtMost(cost?.bytes ?? Infinity, streamedTextCost.bytes.budget);
+        }
       }),
     ),
 );

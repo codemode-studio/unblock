@@ -1,6 +1,7 @@
 import * as childProcess from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 
 import * as NodeSocket from "@effect/platform-node/NodeSocket";
@@ -190,6 +191,58 @@ const turn = (
     if (waited.timedOut) return yield* Effect.die(`The run on ${threadId} did not end.`);
     return performance.now() - started;
   });
+
+const PACED_PARAGRAPHS = 12;
+const PACED_INTERVAL_MS = 450;
+const PACED_PARAGRAPH_CHARS = 8_000;
+
+const fileSize = (file: string) => (fs.existsSync(file) ? fs.statSync(file).size : 0);
+
+/** The threads database's size and the assistant text events stored for one thread. */
+const textWrites = (target: Kernel, threadId: string) => {
+  const database = path.join(
+    target.home,
+    "spaces",
+    "default",
+    "data",
+    "threads",
+    "userdata",
+    "statev2.sqlite",
+  );
+  const now = () => {
+    const db = new DatabaseSync(database, { readOnly: true });
+    try {
+      const row = db
+        .prepare(
+          `SELECT COUNT(*) AS rows, COALESCE(SUM(LENGTH(payload_json)), 0) AS bytes
+           FROM orchestration_events
+           WHERE stream_id = ?
+             AND ((event_type = 'message.updated' AND json_extract(payload_json, '$.role') = 'assistant')
+               OR (event_type = 'turn-item.updated'
+                 AND json_extract(payload_json, '$.type') IN ('assistant_message', 'reasoning')))`,
+        )
+        .get(threadId);
+      return {
+        dbBytes: fileSize(database) + fileSize(`${database}-wal`),
+        eventRows: Number(row?.rows ?? 0),
+        eventBytes: Number(row?.bytes ?? 0),
+      };
+    } finally {
+      db.close();
+    }
+  };
+  return {
+    now,
+    since: (before: ReturnType<typeof now>) => {
+      const after = now();
+      return {
+        dbBytes: after.dbBytes - before.dbBytes,
+        eventRows: after.eventRows - before.eventRows,
+        eventBytes: after.eventBytes - before.eventBytes,
+      };
+    },
+  };
+};
 
 async function idle(target: Kernel, seconds: number): Promise<Measured> {
   const cpuSeconds = () => {
@@ -489,6 +542,8 @@ export const runOnKernel = async (context: Context) => {
             Effect.forkScoped,
           );
           yield* Effect.promise(() => Promise.all([threadReady.promise, sidebarReady.promise]));
+          const written = textWrites(kernel, threadId);
+          const beforeBurst = written.now();
           yield* turn(threadId, "Stream a long answer.", (next) =>
             Effect.gen(function* () {
               started = performance.now();
@@ -501,11 +556,29 @@ export const runOnKernel = async (context: Context) => {
             }),
           );
           const ms = finished - started;
+          const burstWrote = written.since(beforeBurst);
+          const beforePaced = written.now();
+          yield* turn(threadId, "Stream a paced answer.", (next) =>
+            askRaw("scripted.text-deltas", {
+              turn: next.turn,
+              itemId: `paced-${next.turn}`,
+              count: PACED_PARAGRAPHS,
+              intervalMs: PACED_INTERVAL_MS,
+              paragraphChars: PACED_PARAGRAPH_CHARS,
+            }),
+          );
+          const pacedWrote = written.since(beforePaced);
           return {
             "streaming.burstMs": ms,
             "streaming.deltasPerSec": ms > 0 ? (sizes.deltas / ms) * 1_000 : 0,
             "streaming.receivedCount": received,
             "streaming.sidebarItemsCount": sidebarItems,
+            "streaming.dbBytes": burstWrote.dbBytes,
+            "streaming.eventRows": burstWrote.eventRows,
+            "streaming.eventBytes": burstWrote.eventBytes,
+            "streaming.paced.dbBytes": pacedWrote.dbBytes,
+            "streaming.paced.eventRows": pacedWrote.eventRows,
+            "streaming.paced.eventBytes": pacedWrote.eventBytes,
           };
         }),
       ),

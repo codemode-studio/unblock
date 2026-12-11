@@ -198,15 +198,23 @@ export default Extension.make({
     yield* Command.handle(
       command(
         "text-deltas",
-        Schema.Struct({ ...Turn.fields, itemId: Schema.String, count: Schema.Int }),
+        Schema.Struct({
+          ...Turn.fields,
+          itemId: Schema.String,
+          count: Schema.Int,
+          intervalMs: Schema.optionalKey(Schema.Int),
+          paragraphChars: Schema.optionalKey(Schema.Int),
+        }),
         Schema.Struct({}),
       ),
-      ({ itemId, count, ...input }) =>
+      ({ itemId, count, intervalMs, paragraphChars, ...input }) =>
         Effect.flatMap(turnOf(input), (turn) =>
           Effect.gen(function* () {
             let text = "";
             for (let paragraph = 1; paragraph <= count; paragraph++) {
-              text += `Paragraph ${paragraph}.\n\n`;
+              if (paragraph > 1 && intervalMs !== undefined) yield* Effect.sleep(intervalMs);
+              const heading = `Paragraph ${paragraph}.`;
+              text += `${heading.padEnd(paragraphChars ?? 0, " Text streams in.")}\n\n`;
               yield* turn.assistantText({ itemId, text, completed: false });
             }
             yield* turn.assistantText({ itemId, text, completed: true });
