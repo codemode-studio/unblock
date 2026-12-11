@@ -67,7 +67,11 @@ type Invoke = RemoteDialer.Dialed["invoke"];
 
 /** A dialer that records what it was asked and answers as `answer` says. */
 class FakeDialer {
-  dials: Array<{ readonly urls: ReadonlyArray<string>; readonly open: Open }> = [];
+  dials: Array<{
+    readonly urls: ReadonlyArray<string>;
+    readonly pin: RemoteDialer.Pin;
+    readonly open: Open;
+  }> = [];
   invoked: Array<{ readonly id: string; readonly input: unknown; readonly caller: Caller }> = [];
   left: Array<MachineId> = [];
   leaveWith: "left" | "unpaired" | "unreachable" = "left";
@@ -103,9 +107,9 @@ class FakeDialer {
 
   get layer() {
     return Layer.succeed(RemoteDialer.RemoteDialer, {
-      dial: ({ urls, open }) =>
+      dial: ({ urls, pin, open }) =>
         Effect.andThen(
-          Effect.sync(() => this.dials.push({ urls, open })),
+          Effect.sync(() => this.dials.push({ urls, pin, open })),
           Effect.suspend(() => this.answer(urls)),
         ),
       leave: (_, id) =>
@@ -244,7 +248,9 @@ describe("calls to a linked machine", () => {
       { who: "agent", level: "auto" },
       { level: "read-only" },
     ]);
-    expect(dialer.dials.every((each) => each.open._tag === "Connect")).toBe(true);
+    expect(dialer.dials.map(({ pin, open }) => [pin, open])).toEqual(
+      dialer.dials.map(() => [{ _tag: "Key", id: BOT_BOX }, { _tag: "Connect" }]),
+    );
     expect(dialer.invoked.map((each) => each.id)).toEqual([
       "threads.list",
       "threads.list",
@@ -523,6 +529,7 @@ describe("linking", () => {
     expect(dialer.dials).toEqual([
       {
         urls: ["ws://100.64.0.2:7300/ws", "wss://bot-box.tailnet.ts.net:7300/ws"],
+        pin: { _tag: "Code", fingerprint: code.split("-")[1] },
         open: { _tag: "Redeem", code, name: "fsearch" },
       },
     ]);

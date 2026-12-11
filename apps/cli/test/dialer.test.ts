@@ -7,6 +7,7 @@ import * as NodeURL from "node:url";
 
 import type { Caller } from "@unblock/contracts/caller";
 import { ExtensionId } from "@unblock/contracts/extension";
+import type { LinksFile } from "@unblock/contracts/link";
 import { MachineId } from "@unblock/contracts/machine";
 import * as Kernel from "@unblock/kernel";
 import { Command, ExtensionContext, Registry as SdkRegistry } from "@unblock/sdk";
@@ -100,7 +101,13 @@ const start = (kernel: ReturnType<typeof kernelAt>) =>
       manifest: { name: "machines", version: "1", capabilities: ["devices"] },
     });
     const kernelRegistry = yield* SdkRegistry.pipe(Effect.provideContext(context));
-    yield* Command.handle(sized, ({ bytes }) => Effect.succeed("x".repeat(bytes))).pipe(
+    let ran = 0;
+    yield* Command.handle(sized, ({ bytes }) =>
+      Effect.sync(() => {
+        ran += 1;
+        return "x".repeat(bytes);
+      }),
+    ).pipe(
       Effect.provideService(ExtensionContext, {
         id: echo,
         manifest: { name: "echo", version: "1" },
@@ -111,7 +118,7 @@ const start = (kernel: ReturnType<typeof kernelAt>) =>
     const linkCode = devices
       .pair({ level: "full-access", by: owner, kind: "link" })
       .pipe(Effect.map(({ code }) => code));
-    return { url, id: kernel.id, devices, linkCode };
+    return { url, id: kernel.id, devices, linkCode, ran: () => ran };
   });
 
 const dialer = (name = "client.key") =>
@@ -157,6 +164,20 @@ const closedPort = Effect.promise(async () => {
 
 const run = <A, E>(effect: Effect.Effect<A, E, Scope.Scope>) =>
   Effect.runPromise(Effect.scoped(effect));
+
+/** This home's links, kept in `<home>/links.json` and dialed with `client.key`. */
+const links = Kernel.Links.layer.pipe(
+  Layer.provide(
+    Layer.sync(Kernel.MachineIdentity.MachineIdentity, () => ({
+      id: Schema.decodeSync(MachineId)(keyAt("client.key").id),
+    })),
+  ),
+  Layer.provide(
+    Layer.sync(Kernel.Links.LinksConfig, () => ({ file: NodePath.join(home, "links.json") })),
+  ),
+  Layer.provide(Layer.unwrap(Effect.sync(() => NodeRemoteDialer.layer(keyAt("client.key"))))),
+  Layer.provide(FileSecretStore.layer),
+);
 
 describe("the dialer", () => {
   it("links with a code, runs a command as the caller it is given, and leaves, which ends the key's other connection", async () => {
@@ -232,6 +253,55 @@ describe("the dialer", () => {
 
     expect(await cut(ANSWER_LIMIT)).toEqual({ over: false, read: ANSWER_LIMIT + 1 });
     expect(await cut(ANSWER_LIMIT + 1)).toEqual({ over: true, read: 0 });
+  });
+
+  it("sends a link's call nowhere when another machine that links this one answers at its address", async () => {
+    const result = await run(
+      Effect.gen(function* () {
+        const kernel = yield* start(kernelAt("kernel.key"));
+        const other = yield* start(kernelAt("other.key"));
+        yield* linked(kernel);
+        yield* linked(other);
+        const now = Date.now();
+        const saved: LinksFile = {
+          version: 1,
+          links: [
+            {
+              name: "fsearch",
+              machine: kernel.id,
+              label: "fsearch",
+              level: "full-access",
+              addresses: [{ url: other.url, route: "direct", order: 0 }],
+              linkedAt: now,
+              linkedBy: { who: "person" },
+              lastReachedAt: now,
+            },
+          ],
+        };
+        yield* Effect.flatMap(Kernel.Settings.SecretStore, (store) =>
+          store.write(NodePath.join(home, "links.json"), JSON.stringify(saved)),
+        ).pipe(Effect.provide(FileSecretStore.layer));
+        return yield* Effect.gen(function* () {
+          const service = (yield* Kernel.Links.Links).forExtension({
+            id: Schema.decodeSync(ExtensionId)("machines"),
+            manifest: { name: "machines", version: "1", capabilities: ["links"] },
+          });
+          const refused = yield* Effect.flip(
+            service.call("fsearch", {
+              command: "echo.sized",
+              input: { bytes: 1 },
+              caller: owner,
+            }),
+          );
+          return {
+            refused: refused._tag === "CallNotSent" ? refused.reason : refused._tag,
+            ran: [kernel.ran(), other.ran()],
+          };
+        }).pipe(Effect.provide(links));
+      }),
+    );
+
+    expect(result).toEqual({ refused: "wrong-machine", ran: [0, 0] });
   });
 
   it("moves to the next address only when one can't be reached", async () => {

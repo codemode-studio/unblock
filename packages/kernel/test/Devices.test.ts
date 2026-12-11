@@ -543,12 +543,17 @@ describe("Devices", () => {
           code: link.code,
           name: "fsearch",
         });
+        const clientAfter = yield* tried(peer(), {
+          _tag: "Redeem",
+          code: client.code,
+          name: "laptop",
+        });
         const fresh = yield* service.pair({ level: "auto", by: owner, kind: "link" });
         const bot = peer();
         const linked = yield* tried(bot, { _tag: "Redeem", code: fresh.code, name: "fsearch" });
         return {
           prefixes: [link.code.slice(0, 4), client.code.slice(0, 4)],
-          refusals: [linkAsClient, clientAsLink, linkAfter],
+          refusals: [linkAsClient, clientAsLink, linkAfter, clientAfter],
           linked,
           kind: (yield* service.devices).find((each) => each.id === bot.key)?.kind,
         };
@@ -557,7 +562,7 @@ describe("Devices", () => {
 
     expect(result).toEqual({
       prefixes: ["ul1-", "un1-"],
-      refusals: Array(3).fill(codeInvalid),
+      refusals: Array(4).fill(codeInvalid),
       linked: { accepted: "auto" },
       kind: "link",
     });

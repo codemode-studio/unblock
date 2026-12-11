@@ -94,10 +94,13 @@ class LinksApp {
   }
 
   /** Checks a dial against the link's record as it stands when the dial starts. */
-  checkDial(now: number) {
+  checkDial(now: number, pin: RemoteDialer.Pin) {
     const text = this.files.get(FILE);
     const record = text === undefined ? undefined : decodeFile(text).links[0];
     if (record === undefined) return this.badDials.push(`dialed a removed link at ${now}`);
+    if (pin._tag !== "Key" || pin.id !== record.machine) {
+      return this.badDials.push(`dialed without pinning the link's key at ${now}`);
+    }
     if (record.ended !== undefined) return this.badDials.push(`dialed an ended link at ${now}`);
     if (now - record.lastReachedAt > UNUSED_LIMIT) {
       return this.badDials.push(`dialed a link unused since ${record.lastReachedAt} at ${now}`);
@@ -165,9 +168,9 @@ class LinksApp {
     );
     let dialing = 0;
     const dialer = Layer.succeed(RemoteDialer.RemoteDialer, {
-      dial: ({ urls }) =>
+      dial: ({ urls, pin }) =>
         Effect.gen({ self: this }, function* () {
-          this.checkDial(yield* Clock.currentTimeMillis);
+          this.checkDial(yield* Clock.currentTimeMillis, pin);
           yield* Effect.acquireRelease(
             Effect.sync(() => {
               dialing += 1;
