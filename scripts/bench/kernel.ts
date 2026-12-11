@@ -1,0 +1,722 @@
+import * as childProcess from "node:child_process";
+import * as fs from "node:fs";
+import * as path from "node:path";
+import { pathToFileURL } from "node:url";
+
+import * as NodeSocket from "@effect/platform-node/NodeSocket";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import type * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
+
+import * as KernelClient from "../../packages/client/src/index.ts";
+import { GIT_ENV, TEST_HOME_ENV, writeGitConfig } from "../gitIsolation.ts";
+import { median, percentile } from "./report.ts";
+import { indexes, inSequence, LOOP_FILE_ENV, type Measured, type Sizes } from "./scenarios.ts";
+
+interface Context {
+  readonly checkout: string;
+  readonly work: string;
+  readonly sizes: Sizes;
+  readonly scenarios: ReadonlyArray<string>;
+  readonly record: (measured: Measured) => void;
+  readonly skip: (scenario: string, reason: string) => void;
+}
+
+interface Kernel {
+  readonly folder: string;
+  readonly home: string;
+  readonly env: Record<string, string>;
+  readonly pid: number;
+  readonly socket: string;
+  readonly loopFile: string;
+  readonly readyMs: number;
+  readonly spawnedAt: number;
+}
+
+const SAMPLER = pathToFileURL(path.join(import.meta.dirname, "sampler.ts")).href;
+const THREAD_VARIABLES = new Set(["UNBLOCK_THREAD_CREDENTIAL", "UNBLOCK_THREAD_SOCKET"]);
+
+const describe = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+const ran = (
+  program: string,
+  args: ReadonlyArray<string>,
+  options: { readonly env: Record<string, string>; readonly cwd?: string; readonly stdin?: string },
+) =>
+  new Promise<{ readonly status: number | null; readonly stdout: string; readonly stderr: string }>(
+    (resolve, reject) => {
+      const child = childProcess.spawn(program, args, {
+        env: options.env,
+        cwd: options.cwd,
+        stdio: ["pipe", "pipe", "pipe"],
+      });
+      let stdout = "";
+      let stderr = "";
+      child.stdout.on("data", (chunk: Buffer) => (stdout += chunk.toString()));
+      child.stderr.on("data", (chunk: Buffer) => (stderr += chunk.toString()));
+      child.once("error", reject);
+      child.once("close", (status) => resolve({ status, stdout, stderr }));
+      child.stdin.end(options.stdin ?? "");
+    },
+  );
+
+const timed = async <A>(work: () => Promise<A>) => {
+  const started = performance.now();
+  const value = await work();
+  return { value, ms: performance.now() - started };
+};
+
+const elapsed = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  Effect.gen(function* () {
+    const started = performance.now();
+    const value = yield* effect;
+    return { value, ms: performance.now() - started };
+  });
+
+const clientOf = (socket: string) =>
+  KernelClient.layerSocket.pipe(Layer.provide(NodeSocket.layerNet({ path: socket })));
+
+const on = <A, E>(
+  kernel: Kernel,
+  effect: Effect.Effect<A, E, KernelClient.KernelClient | Scope.Scope>,
+) => Effect.runPromise(effect.pipe(Effect.provide(clientOf(kernel.socket)), Effect.scoped));
+
+const ask = <A>(id: string, input: unknown, output: Schema.Codec<A, unknown>) =>
+  Effect.gen(function* () {
+    const client = yield* KernelClient.KernelClient;
+    const answer = yield* client["command.invoke"]({ id, input });
+    return yield* Schema.decodeUnknownEffect(output)(answer);
+  });
+
+const askRaw = (id: string, input: unknown) =>
+  Effect.flatMap(KernelClient.KernelClient, (client) => client["command.invoke"]({ id, input }));
+
+const bytesOf = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
+
+const Created = Schema.Struct({ threadId: Schema.String });
+const Sent = Schema.Struct({ runId: Schema.String, sequence: Schema.Number });
+const NextTurn = Schema.Struct({
+  turn: Schema.Number,
+  mcp: Schema.optional(Schema.Struct({ url: Schema.String, authorization: Schema.String })),
+});
+const Waited = Schema.Struct({
+  status: Schema.String,
+  timedOut: Schema.Boolean,
+  sequence: Schema.Number,
+});
+const MachinesStatus = Schema.Struct({
+  listen: Schema.Struct({ _tag: Schema.String, url: Schema.optional(Schema.String) }),
+});
+const Empty = Schema.Struct({});
+const Item = Schema.Struct({
+  kind: Schema.String,
+  done: Schema.optional(Schema.Boolean),
+  event: Schema.optional(
+    Schema.Struct({
+      type: Schema.String,
+      payload: Schema.optional(
+        Schema.Struct({
+          role: Schema.optional(Schema.String),
+          streaming: Schema.optional(Schema.Boolean),
+        }),
+      ),
+    }),
+  ),
+});
+
+const MODEL = { instanceId: "scripted", model: "scripted-model" };
+
+const active = (kernel: Kernel, ids: ReadonlyArray<string>) =>
+  on(
+    kernel,
+    Effect.gen(function* () {
+      const client = yield* KernelClient.KernelClient;
+      yield* client["extension.watch"]().pipe(
+        Stream.scan(
+          (): ReadonlyMap<string, string> => new Map(),
+          (states, event) => {
+            if (event._tag === "Snapshot") {
+              return new Map(event.extensions.map((status) => [status.id, status.state]));
+            }
+            const next = new Map(states);
+            if (event._tag === "Removed") next.delete(event.id);
+            else next.set(event.status.id, event.status.state);
+            return next;
+          },
+        ),
+        Stream.filter((states) => ids.every((id) => states.get(id) === "active")),
+        Stream.runHead,
+        Effect.timeout("60 seconds"),
+      );
+    }),
+  );
+
+const createIn = (folder: string) =>
+  ask("threads.create", { folder, modelSelection: MODEL, accessMode: "full-access" }, Created);
+
+/** One scripted turn that answers with `text`: send, play the agent, wait for the run to end. */
+const turn = (
+  threadId: string,
+  text: string,
+  during?: (
+    next: typeof NextTurn.Type,
+  ) => Effect.Effect<void, unknown, KernelClient.KernelClient | Scope.Scope>,
+) =>
+  Effect.gen(function* () {
+    const sent = yield* ask("threads.send", { threadId, text }, Sent);
+    const started = performance.now();
+    const waiting = yield* Effect.forkChild(
+      ask("threads.wait", { threadId, afterSequence: sent.sequence, timeoutSeconds: 60 }, Waited),
+    );
+    const next = yield* ask("scripted.next-turn", {}, NextTurn);
+    if (during !== undefined) yield* during(next);
+    yield* ask(
+      "scripted.text",
+      {
+        turn: next.turn,
+        itemId: `answer-${next.turn}`,
+        text: `Answer ${next.turn}.`,
+        completed: true,
+      },
+      Empty,
+    );
+    yield* ask("scripted.complete", { turn: next.turn }, Empty);
+    const waited = yield* Fiber.join(waiting);
+    if (waited.timedOut) return yield* Effect.die(`The run on ${threadId} did not end.`);
+    return performance.now() - started;
+  });
+
+async function idle(target: Kernel, seconds: number): Promise<Measured> {
+  const cpuSeconds = () => {
+    const stat = fs.readFileSync(`/proc/${target.pid}/stat`, "utf8");
+    const fields = stat.slice(stat.lastIndexOf(") ") + 2).split(" ");
+    return (Number(fields[11]) + Number(fields[12])) / 100;
+  };
+  const rssMB = () => {
+    const status = fs.readFileSync(`/proc/${target.pid}/status`, "utf8");
+    return Number(/VmRSS:\s+(\d+)/.exec(status)?.[1] ?? 0) / 1024;
+  };
+  const psSample = async () => {
+    const ps = await ran("ps", ["-o", "rss=,cputime=", "-p", String(target.pid)], {
+      env: target.env,
+    });
+    const [rss = "0", time = "0:0"] = ps.stdout.trim().split(/\s+/);
+    const parts = time.split(/[-:]/).map(Number).toReversed();
+    return {
+      rssMB: Number(rss) / 1024,
+      cpu:
+        (parts[0] ?? 0) + (parts[1] ?? 0) * 60 + (parts[2] ?? 0) * 3600 + (parts[3] ?? 0) * 86400,
+    };
+  };
+  const sample = async () =>
+    process.platform === "linux" ? { rssMB: rssMB(), cpu: cpuSeconds() } : psSample();
+  await new Promise((resolve) => setTimeout(resolve, 1_000));
+  const windowStart = Date.now();
+  const before = await sample();
+  const startedAt = performance.now();
+  await new Promise((resolve) => setTimeout(resolve, seconds * 1_000));
+  const after = await sample();
+  const wall = (performance.now() - startedAt) / 1_000;
+  const windowEnd = Date.now();
+  const loop = fs.existsSync(target.loopFile)
+    ? fs
+        .readFileSync(target.loopFile, "utf8")
+        .trim()
+        .split("\n")
+        .flatMap((line) => {
+          const parsed = Schema.decodeUnknownOption(
+            Schema.fromJsonString(Schema.Struct({ at: Schema.Number, p99Ms: Schema.Number })),
+          )(line);
+          return Option.isSome(parsed) &&
+            parsed.value.at > windowStart &&
+            parsed.value.at <= windowEnd + 1_000
+            ? [parsed.value.p99Ms]
+            : [];
+        })
+    : [];
+  return {
+    "idle.rssMB": after.rssMB,
+    "idle.cpuPct": ((after.cpu - before.cpu) / wall) * 100,
+    ...(loop.length > 0 ? { "idle.loopDelayP99Ms": Math.max(...loop) } : {}),
+  };
+}
+
+export const runOnKernel = async (context: Context) => {
+  const { checkout, work, sizes } = context;
+  const main = path.join(checkout, "apps", "cli", "src", "main.ts");
+  const fixtures = path.join(checkout, "apps", "cli", "test", "fixtures");
+  const wanted = (name: string) => context.scenarios.includes(name);
+  writeGitConfig();
+
+  const baseEnv = (folder: string, home: string): Record<string, string> => ({
+    ...Object.fromEntries(
+      Object.entries(process.env).flatMap(([key, value]) =>
+        value === undefined || THREAD_VARIABLES.has(key) || key === "NODE_OPTIONS"
+          ? []
+          : [[key, value]],
+      ),
+    ),
+    ...GIT_ENV,
+    UNBLOCK_HOME: home,
+    PATH: [
+      path.join(fixtures, "fake-claude"),
+      path.join(fixtures, "fake-tailscale"),
+      process.env.PATH ?? "",
+    ].join(path.delimiter),
+    FAKE_CLAUDE_STATE: path.join(folder, "fake-claude"),
+    CLAUDE_CONFIG_DIR: path.join(folder, "claude"),
+  });
+
+  const un = (
+    kernel: { readonly env: Record<string, string> },
+    args: ReadonlyArray<string>,
+    stdin?: string,
+  ) =>
+    ran(process.execPath, [main, ...args], {
+      env: kernel.env,
+      ...(stdin === undefined ? {} : { stdin }),
+    });
+
+  const start = async (name: string, scripted: boolean): Promise<Kernel> => {
+    const folder = path.join(work, name);
+    const home = path.join(folder, "home");
+    fs.mkdirSync(path.join(folder, "clones"), { recursive: true });
+    fs.mkdirSync(home, { recursive: true });
+    fs.writeFileSync(
+      path.join(home, "settings.json"),
+      JSON.stringify({ "threads.cloneFolder": path.join(folder, "clones") }),
+    );
+    if (scripted) {
+      const target = path.join(home, "spaces", "default", "extensions", "scripted");
+      fs.cpSync(path.join(fixtures, "scripted", "src"), path.join(target, "src"), {
+        recursive: true,
+      });
+      fs.copyFileSync(
+        path.join(fixtures, "scripted", "extension.json"),
+        path.join(target, "extension.json"),
+      );
+    }
+    const env = baseEnv(folder, home);
+    const loopFile = path.join(folder, "loop.ndjson");
+    const spawnedAt = performance.now();
+    const started = await ran(process.execPath, [main, "serve", "--detach"], {
+      env: { ...env, NODE_OPTIONS: `--import=${SAMPLER}`, [LOOP_FILE_ENV]: loopFile },
+    });
+    const readyMs = performance.now() - spawnedAt;
+    if (started.status !== 0) throw new Error(`The kernel did not start: ${started.stderr.trim()}`);
+    const line = started.stdout.trim().split("\n").at(-1) ?? "";
+    const { pid, socket } = Schema.decodeUnknownSync(
+      Schema.fromJsonString(Schema.Struct({ pid: Schema.Number, socket: Schema.String })),
+    )(line);
+    return { folder, home, env, pid, socket, loopFile, readyMs, spawnedAt };
+  };
+
+  const stop = async (kernel: Kernel) => {
+    const stopped = await un(kernel, ["stop"]);
+    if (stopped.status !== 0) throw new Error(`un stop failed: ${stopped.stderr.trim()}`);
+  };
+
+  const measure = async (name: string, measured: () => Promise<Measured>) => {
+    if (!wanted(name)) return;
+    console.error(`  ${name}`);
+    try {
+      context.record(await measured());
+    } catch (error) {
+      context.skip(name, describe(error));
+    }
+  };
+
+  const plain = path.join(work, "plain");
+  fs.mkdirSync(plain, { recursive: true });
+
+  const kernel = await start("a", true);
+  try {
+    if (wanted("startup")) context.record({ "startup.readyMs": kernel.readyMs });
+    await active(kernel, ["threads", "scripted"]);
+    if (wanted("startup")) {
+      context.record({ "startup.extensionsMs": performance.now() - kernel.spawnedAt });
+    }
+
+    await measure("rpc", () =>
+      on(
+        kernel,
+        Effect.gen(function* () {
+          const client = yield* KernelClient.KernelClient;
+          for (let n = 0; n < 200; n++) yield* client["kernel.status"]();
+          const each: number[] = [];
+          for (let n = 0; n < sizes.rpcCalls; n++) {
+            each.push((yield* elapsed(client["kernel.status"]())).ms * 1_000);
+          }
+          const fresh: number[] = [];
+          for (let n = 0; n < sizes.rpcConnections; n++) {
+            const { ms } = yield* elapsed(
+              Effect.flatMap(KernelClient.KernelClient, (one) => one["kernel.status"]()).pipe(
+                Effect.provide(clientOf(kernel.socket)),
+                Effect.scoped,
+              ),
+            );
+            fresh.push(ms * 1_000);
+          }
+          return {
+            "rpc.statusUs.median": median(each),
+            "rpc.statusUs.p99": percentile(each, 99),
+            "rpc.newConnectionUs": median(fresh),
+          };
+        }),
+      ),
+    );
+
+    await measure("cli", async () => {
+      const each: number[] = [];
+      await inSequence(indexes(sizes.cliRuns), async () => {
+        const { value, ms } = await timed(() => un(kernel, ["run", "themes.list"]));
+        if (value.status !== 0)
+          throw new Error(`un run themes.list failed: ${value.stderr.trim()}`);
+        each.push(ms);
+      });
+      return { "cli.runMs": median(each) };
+    });
+
+    await measure("mcp", () =>
+      on(
+        kernel,
+        Effect.gen(function* () {
+          const { threadId } = yield* createIn(plain);
+          let measured: Measured = {};
+          yield* turn(threadId, "List your tools.", (next) =>
+            Effect.promise(async () => {
+              if (next.mcp === undefined) throw new Error("The scripted turn got no MCP endpoint.");
+              measured = await listTools(next.mcp.url, next.mcp.authorization, sizes.mcpLists);
+            }),
+          );
+          return measured;
+        }),
+      ),
+    );
+
+    await measure("threads", () =>
+      on(
+        kernel,
+        Effect.gen(function* () {
+          const repo = path.join(work, "repo");
+          yield* Effect.promise(() => makeRepo(repo));
+          const inFolder: number[] = [];
+          const inRepo: number[] = [];
+          for (let n = 0; n < sizes.threadsCreated; n++) {
+            inFolder.push((yield* elapsed(createIn(plain))).ms);
+            inRepo.push((yield* elapsed(createIn(repo))).ms);
+          }
+          return {
+            "threads.createMs": median(inFolder),
+            "threads.createWorktreeMs": median(inRepo),
+          };
+        }),
+      ),
+    );
+
+    await measure("turn", () =>
+      on(
+        kernel,
+        Effect.gen(function* () {
+          const { threadId } = yield* createIn(plain);
+          for (let n = 0; n < 2; n++) yield* turn(threadId, `Warm up ${n}.`);
+          const each: number[] = [];
+          for (let n = 0; n < sizes.turns; n++) each.push(yield* turn(threadId, `Turn ${n}.`));
+          return { "turn.runMs.median": median(each), "turn.runMs.p99": percentile(each, 99) };
+        }),
+      ),
+    );
+
+    await measure("streaming", () =>
+      on(
+        kernel,
+        Effect.gen(function* () {
+          const client = yield* KernelClient.KernelClient;
+          const { threadId } = yield* createIn(plain);
+          yield* turn(threadId, "Warm up.");
+          let started = 0;
+          let finished = 0;
+          let received = 0;
+          let sidebarItems = 0;
+          const threadReady = Promise.withResolvers<void>();
+          const deltas = yield* client["stream.subscribe"]({
+            id: "threads.thread",
+            input: { threadId, acceptBoundedSnapshot: true, acceptTextDeltas: true },
+          }).pipe(
+            Stream.tap(() => Effect.sync(() => threadReady.resolve())),
+            Stream.map(({ item }) => Schema.decodeUnknownOption(Item)(item)),
+            Stream.takeUntil((decoded) => {
+              if (Option.isNone(decoded) || started === 0) return false;
+              const item = decoded.value;
+              if (item.kind === "text-delta") received += 1;
+              const done =
+                (item.kind === "text-delta" && item.done === true) ||
+                (item.event?.type === "message.updated" &&
+                  item.event.payload?.role === "assistant" &&
+                  item.event.payload.streaming === false);
+              if (done) finished = performance.now();
+              return done;
+            }),
+            Stream.runDrain,
+            Effect.timeout("120 seconds"),
+            Effect.forkChild,
+          );
+          const sidebarReady = Promise.withResolvers<void>();
+          yield* client["stream.subscribe"]({ id: "threads.sidebar", input: {} }).pipe(
+            Stream.runForEach(() =>
+              Effect.sync(() => {
+                if (started > 0 && finished === 0) sidebarItems += 1;
+                sidebarReady.resolve();
+              }),
+            ),
+            Effect.forkScoped,
+          );
+          yield* Effect.promise(() => Promise.all([threadReady.promise, sidebarReady.promise]));
+          yield* turn(threadId, "Stream a long answer.", (next) =>
+            Effect.gen(function* () {
+              started = performance.now();
+              yield* askRaw("scripted.text-deltas", {
+                turn: next.turn,
+                itemId: `deltas-${next.turn}`,
+                count: sizes.deltas,
+              });
+              yield* Fiber.join(deltas);
+            }),
+          );
+          const ms = finished - started;
+          return {
+            "streaming.burstMs": ms,
+            "streaming.deltasPerSec": ms > 0 ? (sizes.deltas / ms) * 1_000 : 0,
+            "streaming.receivedCount": received,
+            "streaming.sidebarItemsCount": sidebarItems,
+          };
+        }),
+      ),
+    );
+
+    if (wanted("fleet") || wanted("idle")) {
+      try {
+        const setup = await timed(() => buildFleet(kernel));
+        const { longThread } = setup.value;
+        await measure("fleet", () =>
+          on(
+            kernel,
+            Effect.gen(function* () {
+              const client = yield* KernelClient.KernelClient;
+              const sidebar: number[] = [];
+              const list: number[] = [];
+              const read: number[] = [];
+              const history: number[] = [];
+              const bytes = { sidebar: 0, list: 0, read: 0, history: 0 };
+              for (let n = 0; n < sizes.fleetReads; n++) {
+                const snapshot = yield* elapsed(
+                  client["stream.subscribe"]({ id: "threads.sidebar", input: {} }).pipe(
+                    Stream.runHead,
+                  ),
+                );
+                sidebar.push(snapshot.ms);
+                bytes.sidebar = bytesOf(Option.getOrUndefined(snapshot.value));
+                const listed = yield* elapsed(askRaw("threads.list", {}));
+                list.push(listed.ms);
+                bytes.list = bytesOf(listed.value);
+                const opened = yield* elapsed(askRaw("threads.read", { threadId: longThread }));
+                read.push(opened.ms);
+                bytes.read = bytesOf(opened.value);
+                const paged = yield* elapsed(askRaw("threads.history", { threadId: longThread }));
+                history.push(paged.ms);
+                bytes.history = bytesOf(paged.value);
+              }
+              return {
+                "fleet.setupMs": setup.ms,
+                "fleet.sidebarMs": median(sidebar),
+                "fleet.sidebarBytes": bytes.sidebar,
+                "fleet.listMs": median(list),
+                "fleet.listBytes": bytes.list,
+                "fleet.readMs": median(read),
+                "fleet.readBytes": bytes.read,
+                "fleet.historyMs": median(history),
+                "fleet.historyBytes": bytes.history,
+              };
+            }),
+          ),
+        );
+        await measure("idle", () => idle(kernel, sizes.idleSeconds));
+      } catch (error) {
+        for (const name of ["fleet", "idle"]) {
+          if (wanted(name)) context.skip(name, `building the fleet failed: ${describe(error)}`);
+        }
+      }
+    }
+
+    await measure("remote", () => remote(kernel));
+  } finally {
+    await stop(kernel);
+  }
+
+  async function makeRepo(repo: string) {
+    fs.mkdirSync(repo, { recursive: true });
+    const env = { ...kernel.env, ...TEST_HOME_ENV };
+    const git = async (...args: string[]) => {
+      const result = await ran("git", args, { env, cwd: repo });
+      if (result.status !== 0) throw new Error(`git ${args.join(" ")}: ${result.stderr.trim()}`);
+    };
+    await git("init", "-q");
+    fs.writeFileSync(path.join(repo, "README.md"), "# Bench\n");
+    await git("add", "README.md");
+    await git("commit", "-q", "-m", "Start");
+  }
+
+  function buildFleet(target: Kernel) {
+    return on(
+      target,
+      Effect.gen(function* () {
+        const projects = Array.from({ length: 5 }, (_, n) =>
+          path.join(work, "fleet", `project-${n}`),
+        );
+        for (const project of projects) fs.mkdirSync(project, { recursive: true });
+        const keepOpen = Math.min(20, sizes.fleetThreads);
+        for (let n = 0; n < sizes.fleetThreads; n++) {
+          const { threadId } = yield* createIn(projects[n % projects.length] ?? plain);
+          if (n >= keepOpen) yield* askRaw("threads.settle", { threadId });
+        }
+        const { threadId } = yield* createIn(plain);
+        for (let n = 0; n < sizes.fleetTurns; n++) yield* turn(threadId, `Question ${n}.`);
+        return { longThread: threadId };
+      }),
+    );
+  }
+
+  async function remote(target: Kernel): Promise<Measured> {
+    await on(
+      target,
+      ask(
+        "settings.set",
+        { id: "machines.listen", value: { enabled: true, host: "127.0.0.1", port: 0 } },
+        Schema.Unknown,
+      ),
+    );
+    const url = await on(
+      target,
+      Effect.gen(function* () {
+        for (let tries = 0; tries < 100; tries++) {
+          const { listen } = yield* ask("machines.status", {}, MachinesStatus);
+          if (listen.url !== undefined) return listen.url;
+          yield* Effect.sleep("50 millis");
+        }
+        return yield* Effect.die("The kernel did not start listening.");
+      }),
+    );
+    const other = await start("b", false);
+    try {
+      await active(other, ["machines"]);
+      const code = async (args: ReadonlyArray<string>) => {
+        const paired = await un(target, ["pair", ...args]);
+        if (paired.status !== 0) throw new Error(`un pair failed: ${paired.stderr.trim()}`);
+        return `${paired.stdout.trim().split("\n")[0] ?? ""}\n`;
+      };
+      const connected = await un(
+        other,
+        ["connect", url, "--as", "a"],
+        await code(["--level", "read-only"]),
+      );
+      if (connected.status !== 0) throw new Error(`un connect failed: ${connected.stderr.trim()}`);
+      const linked = await un(
+        other,
+        ["link", url, "--as", "a"],
+        await code(["--link", "--level", "full-access"]),
+      );
+      if (linked.status !== 0) throw new Error(`un link failed: ${linked.stderr.trim()}`);
+
+      const { kernelClient } = await import("../../apps/cli/src/kernel.ts");
+      const home = process.env.UNBLOCK_HOME;
+      process.env.UNBLOCK_HOME = other.home;
+      const channel = await Effect.runPromise(
+        Effect.gen(function* () {
+          const client = yield* KernelClient.KernelClient;
+          for (let n = 0; n < 50; n++) yield* client["kernel.status"]();
+          const each: number[] = [];
+          for (let n = 0; n < sizes.remoteCalls; n++) {
+            each.push((yield* elapsed(client["kernel.status"]())).ms * 1_000);
+          }
+          return each;
+        }).pipe(Effect.provide(kernelClient(Option.some("a"))), Effect.scoped),
+      ).finally(() => {
+        if (home === undefined) delete process.env.UNBLOCK_HOME;
+        else process.env.UNBLOCK_HOME = home;
+      });
+      const calls = await on(
+        other,
+        Effect.gen(function* () {
+          const each: number[] = [];
+          const call = askRaw("machines.call", { machine: "a", command: "themes.list", input: {} });
+          yield* call;
+          for (let n = 0; n < sizes.machinesCalls; n++) each.push((yield* elapsed(call)).ms);
+          return each;
+        }),
+      );
+      return {
+        "remote.statusUs.median": median(channel),
+        "remote.statusUs.p99": percentile(channel, 99),
+        "remote.machinesCallMs": median(calls),
+      };
+    } finally {
+      await stop(other);
+    }
+  }
+};
+
+/** Lists the tools of the MCP server at `url` as a thread's agent does, `times` times on one session. */
+const listTools = async (url: string, authorization: string, times: number): Promise<Measured> => {
+  const post = (headers: Record<string, string>, body: object) =>
+    fetch(url, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        accept: "application/json, text/event-stream",
+        ...headers,
+      },
+      body: JSON.stringify(body),
+    });
+  const initialized = await post(
+    { authorization },
+    {
+      jsonrpc: "2.0",
+      id: 0,
+      method: "initialize",
+      params: {
+        protocolVersion: "2025-06-18",
+        capabilities: {},
+        clientInfo: { name: "bench", version: "0.0.0" },
+      },
+    },
+  );
+  await initialized.text();
+  const session = {
+    authorization,
+    "mcp-session-id": initialized.headers.get("mcp-session-id") ?? "",
+    "mcp-protocol-version": "2025-06-18",
+  };
+  await (await post(session, { jsonrpc: "2.0", method: "notifications/initialized" })).text();
+  const each: number[] = [];
+  let bytes = 0;
+  await inSequence(indexes(times), async (index) => {
+    const id = index + 1;
+    const { value, ms } = await timed(async () => {
+      const response = await post(session, {
+        jsonrpc: "2.0",
+        id,
+        method: "tools/list",
+        params: {},
+      });
+      return response.text();
+    });
+    if (!value.includes('"tools"')) throw new Error(`tools/list answered ${value.slice(0, 200)}`);
+    each.push(ms);
+    bytes = Buffer.byteLength(value);
+  });
+  return { "mcp.toolsMs": median(each), "mcp.toolsBytes": bytes };
+};

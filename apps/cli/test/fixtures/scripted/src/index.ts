@@ -197,6 +197,25 @@ export default Extension.make({
     );
     yield* Command.handle(
       command(
+        "text-deltas",
+        Schema.Struct({ ...Turn.fields, itemId: Schema.String, count: Schema.Int }),
+        Schema.Struct({}),
+      ),
+      ({ itemId, count, ...input }) =>
+        Effect.flatMap(turnOf(input), (turn) =>
+          Effect.gen(function* () {
+            let text = "";
+            for (let paragraph = 1; paragraph <= count; paragraph++) {
+              text += `Paragraph ${paragraph}.\n\n`;
+              yield* turn.assistantText({ itemId, text, completed: false });
+            }
+            yield* turn.assistantText({ itemId, text, completed: true });
+            return {};
+          }),
+        ),
+    );
+    yield* Command.handle(
+      command(
         "tool",
         Schema.Struct({
           ...Turn.fields,

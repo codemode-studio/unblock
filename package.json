@@ -11,7 +11,8 @@
     "typecheck": "vp run -r --cache typecheck",
     "un": "UNBLOCK_HOME=${UNBLOCK_HOME:-$PWD/.scratch/home} node apps/cli/src/main.ts",
     "port": "node scripts/port.ts",
-    "scratch": "node scripts/scratch.ts"
+    "scratch": "node scripts/scratch.ts",
+    "bench": "node scripts/bench/main.ts"
   },
   "devDependencies": {
     "@anomaly/tear": "catalog:",
