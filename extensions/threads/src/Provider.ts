@@ -26,6 +26,8 @@ export const Descriptor = Schema.Struct({
   supportedRuntimeModes: Schema.optional(Schema.Array(RuntimeMode)),
   /** Whether the agent writes short text, such as a thread's title; its implementation then has textGeneration. */
   textGeneration: Schema.optional(Schema.Boolean),
+  /** Paths, relative to a checkout, holding the agent's settings, hooks or tool servers; work moved in over a limited link may not change them. */
+  configPaths: Schema.optional(Schema.Array(Schema.String)),
 });
 export type Descriptor = typeof Descriptor.Type;
 

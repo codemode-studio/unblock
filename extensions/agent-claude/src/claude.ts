@@ -121,6 +121,7 @@ export const descriptorFor = (probed: Probed): Provider.Descriptor => ({
   ...(probed.reason === undefined ? {} : { reason: probed.reason }),
   models: resolveClaudeModelsForVersion(BUNDLED_CLAUDE_MODEL_CATALOG, probed.version),
   textGeneration: true,
+  configPaths: [".claude/", ".mcp.json"],
 });
 
 export const adapterFor = (settings: ClaudeSettings) =>

@@ -1187,5 +1187,13 @@ export const register = Effect.fnUntraced(function* (
     ),
   );
 
-  return { mayDrive, dispatch, failure, checkModel, linkFolder, linkRepository };
+  return {
+    mayDrive,
+    dispatch,
+    failure,
+    checkModel,
+    linkFolder,
+    linkRepository,
+    underLinkCaps,
+  };
 });

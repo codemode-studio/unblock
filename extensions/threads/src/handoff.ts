@@ -1,0 +1,451 @@
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
+
+import {
+  type Caller,
+  fenced,
+  type LinkOrigin,
+  linkConnection,
+  localPerson,
+} from "@unblock/contracts/caller";
+import {
+  CommandId,
+  GitRefName,
+  isMovedThreadId,
+  OrchestratorMcpThreadImportInput,
+  ProjectId,
+  ProviderInstanceId,
+  RunId,
+  type RuntimeMode,
+  ThreadId,
+  TrimmedNonEmptyString,
+  type WorktreeSubmodules,
+} from "@unblock/orchestration-contracts";
+import * as ThreadArrivals from "@unblock/orchestration/host/ThreadArrivals";
+import { providerRuntimeMode } from "@unblock/orchestration/orchestration-v2/RuntimePolicy";
+import * as ProjectStore from "@unblock/orchestration/orchestration-v2/ProjectStore";
+import * as ThreadManagementService from "@unblock/orchestration/orchestration-v2/ThreadManagementService";
+import { Command } from "@unblock/sdk";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+
+import { type Drive, realFolder, refuse } from "./commands.ts";
+import type * as Provider from "./Provider.ts";
+
+const hex = (length: number) =>
+  Schema.String.check(Schema.isPattern(new RegExp(`^[0-9a-f]{${length}}$`)));
+
+export const HandoffId = hex(32);
+export const UploadId = hex(32);
+export const Sha256 = hex(64);
+const CommitSha = Schema.String.check(Schema.isPattern(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/));
+const UploadKind = Schema.Literals(["bundle", "history"]);
+export const CHUNK_BYTES = ThreadArrivals.CHUNK_BYTES;
+const MAX_CHUNKS = Math.ceil((50 * 1024 * 1024) / CHUNK_BYTES);
+const CHUNK_CHARACTERS = Math.ceil(CHUNK_BYTES / 3) * 4;
+const LINK_FOLDER_CHILDREN_MAX = 256;
+
+export const Target = Schema.Struct({
+  projectId: ProjectId,
+  folder: Schema.String,
+  title: Schema.String,
+});
+
+export const TargetsInput = Schema.Struct({
+  repository: Schema.String.check(Schema.isMaxLength(512)).annotate({
+    description: "The repository's canonical key on the machine moving the thread.",
+  }),
+  folderInRepository: Schema.String.check(Schema.isMaxLength(1024)).annotate({
+    description: "The thread's folder inside its repository there, empty at the root.",
+  }),
+  agent: ProviderInstanceId,
+  model: Schema.String,
+});
+
+export const TargetsOutput = Schema.Struct({
+  targets: Schema.Array(Target),
+  agent: Schema.Struct({
+    available: Schema.Boolean,
+    reason: Schema.optional(Schema.String),
+    modelListed: Schema.Boolean,
+  }),
+});
+
+export const UploadBegin = Schema.Struct({
+  handoffId: HandoffId,
+  kind: UploadKind,
+  size: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 50 * 1024 * 1024 })),
+  sha256: Sha256,
+});
+
+export const UploadState = Schema.Struct({
+  uploadId: UploadId,
+  missing: Schema.Array(Schema.Int),
+  finished: Schema.Boolean,
+});
+
+export const UploadChunk = Schema.Struct({
+  uploadId: UploadId,
+  index: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: MAX_CHUNKS - 1 })),
+  data: Schema.String.check(Schema.isMaxLength(CHUNK_CHARACTERS)),
+});
+
+const Sent = OrchestratorMcpThreadImportInput.fields;
+
+export const ImportInput = Schema.Struct({
+  group: Sent.group,
+  source: Schema.Struct({
+    environmentId: Sent.source.fields.environmentId,
+    threadId: ThreadId,
+    handoffId: HandoffId,
+  }),
+  projectId: ProjectId,
+  title: Sent.title,
+  modelSelection: Sent.modelSelection,
+  runtimeMode: Sent.runtimeMode,
+  interactionMode: Sent.interactionMode,
+  continuationPrompt: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(100_000))),
+  repository: TargetsInput.fields.repository,
+  folderInRepository: TargetsInput.fields.folderInRepository,
+  bundle: Schema.Struct({
+    uploadId: UploadId,
+    branch: Schema.NullOr(GitRefName),
+    tip: CommitSha,
+    snapshot: CommitSha,
+  }),
+  history: Schema.Struct({ uploadId: UploadId }),
+});
+
+export const ImportOutput = Schema.Struct({
+  threadId: ThreadId,
+  created: Schema.Boolean,
+  runId: Schema.NullOr(RunId),
+  modelReplaced: Schema.optional(Schema.String),
+  runError: Schema.optional(Schema.String),
+});
+
+const linkOnly = {
+  access: "write",
+  expose: ["link"],
+  acceptsLinks: true,
+} as const;
+
+const ImportTargets = Command.make("threads.importTargets", {
+  title: "Find where a moved thread can land",
+  description:
+    "The checkouts of a repository here, by its key, that a thread moved from the calling machine can work in, and whether its agent and model are here.",
+  ...linkOnly,
+  input: TargetsInput,
+  output: TargetsOutput,
+});
+
+const UploadBeginCommand = Command.make("threads.uploadBegin", {
+  title: "Begin an upload",
+  description: `Begins, or resumes, the upload of a move's bundle or conversation in chunks of ${CHUNK_BYTES} bytes, and says which chunks are missing.`,
+  ...linkOnly,
+  input: UploadBegin,
+  output: UploadState,
+});
+
+const UploadChunkCommand = Command.make("threads.uploadChunk", {
+  title: "Send a chunk",
+  description: "Writes one numbered chunk of an upload, base64; a chunk sent again is kept once.",
+  ...linkOnly,
+  input: UploadChunk,
+  output: Schema.Struct({ missing: Schema.Int }),
+});
+
+const UploadFinish = Command.make("threads.uploadFinish", {
+  title: "Finish an upload",
+  description:
+    "Checks an upload whose chunks have all arrived against the sha256 it was begun with.",
+  ...linkOnly,
+  input: Schema.Struct({ uploadId: UploadId }),
+  output: UploadState,
+});
+
+const UploadCancel = Command.make("threads.uploadCancel", {
+  title: "Cancel a move's uploads",
+  description: "Removes the uploads this link began for a move.",
+  ...linkOnly,
+  input: Schema.Struct({ handoffId: HandoffId }),
+  output: Schema.Struct({ removed: Schema.Int }),
+});
+
+const Import = Command.make("threads.import", {
+  title: "Receive a moved thread",
+  description:
+    "Makes the thread a move from the calling machine brings, with its conversation and work in a new worktree, and starts its continuation; a repeated import answers with the same thread.",
+  ...linkOnly,
+  input: ImportInput,
+  output: ImportOutput,
+});
+
+const ImportCancel = Command.make("threads.importCancel", {
+  title: "Settle a move's import",
+  description: "Names the thread a move brought here, or makes sure that move is never imported.",
+  ...linkOnly,
+  input: Schema.Struct({ threadId: ThreadId, handoffId: HandoffId }),
+  output: Schema.Union([
+    Schema.Struct({ arrived: ThreadId }),
+    Schema.Struct({ cancelled: Schema.Literal(true) }),
+  ]),
+});
+
+const Adopt = Command.make("threads.adopt", {
+  title: "Adopt a moved thread",
+  description:
+    "Makes a thread that arrived over a limited link a normal thread of this machine: its agent is no longer held to that link's threads, and it may be moved on.",
+  access: "admin",
+  expose: ["palette", "cli"],
+  input: Schema.Struct({ threadId: ThreadId }),
+  output: Schema.Struct({ adopted: Schema.Boolean }),
+});
+
+interface Agents {
+  readonly list: Effect.Effect<ReadonlyArray<Provider.Descriptor>>;
+  readonly reasonFor: (id: string) => string | undefined;
+}
+
+const RUNTIME_MODES: ReadonlyArray<RuntimeMode> = [
+  "approval-required",
+  "auto-accept-edits",
+  "auto",
+  "full-access",
+];
+const lower = (a: RuntimeMode, b: RuntimeMode) =>
+  RUNTIME_MODES.indexOf(a) <= RUNTIME_MODES.indexOf(b) ? a : b;
+
+const explain = (error: { readonly message: string }) =>
+  new Command.Failure({ reason: error.message });
+
+const fromLink = (caller: Caller) =>
+  linkConnection(caller) && caller.level !== "read-only"
+    ? Effect.succeed({ origin: caller.origin, level: caller.level })
+    : refuse("Only a linked machine moving a thread here does this.");
+
+const childFolders = (folder: string) =>
+  Effect.promise(async () => {
+    const found: Array<string> = [];
+    try {
+      for await (const entry of await NodeFS.promises.opendir(folder)) {
+        if (entry.isDirectory()) found.push(NodePath.join(folder, entry.name));
+        if (found.length >= LINK_FOLDER_CHILDREN_MAX) break;
+      }
+    } catch {
+      return found;
+    }
+    return found;
+  });
+
+export const register = Effect.fnUntraced(function* (options: {
+  readonly drive: Drive;
+  readonly agents: Agents;
+  readonly linkFolders: Effect.Effect<ReadonlyArray<string>>;
+  readonly submodules: Effect.Effect<WorktreeSubmodules>;
+  readonly folder: string;
+}) {
+  const { drive, agents, linkFolders } = options;
+  const threads = yield* ThreadManagementService.ThreadManagementService;
+  const projects = yield* ProjectStore.ProjectStoreV2;
+  const arrivals = yield* ThreadArrivals.make({ folder: NodePath.join(options.folder, "handoff") });
+
+  /** Every folder a moved thread might land in: the listed folders, their subfolders, and projects. */
+  const candidates = Effect.gen(function* () {
+    const listed = (yield* linkFolders).filter((entry) => NodePath.isAbsolute(entry));
+    const children = yield* Effect.forEach(listed, childFolders);
+    const known = (yield* projects.list().pipe(Effect.orElseSucceed(() => []))).map(
+      (project) => project.workspaceRoot,
+    );
+    return [...new Set([...listed, ...children.flat(), ...known])];
+  });
+
+  const allowFor = (caller: Caller) => (folder: string) =>
+    (fenced(caller) ? drive.linkRepository(folder) : realFolder(folder)).pipe(
+      Effect.map((real): string | null => real),
+      Effect.orElseSucceed(() => null),
+    );
+
+  const targetsFor = (
+    caller: Caller,
+    input: { readonly repository: string; readonly folderInRepository: string },
+  ) =>
+    Effect.flatMap(candidates, (folders) =>
+      arrivals.targets({ ...input, folders, allow: allowFor(caller) }),
+    );
+
+  yield* Command.handle(ImportTargets, (input, caller) =>
+    Effect.gen(function* () {
+      yield* fromLink(caller);
+      const found = yield* targetsFor(caller, input);
+      const agent = (yield* agents.list).find(
+        (descriptor) => descriptor.id === input.agent && descriptor.available,
+      );
+      return {
+        targets: found.map(({ folder, projectId }) => ({
+          projectId,
+          folder,
+          title: NodePath.basename(folder) || folder,
+        })),
+        agent:
+          agent === undefined
+            ? {
+                available: false,
+                reason:
+                  agents.reasonFor(input.agent) ??
+                  `No agent named ${input.agent} is available on this machine.`,
+                modelListed: false,
+              }
+            : {
+                available: true,
+                modelListed:
+                  agent.models === undefined ||
+                  agent.models.some((model) => model.slug === input.model),
+              },
+      };
+    }),
+  );
+
+  yield* Command.handle(UploadBeginCommand, (input, caller) =>
+    Effect.gen(function* () {
+      const { origin } = yield* fromLink(caller);
+      return yield* arrivals.uploads
+        .begin({ link: origin.link, ...input })
+        .pipe(Effect.mapError(explain));
+    }),
+  );
+
+  yield* Command.handle(UploadChunkCommand, (input, caller) =>
+    Effect.gen(function* () {
+      const { origin } = yield* fromLink(caller);
+      return yield* arrivals.uploads
+        .chunk({ link: origin.link, ...input })
+        .pipe(Effect.mapError(explain));
+    }),
+  );
+
+  yield* Command.handle(UploadFinish, (input, caller) =>
+    Effect.gen(function* () {
+      const { origin } = yield* fromLink(caller);
+      return yield* arrivals.uploads
+        .finish({ link: origin.link, ...input })
+        .pipe(Effect.mapError(explain));
+    }),
+  );
+
+  yield* Command.handle(UploadCancel, (input, caller) =>
+    Effect.gen(function* () {
+      const { origin } = yield* fromLink(caller);
+      return yield* arrivals.uploads.cancel({ link: origin.link, ...input });
+    }),
+  );
+
+  /** What a new import needs here: the caps, a target folder, the agent and its model. */
+  const admit = (
+    input: typeof ImportInput.Type,
+    caller: Caller,
+    origin: LinkOrigin,
+    level: RuntimeMode,
+    replaced: { model?: string },
+  ) =>
+    Effect.gen(function* () {
+      yield* drive.underLinkCaps(origin, { starting: true });
+      const found = yield* targetsFor(caller, input);
+      const target = found.find((each) => each.projectId === input.projectId);
+      if (target === undefined) {
+        return yield* refuse(
+          `${input.projectId} is not a checkout of ${input.repository} that work from this link can land in here.`,
+        );
+      }
+      const listed = yield* agents.list;
+      const agent = listed.find(
+        (descriptor) => descriptor.id === input.modelSelection.instanceId && descriptor.available,
+      );
+      if (agent === undefined) {
+        return yield* refuse(
+          agents.reasonFor(input.modelSelection.instanceId) ??
+            `No agent named ${input.modelSelection.instanceId} is available on this machine, so the thread stays where it is.`,
+        );
+      }
+      const fallback = agent.models?.[0];
+      const keeps =
+        agent.models === undefined ||
+        agent.models.some((model) => model.slug === input.modelSelection.model);
+      if (!keeps && fallback === undefined) {
+        return yield* refuse(`${agent.name} offers no model here.`);
+      }
+      if (!keeps && fallback !== undefined) replaced.model = input.modelSelection.model;
+      return {
+        folder: target.folder,
+        modelSelection:
+          keeps || fallback === undefined
+            ? input.modelSelection
+            : { instanceId: input.modelSelection.instanceId, model: fallback.slug },
+        runtimeMode: providerRuntimeMode(
+          lower(input.runtimeMode ?? level, level),
+          agent.supportedRuntimeModes,
+        ),
+        protectedPaths: [...new Set(listed.flatMap((descriptor) => descriptor.configPaths ?? []))],
+        submodules: yield* options.submodules,
+      } satisfies ThreadArrivals.Admitted;
+    }).pipe(
+      Effect.mapError((error) => new ThreadArrivals.ArrivalRefused({ reason: error.message })),
+    );
+
+  yield* Command.handle(Import, (input, caller) =>
+    Effect.gen(function* () {
+      const { origin, level } = yield* fromLink(caller);
+      const replaced: { model?: string } = {};
+      const arrived = yield* arrivals
+        .importThread({
+          link: origin.link,
+          label: origin.label,
+          level,
+          fenced: fenced(caller),
+          request: input,
+          admit: admit(input, caller, origin, level, replaced),
+        })
+        .pipe(Effect.mapError(explain));
+      return {
+        threadId: arrived.threadId,
+        created: arrived.created,
+        runId: arrived.runId,
+        ...(replaced.model === undefined ? {} : { modelReplaced: replaced.model }),
+        ...(arrived.runError === undefined ? {} : { runError: arrived.runError }),
+      };
+    }),
+  );
+
+  yield* Command.handle(ImportCancel, (input, caller) =>
+    Effect.gen(function* () {
+      const { origin } = yield* fromLink(caller);
+      return yield* arrivals
+        .cancelImport({ link: origin.link, ...input })
+        .pipe(Effect.mapError(explain));
+    }),
+  );
+
+  yield* Command.handle(Adopt, ({ threadId }, caller) =>
+    Effect.gen(function* () {
+      if (!localPerson(caller)) {
+        return yield* refuse(
+          "Only the person using Unblock on this machine adopts a thread that arrived from another.",
+        );
+      }
+      const notArrived = `Thread ${threadId} didn't arrive from another machine, so there is nothing to adopt.`;
+      if (!isMovedThreadId(threadId)) return yield* refuse(notArrived);
+      const shell = yield* threads.getThreadShell(threadId).pipe(Effect.mapError(drive.failure));
+      if (shell === null || shell.deletedAt !== null) {
+        return yield* refuse(`There is no thread ${threadId}.`);
+      }
+      if (shell.linkOrigin === undefined) return yield* refuse(notArrived);
+      if (shell.linkOrigin.adopted === true) return { adopted: false };
+      yield* drive.dispatch({
+        type: "thread.link-origin.adopt",
+        commandId: CommandId.make(`command:handoff:${threadId}:adopt`),
+        threadId,
+      });
+      return { adopted: true };
+    }),
+  );
+});

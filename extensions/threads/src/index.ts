@@ -29,6 +29,7 @@ import * as Scope from "effect/Scope";
 
 import { register } from "./commands.ts";
 import * as Composer from "./composer.ts";
+import * as Handoff from "./handoff.ts";
 import * as Lifecycle from "./lifecycle.ts";
 import * as Pickers from "./pickers.ts";
 import * as Providers from "./providers.ts";
@@ -245,6 +246,16 @@ export default Extension.make({
     yield* Lifecycle.register(drive);
     yield* Composer.register(drive, agents.list).pipe(Effect.provideContext(services));
     yield* Pickers.register(drive, linkFolders).pipe(Effect.provideContext(services));
+    yield* Handoff.register({
+      drive,
+      agents,
+      linkFolders,
+      submodules: Setting.get(Submodules).pipe(
+        Effect.provideService(Setting.Settings, settings),
+        Effect.orElseSucceed(() => "none" as const),
+      ),
+      folder,
+    }).pipe(Effect.provideContext(services));
     yield* ShellStream.register.pipe(Effect.provideContext(services));
     yield* Stream.handle(Shell, (input, { after, caller }) =>
       ShellStream.subscribe(input, after, caller),
