@@ -88,8 +88,13 @@ const Unsnooze = lifecycleCommand("threads.unsnooze", {
 
 const Rename = lifecycleCommand("threads.rename", {
   title: "Rename a thread",
-  description: "Gives a thread a new title.",
-  input: Schema.Struct({ threadId: ThreadId, title: TrimmedNonEmptyString }),
+  description:
+    "Gives a thread a new title, which a generated title never replaces. With regenerate true and no title, an agent writes a new title from the conversation instead.",
+  input: Schema.Struct({
+    threadId: ThreadId,
+    title: Schema.optional(TrimmedNonEmptyString),
+    regenerate: Schema.optional(Schema.Literal(true)),
+  }),
 });
 
 const Visit = lifecycleCommand("threads.visit", {
@@ -125,7 +130,7 @@ export const register = Effect.fnUntraced(function* ({ mayDrive, dispatch }: Dri
       readonly notByOwnAgent?: string;
       readonly personOnly?: boolean;
     },
-    upstream: (input: Input, commandId: CommandId) => Effect.Effect<Upstream>,
+    upstream: (input: Input, commandId: CommandId) => Effect.Effect<Upstream, Command.Failure>,
   ) =>
     Command.handle(command, (input, caller) =>
       Effect.gen(function* () {
@@ -184,8 +189,17 @@ export const register = Effect.fnUntraced(function* ({ mayDrive, dispatch }: Dri
     ({ threadId }, commandId) =>
       Effect.succeed({ type: "thread.unsnooze", commandId, threadId, reason: "user" }),
   );
-  yield* change(Rename, { doing: "renaming it" }, ({ threadId, title }, commandId) =>
-    Effect.succeed({ type: "thread.metadata.update", commandId, threadId, title }),
+  yield* change(Rename, { doing: "renaming it" }, ({ threadId, title, regenerate }, commandId) =>
+    title !== undefined && regenerate === undefined
+      ? Effect.succeed({ type: "thread.metadata.update", commandId, threadId, title })
+      : title === undefined && regenerate === true
+        ? Effect.succeed({
+            type: "thread.metadata.update",
+            commandId,
+            threadId,
+            regenerateTitle: true,
+          })
+        : refuse("Give threads.rename a title, or regenerate true to have an agent write one."),
   );
   yield* change(Visit, { doing: "marking it read", personOnly: true }, ({ threadId }, commandId) =>
     Effect.map(DateTime.now, (now) => ({

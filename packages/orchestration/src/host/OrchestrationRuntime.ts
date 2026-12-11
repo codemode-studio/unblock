@@ -1,19 +1,21 @@
 // Composes the ported orchestration services and their stand-ins into one layer for a host.
 // Follows the order of T3 Code's apps/server/src/orchestration-v2/runtimeLayer.ts, recorded as a stand-in source in port.json.
 
-import type {
-  EnvironmentId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  RuntimeMode,
-  ServerSettings as ServerSettingsValue,
-  ServerSettingsError,
-  ThreadId,
+import {
+  type EnvironmentId,
+  type ProviderDriverKind,
+  type ProviderInstanceId,
+  type RuntimeMode,
+  type ServerSettings as ServerSettingsValue,
+  type ServerSettingsError,
+  TextGenerationError,
+  type ThreadId,
 } from "@unblock/orchestration-contracts";
 import * as IdAllocator from "@unblock/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@unblock/provider-core/server/McpProviderSessions";
 import type * as ProviderAdapter from "@unblock/provider-core/server/ProviderAdapter";
 import * as ProviderEventLoggers from "@unblock/provider-core/server/ProviderEventLoggers";
+import type { ProviderTextGeneration } from "@unblock/provider-core/server/textGeneration";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Context from "effect/Context";
@@ -116,7 +118,11 @@ export class Adapters extends Context.Service<
      */
     readonly add: (
       adapter: Adapter,
-      options?: { readonly supportedRuntimeModes?: ReadonlyArray<RuntimeMode> | undefined },
+      options?: {
+        readonly supportedRuntimeModes?: ReadonlyArray<RuntimeMode> | undefined;
+        /** How the agent writes short text, such as a thread's title, when it can. */
+        readonly textGeneration?: ProviderTextGeneration | undefined;
+      },
     ) => Effect.Effect<void, never, Scope.Scope>;
   }
 >()("un/orchestration/host/Adapters") {}
@@ -151,25 +157,59 @@ const noLegacyThreads = LegacyV1ThreadImporter.LegacyV1ThreadImporter.of({
   importPendingTranscripts: Effect.succeed({ importedThreadCount: 0, importedMessageCount: 0 }),
 });
 
+const TEXT_GENERATION_TIMEOUT = "30 seconds";
+
 const makeAdapters = Effect.sync(() => {
   const live = new Map<ProviderInstanceId, Adapter>();
   const left = new Map<ProviderInstanceId, ProviderDriverKind>();
   const modes = new Map<ProviderInstanceId, ReadonlyArray<RuntimeMode> | undefined>();
+  const writers = new Map<ProviderInstanceId, ProviderTextGeneration>();
   const adapters = Adapters.of({
     add: (adapter, options) =>
       Effect.acquireRelease(
         Effect.sync(() => {
           live.set(adapter.instanceId, adapter);
           modes.set(adapter.instanceId, options?.supportedRuntimeModes);
+          writers.delete(adapter.instanceId);
+          if (options?.textGeneration !== undefined) {
+            writers.set(adapter.instanceId, options.textGeneration);
+          }
           left.delete(adapter.instanceId);
         }),
         () =>
           Effect.sync(() => {
             if (live.get(adapter.instanceId) !== adapter) return;
             live.delete(adapter.instanceId);
+            writers.delete(adapter.instanceId);
             left.set(adapter.instanceId, adapter.driver);
           }),
       ),
+  });
+  const textGeneration = TextGeneration.TextGeneration.of({
+    generateThreadTitle: (input) =>
+      Effect.suspend(() => {
+        const writer =
+          writers.get(input.modelSelection.instanceId) ?? writers.values().next().value;
+        return writer === undefined
+          ? Effect.fail(
+              new TextGenerationError({
+                operation: "generateThreadTitle",
+                detail: "No available agent can write a title.",
+              }),
+            )
+          : writer.generateThreadTitle(input).pipe(
+              Effect.timeoutOrElse({
+                duration: TEXT_GENERATION_TIMEOUT,
+                orElse: () =>
+                  Effect.fail(
+                    new TextGenerationError({
+                      operation: "generateThreadTitle",
+                      detail: `The agent did not write a title within ${TEXT_GENERATION_TIMEOUT}.`,
+                    }),
+                  ),
+              }),
+            );
+      }),
   });
   const registry = ProviderAdapterRegistry.ProviderAdapterRegistryV2.of({
     get: (instanceId) => {
@@ -203,7 +243,7 @@ const makeAdapters = Effect.sync(() => {
     },
   });
   const supportedRuntimeModes = (instanceId: ProviderInstanceId) => modes.get(instanceId);
-  return { adapters, registry, withInstances, supportedRuntimeModes };
+  return { adapters, registry, withInstances, supportedRuntimeModes, textGeneration };
 });
 
 /**
@@ -356,6 +396,10 @@ export const layer = <E>(options: OrchestrationRuntimeOptions<E>) => {
       return live;
     }),
   ).pipe(Layer.provide(layerAdapterHost));
+  const layerTextGeneration = Layer.effect(
+    TextGeneration.TextGeneration,
+    Effect.map(LiveAdapters, ({ textGeneration }) => textGeneration),
+  ).pipe(Layer.provide(layerLiveAdapters));
   const layerSettings = Layer.effect(
     ServerSettings.ServerSettingsService,
     Effect.map(LiveAdapters, ({ withInstances }) => ({
@@ -604,7 +648,7 @@ export const layer = <E>(options: OrchestrationRuntimeOptions<E>) => {
             layerRuntimeRequestService,
             ThreadTitleRegenerationService.layer.pipe(
               Layer.provide(
-                Layer.mergeAll(layerThreadManagement, ProjectStore.layer, TextGeneration.layer),
+                Layer.mergeAll(layerThreadManagement, ProjectStore.layer, layerTextGeneration),
               ),
             ),
             layerThreadManagement,

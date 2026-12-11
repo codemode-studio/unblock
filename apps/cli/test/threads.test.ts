@@ -180,6 +180,8 @@ interface ShellThread {
   readonly snoozedUntil?: string | null;
   readonly lastVisitedAt?: string | null;
   readonly latestRunCompletedAt?: string | null;
+  readonly titleRegeneration?: unknown;
+  readonly lastTitleRegeneration?: { readonly status: string } | null;
 }
 
 interface SidebarRow {
@@ -1976,6 +1978,112 @@ const removeAt = (path: string, discardChanges?: boolean) =>
     ...(discardChanges === undefined ? {} : { discardChanges }),
   });
 
+const titled = (threadId: string, title: string) => (item: Item) =>
+  item.kind === "thread.updated" && item.thread?.id === threadId && item.thread.title === title;
+const rowTitled = (threadId: string, title: string) => (item: Item) =>
+  item.kind === "row.updated" && item.row?.threadId === threadId && item.row.title === title;
+const titleSettled = (threadId: string) => (item: Item) =>
+  item.kind === "thread.updated" &&
+  item.thread?.id === threadId &&
+  item.thread.titleRegeneration == null;
+const holdTitles = (held: boolean) => invoke("scripted.hold-titles", { held });
+const answerTitle = (answer: { readonly title?: string; readonly failure?: string }) =>
+  invoke<{ prompt: string }>("scripted.answer-title", answer);
+const endTurn = Effect.flatMap(nextTurn, ({ turn }) => complete(turn));
+
+describe("a thread's title", () => {
+  it(
+    "is its first message until its agent writes one, on the shell, the sidebar, threads.list and threads.read",
+    SLOW,
+    async () => {
+      const result = await run(
+        Effect.gen(function* () {
+          yield* holdTitles(true);
+          const shell = yield* follow("threads.shell", {});
+          yield* shell.waitFor((item) => item.kind === "snapshot");
+          const sidebar = yield* follow("threads.sidebar", {});
+          yield* sidebar.waitFor((item) => item.kind === "snapshot");
+          const threadId = yield* createThread;
+          yield* send(threadId, "Tidy up the README\n\nand fix the broken links");
+          const seed = "Tidy up the README and fix the broken links";
+          yield* shell.waitFor(titled(threadId, seed));
+          yield* sidebar.waitFor(rowTitled(threadId, seed));
+          const { prompt } = yield* answerTitle({ title: "README cleanup" });
+          yield* shell.waitFor(titled(threadId, "README cleanup"));
+          yield* sidebar.waitFor(rowTitled(threadId, "README cleanup"));
+          yield* endTurn;
+          const page = yield* invoke<{
+            threads: ReadonlyArray<{ threadId: string; title: string }>;
+          }>("threads.list", { limit: 100 });
+          const detail = yield* invoke<{ thread: { title: string } }>("threads.read", { threadId });
+          return {
+            asked: prompt.includes("Tidy up the README"),
+            listed: page.threads.find((thread) => thread.threadId === threadId)?.title,
+            read: detail.thread.title,
+          };
+        }).pipe(Effect.ensuring(Effect.ignore(holdTitles(false)))),
+      );
+      expect(result).toEqual({ asked: true, listed: "README cleanup", read: "README cleanup" });
+    },
+  );
+
+  it("stays its first message when its agent fails to write one", SLOW, async () => {
+    const title = await run(
+      Effect.gen(function* () {
+        yield* holdTitles(true);
+        const shell = yield* follow("threads.shell", {});
+        yield* shell.waitFor((item) => item.kind === "snapshot");
+        const threadId = yield* createThread;
+        yield* send(threadId, "Count the TODOs");
+        yield* shell.waitFor(titled(threadId, "Count the TODOs"));
+        yield* answerTitle({ failure: "usage limit reached" });
+        const { item } = yield* shell.waitFor(titleSettled(threadId));
+        yield* endTurn;
+        return item.thread?.title;
+      }).pipe(Effect.ensuring(Effect.ignore(holdTitles(false)))),
+    );
+    expect(title).toBe("Count the TODOs");
+  });
+
+  it(
+    "keeps a name the user gives while one is being written, and is written again on request",
+    SLOW,
+    async () => {
+      const result = await run(
+        Effect.gen(function* () {
+          yield* holdTitles(true);
+          const shell = yield* follow("threads.shell", {});
+          yield* shell.waitFor((item) => item.kind === "snapshot");
+          const threadId = yield* createThread;
+          yield* send(threadId, "Rename the config loader");
+          yield* shell.waitFor(titled(threadId, "Rename the config loader"));
+          yield* invoke("threads.rename", { threadId, title: "My loader pass" });
+          yield* shell.waitFor(titled(threadId, "My loader pass"));
+          yield* answerTitle({ title: "Config loader rename" });
+          yield* invoke("threads.rename", { threadId, regenerate: true });
+          yield* answerTitle({ failure: "usage limit reached" });
+          const { item: kept } = yield* shell.waitFor(
+            (item) =>
+              item.kind === "thread.updated" &&
+              item.thread?.id === threadId &&
+              item.thread.lastTitleRegeneration?.status === "failed",
+          );
+          yield* invoke("threads.rename", { threadId, regenerate: true });
+          yield* answerTitle({ title: "Config loader rename" });
+          yield* shell.waitFor(titled(threadId, "Config loader rename"));
+          const neither = yield* refusalOf(invoke("threads.rename", { threadId }));
+          yield* endTurn;
+          return { kept: kept.thread?.title, neither };
+        }).pipe(Effect.ensuring(Effect.ignore(holdTitles(false)))),
+      );
+      expect(result).toEqual({
+        kept: "My loader pass",
+        neither: "Give threads.rename a title, or regenerate true to have an agent write one.",
+      });
+    },
+  );
+});
+
 /** A worktree no thread uses: its thread is deleted while a thread in a folder inside it keeps it, then that one is deleted too. */
 const leftoverIn = (repo: string, files: Readonly<Record<string, string>> = {}) =>
   Effect.gen(function* () {
@@ -2712,7 +2820,7 @@ describe("a thread in a Git repository", () => {
           const renamed = yield* step(
             "threads.rename",
             { title: "  Tidy the sidebar  " },
-            (row) => row.title !== "New thread",
+            (row) => row.title === "Tidy the sidebar",
           );
           const visited = yield* step("threads.visit", {}, (row) => !unread(row));
           const markedUnread = yield* step("threads.markUnread", {}, unread);

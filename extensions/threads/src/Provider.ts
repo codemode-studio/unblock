@@ -7,6 +7,7 @@ import {
 } from "@unblock/orchestration-contracts";
 import type * as OrchestrationRuntime from "@unblock/orchestration/host/OrchestrationRuntime";
 import type * as ProviderAdapter from "@unblock/provider-core/server/ProviderAdapter";
+import type { ProviderTextGeneration } from "@unblock/provider-core/server/textGeneration";
 import { ExtensionPoint } from "@unblock/sdk";
 import type * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -24,6 +25,8 @@ export const Descriptor = Schema.Struct({
   models: Schema.optional(Schema.Array(ServerProviderModel)),
   /** The access modes the agent can run in; a thread in another runs as approval-required. */
   supportedRuntimeModes: Schema.optional(Schema.Array(RuntimeMode)),
+  /** Whether the agent writes short text, such as a thread's title; its implementation then has textGeneration. */
+  textGeneration: Schema.optional(Schema.Boolean),
 });
 export type Descriptor = typeof Descriptor.Type;
 
@@ -35,6 +38,19 @@ export interface Implementation {
    */
   readonly adapter: Effect.Effect<
     ProviderAdapter.ProviderAdapterV2["Service"],
+    unknown,
+    OrchestrationRuntime.AdapterHost
+  >;
+  /**
+   * Builds how the agent writes short text, when the descriptor says
+   * `textGeneration`, beside the adapter and for as long. A thread's title
+   * comes from its own agent when that agent can write one, and from any
+   * agent that can otherwise. `fromRunner` in
+   * `@unblock/provider-core/server/textGenerationOperations` makes one from a
+   * function that answers a prompt with JSON.
+   */
+  readonly textGeneration?: Effect.Effect<
+    ProviderTextGeneration,
     unknown,
     OrchestrationRuntime.AdapterHost
   >;

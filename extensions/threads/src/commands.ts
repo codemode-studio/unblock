@@ -28,6 +28,7 @@ import {
   ThreadId,
   TrimmedNonEmptyString,
 } from "@unblock/orchestration-contracts";
+import { deriveThreadTitleSeed } from "@unblock/orchestration-client-runtime/operations/threadTitle";
 import * as CheckpointDiffQuery from "@unblock/orchestration/checkpointing/CheckpointDiffQuery";
 import * as ThreadWorkspaces from "@unblock/orchestration/host/ThreadWorkspaces";
 import * as ProjectionStore from "@unblock/orchestration/orchestration-v2/ProjectionStore";
@@ -762,6 +763,7 @@ export const register = Effect.fnUntraced(function* (
           ...(caller.thread === undefined ? {} : { senderThreadId: ThreadId.make(caller.thread) }),
           text: input.text,
           attachments: [],
+          titleSeed: deriveThreadTitleSeed({ text: input.text, attachments: [] }),
           ...(input.modelSelection === undefined ? {} : { modelSelection: input.modelSelection }),
           mode: input.mode ?? "auto",
           ...provenance(caller),

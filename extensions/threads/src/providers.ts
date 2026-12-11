@@ -127,10 +127,28 @@ export const make = Effect.gen(function* () {
             owner.shown = { ...descriptor, available: false, reason };
             return;
           }
+          const writer =
+            descriptor.textGeneration === true && implementation.textGeneration !== undefined
+              ? yield* Effect.exit(
+                  implementation.textGeneration.pipe(
+                    Effect.provideContext(host),
+                    Scope.provide(scope),
+                    Effect.timeout(BUILD_TIMEOUT),
+                  ),
+                )
+              : undefined;
+          if (writer !== undefined && Exit.isFailure(writer)) {
+            yield* Effect.logWarning(
+              `${extensionId} could not start ${descriptor.name}'s text generation, so other agents write its threads' titles: ${Cause.pretty(writer.cause)}`,
+            );
+          }
+          const textGeneration =
+            writer !== undefined && Exit.isSuccess(writer) ? writer.value : undefined;
           const offered = yield* Scope.fork(scope);
           yield* adapters
             .add(endingSessionsWhenGone(owner.contribution, adapter, owner.gone), {
               supportedRuntimeModes: descriptor.supportedRuntimeModes,
+              textGeneration,
             })
             .pipe(Scope.provide(offered));
           owner.offered = offered;

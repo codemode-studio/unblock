@@ -7,17 +7,21 @@ import {
   MessageId,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2StoredEvent,
-  ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
   type RunId,
+  TextGenerationError,
   ThreadId,
 } from "@unblock/orchestration-contracts";
+import type { ProviderTextGeneration } from "@unblock/provider-core/server/textGeneration";
+import * as TextGenerationOperations from "@unblock/provider-core/server/textGenerationOperations";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Queue from "effect/Queue";
+import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
@@ -25,15 +29,23 @@ import { CodexProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/CodexA
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as OrchestrationRuntime from "./OrchestrationRuntime.ts";
 import * as ScriptedProvider from "./testing/ScriptedProvider.ts";
+import * as ThreadWorkspaces from "./ThreadWorkspaces.ts";
 
 const SCRATCH = NodeURL.fileURLToPath(new URL("../../../../.scratch/tmp/", import.meta.url));
 const instanceId = ProviderInstanceId.make("scripted");
+const helperId = ProviderInstanceId.make("helper");
 const modelSelection = { instanceId, model: "scripted-model" };
 const threadId = ThreadId.make("thread:first-slice");
 const environmentId = EnvironmentId.make("environment:test");
 
 type Event = OrchestrationV2DomainEvent;
-type EventOf<T extends Event["type"]> = Extract<Event, { readonly type: T }>;
+type EventOf<T extends Event["type"]> = Event extends infer E
+  ? E extends { readonly type: infer U }
+    ? T extends U
+      ? E
+      : never
+    : never
+  : never;
 
 const threadStream = Effect.gen(function* () {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -73,6 +85,11 @@ const withRuntime = <A, E>(
     provider: ScriptedProvider.ScriptedProvider,
     thread: ThreadStream,
   ) => Effect.Effect<A, E, Orchestrator.OrchestratorV2 | Scope.Scope>,
+  options: {
+    readonly title?: string;
+    readonly writer?: ProviderTextGeneration;
+    readonly helperWriter?: ProviderTextGeneration;
+  } = {},
 ) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -86,11 +103,21 @@ const withRuntime = <A, E>(
       driver: ProviderDriverKind.make("scripted"),
       capabilities: CodexProviderCapabilitiesV2,
     });
+    const helper = yield* ScriptedProvider.make({
+      instanceId: helperId,
+      driver: ProviderDriverKind.make("helper"),
+      capabilities: CodexProviderCapabilitiesV2,
+    });
     const layer = OrchestrationRuntime.layer({
       baseDir,
       cwd: baseDir,
       environmentId,
-      adapters: Effect.map(provider.adapter, (adapter) => [adapter]),
+      adapters: Effect.gen(function* () {
+        const adapters = yield* OrchestrationRuntime.Adapters;
+        yield* adapters.add(yield* provider.adapter, { textGeneration: options.writer });
+        yield* adapters.add(yield* helper.adapter, { textGeneration: options.helperWriter });
+        return [];
+      }),
       settings: Effect.succeed(DEFAULT_SERVER_SETTINGS),
       mcp: Effect.succeed({
         issue: (request) =>
@@ -113,12 +140,14 @@ const withRuntime = <A, E>(
     });
     return yield* Effect.gen(function* () {
       const thread = yield* threadStream;
+      const workspaces = yield* ThreadWorkspaces.ThreadWorkspaces;
+      const { projectId } = yield* workspaces.prepare({ folder: baseDir, workspace: undefined });
       yield* dispatch({
         type: "thread.create",
         commandId: CommandId.make("create"),
         threadId,
-        projectId: ProjectId.make("project:un"),
-        title: "First slice",
+        projectId,
+        title: options.title ?? "First slice",
         modelSelection,
         runtimeMode: "full-access",
         interactionMode: "default",
@@ -307,4 +336,126 @@ it.effect(
         yield* awaitRunEnd(thread, turn.input.runId, "completed");
       }),
     ),
+);
+
+const writing = (answer: () => Effect.Effect<string, TextGenerationError>) =>
+  TextGenerationOperations.fromRunner("test", (request) =>
+    Effect.flatMap(answer(), (title) =>
+      Schema.decodeUnknownEffect(request.outputSchema)({ title }).pipe(Effect.orDie),
+    ),
+  );
+
+const titled = (title: string) => writing(() => Effect.succeed(title));
+
+const sendFirstMessage = (text: string, titleSeed?: string) =>
+  dispatch({
+    type: "message.dispatch",
+    commandId: CommandId.make("command:first"),
+    threadId,
+    messageId: MessageId.make("message:first"),
+    text,
+    ...(titleSeed === undefined ? {} : { titleSeed }),
+    attachments: [],
+    modelSelection,
+    dispatchMode: { type: "defer_start" },
+    createdBy: "user",
+    creationSource: "web",
+  });
+
+const titleSettles = (thread: ThreadStream) =>
+  thread.until("thread.metadata-updated", (event) => event.payload.titleRegeneration === null);
+
+it.effect.each([
+  { case: "the thread's own agent writes", own: "Own title", helper: "Helper title" },
+  {
+    case: "another agent writes when the thread's own cannot",
+    own: undefined,
+    helper: "Helper title",
+  },
+])("a new thread is titled from its seed, then by the agent: $case", ({ own, helper }) =>
+  withRuntime(
+    (_provider, thread) =>
+      Effect.gen(function* () {
+        yield* sendFirstMessage("Name the files in this folder", "Name the files in this folder");
+        const seeded = yield* thread.until(
+          "thread.metadata-updated",
+          (event) => event.payload.titleRegeneration != null,
+        );
+        assert.strictEqual(seeded.payload.title, "Name the files in this folder");
+        const generated = yield* titleSettles(thread);
+        assert.strictEqual(generated.payload.title, own ?? helper);
+      }),
+    {
+      title: "New thread",
+      ...(own === undefined ? {} : { writer: titled(own) }),
+      helperWriter: titled(helper),
+    },
+  ),
+);
+
+it.effect("with no agent that writes, regenerating a title fails and keeps it", () =>
+  withRuntime(
+    (_provider, thread) =>
+      Effect.gen(function* () {
+        yield* sendFirstMessage("Name the files in this folder");
+        yield* dispatch({
+          type: "thread.metadata.update",
+          commandId: CommandId.make("command:regenerate"),
+          threadId,
+          regenerateTitle: true,
+        });
+        const settled = yield* titleSettles(thread);
+        assert.strictEqual(settled.payload.title, "New thread");
+        assert.strictEqual(settled.payload.lastTitleRegeneration?.status, "failed");
+        assert.strictEqual(
+          settled.payload.lastTitleRegeneration?.message,
+          "No available agent can write a title.",
+        );
+      }),
+    { title: "New thread" },
+  ),
+);
+
+it.effect("a title the user gives while one is being written is kept", () =>
+  Effect.gen(function* () {
+    const answers = yield* Queue.unbounded<Deferred.Deferred<string, TextGenerationError>>();
+    const writer = writing(() =>
+      Effect.gen(function* () {
+        const answer = yield* Deferred.make<string, TextGenerationError>();
+        yield* Queue.offer(answers, answer);
+        return yield* Deferred.await(answer);
+      }),
+    );
+    yield* withRuntime(
+      (_provider, thread) =>
+        Effect.gen(function* () {
+          yield* sendFirstMessage("Name the files in this folder", "Name the files in this folder");
+          const first = yield* Queue.take(answers);
+          yield* dispatch({
+            type: "thread.metadata.update",
+            commandId: CommandId.make("command:rename"),
+            threadId,
+            title: "Mine",
+          });
+          yield* Deferred.succeed(first, "Generated title");
+          yield* dispatch({
+            type: "thread.metadata.update",
+            commandId: CommandId.make("command:regenerate"),
+            threadId,
+            regenerateTitle: true,
+          });
+          yield* Deferred.fail(
+            yield* Queue.take(answers),
+            new TextGenerationError({ operation: "generateThreadTitle", detail: "No answer." }),
+          );
+          const settled = yield* thread.until(
+            "thread.metadata-updated",
+            (event) => event.payload.lastTitleRegeneration != null,
+          );
+          assert.strictEqual(settled.payload.title, "Mine");
+          assert.strictEqual(settled.payload.lastTitleRegeneration?.status, "failed");
+        }),
+      { title: "New thread", writer },
+    );
+  }),
 );

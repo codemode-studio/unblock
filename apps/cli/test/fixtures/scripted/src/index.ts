@@ -4,8 +4,14 @@ import * as NodePath from "node:path";
 import * as Provider from "@unblock/extension-threads/Provider";
 import { CodexProviderCapabilitiesV2 } from "@unblock/orchestration/orchestration-v2/Adapters/CodexAdapterV2";
 import * as ScriptedProvider from "@unblock/orchestration/host/testing/ScriptedProvider";
-import { ProviderDriverKind, ProviderInstanceId } from "@unblock/orchestration-contracts";
+import {
+  ProviderDriverKind,
+  ProviderInstanceId,
+  TextGenerationError,
+} from "@unblock/orchestration-contracts";
+import * as TextGenerationOperations from "@unblock/provider-core/server/textGenerationOperations";
 import { Command, Extension, ExtensionPoint } from "@unblock/sdk";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Queue from "effect/Queue";
@@ -31,8 +37,24 @@ export default Extension.make({
       capabilities: CodexProviderCapabilitiesV2,
     });
     const outer = yield* Effect.scope;
+    let held = false;
+    const titles = yield* Queue.unbounded<{
+      readonly prompt: string;
+      readonly answer: Deferred.Deferred<string, TextGenerationError>;
+    }>();
+    const writer = TextGenerationOperations.fromRunner("scripted", (request) =>
+      Effect.gen(function* () {
+        const answer = yield* Deferred.make<string, TextGenerationError>();
+        if (held) yield* Queue.offer(titles, { prompt: request.prompt, answer });
+        else yield* Deferred.succeed(answer, "Scripted title");
+        const title = yield* Deferred.await(answer);
+        return yield* Schema.decodeUnknownEffect(request.outputSchema)({ title }).pipe(
+          Effect.orDie,
+        );
+      }),
+    );
     let offered: Scope.Closeable | undefined;
-    const offer = (unavailable?: string) =>
+    const offer = (unavailable?: string, textGeneration = true) =>
       Effect.gen(function* () {
         if (offered !== undefined) yield* Scope.close(offered, Exit.void);
         offered = yield* Scope.fork(outer);
@@ -45,18 +67,51 @@ export default Extension.make({
             available: unavailable === undefined,
             ...(unavailable === undefined ? {} : { reason: unavailable }),
             supportedRuntimeModes: ["approval-required", "auto-accept-edits", "full-access"],
+            textGeneration,
           },
-          implementation: { adapter: provider.adapter },
+          implementation: { adapter: provider.adapter, textGeneration: Effect.succeed(writer) },
         }).pipe(Scope.provide(offered));
       }).pipe(Effect.orDie);
     yield* offer();
     yield* Command.handle(
       command(
         "offer-again",
-        Schema.Struct({ unavailable: Schema.optional(Schema.String) }),
+        Schema.Struct({
+          unavailable: Schema.optional(Schema.String),
+          textGeneration: Schema.optional(Schema.Boolean),
+        }),
         Schema.Struct({}),
       ),
-      ({ unavailable }) => offer(unavailable).pipe(Effect.as({})),
+      ({ unavailable, textGeneration }) => offer(unavailable, textGeneration).pipe(Effect.as({})),
+    );
+    yield* Command.handle(
+      command("hold-titles", Schema.Struct({ held: Schema.Boolean }), Schema.Struct({})),
+      (input) =>
+        Effect.sync(() => {
+          held = input.held;
+          return {};
+        }),
+    );
+    yield* Command.handle(
+      command(
+        "answer-title",
+        Schema.Struct({
+          title: Schema.optional(Schema.String),
+          failure: Schema.optional(Schema.String),
+        }),
+        Schema.Struct({ prompt: Schema.String }),
+      ),
+      ({ title, failure }) =>
+        Effect.gen(function* () {
+          const pending = yield* Queue.take(titles);
+          yield* failure === undefined
+            ? Deferred.succeed(pending.answer, title ?? "Scripted title")
+            : Deferred.fail(
+                pending.answer,
+                new TextGenerationError({ operation: "generateThreadTitle", detail: failure }),
+              );
+          return { prompt: pending.prompt };
+        }),
     );
 
     const turns = new Map<number, ScriptedProvider.ScriptedTurn>();

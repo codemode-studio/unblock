@@ -29,6 +29,7 @@
     "@unblock/extension-threads": "workspace:*",
     "@unblock/orchestration": "workspace:*",
     "@unblock/orchestration-contracts": "workspace:*",
+    "@unblock/provider-core": "workspace:*",
     "vite-plus": "catalog:"
   }
 }
