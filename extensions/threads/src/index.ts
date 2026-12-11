@@ -67,7 +67,8 @@ const LinkFolders = Setting.make("threads.linkFolders", {
 
 const Shell = Stream.make("threads.shell", {
   title: "Threads",
-  description: "The active threads and their status: a snapshot, then each change.",
+  description:
+    "The threads and their status: a snapshot, then each change. The snapshot leaves out older settled threads and counts them per project under olderSettled; threads.olderSettled lists them.",
   input: ShellStream.Input,
   item: OrchestrationV2ShellStreamItem,
   access: "read",
@@ -221,6 +222,7 @@ export default Extension.make({
       Effect.orElseSucceed(() => []),
     );
     yield* register(agents, linkFolders).pipe(Effect.provideContext(services));
+    yield* ShellStream.register.pipe(Effect.provideContext(services));
     yield* Stream.handle(Shell, (input, { after, caller }) =>
       ShellStream.subscribe(input, after, caller),
     ).pipe(Effect.provideContext(services));

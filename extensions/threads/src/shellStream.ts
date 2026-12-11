@@ -1,8 +1,11 @@
 import { type Caller, fenced } from "@unblock/contracts/caller";
 import {
+  clampedPositiveInt,
+  OrchestrationV2OlderSettledCursor,
   OrchestrationV2SubscribeShellInput,
   type OrchestrationV2ShellStreamItem,
-  type OrchestrationV2ThreadShell,
+  OrchestrationV2ThreadShell,
+  ProjectId,
   ThreadId,
 } from "@unblock/orchestration-contracts";
 import * as OrchestrationEventStore from "@unblock/orchestration/persistence/OrchestrationEventStore";
@@ -22,7 +25,8 @@ import {
   toShellApplicationEvent,
 } from "@unblock/orchestration/orchestration-v2/ShellStream";
 import * as ThreadManagementService from "@unblock/orchestration/orchestration-v2/ThreadManagementService";
-import { Stream as UnblockStream } from "@unblock/sdk";
+import { Command, Stream as UnblockStream } from "@unblock/sdk";
+import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -124,28 +128,33 @@ const fencedFor =
         )
       : stream;
 
+/** The active threads, the projects, and per project how many older settled threads it leaves out. */
+const boundedSnapshot = Effect.gen(function* () {
+  const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+  return yield* loadSubscriberShellSnapshot({
+    sql: yield* SqlClient.SqlClient,
+    listShellIndex: threadManagement.listActiveShellIndex(),
+    readThreads: (threadIds) =>
+      threadManagement.readShellSnapshot({
+        location: "active",
+        ...(threadIds === undefined ? {} : { threadIds }),
+      }),
+    listProjects: (yield* ProjectStore.ProjectStoreV2).listShells(),
+    latestSequence: (yield* OrchestrationEventStore.OrchestrationEventStore)
+      .latestApplicationSequence,
+    options: { omitIdleSubagents: false, omitOlderSettled: true },
+  });
+});
+
 export const subscribe = (input: Input, after: number | undefined, caller: Caller) =>
   Stream.unwrap(
     Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient;
       const threadManagement = yield* ThreadManagementService.ThreadManagementService;
       const applicationEvents = yield* OrchestrationEventStore.OrchestrationEventStore;
       const projects = yield* ProjectStore.ProjectStoreV2;
       let subagentThreadIds = new Set<string>();
 
-      const loadSnapshot = Effect.gen(function* () {
-        const loaded = yield* loadSubscriberShellSnapshot({
-          sql,
-          listShellIndex: threadManagement.listActiveShellIndex(),
-          readThreads: (threadIds) =>
-            threadManagement.readShellSnapshot({
-              location: "active",
-              ...(threadIds === undefined ? {} : { threadIds }),
-            }),
-          listProjects: projects.listShells(),
-          latestSequence: applicationEvents.latestApplicationSequence,
-          options: { omitIdleSubagents: false, omitOlderSettled: false },
-        });
+      const loadSnapshot = Effect.map(boundedSnapshot, (loaded) => {
         subagentThreadIds = loaded.subagentThreadIds;
         return loaded.snapshot;
       });
@@ -294,3 +303,102 @@ export const subscribe = (input: Input, after: number | undefined, caller: Calle
     ),
     Stream.flatMap((item) => Stream.fromIterable(sequenced(item))),
   );
+
+const OLDER_SETTLED_DEFAULT_LIMIT = 25;
+const OLDER_SETTLED_BATCH = 50;
+
+const OlderSettledCursor = Schema.fromJsonString(OrchestrationV2OlderSettledCursor);
+
+const encodeOlderSettledCursor = (shell: OrchestrationV2ThreadShell) =>
+  shell.settledAt === null
+    ? null
+    : Buffer.from(
+        Schema.encodeSync(OlderSettledCursor)({
+          settledAt: DateTime.formatIso(shell.settledAt),
+          threadId: shell.id,
+        }),
+      ).toString("base64url");
+
+const decodeOlderSettledCursor = (cursor: string) =>
+  Schema.decodeUnknownOption(OlderSettledCursor)(Buffer.from(cursor, "base64url").toString("utf8"));
+
+export const OlderSettled = Command.make("threads.olderSettled", {
+  title: "List older settled threads",
+  description:
+    "The settled threads the threads.shell snapshot leaves out and counts under olderSettled, most recently settled first, in one project or all. Page with cursor; threads.list with settled true lists every settled thread.",
+  access: "read",
+  expose: ["palette", "cli", "agent"],
+  acceptsLinks: true,
+  input: Schema.Struct({
+    projectId: Schema.optional(ProjectId),
+    cursor: Schema.optional(
+      Schema.String.annotate({ description: "nextCursor of the last page." }),
+    ),
+    limit: Schema.optional(clampedPositiveInt(OLDER_SETTLED_BATCH)).annotate({
+      description: `Default ${OLDER_SETTLED_DEFAULT_LIMIT}, max ${OLDER_SETTLED_BATCH}.`,
+    }),
+  }),
+  output: Schema.Struct({
+    threads: Schema.Array(OrchestrationV2ThreadShell),
+    nextCursor: Schema.NullOr(Schema.String),
+  }),
+});
+
+export const register = Command.handle(
+  OlderSettled,
+  ({ projectId, cursor, limit = OLDER_SETTLED_DEFAULT_LIMIT }, caller) =>
+    Effect.gen(function* () {
+      const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+      const start =
+        cursor === undefined
+          ? Option.map(
+              Option.fromNullishOr((yield* boundedSnapshot).snapshot.olderSettled),
+              (older) => ({ settledAt: older.before }),
+            )
+          : decodeOlderSettledCursor(cursor);
+      if (cursor !== undefined && Option.isNone(start)) {
+        return yield* new Command.Failure({
+          reason: "That cursor is not one threads.olderSettled gave.",
+        });
+      }
+      const found: Array<OrchestrationV2ThreadShell> = [];
+      let before: OrchestrationV2OlderSettledCursor | null = Option.getOrNull(start);
+      while (before !== null && found.length <= limit) {
+        const { threadIds } = yield* threadManagement.listOlderSettledThreads({
+          before,
+          ...(projectId === undefined ? {} : { projectIds: [projectId] }),
+          limit: OLDER_SETTLED_BATCH,
+        });
+        const shells = new Map(
+          (yield* Effect.flatten(
+            threadManagement.readShellSnapshot({ location: "active", threadIds }),
+          )).threads.map((shell) => [shell.id, shell] as const),
+        );
+        found.push(
+          ...threadIds.flatMap((threadId) => {
+            const shell = shells.get(threadId);
+            return shell !== undefined && Fence.sees(caller, shell) ? [shell] : [];
+          }),
+        );
+        const lastId = threadIds.at(-1);
+        const last = lastId === undefined ? undefined : shells.get(lastId);
+        before =
+          threadIds.length < OLDER_SETTLED_BATCH || last?.settledAt == null
+            ? null
+            : { settledAt: DateTime.formatIso(last.settledAt), threadId: last.id };
+      }
+      const page = found.slice(0, limit);
+      const last = page.at(-1);
+      return {
+        threads: page,
+        nextCursor:
+          found.length > limit && last !== undefined ? encodeOlderSettledCursor(last) : null,
+      };
+    }).pipe(
+      Effect.mapError((error) =>
+        error instanceof Command.Failure
+          ? error
+          : new Command.Failure({ reason: "Failed to list older settled threads." }),
+      ),
+    ),
+);

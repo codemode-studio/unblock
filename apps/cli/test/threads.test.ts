@@ -154,7 +154,23 @@ interface Item {
   readonly event?: { readonly type: string; readonly payload: Payload };
   readonly target?: string;
   readonly chunk?: string;
-  readonly thread?: { readonly id: string; readonly status: string };
+  readonly thread?: ShellThread;
+  readonly snapshot?: {
+    readonly threads: ReadonlyArray<ShellThread>;
+    readonly olderSettled?: {
+      readonly counts: ReadonlyArray<{ readonly projectId: string; readonly count: number }>;
+    };
+  };
+}
+
+interface ShellThread {
+  readonly id: string;
+  readonly status: string;
+  readonly title?: string;
+  readonly pinnedAt?: string | null;
+  readonly snoozedUntil?: string | null;
+  readonly lastVisitedAt?: string | null;
+  readonly latestRunCompletedAt?: string | null;
 }
 
 interface Seen {
@@ -826,6 +842,7 @@ describe("the threads extension", () => {
             "threads_diff",
             "threads_interrupt",
             "threads_list",
+            "threads_olderSettled",
             "threads_providers",
             "threads_read",
             "threads_removeWorktree",
@@ -1166,7 +1183,7 @@ describe("the threads extension", () => {
         names: own.instructions.includes("The `un` MCP server in this session"),
         unserved: unserved.filter((name) => own.instructions.includes(name)),
       }).toEqual({
-        tools: 15,
+        tools: 16,
         listed: true,
         read: { threadId: own.threadId, title: "Own thread" },
         sent: { delivery: "queued", isNext: true },
@@ -2131,6 +2148,67 @@ describe("a thread in a Git repository", () => {
         before: false,
         settled: { active: false, settled: true, read: true },
         unsettled: { active: true, settled: false, read: false },
+      });
+    },
+  );
+
+  it(
+    "leaves the threads settled before the 25 newest settled out of the shell snapshot, counts them per project, and pages them with threads.olderSettled",
+    SLOW,
+    async () => {
+      const settledFolder = NodePath.join(home, "settled");
+      NodeFS.mkdirSync(settledFolder);
+      interface Page {
+        readonly threads: ReadonlyArray<{ readonly id: string }>;
+        readonly nextCursor: string | null;
+      }
+      const result = await run(
+        Effect.gen(function* () {
+          const threadIds = yield* Effect.forEach(Array.from({ length: 27 }), () =>
+            Effect.map(createAt(settledFolder), ({ threadId }) => threadId),
+          );
+          yield* Effect.forEach(threadIds, (threadId) => invoke("threads.settle", { threadId }));
+          const { projection } = yield* invoke<{ projection: { thread: { projectId: string } } }>(
+            "threads.get",
+            { threadId: threadIds[0] },
+          );
+          const shell = yield* follow("threads.shell", {});
+          const { snapshot } = (yield* shell.waitFor((each) => each.kind === "snapshot")).item;
+          const page = (cursor?: string) =>
+            invoke<Page>("threads.olderSettled", {
+              projectId: projection.thread.projectId,
+              limit: 1,
+              ...(cursor === undefined ? {} : { cursor }),
+            });
+          const first = yield* page();
+          const second = yield* page(first.nextCursor ?? "");
+          const settled = yield* listed(true);
+          yield* Effect.forEach(threadIds, (threadId) => invoke("threads.delete", { threadId }));
+          const inSnapshot = new Set(snapshot?.threads.map((thread) => thread.id));
+          return {
+            threadIds,
+            inSnapshot: threadIds.map((threadId) => inSnapshot.has(threadId)),
+            count: snapshot?.olderSettled?.counts.find(
+              (count) => count.projectId === projection.thread.projectId,
+            )?.count,
+            pages: [first, second].map(({ threads, nextCursor }) => ({
+              threads: threads.map((thread) => thread.id),
+              more: nextCursor !== null,
+            })),
+            allSettledListed: threadIds.every((threadId) => settled.includes(threadId)),
+          };
+        }),
+      );
+
+      const [oldest, secondOldest] = result.threadIds;
+      expect({ ...result, threadIds: undefined }).toEqual({
+        inSnapshot: [false, false, ...Array.from({ length: 25 }, () => true)],
+        count: 2,
+        pages: [
+          { threads: [secondOldest], more: true },
+          { threads: [oldest], more: false },
+        ],
+        allSettledListed: true,
       });
     },
   );

@@ -702,6 +702,61 @@ describe("work from a link", () => {
   );
 
   it(
+    "lists to a link below full access only the older settled threads it started, and counts none in its snapshot",
+    SLOW,
+    async () => {
+      const repo = repository("older-settled");
+      interface Page {
+        readonly threads: ReadonlyArray<{ readonly id: string }>;
+      }
+      const result = await run(
+        Effect.gen(function* () {
+          yield* allowRepos;
+          const link = yield* linkAs("monodrive-settled", "auto");
+          const { threadId: own } = yield* link.call<{ threadId: string }>("threads.create", {
+            folder: repo,
+            modelSelection: scripted,
+            accessMode: "auto-accept-edits",
+          });
+          yield* link.call("threads.settle", { threadId: own });
+          const createPerson = Effect.map(
+            invoke<{ threadId: string }>("threads.create", {
+              folder: folder(),
+              modelSelection: scripted,
+              accessMode: "full-access",
+            }),
+            ({ threadId }) => threadId,
+          );
+          const people = yield* Effect.forEach(Array.from({ length: 26 }), () => createPerson);
+          yield* Effect.forEach(people, (threadId) => invoke("threads.settle", { threadId }));
+          const seen = yield* link.call<Page>("threads.olderSettled", { limit: 50 });
+          const all = yield* invoke<Page>("threads.olderSettled", { limit: 50 });
+          const first = Option.getOrThrow(yield* link.firstOf("threads.shell", {})).item as {
+            snapshot: { threads: ReadonlyArray<{ id: string }> };
+          };
+          yield* Effect.forEach(people, (threadId) => invoke("threads.delete", { threadId }));
+          return {
+            own,
+            olderPerson: people[0],
+            seen: seen.threads.map((thread) => thread.id),
+            all: all.threads.map((thread) => thread.id),
+            snapshot: {
+              threads: first.snapshot.threads.map((thread) => thread.id),
+              olderSettled: "olderSettled" in first.snapshot,
+            },
+          };
+        }),
+      );
+      expect(result).toEqual({
+        ...result,
+        seen: [result.own],
+        all: expect.arrayContaining([result.own, result.olderPerson]),
+        snapshot: { threads: [], olderSettled: false },
+      });
+    },
+  );
+
+  it(
     "fences the agent of a thread a link started, and of the threads that agent starts, through its credential",
     SLOW,
     async () => {
