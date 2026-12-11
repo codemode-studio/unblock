@@ -2463,7 +2463,7 @@ describe("a thread in a Git repository", () => {
   );
 
   it(
-    "keeps a sidebar row per thread, in its section, moved by one change each, and resumes after a sequence with nothing missed",
+    "keeps a sidebar row per thread, in its section, moved by one change each, and resumed after a sequence starts from a snapshot holding a change made while no one was subscribed",
     SLOW,
     async () => {
       const sidebarFolder = NodePath.join(home, "sidebar");
@@ -2471,77 +2471,86 @@ describe("a thread in a Git repository", () => {
       const result = await run(
         Effect.gen(function* () {
           const { threadId } = yield* createAt(sidebarFolder);
-          const sidebar = yield* follow("threads.sidebar", {});
-          const { item: snapshot } = yield* sidebar.waitFor((item) => item.kind === "snapshot");
-          const about = (item: Item) =>
-            item.row?.threadId === threadId || item.threadId === threadId;
-          const rowWhere = (seen: (row: SidebarRow) => boolean) =>
-            Effect.map(
-              sidebar.waitFor(
-                (item) => item.kind === "row.updated" && about(item) && seen(item.row!),
-              ),
-              ({ item }) => item.row!,
-            );
-
-          yield* send(threadId, "Tidy the sidebar");
-          const turn = yield* nextTurn;
-          const working = yield* rowWhere((row) => row.working);
-          const { requestId } = yield* invoke<{ requestId: string }>("scripted.approval", {
-            turn: turn.turn,
-            nativeId: "approve-sidebar",
-          });
-          const asking = yield* rowWhere((row) => row.needsYou === "approval");
-          yield* invoke("threads.respond", { threadId, requestId, decision: "accept" });
-          yield* invoke("scripted.next-response", {});
-          yield* complete(turn.turn);
-          yield* rowWhere((row) => !row.working && row.needsYou === null);
-
-          const move = (id: string, input: object, section: string) =>
+          const subscribed = yield* Effect.scoped(
             Effect.gen(function* () {
-              const from = sidebar.seen.length;
-              yield* invoke(id, { threadId, ...input });
-              const row = yield* rowWhere((each) => each.section === section);
-              return {
-                row,
-                kinds: [
-                  ...new Set(
-                    sidebar.seen
-                      .slice(from)
-                      .flatMap(({ item }) => (about(item) ? [item.kind] : [])),
+              const sidebar = yield* follow("threads.sidebar", {});
+              const { item: snapshot } = yield* sidebar.waitFor((item) => item.kind === "snapshot");
+              const about = (item: Item) =>
+                item.row?.threadId === threadId || item.threadId === threadId;
+              const rowWhere = (seen: (row: SidebarRow) => boolean) =>
+                Effect.map(
+                  sidebar.waitFor(
+                    (item) => item.kind === "row.updated" && about(item) && seen(item.row!),
                   ),
-                ],
-              };
-            });
-          const wakeAt = new Date(Date.now() + 60 * 60 * 1000).toISOString();
-          const pinned = yield* move("threads.pin", {}, "pinned");
-          const unpinned = yield* move("threads.unpin", {}, "active");
-          const snoozed = yield* move("threads.snooze", { until: wakeAt }, "snoozed");
-          const unsnoozed = yield* move("threads.unsnooze", {}, "active");
-          const settled = yield* move("threads.settle", {}, "settled");
-          const unsettled = yield* move("threads.unsettle", {}, "active");
-          yield* invoke("threads.rename", { threadId, title: "Sidebar renamed" });
-          const renamed = yield* rowWhere((row) => row.title === "Sidebar renamed");
+                  ({ item }) => item.row!,
+                );
 
-          const last = sidebar.seen.at(-1)!.sequence;
+              yield* send(threadId, "Tidy the sidebar");
+              const turn = yield* nextTurn;
+              const working = yield* rowWhere((row) => row.working);
+              const { requestId } = yield* invoke<{ requestId: string }>("scripted.approval", {
+                turn: turn.turn,
+                nativeId: "approve-sidebar",
+              });
+              const asking = yield* rowWhere((row) => row.needsYou === "approval");
+              yield* invoke("threads.respond", { threadId, requestId, decision: "accept" });
+              yield* invoke("scripted.next-response", {});
+              yield* complete(turn.turn);
+              yield* rowWhere((row) => !row.working && row.needsYou === null);
+
+              const move = (id: string, input: object, section: string) =>
+                Effect.gen(function* () {
+                  const from = sidebar.seen.length;
+                  yield* invoke(id, { threadId, ...input });
+                  const row = yield* rowWhere((each) => each.section === section);
+                  return {
+                    row,
+                    kinds: [
+                      ...new Set(
+                        sidebar.seen
+                          .slice(from)
+                          .flatMap(({ item }) => (about(item) ? [item.kind] : [])),
+                      ),
+                    ],
+                  };
+                });
+              const wakeAt = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+              const pinned = yield* move("threads.pin", {}, "pinned");
+              const unpinned = yield* move("threads.unpin", {}, "active");
+              const snoozed = yield* move("threads.snooze", { until: wakeAt }, "snoozed");
+              const unsnoozed = yield* move("threads.unsnooze", {}, "active");
+              const settled = yield* move("threads.settle", {}, "settled");
+              const unsettled = yield* move("threads.unsettle", {}, "active");
+              yield* invoke("threads.rename", { threadId, title: "Sidebar renamed" });
+              const renamed = yield* rowWhere((row) => row.title === "Sidebar renamed");
+
+              return {
+                seen: {
+                  inSnapshot: snapshot.rows?.find((row) => row.threadId === threadId)?.section,
+                  working: { working: working.working, since: typeof working.workingSince },
+                  asking: asking.needsYou,
+                  moves: [pinned, unpinned, snoozed, unsnoozed, settled, unsettled].map(
+                    ({ row, kinds }) => ({ section: row.section, kinds }),
+                  ),
+                  wakesAt: snoozed.row.wakesAt === wakeAt,
+                  settledAt: typeof settled.row.settledAt,
+                  renamed: renamed.section,
+                },
+                last: sidebar.seen.at(-1)!.sequence,
+              };
+            }),
+          );
+
           yield* invoke("threads.pin", { threadId });
-          yield* rowWhere((row) => row.section === "pinned");
-          const resumed = yield* follow("threads.sidebar", {}, last);
+          const resumed = yield* follow("threads.sidebar", {}, subscribed.last);
           const { item: resumedFirst } = yield* resumed.next;
 
           yield* invoke("threads.delete", { threadId });
-          const removed = yield* sidebar.waitFor(
+          const removed = yield* resumed.waitFor(
             (item) => item.kind === "row.removed" && item.threadId === threadId,
           );
           return {
-            inSnapshot: snapshot.rows?.find((row) => row.threadId === threadId)?.section,
-            working: { working: working.working, since: typeof working.workingSince },
-            asking: asking.needsYou,
-            moves: [pinned, unpinned, snoozed, unsnoozed, settled, unsettled].map(
-              ({ row, kinds }) => ({ section: row.section, kinds }),
-            ),
-            wakesAt: snoozed.row.wakesAt === wakeAt,
-            settledAt: typeof settled.row.settledAt,
-            renamed: renamed.section,
+            ...subscribed.seen,
             resumed: {
               kind: resumedFirst.kind,
               section: resumedFirst.rows?.find((row) => row.threadId === threadId)?.section,
