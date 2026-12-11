@@ -331,6 +331,8 @@ describe("Remote", () => {
         const listedNarrowed = yield* (yield* (yield* redeemAt("auto", { kind: "link" })).client)[
           "command.list"
         ]();
+        const listedAtFull = yield* client["command.list"]();
+        const listedSentNarrower = yield* client["command.list"]({ caller: { level: "auto" } });
 
         const byAgent = yield* redeemAt("full-access", {
           by: { who: "agent", level: "full-access" },
@@ -355,6 +357,8 @@ describe("Remote", () => {
           asLink: callerFrom(asLink),
           narrowed: narrowed._tag,
           listedNarrowed: listedNarrowed.map((command) => command.id),
+          listedAtFull: listedAtFull.map((command) => command.id).toSorted(),
+          listedSentNarrower: listedSentNarrower.map((command) => command.id),
           asAgent: callerFrom(asAgent),
           agentKey: byAgent.key,
           agentWriting: agentWriting._tag,
@@ -373,6 +377,8 @@ describe("Remote", () => {
     });
     expect(result.narrowed).toBe("CommandFenced");
     expect(result.listedNarrowed).toEqual([]);
+    expect(result.listedAtFull).toEqual(["echo.caller", "echo.hold", "echo.write"]);
+    expect(result.listedSentNarrower).toEqual([]);
     expect(result.asAgent).toEqual({ who: "agent", level: "full-access", device: result.agentKey });
     expect(result.agentWriting).toBe("CommandNotExposed");
     expect(result.forged).toEqual({
@@ -398,25 +404,69 @@ describe("Remote", () => {
     expect(result).toEqual({ left: { _tag: "Left" }, stranger: Devices.refused("unpaired") });
   });
 
-  it("runs at most 32 commands at once for one connection and lets the rest wait", async () => {
+  it("runs at most 32 commands at once for one connection, lets 64 more wait and refuses the next", async () => {
     const result = await run(
       Effect.gen(function* () {
         const laptop = yield* redeemAt("full-access");
         yield* laptop.reply();
         const client = yield* laptop.client;
-        const calls = yield* Effect.forEach(Array.from({ length: 33 }), () =>
+        const calls = yield* Effect.forEach(Array.from({ length: 32 + 64 }), () =>
           Effect.forkChild(client["command.invoke"]({ id: "echo.hold", input: {} })),
         );
         yield* Deferred.await(holding.full);
         yield* client["kernel.status"]();
+        const refused = yield* Effect.flip(
+          client["command.invoke"]({ id: "echo.hold", input: {} }),
+        );
         const running = holding.running;
         yield* Deferred.succeed(holding.release, undefined);
         const answers = yield* Fiber.joinAll(calls);
-        return { running, answers: answers.length };
+        const after = yield* client["command.invoke"]({ id: "echo.caller", input: {} });
+        return { running, refused: refused.message, answers: answers.length, after: typeof after };
       }),
     );
 
-    expect(result).toEqual({ running: 32, answers: 33 });
+    expect(result).toEqual({
+      running: 32,
+      refused:
+        "This connection already has 64 commands waiting to run. Wait for some to finish, then send again.",
+      answers: 96,
+      after: "string",
+    });
+  });
+
+  it("holds at most 32 streams open for one connection, extension.watch included", async () => {
+    const result = await run(
+      Effect.gen(function* () {
+        const laptop = yield* redeemAt("auto");
+        yield* laptop.reply();
+        const client = yield* laptop.client;
+        let first = 0;
+        const all = yield* Deferred.make<void>();
+        const watching = yield* Effect.forEach(Array.from({ length: 32 }), () =>
+          client["stream.subscribe"]({ id: "echo.ticks", input: {} }).pipe(
+            Stream.tap(() =>
+              Effect.suspend(() => {
+                first += 1;
+                return first === 32 ? Deferred.succeed(all, undefined) : Effect.void;
+              }),
+            ),
+            Stream.runDrain,
+            Effect.forkChild,
+          ),
+        );
+        yield* Deferred.await(all);
+        const stream = yield* Effect.flip(
+          Stream.runDrain(client["stream.subscribe"]({ id: "echo.ticks", input: {} })),
+        );
+        const watch = yield* Effect.flip(Stream.runDrain(client["extension.watch"]()));
+        yield* Fiber.interruptAll(watching);
+        return { stream: stream.message, watch: watch.message };
+      }),
+    );
+
+    const busy = "This connection already has 32 streams open. Close one before opening another.";
+    expect(result).toEqual({ stream: busy, watch: busy });
   });
 
   it("ends a device's subscribed stream and its connection when it is forgotten", async () => {

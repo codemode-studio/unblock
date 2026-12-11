@@ -80,7 +80,11 @@ export class Commands extends Context.Service<
   Commands,
   {
     readonly list: Effect.Effect<ReadonlyArray<CommandDescriptor>>;
-    /** The commands `caller` may reach at all: a fenced caller sees only those that accept links. */
+    /**
+     * The commands `caller` may reach at all, at its link's level now: a
+     * fenced caller sees only those that accept links, and one whose link is
+     * gone sees none.
+     */
     readonly listFor: (caller: Caller) => Effect.Effect<ReadonlyArray<CommandDescriptor>>;
     readonly invoke: (
       id: string,
@@ -135,10 +139,15 @@ export const layer = Layer.effect(
 
     return Commands.of({
       list,
-      listFor: (caller) =>
-        fenced(caller)
-          ? Effect.map(list, (all) => all.filter((command) => command.acceptsLinks === true))
-          : list,
+      listFor: (sent) =>
+        capped(devices.linkLevelOf, sent).pipe(
+          Effect.flatMap((caller) =>
+            fenced(caller)
+              ? Effect.map(list, (all) => all.filter((command) => command.acceptsLinks === true))
+              : list,
+          ),
+          Effect.catchTag("LinkGone", () => Effect.succeed([])),
+        ),
       invoke: (id, input, caller) => logged(id, caller, invoke(id, input, caller)),
     });
   }),

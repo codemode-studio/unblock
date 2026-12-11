@@ -14,6 +14,18 @@ export type KernelInfo = typeof KernelInfo.Type;
 export const KernelStop = Schema.Struct({ caller: Schema.optional(Caller) });
 export type KernelStop = typeof KernelStop.Type;
 
+/** One remote connection asked for more than it may have at once; nothing was run or opened. */
+export class ConnectionBusy extends Schema.TaggedError<ConnectionBusy>()("ConnectionBusy", {
+  limit: Schema.Literals(["waiting", "streams"]),
+  count: Schema.Int,
+}) {
+  override get message() {
+    return this.limit === "waiting"
+      ? `This connection already has ${this.count} commands waiting to run. Wait for some to finish, then send again.`
+      : `This connection already has ${this.count} streams open. Close one before opening another.`;
+  }
+}
+
 export class StopRefused extends Schema.TaggedError<StopRefused>()("StopRefused", {
   reason: Schema.String,
 }) {

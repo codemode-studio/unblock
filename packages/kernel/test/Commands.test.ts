@@ -259,7 +259,7 @@ describe("Commands", () => {
     });
   });
 
-  it("lists to each MCP request only the tools its bearer may reach, and answers a fenced call with why", async () => {
+  it("lists to each MCP request only the tools its bearer may reach at its link's level now, and answers a fenced call with why", async () => {
     const result = await Effect.runPromise(
       Effect.gen(function* () {
         yield* registerEcho;
@@ -267,10 +267,20 @@ describe("Commands", () => {
         const credentials = yield* Credentials.Credentials;
         const fenced = yield* credentials.issue(link.from("auto"));
         const agent = yield* credentials.issue({ who: "agent", level: "auto" });
-        return {
+        const sessions = {
           fenced: yield* Effect.promise(() => mcpSession(fenced.url, fenced.token)),
           agent: yield* Effect.promise(() => mcpSession(agent.url, agent.token)),
         };
+        const linked = yield* credentials.issue(link.from("full-access"));
+        const toolsOf = (issued: typeof linked) =>
+          Effect.promise(() => mcpSession(issued.url, issued.token)).pipe(
+            Effect.map((session) => session.tools),
+          );
+        const atFull = yield* toolsOf(linked);
+        yield* (yield* machine).narrow(link.key, "auto", owner);
+        const narrowed = yield* toolsOf(linked);
+        yield* (yield* machine).forget(link.key, owner);
+        return { ...sessions, linked: { atFull, narrowed, gone: yield* toolsOf(linked) } };
       }).pipe(Effect.scoped, Effect.provide(withHttp)),
     );
 
@@ -280,6 +290,7 @@ describe("Commands", () => {
         tools: ["echo_open", "echo_read"],
         read: { text: expect.stringContaining("agent"), isError: false },
       },
+      linked: { atFull: ["echo_open", "echo_read"], narrowed: ["echo_open"], gone: [] },
     });
   });
 });

@@ -1,11 +1,12 @@
 import type { Caller } from "@unblock/contracts/caller";
-import { StopRefused } from "@unblock/contracts/kernel";
+import { ConnectionBusy, StopRefused } from "@unblock/contracts/kernel";
 import { KernelRpcs } from "@unblock/contracts/rpc";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as RpcServer from "effect/rpc/RpcServer";
 import * as Semaphore from "effect/Semaphore";
+import * as Stream from "effect/Stream";
 
 import { Commands, rank } from "./Commands.ts";
 import { ExtensionHost } from "./ExtensionHost.ts";
@@ -56,8 +57,54 @@ const stopRefusal = (ceiling: Caller, caller: Caller) => {
 
 /** The most commands one remote connection may have running at once; the rest wait. */
 const RUNNING_PER_CONNECTION = 32;
+/** The most commands one remote connection may have waiting; past it a command is refused. */
+const WAITING_PER_CONNECTION = 64;
+/** The most streams one remote connection may have open at once. */
+const OPEN_PER_CONNECTION = 32;
 
-const handlersFor = (ceiling: Caller, running?: Semaphore.Semaphore) =>
+/** What one remote connection has running, waiting and open. */
+interface Limits {
+  readonly running: Semaphore.Semaphore;
+  waiting: number;
+  open: number;
+}
+
+const queued = <A, E, R>(limits: Limits, command: Effect.Effect<A, E, R>) =>
+  Effect.gen(function* () {
+    if (limits.waiting >= WAITING_PER_CONNECTION) {
+      return yield* new ConnectionBusy({ limit: "waiting", count: limits.waiting });
+    }
+    limits.waiting += 1;
+    let waiting = true;
+    const started = Effect.sync(() => {
+      if (waiting) limits.waiting -= 1;
+      waiting = false;
+    });
+    return yield* limits.running
+      .withPermit(Effect.andThen(started, command))
+      .pipe(Effect.ensuring(started));
+  });
+
+const opened = <A, E, R>(limits: Limits, stream: Stream.Stream<A, E, R>) =>
+  Stream.unwrap(
+    Effect.gen(function* () {
+      if (limits.open >= OPEN_PER_CONNECTION) {
+        return yield* new ConnectionBusy({ limit: "streams", count: limits.open });
+      }
+      yield* Effect.acquireRelease(
+        Effect.sync(() => {
+          limits.open += 1;
+        }),
+        () =>
+          Effect.sync(() => {
+            limits.open -= 1;
+          }),
+      );
+      return stream;
+    }),
+  );
+
+const handlersFor = (ceiling: Caller, limits?: Limits) =>
   KernelRpcs.toLayer(
     Effect.gen(function* () {
       const commands = yield* Commands;
@@ -66,15 +113,17 @@ const handlersFor = (ceiling: Caller, running?: Semaphore.Semaphore) =>
       const process = yield* KernelProcess;
 
       return KernelRpcs.of({
-        "command.list": () => commands.listFor(ceiling),
+        "command.list": (listing) => commands.listFor(narrowed(ceiling, listing?.caller)),
         "command.invoke": ({ id, input, caller }) => {
           const invoked = commands.invoke(id, input, narrowed(ceiling, caller));
-          return running === undefined ? invoked : running.withPermit(invoked);
+          return limits === undefined ? invoked : queued(limits, invoked);
         },
-        "stream.subscribe": ({ caller, ...subscription }) =>
-          streams.subscribe(subscription, narrowed(ceiling, caller)),
+        "stream.subscribe": ({ caller, ...subscription }) => {
+          const stream = streams.subscribe(subscription, narrowed(ceiling, caller));
+          return limits === undefined ? stream : opened(limits, stream);
+        },
         "extension.list": () => host.list,
-        "extension.watch": () => host.watch,
+        "extension.watch": () => (limits === undefined ? host.watch : opened(limits, host.watch)),
         "kernel.status": () => process.info,
         "kernel.stop": ({ caller }) => {
           const reason = stopRefusal(ceiling, narrowed(ceiling, caller));
@@ -100,5 +149,7 @@ export const layer = Layer.unwrap(
  */
 export const serve = (ceiling: Caller) =>
   Effect.flatMap(Semaphore.make(RUNNING_PER_CONNECTION), (running) =>
-    RpcServer.make(KernelRpcs).pipe(Effect.provide(handlersFor(ceiling, running))),
+    RpcServer.make(KernelRpcs).pipe(
+      Effect.provide(handlersFor(ceiling, { running, waiting: 0, open: 0 })),
+    ),
   );
