@@ -9,6 +9,7 @@ import type { AccessLevel } from "@unblock/contracts/caller";
 import type { ExtensionStatus } from "@unblock/contracts/extension";
 import * as NodeSocket from "@effect/platform-node/NodeSocket";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -111,6 +112,14 @@ interface Waited {
   readonly runId: string | null;
   readonly pendingRequestIds: ReadonlyArray<string>;
 }
+interface ShellItem {
+  readonly kind: string;
+  readonly snapshot?: {
+    readonly threads: ReadonlyArray<{ readonly id: string }>;
+    readonly projects: ReadonlyArray<{ readonly id: string }>;
+  };
+  readonly thread?: { readonly id: string; readonly linkOrigin?: { readonly sessionId: string } };
+}
 interface Stamped {
   readonly projection: {
     readonly thread: {
@@ -186,13 +195,15 @@ const linkAs = (name: string, level: AccessLevel) =>
         input,
         ...(asLevel === undefined ? {} : { caller: { level: asLevel } }),
       }) as Effect.Effect<A, Effect.Error<ReturnType<(typeof client)["command.invoke"]>>>;
-    const firstOf = (id: string, input: object) =>
-      client["stream.subscribe"]({ id, input }).pipe(Stream.runHead);
-    return { id: key.id, call, firstOf };
+    const subscribe = (id: string, input: object) => client["stream.subscribe"]({ id, input });
+    const firstOf = (id: string, input: object) => subscribe(id, input).pipe(Stream.runHead);
+    return { id: key.id, call, subscribe, firstOf };
   });
 
 const refusedHere = (at: string) =>
-  `This machine doesn't let linked machines start work in ${at}. Its owner can add the folder to the threads.linkFolders setting on this machine.`;
+  `The machine this ran on doesn't let linked machines start work in ${at}, so nothing was started. Its owner can allow a folder there with the setting threads.linkFolders.`;
+const notLocalBranch = (base: string, at: string) =>
+  `Work from a link starts only from a local branch, and ${base} isn't one in ${at}.`;
 const fence = (threadId: string) =>
   `Thread ${threadId} wasn't started through monodrive's link, so work from that link can't see or change it.`;
 
@@ -236,24 +247,70 @@ describe("work from a link", () => {
     SLOW,
     async () => {
       const repo = repository("listed");
+      gitIn(repo, "branch", "feature");
+      const sha = gitIn(repo, "rev-parse", "HEAD");
+      NodeFS.writeFileSync(NodePath.join(repo, "README.md"), "# changed\n");
+      gitIn(repo, "stash", "-q");
+      const outer = NodePath.join(home, "outer");
+      NodeFS.mkdirSync(NodePath.join(outer, "packages", "app"), { recursive: true });
+      gitIn(outer, "init", "-q");
+      NodeFS.writeFileSync(NodePath.join(outer, "packages", "app", "index.ts"), "export {};\n");
+      gitIn(outer, "add", ".");
+      gitIn(outer, "commit", "-q", "-m", "first");
+      const subfolder = NodePath.join(outer, "packages", "app");
+      const into = NodePath.join(home, "into-list");
+      NodeFS.symlinkSync(repo, into);
+      const outOf = NodePath.join(repos(), "out-of-list");
+      NodeFS.symlinkSync(outer, outOf);
+      const within = NodePath.join(repos(), "within-list");
+      NodeFS.symlinkSync(repo, within);
       const result = await run(
         Effect.gen(function* () {
           const link = yield* linkAs("fsearch", "auto-accept-edits");
           const create = (input: object) =>
-            link.call<{ threadId: string; worktreePath: string | null }>("threads.create", {
-              folder: repo,
-              modelSelection: scripted,
-              accessMode: "auto-accept-edits",
-              ...input,
-            });
+            link.call<{ threadId: string; worktreePath: string | null; branch: string | null }>(
+              "threads.create",
+              {
+                folder: repo,
+                modelSelection: scripted,
+                accessMode: "auto-accept-edits",
+                ...input,
+              },
+            );
           const unlisted = yield* why(create({}));
-          yield* allowRepos;
+          const relative = yield* why(
+            invoke("settings.set", { id: "threads.linkFolders", value: ["repos"] }),
+          );
+          yield* invoke("settings.set", {
+            id: "threads.linkFolders",
+            value: [repos(), subfolder],
+          });
           const above = yield* why(create({ accessMode: "auto" }));
           const outside = yield* why(create({ folder: folder() }));
+          const missing = yield* why(create({ folder: NodePath.join(repos(), "missing") }));
+          const file = yield* why(create({ folder: NodePath.join(repo, "README.md") }));
+          const dotted = NodePath.join(repos(), "..", "outer");
+          const upward = yield* why(create({ folder: dotted }));
+          const inSubfolder = yield* why(create({ folder: subfolder }));
+          const throughInto = yield* why(create({ folder: into }));
+          const throughOutOf = yield* why(create({ folder: outOf }));
+          const throughWithin = yield* create({ folder: within });
           const inFolder = yield* why(create({ workspace: { type: "folder" } }));
           const fromRemote = yield* why(
             create({ workspace: { type: "worktree", fromRemote: true } }),
           );
+          const base = (baseBranch: string) =>
+            why(create({ workspace: { type: "worktree", baseBranch } }));
+          const bases = {
+            stash: yield* base("stash@{0}"),
+            stashRef: yield* base("refs/stash"),
+            sha: yield* base(sha),
+            fullRef: yield* base("refs/heads/feature"),
+            upwardRef: yield* base("../stash"),
+          };
+          const fromFeature = yield* create({
+            workspace: { type: "worktree", baseBranch: "feature" },
+          });
           const created = yield* create({});
           const respond = yield* why(
             link.call("threads.respond", {
@@ -264,22 +321,48 @@ describe("work from a link", () => {
           );
           return {
             unlisted,
+            relative,
             above,
             outside,
+            missing,
+            file,
+            upward,
+            inSubfolder,
+            throughInto,
+            throughOutOf,
+            throughWithin: throughWithin.worktreePath !== null,
             inFolder,
             fromRemote,
+            bases,
+            fromFeature: gitIn(fromFeature.worktreePath ?? "", "rev-parse", "HEAD") === sha,
             worktree: created.worktreePath !== null,
             respond,
           };
         }),
       );
       expect(result).toEqual({
-        unlisted: refusedHere(NodeFS.realpathSync(repo)),
+        unlisted: refusedHere(repo),
+        relative: expect.stringContaining("an absolute path"),
         above: "Starting a thread at auto needs the auto level; this caller has auto-accept-edits.",
-        outside: refusedHere(NodeFS.realpathSync(folder())),
+        outside: refusedHere(folder()),
+        missing: refusedHere(NodePath.join(repos(), "missing")),
+        file: refusedHere(NodePath.join(repo, "README.md")),
+        upward: refusedHere(NodePath.join(repos(), "..", "outer")),
+        inSubfolder: refusedHere(subfolder),
+        throughInto: refusedHere(into),
+        throughOutOf: refusedHere(outOf),
+        throughWithin: true,
         inFolder:
           "Work from a link always gets its own worktree: leave out workspace, or pass worktree.",
         fromRemote: "Work from a link can't fetch from a remote: leave out fromRemote.",
+        bases: {
+          stash: notLocalBranch("stash@{0}", repo),
+          stashRef: notLocalBranch("refs/stash", repo),
+          sha: notLocalBranch(sha, repo),
+          fullRef: notLocalBranch("refs/heads/feature", repo),
+          upwardRef: notLocalBranch("../stash", repo),
+        },
+        fromFeature: true,
         worktree: true,
         respond: "threads.respond needs the auto level; this caller has auto-accept-edits.",
       });
@@ -287,7 +370,7 @@ describe("work from a link", () => {
   );
 
   it(
-    "stamps the threads a link starts at any level, which no input sets or clears, and a full-access link still removes no worktree by its path",
+    "stamps the threads a link starts at any level and the threads their agents start, which no input sets or clears, and a full-access link still removes no worktree by its path",
     SLOW,
     async () => {
       const repo = repository("stamped");
@@ -322,8 +405,32 @@ describe("work from a link", () => {
             "threads.list",
             { limit: 100 },
           );
+          yield* link.call("threads.send", { threadId: full, text: "Start a helper" });
+          const turn = yield* nextTurn;
+          const agent = yield* Effect.promise(() =>
+            connect(turn.mcp?.url ?? "", turn.mcp?.authorization ?? ""),
+          );
+          const child = JSON.parse(
+            (yield* Effect.promise(() =>
+              agent.call("threads_create", {
+                folder: folder(),
+                modelSelection: scripted,
+                accessMode: "auto-accept-edits",
+              }),
+            )).text,
+          ) as { threadId: string };
+          yield* invoke("threads.send", { threadId: child.threadId, text: "Help" });
+          const childTurn = yield* nextTurn;
+          const childAgent = yield* Effect.promise(() =>
+            connect(childTurn.mcp?.url ?? "", childTurn.mcp?.authorization ?? ""),
+          );
+          const childStatus = yield* Effect.promise(() => childAgent.call("machines_status", {}));
+          yield* complete(childTurn.turn);
+          yield* complete(turn.turn);
           return {
             link: link.id,
+            child: yield* originOf(child.threadId),
+            childStatus,
             full: yield* originOf(full),
             below: yield* originOf(below),
             own: yield* originOf(own.threadId),
@@ -336,6 +443,11 @@ describe("work from a link", () => {
       );
       expect(result).toEqual({
         link: result.link,
+        child: { sessionId: result.link, label: "bot-box", access: "full-access" },
+        childStatus: {
+          text: "machines.status isn't open to work that came from bot-box through a link below full access. Run it on this machine itself.",
+          isError: true,
+        },
         full: { sessionId: result.link, label: "bot-box", access: "full-access" },
         below: { sessionId: result.link, label: "bot-box", access: "auto-accept-edits" },
         own: null,
@@ -418,13 +530,37 @@ describe("work from a link", () => {
             "threads.worktrees",
             {},
           );
-          const shell = yield* a.firstOf("threads.shell", {});
-          const snapshot = Option.getOrThrow(shell).item as {
-            snapshot: {
-              threads: ReadonlyArray<{ id: string }>;
-              projects: ReadonlyArray<{ id: string }>;
-            };
-          };
+          const subscribed = yield* Deferred.make<void>();
+          const known = new Set<string>();
+          const watching = yield* Effect.forkScoped(
+            a.subscribe("threads.shell", {}).pipe(
+              Stream.map(({ item }) => item as ShellItem),
+              Stream.tap(() => Deferred.succeed(subscribed, undefined)),
+              Stream.takeUntil((item) => {
+                if (item.kind === "snapshot") {
+                  for (const thread of item.snapshot?.threads ?? []) known.add(thread.id);
+                  return false;
+                }
+                return (
+                  item.kind === "thread.updated" &&
+                  item.thread?.linkOrigin?.sessionId === a.id &&
+                  !known.has(item.thread.id)
+                );
+              }),
+              Stream.runCollect,
+            ),
+          );
+          yield* Deferred.await(subscribed);
+          const laterFolder = NodePath.join(home, "later");
+          NodeFS.mkdirSync(laterFolder, { recursive: true });
+          const { threadId: later } = yield* invoke<{ threadId: string }>("threads.create", {
+            folder: laterFolder,
+            modelSelection: scripted,
+            accessMode: "full-access",
+          });
+          const sentinel = yield* createBy(a);
+          const [snapshotItem, ...liveItems] = yield* Fiber.join(watching);
+          const snapshot = snapshotItem as Required<ShellItem>;
           const ownStream = Option.getOrThrow(yield* a.firstOf("threads.thread", { threadId: own }))
             .item as { kind: string };
 
@@ -477,6 +613,15 @@ describe("work from a link", () => {
             shell: {
               threads: snapshot.snapshot.threads.map((thread) => thread.id),
               projects: snapshot.snapshot.projects.length,
+              olderSettled: "olderSettled" in snapshot.snapshot,
+              live: liveItems.flatMap((item) =>
+                item.kind === "thread.updated" ? [item.thread?.id] : [],
+              ),
+              leaked: JSON.stringify(liveItems).includes(later),
+              laterProject: JSON.stringify(liveItems).includes(
+                `project:${NodeFS.realpathSync(laterFolder)}"`,
+              ),
+              sentinel,
             },
             ownStream: ownStream.kind,
             run: { isSent: waited.runId === sent.runId, waiting: waited.pendingRequestIds },
@@ -511,7 +656,15 @@ describe("work from a link", () => {
         },
         listed: [own],
         worktrees: [[own]],
-        shell: { threads: [own], projects: 1 },
+        shell: {
+          threads: [own],
+          projects: 1,
+          olderSettled: false,
+          live: expect.arrayContaining([result.shell.sentinel]),
+          leaked: false,
+          laterProject: false,
+          sentinel: result.shell.sentinel,
+        },
         ownStream: "snapshot",
         run: { isSent: true, waiting: [result.requestId] },
         ended: "completed",
@@ -644,7 +797,7 @@ describe("work from a link", () => {
       );
       expect(result).toEqual({
         before: {
-          text: `threads.create failed: There is no folder at ${NodePath.join(home, "missing")}.`,
+          text: `threads.create failed: ${refusedHere(NodePath.join(home, "missing"))}`,
           isError: true,
         },
         narrowed: {
@@ -696,8 +849,37 @@ describe("work from a link", () => {
         }),
       );
       const busy =
-        "8 threads started through bot-box-busy's link are running on this machine. Wait for one to finish.";
+        "8 threads started through bot-box-busy's link are running on the machine this ran on, so nothing was started. Wait for one to finish.";
       expect(result).toEqual({ ninthCreate: busy, ninthSend: busy, afterwards: true });
+    },
+  );
+
+  it(
+    "refuses a thirty-third unarchived thread from one link, even at full access, until one is archived",
+    SLOW,
+    async () => {
+      const result = await run(
+        Effect.gen(function* () {
+          const link = yield* linkAs("bot-box-kept", "full-access");
+          const create = link.call<{ threadId: string }>("threads.create", {
+            folder: folder(),
+            modelSelection: scripted,
+            accessMode: "full-access",
+          });
+          const threads = yield* Effect.forEach(Array.from({ length: 32 }), () =>
+            Effect.map(create, ({ threadId }) => threadId),
+          );
+          const thirtyThird = yield* why(create);
+          yield* link.call("threads.archive", { threadId: threads[0] });
+          const afterArchive = yield* create;
+          return { thirtyThird, afterArchive: afterArchive.threadId !== undefined };
+        }),
+      );
+      expect(result).toEqual({
+        thirtyThird:
+          "32 threads started through bot-box-kept's link are kept on the machine this ran on, so nothing was started. Archive one with threads.archive, or its owner can archive or delete them there.",
+        afterArchive: true,
+      });
     },
   );
 });

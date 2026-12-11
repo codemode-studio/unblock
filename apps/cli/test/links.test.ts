@@ -522,7 +522,7 @@ describe("links between kernels", () => {
         notes: refusedThere("notes.write", fenced("notes.write", "fsearch")),
         outside: failedThere(
           "threads.create",
-          `This machine doesn't let linked machines start work in ${NodeFS.realpathSync(b.folder)}. Its owner can add the folder to the threads.linkFolders setting on this machine.`,
+          `The machine this ran on doesn't let linked machines start work in ${b.folder}, so nothing was started. Its owner can allow a folder there with the setting threads.linkFolders.`,
         ),
       });
     },

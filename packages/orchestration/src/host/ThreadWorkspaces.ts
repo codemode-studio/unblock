@@ -156,6 +156,10 @@ export class ThreadWorkspaces extends Context.Service<
       readonly folder: string;
       readonly workspace: Workspace | undefined;
     }) => Effect.Effect<PreparedWorkspace, ThreadWorkspaceError, Scope.Scope>;
+    /** The root of the Git repository `folder` is in; null outside one. */
+    readonly repositoryRoot: (folder: string) => Effect.Effect<string | null, ThreadWorkspaceError>;
+    /** Whether `name` is a branch of `folder`'s repository, as `refs/heads/<name>`. */
+    readonly hasLocalBranch: (folder: string, name: string) => Effect.Effect<boolean>;
     /** Removes the worktree and branch `prepare` made, for a launch that did not go ahead. */
     readonly discard: (input: {
       readonly folder: string;
@@ -490,6 +494,19 @@ export const make = Effect.gen(function* () {
     },
     (effect, { folder }) => explained(`Could not prepare a worktree for ${folder}.`)(effect),
   );
+
+  const repositoryRoot: ThreadWorkspaces["Service"]["repositoryRoot"] = (folder) =>
+    git.repositoryRoot(folder).pipe(explained(`Could not read the Git repository of ${folder}.`));
+
+  const hasLocalBranch: ThreadWorkspaces["Service"]["hasLocalBranch"] = (folder, name) =>
+    succeeds(
+      bookkeeping("hasLocalBranch", folder, [
+        "show-ref",
+        "--verify",
+        "--quiet",
+        `refs/heads/${name}`,
+      ]),
+    );
 
   const discard: ThreadWorkspaces["Service"]["discard"] = ({ folder, prepared }) =>
     prepared.worktreePath === null || prepared.branch === null
@@ -1075,6 +1092,8 @@ export const make = Effect.gen(function* () {
 
   return ThreadWorkspaces.of({
     prepare,
+    repositoryRoot,
+    hasLocalBranch,
     discard,
     ownsWorktree,
     agentFolder,

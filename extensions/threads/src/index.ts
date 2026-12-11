@@ -56,8 +56,12 @@ const Submodules = Setting.make("threads.worktreeSubmodules", {
 const LinkFolders = Setting.make("threads.linkFolders", {
   title: "Folders linked machines may work in",
   description:
-    "Git repositories inside these folders can get threads from a machine linked below full access, each in its own worktree.",
-  schema: Schema.Array(Schema.String),
+    "Git repositories inside these folders, given as absolute paths, can get threads from a machine linked below full access, each in its own worktree.",
+  schema: Schema.Array(
+    Schema.String.check(
+      Schema.makeFilter((folder) => NodePath.isAbsolute(folder), { expected: "an absolute path" }),
+    ),
+  ),
   default: [],
 });
 

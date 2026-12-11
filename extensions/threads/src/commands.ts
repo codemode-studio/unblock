@@ -471,33 +471,17 @@ const realOrNothing = (folder: string) => {
   }
 };
 
-/** Work from a link below full access starts threads only in a worktree of a listed repository. */
-const linkWorkspace = (
-  folder: string,
-  listed: ReadonlyArray<string>,
-  workspace: ThreadWorkspaces.Workspace | undefined,
-) => {
-  if (!listed.flatMap(realOrNothing).some((parent) => isInside(folder, parent))) {
-    return refuse(
-      `This machine doesn't let linked machines start work in ${folder}. Its owner can add the folder to the threads.linkFolders setting on this machine.`,
-    );
-  }
-  if (workspace?.type === "folder") {
-    return refuse(
-      "Work from a link always gets its own worktree: leave out workspace, or pass worktree.",
-    );
-  }
-  if (workspace?.fromRemote === true) {
-    return refuse("Work from a link can't fetch from a remote: leave out fromRemote.");
-  }
-  return Effect.succeed<ThreadWorkspaces.Workspace>({
-    type: "worktree",
-    ...(workspace?.baseBranch === undefined ? {} : { baseBranch: workspace.baseBranch }),
-  });
-};
+const insideAny = (folder: string, parents: ReadonlyArray<string>) =>
+  parents.some((parent) => isInside(folder, parent));
+
+const notListed = (folder: string) =>
+  refuse(
+    `The machine this ran on doesn't let linked machines start work in ${folder}, so nothing was started. Its owner can allow a folder there with the setting threads.linkFolders.`,
+  );
 
 const IN_PROGRESS = new Set([...STILL_WORKING, "waiting"]);
 const RUNNING_PER_LINK = 8;
+const KEPT_PER_LINK = 32;
 
 const stamp = (caller: Caller) =>
   caller.origin === undefined
@@ -556,23 +540,82 @@ export const register = Effect.fnUntraced(function* (
   /** The thread, when the caller may see it. */
   const reachable = (caller: Caller, threadId: ThreadId) =>
     threadRecord(threadId).pipe(Effect.tap((thread) => fence(caller, threadId, thread)));
-  /** At most RUNNING_PER_LINK threads a link started have a run in progress, besides `except`. */
-  const underRunningCap = (origin: LinkOrigin, except?: ThreadId) =>
+  /**
+   * At most RUNNING_PER_LINK threads a link started have a run in progress, besides `except`,
+   * and with `starting`, fewer than KEPT_PER_LINK of them are unarchived.
+   */
+  const underLinkCaps = (origin: LinkOrigin, options: { except?: ThreadId; starting: boolean }) =>
     threads.getShellSnapshot({ location: "active" }).pipe(
       Effect.mapError(failure),
-      Effect.flatMap((snapshot) =>
-        snapshot.threads.filter(
+      Effect.flatMap((snapshot) => {
+        const started = snapshot.threads.filter(
+          (shell) => shell.linkOrigin?.sessionId === origin.link,
+        );
+        if (options.starting && started.length >= KEPT_PER_LINK) {
+          return refuse(
+            `${KEPT_PER_LINK} threads started through ${origin.label}'s link are kept on the machine this ran on, so nothing was started. Archive one with threads.archive, or its owner can archive or delete them there.`,
+          );
+        }
+        return started.filter(
           (shell) =>
-            shell.id !== except &&
-            shell.linkOrigin?.sessionId === origin.link &&
-            IN_PROGRESS.has(ThreadRead.listItem(shell).status),
+            shell.id !== options.except && IN_PROGRESS.has(ThreadRead.listItem(shell).status),
         ).length >= RUNNING_PER_LINK
           ? refuse(
-              `${RUNNING_PER_LINK} threads started through ${origin.label}'s link are running on this machine. Wait for one to finish.`,
+              `${RUNNING_PER_LINK} threads started through ${origin.label}'s link are running on the machine this ran on, so nothing was started. Wait for one to finish.`,
             )
-          : Effect.void,
-      ),
+          : Effect.void;
+      }),
     );
+  /**
+   * Work from a link below full access starts threads only in a worktree of a repository whose
+   * root is inside a listed folder, from one of its local branches. Every way the folder can fail
+   * the list gets one refusal, which names only the folder as given.
+   */
+  const linkWorkspace = (folder: string, workspace: ThreadWorkspaces.Workspace | undefined) =>
+    Effect.gen(function* () {
+      const listed = (yield* linkFolders).filter((entry) => NodePath.isAbsolute(entry));
+      const realListed = listed.flatMap(realOrNothing);
+      if (
+        !NodePath.isAbsolute(folder) ||
+        !insideAny(NodePath.resolve(folder), [
+          ...listed.map((entry) => NodePath.resolve(entry)),
+          ...realListed,
+        ])
+      ) {
+        return yield* notListed(folder);
+      }
+      const real = yield* realFolder(folder).pipe(Effect.catch(() => notListed(folder)));
+      const root = yield* workspaces.repositoryRoot(real).pipe(Effect.orElseSucceed(() => null));
+      const realRoot = root === null ? undefined : realOrNothing(root)[0];
+      if (
+        !insideAny(real, realListed) ||
+        realRoot === undefined ||
+        !insideAny(realRoot, realListed)
+      ) {
+        return yield* notListed(folder);
+      }
+      if (workspace?.type === "folder") {
+        return yield* refuse(
+          "Work from a link always gets its own worktree: leave out workspace, or pass worktree.",
+        );
+      }
+      if (workspace?.fromRemote === true) {
+        return yield* refuse("Work from a link can't fetch from a remote: leave out fromRemote.");
+      }
+      const base = workspace?.baseBranch;
+      if (base !== undefined && !(yield* workspaces.hasLocalBranch(real, base))) {
+        return yield* refuse(
+          `Work from a link starts only from a local branch, and ${base} isn't one in ${folder}.`,
+        );
+      }
+      return {
+        folder: real,
+        workspace: {
+          type: "worktree",
+          ...(base === undefined ? {} : { baseBranch: `refs/heads/${base}` }),
+        } satisfies ThreadWorkspaces.Workspace,
+      };
+    });
   /** Driving a thread's agent takes at least the access the thread gives it. */
   const mayDrive = (caller: Caller, threadId: ThreadId, doing: string) =>
     ownThread(caller, threadId).pipe(
@@ -594,11 +637,12 @@ export const register = Effect.fnUntraced(function* (
   yield* Command.handle(Create, (input, caller) =>
     Effect.gen(function* () {
       yield* atLeast(caller, input.accessMode, `Starting a thread at ${input.accessMode}`);
-      const folder = yield* realFolder(input.folder);
-      const workspace = fenced(caller)
-        ? yield* linkWorkspace(folder, yield* linkFolders, input.workspace)
-        : input.workspace;
-      if (caller.origin !== undefined) yield* underRunningCap(caller.origin);
+      const { folder, workspace } = fenced(caller)
+        ? yield* linkWorkspace(input.folder, input.workspace)
+        : { folder: yield* realFolder(input.folder), workspace: input.workspace };
+      if (caller.origin !== undefined) {
+        yield* underLinkCaps(caller.origin, { starting: true });
+      }
       const threadId = ThreadId.make(newId("thread"));
       const prepared = yield* workspaces
         .prepare({ folder, workspace })
@@ -632,7 +676,9 @@ export const register = Effect.fnUntraced(function* (
     Effect.gen(function* () {
       const threadId = yield* threadOf(caller, input.threadId);
       const thread = yield* mayDrive(caller, threadId, "sending to it");
-      if (caller.origin !== undefined) yield* underRunningCap(caller.origin, threadId);
+      if (caller.origin !== undefined) {
+        yield* underLinkCaps(caller.origin, { except: threadId, starting: false });
+      }
       const messageId = MessageId.make(newId("message"));
       const sent = yield* threads
         .sendToThread({
