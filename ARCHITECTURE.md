@@ -2101,7 +2101,9 @@ while it goes on. A failure gives Git's last lines and, when Git could not
 authenticate, says this machine needs Git access to that host.
 `threads.cloneCancel { folder }` stops one. `missing.url` is the thread's
 remote without credentials, with an SSH host alias (`git@github-personal:…`)
-replaced by the host the repository's identity resolved it to with `ssh -G`.
+replaced by the host the repository's identity resolved it to with `ssh -G`,
+and the user and port `ssh -G` gives for the alias when the URL names none
+(`ssh://user@host:port/path` for a port other than 22).
 Below full access, a person on B clones into a folder `threads.linkFolders`
 lists, since a fenced import lands only there.
 

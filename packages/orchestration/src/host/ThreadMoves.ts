@@ -38,6 +38,7 @@ import * as Semaphore from "effect/Semaphore";
 import type * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import type * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import type * as HandoffGit from "../peer/handoff/HandoffGit.ts";
+import type * as ProcessRunner from "../processRunner.ts";
 import type * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 import type * as ThreadWorkspaces from "./ThreadWorkspaces.ts";
@@ -1407,25 +1408,59 @@ const isInside = (folder: string, parent: string) => {
   );
 };
 
+const SSH_URL = /^ssh:\/\/(?:(?<user>[^@/]*)@)?(?<name>[^:/@]+)(?::(?<port>\d+))?(?<path>\/.*)$/su;
+const SCP_URL = /^(?:(?<user>[^@/:]*)@)?(?<name>[^:/@]+):(?<path>.*)$/su;
+
 /**
  * The remote another machine clones the repository from. An SSH host alias, which means nothing
- * there, is replaced by the host the identity resolved it to.
+ * there, is replaced by the host the identity resolved it to, with the user and port `ssh -G`
+ * says the alias stands for.
  */
-export const portableUrl = (identity: RepositoryIdentity) => {
+export const portableUrl = Effect.fnUntraced(function* (
+  identity: RepositoryIdentity,
+  runner: ProcessRunner.ProcessRunner["Service"],
+) {
   const url = identity.locator.remoteUrl;
   const alias = parseGitRemoteHost(url)?.hostname;
   const host = identity.canonicalKey.split("/")[0];
+  const parts = (SSH_URL.exec(url) ?? SCP_URL.exec(url))?.groups;
   if (
     !isSshRemoteUrl(url) ||
     alias === undefined ||
     host === undefined ||
+    parts === undefined ||
     alias.toLowerCase() === host ||
     sourceControlDefinitions.findByPublicHost(alias) !== undefined
   ) {
     return url;
   }
-  return url.replace(/^((?:ssh:\/\/)?(?:[^@/]*@)?)[^:/@]+/, `$1${host}`);
-};
+  const { user, name = "", port, path = "" } = parts;
+  const config = yield* runner
+    .run({
+      command: "ssh",
+      args: ["-G", user === undefined ? name : `${user}@${name}`],
+      timeout: "5 seconds",
+      maxOutputBytes: 64_000,
+      outputMode: "truncate",
+      timeoutBehavior: "timedOutResult",
+    })
+    .pipe(
+      Effect.map((result) => (result.code === 0 ? result.stdout.split("\n") : [])),
+      Effect.orElseSucceed(() => []),
+    );
+  const said = (key: string) =>
+    config
+      .find((line) => line.startsWith(`${key} `))
+      ?.slice(key.length + 1)
+      .trim() || undefined;
+  const login = user ?? said("user");
+  const at = login === undefined ? "" : `${login}@`;
+  const sshPort = port ?? said("port");
+  if (sshPort !== undefined && sshPort !== "22") {
+    return `ssh://${at}${host}:${sshPort}/${path.replace(/^\//, "")}`;
+  }
+  return url.startsWith("ssh://") ? `ssh://${at}${host}${path}` : `${at}${host}:${path}`;
+});
 
 /** The `Threads` a kernel's orchestration runtime gives a move. */
 export const threadsFrom = (services: {
@@ -1434,6 +1469,7 @@ export const threadsFrom = (services: {
   readonly workspaces: ThreadWorkspaces.ThreadWorkspaces["Service"];
   readonly git: HandoffGit.HandoffGit["Service"];
   readonly identities: RepositoryIdentityResolver.RepositoryIdentityResolver["Service"];
+  readonly runner: ProcessRunner.ProcessRunner["Service"];
 }): Threads => {
   const { threads, projections, workspaces, identities } = services;
   const shellOf = (threadId: ThreadId) =>
@@ -1521,7 +1557,7 @@ export const threadsFrom = (services: {
         return {
           cwd,
           repository: identity?.canonicalKey ?? null,
-          url: identity === null ? null : portableUrl(identity),
+          url: identity === null ? null : yield* portableUrl(identity, services.runner),
           folderInRepository: isInside(realCwd, realRoot)
             ? NodePath.relative(realRoot, realCwd).split(NodePath.sep).join("/")
             : "",

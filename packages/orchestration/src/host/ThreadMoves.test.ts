@@ -15,9 +15,11 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Scope from "effect/Scope";
 import * as TestClock from "effect/testing/TestClock";
 
+import * as ProcessRunner from "../processRunner.ts";
 import * as ThreadMoves from "./ThreadMoves.ts";
 
 const SCRATCH = NodeURL.fileURLToPath(new URL("../../../../.scratch/tmp/", import.meta.url));
@@ -1010,32 +1012,66 @@ it.effect("a second cancel waits for the first and answers from what the move be
   ),
 );
 
-const portable = (remoteUrl: string, canonicalKey = "github.com/donnes/monodrive") =>
-  ThreadMoves.portableUrl({
-    canonicalKey,
-    locator: { source: "git-remote", remoteName: GitRefName.make("origin"), remoteUrl },
-  });
+const SSH_CONFIG: Record<string, string> = {
+  "git@github-personal": "user git\nhostname github.com\nport 22\n",
+  "github-personal": "user git\nhostname github.com\nport 22\n",
+  myalias: "user gitea\nhostname git.example.invalid\nport 2222\n",
+};
 
-it("gives another machine the remote with the host an SSH alias stands for", () => {
-  assert.deepStrictEqual(
-    [
-      portable("git@github-personal:donnes/monodrive.git"),
-      portable("ssh://git@github-personal/donnes/monodrive.git"),
-      portable("github-personal:donnes/monodrive.git"),
-      portable("git@github.com:donnes/monodrive.git"),
-      portable("https://github.com/donnes/monodrive.git"),
-      portable(
-        "git@git.example.invalid:donnes/monodrive.git",
-        "git.example.invalid/donnes/monodrive",
-      ),
-    ],
-    [
-      "git@github.com:donnes/monodrive.git",
-      "ssh://git@github.com/donnes/monodrive.git",
-      "github.com:donnes/monodrive.git",
-      "git@github.com:donnes/monodrive.git",
-      "https://github.com/donnes/monodrive.git",
-      "git@git.example.invalid:donnes/monodrive.git",
-    ],
-  );
+/** `ssh -G` as an SSH config with those aliases answers it. */
+const sshConfig = ProcessRunner.ProcessRunner.of({
+  run: (input) =>
+    input.command === "ssh" && input.args[0] === "-G"
+      ? Effect.succeed({
+          stdout: SSH_CONFIG[input.args[1] ?? ""] ?? "",
+          stderr: "",
+          code: ChildProcessSpawner.ExitCode(
+            SSH_CONFIG[input.args[1] ?? ""] === undefined ? 255 : 0,
+          ),
+          timedOut: false,
+          stdoutTruncated: false,
+          stderrTruncated: false,
+          stdoutInvalidUtf8: false,
+          stderrInvalidUtf8: false,
+        })
+      : Effect.die(`ran ${input.command} ${input.args.join(" ")}`),
 });
+
+const portable = (remoteUrl: string, canonicalKey = "github.com/donnes/monodrive") =>
+  ThreadMoves.portableUrl(
+    {
+      canonicalKey,
+      locator: { source: "git-remote", remoteName: GitRefName.make("origin"), remoteUrl },
+    },
+    sshConfig,
+  );
+
+it.effect(
+  "gives another machine the remote with the host, user and port an SSH alias stands for",
+  () =>
+    Effect.gen(function* () {
+      const example = "git.example.invalid/donnes/monodrive";
+      assert.deepStrictEqual(
+        yield* Effect.all([
+          portable("git@github-personal:donnes/monodrive.git"),
+          portable("ssh://git@github-personal/donnes/monodrive.git"),
+          portable("github-personal:donnes/monodrive.git"),
+          portable("myalias:donnes/monodrive.git", example),
+          portable("ssh://myalias/donnes/monodrive.git", example),
+          portable("git@github.com:donnes/monodrive.git"),
+          portable("https://github.com/donnes/monodrive.git"),
+          portable("git@git.example.invalid:donnes/monodrive.git", example),
+        ]),
+        [
+          "git@github.com:donnes/monodrive.git",
+          "ssh://git@github.com/donnes/monodrive.git",
+          "git@github.com:donnes/monodrive.git",
+          "ssh://gitea@git.example.invalid:2222/donnes/monodrive.git",
+          "ssh://gitea@git.example.invalid:2222/donnes/monodrive.git",
+          "git@github.com:donnes/monodrive.git",
+          "https://github.com/donnes/monodrive.git",
+          "git@git.example.invalid:donnes/monodrive.git",
+        ],
+      );
+    }),
+);

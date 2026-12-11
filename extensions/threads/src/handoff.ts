@@ -32,6 +32,7 @@ import { providerRuntimeMode } from "@unblock/orchestration/orchestration-v2/Run
 import * as ProjectStore from "@unblock/orchestration/orchestration-v2/ProjectStore";
 import * as ThreadManagementService from "@unblock/orchestration/orchestration-v2/ThreadManagementService";
 import * as HandoffGit from "@unblock/orchestration/peer/handoff/HandoffGit";
+import * as ProcessRunner from "@unblock/orchestration/processRunner";
 import * as RepositoryIdentityResolver from "@unblock/orchestration/project/RepositoryIdentityResolver";
 import { Command, Machine } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
@@ -371,6 +372,7 @@ export const moves = Effect.fnUntraced(function* (options: {
       workspaces: yield* ThreadWorkspaces.ThreadWorkspaces,
       git: yield* HandoffGit.HandoffGit,
       identities: yield* RepositoryIdentityResolver.RepositoryIdentityResolver,
+      runner: yield* ProcessRunner.make(),
     }),
     destination: destinationOver(links),
     outbox: ThreadMoves.diskOutbox(NodePath.join(options.folder, "handoff", "outgoing")),
