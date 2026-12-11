@@ -1250,19 +1250,41 @@ from the first:
 - **Assistant text** is delivered by paragraph by default: up to the last
   Markdown block boundary, at most one delivery per 400 ms, flushed after
   800 ms idle. Updates to one item within 50 ms collapse into the latest.
-  Each delivery is stored, and also kept in memory as its item's latest text
-  in `AssistantTextHub` (`packages/orchestration/src/host/`), for the run
+  Each delivery is kept in memory as its item's latest text in
+  `AssistantTextHub` (`packages/orchestration/src/host/`), for the run
   attempt that delivered it, until the item's final snapshot or the end of
-  that attempt's ingestion; it holds 64 streaming items and drops the least
-  recently delivered past that. A client that passes `acceptLiveText` with
-  `acceptTextDeltas` gets that text as it is delivered, in text deltas marked
-  `live` that repeat the last sequence sent; it applies one only to a
+  that attempt's ingestion; it holds 64 streaming items and evicts the least
+  recently delivered past that.
+- **Storing streamed text.** Ingestion (`RunExecutionService`, with its
+  ledger from `AssistantTextHub.makeLedger`) stores an item's first streaming
+  delivery, so its record, position and `streaming` exist, and its final
+  snapshot. A delivery in between reaches only the hub, and the item's latest
+  text is stored when it has waited 30 seconds unstored (a deadline from the
+  first unstored delivery, which fires while the agent waits too), when the
+  hub evicts the item, before the run's terminal write, and when ingestion
+  ends for any reason, Stop and `un stop` included. Such a store of the root
+  thread's text is written only while the run is still running, so it never
+  reopens an answer something else closed. What closes an answer without the
+  agent reads the hub's text, not the stored one: Stop's settlement and the
+  ended turns of native subagents (`Orchestrator.ts`) and the items a
+  provider handoff gives the next agent. Shutdown waits for every ingestion
+  to store its text before it settles the runs. A normal `un stop` keeps
+  every delivered paragraph; a crashed kernel loses up to 30 seconds of
+  delivered text on top of text not yet delivered. Commands that read a
+  running thread (`threads.read`, `threads.history`, find) may see its text
+  up to 30 seconds old.
+- **Live text on the thread stream.** A client that passes `acceptLiveText`
+  with `acceptTextDeltas` gets each delivery from the hub, in text deltas
+  marked `live` that repeat the last sequence sent; it applies one only to a
   streaming record whose text is `offset` long, and ignores it otherwise.
   The stream's encoder sends a stored snapshot older than the text a client
   was sent live as an empty delta, and a provider rewrite as the full event,
   so the client's text never shrinks except at a rewrite and is never behind
   what a client without the flag shows. A resume with `after` while the
-  thread has streaming text takes a snapshot, followed by the live text.
+  thread has streaming text takes a snapshot, followed by the live text. A
+  client without the flag, such as plain `un watch threads.thread`, sees a
+  streaming answer only as it is stored: at its first delivery, at 30-second
+  checkpoints and at the end.
 - **Reconnect** resumes after the last sequence the client applied. The kernel
   replays a short gap (128 events or 1 MiB for a thread) and sends a fresh
   snapshot for a longer one. A delta that does not fit forces a snapshot.
@@ -3025,7 +3047,8 @@ counts are. `apps/cli/test/budgets.test.ts`, after T3 Code's wire and transfer
 budgets, builds fixed situations on a real kernel with the scripted agent and
 holds what a client receives to one table of ceilings: bytes of the sidebar's
 snapshot, of one change and of a resume with nothing changed (no rows), items and bytes of a turn on `threads.thread`,
-plain and with 200 and 2,000 streamed deltas, `threads.read` of a thread at 30
+plain and with 200 and 2,000 streamed deltas and a paced answer, each also for a
+client that accepts live text, `threads.read` of a thread at 30
 and at 60 turns under one ceiling, a history page, what a 200 KB tool output
 adds to the lists and the thread, a thread's MCP tools, `kernel.hello`, and
 `command.list` without schemas and with input schemas, as `un mcp` lists it. Bytes are counted on the decoded items re-serialized as JSON,
@@ -3038,12 +3061,13 @@ reason in the commit.
 What a streamed answer writes is held in `packages/orchestration`
 (`OrchestrationRuntime.test.ts`, the 100-paragraph answer): the runtime with
 the scripted agent on SQLite under `TestClock` delivers a 100 KB answer one
-paragraph every 500 ms and counts the stored assistant text events. Today each
-delivery stores the whole text so far twice, 202 rows and 10.5 MB (104 times
-the answer), and nothing prunes them. The test holds that measured cost and
-names the budget beside it, 8 rows and 4 times the answer, which it enforces
-once the storage switch stores only the first delivery, the 30-second
-checkpoint and the final.
+paragraph every 500 ms and counts the stored assistant text events. When each
+delivery was stored it wrote the whole text so far twice, 202 rows and 10.5 MB
+(104 times the answer), and nothing prunes them. Now it stores the first
+delivery, one 30-second checkpoint and the final: 6 rows and 329 KB, and the
+test holds it to 8 rows and 4 times the answer. `vp run bench` gates the
+paced answer's stored rows and bytes (`streaming.paced.eventRows`,
+`streaming.paced.eventBytes`), which are counts and do not depend on timing.
 
 CI runs `vp run check` on Linux x86_64 and arm64 and on macOS, so the budgets
 test fails a pull request that sends more bytes. Timing gates only `main`: a
@@ -3062,7 +3086,8 @@ in a folder and in a worktree, scripted turns, a burst of 2,000 text deltas
 watched on `threads.thread` and `threads.sidebar` and a paced answer of 12
 paragraphs of 8,000 characters 450 ms apart, each with what it wrote (the
 threads database and its WAL, and the assistant text events' rows and bytes,
-printed as information), the first sidebar snapshot and a
+printed as information except the paced answer's rows and bytes, which are
+gated), the first sidebar snapshot and a
 resume from it,
 `threads.list`, `threads.read` and a history page over a fleet of settled
 threads and one long one, the idle kernel's memory, CPU and event-loop delay,
@@ -3087,8 +3112,11 @@ Invariants we hold, each with the code that holds it:
 - **Live command output bypasses orchestration events.** An adapter sends a
   command's raw output to `CommandOutputHub`, never through turn-item events.
   Streaming assistant text reaches clients that accept live text from
-  `AssistantTextHub` as well; it is still stored on every delivery until the
-  storage switch the streamed-answer gate above enforces.
+  `AssistantTextHub` as well.
+- **Streamed text is not stored per delivery.** An answer's text is stored
+  at its first delivery, at most every 30 seconds while it streams, and at
+  its end (`AssistantTextHub.makeLedger`, `RunExecutionService.ts`); the
+  streamed-answer gate in `OrchestrationRuntime.test.ts` holds it.
 - **Streamed text is coalesced.** An agent's streaming answer reaches clients
   at Markdown boundaries at most every 400 ms (`assistantStreaming.ts`), so a
   burst of deltas costs clients a few items, and the sidebar does not move per
