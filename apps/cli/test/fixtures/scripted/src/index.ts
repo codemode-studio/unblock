@@ -6,6 +6,7 @@ import { CodexProviderCapabilitiesV2 } from "@unblock/orchestration/orchestratio
 import type * as OrchestrationRuntime from "@unblock/orchestration/host/OrchestrationRuntime";
 import * as ScriptedProvider from "@unblock/orchestration/host/testing/ScriptedProvider";
 import {
+  NodeId,
   ProviderDriverKind,
   ProviderInstanceId,
   TextGenerationError,
@@ -20,6 +21,50 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 
 const Turn = Schema.Struct({ turn: Schema.Number });
+
+const Titled = { itemId: Schema.String, title: Schema.optionalKey(Schema.String) };
+const ItemSpec = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("assistant"),
+    itemId: Schema.String,
+    text: Schema.String,
+    completed: Schema.Boolean,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("reasoning"),
+    ...Titled,
+    text: Schema.String,
+    completed: Schema.Boolean,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("command"),
+    ...Titled,
+    command: Schema.String,
+    output: Schema.String,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("tool"),
+    ...Titled,
+    toolName: Schema.String,
+    input: Schema.Unknown,
+    output: Schema.Unknown,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("subagent"),
+    ...Titled,
+    prompt: Schema.String,
+    result: Schema.String,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("file"),
+    ...Titled,
+    fileName: Schema.String,
+    additions: Schema.Int,
+    deletions: Schema.Int,
+    diff: Schema.String,
+  }),
+]);
+type ItemSpec = typeof ItemSpec.Type;
 
 const command = <I, O>(
   name: string,
@@ -221,6 +266,62 @@ export default Extension.make({
             return {};
           }),
         ),
+    );
+    const playItem = (turn: ScriptedProvider.ScriptedTurn, spec: ItemSpec) => {
+      if (spec.kind === "assistant") return turn.assistantText(spec);
+      const title = spec.title ?? null;
+      const completed = spec.kind !== "reasoning" || spec.completed;
+      const body = (): ScriptedProvider.ItemBody => {
+        switch (spec.kind) {
+          case "reasoning":
+            return { type: "reasoning", text: spec.text, streaming: !spec.completed };
+          case "command":
+            return {
+              type: "command_execution",
+              input: spec.command,
+              output: spec.output,
+              exitCode: 0,
+            };
+          case "tool":
+            return {
+              type: "dynamic_tool",
+              toolName: spec.toolName,
+              input: spec.input,
+              output: spec.output,
+            };
+          case "subagent":
+            return {
+              type: "subagent",
+              subagentId: NodeId.make(`subagent:${spec.itemId}`),
+              origin: "app_owned",
+              driver,
+              providerInstanceId: id,
+              childThreadId: null,
+              prompt: spec.prompt,
+              result: spec.result,
+            };
+          case "file":
+            return {
+              type: "file_change",
+              fileName: spec.fileName,
+              additions: spec.additions,
+              deletions: spec.deletions,
+              diffStr: spec.diff,
+            };
+        }
+      };
+      return turn.item({ itemId: spec.itemId, title, completed, body: body() });
+    };
+    yield* Command.handle(
+      command(
+        "items",
+        Schema.Struct({ ...Turn.fields, items: Schema.Array(ItemSpec) }),
+        Schema.Struct({}),
+      ),
+      ({ items, ...input }) =>
+        Effect.flatMap(turnOf(input), (turn) =>
+          Effect.forEach(items, (spec) => playItem(turn, spec), { discard: true }),
+        ).pipe(Effect.as({})),
     );
     yield* Command.handle(
       command(

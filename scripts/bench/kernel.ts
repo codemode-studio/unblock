@@ -27,7 +27,7 @@ interface Context {
   readonly skip: (scenario: string, reason: string) => void;
 }
 
-interface Kernel {
+export interface Kernel {
   readonly folder: string;
   readonly home: string;
   readonly env: Record<string, string>;
@@ -44,7 +44,7 @@ const OWN_VARIABLES = new Set(["NODE_OPTIONS", "NODE_COMPILE_CACHE"]);
 
 const describe = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-const ran = (
+export const ran = (
   program: string,
   args: ReadonlyArray<string>,
   options: { readonly env: Record<string, string>; readonly cwd?: string; readonly stdin?: string },
@@ -79,22 +79,22 @@ const elapsed = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     return { value, ms: performance.now() - started };
   });
 
-const clientOf = (socket: string) =>
+export const clientOf = (socket: string) =>
   KernelClient.layerSocket.pipe(Layer.provide(NodeSocket.layerNet({ path: socket })));
 
-const on = <A, E>(
+export const on = <A, E>(
   kernel: Kernel,
   effect: Effect.Effect<A, E, KernelClient.KernelClient | Scope.Scope>,
 ) => Effect.runPromise(effect.pipe(Effect.provide(clientOf(kernel.socket)), Effect.scoped));
 
-const ask = <A>(id: string, input: unknown, output: Schema.Codec<A, unknown>) =>
+export const ask = <A>(id: string, input: unknown, output: Schema.Codec<A, unknown>) =>
   Effect.gen(function* () {
     const client = yield* KernelClient.KernelClient;
     const answer = yield* client["command.invoke"]({ id, input });
     return yield* Schema.decodeUnknownEffect(output)(answer);
   });
 
-const askRaw = (id: string, input: unknown) =>
+export const askRaw = (id: string, input: unknown) =>
   Effect.flatMap(KernelClient.KernelClient, (client) => client["command.invoke"]({ id, input }));
 
 const bytesOf = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
@@ -132,7 +132,7 @@ const Item = Schema.Struct({
 
 const MODEL = { instanceId: "scripted", model: "scripted-model" };
 
-const active = (kernel: Kernel, ids: ReadonlyArray<string>) =>
+export const active = (kernel: Kernel, ids: ReadonlyArray<string>) =>
   on(
     kernel,
     Effect.gen(function* () {
@@ -299,14 +299,9 @@ async function idle(target: Kernel, seconds: number): Promise<Measured> {
   };
 }
 
-export const runOnKernel = async (context: Context) => {
-  const { checkout, work, sizes } = context;
-  const main = path.join(checkout, "apps", "cli", "src", "main.ts");
+const kernelEnv = (checkout: string, folder: string, home: string): Record<string, string> => {
   const fixtures = path.join(checkout, "apps", "cli", "test", "fixtures");
-  const wanted = (name: string) => context.scenarios.includes(name);
-  writeGitConfig();
-
-  const baseEnv = (folder: string, home: string): Record<string, string> => ({
+  return {
     ...Object.fromEntries(
       Object.entries(process.env).flatMap(([key, value]) =>
         value === undefined || THREAD_VARIABLES.has(key) || OWN_VARIABLES.has(key)
@@ -323,56 +318,90 @@ export const runOnKernel = async (context: Context) => {
     ].join(path.delimiter),
     FAKE_CLAUDE_STATE: path.join(folder, "fake-claude"),
     CLAUDE_CONFIG_DIR: path.join(folder, "claude"),
+  };
+};
+
+export const unOn = (
+  checkout: string,
+  kernel: { readonly env: Record<string, string> },
+  args: ReadonlyArray<string>,
+  stdin?: string,
+) =>
+  ran(process.execPath, [path.join(checkout, "apps", "cli", "src", "main.ts"), ...args], {
+    env: kernel.env,
+    ...(stdin === undefined ? {} : { stdin }),
   });
+
+/** Starts a kernel with `un serve --detach` in `<folder>/home`, with the scripted agent when asked. */
+export const launchKernel = async (options: {
+  readonly checkout: string;
+  readonly folder: string;
+  readonly scripted: boolean;
+  readonly env?: (folder: string) => Record<string, string>;
+}): Promise<Kernel> => {
+  const { checkout, folder } = options;
+  const fixtures = path.join(checkout, "apps", "cli", "test", "fixtures");
+  const home = path.join(folder, "home");
+  fs.mkdirSync(path.join(folder, "clones"), { recursive: true });
+  fs.mkdirSync(home, { recursive: true });
+  fs.writeFileSync(
+    path.join(home, "settings.json"),
+    JSON.stringify({ "threads.cloneFolder": path.join(folder, "clones") }),
+  );
+  if (options.scripted) {
+    const target = path.join(home, "spaces", "default", "extensions", "scripted");
+    fs.cpSync(path.join(fixtures, "scripted", "src"), path.join(target, "src"), {
+      recursive: true,
+    });
+    fs.copyFileSync(
+      path.join(fixtures, "scripted", "extension.json"),
+      path.join(target, "extension.json"),
+    );
+  }
+  const env = kernelEnv(checkout, folder, home);
+  const loopFile = path.join(folder, "loop.ndjson");
+  const spawnedAt = performance.now();
+  const started = await unOn(checkout, { env: { ...env, ...options.env?.(folder) } }, [
+    "serve",
+    "--detach",
+  ]);
+  const readyMs = performance.now() - spawnedAt;
+  if (started.status !== 0) throw new Error(`The kernel did not start: ${started.stderr.trim()}`);
+  const line = started.stdout.trim().split("\n").at(-1) ?? "";
+  const { pid, socket } = Schema.decodeUnknownSync(
+    Schema.fromJsonString(Schema.Struct({ pid: Schema.Number, socket: Schema.String })),
+  )(line);
+  return { folder, home, env, pid, socket, loopFile, readyMs, spawnedAt };
+};
+
+export const stopKernel = async (checkout: string, kernel: Kernel) => {
+  const stopped = await unOn(checkout, kernel, ["stop"]);
+  if (stopped.status !== 0) throw new Error(`un stop failed: ${stopped.stderr.trim()}`);
+};
+
+export const runOnKernel = async (context: Context) => {
+  const { checkout, work, sizes } = context;
+  const wanted = (name: string) => context.scenarios.includes(name);
+  writeGitConfig();
+
+  const start = (name: string, scripted: boolean) =>
+    launchKernel({
+      checkout,
+      folder: path.join(work, name),
+      scripted,
+      env: (folder) => ({
+        NODE_OPTIONS: `--import=${SAMPLER}`,
+        [LOOP_FILE_ENV]: path.join(folder, "loop.ndjson"),
+      }),
+    });
 
   const un = (
     kernel: { readonly env: Record<string, string> },
     args: ReadonlyArray<string>,
     stdin?: string,
-  ) =>
-    ran(process.execPath, [main, ...args], {
-      env: kernel.env,
-      ...(stdin === undefined ? {} : { stdin }),
-    });
+  ) => unOn(checkout, kernel, args, stdin);
 
-  const start = async (name: string, scripted: boolean): Promise<Kernel> => {
-    const folder = path.join(work, name);
-    const home = path.join(folder, "home");
-    fs.mkdirSync(path.join(folder, "clones"), { recursive: true });
-    fs.mkdirSync(home, { recursive: true });
-    fs.writeFileSync(
-      path.join(home, "settings.json"),
-      JSON.stringify({ "threads.cloneFolder": path.join(folder, "clones") }),
-    );
-    if (scripted) {
-      const target = path.join(home, "spaces", "default", "extensions", "scripted");
-      fs.cpSync(path.join(fixtures, "scripted", "src"), path.join(target, "src"), {
-        recursive: true,
-      });
-      fs.copyFileSync(
-        path.join(fixtures, "scripted", "extension.json"),
-        path.join(target, "extension.json"),
-      );
-    }
-    const env = baseEnv(folder, home);
-    const loopFile = path.join(folder, "loop.ndjson");
-    const spawnedAt = performance.now();
-    const started = await ran(process.execPath, [main, "serve", "--detach"], {
-      env: { ...env, NODE_OPTIONS: `--import=${SAMPLER}`, [LOOP_FILE_ENV]: loopFile },
-    });
-    const readyMs = performance.now() - spawnedAt;
-    if (started.status !== 0) throw new Error(`The kernel did not start: ${started.stderr.trim()}`);
-    const line = started.stdout.trim().split("\n").at(-1) ?? "";
-    const { pid, socket } = Schema.decodeUnknownSync(
-      Schema.fromJsonString(Schema.Struct({ pid: Schema.Number, socket: Schema.String })),
-    )(line);
-    return { folder, home, env, pid, socket, loopFile, readyMs, spawnedAt };
-  };
-
-  const stop = async (kernel: Kernel) => {
-    const stopped = await un(kernel, ["stop"]);
-    if (stopped.status !== 0) throw new Error(`un stop failed: ${stopped.stderr.trim()}`);
-  };
+  const stop = (kernel: Kernel) => stopKernel(checkout, kernel);
 
   const measure = async (name: string, measured: () => Promise<Measured>) => {
     if (!wanted(name)) return;

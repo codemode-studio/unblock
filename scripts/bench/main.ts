@@ -41,6 +41,8 @@ const USAGE = `Usage: vp run bench <command>
                          A/A on one checkout: learn this machine's noise floor per metric
   export <commit> [--to <dir>]
                          unpack a commit of this repository under .scratch/bench/src/ and install it, for ab
+  wire [--out <file>]    measure what the kernel sends in upstream's budgeted situations, beside
+                         the budgets read from refs/src/t3code (default under .scratch/bench/)
 Scenarios: ${SCENARIOS.join(", ")}. Keep the machine quiet while it runs.`;
 
 class BenchError extends Error {}
@@ -450,6 +452,27 @@ const exportCommit = (args: string[]) => {
   console.log(dir);
 };
 
+const wire = async (args: string[]) => {
+  const { values } = parseArgs({ args, options: { out: { type: "string" } } });
+  const out = path.resolve(values.out ?? path.join(RESULTS, `wire-${stamp()}.md`));
+  recoverLeftovers();
+  const folder = path.join(TMP, `bench-${crypto.randomBytes(4).toString("hex")}`);
+  fs.mkdirSync(folder, { recursive: true });
+  writeJson(path.join(folder, MARKER), { owner: process.pid, checkout: REPO });
+  const started = performance.now();
+  try {
+    const { runWire } = await import("./wire.ts");
+    const written = await runWire({ checkout: REPO, work: folder });
+    fs.mkdirSync(path.dirname(out), { recursive: true });
+    fs.writeFileSync(out, written);
+    console.log(written);
+  } finally {
+    stopKernelsIn(folder, REPO);
+    fs.rmSync(folder, { recursive: true, force: true });
+  }
+  console.log(`${out} (${Math.round((performance.now() - started) / 1_000)} s)`);
+};
+
 const main = async () => {
   const [command, ...rest] = process.argv.slice(2);
   switch (command) {
@@ -463,6 +486,8 @@ const main = async () => {
       return noiseRun(rest);
     case "export":
       return exportCommit(rest);
+    case "wire":
+      return wire(rest);
     default:
       throw new BenchError(USAGE);
   }

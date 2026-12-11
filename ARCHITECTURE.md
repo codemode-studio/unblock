@@ -3094,6 +3094,15 @@ pull request gets `bench ab --quick` against its base on a shared Mac as a
 comment that never fails, and each push to `main` runs the full profile on a
 quiet self-hosted Mac against the commit before, failing on a regression.
 
+`vp run bench wire` compares bytes with T3 Code rather than timing: it builds
+the fixtures T3 Code holds to byte ceilings (its wire benchmark's and transfer
+budget's threads, fleet, turns and resumes, a send, a live command event and an
+agent's tools) on a scripted kernel, counts the protocol's frames through a relay
+on the kernel's socket, computes what they would weigh under permessage-deflate,
+and prints them beside the ceilings it reads from the reference clone, pairing
+only situations that mean the same to a client and naming the difference where
+a pair is close.
+
 What it measures, from the kernel outwards: in one process, a command's
 dispatch with its Schema decode, one stream fanned out to 100 subscribers,
 loading and unloading 20 extensions of 20 commands, and the store's writes and

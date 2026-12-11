@@ -25,6 +25,27 @@ import * as Stream from "effect/Stream";
 
 type TurnInput = ProviderAdapter.ProviderAdapterV2TurnInput;
 type AdapterEvent = ProviderAdapter.ProviderAdapterV2Event;
+type ItemBaseField =
+  | "id"
+  | "threadId"
+  | "runId"
+  | "nodeId"
+  | "providerThreadId"
+  | "providerTurnId"
+  | "nativeItemRef"
+  | "parentItemId"
+  | "ordinal"
+  | "status"
+  | "title"
+  | "startedAt"
+  | "completedAt"
+  | "updatedAt";
+/** A turn item without the fields every item shares, which the turn fills in. */
+export type ItemBody = OrchestrationV2TurnItem extends infer Item
+  ? Item extends OrchestrationV2TurnItem
+    ? Omit<Item, ItemBaseField>
+    : never
+  : never;
 
 export interface ScriptedTurn {
   readonly input: TurnInput;
@@ -46,6 +67,13 @@ export interface ScriptedTurn {
     readonly command: string;
     readonly output?: string;
     readonly completed: boolean;
+  }) => Effect.Effect<void>;
+  /** Any other turn item, as a tool call of the turn. */
+  readonly item: (input: {
+    readonly itemId: string;
+    readonly title: string | null;
+    readonly completed: boolean;
+    readonly body: ItemBody;
   }) => Effect.Effect<void>;
   readonly requestApproval: (nativeRequestId: string) => Effect.Effect<RuntimeRequestId>;
   readonly complete: Effect.Effect<void>;
@@ -152,7 +180,7 @@ export const make = Effect.fn("ScriptedProvider.make")(function* (options: {
               let first = firstSeen.get(itemId);
               if (first === undefined) {
                 ordinal += 1;
-                first = { ordinal: turn.providerTurnOrdinal * 100 + ordinal, startedAt: now };
+                first = { ordinal: turn.providerTurnOrdinal * 10_000 + ordinal, startedAt: now };
                 firstSeen.set(itemId, first);
               }
               return {
@@ -254,6 +282,12 @@ export const make = Effect.fn("ScriptedProvider.make")(function* (options: {
                   ...(output === undefined ? {} : { output }),
                 });
               }),
+            item: ({ itemId, title, completed, body }) =>
+              Effect.gen(function* () {
+                const base = yield* itemBase(itemId, completed);
+                yield* node(base, "tool_call");
+                yield* item({ ...base, title, ...body });
+              }),
             requestApproval: (nativeRequestId) =>
               Effect.gen(function* () {
                 const now = yield* DateTime.now;
@@ -309,7 +343,7 @@ export const make = Effect.fn("ScriptedProvider.make")(function* (options: {
                   providerTurnId,
                   nativeItemRef: null,
                   parentItemId: null,
-                  ordinal: turn.providerTurnOrdinal * 100 + ordinal,
+                  ordinal: turn.providerTurnOrdinal * 10_000 + ordinal,
                   status: "waiting",
                   title: null,
                   startedAt: now,
