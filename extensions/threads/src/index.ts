@@ -285,14 +285,14 @@ export default Extension.make({
       folder,
     }).pipe(Effect.provideContext(services));
     yield* ShellStream.register.pipe(Effect.provideContext(services));
-    yield* Stream.handle(Shell, (input, { after, caller }) =>
-      ShellStream.subscribe(input, after, caller),
-    ).pipe(Effect.provideContext(services));
-    yield* Stream.handle(SidebarStream, (_input, { caller }) =>
-      ShellStream.sidebar(machine, caller),
-    ).pipe(Effect.provideContext(services));
-    yield* Stream.handle(Thread, (input, { after, caller }) =>
-      ThreadStream.subscribe(input, after, caller),
-    ).pipe(Effect.provideContext(services));
+    yield* Stream.handle(Shell, (input, { after }) => ShellStream.subscribe(input, after)).pipe(
+      Effect.provideContext(services),
+    );
+    yield* Stream.handle(SidebarStream, () => ShellStream.sidebar(machine)).pipe(
+      Effect.provideContext(services),
+    );
+    yield* Stream.handle(Thread, (input, { after }) => ThreadStream.subscribe(input, after)).pipe(
+      Effect.provideContext(services),
+    );
   }),
 });

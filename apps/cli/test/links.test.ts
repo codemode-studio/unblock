@@ -291,7 +291,9 @@ const agentOn = (kernel: Kernel, accessMode: string) =>
 const fenced = (id: string, from: string) =>
   `${id} isn't open to work that came from ${from} through a link below full access. Its owner can run it on the machine this ran on.`;
 const notOwned = (threadId: string, from: string) =>
-  `Thread ${threadId} wasn't started through ${from}'s link, so work from that link can't see or change it.`;
+  `Thread ${threadId} wasn't started through ${from}'s link, so work from that link can't change it.`;
+const readThread = (answer: { readonly text: string }) =>
+  (JSON.parse(answer.text) as { output: { thread: { threadId: string } } }).output.thread.threadId;
 const refusedThere = (command: string, detail: string) =>
   `machines.call failed: bot-box refused ${command}: ${detail}`;
 const failedThere = (command: string, detail: string) =>
@@ -529,7 +531,7 @@ describe("links between kernels", () => {
   );
 
   it(
-    "holds what comes through a link below full access to the threads that link started",
+    "lets what comes through a link below full access read every thread and change only those that link started",
     SLOW,
     async () => {
       const { threadId: person } = await b.run(
@@ -549,7 +551,9 @@ describe("links between kernels", () => {
           );
           return {
             person,
-            read: yield* refused("threads.read", { threadId: person }),
+            read: (yield* call<{ thread: { threadId: string } }>("bot-box", "threads.read", {
+              threadId: person,
+            })).thread.threadId,
             send: yield* refused("threads.send", { threadId: person, text: "Hi" }),
             listed: listed.threads.some((thread) => thread.threadId === person),
             settings: yield* refused("settings.set", {
@@ -569,9 +573,9 @@ describe("links between kernels", () => {
 
       expect(result).toEqual({
         person: result.person,
-        read: failedThere("threads.read", notOwned(result.person, "fsearch")),
+        read: result.person,
         send: failedThere("threads.send", notOwned(result.person, "fsearch")),
-        listed: false,
+        listed: true,
         settings: refusedThere(
           "settings.set",
           "settings.set needs the full-access level; this caller has auto-accept-edits.",
@@ -609,6 +613,11 @@ describe("links between kernels", () => {
         command: "threads.read",
         input: { threadId: person },
       });
+      const sendByAgent = await here.agent.call("machines_call", {
+        machine: "monodrive",
+        command: "threads.send",
+        input: { threadId: person, text: "Hi" },
+      });
       const respondByAgent = await here.agent.call("machines_call", {
         machine: "monodrive",
         command: "threads.respond",
@@ -623,7 +632,8 @@ describe("links between kernels", () => {
       expect({
         pairing: pairing.stdout.split("\n").slice(1),
         read: read.thread.threadId,
-        byAgent,
+        byAgent: readThread(byAgent),
+        sendByAgent,
         respondByAgent,
         label: listed.links.find((each) => each.name === "monodrive")?.label,
       }).toEqual({
@@ -635,8 +645,9 @@ describe("links between kernels", () => {
           "",
         ],
         read: person,
-        byAgent: {
-          text: `machines.call failed: threads.read failed on monodrive: ${notOwned(person, "fsearch")}`,
+        byAgent: person,
+        sendByAgent: {
+          text: `machines.call failed: threads.send failed on monodrive: ${notOwned(person, "fsearch")}`,
           isError: true,
         },
         respondByAgent: {

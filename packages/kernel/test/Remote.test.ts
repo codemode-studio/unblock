@@ -411,8 +411,8 @@ describe("Remote", () => {
         const fencedKernel = yield* Effect.all([
           Effect.flip(fencedClient["extension.list"]()),
           Effect.flip(Stream.runDrain(fencedClient["extension.watch"]())),
-          Effect.flip(fencedClient["kernel.status"]()),
         ]);
+        const fencedStatus = yield* fencedClient["kernel.status"]();
         const kernelAtFull = yield* Effect.all([
           client["extension.list"](),
           Stream.runDrain(client["extension.watch"]()),
@@ -451,6 +451,7 @@ describe("Remote", () => {
           narrowed: narrowed._tag,
           listedNarrowed: listedNarrowed.map((command) => command.id),
           fencedKernel: fencedKernel.map((refusal) => refusal.message),
+          fencedStatus,
           kernelAtFull,
           kernelForDevice,
           listedAtFull: listedAtFull.map((command) => command.id).toSorted(),
@@ -474,12 +475,14 @@ describe("Remote", () => {
     expect(result.narrowed).toBe("CommandFenced");
     expect(result.listedNarrowed).toEqual([]);
     expect(result.fencedKernel).toEqual(
-      ["extension.list", "extension.watch", "kernel.status"].map(
+      ["extension.list", "extension.watch"].map(
         (id) =>
           `${id} isn't open to work that came from laptop through a link below full access. Its owner can run it on the machine this ran on.`,
       ),
     );
-    const kernelAnswers = [[], undefined, { version: "0.0.0", pid: 1, startedAt: 0 }];
+    const status = { version: "0.0.0", pid: 1, startedAt: 0 };
+    expect(result.fencedStatus).toEqual(status);
+    const kernelAnswers = [[], undefined, status];
     expect(result.kernelAtFull).toEqual(kernelAnswers);
     expect(result.kernelForDevice).toEqual(kernelAnswers);
     expect(result.listedAtFull).toEqual(["echo.caller", "echo.hold", "echo.write"]);
@@ -631,7 +634,7 @@ describe("Remote", () => {
             caller: { level: "auto" },
           }),
           newer: (yield* Effect.flip(fencedLink.client["kernel.hello"]({ protocol: 2 }))).message,
-          fencedStatus: (yield* Effect.flip(fencedLink.client["kernel.status"]()))._tag,
+          fencedStatus: yield* fencedLink.client["kernel.status"](),
         };
       }),
     );
@@ -681,7 +684,7 @@ describe("Remote", () => {
     expect(result.newer).toBe(
       "This client speaks protocol 2 and the kernel only 1. Update Unblock on the kernel's machine.",
     );
-    expect(result.fencedStatus).toBe("CommandFenced");
+    expect(result.fencedStatus).toEqual({ version: "0.0.0", pid: 1, startedAt: 0 });
   });
 
   it("lists the streams a caller may subscribe to, held to what command.list shows it", async () => {

@@ -221,12 +221,7 @@ const handlersFor = (transport: Caller, limits?: Limits) =>
                 : Effect.succeed(limits === undefined ? host.watch : opened(limits, host.watch)),
             ),
           ),
-        "kernel.status": (_, { headers }) =>
-          Effect.flatMap(ceilingOf(headers), (ceiling) =>
-            fenced(ceiling)
-              ? Effect.fail(new CommandFenced({ id: "kernel.status", link: ceiling.origin.label }))
-              : process.info,
-          ),
+        "kernel.status": (_, { headers }) => Effect.andThen(ceilingOf(headers), process.info),
         "kernel.stop": ({ caller }, { headers }) =>
           Effect.flatMap(ceilingOf(headers), (ceiling) => {
             const reason = stopRefusal(transport, narrowed(ceiling, caller));

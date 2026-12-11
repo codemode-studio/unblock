@@ -1,14 +1,11 @@
-import { type Caller, fenced } from "@unblock/contracts/caller";
 import {
   clampedPositiveInt,
   type EnvironmentId,
-  isOlderSettledThreadShell,
   OrchestrationV2OlderSettledCursor,
   OrchestrationV2SubscribeShellInput,
   type OrchestrationV2ShellStreamItem,
   OrchestrationV2ThreadShell,
   ProjectId,
-  ThreadId,
 } from "@unblock/orchestration-contracts";
 import * as OrchestrationEventStore from "@unblock/orchestration/persistence/OrchestrationEventStore";
 import * as ProjectStore from "@unblock/orchestration/orchestration-v2/ProjectStore";
@@ -37,7 +34,6 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import * as Struct from "effect/Struct";
 
-import * as Fence from "./fence.ts";
 import * as Sidebar from "./sidebar.ts";
 
 export const Input = OrchestrationV2SubscribeShellInput.mapFields(
@@ -58,79 +54,6 @@ const sequenced = (
   return "sequence" in item ? [{ sequence: item.sequence, item }] : [];
 };
 
-/**
- * For work from a link below full access, only the threads it started, the
- * projects they are in, and what keeps the stream going. Whether a thread is
- * the link's is learned once, from its shell.
- */
-const onlySeen = (caller: Caller) =>
-  Effect.gen(function* () {
-    const threadManagement = yield* ThreadManagementService.ThreadManagementService;
-    const seen = new Map<string, boolean>();
-    const projects = new Set<string>();
-    const note = (shell: OrchestrationV2ThreadShell) => {
-      const sees = Fence.sees(caller, shell);
-      seen.set(shell.id, sees);
-      if (sees) projects.add(shell.projectId);
-      return sees;
-    };
-    const sees = (threadId: string) => {
-      const known = seen.get(threadId);
-      return known !== undefined
-        ? Effect.succeed(known)
-        : threadManagement.getThreadShell(ThreadId.make(threadId)).pipe(
-            Effect.map((shell) => shell !== null && note(shell)),
-            Effect.orElseSucceed(() => false),
-          );
-    };
-    return (item: OrchestrationV2ShellStreamItem): Effect.Effect<boolean> => {
-      switch (item.kind) {
-        case "thread.updated":
-          return Effect.succeed(note(item.thread));
-        case "thread.patched":
-        case "thread.removed":
-          return sees(item.threadId);
-        case "project.updated":
-          return Effect.succeed(projects.has(item.project.id));
-        case "project.removed":
-          return Effect.succeed(projects.has(item.projectId));
-        default:
-          return Effect.succeed(true);
-      }
-    };
-  });
-
-const seenSnapshot = (caller: Caller, item: OrchestrationV2ShellStreamItem) => {
-  if (item.kind !== "snapshot") return item;
-  const { olderSettled: _olderSettled, ...snapshot } = item.snapshot;
-  const threads = snapshot.threads.filter((shell) => Fence.sees(caller, shell));
-  const archivedThreads = snapshot.archivedThreads.filter((shell) => Fence.sees(caller, shell));
-  const projectIds = new Set([...threads, ...archivedThreads].map((shell) => shell.projectId));
-  return {
-    ...item,
-    snapshot: {
-      ...snapshot,
-      threads,
-      archivedThreads,
-      projects: snapshot.projects.filter((project) => projectIds.has(project.id)),
-    },
-  };
-};
-
-const fencedFor =
-  (caller: Caller) =>
-  <E, R>(stream: Stream.Stream<OrchestrationV2ShellStreamItem, E, R>) =>
-    fenced(caller)
-      ? Stream.unwrap(
-          Effect.map(onlySeen(caller), (keep) =>
-            stream.pipe(
-              Stream.map((item) => seenSnapshot(caller, item)),
-              Stream.filterEffect(keep),
-            ),
-          ),
-        )
-      : stream;
-
 /** The active threads, the projects, and per project how many older settled threads it leaves out. */
 const boundedSnapshot = Effect.gen(function* () {
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
@@ -149,7 +72,7 @@ const boundedSnapshot = Effect.gen(function* () {
   });
 });
 
-const unfencedItems = (after: number | undefined) =>
+const shellItems = (after: number | undefined) =>
   Stream.unwrap(
     Effect.gen(function* () {
       const threadManagement = yield* ThreadManagementService.ThreadManagementService;
@@ -296,9 +219,8 @@ const unfencedItems = (after: number | undefined) =>
     ),
   );
 
-export const subscribe = (input: Input, after: number | undefined, caller: Caller) =>
-  unfencedItems(after).pipe(
-    fencedFor(caller),
+export const subscribe = (input: Input, after: number | undefined) =>
+  shellItems(after).pipe(
     (stream) =>
       applyShellStreamWireOptions(
         input.acceptShellDeltas === true ? stream : skipUnchangedThreadShells(stream),
@@ -314,34 +236,21 @@ export const subscribe = (input: Input, after: number | undefined, caller: Calle
     Stream.flatMap((item) => Stream.fromIterable(sequenced(item))),
   );
 
-const countOlderSettled = (caller: Caller) =>
-  Effect.fnUntraced(function* (before: string) {
-    const threadManagement = yield* ThreadManagementService.ThreadManagementService;
-    if (!fenced(caller)) {
-      return (yield* threadManagement.listOlderSettledThreads({
-        before: { settledAt: before },
-        limit: 0,
-      })).counts;
-    }
-    const beforeMs = Date.parse(before);
-    const counts = new Map<ProjectId, number>();
-    for (const shell of (yield* threadManagement.getShellSnapshot({ location: "active" }))
-      .threads) {
-      if (Fence.sees(caller, shell) && isOlderSettledThreadShell(shell, beforeMs)) {
-        counts.set(shell.projectId, (counts.get(shell.projectId) ?? 0) + 1);
-      }
-    }
-    return Array.from(counts, ([projectId, count]) => ({ projectId, count }));
-  });
+const countOlderSettled = Effect.fnUntraced(function* (before: string) {
+  const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+  return (yield* threadManagement.listOlderSettledThreads({
+    before: { settledAt: before },
+    limit: 0,
+  })).counts;
+});
 
-export const sidebar = (environmentId: EnvironmentId, caller: Caller) =>
+export const sidebar = (environmentId: EnvironmentId) =>
   Stream.unwrap(
     Effect.map(Effect.context<ThreadManagementService.ThreadManagementService>(), (services) =>
-      Sidebar.fromShell(unfencedItems(undefined), {
+      Sidebar.fromShell(shellItems(undefined), {
         environmentId,
-        sees: (shell) => Fence.sees(caller, shell),
         countOlderSettled: (before) =>
-          countOlderSettled(caller)(before).pipe(
+          countOlderSettled(before).pipe(
             Effect.provideContext(services),
             Effect.mapError(
               () => new ShellStreamFailed({ message: "Failed to count older settled threads." }),
@@ -393,7 +302,7 @@ export const OlderSettled = Command.make("threads.olderSettled", {
 
 export const register = Command.handle(
   OlderSettled,
-  ({ projectId, cursor, limit = OLDER_SETTLED_DEFAULT_LIMIT }, caller) =>
+  ({ projectId, cursor, limit = OLDER_SETTLED_DEFAULT_LIMIT }) =>
     Effect.gen(function* () {
       const threadManagement = yield* ThreadManagementService.ThreadManagementService;
       const start =
@@ -425,7 +334,7 @@ export const register = Command.handle(
           const shell = shells.get(threadId);
           return shell?.settledAt == null ? [] : [{ shell, settledAt: shell.settledAt }];
         });
-        found.push(...settled.flatMap(({ shell }) => (Fence.sees(caller, shell) ? [shell] : [])));
+        found.push(...settled.map(({ shell }) => shell));
         const last = settled.at(-1);
         before =
           threadIds.length < OLDER_SETTLED_BATCH || last === undefined

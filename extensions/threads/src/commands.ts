@@ -412,12 +412,8 @@ const explain = (error: { readonly message: string }) =>
 
 export const refuse = (reason: string) => Effect.fail(new Command.Failure({ reason }));
 
-export const fence = (
-  caller: Caller,
-  threadId: ThreadId,
-  thread: Parameters<typeof Fence.sees>[1],
-) =>
-  Fence.sees(caller, thread) || caller.origin === undefined
+const fence = (caller: Caller, threadId: ThreadId, thread: Parameters<typeof Fence.mayChange>[1]) =>
+  Fence.mayChange(caller, thread) || caller.origin === undefined
     ? Effect.void
     : refuse(Fence.notStartedBy(caller.origin, threadId));
 
@@ -561,8 +557,8 @@ export const register = Effect.fnUntraced(function* (
     );
   const threadRecord = (threadId: ThreadId) =>
     projections.getThread(threadId).pipe(Effect.mapError(failure));
-  /** The thread, when the caller may see it. */
-  const reachable = (caller: Caller, threadId: ThreadId) =>
+  /** The thread, when the caller may change it. */
+  const changeable = (caller: Caller, threadId: ThreadId) =>
     threadRecord(threadId).pipe(Effect.tap((thread) => fence(caller, threadId, thread)));
   /**
    * At most RUNNING_PER_LINK threads a link started have a run in progress, besides `except`,
@@ -670,7 +666,7 @@ export const register = Effect.fnUntraced(function* (
   /** Driving a thread's agent takes at least the access the thread gives it. */
   const mayDrive = (caller: Caller, threadId: ThreadId, doing: string) =>
     ownThread(caller, threadId).pipe(
-      Effect.andThen(reachable(caller, threadId)),
+      Effect.andThen(changeable(caller, threadId)),
       Effect.tap((thread) =>
         atLeast(
           caller,
@@ -835,7 +831,7 @@ export const register = Effect.fnUntraced(function* (
     Effect.gen(function* () {
       const threadId = yield* threadOf(caller, input.threadId);
       yield* ownThread(caller, threadId);
-      const thread = yield* reachable(caller, threadId);
+      const thread = yield* changeable(caller, threadId);
       const result = yield* threads
         .interruptThread({
           projectId: thread.projectId,
@@ -874,7 +870,7 @@ export const register = Effect.fnUntraced(function* (
 
   yield* Command.handle(
     List,
-    ({ settled = false, cursor, limit = ThreadRead.DEFAULT_LIST_LIMIT }, caller) =>
+    ({ settled = false, cursor, limit = ThreadRead.DEFAULT_LIST_LIMIT }) =>
       Effect.gen(function* () {
         const after = cursor === undefined ? undefined : ThreadRead.decodeListCursor(cursor);
         if (after === null) return yield* refuse("That cursor is not one threads.list gave.");
@@ -882,7 +878,7 @@ export const register = Effect.fnUntraced(function* (
           .getShellSnapshot({ location: "active" })
           .pipe(Effect.mapError(failure));
         const newestFirst = snapshot.threads
-          .filter((shell) => ThreadRead.isSettled(shell) === settled && Fence.sees(caller, shell))
+          .filter((shell) => ThreadRead.isSettled(shell) === settled)
           .map((shell) => ({ shell, key: ThreadRead.listKey(shell) }))
           .toSorted((left, right) => ThreadRead.compareListKeys(left.key, right.key));
         const rest =
@@ -909,7 +905,6 @@ export const register = Effect.fnUntraced(function* (
       if (shell === null || shell.deletedAt !== null) {
         return yield* refuse(`There is no thread ${threadId}.`);
       }
-      yield* fence(caller, threadId, shell);
       const runLimit = input.runLimit ?? ThreadRead.DEFAULT_RUN_LIMIT;
       const target = { projectId: shell.projectId, threadId };
       const [records, runCount] = yield* Effect.all([
@@ -998,7 +993,6 @@ export const register = Effect.fnUntraced(function* (
       );
       const start = yield* sequenceNow;
       const first = yield* shellNow;
-      yield* fence(caller, threadId, first);
       const seconds = Math.min(WAIT_MAX_SECONDS, timeoutSeconds ?? WAIT_DEFAULT_SECONDS);
       const waited =
         doneWaiting(first) && changedAfter(afterSequence, start)
@@ -1051,9 +1045,9 @@ export const register = Effect.fnUntraced(function* (
     }),
   );
 
-  yield* Command.handle(Get, ({ threadId }, caller) =>
+  yield* Command.handle(Get, ({ threadId }) =>
     Effect.gen(function* () {
-      yield* reachable(caller, threadId);
+      yield* threadRecord(threadId);
       const snapshot = yield* threads
         .getThreadSnapshotWindow(threadId, { rowLimit: THREAD_HISTORY_SNAPSHOT_ROW_LIMIT })
         .pipe(Effect.mapError(failure));
@@ -1070,7 +1064,7 @@ export const register = Effect.fnUntraced(function* (
   yield* Command.handle(Diff, ({ threadId: named, turn }, caller) =>
     Effect.gen(function* () {
       const threadId = yield* threadOf(caller, named);
-      yield* reachable(caller, threadId);
+      yield* threadRecord(threadId);
       if (turn !== undefined) {
         return yield* diffs.getTurnDiff({
           threadId,
@@ -1142,24 +1136,7 @@ export const register = Effect.fnUntraced(function* (
     ),
   );
 
-  yield* Command.handle(Worktrees, (_, caller) =>
-    Effect.gen(function* () {
-      const all = yield* workspaces.worktrees.pipe(Effect.mapError(explain));
-      if (!fenced(caller)) return all;
-      const seen = yield* Effect.filter(
-        [...new Set(all.flatMap((entry) => entry.threadIds))],
-        (threadId) =>
-          projections.getThread(threadId).pipe(
-            Effect.map((thread) => Fence.sees(caller, thread)),
-            Effect.orElseSucceed(() => false),
-          ),
-      );
-      return all.flatMap((entry) => {
-        const threadIds = entry.threadIds.filter((threadId) => seen.includes(threadId));
-        return threadIds.length === 0 ? [] : [{ ...entry, threadIds }];
-      });
-    }),
-  );
+  yield* Command.handle(Worktrees, () => workspaces.worktrees.pipe(Effect.mapError(explain)));
 
   yield* Command.handle(Delete, ({ threadId, discardChanges = false }, caller) =>
     Effect.gen(function* () {

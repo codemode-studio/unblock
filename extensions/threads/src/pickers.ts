@@ -2,7 +2,7 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-import { type Caller, fenced } from "@unblock/contracts/caller";
+import { fenced } from "@unblock/contracts/caller";
 import { ProjectId, TrimmedNonEmptyString } from "@unblock/orchestration-contracts";
 import * as ThreadWorkspaces from "@unblock/orchestration/host/ThreadWorkspaces";
 import * as ProjectStore from "@unblock/orchestration/orchestration-v2/ProjectStore";
@@ -13,7 +13,6 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import { type Drive, insideAny, realFolder, realOrNothing } from "./commands.ts";
-import * as Fence from "./fence.ts";
 
 export const BRANCHES_MAX = 100;
 export const BROWSE_MAX = 500;
@@ -113,7 +112,7 @@ export const register = Effect.fnUntraced(function* (
   const workspaces = yield* ThreadWorkspaces.ThreadWorkspaces;
   const projects = yield* ProjectStore.ProjectStoreV2;
 
-  const recentFor = (caller: Caller, allowed: (folder: string) => boolean) =>
+  const recentFor = (allowed: (folder: string) => boolean) =>
     Effect.gen(function* () {
       const shells = yield* threads.getShellSnapshot({ location: "active" }).pipe(
         Effect.map((snapshot) => snapshot.threads),
@@ -121,7 +120,6 @@ export const register = Effect.fnUntraced(function* (
       );
       const lastUsed = new Map<string, number>();
       for (const shell of shells) {
-        if (!Fence.sees(caller, shell)) continue;
         const at = DateTime.toEpochMillis(shell.updatedAt);
         lastUsed.set(shell.projectId, Math.max(at, lastUsed.get(shell.projectId) ?? 0));
       }
@@ -164,12 +162,12 @@ export const register = Effect.fnUntraced(function* (
           path: real,
           parent: parent === real ? null : parent,
           ...(yield* subfolders(real, true)),
-          recent: yield* recentFor(caller, () => true),
+          recent: yield* recentFor(() => true),
         };
       }
       const listed = (yield* linkFolders).flatMap(realOrNothing);
       const allowed = (folder: string) => insideAny(folder, listed);
-      const recent = yield* recentFor(caller, allowed);
+      const recent = yield* recentFor(allowed);
       if (path === undefined) {
         const entries = yield* Effect.promise(() =>
           Promise.all([...new Set(listed)].toSorted(byName).map(entryOf)),

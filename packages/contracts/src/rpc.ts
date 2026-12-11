@@ -62,10 +62,7 @@ export class KernelRpcs extends RpcGroup.make(
     error: Schema.Union([CommandFenced, ConnectionBusy, CredentialInvalid]),
     stream: true,
   }),
-  Rpc.make("kernel.status", {
-    success: KernelInfo,
-    error: Schema.Union([CommandFenced, CredentialInvalid]),
-  }),
+  Rpc.make("kernel.status", { success: KernelInfo, error: CredentialInvalid }),
   Rpc.make("kernel.stop", {
     payload: KernelStop,
     error: Schema.Union([StopRefused, CredentialInvalid]),

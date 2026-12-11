@@ -511,7 +511,8 @@ describe("moving a thread between two real kernels", () => {
           const agent = yield* Effect.promise(() =>
             connect(turn.mcp?.url ?? "", turn.mcp?.authorization ?? ""),
           );
-          const reachOut = yield* Effect.promise(() =>
+          const reachOut = yield* Effect.promise(() => agent.call("machines_status", {}));
+          const readsHere = yield* Effect.promise(() =>
             agent.call("threads_read", { threadId: ownThread }),
           );
           yield* complete(turn.turn);
@@ -523,6 +524,7 @@ describe("moving a thread between two real kernels", () => {
             history,
             turn,
             reachOut,
+            readsHere,
             row: sidebar.rows.find((row) => row.threadId === arrivedId),
           };
         }),
@@ -588,6 +590,7 @@ describe("moving a thread between two real kernels", () => {
       });
       expect(arrived.turn.text).toContain("This thread moved here from fsearch.");
       expect(arrived.reachOut.isError).toBe(true);
+      expect(arrived.readsHere.isError).toBeFalsy();
       expect(arrived.row?.arrived).toEqual({ from: "fsearch", fenced: true });
 
       const pointer = { state: "departed", machine: "bot-box", threadId: arrivedId };

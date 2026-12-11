@@ -298,7 +298,6 @@ const snapshotOf = (
 
 /** The sidebar over shell items a test offers, collecting what it sends. */
 const sidebarOver = (options: {
-  readonly sees?: (shell: OrchestrationV2ThreadShell) => boolean;
   readonly counts?: () => ReadonlyArray<{ readonly projectId: ProjectId; readonly count: number }>;
 }) =>
   Effect.gen(function* () {
@@ -306,7 +305,6 @@ const sidebarOver = (options: {
     const out = yield* Queue.unbounded<Sidebar.Item>();
     yield* Sidebar.fromShell(Stream.fromQueue(shellItems), {
       environmentId,
-      sees: options.sees ?? (() => true),
       countOlderSettled: () => Effect.sync(() => options.counts?.() ?? []),
     }).pipe(
       Stream.runForEach(({ item }) => Queue.offer(out, item)),
@@ -474,32 +472,6 @@ describe("the sidebar's changes", () => {
           afterSettling: 2,
         },
       );
-    }).pipe(Effect.scoped),
-  );
-
-  it.effect("sends nothing about a thread the caller may not see", () =>
-    Effect.gen(function* () {
-      yield* TestClock.setTime(nowMs);
-      const sidebar = yield* sidebarOver({ sees: (thread) => thread.id === "mine" });
-      yield* sidebar.offer(
-        snapshotOf(
-          [shell("mine"), shell("theirs", { projectId: ProjectId.make("project-b") })],
-          [project("project-a"), project("project-b")],
-        ),
-      );
-      const snapshot = yield* sidebar.take;
-      assert.deepStrictEqual(
-        snapshot.kind === "snapshot"
-          ? [snapshot.rows.map((row) => row.threadId), snapshot.projects.map((entry) => entry.id)]
-          : null,
-        [["mine"], ["project-a"]],
-      );
-      yield* sidebar.offer(
-        updated(2, shell("theirs", { title: "Renamed", projectId: ProjectId.make("project-b") })),
-      );
-      yield* sidebar.offer(updated(3, shell("mine", { title: "Mine renamed" })));
-      const next = yield* sidebar.take;
-      assert.strictEqual(next.kind === "row.updated" ? next.row.title : null, "Mine renamed");
     }).pipe(Effect.scoped),
   );
 });

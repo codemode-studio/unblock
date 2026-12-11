@@ -568,7 +568,7 @@ export class KernelRpcs extends RpcGroup.make(
   }),
   Rpc.make("kernel.status", {
     success: KernelInfo, // { version, pid, startedAt }
-    error: Schema.Union([CommandFenced, CredentialInvalid]),
+    error: CredentialInvalid,
   }),
   Rpc.make("kernel.stop", {
     payload: KernelStop, // { caller? }
@@ -652,8 +652,8 @@ export class KernelRpcs extends RpcGroup.make(
   protocol, its version, the machine's id (its key) and name, and what the
   connection acts as after the kernel's rules: who, level, the device and its
   kind when there is one, and whether it is fenced. It never names a thread,
-  a space, a path or the pid, so it answers a fenced link too, which still
-  gets `CommandFenced` for `kernel.status`. A client on another protocol gets
+  a space, a path or the pid, so it answers a fenced link too, as
+  `kernel.status` does. A client on another protocol gets
   `ProtocolUnsupported`, whose message says which side to update. The name
   is the `machines.name` setting: `machines` hands the kernel how to read it
   with `Machine.provideName`, and `name` is absent while no extension does.
@@ -755,8 +755,9 @@ export class KernelRpcs extends RpcGroup.make(
   `threads.send` and `threads.respond` refuse a thread whose access mode is
   above it. A thread's own agent never answers its own requests.
 - **Work that came through a link** is fenced below full access: it reaches
-  only commands and streams that accept links, which today are `threads`',
-  and only the threads its own link started (see Kernel links). A thread's
+  only commands and streams that accept links, which today are `threads`';
+  it reads every thread there and changes only the threads its own link
+  started (see Kernel links). A thread's
   agent calls another machine with `machines.call`, which never chains.
 - **The Unix socket is the user.** `un run` typed in a terminal acts with the
   user's full rights, as anything in their terminal already can.
@@ -1888,12 +1889,21 @@ later it carries delegation.
   `auto-accept-edits` stays fenced over a full-access link while A's person
   at full access is not. `command.list` and MCP `tools/list` show a fenced
   caller only what it may call. A link connection below full access also
-  gets `CommandFenced` for `extension.list`, `extension.watch` and
-  `kernel.status`.
-- **What `threads` opts in.** Every `threads` command and both streams accept
-  links. A fenced caller sees and changes only threads its own link started
-  (`linkOrigin.sessionId` is the link device's key), reads included. It
-  starts threads only in a worktree of a Git repository whose root is inside
+  gets `CommandFenced` for `extension.list` and `extension.watch`, whose
+  statuses carry each extension's install path and load error; it gets
+  `kernel.status` (version, pid, start time).
+- **What `threads` opts in.** Every `threads` command and its streams accept
+  links. As in T3 Code (`apps/server/src/mcp/linkOrigin.ts`), reads are not
+  fenced: a fenced caller lists, reads, waits on, diffs and streams every
+  thread on this machine, the user's own included, with their whole
+  conversations and tool output, as a paired device at its level would.
+  What limits it is what it may change: it sends to, answers, interrupts,
+  renames, settles, pins, snoozes, rolls back, deletes and changes the
+  model or access mode of only threads its own link started
+  (`linkOrigin.sessionId` is the link device's key; `fence.ts` decides), and
+  its level still applies, so a `read-only` link reads and changes nothing.
+  `threads.browse` and `threads.branches` read the file system rather than
+  threads, so they stay inside `threads.linkFolders` for it. It starts threads only in a worktree of a Git repository whose root is inside
   a folder listed in `threads.linkFolders` (absolute paths, which the setting
   refuses otherwise; empty by default, so linking alone grants no place to
   work), so listing a subfolder of a repository grants nothing. The folder is
@@ -3058,15 +3068,11 @@ Waiting on a spike:
 
 Waiting on the user, about kernel links:
 
-1. **Fenced reads.** A linked machine below full access sees only the
-   threads its link started; T3 Code lets a peer read everything. The
-   recommendation is to keep reads fenced: opening them later is one change
-   in `threads`, and closing them after people rely on them is not.
-2. **Where links may work.** `threads.linkFolders` is empty by default and set
+1. **Where links may work.** `threads.linkFolders` is empty by default and set
    per machine rather than per link. The recommendation is both: empty
    means linking alone grants no place to work, and a per-link list waits
    until two links on one machine need different folders.
-3. **Agents' shells reach the kernel's socket and home as the user.** Links
+2. **Agents' shells reach the kernel's socket and home as the user.** Links
    below full access are capped at `auto-accept-edits` and `un` in a thread's
    shell acts as that thread, but neither isolates an agent. The
    recommendation is to isolate the agent from the socket and the home

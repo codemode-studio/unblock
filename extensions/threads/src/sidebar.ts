@@ -49,8 +49,7 @@ export type Item = typeof Item.Type;
 
 export interface Sources<E> {
   readonly environmentId: EnvironmentId;
-  readonly sees: (shell: OrchestrationV2ThreadShell) => boolean;
-  /** The settled threads older than `before` that the caller may see, counted per project. */
+  /** The settled threads older than `before`, counted per project. */
   readonly countOlderSettled: (before: string) => Effect.Effect<OlderSettled, E>;
 }
 
@@ -74,7 +73,7 @@ const projectOf = (project: OrchestrationProjectShell): Project => ({
 });
 
 /**
- * The sidebar over the shell's items, unfenced: a snapshot, then each row, project and count that
+ * The sidebar over the shell's items: a snapshot, then each row, project and count that
  * changed, also when a snooze ends with nothing else happening.
  */
 export const fromShell = <E, R, CountE>(
@@ -111,7 +110,7 @@ export const fromShell = <E, R, CountE>(
         const nowMs = yield* Clock.currentTimeMillis;
         const listed = rows(
           sources.environmentId,
-          [...shells.values()].filter((shell) => sources.sees(shell) && !isOlder(shell, nowMs)),
+          [...shells.values()].filter((shell) => !isOlder(shell, nowMs)),
           nowMs,
         );
         yield* listed.nextWakeAt === null
@@ -164,7 +163,7 @@ export const fromShell = <E, R, CountE>(
       };
 
       const counted = (shell: OrchestrationV2ThreadShell) =>
-        cut !== undefined && sources.sees(shell) && isOlderSettledThreadShell(shell, cut.beforeMs);
+        cut !== undefined && isOlderSettledThreadShell(shell, cut.beforeMs);
 
       const mayChangeCounts = (
         before: OrchestrationV2ThreadShell | undefined,

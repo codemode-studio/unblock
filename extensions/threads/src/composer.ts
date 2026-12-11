@@ -24,7 +24,6 @@ import {
   AgentModelSelection,
   atLeast,
   type Drive,
-  fence,
   newId,
   notMoved,
   notOwnAgent,
@@ -179,13 +178,12 @@ export const register = Effect.fnUntraced(function* (
     }),
   );
 
-  yield* Command.handle(History, ({ threadId, cursor }, caller) =>
+  yield* Command.handle(History, ({ threadId, cursor }) =>
     Effect.gen(function* () {
       const shell = yield* threads.getThreadShell(threadId).pipe(Effect.mapError(failure));
       if (shell === null || shell.deletedAt !== null) {
         return yield* refuse(`There is no thread ${threadId}.`);
       }
-      yield* fence(caller, threadId, shell);
       if (cursor !== undefined && !givenFor(threadId, cursor)) {
         return yield* refuse(
           `That cursor is not one threads.thread or threads.history gave for thread ${threadId}.`,

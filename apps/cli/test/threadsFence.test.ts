@@ -161,6 +161,9 @@ const checkpointAfter = (threadId: string, ordinal: number) =>
       event.payload.status === "ready",
   );
 
+const readThread = (answer: { readonly text: string }) =>
+  (JSON.parse(answer.text) as { thread: { threadId: string } }).thread.threadId;
+
 const allowRepos = Effect.suspend(() =>
   invoke("settings.set", { id: "threads.linkFolders", value: [repos()] }),
 );
@@ -212,9 +215,11 @@ const refusedHere = (at: string) =>
   `The machine this ran on doesn't let linked machines start work in ${at}, so nothing was started. Its owner can allow a folder there with the setting threads.linkFolders.`;
 const notLocalBranch = (base: string, at: string) =>
   `Work from a link starts only from a local branch, and ${base} isn't one in ${at}.`;
+const readOnly = (id: string, needs: string) =>
+  `${id} needs the ${needs} level; this caller has read-only.`;
 const needsAuto = (id: string) => `${id} needs the auto level; this caller has auto-accept-edits.`;
 const fence = (threadId: string) =>
-  `Thread ${threadId} wasn't started through monodrive's link, so work from that link can't see or change it.`;
+  `Thread ${threadId} wasn't started through monodrive's link, so work from that link can't change it.`;
 
 beforeAll(async () => {
   const scratch = NodePath.join(REPO, ".scratch", "tmp");
@@ -483,7 +488,7 @@ describe("work from a link", () => {
   );
 
   it(
-    "shows and changes, from a link below full access, only the threads that link started",
+    "shows a link below full access every thread and lets it change only the threads that link started",
     SLOW,
     async () => {
       const repo = repository("fenced");
@@ -517,11 +522,23 @@ describe("work from a link", () => {
 
           const own = yield* createBy(a);
           const refused = (id: string, input: object) => why(a.call(id, input));
+          const readsOthers = {
+            read: (yield* a.call<{ thread: { threadId: string } }>("threads.read", {
+              threadId: person,
+            })).thread.threadId,
+            readOther: (yield* a.call<{ thread: { threadId: string } }>("threads.read", {
+              threadId: other,
+            })).thread.threadId,
+            wait: (yield* a.call<Waited>("threads.wait", { threadId: person, timeoutSeconds: 0 }))
+              .pendingRequestIds,
+            diff: yield* a.call("threads.diff", { threadId: person }).pipe(Effect.as(true)),
+            stream: (
+              Option.getOrThrow(yield* a.firstOf("threads.thread", { threadId: person })).item as {
+                kind: string;
+              }
+            ).kind,
+          };
           const notOwned = {
-            read: yield* refused("threads.read", { threadId: person }),
-            readOther: yield* refused("threads.read", { threadId: other }),
-            wait: yield* refused("threads.wait", { threadId: person, timeoutSeconds: 0 }),
-            diff: yield* refused("threads.diff", { threadId: person }),
             send: yield* refused("threads.send", { threadId: person, text: "Hi" }),
             interrupt: yield* refused("threads.interrupt", { threadId: person }),
             interruptRun: yield* refused("threads.interrupt", {
@@ -561,7 +578,6 @@ describe("work from a link", () => {
             visit: yield* refused("threads.visit", { threadId: other }),
             markUnread: yield* refused("threads.markUnread", { threadId: other }),
             delete: yield* refused("threads.delete", { threadId: other }),
-            stream: yield* why(a.firstOf("threads.thread", { threadId: person })),
           };
 
           const listed = yield* a.call<{ threads: ReadonlyArray<{ threadId: string }> }>(
@@ -669,6 +685,8 @@ describe("work from a link", () => {
           const personResponse = yield* invoke<{ requestId: string }>("scripted.next-response");
           yield* complete(personTurn.turn);
           return {
+            readsOthers,
+            personRequest,
             notOwned,
             ownDestructive: { respond: ownRespond, rollback: ownRollback, delete: ownDelete },
             person,
@@ -680,15 +698,13 @@ describe("work from a link", () => {
             worktrees: worktrees.map((entry) => entry.threadIds),
             shell: {
               threads: snapshot.snapshot.threads.map((thread) => thread.id),
-              projects: snapshot.snapshot.projects.length,
-              olderSettled: "olderSettled" in snapshot.snapshot,
               live: liveItems.flatMap((item) =>
                 item.kind === "thread.updated" ? [item.thread?.id] : [],
               ),
-              leaked: JSON.stringify(liveItems).includes(later),
               laterProject: JSON.stringify(liveItems).includes(
                 `project:${NodeFS.realpathSync(laterFolder)}"`,
               ),
+              later,
               sentinel,
             },
             ownStream: ownStream.kind,
@@ -705,11 +721,14 @@ describe("work from a link", () => {
       const { person, other, own } = result;
       expect(result).toEqual({
         ...result,
+        readsOthers: {
+          read: person,
+          readOther: other,
+          wait: [result.personRequest],
+          diff: true,
+          stream: "snapshot",
+        },
         notOwned: {
-          read: fence(person),
-          readOther: fence(other),
-          wait: fence(person),
-          diff: fence(person),
           send: fence(person),
           interrupt: fence(person),
           interruptRun: `Run ${result.personRun} does not belong to thread ${own}.`,
@@ -728,24 +747,21 @@ describe("work from a link", () => {
           visit: "threads.visit is not available to agents.",
           markUnread: "threads.markUnread is not available to agents.",
           delete: needsAuto("threads.delete"),
-          stream: fence(person),
         },
         ownDestructive: {
           respond: needsAuto("threads.respond"),
           rollback: needsAuto("threads.rollback"),
           delete: needsAuto("threads.delete"),
         },
-        listed: [own],
-        settled: [own],
+        listed: expect.arrayContaining([person, other, own]),
+        settled: expect.arrayContaining([own]),
         deleted: true,
-        worktrees: [[own]],
+        worktrees: expect.arrayContaining([[other], [own]]),
         shell: {
-          threads: [own],
-          projects: 1,
-          olderSettled: false,
-          live: expect.arrayContaining([result.shell.sentinel]),
-          leaked: false,
-          laterProject: false,
+          threads: expect.arrayContaining([person, other, own]),
+          live: expect.arrayContaining([result.shell.later, result.shell.sentinel]),
+          laterProject: true,
+          later: result.shell.later,
           sentinel: result.shell.sentinel,
         },
         ownStream: "snapshot",
@@ -759,7 +775,7 @@ describe("work from a link", () => {
   );
 
   it(
-    "gives a link below full access a sidebar of only its own rows, projects and counts, also in later changes",
+    "shows links at auto-accept-edits and read-only a person's thread in the list, the sidebar and a read, and lets neither change it",
     SLOW,
     async () => {
       const repo = repository("sidebar");
@@ -770,18 +786,17 @@ describe("work from a link", () => {
       interface SidebarItem {
         readonly kind: string;
         readonly rows?: ReadonlyArray<{ readonly threadId: string; readonly projectId: string }>;
-        readonly projects?: ReadonlyArray<{ readonly id: string }>;
         readonly olderSettled?: ReadonlyArray<{
           readonly projectId: string;
           readonly count: number;
         }>;
         readonly row?: { readonly threadId: string };
-        readonly project?: { readonly id: string };
       }
       const result = await run(
         Effect.gen(function* () {
           yield* allowRepos;
           const link = yield* linkAs("monodrive-sidebar", "auto-accept-edits");
+          const reader = yield* linkAs("vorea-sidebar", "read-only");
           const createBy = Effect.map(
             link.call<{ threadId: string }>("threads.create", {
               folder: repo,
@@ -822,61 +837,110 @@ describe("work from a link", () => {
           yield* Deferred.await(subscribed);
           const later = yield* createPerson(laterFolder);
           yield* invoke("threads.rename", { threadId: otherActive, title: "Not theirs" });
-          yield* invoke("threads.delete", { threadId: people[0] });
           sentinel = yield* createBy;
           const [snapshot, ...live] = (yield* Fiber.join(watching)) as ReadonlyArray<SidebarItem>;
+          const readerSidebar = Option.getOrThrow(yield* reader.firstOf("threads.sidebar", {}))
+            .item as SidebarItem;
           const { projection } = yield* invoke<{ projection: { thread: { projectId: string } } }>(
             "threads.get",
             { threadId: own },
           );
-          yield* Effect.forEach([...people.slice(1), otherActive, later], (threadId) =>
+          const reads = (by: typeof link) =>
+            Effect.gen(function* () {
+              const listed = yield* by.call<{ threads: ReadonlyArray<{ threadId: string }> }>(
+                "threads.list",
+                { limit: 100 },
+              );
+              const read = yield* by.call<{ thread: { threadId: string } }>("threads.read", {
+                threadId: otherActive,
+              });
+              return {
+                listed: listed.threads.some((thread) => thread.threadId === otherActive),
+                read: read.thread.threadId,
+              };
+            });
+          const changes = (by: typeof link) =>
+            Effect.gen(function* () {
+              return {
+                send: yield* why(by.call("threads.send", { threadId: otherActive, text: "Hi" })),
+                interrupt: yield* why(by.call("threads.interrupt", { threadId: otherActive })),
+                rename: yield* why(
+                  by.call("threads.rename", { threadId: otherActive, title: "Mine" }),
+                ),
+                settle: yield* why(by.call("threads.settle", { threadId: otherActive })),
+                delete: yield* why(by.call("threads.delete", { threadId: otherActive })),
+              };
+            });
+          const linkReads = yield* reads(link);
+          const readerReads = yield* reads(reader);
+          const linkChanges = yield* changes(link);
+          const readerChanges = yield* changes(reader);
+          const title = (yield* invoke<{ thread: { title: string } }>("threads.read", {
+            threadId: otherActive,
+          })).thread.title;
+          yield* Effect.forEach([...people, otherActive, later], (threadId) =>
             invoke("threads.delete", { threadId }),
           );
           const said = JSON.stringify(live);
           return {
             ownProject: projection.thread.projectId,
             snapshot: {
-              rows: snapshot?.rows?.map((row) => row.threadId),
-              projects: snapshot?.projects?.map((project) => project.id),
-              olderSettled: snapshot?.olderSettled,
+              hasPerson: snapshot?.rows?.some((row) => row.threadId === otherActive),
+              ownCount: snapshot?.olderSettled?.find(
+                (count) => count.projectId === projection.thread.projectId,
+              ),
             },
+            readerSees: readerSidebar.rows?.some((row) => row.threadId === otherActive),
             liveRows: [
               ...new Set(
                 live.flatMap((item) => (item.row === undefined ? [] : [item.row.threadId])),
               ),
             ],
-            liveProjects: [
-              ...new Set(
-                live.flatMap((item) => (item.project === undefined ? [] : [item.project.id])),
-              ),
-            ],
-            liveCounts: live.flatMap((item) => item.olderSettled ?? []),
-            leaked: [later, otherActive, ...people].some((threadId) => said.includes(threadId)),
-            leakedFolder: [otherFolder, laterFolder, folder()].some((at) =>
-              said.includes(NodeFS.realpathSync(at)),
-            ),
+            laterFolder: said.includes(NodeFS.realpathSync(laterFolder)),
+            linkReads,
+            readerReads,
+            linkChanges,
+            readerChanges,
+            title,
+            otherActive,
+            later,
             sentinel,
           };
         }),
       );
+      const notStarted = `Thread ${result.otherActive} wasn't started through monodrive-sidebar's link, so work from that link can't change it.`;
       expect(result).toEqual({
         ...result,
         snapshot: {
-          rows: [],
-          projects: [result.ownProject],
-          olderSettled: [{ projectId: result.ownProject, count: 1 }],
+          hasPerson: true,
+          ownCount: { projectId: result.ownProject, count: 1 },
         },
-        liveRows: [result.sentinel],
-        liveProjects: [],
-        liveCounts: [],
-        leaked: false,
-        leakedFolder: false,
+        readerSees: true,
+        liveRows: expect.arrayContaining([result.later, result.otherActive, result.sentinel]),
+        laterFolder: true,
+        linkReads: { listed: true, read: result.otherActive },
+        readerReads: { listed: true, read: result.otherActive },
+        linkChanges: {
+          send: notStarted,
+          interrupt: notStarted,
+          rename: notStarted,
+          settle: notStarted,
+          delete: needsAuto("threads.delete"),
+        },
+        readerChanges: {
+          send: readOnly("threads.send", "auto-accept-edits"),
+          interrupt: readOnly("threads.interrupt", "auto-accept-edits"),
+          rename: readOnly("threads.rename", "auto-accept-edits"),
+          settle: readOnly("threads.settle", "auto-accept-edits"),
+          delete: readOnly("threads.delete", "auto"),
+        },
+        title: "Not theirs",
       });
     },
   );
 
   it(
-    "lists to a link below full access only the older settled threads it started, and counts none in its snapshot",
+    "lists to a link below full access every older settled thread, as its snapshot counts them",
     SLOW,
     async () => {
       const repo = repository("older-settled");
@@ -906,7 +970,7 @@ describe("work from a link", () => {
           const seen = yield* link.call<Page>("threads.olderSettled", { limit: 50 });
           const all = yield* invoke<Page>("threads.olderSettled", { limit: 50 });
           const first = Option.getOrThrow(yield* link.firstOf("threads.shell", {})).item as {
-            snapshot: { threads: ReadonlyArray<{ id: string }> };
+            snapshot: object;
           };
           yield* Effect.forEach(people, (threadId) => invoke("threads.delete", { threadId }));
           return {
@@ -914,24 +978,21 @@ describe("work from a link", () => {
             olderPerson: people[0],
             seen: seen.threads.map((thread) => thread.id),
             all: all.threads.map((thread) => thread.id),
-            snapshot: {
-              threads: first.snapshot.threads.map((thread) => thread.id),
-              olderSettled: "olderSettled" in first.snapshot,
-            },
+            counted: "olderSettled" in first.snapshot,
           };
         }),
       );
       expect(result).toEqual({
         ...result,
-        seen: [result.own],
+        seen: result.all,
         all: expect.arrayContaining([result.own, result.olderPerson]),
-        snapshot: { threads: [], olderSettled: false },
+        counted: true,
       });
     },
   );
 
   it(
-    "fences the agent of a thread a link started, and of the threads that agent starts, through its credential",
+    "fences the agent of a thread a link started, and of the threads that agent starts, through its credential, and lets both read a person's thread",
     SLOW,
     async () => {
       const repo = repository("agents");
@@ -989,18 +1050,14 @@ describe("work from a link", () => {
               machines: tools.filter((name) => name.startsWith("machines_")),
             },
             status,
-            read,
+            read: readThread(read),
             child: yield* originOf(child.threadId),
-            listed: listed.threads.map((thread) => thread.threadId).toSorted(),
+            listed: listed.threads.map((thread) => thread.threadId),
             childId: child.threadId,
-            childRead,
+            childRead: readThread(childRead),
           };
         }),
       );
-      const refused = {
-        text: `threads.read failed: Thread ${result.person} wasn't started through fsearch-agents's link, so work from that link can't see or change it.`,
-        isError: true,
-      };
       expect(result).toEqual({
         ...result,
         tools: { threads: true, machines: [] },
@@ -1008,10 +1065,10 @@ describe("work from a link", () => {
           text: "machines.status isn't open to work that came from fsearch-agents through a link below full access. Its owner can run it on the machine this ran on.",
           isError: true,
         },
-        read: refused,
+        read: result.person,
         child: { sessionId: result.link, label: "fsearch-agents", access: "auto-accept-edits" },
-        listed: [result.started, result.childId].toSorted(),
-        childRead: refused,
+        listed: expect.arrayContaining([result.person, result.started, result.childId]),
+        childRead: result.person,
       });
     },
   );
@@ -1103,7 +1160,7 @@ describe("work from a link", () => {
   );
 
   it(
-    "lets a link below full access change, page back, list branches of and browse only what its fence and cap allow",
+    "lets a link below full access page back any thread, and change, list branches of and browse only what its fence and cap allow",
     SLOW,
     async () => {
       const repo = repository("pickers");
@@ -1165,7 +1222,9 @@ describe("work from a link", () => {
               threadId: person,
               modelSelection: scripted,
             }),
-            otherHistory: yield* refused("threads.history", { threadId: person }),
+            otherHistory: yield* link
+              .call<{ hasMoreHistory: boolean }>("threads.history", { threadId: person })
+              .pipe(Effect.map(({ hasMoreHistory }) => hasMoreHistory)),
             ownHistory: yield* link
               .call<{
                 items: ReadonlyArray<{
@@ -1208,9 +1267,7 @@ describe("work from a link", () => {
         otherModel: expect.stringMatching(
           /^Thread \S+ wasn't started through monodrive-pickers's link/,
         ),
-        otherHistory: expect.stringMatching(
-          /^Thread \S+ wasn't started through monodrive-pickers's link/,
-        ),
+        otherHistory: false,
         ownHistory: { allOwn: true, first: "Turn 1" },
         branches: ["feature", "main"],
         remoteBranches: 0,
