@@ -18,10 +18,11 @@ export interface Recorded {
 /**
  * A WebSocket server in the middle of devices and the kernel at `target`.
  * Each device connection gets its own connection to the kernel, and `carry`
- * joins the two. Its URL stands in for the kernel's.
+ * joins the two. Its URL stands in for the kernel's, which `target` may
+ * name anew for each connection.
  */
-const relay = async (
-  target: string,
+export const relay = async (
+  target: string | (() => string),
   carry: (device: WebSocket, kernel: WebSocket) => void | Promise<void>,
 ) => {
   const server = new WebSocketServer({
@@ -33,7 +34,10 @@ const relay = async (
   await once(server, "listening");
   const sockets = new Set<WebSocket>();
   server.on("connection", (device) => {
-    const kernel = new WebSocket(target, CHANNEL_SUBPROTOCOL);
+    const kernel = new WebSocket(
+      typeof target === "string" ? target : target(),
+      CHANNEL_SUBPROTOCOL,
+    );
     for (const socket of [device, kernel]) {
       sockets.add(socket);
       socket.on("error", () => undefined);
