@@ -524,29 +524,61 @@ and a value for every token (color, font, radius). Tokens live in
 ### Protocol
 
 ```ts
-// packages/contracts
+// packages/contracts/src/rpc.ts
+const Listing = Schema.Union([Schema.Struct({ caller: Schema.optional(Caller) }), Schema.Void]);
+
 export class KernelRpcs extends RpcGroup.make(
-  Rpc.make("kernel.hello", { payload: ClientHello, success: KernelHello }),
+  Rpc.make("kernel.hello", {
+    payload: ClientHello, // { protocol: Int, caller?: Caller }
+    success: KernelHello, // { protocol, version, machine: { id, name? }, caller: CallerSummary }
+    error: Schema.Union([ProtocolUnsupported, LinkGone, CredentialInvalid]),
+  }),
   Rpc.make("command.list", {
-    payload: Schema.Union([Schema.Struct({ caller: Schema.optional(Caller) }), Schema.Void]),
+    payload: Listing,
     success: Schema.Array(CommandDescriptor),
+    error: CredentialInvalid,
   }),
   Rpc.make("command.invoke", {
-    payload: CommandInvocation,
+    payload: CommandInvocation, // { id, input, caller? }
     success: Schema.Unknown,
-    error: CommandError,
+    error: Schema.Union([CommandError, ConnectionBusy, CredentialInvalid]),
   }),
-  Rpc.make("stream.subscribe", { payload: StreamSubscription, success: StreamItem, stream: true }),
-  Rpc.make("extension.list", { success: Schema.Array(ExtensionStatus) }),
-  Rpc.make("extension.watch", { success: ExtensionEvent, stream: true }),
-  Rpc.make("kernel.status", { success: KernelInfo }),
-  Rpc.make("kernel.stop", { payload: KernelStop, error: StopRefused }),
-  Rpc.make("view.watch", { success: ViewEvent, stream: true }),
+  Rpc.make("stream.list", {
+    payload: Listing,
+    success: Schema.Array(StreamDescriptor),
+    error: CredentialInvalid,
+  }),
+  Rpc.make("stream.subscribe", {
+    payload: StreamSubscription, // { id, input, after?, caller? }
+    success: StreamItem, // { sequence, item }
+    error: Schema.Union([StreamError, ConnectionBusy, CredentialInvalid]),
+    stream: true,
+  }),
+  Rpc.make("extension.list", {
+    success: Schema.Array(ExtensionStatus),
+    error: Schema.Union([CommandFenced, CredentialInvalid]),
+  }),
+  Rpc.make("extension.watch", {
+    success: ExtensionEvent,
+    error: Schema.Union([CommandFenced, ConnectionBusy, CredentialInvalid]),
+    stream: true,
+  }),
+  Rpc.make("kernel.status", {
+    success: KernelInfo, // { version, pid, startedAt }
+    error: Schema.Union([CommandFenced, CredentialInvalid]),
+  }),
+  Rpc.make("kernel.stop", {
+    payload: KernelStop, // { caller? }
+    error: Schema.Union([StopRefused, CredentialInvalid]),
+  }),
 ) {}
 ```
 
+`CallerSummary` is `{ who, level, device?: { id, kind: "client" | "link" }, fenced }`.
+`view.watch`, which streams views to the app, comes with the view contract.
+
 - The set is fixed and small. Extensions add commands and streams, never RPCs.
-- **`kernel.status` and `kernel.stop` are the kernel's own,** so they answer
+- **`kernel.hello`, `kernel.status` and `kernel.stop` are the kernel's own,** so they answer
   even when every extension failed to load. `kernel.status` gives the
   version, pid and start time, which the host provides as `KernelProcess`
   (`apps/cli` gives Node's). `kernel.stop` ends the kernel through the same
@@ -602,13 +634,26 @@ export class KernelRpcs extends RpcGroup.make(
   `theme` it takes the owner from the extension that contributed, checks the
   descriptor against its contract, and requires the id to start with that
   extension's id. Theme ids are therefore `themes.dark`, not `dark`.
-- `command.list` returns JSON Schema for every command the caller may run. A
-  client may send a caller, narrowed as `command.invoke`'s is; a caller with
-  an origin is listed at its link's level as it is now, and nothing once the
-  link is gone. The `un` command builds its help from it, and the MCP server
-  its tool list.
-- `kernel.hello` exchanges versions. A kernel refuses a client it cannot serve
-  and says which side to update.
+- `command.list` returns every command's descriptor with its input and output
+  as JSON Schema, and `stream.list` every stream's with its input and item.
+  A client may send a caller, narrowed as `command.invoke`'s is. Both list
+  through one filter (`Commands.listedFor`): a caller with an origin is held
+  to its link's level as it is now, a fenced one sees only what accepts links
+  and its level reaches, and one whose link is gone sees nothing; any other
+  caller sees everything and is refused at the call. The `un` command builds
+  its help from `command.list` and lists streams from `stream.list` (`un
+  watch` with no stream), and the MCP server its tool list from `command.list`.
+- **`kernel.hello` is a client's first call** on any transport. The client
+  sends the protocol it speaks (`PROTOCOL_VERSION`, now 1) and may send a
+  caller, narrowed as for `command.list`. The kernel answers with its
+  protocol, its version, the machine's id (its key) and name, and what the
+  connection acts as after the kernel's rules: who, level, the device and its
+  kind when there is one, and whether it is fenced. It never names a thread,
+  a space, a path or the pid, so it answers a fenced link too, which still
+  gets `CommandFenced` for `kernel.status`. A client on another protocol gets
+  `ProtocolUnsupported`, whose message says which side to update. The name
+  is the `machines.name` setting: `machines` hands the kernel how to read it
+  with `Machine.provideName`, and `name` is absent while no extension does.
 - Contracts only gain fields. Renaming or removing one needs a decision.
 
 ### MCP and the `un` command
@@ -633,7 +678,7 @@ export class KernelRpcs extends RpcGroup.make(
   the fixed level of a hand-added `un mcp`. What the agent is told says only
   that it works in a thread and that `un` gives it the app's commands.
 - `un` is a plain command, not a terminal interface: `un serve`,
-  `un stop`, `un status`, `un logs`, `un run <command>`, `un watch <stream>`,
+  `un stop`, `un status`, `un logs`, `un run <command>`, `un watch [stream]`,
   `un ext list`, `un pair`, `un approve`, `un connect`, `un link`, `un links`,
   `un unlink`, `un open`. `--machine <alias|address>` (or
   `UNBLOCK_MACHINE`) points `run`, `watch`, `ext list`, `mcp`, `pair` and `approve`
@@ -1351,8 +1396,9 @@ Who does what:
   `machines.routes` streams, the `machines.listen` and `machines.name`
   settings, the `machines/route` point, every listener's lifetime and the
   probe. It reaches the kernel through the SDK's `Machine` service, whose
-  `id` is free to every extension and whose `listen`, `devices`, `requests`,
-  `access`, `pair`, `approve`, `deny`, `narrow` and `forget` need the
+  `id` is free to every extension and whose `listen`, `provideName`,
+  `devices`, `requests`, `access`, `pair`, `approve`, `deny`, `narrow` and
+  `forget` need the
   `devices` capability, and links through the sibling `Machine.Links`, which
   needs the `links` capability; a trial activation never listens, dials or
   changes anything. Extensions granted `devices` or `links` are trusted to
