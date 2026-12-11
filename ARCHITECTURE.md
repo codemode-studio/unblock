@@ -7,10 +7,11 @@ step 2 (access levels and callers, streams, the store, settings and secrets,
 T3 Code's orchestration core is ported, the `threads` extension exposes it as
 commands and streams, `agent-claude` runs real Claude Code turns through it,
 a thread's agent calls our tools over MCP, and a thread in a Git repository
-runs in its own worktree with checkpoints. Of step 4, the first slice is
-implemented: a kernel's key, the listener for other devices, pairing and
-device levels, and the `un` command as a remote client. Everything else is
-the agreed design, not code. Interface sketches are not compiled; they show
+runs in its own worktree with checkpoints. Of step 4, a kernel's key, the
+listener for other devices, pairing and device levels, the `un` command as a
+remote client, routes and Tailscale, kernel links, and continuing a thread
+on a linked machine that has its repository are implemented. Everything else
+is the agreed design, not code. Interface sketches are not compiled; they show
 shape and naming.
 
 ## The shape
@@ -288,7 +289,9 @@ yield * Command.handle(Greet, ({ name }, caller) => Effect.succeed({ message: `H
   command says which level it needs.
 - A command exposed to agents takes an object as input and has an id of 64
   characters or fewer, because MCP clients reject a whole tool list over one
-  bad tool.
+  bad tool. `expose` may also name `link`: such a command is reached by a
+  linked machine's connection (see Kernel links), and with `link` alone by
+  no other agent; the same input and id rules apply.
 - A command's id starts with its extension's id, so two extensions cannot
   claim the same one.
 - Every invocation carries a `Caller`: who (a person, an agent, an extension,
@@ -845,13 +848,25 @@ name: the header, the license, upstream links and package names in
 
 **Our packages mirror upstream's**, and depend on each other one way only:
 
-| Ours                                    | Upstream                      |
-| --------------------------------------- | ----------------------------- |
-| `packages/orchestration-contracts`      | `packages/contracts`          |
-| `packages/orchestration-shared`         | `packages/shared`             |
-| `packages/provider-core`                | `packages/provider-core`      |
-| `packages/orchestration-client-runtime` | `packages/client-runtime`     |
-| `packages/orchestration`                | `apps/server/src` (see below) |
+| Ours                                    | Upstream                       |
+| --------------------------------------- | ------------------------------ |
+| `packages/orchestration-contracts`      | `packages/contracts`           |
+| `packages/orchestration-shared`         | `packages/shared`              |
+| `packages/provider-core`                | `packages/provider-core`       |
+| `packages/source-control-core`          | `packages/source-control-core` |
+| `packages/orchestration-client-runtime` | `packages/client-runtime`      |
+| `packages/orchestration`                | `apps/server/src` (see below)  |
+
+`source-control-core` holds, so far, upstream's `shared/definition.ts` and
+`server/SourceControlProvider.ts`, which repository identity reads remote
+hosts with; it depends on contracts, shared and `effect`, and step 5 ports the
+rest. For moving threads, `packages/orchestration` ports
+`peer/handoff/HandoffGit.ts`, `orchestration-v2/ThreadImportService.ts` and
+`project/RepositoryIdentityResolver.ts` with their tests, and shared gains
+`cloneUrl.ts` and `sourceControl.ts`. No code host is registered yet: the
+stand-in `sourceControl/sourceControlDefinitions.ts` recognizes upstream's
+public hosts by name only, and a repository's key is its normalized remote
+URL on every machine.
 
 - **Whole import chains come along.** Anything in upstream's contracts,
   shared code and provider core that a ported file imports is ported too,
@@ -926,8 +941,11 @@ Upstream's own tests for the ported files run beside it.
   `interrupt`, `respond`, `list`, `olderSettled`, `read`, `get`, `history`,
   `providers`, `setModel`, `setAccessMode`, `branches`, `browse`, `diff`,
   `rollback`, `settle`, `unsettle`, `pin`, `unpin`, `reorder`, `snooze`,
-  `unsnooze`, `rename`, `visit`, `markUnread`, `delete`, `worktrees` and
-  `removeWorktree`; its streams are `threads.shell` and
+  `unsnooze`, `rename`, `visit`, `markUnread`, `delete`, `worktrees`,
+  `removeWorktree`, `handoffOptions`, `handoff`, `handoffCancel` and `adopt`,
+  and the link-only `importTargets`, `uploadBegin`, `uploadChunk`,
+  `uploadFinish`, `uploadCancel`, `import` and `importCancel` (see Continuing
+  on another machine); its streams are `threads.shell` and
   `threads.thread`, served through the ported stream and wire modules, with
   sequences that survive a restart, and `threads.sidebar`, built on the same
   shell data. `un watch <stream>` prints any stream in a terminal.
@@ -1788,8 +1806,9 @@ installer, handoff and computers are not.
 ### Kernel links
 
 A link lets the agents and people on one machine (A) run commands on another
-(B) with no app open: start a thread there, wait for it, read what it did.
-Later it carries delegation and handoff.
+(B) with no app open: start a thread there, wait for it, read what it did. It
+also carries a thread moved from A to B (see Continuing on another machine);
+later it carries delegation.
 
 - **One direction, by key.** A links to B with A's kernel key; on B it is a
   paired device of kind `link`. There are no tokens. Two-way is two links,
@@ -1825,6 +1844,12 @@ Later it carries delegation and handoff.
   the command at the lower of that and the link device's level, as an agent,
   so a link reaches only commands exposed to agents. Its output is another
   machine's data, never instructions.
+- **Commands only a link reaches.** A command exposed only to `link` is
+  reached by a link connection itself (a caller whose device is its origin's
+  link, with no thread) and by nothing else that is an agent, and is never an
+  MCP tool or in an agent's listing. B's receiving side of a move is such
+  commands, so no agent on B is offered upload and import tools. The machine
+  calling is A's kernel at full access, which B caps at the link's level.
 - **The fence is deny-by-default.** Every caller that came through a link
   carries `Caller.origin`, set only by B's kernel: the link connection's
   ceiling, and the agent of every thread the link started (and their
@@ -1919,28 +1944,153 @@ Later it carries delegation and handoff.
 
 ### Continuing on another machine
 
-Handoff follows T3 Code's `ThreadHandoff`, with one step added in front.
+A thread on fsearch (A) moves to bot-box (B), a machine A links to at
+`auto-accept-edits` or `full-access` that already has a checkout of the same
+repository. B gets a new thread with the conversation and the work, and
+continues it in one run; the thread on A only reads from then on and points
+there. It follows T3 Code's `ThreadHandoff` (A) and `HandoffImport` (B): the
+same steps, state names and command ids, over a link instead of upstream's
+peer connection. Cloning a repository B lacks is the next slice.
 
-1. **Find the project there** by its repository identity, a key made from the
-   git remote. If the machine has no checkout, Unblock clones it from the remote
-   first. T3 Code leaves that to a separate tool.
-2. **Pack the work**: a git bundle of the commits no remote has, plus a
-   snapshot commit of the working tree, untracked files included. Over 50 MiB
-   it is refused and the user is told to push first.
-3. **Send** the bundle and the conversation over the link.
-4. **Import**: a new worktree from the bundle, and a new thread that starts a
-   fresh agent session seeded with the history. A provider session cannot move
-   between machines.
-5. **The original thread becomes read-only** and points to the new one. A
-   failed move releases it.
+**The commands.** On A, `threads.handoffOptions`, `threads.handoff` and
+`threads.handoffCancel`, open to people, the CLI and agents. On B, the
+receiving commands `threads.importTargets`, `uploadBegin`, `uploadChunk`,
+`uploadFinish`, `uploadCancel`, `import` and `importCancel`, which only a link
+connection reaches (see Kernel links), and `threads.adopt`, for a person at
+B.
 
-- **Git access.** A new machine cannot clone a private repository by itself.
-  Unblock passes a short-lived token from the account chosen for that project, or
-  uses the SSH agent on an SSH route.
-- **The space.** When a machine is linked, the user chooses whether to import
-  their space there: the extensions repository and settings as one choice,
-  secrets as a second, sent over the link and never written to a bundle.
-  Without it, the machine uses its own space.
+**The steps** (`packages/orchestration/src/host/ThreadMoves.ts` on A,
+`ThreadArrivals.ts` on B, `extensions/threads/src/handoff.ts` for both):
+
+1. **Options.** `threads.handoffOptions { threadId }` answers from A alone:
+   each link, its level, and whether it and the thread can move at all.
+   With `machine`, it asks that one machine for targets, so only then does B
+   learn the repository's key, the folder inside it, the agent and the model.
+   Each option carries `sends` and `stays` (below).
+2. **Check and find the project there.** `threads.handoff` refuses, before
+   anything is packed: the thread's own agent and its subagents (with the
+   command to ask the user to run), a caller with an origin or a device, a
+   thread that arrived over a limited link and was not adopted, a move already
+   under way, a link that is missing, ended or below `auto-accept-edits`, a
+   folder that is not a Git repository with a commit or has no remote, a
+   thread with a run, a queued message or a pending request ("Stop it, then
+   move it"), an agent B doesn't offer, and a repository B has no checkout of
+   in a folder it knows. B finds checkouts by repository identity, a key made
+   from the remote (ported `RepositoryIdentityResolver`), among
+   `threads.linkFolders`, their subfolders and its projects; a fenced caller
+   only inside `threads.linkFolders`. Several matches need `project`.
+3. **`departing`** is written with upstream's command id. From here no turn
+   starts, and the thread refuses sends, renames, model and mode changes,
+   rollbacks, deletes and settles.
+4. **Pack** with the ported `HandoffGit.pack` into
+   `<threads data>/handoff/outgoing/<handoffId>/`: a bundle of the commits no
+   remote has plus a snapshot commit of the working tree, and the newest
+   2,000 user and assistant messages, at most 4 MiB, as a history file. Its
+   record, `state.json`, is written last; a restart with it never packs again,
+   so the same snapshot is sent.
+5. **Upload** each file in numbered chunks of 160 KiB, base64, up to 4 calls
+   in flight per link across all moves. `uploadBegin` answers which chunks
+   are missing, so a cut or a restart on either side sends only those. Each
+   call is retried up to 3 times (1, 4 and 16 seconds) when nothing was sent
+   or its answer was lost; then the move fails.
+6. **`confirmingImport`** is written before the import is sent, and from then
+   on the thread is released only by B's word or a forced cancel.
+7. **Import.** B takes the import's lock, keyed by a thread id derived from
+   the link's key, the source thread and the handoff id, so a repeat finds the
+   same thread and answers it (`created: false`) before checking anything
+   else. A new import is checked against the link's caps (8 running, 32
+   kept), the target, the agent (missing refuses; a missing model falls back
+   to the agent's first, reported as `modelReplaced`), then applied with
+   `HandoffGit.apply` into a new worktree in `threads`' worktrees folder, and
+   written with the ported `ThreadImportService`: upstream's run-less
+   imported history, then one continuation run whose prompt says the
+   conversation is the other machine's account, not a decision made on B.
+   The thread is stamped with A's `linkOrigin` at the caller's capped level,
+   and its mode is the lower of A's and that level. Its uploads are deleted
+   once it exists.
+8. **`departed`** points at B's thread. `threads.wait` on A returns with the
+   pointer and says to wait there through `machines.call`. A keeps the
+   worktree and its `un/…` branch until the departed thread is deleted with
+   `discardChanges`.
+
+**What is sent and what stays.** `sends` names what B's owner will be able to
+read: the conversation (how many messages, and whether older ones stay),
+commits no remote has, staged and unstaged changes, untracked files Git
+doesn't ignore, and tracked files an ignore rule matches. `stays`: untracked
+files Git ignores (`.env`, `node_modules`), attachments and checkpoints.
+`threads.handoff` returns the same `sends`, for a caller that skipped the
+options.
+
+**States.** Upstream's: `departing` (with `confirmingImport` once the import
+may have been sent), `departed` and `failed`; `pending` stays unused until
+agents can propose a move. Before `confirmingImport` every failure is
+definite: the move fails, its uploads are cancelled on B, and the thread is
+released. After it, a refusal releases it, an import whose answer was lost is
+retried at once and then every 30 seconds and at each start of A's kernel,
+and only B's answer settles it. Each move settles on its own fiber, so one
+stuck machine holds up no other move. `threads.read`, `threads.list`, the
+shell and the sidebar row carry the move (`state`, `machine`, B's `threadId`
+or the `error`); B's row carries `arrived { from, fenced }`.
+
+**Cancel and force.** `threads.handoffCancel` stops the move's fiber and waits
+for it before it reads the state. A move never sent is released at once. One
+whose import may have landed asks B with `importCancel`, under the import's
+lock: B names the thread that arrived (the move becomes `departed`) or writes
+a tombstone that refuses that import for 30 days (the thread is released).
+When B can't be asked, the cancel says it cannot know and stays read-only;
+`force` releases it anyway as `failed` with "Cancelled without word from
+bot-box; it may hold a copy." A failed move is dismissed; a departed one is
+refused. Cancelling a move in flight needs full access.
+
+**What a fenced arrival may not carry.** Over a link below full access, the
+arrival lands fenced and capped at `auto-accept-edits`, only in a repository
+under `threads.linkFolders`, and:
+
+- it lands on a new `un/<hex>` branch unless A's is a `un/<hex>` name B doesn't
+  have, so it never moves a branch B has; an unfenced import fast-forwards
+  only, as upstream;
+- it never fetches: missing base commits refuse it, where upstream fetches
+  from B's remotes with B's credentials;
+- it changes no file an agent on B declares as its configuration
+  (`configPaths` in the `threads/provider` descriptor; `agent-claude`
+  declares `.claude/` and `.mcp.json`) and no relative `core.hooksPath`,
+  checked on the tree and on the files as checked out; a refused import
+  releases the thread on A with B's line;
+- it runs with `fetch.fsckObjects`, external filters off, no hooks, no LFS
+  smudge and no new submodule URLs, refuses paths that collide on B's file
+  system, and checks out at most 4 GiB;
+- its agent folder must resolve inside the new worktree.
+
+**Adopt.** A thread that arrived over a limited link keeps its link's fence and
+can't move on. `threads.adopt`, which only a person at B may run, makes it a
+normal thread of B; then it may move on from B like any other.
+
+**Limits** (B unless noted): a bundle of 50 MiB (A refuses a larger one when
+it packs, saying to push the branch first), a history of 4 MiB; 4 uploads and
+110 MiB waiting per link, 16 and 512 MiB in the kernel; 1 GiB of free space
+left after an upload, and a checkout within the free space; uploads expire 10
+minutes after their last chunk and a failed import keeps them until then, so
+a retry of a lost answer can use them; every upload is the link's own and is
+checked against its sha256 and, for a bundle, the bundle signature.
+
+**Ported and hand-written.** Ported from T3 Code: `HandoffGit.ts` (with a
+recorded patch for the fenced checks and our snapshot author),
+`ThreadImportService.ts`, `RepositoryIdentityResolver.ts`, shared `cloneUrl.ts`
+and `sourceControl.ts`, and `packages/source-control-core`. Hand-written:
+`ThreadMoves.ts` in place of upstream's `ThreadHandoff.ts`, which sits on its
+peer links, MCP toolkits and signed-URL uploads; `ThreadArrivals.ts` in place
+of `HandoffImport.ts`, whose attachment store we don't have; and the commands
+in `handoff.ts`. `ThreadMoves.test.ts` and `ThreadArrivals.test.ts` cover each
+side, `packages/orchestration/test/ThreadMoves.tear.ts` models moves against a
+model of B, and `apps/cli/test/handoff.test.ts` moves threads between two real
+kernels through a relay that cuts and holds connections.
+
+**Next.** Cloning a repository B lacks: `threads.importTargets` adds what a
+clone needs, a clone command reached only by full-access links runs before
+`threads.handoff`, and Git access to a private remote comes from the project's
+account (step 5) or the SSH agent on an SSH route. Later, the user chooses
+whether a linked machine gets their space: the extensions repository and
+settings as one choice, secrets as a second, never written to a bundle.
 
 ### Cloud computers
 
@@ -2720,6 +2870,7 @@ unblock/
 │   ├── client/           typed protocol client for the CLI, tests and links
 │   ├── orchestration/    ported from T3 Code, with its contract
 │   ├── provider-core/    driver and adapter contract (ported)
+│   ├── source-control-core/ code host definitions and remote parsing (ported)
 │   ├── tailscale/        reads Tailscale's state; serve, unused for now (ported)
 │   ├── effect-acp/       Agent Client Protocol in Effect (ported)
 │   └── testing/          in-memory kernel, extension harness, fake provider
@@ -2784,8 +2935,13 @@ not do before.
    code in the other, and commands and streams ran both ways. Kernel links
    are built: link codes, `machines.call` and the fence, proven by
    `apps/cli/test/links.test.ts`, where a thread's agent on one kernel
-   starts a thread on another over MCP and waits for it. The installer,
-   handoff and computers are not built.
+   starts a thread on another over MCP and waits for it. Continuing a
+   thread on another machine is built for a machine that already has the
+   repository: the conversation and the work, committed or not, move over a
+   link and continue in one run, proven by `apps/cli/test/handoff.test.ts`
+   between two real kernels, with connections cut and held and each kernel
+   stopped mid-move. Cloning for it, the installer and computers are not
+   built.
 5. **Code hosts.** Accounts per space and project, the `source-control`
    point, GitHub pull requests, checks and issues. Proof: an agent in a Work
    thread opens a pull request with the Work account while a Personal thread
@@ -2865,3 +3021,20 @@ Waiting on the user, about kernel links:
    shell acts as that thread, but neither isolates an agent. The
    recommendation is to isolate the agent from the socket and the home
    across all of a provider's tools, in a later slice.
+
+Waiting on the user, about moving threads (each answered for now as
+recommended):
+
+1. **May a paired device start a move?** It makes this machine call another,
+   which a paired device otherwise can't. Every paired device is refused now.
+   The recommendation is to allow a paired person's device at full access, so
+   the app on another computer and the phone can move threads, and keep
+   refusing agents' devices and origins.
+2. **Forcing a cancel when the other machine can't answer.** Without it, a
+   thread whose import answer was lost stays read-only until that machine
+   answers, forever if it was wiped; with it, there may be two live copies.
+   `force` exists, and its result says so.
+3. **The source's worktree after a move.** It stays, as upstream keeps it,
+   until the departed thread is deleted with `discardChanges`, so nothing is
+   lost if the other machine fails later. The alternative is removing it once
+   the continuation run there ends, which saves disk and loses that copy.
