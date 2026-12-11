@@ -537,7 +537,7 @@ const idleFor = Effect.gen(function* () {
 });
 
 it.effect(
-  "a thread idle past the setting settles; one pinned, snoozed, running, asking or kept is left alone",
+  "a thread idle past the setting settles, a moved one too; one pinned, snoozed, running, asking, kept or moving is left alone",
   () =>
     withRuntime(
       (provider, thread) =>
@@ -636,10 +636,39 @@ it.effect(
             (event) => event.payload.id === requestId && event.payload.status === "pending",
           );
 
+          const move = (id: ThreadId, steps: ReadonlyArray<"departing" | "departed">) =>
+            Effect.gen(function* () {
+              let expected: "departing" | "departed" | null = null;
+              const to = { handoffId: `move:${id}`, environmentId, label: "bot-box" };
+              for (const step of steps) {
+                yield* dispatch({
+                  type: "thread.handoff.update",
+                  commandId: CommandId.make(`move:${id}:${step}`),
+                  threadId: id,
+                  expected,
+                  handoff:
+                    step === "departing"
+                      ? { state: "departing", ...to }
+                      : { state: "departed", ...to, threadId: id },
+                });
+                expected = step;
+              }
+            });
+
+          const moving = ThreadId.make("thread:moving");
+          yield* create(moving);
+          yield* move(moving, ["departing"]);
+
+          const moved = ThreadId.make("thread:moved");
+          yield* create(moved);
+          const movedEvents = yield* streamOf(moved);
+          yield* move(moved, ["departing", "departed"]);
+
           yield* idleFor;
           yield* thread.until("thread.settled");
+          yield* movedEvents.until("thread.settled");
           yield* (yield* ThreadSettlementService.ThreadSettlementServiceV2).drain;
-          for (const id of [pinned, snoozed, kept, running, asking]) {
+          for (const id of [pinned, snoozed, kept, running, asking, moving]) {
             assert.strictEqual(yield* settledOverride(id), null, id);
           }
 

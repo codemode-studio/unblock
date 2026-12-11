@@ -1087,7 +1087,8 @@ Upstream's own tests for the ported files run beside it.
   answer or has a message queued behind its run, and one whose
   `threads.setAutoSettle` (`thread.auto-settle.set`, with settle's checks) is
   off stay where they are. It settles a moved thread, which only reads here,
-  as upstream does. Its pull request half reads no code host yet (the stand-ins
+  as upstream does, and leaves alone one still moving (`departing`), which
+  `threads.settle` refuses too. Its pull request half reads no code host yet (the stand-ins
   find no pull request and no merge), and its settle scripts never run: the
   runtime's `ProjectSetupScriptRunner` is a stand-in that reports no script.
 - The rest of a thread's place in the sidebar is upstream's too, one command
