@@ -79,7 +79,7 @@ export const WorktreeEntry = Schema.Struct({
   /** The repository it is a worktree of; null when the folder is not a Git worktree. */
   repository: Schema.NullOr(Schema.String),
   branch: Schema.NullOr(Schema.String),
-  /** Threads, archived ones too, that work in it or in a folder inside it. */
+  /** Threads that work in it or in a folder inside it. */
   threadIds: Schema.Array(ThreadId),
   uncommittedChanges: Schema.Boolean,
   /** Commits its HEAD has that no other branch has. */
@@ -128,7 +128,7 @@ export interface PlannedRemoval {
   readonly branch: string;
   /** Removal skips Git's own refusals: the caller discards changes, or the checks covered submodules Git refuses on. */
   readonly force: boolean;
-  /** Other threads that work in it; when there are any, it stays. */
+  /** Other threads that work in it, besides the thread's own children; when there are any, it stays. */
   readonly usedBy: ReadonlyArray<ThreadId>;
   readonly checkpoints: ThreadCheckpoints;
 }
@@ -180,19 +180,14 @@ export class ThreadWorkspaces extends Context.Service<
       threadIds: ReadonlyArray<ThreadId>,
       policy: ProviderAdapterV2RuntimePolicy,
     ) => Effect.Effect<ProviderAdapterV2RuntimePolicy>;
-    /** Checks every refusal of removing a thread's own worktree, changing nothing. */
+    /** Checks every refusal of removing a thread's own worktree and branch, changing nothing. */
     readonly planRemoval: (input: {
       readonly threadId: ThreadId;
       readonly discardChanges: boolean;
     }) => Effect.Effect<PlannedRemoval, ThreadWorkspaceError>;
-    /** Removes a planned worktree, its branch when merged, and the thread's checkpoint refs. */
+    /** Removes a planned worktree, the branch Unblock made for it, and the thread's checkpoint refs. */
     readonly remove: (plan: PlannedRemoval) => Effect.Effect<RemovedWorktree, ThreadWorkspaceError>;
-    /** Removes a thread's own worktree, its branch when merged, and its checkpoint refs. */
-    readonly removeWorktree: (input: {
-      readonly threadId: ThreadId;
-      readonly discardChanges: boolean;
-    }) => Effect.Effect<RemovedWorktree, ThreadWorkspaceError>;
-    /** Removes a worktree in the app's worktrees folder that no thread uses. */
+    /** Removes a worktree in the app's worktrees folder that no thread uses, and the branch Unblock made for it. */
     readonly removeWorktreeAt: (input: {
       readonly path: string;
       readonly discardChanges: boolean;
@@ -281,6 +276,10 @@ const threadsWorkingIn = (uses: ReadonlyArray<ThreadUse>, folder: string, except
         use.folders.some((each) => isSameOrInsideProjectPath(folder, each)),
     )
     .map((use) => use.threadId);
+
+/** The branch removing a worktree deletes with it: only a branch Unblock made, as `un/<hex>`. */
+const deletedBranch = (branch: string | null) =>
+  branch !== null && isTemporaryWorktreeBranch(branch) ? branch : null;
 
 interface WorktreeTarget {
   readonly label: string;
@@ -602,6 +601,22 @@ export const make = Effect.gen(function* () {
     );
   });
 
+  /** The thread and its live subagents and side chats, which upstream deletes with it. */
+  const threadFamily = Effect.fn("ThreadWorkspaces.threadFamily")(function* (threadId: ThreadId) {
+    const nested = yield* projections.listLiveNestedThreads(threadId);
+    const family = new Set<string>([threadId]);
+    for (let grew = true; grew;) {
+      grew = false;
+      for (const child of nested) {
+        if (family.has(child.parentThreadId) && !family.has(child.threadId)) {
+          family.add(child.threadId);
+          grew = true;
+        }
+      }
+    }
+    return family;
+  });
+
   /** The ref prefix of each of the thread's checkpoint scopes. */
   const checkpointPrefixes = Effect.fn("ThreadWorkspaces.checkpointPrefixes")(function* (
     threadId: ThreadId,
@@ -661,29 +676,31 @@ export const make = Effect.gen(function* () {
     );
 
   /**
-   * Refuses a worktree whose removal would lose work: uncommitted changes, or commits on no
-   * branch, in it or in a submodule checked out in it, where a submodule's commit is kept only
-   * when a branch or a remote-tracking ref has it. Says whether it has submodules checked out,
-   * which Git refuses to remove unless forced.
+   * Refuses a worktree whose removal would lose work: uncommitted changes, or commits that only it
+   * and the branch removal deletes have, in it or in a submodule checked out in it, where a
+   * commit is kept when another local branch or a remote-tracking ref has it. Says whether it has
+   * submodules checked out, which Git refuses to remove unless forced.
    */
   const refuseLosingWork = Effect.fn("ThreadWorkspaces.refuseLosingWork")(function* (
     target: WorktreeTarget,
   ) {
-    if (!(yield* fileSystem.exists(target.worktreePath))) return { submodules: false };
-    const submodules = (yield* bookkeeping("listSubmodules", target.worktreePath, [
-      "submodule",
-      "foreach",
-      "--quiet",
-      "--recursive",
-      'echo "$displaypath"',
-    ]))
-      .split("\n")
-      .filter((line) => line !== "");
+    const exists = yield* fileSystem.exists(target.worktreePath);
+    const submodules = exists
+      ? (yield* bookkeeping("listSubmodules", target.worktreePath, [
+          "submodule",
+          "foreach",
+          "--quiet",
+          "--recursive",
+          'echo "$displaypath"',
+        ]))
+          .split("\n")
+          .filter((line) => line !== "")
+      : [];
     for (const submodule of submodules) {
       const folder = path.join(target.worktreePath, submodule);
       if (yield* uncommitted(folder)) {
         return yield* fail(
-          `${target.label} has changes that are not committed in its submodule ${submodule}. Commit them, or pass discardChanges to remove them with it.`,
+          `${target.label} has changes that are not committed in its submodule ${submodule}, which deleting it would lose. Commit them, or pass discardChanges: true to delete them anyway.`,
         );
       }
       const unpushed = Number(
@@ -698,27 +715,39 @@ export const make = Effect.gen(function* () {
       );
       if (unpushed > 0) {
         return yield* fail(
-          `${target.label} has ${commits(unpushed)} in its submodule ${submodule} that no branch or remote has, which removing it would lose. Push them or put them on a branch, or pass discardChanges to discard them.`,
+          `${target.label} has ${commits(unpushed)} in its submodule ${submodule} that no branch or remote has, which deleting it would lose. Push them or put them on a branch, or pass discardChanges: true to delete them anyway.`,
         );
       }
     }
-    if (yield* uncommitted(target.worktreePath)) {
+    if (exists && (yield* uncommitted(target.worktreePath))) {
       return yield* fail(
-        `${target.label} has changes that are not committed. Commit them, or pass discardChanges to remove them with it.`,
+        `${target.label} has changes that are not committed, which deleting it would lose. Commit them, or pass discardChanges: true to delete them anyway.`,
       );
     }
-    const unreachable = Number(
-      yield* bookkeeping("countUnreachableCommits", target.worktreePath, [
-        "rev-list",
-        "--count",
-        "HEAD",
-        "--not",
-        "--branches",
-      ]),
-    );
-    if (unreachable > 0) {
+    const deleted = deletedBranch(target.branch);
+    const tips = [
+      ...(exists ? ["HEAD"] : []),
+      ...(deleted !== null && (yield* hasLocalBranch(target.cwd, deleted))
+        ? [`refs/heads/${deleted}`]
+        : []),
+    ];
+    const onlyHere =
+      tips.length === 0
+        ? 0
+        : Number(
+            yield* bookkeeping("countCommitsOnlyHere", exists ? target.worktreePath : target.cwd, [
+              "rev-list",
+              "--count",
+              ...tips,
+              "--not",
+              ...(deleted === null ? [] : [`--exclude=${deleted}`]),
+              "--branches",
+              "--remotes",
+            ]),
+          );
+    if (onlyHere > 0) {
       return yield* fail(
-        `${target.label} has ${commits(unreachable)} on no branch, which removing it would lose. Put them on a branch, or pass discardChanges to discard them.`,
+        `${target.label} has ${commits(onlyHere)} that no other branch or remote has, which deleting it would lose. Push them or put them on another branch, or pass discardChanges: true to delete them anyway.`,
       );
     }
     return { submodules: submodules.length > 0 };
@@ -761,17 +790,16 @@ export const make = Effect.gen(function* () {
     } else {
       yield* git.pruneWorktrees({ cwd, worktreePath });
     }
+    const deleted = deletedBranch(branch);
     const kept =
       branch === null
         ? "The worktree had no branch checked out."
-        : !isTemporaryWorktreeBranch(branch)
-          ? `${branch} is not a branch Unblock named.`
-          : yield* bookkeeping("deleteBranch", cwd, ["branch", "-d", "--", branch]).pipe(
+        : deleted === null
+          ? `${branch} is not a branch Unblock made.`
+          : yield* bookkeeping("deleteBranch", cwd, ["branch", "-D", "--", deleted]).pipe(
               Effect.as(undefined),
-              Effect.catch(() =>
-                Effect.succeed(
-                  `${branch} has commits that are not merged into the project's checked-out branch.`,
-                ),
+              Effect.catch((error) =>
+                Effect.succeed(`${deleted} stays. ${whatHappened(error) ?? ""}`.trim()),
               ),
             );
     return {
@@ -792,7 +820,7 @@ export const make = Effect.gen(function* () {
           `Thread ${threadId} works in its project folder, not in a worktree Unblock made for it, so there is no worktree to remove.`,
         );
       }
-      yield* refuseWhileRunning(threadId, "removing the worktree");
+      yield* refuseWhileRunning(threadId, "deleting it");
       const project = yield* projects.get(thread.projectId);
       if (Option.isNone(project)) {
         return yield* fail(
@@ -801,7 +829,8 @@ export const make = Effect.gen(function* () {
       }
       const cwd = project.value.workspaceRoot;
       const real = yield* realOrResolved(worktreePath);
-      const usedBy = threadsWorkingIn(yield* threadUses, real, threadId);
+      const family = yield* threadFamily(threadId);
+      const usedBy = threadsWorkingIn(yield* threadUses, real).filter((user) => !family.has(user));
       const target = { label: `The worktree of thread ${threadId}`, cwd, worktreePath, branch };
       if (usedBy.length === 0) yield* refuseWhileStarting(real, worktreePath);
       const force = usedBy.length === 0 ? yield* forcedRemoval(target, discardChanges) : false;
@@ -848,9 +877,6 @@ export const make = Effect.gen(function* () {
     (effect, plan) =>
       explained(`Could not remove the worktree of thread ${plan.threadId}.`)(effect),
   );
-
-  const removeWorktree: ThreadWorkspaces["Service"]["removeWorktree"] = (input) =>
-    Effect.flatMap(planRemoval(input), remove);
 
   const managedRoots = Effect.gen(function* () {
     const settings = yield* serverSettings.getSettings.pipe(
@@ -995,7 +1021,7 @@ export const make = Effect.gen(function* () {
       const usedBy = threadsWorkingIn(yield* threadUses, folder);
       if (usedBy.length > 0) {
         return yield* fail(
-          `Thread ${usedBy.join(", ")} works in ${asked}. Remove a thread's worktree with its threadId instead of a path.`,
+          `Thread ${usedBy.join(", ")} works in ${asked}. Delete the thread to remove its worktree.`,
         );
       }
       yield* refuseWhileStarting(folder, asked);
@@ -1100,7 +1126,6 @@ export const make = Effect.gen(function* () {
     inAgentFolder,
     planRemoval,
     remove,
-    removeWorktree,
     removeWorktreeAt,
     worktrees,
     checkpoints: threadCheckpoints,

@@ -137,15 +137,14 @@ const Rollback = Command.make("threads.rollback", {
 });
 
 const RemoveWorktree = Command.make("threads.removeWorktree", {
-  title: "Remove a worktree",
+  title: "Remove a leftover worktree",
   description:
-    "Deletes the worktree Unblock made for a thread, its branch when that is merged, and its checkpoints; a later message to the thread makes the worktree again. With path instead of threadId, deletes a worktree from threads.worktrees that no thread uses; only the person using Unblock does that, never a thread's agent. Refused when it, or a submodule checked out in it, has uncommitted changes or commits no branch has (in a submodule, no branch or remote), unless discardChanges. Files Git ignores, such as node_modules or .env, are deleted with it either way; ignoredFiles says which.",
+    "Deletes a worktree from threads.worktrees that no thread uses, and its branch when Unblock made it (un/…); a thread's own worktree goes when the thread is deleted. Only the person using Unblock does this, never a thread's agent or work from a link. Refused when it, or a submodule checked out in it, has uncommitted changes or commits no other branch or remote has, unless discardChanges. Files Git ignores, such as node_modules or .env, are deleted with it either way; ignoredFiles says which.",
   access: "destructive",
   expose: ["palette", "cli", "agent"],
   acceptsLinks: true,
   input: Schema.Struct({
-    threadId: Schema.optional(ThreadId),
-    path: Schema.optional(Schema.String),
+    path: Schema.String,
     discardChanges: Schema.optional(Schema.Boolean),
   }),
   output: Schema.Struct({
@@ -172,13 +171,12 @@ const Worktrees = Command.make("threads.worktrees", {
 const Delete = Command.make("threads.delete", {
   title: "Delete a thread",
   description:
-    "Deletes a thread, stopping its run, and its checkpoints. Its worktree and branch stay unless removeWorktree, which is refused as threads.removeWorktree is before anything is deleted, and deletes the files Git ignores in it too. A worktree another thread works in always stays.",
+    "Deletes a thread for good with its subagent threads, its checkpoints, and the worktree and un/… branch Unblock made for it, files Git ignores included. Refused before anything is deleted while a run in that worktree has not finished, or when the worktree has uncommitted changes or the branch has commits no other branch or remote has, unless discardChanges. A worktree another thread works in stays, with its branch. A thread in its project folder has its run stopped, and its folder and branch are never touched.",
   access: "destructive",
   expose: ["palette", "cli", "agent"],
   acceptsLinks: true,
   input: Schema.Struct({
     threadId: ThreadId,
-    removeWorktree: Schema.optional(Schema.Boolean),
     discardChanges: Schema.optional(Schema.Boolean),
   }),
   output: Schema.Struct({
@@ -988,30 +986,19 @@ export const register = Effect.fnUntraced(function* (
     ),
   );
 
-  yield* Command.handle(RemoveWorktree, ({ threadId, path, discardChanges = false }, caller) =>
+  yield* Command.handle(RemoveWorktree, ({ path, discardChanges = false }, caller) =>
     Effect.gen(function* () {
-      if (path !== undefined) {
-        if (threadId !== undefined) return yield* refuse("Pass threadId or path, not both.");
-        if (caller.origin !== undefined) {
-          return yield* refuse(
-            "Work that came through a link can't remove a worktree by its path; only a thread's own worktree, by its threadId.",
-          );
-        }
-        if (caller.thread !== undefined) {
-          return yield* refuse(
-            "A thread's agent cannot remove a worktree by its path; the person using Unblock does.",
-          );
-        }
-        return yield* workspaces.removeWorktreeAt({ path, discardChanges });
-      }
-      if (threadId === undefined) {
+      if (caller.origin !== undefined) {
         return yield* refuse(
-          "Pass the threadId of the thread whose worktree to remove, or the path of a worktree no thread uses.",
+          "Work that came through a link can't remove a worktree by its path; deleting a thread it started removes that thread's worktree.",
         );
       }
-      yield* notOwnAgent(caller, threadId, "remove the worktree of");
-      yield* mayDrive(caller, threadId, "removing its worktree");
-      return yield* workspaces.removeWorktree({ threadId, discardChanges });
+      if (caller.thread !== undefined) {
+        return yield* refuse(
+          "A thread's agent cannot remove a worktree by its path; the person using Unblock does.",
+        );
+      }
+      return yield* workspaces.removeWorktreeAt({ path, discardChanges });
     }).pipe(
       Effect.mapError((error) => (error instanceof Command.Failure ? error : explain(error))),
     ),
@@ -1036,69 +1023,58 @@ export const register = Effect.fnUntraced(function* (
     }),
   );
 
-  yield* Command.handle(
-    Delete,
-    ({ threadId, removeWorktree = false, discardChanges = false }, caller) =>
-      Effect.gen(function* () {
-        yield* notOwnAgent(caller, threadId, "delete");
-        const thread = yield* mayDrive(caller, threadId, "deleting it");
-        const owned = yield* workspaces.ownsWorktree(thread);
-        const plan = removeWorktree
-          ? yield* workspaces.planRemoval({ threadId, discardChanges })
-          : null;
-        const checkpoints =
-          plan === null ? yield* workspaces.checkpoints(threadId) : plan.checkpoints;
-        const { sequence } = yield* dispatch({
-          type: "thread.delete",
-          commandId: CommandId.make(newId("command")),
-          threadId,
-        });
-        const afterDeletion = (error: { readonly message: string }) =>
-          new Command.Failure({ reason: `Thread ${threadId} is deleted, but ${error.message}` });
-        if (plan !== null && plan.usedBy.length === 0) {
-          const removed = yield* workspaces.remove(plan).pipe(Effect.mapError(afterDeletion));
-          return {
-            threadId,
-            sequence,
-            checkpointRefsDeleted: removed.checkpointRefsDeleted,
-            worktree: {
-              worktreePath: removed.worktreePath,
-              branch: removed.branch,
-              removed: true,
-              branchDeleted: removed.branchDeleted,
-              ...(removed.branchKept === undefined ? {} : { branchKept: removed.branchKept }),
-              ignoredFiles: removed.ignoredFiles,
-            },
-          };
-        }
-        const deleted = {
+  yield* Command.handle(Delete, ({ threadId, discardChanges = false }, caller) =>
+    Effect.gen(function* () {
+      yield* notOwnAgent(caller, threadId, "delete");
+      const thread = yield* mayDrive(caller, threadId, "deleting it");
+      const plan = (yield* workspaces.ownsWorktree(thread))
+        ? yield* workspaces.planRemoval({ threadId, discardChanges })
+        : null;
+      const checkpoints =
+        plan === null ? yield* workspaces.checkpoints(threadId) : plan.checkpoints;
+      const { sequence } = yield* dispatch({
+        type: "thread.delete",
+        commandId: CommandId.make(newId("command")),
+        threadId,
+      });
+      const afterDeletion = (error: { readonly message: string }) =>
+        new Command.Failure({ reason: `Thread ${threadId} is deleted, but ${error.message}` });
+      if (plan !== null && plan.usedBy.length === 0) {
+        const removed = yield* workspaces.remove(plan).pipe(Effect.mapError(afterDeletion));
+        return {
           threadId,
           sequence,
-          checkpointRefsDeleted:
-            checkpoints === null
-              ? 0
-              : yield* workspaces
-                  .deleteCheckpoints(checkpoints)
-                  .pipe(Effect.mapError(afterDeletion)),
-        };
-        const { worktreePath, branch } = thread;
-        if (!owned || worktreePath === null) return { ...deleted, worktree: null };
-        return {
-          ...deleted,
+          checkpointRefsDeleted: removed.checkpointRefsDeleted,
           worktree: {
-            worktreePath,
-            branch,
-            removed: false,
-            kept:
-              plan !== null
-                ? `Thread ${plan.usedBy.join(", ")} works in it too, so it stays.`
-                : `It stays, with its branch ${branch}. Remove it with threads.removeWorktree and path ${worktreePath}.`,
-            branchDeleted: false,
+            worktreePath: removed.worktreePath,
+            branch: removed.branch,
+            removed: true,
+            branchDeleted: removed.branchDeleted,
+            ...(removed.branchKept === undefined ? {} : { branchKept: removed.branchKept }),
+            ignoredFiles: removed.ignoredFiles,
           },
         };
-      }).pipe(
-        Effect.mapError((error) => (error instanceof Command.Failure ? error : explain(error))),
-      ),
+      }
+      const checkpointRefsDeleted =
+        checkpoints === null
+          ? 0
+          : yield* workspaces.deleteCheckpoints(checkpoints).pipe(Effect.mapError(afterDeletion));
+      if (plan === null) return { threadId, sequence, checkpointRefsDeleted, worktree: null };
+      return {
+        threadId,
+        sequence,
+        checkpointRefsDeleted,
+        worktree: {
+          worktreePath: plan.worktreePath,
+          branch: plan.branch,
+          removed: false,
+          kept: `Thread ${plan.usedBy.join(", ")} works in it too, so it stays with its branch.`,
+          branchDeleted: false,
+        },
+      };
+    }).pipe(
+      Effect.mapError((error) => (error instanceof Command.Failure ? error : explain(error))),
+    ),
   );
 
   yield* Command.handle(Settle, ({ threadId }, caller) =>

@@ -134,24 +134,32 @@ const originOf = (threadId: string) =>
   );
 
 /** Waits until the thread's checkpoint after `ordinal` runs is ready. */
-const checkpointAfter = (threadId: string, ordinal: number) =>
+interface ThreadEvent {
+  readonly type: string;
+  readonly payload: { readonly id?: string; appRunOrdinal?: number; status?: string };
+}
+
+const threadEvent = (threadId: string, matches: (event: ThreadEvent) => boolean) =>
   Effect.gen(function* () {
     const client = yield* KernelClient.KernelClient;
     yield* client["stream.subscribe"]({ id: "threads.thread", input: { threadId } }).pipe(
       Stream.filter(({ item }) => {
         // `threads.thread` declares this item's Schema.
-        const { event } = item as {
-          event?: { type: string; payload: { appRunOrdinal?: number; status?: string } };
-        };
-        return (
-          event?.type === "checkpoint.captured" &&
-          event.payload.appRunOrdinal === ordinal &&
-          event.payload.status === "ready"
-        );
+        const { event } = item as { event?: ThreadEvent };
+        return event !== undefined && matches(event);
       }),
       Stream.runHead,
     );
   });
+
+const checkpointAfter = (threadId: string, ordinal: number) =>
+  threadEvent(
+    threadId,
+    (event) =>
+      event.type === "checkpoint.captured" &&
+      event.payload.appRunOrdinal === ordinal &&
+      event.payload.status === "ready",
+  );
 
 const allowRepos = Effect.suspend(() =>
   invoke("settings.set", { id: "threads.linkFolders", value: [repos()] }),
@@ -453,7 +461,7 @@ describe("work from a link", () => {
         own: null,
         seesOwn: true,
         byPath:
-          "Work that came through a link can't remove a worktree by its path; only a thread's own worktree, by its threadId.",
+          "Work that came through a link can't remove a worktree by its path; deleting a thread it started removes that thread's worktree.",
       });
     },
   );
@@ -517,7 +525,6 @@ describe("work from a link", () => {
             rollback: yield* refused("threads.rollback", { threadId: other, turn: 0 }),
             settle: yield* refused("threads.settle", { threadId: other }),
             unsettle: yield* refused("threads.unsettle", { threadId: other }),
-            removeWorktree: yield* refused("threads.removeWorktree", { threadId: other }),
             delete: yield* refused("threads.delete", { threadId: other }),
             stream: yield* why(a.firstOf("threads.thread", { threadId: person })),
           };
@@ -596,9 +603,21 @@ describe("work from a link", () => {
             { settled: true, limit: 100 },
           );
           yield* a.call("threads.unsettle", { threadId: own });
+          const rolledBack = yield* Effect.forkScoped(
+            threadEvent(
+              own,
+              (event) =>
+                event.type === "run.updated" &&
+                event.payload.id === sent.runId &&
+                event.payload.status === "rolled_back",
+            ),
+          );
           yield* a.call("threads.rollback", { threadId: own, turn: 0 });
-          yield* a.call("threads.removeWorktree", { threadId: own, discardChanges: true });
-          yield* a.call("threads.delete", { threadId: own });
+          yield* Fiber.join(rolledBack);
+          const deleted = yield* a.call<{ worktree: { removed: boolean } | null }>(
+            "threads.delete",
+            { threadId: own, discardChanges: true },
+          );
 
           yield* invoke("threads.respond", {
             threadId: person,
@@ -614,6 +633,7 @@ describe("work from a link", () => {
             own,
             listed: listed.threads.map((thread) => thread.threadId),
             settled: settled.threads.map((thread) => thread.threadId),
+            deleted: deleted.worktree?.removed,
             worktrees: worktrees.map((entry) => entry.threadIds),
             shell: {
               threads: snapshot.snapshot.threads.map((thread) => thread.id),
@@ -655,12 +675,12 @@ describe("work from a link", () => {
           rollback: fence(other),
           settle: fence(other),
           unsettle: fence(other),
-          removeWorktree: fence(other),
           delete: fence(other),
           stream: fence(person),
         },
         listed: [own],
         settled: [own],
+        deleted: true,
         worktrees: [[own]],
         shell: {
           threads: [own],

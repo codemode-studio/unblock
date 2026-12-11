@@ -1530,24 +1530,54 @@ const listed = (settled: boolean) =>
     ({ threads }) => threads.map((thread) => thread.threadId),
   );
 
-const deleteThread = (threadId: string, removeWorktree?: boolean, discardChanges?: boolean) =>
+const deleteThread = (threadId: string, discardChanges?: boolean) =>
   invoke<{
     checkpointRefsDeleted: number;
     worktree: {
       worktreePath: string;
+      branch: string | null;
       removed: boolean;
       kept?: string;
       branchDeleted: boolean;
+      branchKept?: string;
+      ignoredFiles?: { count: number; paths: ReadonlyArray<string> };
     } | null;
   }>("threads.delete", {
     threadId,
-    ...(removeWorktree === undefined ? {} : { removeWorktree }),
     ...(discardChanges === undefined ? {} : { discardChanges }),
+  });
+
+const removedWorktree = (created: Created, ignored: ReadonlyArray<string> = []) => ({
+  worktreePath: created.worktreePath,
+  branch: created.branch,
+  removed: true,
+  branchDeleted: true,
+  ignoredFiles: { count: ignored.length, paths: ignored },
+});
+
+const removeAt = (path: string, discardChanges?: boolean) =>
+  invoke("threads.removeWorktree", {
+    path,
+    ...(discardChanges === undefined ? {} : { discardChanges }),
+  });
+
+/** A worktree no thread uses: its thread is deleted while a thread in a folder inside it keeps it, then that one is deleted too. */
+const leftoverIn = (repo: string, files: Readonly<Record<string, string>> = {}) =>
+  Effect.gen(function* () {
+    const created = yield* createIn(repo);
+    const worktree = created.worktreePath ?? "";
+    for (const [path, content] of Object.entries(files)) {
+      NodeFS.writeFileSync(NodePath.join(worktree, path), content);
+    }
+    const inside = yield* createIn(worktree, { type: "folder" });
+    yield* deleteThread(created.threadId);
+    yield* deleteThread(inside.threadId);
+    return created;
   });
 
 describe("a thread in a Git repository", () => {
   it(
-    "works in its own worktree, checkpoints each turn without the repository's hooks, and reads, rolls back and removes it",
+    "works in its own worktree, checkpoints each turn without the repository's hooks, and reads, rolls back and deletes it with its branch and checkpoints",
     SLOW,
     async () => {
       const scratch = scratchRepository("worktree");
@@ -1599,13 +1629,8 @@ describe("a thread in a Git repository", () => {
           const folderRollback = yield* refusalOf(
             invoke("threads.rollback", { threadId: inFolder.threadId, turn: 0 }),
           );
-          const keepsChanges = yield* refusalOf(
-            invoke("threads.removeWorktree", { threadId: created.threadId }),
-          );
-          const removed = yield* invoke("threads.removeWorktree", {
-            threadId: created.threadId,
-            discardChanges: true,
-          });
+          const keepsChanges = yield* refusalOf(deleteThread(created.threadId));
+          const removed = yield* deleteThread(created.threadId, true);
           return {
             hooksAtRemoval: scratch.markers().filter((marker) => marker !== "post-index-change"),
             created,
@@ -1680,11 +1705,16 @@ describe("a thread in a Git repository", () => {
         ),
         keepsChanges: expect.stringMatching(/has changes that are not committed/),
         removed: {
-          worktreePath: result.created.worktreePath,
-          branch: result.created.branch,
-          branchDeleted: true,
-          ignoredFiles: { count: 0, paths: [] },
+          threadId: result.created.threadId,
+          sequence: expect.any(Number),
           checkpointRefsDeleted: 3,
+          worktree: {
+            worktreePath: result.created.worktreePath,
+            branch: result.created.branch,
+            removed: true,
+            branchDeleted: true,
+            ignoredFiles: { count: 0, paths: [] },
+          },
         },
         worktreeGone: false,
         hooksAtRemoval: ["post-checkout"],
@@ -1768,7 +1798,7 @@ describe("a thread in a Git repository", () => {
           const afterRollback = { plain: plainRecord(), notes: read(worktree, "notes.txt") };
 
           NodeFS.rmSync(worktree, { recursive: true, force: true });
-          yield* invoke("threads.removeWorktree", { threadId: created.threadId });
+          yield* deleteThread(created.threadId);
           return { afterRestore, afterRollback, afterRemoval: plainRecord() };
         }),
       );
@@ -1826,10 +1856,7 @@ describe("a thread in a Git repository", () => {
           const detail = yield* invoke<{ agentFolder: string }>("threads.get", {
             threadId: created.threadId,
           });
-          yield* invoke("threads.removeWorktree", {
-            threadId: created.threadId,
-            discardChanges: true,
-          });
+          NodeFS.rmSync(worktree, { recursive: true, force: true });
           yield* send(created.threadId, "Turn 2");
           const second = yield* nextTurn;
           yield* complete(second.turn);
@@ -1868,7 +1895,7 @@ describe("a thread in a Git repository", () => {
   );
 
   it(
-    "leaves submodules empty and the repository's config alone by default, checks them out when threads.worktreeSubmodules asks, and removes such a worktree unless a submodule holds work",
+    "leaves submodules empty and the repository's config alone by default, checks them out when threads.worktreeSubmodules asks, and deletes such a worktree unless a submodule holds work",
     SLOW,
     async () => {
       const library = scratchRepository("submodule-library");
@@ -1904,14 +1931,10 @@ describe("a thread in a Git repository", () => {
           );
           const afterOn = recordsSubmodules();
           const files = { byDefault: submoduleFiles(off), topLevel: submoduleFiles(on) };
-          const removed = yield* invoke<{ branchDeleted: boolean }>("threads.removeWorktree", {
-            threadId: on.threadId,
-          });
+          const removed = yield* deleteThread(on.threadId);
           const holdingLib = NodePath.join(holding.worktreePath ?? "", "lib");
           gitIn(holdingLib, "commit", "-q", "--allow-empty", "-m", "pushed nowhere");
-          const unpushed = yield* refusalOf(
-            invoke("threads.removeWorktree", { threadId: holding.threadId }),
-          );
+          const unpushed = yield* refusalOf(deleteThread(holding.threadId));
           return { off, on, holding, afterOff, afterOn, files, removed, unpushed };
         }),
       );
@@ -1922,7 +1945,7 @@ describe("a thread in a Git repository", () => {
         afterOn: result.afterOn,
         submodules: [result.off.submodules?.status, result.on.submodules?.status],
         files: result.files,
-        removed: result.removed.branchDeleted,
+        removed: result.removed.worktree?.branchDeleted,
         onGone: NodeFS.existsSync(result.on.worktreePath ?? ""),
         unpushed: result.unpushed,
         holdingKept: NodeFS.existsSync(result.holding.worktreePath ?? ""),
@@ -1934,23 +1957,21 @@ describe("a thread in a Git repository", () => {
         files: { byDefault: [], topLevel: ["README.md", "app.txt"] },
         removed: true,
         onGone: false,
-        unpushed: `The worktree of thread ${result.holding.threadId} has 1 commit in its submodule lib that no branch or remote has, which removing it would lose. Push them or put them on a branch, or pass discardChanges to discard them.`,
+        unpushed: `The worktree of thread ${result.holding.threadId} has 1 commit in its submodule lib that no branch or remote has, which deleting it would lose. Push them or put them on a branch, or pass discardChanges: true to delete them anyway.`,
         holdingKept: true,
       });
     },
   );
 
   it(
-    "refuses to roll back or remove a worktree while a run works in it, and never lets a thread's own agent do either",
+    "refuses to roll back or delete a thread while a run works in its worktree, and never lets a thread's own agent roll back, delete or remove a worktree by path",
     SLOW,
     async () => {
       const scratch = scratchRepository("busy");
       const result = await run(
         Effect.gen(function* () {
-          const left = yield* createIn(scratch.repo);
+          const left = yield* leftoverIn(scratch.repo, { "work.txt": "not committed\n" });
           const leftWorktree = left.worktreePath ?? "";
-          NodeFS.writeFileSync(NodePath.join(leftWorktree, "work.txt"), "not committed\n");
-          yield* invoke("threads.delete", { threadId: left.threadId });
           const created = yield* createIn(scratch.repo);
           const thread = yield* watchThread(created.threadId);
           yield* turnWriting(thread, created.threadId, 1, { "notes.txt": "one\n" });
@@ -1960,9 +1981,7 @@ describe("a thread in a Git repository", () => {
           const rollback = yield* refusalOf(
             invoke("threads.rollback", { threadId: created.threadId, turn: 1 }),
           );
-          const removal = yield* refusalOf(
-            invoke("threads.removeWorktree", { threadId: created.threadId }),
-          );
+          const removal = yield* refusalOf(deleteThread(created.threadId));
           if (turn.mcp === undefined) throw new Error("No MCP session.");
           const { url, authorization } = turn.mcp;
           const agent = yield* Effect.promise(() => connect(url, authorization));
@@ -1971,10 +1990,7 @@ describe("a thread in a Git repository", () => {
               agent.call("threads_rollback", { threadId: created.threadId, turn: 1 }),
             ),
             removal: yield* Effect.promise(() =>
-              agent.call("threads_removeWorktree", {
-                threadId: created.threadId,
-                discardChanges: true,
-              }),
+              agent.call("threads_delete", { threadId: created.threadId, discardChanges: true }),
             ),
             byPath: yield* Effect.promise(() =>
               agent.call("threads_removeWorktree", { path: leftWorktree, discardChanges: true }),
@@ -1992,14 +2008,14 @@ describe("a thread in a Git repository", () => {
       expect(result).toEqual({
         threadId,
         rollback: `Thread ${threadId} has a run that has not finished. Stop it before rolling it back.`,
-        removal: `Thread ${threadId} has a run that has not finished. Stop it before removing the worktree.`,
+        removal: `Thread ${threadId} has a run that has not finished. Stop it before deleting it.`,
         byOwnAgent: {
           rollback: {
             text: "threads.rollback failed: A thread's agent cannot roll back its own thread; the person using Unblock does.",
             isError: true,
           },
           removal: {
-            text: "threads.removeWorktree failed: A thread's agent cannot remove the worktree of its own thread; the person using Unblock does.",
+            text: "threads.delete failed: A thread's agent cannot delete its own thread; the person using Unblock does.",
             isError: true,
           },
           byPath: {
@@ -2014,7 +2030,7 @@ describe("a thread in a Git repository", () => {
   );
 
   it(
-    "keeps what a rollback replaced and puts it back, and keeps a worktree whose commits are on no branch",
+    "keeps what a rollback replaced and puts it back, and keeps a worktree whose commits are on no branch until told to discard them",
     SLOW,
     async () => {
       const scratch = scratchRepository("undo");
@@ -2051,13 +2067,8 @@ describe("a thread in a Git repository", () => {
           gitIn(worktree, "checkout", "-q", "--detach");
           gitIn(worktree, "add", "-A");
           gitIn(worktree, "commit", "-q", "-m", "on no branch");
-          const detached = yield* refusalOf(
-            invoke("threads.removeWorktree", { threadId: created.threadId }),
-          );
-          const removed = yield* invoke<{ checkpointRefsDeleted: number }>(
-            "threads.removeWorktree",
-            { threadId: created.threadId, discardChanges: true },
-          );
+          const detached = yield* refusalOf(deleteThread(created.threadId));
+          const removed = yield* deleteThread(created.threadId, true);
           return {
             threadId: created.threadId,
             afterRollback,
@@ -2073,7 +2084,7 @@ describe("a thread in a Git repository", () => {
         threadId,
         afterRollback: { notes: "one\n", late: null, kept: true },
         afterRestore: { notes: "edited by hand\n", late: "after the last turn\n", sameRef: true },
-        detached: `The worktree of thread ${threadId} has 1 commit on no branch, which removing it would lose. Put them on a branch, or pass discardChanges to discard them.`,
+        detached: `The worktree of thread ${threadId} has 1 commit that no other branch or remote has, which deleting it would lose. Push them or put them on another branch, or pass discardChanges: true to delete them anyway.`,
         removed: 3,
         refs: [],
       });
@@ -2125,46 +2136,45 @@ describe("a thread in a Git repository", () => {
   );
 
   it(
-    "deletes a thread keeping its worktree, removing it when asked, refusing to lose work before anything is deleted, and keeping a worktree another thread works in",
+    "deletes a thread with its worktree, its un/ branch and its checkpoints, refusing before anything is deleted to lose changes or commits no other branch or remote has",
     SLOW,
     async () => {
       const scratch = scratchRepository("delete");
       NodeFS.writeFileSync(NodePath.join(scratch.repo, ".git", "info", "exclude"), ".env\n");
+      const branches = () =>
+        gitIn(scratch.repo, "for-each-ref", "--format=%(refname:short)", "refs/heads").split("\n");
       const result = await run(
         Effect.gen(function* () {
           const edited = yield* createIn(scratch.repo);
+          const worktree = edited.worktreePath ?? "";
           const thread = yield* watchThread(edited.threadId);
           yield* turnWriting(thread, edited.threadId, 1, { "notes.txt": "one\n" });
-
-          const refused = yield* refusalOf(deleteThread(edited.threadId, true));
-          const afterRefusal = {
-            thread: (yield* invoke<{ thread: { threadId: string } }>("threads.read", {
-              threadId: edited.threadId,
-            })).thread.threadId,
+          const changes = yield* refusalOf(deleteThread(edited.threadId));
+          gitIn(worktree, "add", "-A");
+          gitIn(worktree, "commit", "-q", "-m", "only on the thread's branch");
+          const commits = yield* refusalOf(deleteThread(edited.threadId));
+          const afterRefusals = {
+            thread: (yield* listed(false)).includes(edited.threadId),
+            worktree: NodeFS.existsSync(worktree),
+            branch: branches().includes(edited.branch ?? ""),
             refs: scratch.checkpointRefs().length,
           };
-
-          const inside = yield* createIn(edited.worktreePath ?? "", { type: "folder" });
-          const shared = yield* deleteThread(edited.threadId, true, true);
-          const sharedGone = yield* refusalOf(
-            invoke("threads.read", { threadId: edited.threadId }),
-          );
-          const insideDeleted = yield* deleteThread(inside.threadId);
+          const discarded = yield* deleteThread(edited.threadId, true);
 
           const kept = yield* createIn(scratch.repo);
+          gitIn(kept.worktreePath ?? "", "commit", "-q", "--allow-empty", "-m", "kept elsewhere");
+          gitIn(scratch.repo, "branch", "keep", kept.branch ?? "");
           const keptDeleted = yield* deleteThread(kept.threadId);
 
           const clean = yield* createIn(scratch.repo);
           NodeFS.writeFileSync(NodePath.join(clean.worktreePath ?? "", ".env"), "TOKEN=1\n");
-          const cleanDeleted = yield* deleteThread(clean.threadId, true);
+          const cleanDeleted = yield* deleteThread(clean.threadId);
           return {
             edited,
-            refused,
-            afterRefusal,
-            inside: inside.threadId,
-            shared,
-            sharedGone,
-            insideDeleted,
+            changes,
+            commits,
+            afterRefusals,
+            discarded,
             kept,
             keptDeleted,
             clean,
@@ -2173,63 +2183,93 @@ describe("a thread in a Git repository", () => {
         }),
       );
 
-      const editedWorktree = result.edited.worktreePath ?? "";
-      const keptWorktree = result.kept.worktreePath ?? "";
+      const { edited, kept, clean } = result;
       expect({
         ...result,
         edited: undefined,
         kept: undefined,
         clean: undefined,
-        exists: {
-          edited: NodeFS.existsSync(editedWorktree),
-          kept: NodeFS.existsSync(keptWorktree),
-          clean: NodeFS.existsSync(result.clean.worktreePath ?? ""),
-        },
+        exists: [edited, kept, clean].map((created) =>
+          NodeFS.existsSync(created.worktreePath ?? ""),
+        ),
+        branches: branches().toSorted(),
         refs: scratch.checkpointRefs(),
       }).toEqual({
-        refused: `The worktree of thread ${result.edited.threadId} has changes that are not committed. Commit them, or pass discardChanges to remove them with it.`,
-        afterRefusal: { thread: result.edited.threadId, refs: 2 },
-        inside: result.inside,
-        shared: {
-          threadId: result.edited.threadId,
+        changes: `The worktree of thread ${edited.threadId} has changes that are not committed, which deleting it would lose. Commit them, or pass discardChanges: true to delete them anyway.`,
+        commits: `The worktree of thread ${edited.threadId} has 1 commit that no other branch or remote has, which deleting it would lose. Push them or put them on another branch, or pass discardChanges: true to delete them anyway.`,
+        afterRefusals: { thread: true, worktree: true, branch: true, refs: 2 },
+        discarded: {
+          threadId: edited.threadId,
           sequence: expect.any(Number),
           checkpointRefsDeleted: 2,
-          worktree: {
-            worktreePath: editedWorktree,
-            branch: result.edited.branch,
-            removed: false,
-            kept: `Thread ${result.inside} works in it too, so it stays.`,
-            branchDeleted: false,
-          },
+          worktree: removedWorktree(edited),
         },
-        sharedGone: `There is no thread ${result.edited.threadId}.`,
-        insideDeleted: expect.objectContaining({ worktree: null }),
-        keptDeleted: {
-          threadId: result.kept.threadId,
-          sequence: expect.any(Number),
-          checkpointRefsDeleted: 0,
-          worktree: {
-            worktreePath: keptWorktree,
-            branch: result.kept.branch,
-            removed: false,
-            kept: `It stays, with its branch ${result.kept.branch}. Remove it with threads.removeWorktree and path ${keptWorktree}.`,
-            branchDeleted: false,
-          },
-        },
-        cleanDeleted: {
-          threadId: result.clean.threadId,
-          sequence: expect.any(Number),
-          checkpointRefsDeleted: 0,
-          worktree: {
-            worktreePath: result.clean.worktreePath,
-            branch: result.clean.branch,
-            removed: true,
-            branchDeleted: true,
-            ignoredFiles: { count: 1, paths: [".env"] },
-          },
-        },
-        exists: { edited: true, kept: true, clean: false },
+        keptDeleted: expect.objectContaining({ worktree: removedWorktree(kept) }),
+        cleanDeleted: expect.objectContaining({ worktree: removedWorktree(clean, [".env"]) }),
+        exists: [false, false, false],
+        branches: ["keep", "main"],
         refs: [],
+      });
+    },
+  );
+
+  it(
+    "deletes a thread that works in the user's checkout without touching its folder or branch, and keeps a worktree with its branch while another thread works in it",
+    SLOW,
+    async () => {
+      const scratch = scratchRepository("delete-kept");
+      gitIn(scratch.repo, "checkout", "-q", "-b", "mine");
+      gitIn(scratch.repo, "commit", "-q", "--allow-empty", "-m", "only on my branch");
+      NodeFS.writeFileSync(NodePath.join(scratch.repo, "app.txt"), "mine, not committed\n");
+      const result = await run(
+        Effect.gen(function* () {
+          const inFolder = yield* createIn(scratch.repo, { type: "folder" });
+          const folderDeleted = yield* deleteThread(inFolder.threadId);
+
+          const shared = yield* createIn(scratch.repo);
+          const worktree = shared.worktreePath ?? "";
+          NodeFS.writeFileSync(NodePath.join(worktree, "draft.txt"), "not committed\n");
+          const inside = yield* createIn(worktree, { type: "folder" });
+          const sharedDeleted = yield* deleteThread(shared.threadId);
+          return {
+            folderDeleted,
+            shared,
+            inside: inside.threadId,
+            sharedDeleted,
+            gone: yield* refusalOf(invoke("threads.read", { threadId: shared.threadId })),
+            draft: read(worktree, "draft.txt"),
+          };
+        }),
+      );
+
+      const { shared } = result;
+      expect({
+        ...result,
+        shared: undefined,
+        checkout: {
+          branch: gitIn(scratch.repo, "branch", "--show-current"),
+          status: gitIn(scratch.repo, "status", "--porcelain"),
+          log: gitIn(scratch.repo, "log", "-1", "--format=%s"),
+        },
+        branches: gitIn(scratch.repo, "for-each-ref", "--format=%(refname:short)", "refs/heads")
+          .split("\n")
+          .toSorted(),
+      }).toEqual({
+        folderDeleted: expect.objectContaining({ checkpointRefsDeleted: 0, worktree: null }),
+        inside: result.inside,
+        sharedDeleted: expect.objectContaining({
+          worktree: {
+            worktreePath: shared.worktreePath,
+            branch: shared.branch,
+            removed: false,
+            kept: `Thread ${result.inside} works in it too, so it stays with its branch.`,
+            branchDeleted: false,
+          },
+        }),
+        gone: `There is no thread ${shared.threadId}.`,
+        draft: "not committed\n",
+        checkout: { branch: "mine", status: "M app.txt", log: "only on my branch" },
+        branches: ["main", "mine", shared.branch].toSorted(),
       });
     },
   );
@@ -2325,10 +2365,7 @@ describe("a thread in a Git repository", () => {
       >("threads.worktrees", {});
       const result = await run(
         Effect.gen(function* () {
-          const orphan = yield* createIn(scratch.repo);
-          const thread = yield* watchThread(orphan.threadId);
-          yield* turnWriting(thread, orphan.threadId, 1, { "notes.txt": "one\n" });
-          yield* invoke("threads.delete", { threadId: orphan.threadId });
+          const orphan = yield* leftoverIn(scratch.repo, { "notes.txt": "one\n" });
           const live = yield* createIn(scratch.repo);
           const orphanPath = orphan.worktreePath ?? "";
           const livePath = live.worktreePath ?? "";
@@ -2341,11 +2378,6 @@ describe("a thread in a Git repository", () => {
 
           const link = NodePath.join(home, "orphan-link");
           NodeFS.symlinkSync(orphanPath, link);
-          const removeAt = (path: string, discardChanges?: boolean) =>
-            invoke("threads.removeWorktree", {
-              path,
-              ...(discardChanges === undefined ? {} : { discardChanges }),
-            });
           NodeFS.writeFileSync(NodePath.join(orphanPath, ".env"), "TOKEN=1\n");
           NodeFS.mkdirSync(NodePath.join(orphanPath, "node_modules", "left-pad"), {
             recursive: true,
@@ -2406,8 +2438,8 @@ describe("a thread in a Git repository", () => {
         ],
         later: expect.objectContaining({ path: orphanPath, threadIds: [], unused: true }),
         refused: {
-          changes: `The worktree at ${NodePath.join(home, "orphan-link")} has changes that are not committed. Commit them, or pass discardChanges to remove them with it.`,
-          live: `Thread ${result.live.threadId} works in ${livePath}. Remove a thread's worktree with its threadId instead of a path.`,
+          changes: `The worktree at ${NodePath.join(home, "orphan-link")} has changes that are not committed, which deleting it would lose. Commit them, or pass discardChanges: true to delete them anyway.`,
+          live: `Thread ${result.live.threadId} works in ${livePath}. Delete the thread to remove its worktree.`,
           outside: expect.stringMatching(
             new RegExp(
               `^${scratch.repo} is not a worktree folder in Unblock's worktrees folder \\(`,
