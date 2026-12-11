@@ -4,18 +4,32 @@ import * as RpcGroup from "effect/rpc/RpcGroup";
 import * as RpcSerialization from "effect/rpc/RpcSerialization";
 
 import { Caller } from "./caller.ts";
-import { CommandDescriptor, CommandError, CommandFenced, CommandInvocation } from "./command.ts";
+import {
+  CommandDescriptor,
+  CommandError,
+  CommandFenced,
+  CommandInvocation,
+  LinkGone,
+} from "./command.ts";
 import { ExtensionEvent, ExtensionStatus } from "./extension.ts";
 import {
+  ClientHello,
   ConnectionBusy,
   CredentialInvalid,
+  KernelHello,
   KernelInfo,
   KernelStop,
+  ProtocolUnsupported,
   StopRefused,
 } from "./kernel.ts";
 import { StreamError, StreamItem, StreamSubscription } from "./stream.ts";
 
 export class KernelRpcs extends RpcGroup.make(
+  Rpc.make("kernel.hello", {
+    payload: ClientHello,
+    success: KernelHello,
+    error: Schema.Union([ProtocolUnsupported, LinkGone, CredentialInvalid]),
+  }),
   Rpc.make("command.list", {
     payload: Schema.Union([Schema.Struct({ caller: Schema.optional(Caller) }), Schema.Void]),
     success: Schema.Array(CommandDescriptor),

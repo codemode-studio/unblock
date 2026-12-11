@@ -19,7 +19,10 @@ import * as Layer from "effect/Layer";
 import * as RpcClient from "effect/rpc/RpcClient";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
+import * as NetAddress from "effect/net/NetAddress";
+import * as RpcServer from "effect/rpc/RpcServer";
 import * as Socket from "effect/socket/Socket";
+import * as SocketServer from "effect/socket/SocketServer";
 import * as Stream from "effect/Stream";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -33,6 +36,7 @@ import {
   Registry,
   Remote,
   RemoteListener,
+  Rpc,
   Settings,
   Streams,
 } from "../src/index.ts";
@@ -68,7 +72,7 @@ const kernel = Remote.layer.pipe(
     }),
   ),
   Layer.provideMerge(Layer.succeed(MachineIdentity.MachineIdentity, { id: MACHINE })),
-  Layer.provide(
+  Layer.provideMerge(
     Layer.succeed(KernelProcess.KernelProcess, {
       info: Effect.succeed({ version: "0.0.0", pid: 1, startedAt: 0 }),
       stop: Effect.void,
@@ -217,6 +221,37 @@ const connect = (open: Open | string, key = newKey()) =>
       }),
     };
   });
+
+/** A client of the kernel as the Unix socket serves it: the local user at full access. */
+const local = Effect.gen(function* () {
+  const [kernelSide, clientSide] = duplexPair();
+  const kernelSocket = yield* NodeSocket.fromDuplex(Effect.succeed(kernelSide), {
+    disableReconnects: true,
+  });
+  const oneSocket = Layer.succeed(SocketServer.SocketServer, {
+    address: NetAddress.unixPathAddress("local"),
+    run: (handler) => Effect.andThen(Effect.exit(handler(kernelSocket)), Effect.never),
+  });
+  yield* Rpc.serve(Rpc.localUser).pipe(
+    Effect.provide(
+      RpcServer.layerProtocolSocketServer.pipe(
+        Layer.provide(serialization),
+        Layer.provide(oneSocket),
+      ),
+    ),
+    Effect.forkScoped,
+  );
+  const socket = yield* NodeSocket.fromDuplex(Effect.succeed(clientSide), {
+    disableReconnects: true,
+  });
+  const protocol = yield* Layer.build(
+    RpcClient.layerProtocolSocket().pipe(
+      Layer.provide(serialization),
+      Layer.provide(Layer.succeed(Socket.Socket, socket)),
+    ),
+  );
+  return yield* RpcClient.make(KernelRpcs).pipe(Effect.provideContext(protocol));
+});
 
 const machine = Effect.map(Devices.Devices, (devices) =>
   devices.forExtension({
@@ -417,6 +452,95 @@ describe("Remote", () => {
       level: "full-access",
       device: result.deviceKey,
     });
+  });
+
+  it("says hello with the kernel, the machine and what each connection acts as, and no more to a fenced link", async () => {
+    const result = await run(
+      Effect.gen(function* () {
+        yield* (yield* machine).provideName(Effect.succeed("fsearch"));
+        const admitted = Effect.fnUntraced(function* (
+          level: Caller["level"],
+          options: { readonly by?: Caller; readonly kind?: "client" | "link" } = {},
+        ) {
+          const connection = yield* redeemAt(level, options);
+          yield* connection.reply();
+          return { key: connection.key, client: yield* connection.client };
+        });
+        const device = yield* admitted("read-only");
+        const byAgent = yield* admitted("full-access", {
+          by: { who: "agent", level: "full-access" },
+        });
+        const fencedLink = yield* admitted("auto-accept-edits", { kind: "link" });
+        const fullLink = yield* admitted("full-access", { kind: "link" });
+        const hello = (client: typeof device.client) => client["kernel.hello"]({ protocol: 1 });
+        return {
+          keys: {
+            device: device.key,
+            byAgent: byAgent.key,
+            fenced: fencedLink.key,
+            full: fullLink.key,
+          },
+          person: yield* hello(yield* local),
+          device: yield* hello(device.client),
+          byAgent: yield* hello(byAgent.client),
+          fenced: yield* hello(fencedLink.client),
+          full: yield* hello(fullLink.client),
+          fullSentNarrower: yield* fullLink.client["kernel.hello"]({
+            protocol: 1,
+            caller: { level: "auto" },
+          }),
+          newer: (yield* Effect.flip(fencedLink.client["kernel.hello"]({ protocol: 2 }))).message,
+          fencedStatus: (yield* Effect.flip(fencedLink.client["kernel.status"]()))._tag,
+        };
+      }),
+    );
+
+    const answered = { protocol: 1, version: "0.0.0", machine: { id: MACHINE, name: "fsearch" } };
+    const { keys } = result;
+    expect(result.person).toEqual({
+      ...answered,
+      caller: { who: "person", level: "full-access", fenced: false },
+    });
+    expect(result.device).toEqual({
+      ...answered,
+      caller: {
+        who: "person",
+        level: "read-only",
+        device: { id: keys.device, kind: "client" },
+        fenced: false,
+      },
+    });
+    expect(result.byAgent.caller).toEqual({
+      who: "agent",
+      level: "full-access",
+      device: { id: keys.byAgent, kind: "client" },
+      fenced: false,
+    });
+    expect(result.fenced).toEqual({
+      ...answered,
+      caller: {
+        who: "agent",
+        level: "auto-accept-edits",
+        device: { id: keys.fenced, kind: "link" },
+        fenced: true,
+      },
+    });
+    expect(result.full.caller).toEqual({
+      who: "agent",
+      level: "full-access",
+      device: { id: keys.full, kind: "link" },
+      fenced: false,
+    });
+    expect(result.fullSentNarrower.caller).toEqual({
+      who: "agent",
+      level: "auto-accept-edits",
+      device: { id: keys.full, kind: "link" },
+      fenced: true,
+    });
+    expect(result.newer).toBe(
+      "This client speaks protocol 2 and the kernel only 1. Update Unblock on the kernel's machine.",
+    );
+    expect(result.fencedStatus).toBe("CommandFenced");
   });
 
   it("lets a key leave, ending its other connections, and tells an unpaired key so", async () => {

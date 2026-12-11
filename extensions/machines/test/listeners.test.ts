@@ -44,6 +44,7 @@ const machineWith = (failing: ReadonlyMap<string, ListenFailure> = new Map()) =>
         const host = address.host.includes(":") ? `[${address.host}]` : address.host;
         return { url: `ws://${host}:${address.port === 0 ? 40000 : address.port}/ws` };
       }),
+    provideName: () => unused,
     devices: unused,
     requests: unused,
     access: Stream.die("not used by listeners"),

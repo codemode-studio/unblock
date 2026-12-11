@@ -1,4 +1,5 @@
-import { CREDENTIAL_HEADER } from "@unblock/contracts/kernel";
+import type { Caller } from "@unblock/contracts/caller";
+import { CREDENTIAL_HEADER, PROTOCOL_VERSION } from "@unblock/contracts/kernel";
 import { KernelRpcs, serialization } from "@unblock/contracts/rpc";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -47,3 +48,17 @@ export const layerSocketPresenting = (credential: string | undefined) =>
 
 /** Talks to a kernel over whatever `Socket` the caller provides. */
 export const layerSocket = layerSocketPresenting(undefined);
+
+/**
+ * Tells the kernel which protocol this client speaks, and learns which kernel
+ * and machine it reached and what this connection acts as, after `caller`
+ * narrows it when given.
+ */
+export const hello = (caller?: Caller) =>
+  Effect.gen(function* () {
+    const kernel = yield* KernelClient;
+    return yield* kernel["kernel.hello"]({
+      protocol: PROTOCOL_VERSION,
+      ...(caller === undefined ? {} : { caller }),
+    });
+  });

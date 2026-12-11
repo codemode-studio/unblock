@@ -6,7 +6,7 @@ import * as NodeURL from "node:url";
 
 import * as KernelClient from "@unblock/client";
 import type { ExtensionStatus } from "@unblock/contracts/extension";
-import type { KernelInfo } from "@unblock/contracts/kernel";
+import type { KernelHello, KernelInfo } from "@unblock/contracts/kernel";
 import { LinkState } from "@unblock/contracts/link";
 import { DeviceState, ListenStatus, PendingRequest, RouteState } from "@unblock/contracts/machine";
 import * as Console from "effect/Console";
@@ -263,6 +263,7 @@ const plural = (count: number, one: string, many = `${one}s`) =>
   `${count} ${count === 1 ? one : many}`;
 
 type Summary = KernelInfo & {
+  readonly hello: KernelHello;
   readonly extensions: ReturnType<typeof extensionsSummary>;
   readonly machines: Effect.Success<typeof machinesSummary>;
   readonly threads: Effect.Success<typeof threadsSummary>;
@@ -274,6 +275,8 @@ const lineFor = (home: string, log: string, summary: Summary, uptime: number) =>
     `pid ${summary.pid}`,
     `up ${duration(uptime)}`,
     `version ${summary.version}`,
+    `protocol ${summary.hello.protocol}`,
+    `as ${summary.hello.caller.who} at ${summary.hello.caller.level}${summary.hello.caller.fenced ? ", fenced" : ""}`,
     `${plural(extensions.active.length, "extension")} active`,
     ...(extensions.failed.length === 0
       ? []
@@ -313,12 +316,13 @@ export const status = (json: boolean) =>
     const summary = yield* onLocal(
       Effect.gen(function* () {
         const kernel = yield* KernelClient.KernelClient;
+        const hello = yield* KernelClient.hello();
         const info = yield* kernel["kernel.status"]();
         const extensions = extensionsSummary(yield* kernel["extension.list"]());
         const active = new Set<string>(extensions.active);
         const machines = active.has("machines") ? yield* machinesSummary : null;
         const threads = active.has("threads") ? yield* threadsSummary : null;
-        return { ...info, extensions, machines, threads };
+        return { ...info, hello, extensions, machines, threads };
       }),
     );
     const uptime = Math.max(0, Math.round((Date.now() - summary.startedAt) / 1000));
@@ -329,6 +333,8 @@ export const status = (json: boolean) =>
             ...where,
             pid: summary.pid,
             version: summary.version,
+            protocol: summary.hello.protocol,
+            caller: summary.hello.caller,
             startedAt: new Date(summary.startedAt).toISOString(),
             uptimeSeconds: uptime,
             extensions: summary.extensions,

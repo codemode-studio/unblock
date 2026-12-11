@@ -1,5 +1,6 @@
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeReadline from "node:readline";
 import * as NodeURL from "node:url";
@@ -185,8 +186,12 @@ export default Extension.make({
     const report = JSON.parse(running.stdout) as {
       running: boolean;
       pid: number;
+      protocol: number;
+      caller: unknown;
       extensions: { active: ReadonlyArray<string> };
     };
+    const line = await un(home, "status");
+    const hello = await run(home, KernelClient.hello());
     const stopped = await un(home, "stop");
     const unloadedBeforeStopReturned = NodeFS.existsSync(unloaded);
     const after = await un(home, "status", "--json");
@@ -201,7 +206,11 @@ export default Extension.make({
         running: report.running,
         samePid: report.pid === started.pid,
         parting: report.extensions.active.includes("parting"),
+        protocol: report.protocol,
+        caller: report.caller,
+        line: line.stdout.includes(", protocol 1, as person at full-access, "),
       },
+      machineName: hello.machine.name,
       stopped: stopped.code,
       stoppedSays: stopped.stdout,
       unloadedBeforeStopReturned,
@@ -215,7 +224,16 @@ export default Extension.make({
         log: NodePath.join(home, "logs", "kernel.log"),
       },
       again: { code: 1, stderr: `A kernel is already running on ${socketPaths(home).socket}.\n` },
-      running: { code: 0, running: true, samePid: true, parting: true },
+      running: {
+        code: 0,
+        running: true,
+        samePid: true,
+        parting: true,
+        protocol: 1,
+        caller: { who: "person", level: "full-access", fenced: false },
+        line: true,
+      },
+      machineName: NodeOS.hostname(),
       stopped: 0,
       stoppedSays: `Stopped the kernel (pid ${started.pid}) on ${home}.\n`,
       unloadedBeforeStopReturned: true,

@@ -140,6 +140,8 @@ export class Devices extends Context.Service<
     ) => Effect.Effect<Admitted, Refused, Scope.Scope>;
     /** Unpairs the peer's key, whatever its kind, and ends every connection it has. */
     readonly leave: (peer: Peer) => Effect.Effect<Left, Refused>;
+    /** This machine's name, as the extension that provides it reads it now. */
+    readonly name: Effect.Effect<string | undefined>;
     /** A linked machine's level now, or undefined once it is no longer a link or has expired. */
     readonly linkLevelOf: (id: DeviceId) => Effect.Effect<AccessLevel | undefined>;
     /**
@@ -557,8 +559,23 @@ const make = Effect.gen(function* () {
     Effect.sync(() => [...requests.values()].map((entry) => entry.request)),
   );
 
+  let naming: Effect.Effect<string> | undefined;
+  const provideName = (name: Effect.Effect<string>) =>
+    Effect.asVoid(
+      Effect.acquireRelease(
+        Effect.sync(() => {
+          naming = name;
+        }),
+        () =>
+          Effect.sync(() => {
+            if (naming === name) naming = undefined;
+          }),
+      ),
+    );
+
   const service: Machine.Machine["Service"] = {
     id: machine,
+    provideName,
     listen: (address, options) =>
       listener.listen(
         address,
@@ -731,6 +748,7 @@ const make = Effect.gen(function* () {
       requests: no,
       access: Stream.fromEffect(no),
       listen: () => no,
+      provideName: () => no,
       pair: () => no,
       approve: () => no,
       deny: () => no,
@@ -740,6 +758,7 @@ const make = Effect.gen(function* () {
   };
 
   return Devices.of({
+    name: Effect.suspend(() => naming ?? Effect.undefined),
     admit,
     leave,
     linkLevelOf,
@@ -755,6 +774,7 @@ const make = Effect.gen(function* () {
                 const now = yield* Clock.currentTimeMillis;
                 return { code, level, expiresAt: now + CODE_LIFE };
               }),
+            provideName: () => Effect.void,
             listen: ({ host, port }) =>
               Effect.succeed({ url: `ws://${host.includes(":") ? `[${host}]` : host}:${port}/ws` }),
             approve: (id) => Effect.fail(new RequestNotWaiting({ id })),

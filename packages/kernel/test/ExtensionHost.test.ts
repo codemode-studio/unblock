@@ -327,6 +327,7 @@ const run = <A, E>(
     E,
     | Commands.Commands
     | Credentials.Credentials
+    | Devices.Devices
     | Streams.Streams
     | ExtensionHost.ExtensionHost
     | Settings.Settings
@@ -655,6 +656,11 @@ describe("ExtensionHost", () => {
     const transport: Caller = { who: "bot", level: "auto", thread: "t1" };
     const served = Rpc.layer.pipe(
       Layer.provide(Layer.succeed(Rpc.TransportCaller, transport)),
+      Layer.provide(
+        Layer.succeed(MachineIdentity.MachineIdentity, {
+          id: Schema.decodeSync(MachineId)(`ed25519:${"A".repeat(43)}`),
+        }),
+      ),
       Layer.provide(
         Layer.succeed(KernelProcess.KernelProcess, {
           info: Effect.succeed({ version: "0.0.0", pid: 1, startedAt: 0 }),

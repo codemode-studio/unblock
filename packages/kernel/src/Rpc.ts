@@ -1,9 +1,12 @@
 import { type Caller, fenced } from "@unblock/contracts/caller";
 import { CommandFenced } from "@unblock/contracts/command";
 import {
+  type CallerSummary,
   ConnectionBusy,
   CREDENTIAL_HEADER,
   CredentialInvalid,
+  PROTOCOL_VERSION,
+  ProtocolUnsupported,
   StopRefused,
 } from "@unblock/contracts/kernel";
 import { KernelRpcs } from "@unblock/contracts/rpc";
@@ -15,10 +18,12 @@ import * as RpcServer from "effect/rpc/RpcServer";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
-import { Commands, rank } from "./Commands.ts";
+import { capped, Commands, rank } from "./Commands.ts";
 import { Credentials } from "./Credentials.ts";
+import { Devices } from "./Devices.ts";
 import { ExtensionHost } from "./ExtensionHost.ts";
 import { KernelProcess } from "./KernelProcess.ts";
+import { MachineIdentity } from "./MachineIdentity.ts";
 import { Streams } from "./Streams.ts";
 
 /**
@@ -41,6 +46,21 @@ const narrowed = (ceiling: Caller, sent: Caller | undefined): Caller => {
   const asAgent = ceiling.who === "person" && sent.who === "agent";
   return { ...ceiling, level, ...(asAgent ? { who: "agent" } : {}) };
 };
+
+/** What `kernel.hello` says about a caller: never its thread, space or link's name. */
+const summaryOf = (caller: Caller): CallerSummary => ({
+  who: caller.who ?? "person",
+  level: caller.level,
+  ...(caller.device === undefined
+    ? {}
+    : {
+        device: {
+          id: caller.device,
+          kind: caller.origin?.link === caller.device ? "link" : "client",
+        },
+      }),
+  fenced: fenced(caller),
+});
 
 /**
  * Why `caller` may not stop the kernel, if it may not: only a person at full
@@ -120,6 +140,8 @@ const handlersFor = (transport: Caller, limits?: Limits) =>
       const streams = yield* Streams;
       const process = yield* KernelProcess;
       const credentials = yield* Credentials;
+      const devices = yield* Devices;
+      const { id: machine } = yield* MachineIdentity;
 
       /**
        * The most this request may do: the transport's caller, or on the local
@@ -136,6 +158,22 @@ const handlersFor = (transport: Caller, limits?: Limits) =>
       };
 
       return KernelRpcs.of({
+        "kernel.hello": ({ protocol, caller }, { headers }) =>
+          Effect.gen(function* () {
+            if (protocol !== PROTOCOL_VERSION) {
+              return yield* new ProtocolUnsupported({ kernel: PROTOCOL_VERSION, client: protocol });
+            }
+            const ceiling = yield* ceilingOf(headers);
+            const current = yield* capped(devices.linkLevelOf, narrowed(ceiling, caller));
+            const { version } = yield* process.info;
+            const name = yield* devices.name;
+            return {
+              protocol: PROTOCOL_VERSION,
+              version,
+              machine: { id: machine, ...(name === undefined ? {} : { name }) },
+              caller: summaryOf(current),
+            };
+          }),
         "command.list": (listing, { headers }) =>
           Effect.flatMap(ceilingOf(headers), (ceiling) =>
             commands.listFor(narrowed(ceiling, listing?.caller)),

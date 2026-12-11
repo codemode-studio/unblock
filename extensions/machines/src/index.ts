@@ -269,6 +269,12 @@ export default Extension.make({
       machine,
       Setting.get(Listen).pipe(Effect.provideContext(context)),
     );
+    yield* machine.provideName(
+      Setting.get(Name).pipe(
+        Effect.provideContext(context),
+        Effect.orElseSucceed(() => Name.default),
+      ),
+    );
     const prober = yield* Probe.make;
     const follow = listeners.follow;
 

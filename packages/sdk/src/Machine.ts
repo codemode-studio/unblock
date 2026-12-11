@@ -79,6 +79,13 @@ export class Machine extends Context.Service<
       address: ListenAddress,
       options?: { readonly route?: string },
     ) => Effect.Effect<{ readonly url: string }, MachineNotAllowed | ListenFailed, Scope.Scope>;
+    /**
+     * Tells the kernel how to read this machine's name, which `kernel.hello`
+     * gives every client, until the scope closes.
+     */
+    readonly provideName: (
+      name: Effect.Effect<string>,
+    ) => Effect.Effect<void, MachineNotAllowed, Scope.Scope>;
     readonly devices: Effect.Effect<
       ReadonlyArray<DeviceState>,
       MachineNotAllowed | DevicesUnavailable

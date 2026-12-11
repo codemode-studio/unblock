@@ -1,6 +1,8 @@
 import * as Schema from "effect/Schema";
 
-import { Caller } from "./caller.ts";
+import { AccessLevel, Caller, CallerKind } from "./caller.ts";
+import { DeviceId, MachineId } from "./key.ts";
+import { DeviceKind } from "./machine.ts";
 
 /** What `kernel.status` says about the process that runs the kernel. */
 export const KernelInfo = Schema.Struct({
@@ -10,6 +12,45 @@ export const KernelInfo = Schema.Struct({
   startedAt: Schema.Int,
 });
 export type KernelInfo = typeof KernelInfo.Type;
+
+/** The protocol this kernel speaks. A client sends its own in `kernel.hello`. */
+export const PROTOCOL_VERSION = 1;
+
+export const ClientHello = Schema.Struct({
+  protocol: Schema.Int,
+  caller: Schema.optional(Caller),
+});
+export type ClientHello = typeof ClientHello.Type;
+
+/** Who a connection acts as after the kernel's own rules, and nothing about where it runs. */
+export const CallerSummary = Schema.Struct({
+  who: CallerKind,
+  level: AccessLevel,
+  device: Schema.optional(Schema.Struct({ id: DeviceId, kind: DeviceKind })),
+  /** Work that came through a link below full access: it reaches only what accepts links. */
+  fenced: Schema.Boolean,
+});
+export type CallerSummary = typeof CallerSummary.Type;
+
+export const KernelHello = Schema.Struct({
+  protocol: Schema.Int,
+  version: Schema.String,
+  machine: Schema.Struct({ id: MachineId, name: Schema.optional(Schema.String) }),
+  caller: CallerSummary,
+});
+export type KernelHello = typeof KernelHello.Type;
+
+/** The client and the kernel speak different protocols; nothing else was answered. */
+export class ProtocolUnsupported extends Schema.TaggedError<ProtocolUnsupported>()(
+  "ProtocolUnsupported",
+  { kernel: Schema.Int, client: Schema.Int },
+) {
+  override get message() {
+    return this.client < this.kernel
+      ? `This client speaks protocol ${this.client} and the kernel ${this.kernel}. Update the client.`
+      : `This client speaks protocol ${this.client} and the kernel only ${this.kernel}. Update Unblock on the kernel's machine.`;
+  }
+}
 
 export const KernelStop = Schema.Struct({ caller: Schema.optional(Caller) });
 export type KernelStop = typeof KernelStop.Type;

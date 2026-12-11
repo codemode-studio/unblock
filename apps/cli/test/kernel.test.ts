@@ -1884,6 +1884,7 @@ describe("the command line", () => {
     const crashing = RpcServer.layer(KernelRpcs).pipe(
       Layer.provide(
         KernelRpcs.toLayer({
+          "kernel.hello": () => Effect.die(crash()),
           "command.list": () => Effect.die(crash()),
           "command.invoke": () => Effect.die(crash()),
           "stream.subscribe": () => Stream.die(crash()),
