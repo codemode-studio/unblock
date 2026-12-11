@@ -20,6 +20,7 @@ import * as Fiber from "effect/Fiber";
 import * as Stream from "effect/Stream";
 import { describe, expect, it } from "vite-plus/test";
 
+import { makeThreadLiveEventCoalescer } from "../orchestration-v2/ThreadLiveEventCoalescer.ts";
 import { withLiveTextDeltas } from "../orchestration-v2/ThreadStream.ts";
 import * as AssistantTextHub from "./AssistantTextHub.ts";
 
@@ -176,6 +177,7 @@ const answer = () => {
 interface Shown {
   readonly text: string;
   readonly streaming: boolean;
+  readonly phase?: string | undefined;
 }
 
 const client = () => {
@@ -193,6 +195,7 @@ const client = () => {
       );
     }
     records.set(key, {
+      ...record,
       text: record.text + delta.chunk,
       streaming: delta.done === true ? false : record.streaming,
     });
@@ -235,6 +238,7 @@ const client = () => {
       turnItem: records.get(`turn-item:${ITEM}`)?.text,
     }),
     streaming: () => records.get(`message:${MESSAGE}`)?.streaming,
+    item: () => records.get(`turn-item:${ITEM}`),
   };
 };
 
@@ -546,6 +550,71 @@ describe("live text on the thread stream", () => {
       cx.collect(plan.rewrites ? "rewrites" : "appends only");
     }).cover("a rewrite reached a client sent more live", 1),
   );
+});
+
+const finalPair = (finalItem: (item: OrchestrationV2TurnItem) => OrchestrationV2TurnItem) =>
+  Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const one = answer();
+        const events = (items: ReadonlyArray<Output>) =>
+          items.flatMap((item) => (item.kind === "event" ? [item] : []));
+        const coalescer = yield* makeThreadLiveEventCoalescer();
+        const pull = yield* Stream.toPull(coalescer.stream);
+        yield* coalescer.offerAll([...events(one.stored("A\n\n", true)), MARK]);
+        const streaming: Array<Output> = [];
+        while (!streaming.some((item) => item.kind === "synchronized")) {
+          streaming.push(...(yield* pull));
+        }
+        const [finalMessage, finalTurnItem] = events(one.stored("A\n\nB", false));
+        if (finalMessage === undefined || finalTurnItem?.event.type !== "turn-item.updated") {
+          throw new Error("Expected the final message and turn item");
+        }
+        yield* coalescer.offerAll([finalMessage]);
+        const waiting = yield* Effect.forkChild(pull, { startImmediately: true });
+        yield* coalescer.offerAll([
+          {
+            ...finalTurnItem,
+            event: { ...finalTurnItem.event, payload: finalItem(finalTurnItem.event.payload) },
+          },
+        ]);
+        const final = yield* Fiber.join(waiting);
+        const sent = yield* Stream.runCollect(
+          withLiveTextDeltas(Stream.fromArrays(streaming, [...final])),
+        );
+        const viewer = client();
+        viewer.apply(Array.from(sent));
+        return {
+          final: textDeltas(sent.slice(sent.findIndex((item) => item.kind === "synchronized") + 1)),
+          viewer,
+        };
+      }),
+    ),
+  );
+
+describe("the end of an answer on the thread stream", () => {
+  it("the final message waits for its turn item, and the two arrive as one delta", async () => {
+    const { final, viewer } = await finalPair((item) => item);
+    expect(final).toEqual([
+      { target: "message", offset: 3, chunk: "B", live: false, mirrored: true },
+    ]);
+    expect(viewer.text()).toEqual(both("A\n\nB"));
+    expect(viewer.item()).toMatchObject({ text: "A\n\nB", streaming: false });
+  });
+
+  it("a final turn item with a phase a delta cannot carry arrives whole, phase included", async () => {
+    const { final, viewer } = await finalPair((item) => ({ ...item, phase: "final_answer" }));
+    expect(final).toEqual([
+      { target: "message", offset: 3, chunk: "B", live: false, mirrored: false },
+      "event",
+    ]);
+    expect(viewer.text()).toEqual(both("A\n\nB"));
+    expect(viewer.item()).toMatchObject({
+      text: "A\n\nB",
+      streaming: false,
+      phase: "final_answer",
+    });
+  });
 });
 
 describe("AssistantTextHub", () => {

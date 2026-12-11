@@ -1249,7 +1249,11 @@ from the first:
   sequence number, then text deltas (an offset and a chunk).
 - **Assistant text** is delivered by paragraph by default: up to the last
   Markdown block boundary, at most one delivery per 400 ms, flushed after
-  800 ms idle. Updates to one item within 50 ms collapse into the latest.
+  800 ms idle. Updates to one item within 50 ms collapse into the latest,
+  and an answer's final message waits there for its turn item, so the final
+  chunk reaches a client once, as one delta for both. When the final item
+  carries what a delta cannot (Claude's `phase: "final_answer"`), the item
+  arrives whole and the message as a delta.
   Each delivery is kept in memory as its item's latest text in
   `AssistantTextHub` (`packages/orchestration/src/host/`), for the run
   attempt that delivered it, until the item's final snapshot or the end of

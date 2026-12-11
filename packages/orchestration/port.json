@@ -836,7 +836,8 @@
     {
       "upstream": "apps/server/src/orchestration-v2/ThreadLiveEventCoalescer.ts",
       "local": "src/orchestration-v2/ThreadLiveEventCoalescer.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169",
+      "patch": "An assistant message's final update coalesces under its streaming key like its streaming updates, so it waits in the window for its final turn item, both flush in one batch, and the thread stream's encoder sends the final chunk once, as one delta for the message and its item, instead of once for each."
     },
     {
       "upstream": "apps/server/src/orchestration-v2/ThreadManagementService.test.ts",
