@@ -184,6 +184,10 @@ const handlersFor = (transport: Caller, limits?: Limits) =>
           );
           return limits === undefined ? invoked : queued(limits, invoked);
         },
+        "stream.list": (listing, { headers }) =>
+          Effect.flatMap(ceilingOf(headers), (ceiling) =>
+            streams.listFor(narrowed(ceiling, listing?.caller)),
+          ),
         "stream.subscribe": ({ caller, ...subscription }, { headers }) => {
           const stream = Stream.unwrap(
             Effect.map(ceilingOf(headers), (ceiling) =>

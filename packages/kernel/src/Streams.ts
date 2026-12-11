@@ -1,5 +1,6 @@
 import { type Caller, fenced } from "@unblock/contracts/caller";
 import {
+  type StreamDescriptor,
   type StreamError,
   type StreamItem,
   StreamNotAllowed,
@@ -12,12 +13,14 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as EffectStream from "effect/Stream";
 
-import { capped, needs, rank } from "./Commands.ts";
+import { capped, listedFor, needs, rank } from "./Commands.ts";
 import { Devices } from "./Devices.ts";
 
 export class Streams extends Context.Service<
   Streams,
   {
+    /** The streams `caller` may see, listed as `Commands.listFor` lists commands. */
+    readonly listFor: (caller: Caller) => Effect.Effect<ReadonlyArray<StreamDescriptor>>;
     readonly subscribe: (
       subscription: StreamSubscription,
       caller: Caller,
@@ -31,7 +34,12 @@ export const layer = Layer.effect(
     const registry = yield* Registry;
     const devices = yield* Devices;
 
+    const list = Effect.map(registry.contributions(Stream.point), (all) =>
+      all.map((contribution) => contribution.descriptor),
+    );
+
     return Streams.of({
+      listFor: (sent) => listedFor(devices.linkLevelOf, sent, list),
       subscribe: ({ id, input, after }, sent) =>
         EffectStream.unwrap(
           Effect.gen(function* () {

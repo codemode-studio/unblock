@@ -214,7 +214,10 @@ const runCommand = Command.make("run", {
 
 const watchCommand = Command.make("watch", {
   id: Argument.String("stream").pipe(
-    Argument.withDescription("A stream id, such as settings.changes."),
+    Argument.withDescription(
+      "A stream id, such as settings.changes. Without one, lists the streams you may watch.",
+    ),
+    Argument.optional,
   ),
   input: Flag.String("input").pipe(
     Flag.withDescription("The stream's input as JSON."),
@@ -231,10 +234,17 @@ const watchCommand = Command.make("watch", {
   ),
   Command.withHandler(({ id, input, after, machine }) =>
     Effect.gen(function* () {
-      const parsed = yield* parseInput(input);
       const kernel = yield* KernelClient.KernelClient;
+      if (Option.isNone(id)) {
+        const streams = yield* kernel["stream.list"]();
+        for (const stream of streams.toSorted((a, b) => a.id.localeCompare(b.id))) {
+          yield* Console.log(oneLine(`${stream.id}  ${stream.title}`));
+        }
+        return;
+      }
+      const parsed = yield* parseInput(input);
       yield* kernel["stream.subscribe"]({
-        id,
+        id: id.value,
         input: parsed,
         ...(Option.isSome(after) ? { after: after.value } : {}),
       }).pipe(Stream.runForEach((item) => Console.log(printable(JSON.stringify(item)))));

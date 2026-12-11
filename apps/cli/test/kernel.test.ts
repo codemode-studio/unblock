@@ -1886,6 +1886,7 @@ describe("the command line", () => {
         KernelRpcs.toLayer({
           "kernel.hello": () => Effect.die(crash()),
           "command.list": () => Effect.die(crash()),
+          "stream.list": () => Effect.die(crash()),
           "command.invoke": () => Effect.die(crash()),
           "stream.subscribe": () => Stream.die(crash()),
           "extension.list": () => Effect.die(crash()),

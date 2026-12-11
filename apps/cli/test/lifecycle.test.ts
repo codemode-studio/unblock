@@ -191,6 +191,7 @@ export default Extension.make({
       extensions: { active: ReadonlyArray<string> };
     };
     const line = await un(home, "status");
+    const streams = await un(home, "watch");
     const hello = await run(home, KernelClient.hello());
     const stopped = await un(home, "stop");
     const unloadedBeforeStopReturned = NodeFS.existsSync(unloaded);
@@ -209,6 +210,9 @@ export default Extension.make({
         protocol: report.protocol,
         caller: report.caller,
         line: line.stdout.includes(", protocol 1, as person at full-access, "),
+        settingsStream: streams.stdout
+          .split("\n")
+          .some((each) => each.startsWith("settings.changes  ")),
       },
       machineName: hello.machine.name,
       stopped: stopped.code,
@@ -232,6 +236,7 @@ export default Extension.make({
         protocol: 1,
         caller: { who: "person", level: "full-access", fenced: false },
         line: true,
+        settingsStream: true,
       },
       machineName: NodeOS.hostname(),
       stopped: 0,

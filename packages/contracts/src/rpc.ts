@@ -22,7 +22,9 @@ import {
   ProtocolUnsupported,
   StopRefused,
 } from "./kernel.ts";
-import { StreamError, StreamItem, StreamSubscription } from "./stream.ts";
+import { StreamDescriptor, StreamError, StreamItem, StreamSubscription } from "./stream.ts";
+
+const Listing = Schema.Union([Schema.Struct({ caller: Schema.optional(Caller) }), Schema.Void]);
 
 export class KernelRpcs extends RpcGroup.make(
   Rpc.make("kernel.hello", {
@@ -31,7 +33,7 @@ export class KernelRpcs extends RpcGroup.make(
     error: Schema.Union([ProtocolUnsupported, LinkGone, CredentialInvalid]),
   }),
   Rpc.make("command.list", {
-    payload: Schema.Union([Schema.Struct({ caller: Schema.optional(Caller) }), Schema.Void]),
+    payload: Listing,
     success: Schema.Array(CommandDescriptor),
     error: CredentialInvalid,
   }),
@@ -39,6 +41,11 @@ export class KernelRpcs extends RpcGroup.make(
     payload: CommandInvocation,
     success: Schema.Unknown,
     error: Schema.Union([CommandError, ConnectionBusy, CredentialInvalid]),
+  }),
+  Rpc.make("stream.list", {
+    payload: Listing,
+    success: Schema.Array(StreamDescriptor),
+    error: CredentialInvalid,
   }),
   Rpc.make("stream.subscribe", {
     payload: StreamSubscription,

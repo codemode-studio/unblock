@@ -53,6 +53,33 @@ export const capped = Effect.fnUntraced(function* (
   return most === caller.level ? caller : { ...caller, level: most };
 });
 
+/**
+ * What `sent` may see of `all` at its link's level now: a fenced caller sees
+ * only what accepts links and its level reaches, and one whose link is gone
+ * sees nothing. `command.list` and `stream.list` both list through it.
+ */
+export const listedFor = <
+  D extends { readonly access: CommandAccess; readonly acceptsLinks?: boolean | undefined },
+>(
+  linkLevelOf: Devices["Service"]["linkLevelOf"],
+  sent: Caller,
+  all: Effect.Effect<ReadonlyArray<D>>,
+) =>
+  capped(linkLevelOf, sent).pipe(
+    Effect.flatMap((caller) =>
+      fenced(caller)
+        ? Effect.map(all, (each) =>
+            each.filter(
+              (descriptor) =>
+                descriptor.acceptsLinks === true &&
+                rank(caller.level) >= rank(needs[descriptor.access]),
+            ),
+          )
+        : all,
+    ),
+    Effect.catchTag("LinkGone", () => Effect.succeed([])),
+  );
+
 /** Who a log line is about: never what they sent or got back. */
 const callerAnnotations = (caller: Caller) => ({
   caller: caller.who ?? "person",
@@ -150,21 +177,7 @@ export const layer = Layer.effect(
 
     return Commands.of({
       list,
-      listFor: (sent) =>
-        capped(devices.linkLevelOf, sent).pipe(
-          Effect.flatMap((caller) =>
-            fenced(caller)
-              ? Effect.map(list, (all) =>
-                  all.filter(
-                    (command) =>
-                      command.acceptsLinks === true &&
-                      rank(caller.level) >= rank(needs[command.access]),
-                  ),
-                )
-              : list,
-          ),
-          Effect.catchTag("LinkGone", () => Effect.succeed([])),
-        ),
+      listFor: (sent) => listedFor(devices.linkLevelOf, sent, list),
       invoke: (id, input, caller) => logged(id, caller, invoke(id, input, caller)),
     });
   }),

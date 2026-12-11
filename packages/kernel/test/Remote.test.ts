@@ -125,7 +125,23 @@ const ticks = SdkStream.make("echo.ticks", {
   access: "read",
 });
 
-/** Registers echo's commands and stream for the rest of the test. */
+const shared = SdkStream.make("echo.shared", {
+  title: "Shared",
+  input: Schema.Struct({ from: Schema.optional(Schema.String) }),
+  item: Schema.String,
+  access: "read",
+  acceptsLinks: true,
+});
+
+const danger = SdkStream.make("echo.danger", {
+  title: "Danger",
+  input: Schema.Struct({}),
+  item: Schema.String,
+  access: "destructive",
+  acceptsLinks: true,
+});
+
+/** Registers echo's commands and streams for the rest of the test. */
 const registerEcho = Effect.gen(function* () {
   const registry = yield* SdkRegistry;
   yield* Effect.gen(function* () {
@@ -143,6 +159,8 @@ const registerEcho = Effect.gen(function* () {
     yield* SdkStream.handle(ticks, () =>
       Stream.concat(Stream.succeed({ sequence: 1, item: 1 }), Stream.never),
     );
+    yield* SdkStream.handle(shared, () => Stream.never);
+    yield* SdkStream.handle(danger, () => Stream.never);
   }).pipe(
     Effect.provideService(ExtensionContext, { id: echo, manifest: { name: "echo", version: "1" } }),
     Effect.provideService(SdkRegistry, Registry.forExtension(registry, echo)),
@@ -221,6 +239,9 @@ const connect = (open: Open | string, key = newKey()) =>
       }),
     };
   });
+
+const ids = (listing: { readonly streams: ReadonlyArray<{ readonly id: string }> }) =>
+  listing.streams.map((stream) => stream.id).toSorted();
 
 /** A client of the kernel as the Unix socket serves it: the local user at full access. */
 const local = Effect.gen(function* () {
@@ -541,6 +562,51 @@ describe("Remote", () => {
       "This client speaks protocol 2 and the kernel only 1. Update Unblock on the kernel's machine.",
     );
     expect(result.fencedStatus).toBe("CommandFenced");
+  });
+
+  it("lists the streams a caller may subscribe to, held to what command.list shows it", async () => {
+    const result = await run(
+      Effect.gen(function* () {
+        const listed = Effect.fnUntraced(function* (
+          level: Caller["level"],
+          kind: "client" | "link",
+          caller?: Caller,
+        ) {
+          const connection = yield* redeemAt(level, { kind });
+          yield* connection.reply();
+          const client = yield* connection.client;
+          const payload = caller === undefined ? undefined : { caller };
+          return {
+            streams: yield* client["stream.list"](payload),
+            commands: (yield* client["command.list"](payload)).map((command) => command.id),
+          };
+        });
+        return {
+          readOnly: yield* listed("read-only", "client"),
+          fenced: yield* listed("auto-accept-edits", "link"),
+          full: yield* listed("full-access", "link"),
+          fullSentNarrower: yield* listed("full-access", "link", { level: "auto" }),
+        };
+      }),
+    );
+
+    const all = ["echo.danger", "echo.shared", "echo.ticks"];
+    expect(ids(result.readOnly)).toEqual(all);
+    expect(result.readOnly.commands.toSorted()).toEqual(["echo.caller", "echo.hold", "echo.write"]);
+    expect(ids(result.full)).toEqual(all);
+    expect(result.fenced.streams).toEqual([
+      {
+        id: "echo.shared",
+        extensionId: "echo",
+        title: "Shared",
+        input: expect.objectContaining({ type: "object" }),
+        item: expect.objectContaining({ type: "string" }),
+        access: "read",
+        acceptsLinks: true,
+      },
+    ]);
+    expect(result.fenced.commands).toEqual([]);
+    expect(ids(result.fullSentNarrower)).toEqual(["echo.shared"]);
   });
 
   it("lets a key leave, ending its other connections, and tells an unpaired key so", async () => {
