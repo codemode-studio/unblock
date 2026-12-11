@@ -747,7 +747,10 @@ every feature interleaved, so none can be cut down without editing it in
 dozens of places. They are ported whole, and what we have not built (forks,
 delegation, pull requests) is simply not exposed as commands. The Git driver
 is ported the same way: status, review diffs, commit and push sit in its files
-unreachable from any command.
+unreachable from any command. So is upstream's archive: `thread.archive`,
+`thread.unarchive`, `archivedAt`, the `archive` shell location and the
+snapshot's `archivedThreads` remain in the ported contracts, unreached,
+because nothing of ours dispatches them.
 
 **A ported file starts as upstream's file plus a header, and may then be
 changed.** Staying close to upstream keeps its fixes cheap to carry over, but
@@ -845,7 +848,7 @@ Upstream's own tests for the ported files run beside it.
 - `extensions/threads` runs the orchestrator in its own data folder and
   defines `threads/provider`. Its commands are `threads.create`, `send`,
   `interrupt`, `respond`, `list`, `read`, `get`, `providers`, `diff`,
-  `rollback`, `archive`, `unarchive`, `delete`, `worktrees` and
+  `rollback`, `settle`, `unsettle`, `delete`, `worktrees` and
   `removeWorktree`; its streams are `threads.shell` and
   `threads.thread`, served through the ported stream and wire modules, with
   sequences that survive a restart. `un watch <stream>` prints any stream in
@@ -931,45 +934,58 @@ Upstream's own tests for the ported files run beside it.
   `refs/un/`; `threads.diff` reads a turn's patch or the thread's since it
   started, `threads.rollback` restores a turn's files and rewinds the
   conversation, refused for a thread in its project folder, and
-  `threads.removeWorktree` removes the worktree, its branch when merged, and
-  its checkpoint refs, and says how many refs it removed. A rollback keeps
+  `threads.delete` removes the worktree, its branch and its checkpoint refs
+  with the thread, and says how many refs it removed. A rollback keeps
   what the worktree held just before it under the thread's `before-rollback`
   ref, which its output names and the next rollback replaces, and
   `threads.rollback` with turn `beforeRollback` puts those files back,
   keeping what it replaces in the same ref. Both commands are refused while a
   run of the thread is unfinished and to the thread's own agent; removal is
-  refused while the worktree has uncommitted changes or commits on no branch,
-  unless `discardChanges` says to drop them, and while another thread works
-  in it or in a folder inside it, or is being started there: from before its
-  worktree is made until its thread is recorded, `ThreadWorkspaces` counts
-  its folders as in use, which one kernel per home makes exact. Files Git
+  refused while the worktree has uncommitted changes, or it or the `un/…`
+  branch removal deletes has commits that no other local branch and no
+  remote-tracking ref has, unless `discardChanges` says to drop them. A
+  worktree stays while another thread works in it or in a folder inside it,
+  or is being started there: from before its worktree is made until its
+  thread is recorded, `ThreadWorkspaces` counts its folders as in use, which
+  one kernel per home makes exact. Files Git
   ignores, such as `node_modules` and `.env`, are deleted with the worktree
   without `discardChanges`, as `git worktree remove` does; the result's
   `ignoredFiles` counts them and names the first. A refusal from Git itself,
   such as a locked worktree, reaches the caller with Git's reason. Reading is by level, acting is own-thread:
   any caller at `read` can read any thread's diff, as with `threads.read`.
-- `threads.archive` and `threads.unarchive` dispatch upstream's commands;
-  archiving is refused while a run is unfinished, as upstream's app refuses
-  it while the agent is active, and `threads.list` with `archived` lists the
-  archived threads instead of the active ones. `threads.delete` deletes the
-  thread and its checkpoint refs and, like upstream, cancels a run in
-  progress. Its worktree and branch stay, and the result says how to remove
-  them, unless `removeWorktree` asks; then the refusals of
-  `threads.removeWorktree` are checked before anything is deleted, the
-  thread's checkpoint refs are listed again once it is deleted, and a
-  worktree another thread, archived or not, works in, or holds the project
-  folder of, stays, as upstream's `getOrphanedWorktreePathForThread` decides.
+- `threads.settle` and `threads.unsettle` dispatch upstream's
+  `thread.settle` and `thread.unsettle`, and upstream's refusals reach the
+  caller as they are: a thread is not settled while it runs, has a queued
+  message or waits on an approval or question. `threads.list` lists the
+  threads that are not settled, by upstream's rule (`settledOverride` is
+  `settled` or `settledAt` is set), and with `settled` the settled ones;
+  `threads.read` says `settled`, and `threads.get` and `threads.shell` carry
+  upstream's fields.
+- `threads.delete` deletes the thread for good with what it created. Upstream
+  deletes its subagent threads and side chats with it; then the worktree
+  Unblock made for it is removed, files Git ignores included, with its
+  `un/…` branch and its checkpoint refs. Every refusal is checked before
+  anything is deleted: a run in that worktree that has not finished, and the
+  work removal would lose, as above, unless `discardChanges`. Upstream keeps
+  the branch; we delete it, but only a branch Unblock named for the thread,
+  never one the user made, never the checkout of a thread that works in its
+  project folder (whose run delete stops, as upstream does), and never a
+  remote branch. A worktree another surviving thread works in, or holds the
+  project folder of, stays with its branch, as upstream's
+  `getOrphanedWorktreePathForThread` decides, and the result says so.
   Neither a thread's own agent nor a caller below the thread's access mode
-  can archive or delete it.
+  can settle or delete it.
 - `threads.worktrees` lists every folder in the worktrees folder with its
   repository, branch, the threads that work in it, whether it has uncommitted
   changes, and how many commits no other branch has. `unused` follows
   upstream's orphan report: no thread uses it or is being started in it, and
   the folder has not changed for an hour. Nothing removes one on its own:
-  `threads.removeWorktree` with a `path` instead of a `threadId` removes one
-  no thread uses, after resolving links, only when it is a folder in the
+  `threads.removeWorktree` with its `path` removes one no thread uses, and
+  its `un/…` branch, after resolving links, only when it is a folder in the
   worktrees folder and a registered worktree of its repository, with the
-  same refusals and no wait for that hour. Only a caller without a thread,
+  same refusals and no wait for that hour. Such a worktree is left when the
+  last thread that kept a shared worktree goes, or a removal after a delete
+  failed. Only a caller without a thread,
   the person or `un mcp`, removes by path, at the command's `destructive`
   level; a thread's agent never does. The worker process that empties a
   removed worktree refuses any path that is not absolute and normalized or
@@ -1016,7 +1032,9 @@ Two streams, as in T3 Code (`orchestration.subscribeShell` and
   replays a short gap (128 events or 1 MiB for a thread) and sends a fresh
   snapshot for a longer one. A delta that does not fit forces a snapshot.
 - **Where a thread sits in the sidebar** follows T3 Code: pinned, active,
-  working, snoozed or settled. A thread that needs the user returns to active.
+  working, snoozed or settled. There is no archive: a thread is kept, settled
+  when done, or deleted for good with its worktree and branch. A thread that
+  needs the user returns to active.
   Snooze lasts until a time, and ends early when the thread needs an answer or
   fails. A thread settles by hand, after seven idle days, or when its pull
   request merges or closes.
@@ -1146,8 +1164,8 @@ serves the worktree and checkpoint commands.
 - **Cleanup** is the user's rule: after the pull request merges, after days
   idle, or when the thread is deleted. A worktree with uncommitted or unpushed
   work, or one another thread uses, is kept. So far only the last is built,
-  as `threads.delete` with `removeWorktree`; `threads.worktrees` shows what
-  is left and `threads.removeWorktree` takes a path to remove it.
+  as `threads.delete`; `threads.worktrees` shows what is left and
+  `threads.removeWorktree` takes a path to remove it.
 - **The user's git stays theirs.** Commits, pushes and worktree creation use
   the user's own git config, author, keys, credential helper and hooks, and
   Unblock never writes their global or system config. Unblock's own bookkeeping,
@@ -1652,7 +1670,7 @@ Later it carries delegation and handoff.
   with `workspace: folder` or `fromRemote`, and never at an access mode
   above its level. Any caller with an origin stamps the threads it creates,
   removes no worktree by path, and is refused a ninth thread with a run in
-  progress and a thirty-third thread per link that still exists, archived
+  progress and a thirty-third thread per link that still exists, settled
   or not, so a link below `auto`, which can't delete what it made, can't
   fill the disk. A command's refusal reaches A as a
   failure there, so `threads`' refusals name "the machine this ran on" and
@@ -1987,7 +2005,7 @@ builds.
   - notifications while the app is open.
 - **After that, in this order,** each already a command and a stream, so each
   is a screen and no kernel work: pull requests and issues; changes and
-  files; settling, snoozing and archiving; usage; automations; settings;
+  files; settling and snoozing; usage; automations; settings;
   terminal; the browser and device previews. That is T3 Code's phone app.
 - **Push is added later.** Apple and Google only deliver a push from a server
   holding the app's credentials, which a user's kernel cannot hold; T3 Code
@@ -2331,7 +2349,8 @@ must not be empty.
   its thread contract; then the agents' own histories (Claude Code, Codex),
   Monocode and OpenCode.
 - **What comes over:** projects, threads with their titles, models, messages,
-  attachments and pinned or archived state, favorite models and MCP servers
+  attachments and pinned or settled state, an archived thread coming over
+  settled, favorite models and MCP servers
   where they map, and scheduled work as automations that stay off until the
   user has looked at them.
 - **What does not:** live agent sessions, tool activity and checkpoints, as in
