@@ -89,7 +89,7 @@ const Unsnooze = lifecycleCommand("threads.unsnooze", {
 const Rename = lifecycleCommand("threads.rename", {
   title: "Rename a thread",
   description:
-    "Gives a thread a new title, which a generated title never replaces. With regenerate true and no title, an agent writes a new title from the conversation instead.",
+    "Gives a thread a new title, which a generated title never replaces. With regenerate true and no title, an agent writes a new title from the conversation instead; work from a link can't regenerate.",
   input: Schema.Struct({
     threadId: ThreadId,
     title: Schema.optional(TrimmedNonEmptyString),
@@ -130,7 +130,11 @@ export const register = Effect.fnUntraced(function* ({ mayDrive, dispatch }: Dri
       readonly notByOwnAgent?: string;
       readonly personOnly?: boolean;
     },
-    upstream: (input: Input, commandId: CommandId) => Effect.Effect<Upstream, Command.Failure>,
+    upstream: (
+      input: Input,
+      commandId: CommandId,
+      caller: Caller,
+    ) => Effect.Effect<Upstream, Command.Failure>,
   ) =>
     Command.handle(command, (input, caller) =>
       Effect.gen(function* () {
@@ -139,7 +143,7 @@ export const register = Effect.fnUntraced(function* ({ mayDrive, dispatch }: Dri
           yield* notOwnAgent(caller, input.threadId, rule.notByOwnAgent);
         }
         yield* mayDrive(caller, input.threadId, rule.doing);
-        return yield* dispatch(yield* upstream(input, CommandId.make(newId("command"))));
+        return yield* dispatch(yield* upstream(input, CommandId.make(newId("command")), caller));
       }),
     );
   yield* change(
@@ -189,17 +193,24 @@ export const register = Effect.fnUntraced(function* ({ mayDrive, dispatch }: Dri
     ({ threadId }, commandId) =>
       Effect.succeed({ type: "thread.unsnooze", commandId, threadId, reason: "user" }),
   );
-  yield* change(Rename, { doing: "renaming it" }, ({ threadId, title, regenerate }, commandId) =>
-    title !== undefined && regenerate === undefined
-      ? Effect.succeed({ type: "thread.metadata.update", commandId, threadId, title })
-      : title === undefined && regenerate === true
-        ? Effect.succeed({
-            type: "thread.metadata.update",
-            commandId,
-            threadId,
-            regenerateTitle: true,
-          })
-        : refuse("Give threads.rename a title, or regenerate true to have an agent write one."),
+  yield* change(
+    Rename,
+    { doing: "renaming it" },
+    ({ threadId, title, regenerate }, commandId, caller) =>
+      title !== undefined && regenerate === undefined
+        ? Effect.succeed({ type: "thread.metadata.update", commandId, threadId, title })
+        : title === undefined && regenerate === true
+          ? caller.origin === undefined
+            ? Effect.succeed({
+                type: "thread.metadata.update",
+                commandId,
+                threadId,
+                regenerateTitle: true,
+              })
+            : refuse(
+                "Work from a link can't have a title regenerated; the owner of the machine this ran on can regenerate it.",
+              )
+          : refuse("Give threads.rename a title, or regenerate true to have an agent write one."),
   );
   yield* change(Visit, { doing: "marking it read", personOnly: true }, ({ threadId }, commandId) =>
     Effect.map(DateTime.now, (now) => ({

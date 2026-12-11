@@ -1084,7 +1084,8 @@ Upstream's own tests for the ported files run beside it.
   renames is dropped. `threads.rename` with `regenerate: true` and no title
   dispatches upstream's `regenerateTitle`, which writes a new one from the
   whole conversation and replaces even the user's; a failure lands in the
-  shell's `lastTitleRegeneration`. Each change reaches `threads.shell`,
+  shell's `lastTitleRegeneration`. Each regeneration is a model call on the
+  owner's account, so work from a link, at any level, is refused it. Each change reaches `threads.shell`,
   `threads.sidebar`, `threads.list` and `threads.read`.
 - `agent-claude` writes text with upstream's `ClaudeTextGeneration`: the
   user's `claude -p` on upstream's small title model (Haiku), with no tools,

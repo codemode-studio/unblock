@@ -378,6 +378,9 @@ describe("work from a link", () => {
     },
   );
 
+  const regenerateRefused =
+    "Work from a link can't have a title regenerated; the owner of the machine this ran on can regenerate it.";
+
   it(
     "stamps the threads a link starts at any level and the threads their agents start, which no input sets or clears, and a full-access link still removes no worktree by its path",
     SLOW,
@@ -447,6 +450,16 @@ describe("work from a link", () => {
             byPath: yield* why(
               link.call("threads.removeWorktree", { path: NodePath.join(home, "anything") }),
             ),
+            regenerate: yield* why(
+              link.call("threads.rename", { threadId: full, regenerate: true }),
+            ),
+            regenerateBelow: yield* why(
+              link.call(
+                "threads.rename",
+                { threadId: below, regenerate: true },
+                "auto-accept-edits",
+              ),
+            ),
           };
         }),
       );
@@ -463,6 +476,8 @@ describe("work from a link", () => {
         seesOwn: true,
         byPath:
           "Work that came through a link can't remove a worktree by its path; deleting a thread it started removes that thread's worktree.",
+        regenerate: regenerateRefused,
+        regenerateBelow: regenerateRefused,
       });
     },
   );
