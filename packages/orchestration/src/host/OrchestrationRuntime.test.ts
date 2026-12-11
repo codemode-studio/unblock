@@ -27,6 +27,7 @@ import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { TestClock } from "effect/testing";
+import * as Tracer from "effect/Tracer";
 
 import { CodexProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/CodexAdapterV2.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
@@ -93,7 +94,10 @@ const withRuntime = <A, E>(
   ) => Effect.Effect<
     A,
     E,
-    Orchestrator.OrchestratorV2 | ThreadSettlementService.ThreadSettlementServiceV2 | Scope.Scope
+    | Orchestrator.OrchestratorV2
+    | ThreadSettlementService.ThreadSettlementServiceV2
+    | FileSystem.FileSystem
+    | Scope.Scope
   >,
   options: {
     readonly title?: string;
@@ -656,6 +660,87 @@ it.effect(
         }),
       { settings: Effect.succeed(settleAfter(1)) },
     ),
+);
+
+it.effect("settling by hand or by itself never runs the project's settle script", () =>
+  Effect.gen(function* () {
+    const scriptsDone = yield* Queue.unbounded<void>();
+    const tracer = Tracer.make({
+      span: (options) => {
+        const span = new Tracer.NativeSpan(options);
+        if (options.name !== "ThreadSettlementServiceV2.runSettleScript") return span;
+        const end = span.end.bind(span);
+        span.end = (endTime, exit) => {
+          end(endTime, exit);
+          Queue.offerUnsafe(scriptsDone, undefined);
+        };
+        return span;
+      },
+    });
+    const marker = "settle-script-ran";
+    yield* withRuntime(
+      (_provider, thread) =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const { projectId, worktreePath } = (yield* orchestrator.getThreadProjection(threadId))
+            .thread;
+          assert.isNotNull(worktreePath);
+          const autoWorktree = `${worktreePath}/auto`;
+          yield* fs.makeDirectory(autoWorktree);
+          const auto = ThreadId.make("thread:auto");
+          const autoEvents = yield* streamOf(auto);
+          yield* dispatch({
+            type: "thread.create",
+            commandId: CommandId.make("create:auto"),
+            threadId: auto,
+            projectId,
+            title: "Auto",
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: autoWorktree,
+            createdBy: "user",
+            creationSource: "web",
+          });
+
+          yield* dispatch({
+            type: "thread.settle",
+            commandId: CommandId.make("settle"),
+            threadId,
+          });
+          yield* thread.until("thread.settled");
+          yield* Queue.take(scriptsDone);
+          yield* idleFor;
+          yield* autoEvents.until("thread.settled");
+          yield* Queue.take(scriptsDone);
+
+          for (const [id, folder] of [
+            [threadId, worktreePath],
+            [auto, autoWorktree],
+          ] as const) {
+            assert.strictEqual(yield* settledOverride(id), "settled", id);
+            assert.isFalse(yield* fs.exists(`${folder}/${marker}`), id);
+          }
+        }),
+      {
+        settings: Effect.succeed({
+          ...settleAfter(1),
+          defaultProjectScripts: [
+            {
+              id: "clean",
+              name: "Clean",
+              command: `touch ${marker}`,
+              icon: "build",
+              runOnWorktreeCreate: false,
+              runOnSettle: true,
+            },
+          ],
+        }),
+      },
+    ).pipe(Effect.withTracer(tracer));
+  }),
 );
 
 it.effect("with the setting off nothing settles, and turning it on settles without a restart", () =>
