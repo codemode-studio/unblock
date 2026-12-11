@@ -20,7 +20,6 @@ import * as ProviderAdapter from "@unblock/provider-core/server/ProviderAdapter"
 import { buildRuntimeInstructions } from "@unblock/provider-core/server/runtimeInstructions";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import * as Latch from "effect/Latch";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 
@@ -54,7 +53,7 @@ export interface ScriptedTurn {
   readonly ignoreInterrupts: Effect.Effect<void>;
   /** Fails the session's event stream, as a provider runtime that dies. */
   readonly crash: Effect.Effect<void>;
-  /** From now on the session's events wait on their way to Unblock until `releaseEvents`. */
+  /** From now on the session's events wait to be sent until `releaseEvents`. */
   readonly holdEvents: Effect.Effect<void>;
   readonly releaseEvents: Effect.Effect<void>;
 }
@@ -92,11 +91,16 @@ export const make = Effect.fn("ScriptedProvider.make")(function* (options: {
           AdapterEvent,
           ProviderAdapter.ProviderAdapterEventStreamError
         >();
-        const emit = (event: AdapterEvent) => Queue.offer(events, event).pipe(Effect.asVoid);
+        let heldEvents: Array<AdapterEvent> | undefined;
+        const emit = (event: AdapterEvent) =>
+          Effect.suspend(() => {
+            if (heldEvents === undefined) return Queue.offer(events, event).pipe(Effect.asVoid);
+            heldEvents.push(event);
+            return Effect.void;
+          });
         const sessionNow = yield* DateTime.now;
         const running = new Map<ProviderTurnId, TurnInput>();
         const ignoringInterrupts = new Set<ProviderTurnId>();
-        const eventsFlow = yield* Latch.make(true);
 
         const turnUpdated = (turn: TurnInput, status: "running" | "completed" | "interrupted") =>
           Effect.gen(function* () {
@@ -329,8 +333,14 @@ export const make = Effect.fn("ScriptedProvider.make")(function* (options: {
                 cause: "The scripted runtime crashed.",
               }),
             ).pipe(Effect.asVoid),
-            holdEvents: Latch.close(eventsFlow).pipe(Effect.asVoid),
-            releaseEvents: Latch.open(eventsFlow).pipe(Effect.asVoid),
+            holdEvents: Effect.sync(() => {
+              heldEvents ??= [];
+            }),
+            releaseEvents: Effect.suspend(() => {
+              const held = heldEvents ?? [];
+              heldEvents = undefined;
+              return Queue.offerAll(events, held).pipe(Effect.asVoid);
+            }),
           };
         };
 
@@ -368,7 +378,7 @@ export const make = Effect.fn("ScriptedProvider.make")(function* (options: {
             updatedAt: sessionNow,
             lastError: null,
           },
-          events: Stream.fromQueue(events).pipe(Stream.tap(() => eventsFlow.await)),
+          events: Stream.fromQueue(events),
           ensureThread: ({ threadId }) => Effect.succeed(providerThreadFor(threadId)),
           resumeThread: ({ providerThread }) => Effect.succeed(providerThread),
           startTurn: (turn) =>
