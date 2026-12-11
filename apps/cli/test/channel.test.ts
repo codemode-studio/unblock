@@ -472,6 +472,12 @@ describe("the listener", () => {
     const devicesFile = NodePath.join(home, "access", "devices.json");
     const kernel = Kernel.Remote.layer.pipe(
       Layer.provideMerge(Layer.mergeAll(Kernel.Commands.layer, Kernel.Streams.layer)),
+      Layer.provideMerge(
+        Layer.succeed(
+          Kernel.Credentials.Credentials,
+          Kernel.Credentials.make("http://127.0.0.1:0/mcp"),
+        ),
+      ),
       Layer.provideMerge(Kernel.Devices.layer),
       Layer.provideMerge(Kernel.Registry.layer),
       Layer.provideMerge(

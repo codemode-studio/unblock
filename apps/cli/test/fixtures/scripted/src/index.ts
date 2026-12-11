@@ -80,6 +80,7 @@ export default Extension.make({
           extraRoots: Schema.Array(Schema.String),
           instructions: Schema.String,
           mcp: Schema.optional(Schema.Struct({ url: Schema.String, authorization: Schema.String })),
+          environment: Schema.Record(Schema.String, Schema.String),
         }),
       ),
       () =>
@@ -96,6 +97,7 @@ export default Extension.make({
             ...(turn.mcp === undefined
               ? {}
               : { mcp: { url: turn.mcp.endpoint, authorization: turn.mcp.authorizationHeader } }),
+            environment: { ...turn.mcp?.agentDeviceEnvironment },
           };
         }),
     );

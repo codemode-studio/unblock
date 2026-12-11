@@ -14,6 +14,7 @@ import type * as Socket from "effect/socket/Socket";
 import * as SocketServer from "effect/socket/SocketServer";
 
 import { Commands } from "./Commands.ts";
+import { Credentials } from "./Credentials.ts";
 import { Devices, refused } from "./Devices.ts";
 import { ExtensionHost } from "./ExtensionHost.ts";
 import { KernelProcess } from "./KernelProcess.ts";
@@ -139,12 +140,13 @@ export const layer = Layer.effectDiscard(
       Devices,
       MachineIdentity,
       Commands,
+      Credentials,
       Streams,
       ExtensionHost,
       KernelProcess,
     )(
       yield* Effect.context<
-        Devices | MachineIdentity | Commands | Streams | ExtensionHost | KernelProcess
+        Devices | MachineIdentity | Commands | Credentials | Streams | ExtensionHost | KernelProcess
       >(),
     );
     yield* devices.serveWith((connection) =>

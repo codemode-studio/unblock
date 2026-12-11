@@ -308,6 +308,7 @@ const nextTurn = invoke<{
   extraRoots: ReadonlyArray<string>;
   instructions: string;
   mcp?: { url: string; authorization: string };
+  environment: Record<string, string>;
 }>("scripted.next-turn", {});
 const complete = (turn: number) => invoke("scripted.complete", { turn });
 
@@ -1226,6 +1227,83 @@ describe("the threads extension", () => {
         },
         names: true,
         unserved: [],
+      });
+    },
+  );
+
+  it(
+    "runs `un` from a thread's shell as that thread's agent, and refuses everything with a credential the kernel doesn't know",
+    SLOW,
+    async () => {
+      const own = await run(
+        Effect.gen(function* () {
+          const threadId = yield* createThreadIn("auto-accept-edits", "Shell thread");
+          yield* send(threadId, "Run un");
+          return { threadId, ...(yield* nextTurn) };
+        }),
+      );
+      const credential = own.environment.UNBLOCK_THREAD_CREDENTIAL ?? "";
+      const shell = (args: ReadonlyArray<string>, presented = credential) =>
+        unWith({ UNBLOCK_THREAD_CREDENTIAL: presented }, args);
+      const read = await shell(["run", "threads.read"]);
+      const stop = await shell(["stop"]);
+      const linkCode = await shell(["pair", "--link", "--level", "auto-accept-edits"]);
+      const above = await shell([
+        "run",
+        "threads.respond",
+        "--input",
+        JSON.stringify({ requestId: "request:none", decision: "accept" }),
+      ]);
+      const elsewhere = await shell(["run", "threads.list", "--machine", "bot-box"]);
+      const garbage = await Promise.all(
+        [["run", "threads.list"], ["status"], ["stop"]].map((args) => shell(args, "garbage")),
+      );
+      const stillRunning = await run(
+        invoke<{ threads: ReadonlyArray<unknown> }>("threads.list", {}),
+      );
+      await run(complete(own.turn));
+
+      expect({
+        sameAsMcp: own.mcp?.authorization === `Bearer ${credential}`,
+        read: { code: read.code, threadId: JSON.parse(read.stdout).thread.threadId },
+        stop,
+        linkCode,
+        above,
+        elsewhere,
+        garbage,
+        stillRunning: stillRunning.threads.length > 0,
+      }).toEqual({
+        sameAsMcp: true,
+        read: { code: 0, threadId: own.threadId },
+        stop: {
+          code: 1,
+          stdout: "",
+          stderr:
+            "A thread's agent cannot stop the kernel it runs in; the person using Unblock does, with `un stop`.\n",
+        },
+        linkCode: {
+          code: 1,
+          stdout: "",
+          stderr: "machines.pair needs the full-access level; this caller has auto-accept-edits.\n",
+        },
+        above: {
+          code: 1,
+          stdout: "",
+          stderr: "threads.respond needs the auto level; this caller has auto-accept-edits.\n",
+        },
+        elsewhere: {
+          code: 1,
+          stdout: "",
+          stderr:
+            "This shell belongs to a thread, which reaches other machines only through links: run `un run machines.call` instead of --machine or UNBLOCK_MACHINE.\n",
+        },
+        garbage: Array.from({ length: 3 }, () => ({
+          code: 1,
+          stdout: "",
+          stderr:
+            "This shell belongs to a thread whose credential is no longer valid here: its agent session ended, or the thread is gone. Nothing was run.\n",
+        })),
+        stillRunning: true,
       });
     },
   );
@@ -2886,6 +2964,26 @@ describe("a thread in a Git repository", () => {
     },
   );
 });
+
+interface Ran {
+  readonly code: number | null;
+  readonly stdout: string;
+  readonly stderr: string;
+}
+
+/** Runs `un` on this test's home with `env` added, to its end. */
+const unWith = (env: Record<string, string>, args: ReadonlyArray<string>) =>
+  new Promise<Ran>((resolve) => {
+    const child = NodeChildProcess.spawn(process.execPath, [MAIN, ...args], {
+      env: { ...process.env, UNBLOCK_HOME: home, ...env },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let stdout = "";
+    let stderr = "";
+    child.stdout!.on("data", (chunk: Buffer) => (stdout += chunk.toString()));
+    child.stderr!.on("data", (chunk: Buffer) => (stderr += chunk.toString()));
+    child.once("close", (code) => resolve({ code, stdout, stderr }));
+  });
 
 /** Starts `un mcp` at `level` and speaks newline-delimited JSON-RPC to it. */
 const agent = async (level: string) => {

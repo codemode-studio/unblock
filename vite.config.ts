@@ -133,8 +133,15 @@ export default defineConfig({
   },
   test: {
     environment: "node",
-    // Tests run from inside a Claude Code session must not inherit its task list.
-    env: { TMPDIR: TEST_TMP, CLAUDE_CODE_TASK_LIST_ID: "", ...TEST_HOME_ENV, ...GIT_ENV },
+    // Tests run from inside a Claude Code session must not inherit its task list, nor from a
+    // thread's shell its credential, which no test kernel knows.
+    env: {
+      TMPDIR: TEST_TMP,
+      CLAUDE_CODE_TASK_LIST_ID: "",
+      UNBLOCK_THREAD_CREDENTIAL: "",
+      ...TEST_HOME_ENV,
+      ...GIT_ENV,
+    },
     exclude: ["**/node_modules/**", "**/dist/**", "refs/**", ".claude/**"],
     retry: 0,
     // Ported tests run real git and SQLite; upstream gives them two minutes under parallel load.

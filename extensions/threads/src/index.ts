@@ -2,6 +2,7 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
+import { THREAD_CREDENTIAL_ENV } from "@unblock/contracts/kernel";
 import { DeviceId } from "@unblock/contracts/machine";
 import {
   DEFAULT_SERVER_SETTINGS,
@@ -109,8 +110,9 @@ const machineIn = (folder: string) =>
 
 /**
  * One credential per provider session, revoked with the session or the
- * extension. Its caller is read on every request, so a call sees the thread's
- * access mode as it is now.
+ * extension, for the agent's MCP server and, in its process's environment,
+ * for `un` run from its shell. Its caller is read on every request, so a call
+ * sees the thread's access mode as it is now.
  */
 const mcpCredentials = (
   credentials: Credentials.Credentials["Service"],
@@ -178,6 +180,7 @@ const mcpCredentials = (
               providerInstanceId,
               endpoint: credential.url,
               authorizationHeader: `Bearer ${credential.token}`,
+              agentDeviceEnvironment: { [THREAD_CREDENTIAL_ENV]: credential.token },
               browserToolsAvailable: false,
             },
           };

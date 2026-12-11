@@ -33,3 +33,19 @@ export class StopRefused extends Schema.TaggedError<StopRefused>()("StopRefused"
     return this.reason;
   }
 }
+
+/** The variable a thread's agent process gets its credential in, which `un` presents to the kernel. */
+export const THREAD_CREDENTIAL_ENV = "UNBLOCK_THREAD_CREDENTIAL";
+
+/** The request header that carries a thread's credential on the kernel's socket. */
+export const CREDENTIAL_HEADER = "unblock-credential";
+
+/** A request presented a credential this kernel doesn't know or no longer accepts; nothing ran. */
+export class CredentialInvalid extends Schema.TaggedError<CredentialInvalid>()(
+  "CredentialInvalid",
+  {},
+) {
+  override get message() {
+    return "This shell belongs to a thread whose credential is no longer valid here: its agent session ended, or the thread is gone. Nothing was run.";
+  }
+}

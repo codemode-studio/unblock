@@ -1,15 +1,22 @@
 import { type Caller, fenced } from "@unblock/contracts/caller";
 import { CommandFenced } from "@unblock/contracts/command";
-import { ConnectionBusy, StopRefused } from "@unblock/contracts/kernel";
+import {
+  ConnectionBusy,
+  CREDENTIAL_HEADER,
+  CredentialInvalid,
+  StopRefused,
+} from "@unblock/contracts/kernel";
 import { KernelRpcs } from "@unblock/contracts/rpc";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import type * as Headers from "effect/http/Headers";
 import * as Layer from "effect/Layer";
 import * as RpcServer from "effect/rpc/RpcServer";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
 import { Commands, rank } from "./Commands.ts";
+import { Credentials } from "./Credentials.ts";
 import { ExtensionHost } from "./ExtensionHost.ts";
 import { KernelProcess } from "./KernelProcess.ts";
 import { Streams } from "./Streams.ts";
@@ -40,12 +47,12 @@ const narrowed = (ceiling: Caller, sent: Caller | undefined): Caller => {
  * access on the local user's transport may. A paired device, a thread's agent
  * and every MCP session (which reaches commands, never this) cannot.
  */
-const stopRefusal = (ceiling: Caller, caller: Caller) => {
-  if (ceiling !== localUser || caller.device !== undefined) {
-    return "A paired device cannot stop this machine's kernel; run `un stop` on the machine itself.";
-  }
+const stopRefusal = (transport: Caller, caller: Caller) => {
   if (caller.thread !== undefined) {
     return "A thread's agent cannot stop the kernel it runs in; the person using Unblock does, with `un stop`.";
+  }
+  if (transport !== localUser || caller.device !== undefined) {
+    return "A paired device cannot stop this machine's kernel; run `un stop` on the machine itself.";
   }
   if ((caller.who ?? "person") !== "person") {
     return `Only a person can stop the kernel, not ${caller.who === "agent" ? "an agent" : `the ${caller.who}`}; run \`un stop\`.`;
@@ -105,44 +112,75 @@ const opened = <A, E, R>(limits: Limits, stream: Stream.Stream<A, E, R>) =>
     }),
   );
 
-const handlersFor = (ceiling: Caller, limits?: Limits) =>
+const handlersFor = (transport: Caller, limits?: Limits) =>
   KernelRpcs.toLayer(
     Effect.gen(function* () {
       const commands = yield* Commands;
       const host = yield* ExtensionHost;
       const streams = yield* Streams;
       const process = yield* KernelProcess;
+      const credentials = yield* Credentials;
+
+      /**
+       * The most this request may do: the transport's caller, or on the local
+       * user's transport the thread whose credential it presents. A credential
+       * it doesn't know, or one sent on any other transport, runs nothing.
+       */
+      const ceilingOf = (headers: Headers.Headers) => {
+        const token = headers[CREDENTIAL_HEADER];
+        if (token === undefined) return Effect.succeed(transport);
+        if (transport !== localUser) return Effect.fail(new CredentialInvalid());
+        return Effect.flatMap(credentials.resolve(token), (caller) =>
+          caller === undefined ? Effect.fail(new CredentialInvalid()) : Effect.succeed(caller),
+        );
+      };
 
       return KernelRpcs.of({
-        "command.list": (listing) => commands.listFor(narrowed(ceiling, listing?.caller)),
-        "command.invoke": ({ id, input, caller }) => {
-          const invoked = commands.invoke(id, input, narrowed(ceiling, caller));
+        "command.list": (listing, { headers }) =>
+          Effect.flatMap(ceilingOf(headers), (ceiling) =>
+            commands.listFor(narrowed(ceiling, listing?.caller)),
+          ),
+        "command.invoke": ({ id, input, caller }, { headers }) => {
+          const invoked = Effect.flatMap(ceilingOf(headers), (ceiling) =>
+            commands.invoke(id, input, narrowed(ceiling, caller)),
+          );
           return limits === undefined ? invoked : queued(limits, invoked);
         },
-        "stream.subscribe": ({ caller, ...subscription }) => {
-          const stream = streams.subscribe(subscription, narrowed(ceiling, caller));
+        "stream.subscribe": ({ caller, ...subscription }, { headers }) => {
+          const stream = Stream.unwrap(
+            Effect.map(ceilingOf(headers), (ceiling) =>
+              streams.subscribe(subscription, narrowed(ceiling, caller)),
+            ),
+          );
           return limits === undefined ? stream : opened(limits, stream);
         },
-        "extension.list": () =>
-          fenced(ceiling)
-            ? Effect.fail(new CommandFenced({ id: "extension.list", link: ceiling.origin.label }))
-            : host.list,
-        "extension.watch": () => {
-          if (fenced(ceiling)) {
-            return Stream.fail(
-              new CommandFenced({ id: "extension.watch", link: ceiling.origin.label }),
-            );
-          }
-          return limits === undefined ? host.watch : opened(limits, host.watch);
-        },
-        "kernel.status": () =>
-          fenced(ceiling)
-            ? Effect.fail(new CommandFenced({ id: "kernel.status", link: ceiling.origin.label }))
-            : process.info,
-        "kernel.stop": ({ caller }) => {
-          const reason = stopRefusal(ceiling, narrowed(ceiling, caller));
-          return reason === undefined ? process.stop : Effect.fail(new StopRefused({ reason }));
-        },
+        "extension.list": (_, { headers }) =>
+          Effect.flatMap(ceilingOf(headers), (ceiling) =>
+            fenced(ceiling)
+              ? Effect.fail(new CommandFenced({ id: "extension.list", link: ceiling.origin.label }))
+              : host.list,
+          ),
+        "extension.watch": (_, { headers }) =>
+          Stream.unwrap(
+            Effect.flatMap(ceilingOf(headers), (ceiling) =>
+              fenced(ceiling)
+                ? Effect.fail(
+                    new CommandFenced({ id: "extension.watch", link: ceiling.origin.label }),
+                  )
+                : Effect.succeed(limits === undefined ? host.watch : opened(limits, host.watch)),
+            ),
+          ),
+        "kernel.status": (_, { headers }) =>
+          Effect.flatMap(ceilingOf(headers), (ceiling) =>
+            fenced(ceiling)
+              ? Effect.fail(new CommandFenced({ id: "kernel.status", link: ceiling.origin.label }))
+              : process.info,
+          ),
+        "kernel.stop": ({ caller }, { headers }) =>
+          Effect.flatMap(ceilingOf(headers), (ceiling) => {
+            const reason = stopRefusal(transport, narrowed(ceiling, caller));
+            return reason === undefined ? process.stop : Effect.fail(new StopRefused({ reason }));
+          }),
       });
     }),
   );

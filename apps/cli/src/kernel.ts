@@ -1,4 +1,5 @@
 import * as KernelClient from "@unblock/client";
+import { THREAD_CREDENTIAL_ENV } from "@unblock/contracts/kernel";
 import * as NodeSocket from "@effect/platform-node/NodeSocket";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
@@ -41,6 +42,18 @@ export class NoSavedAddressAnswers extends Schema.TaggedError<NoSavedAddressAnsw
   }
 }
 
+export class ThreadShellElsewhere extends Schema.TaggedError<ThreadShellElsewhere>()(
+  "ThreadShellElsewhere",
+  {},
+) {
+  override get message() {
+    return "This shell belongs to a thread, which reaches other machines only through links: run `un run machines.call` instead of --machine or UNBLOCK_MACHINE.";
+  }
+}
+
+/** The credential of the thread whose agent started this process, if one did. */
+const threadCredential = () => process.env[THREAD_CREDENTIAL_ENV] || undefined;
+
 /** How long trying every saved address of a machine may take in all. */
 const ALL_ADDRESSES = "30 seconds";
 
@@ -52,7 +65,9 @@ const local = Layer.unwrap(
   Effect.gen(function* () {
     const { runDirectory, socket } = resolvePaths();
     if (!(yield* runDirectoryExists(runDirectory))) return yield* new KernelNotRunning();
-    return KernelClient.layerSocket.pipe(Layer.provide(NodeSocket.layerNet({ path: socket })));
+    return KernelClient.layerSocketPresenting(threadCredential()).pipe(
+      Layer.provide(NodeSocket.layerNet({ path: socket })),
+    );
   }),
 );
 
@@ -112,13 +127,15 @@ export const kernelClient = (
   target: Option.Option<string>,
 ): Layer.Layer<
   KernelClient.KernelClient,
-  Layer.Error<typeof local> | Effect.Error<ReturnType<typeof connectTo>>
+  Layer.Error<typeof local> | Effect.Error<ReturnType<typeof connectTo>> | ThreadShellElsewhere
 > =>
   Option.isNone(target)
     ? local
-    : Layer.unwrap(
-        Effect.map(connectTo(target.value), ({ client }) => Layer.succeedContext(client)),
-      );
+    : threadCredential() !== undefined
+      ? Layer.unwrap(Effect.fail(new ThreadShellElsewhere()))
+      : Layer.unwrap(
+          Effect.map(connectTo(target.value), ({ client }) => Layer.succeedContext(client)),
+        );
 
 /**
  * Why the kernel stopped answering. A paired machine ends a connection when

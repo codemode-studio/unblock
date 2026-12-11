@@ -326,6 +326,7 @@ const run = <A, E>(
     A,
     E,
     | Commands.Commands
+    | Credentials.Credentials
     | Streams.Streams
     | ExtensionHost.ExtensionHost
     | Settings.Settings

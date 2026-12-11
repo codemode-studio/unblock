@@ -35,6 +35,7 @@ import * as Stream from "effect/Stream";
 
 import {
   Commands,
+  Credentials,
   Devices,
   ExtensionHost,
   KernelProcess,
@@ -160,6 +161,9 @@ class DevicesApp {
   async open() {
     const layer = Remote.layer.pipe(
       Layer.provideMerge(Layer.mergeAll(Commands.layer, Streams.layer)),
+      Layer.provideMerge(
+        Layer.succeed(Credentials.Credentials, Credentials.make("http://127.0.0.1:0/mcp")),
+      ),
       Layer.provideMerge(Devices.layer),
       Layer.provideMerge(Registry.layer),
       Layer.provideMerge(
