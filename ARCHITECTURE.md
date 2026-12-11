@@ -2997,6 +2997,12 @@ small one, and the tool count exactly; it is lowered when the wire gets
 smaller, and raised only on purpose, in the change that needs it, with the
 reason in the commit.
 
+CI runs `vp run check` on Linux x86_64 and arm64 and on macOS, so the budgets
+test fails a pull request that sends more bytes. Timing gates only `main`: a
+pull request gets `bench ab --quick` against its base on a shared Mac as a
+comment that never fails, and each push to `main` runs the full profile on a
+quiet self-hosted Mac against the commit before, failing on a regression.
+
 What it measures, from the kernel outwards: in one process, a command's
 dispatch with its Schema decode, one stream fanned out to 100 subscribers,
 loading and unloading 20 extensions of 20 commands, and the store's writes and

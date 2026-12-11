@@ -1,0 +1,175 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # macOS is a required check, so the workflow can't use paths-ignore: a
+  # workflow that never starts leaves the check pending. A job skipped by its
+  # `if` passes instead. Linux runs for every change, since the format check
+  # and the upstream-names test read Markdown too.
+  changes:
+    name: Changed files
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    permissions:
+      pull-requests: read
+    outputs:
+      code: ${{ steps.files.outputs.code }}
+    steps:
+      - id: files
+        uses: actions/github-script@v8
+        with:
+          script: |
+            const docs = /(\.md$|^assets\/|^\.agents\/|^\.claude\/|^LICENSE)/;
+            const files = await github.paginate(github.rest.pulls.listFiles, {
+              ...context.repo,
+              pull_number: context.payload.pull_request.number,
+              per_page: 100,
+            });
+            const code = files.some((file) => !docs.test(file.filename));
+            core.info(`${files.length} files, code changed: ${code}`);
+            core.setOutput("code", code);
+
+  linux:
+    name: Linux (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - uses: ./.github/actions/setup
+      - name: Upstream commits
+        id: upstream
+        if: matrix.arch == 'x86_64'
+        run: |
+          commits=$(grep -h '"commit"' packages/*/port.json | grep -o '[0-9a-f]\{40\}' | sort -u | tr '\n' ' ')
+          echo "commits=$commits" >>"$GITHUB_OUTPUT"
+          echo "key=upstream-$(printf '%s' "$commits" | sha256sum | cut -c1-16)" >>"$GITHUB_OUTPUT"
+      - name: Restore upstream clone
+        id: clone
+        if: matrix.arch == 'x86_64'
+        uses: actions/cache@v4
+        with:
+          path: refs/src/t3code
+          key: ${{ steps.upstream.outputs.key }}
+      - name: Fetch upstream clone
+        if: matrix.arch == 'x86_64' && steps.clone.outputs.cache-hit != 'true'
+        env:
+          COMMITS: ${{ steps.upstream.outputs.commits }}
+        run: |
+          git init -q refs/src/t3code
+          git -C refs/src/t3code remote add origin https://github.com/pingdotgg/t3code.git
+          git -C refs/src/t3code fetch -q --no-tags --depth=1 origin $COMMITS
+      - name: Format and lint
+        run: vp check
+      - name: Typecheck
+        run: vp run typecheck
+      - name: Tests
+        run: vp run test
+      - name: Tear
+        run: vp run tear
+      - name: Port verify
+        env:
+          PORT_SKIP_MISSING_CLONE: ${{ matrix.arch == 'x86_64' && '0' || '1' }}
+        run: vp run port verify
+
+  macos:
+    name: macOS
+    needs: changes
+    # Pushes to main skip `changes` and always run.
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    runs-on: namespace-profile-donnes
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - uses: ./.github/actions/setup
+      - name: Format and lint
+        run: vp check
+      - name: Typecheck
+        run: vp run typecheck
+      - name: Tests
+        run: vp run test
+      - name: Tear
+        run: vp run tear
+      - name: Port verify
+        env:
+          PORT_SKIP_MISSING_CLONE: "1"
+        run: vp run port verify
+
+  # The PR against its base, the checkouts taking turns on one hosted Mac, as a
+  # comment the bot edits in place. A shared VM is noisy, so this reports and
+  # never fails; the quiet Mac's bench.yml gates main. A fork's token can't
+  # comment, so its table goes to the run's summary only.
+  bench:
+    name: Benchmarks
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code == 'true' }}
+    runs-on: namespace-profile-donnes
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+      - name: Run
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        # The store restored and filled by Setup holds what the base needs, so
+        # the export's offline install finds it.
+        run: |
+          git fetch --no-tags --depth=1 origin "$BASE"
+          vp run bench export "$BASE" --to "$PWD/.scratch/bench/base"
+          status=0
+          vp run bench ab .scratch/bench/base . --quick | tee "$RUNNER_TEMP/ab.txt" || status=$?
+          echo "ab exited with $status"
+      - name: Report
+        env:
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          {
+            echo "<!-- unblock-bench -->"
+            grep '^|' "$RUNNER_TEMP/ab.txt" || echo "No table: see the run's log."
+            echo
+            grep -E '^(worse|nothing gated|skipped|before: |after: |warning: )' "$RUNNER_TEMP/ab.txt" | sed 's/^/- /' || true
+            echo
+            echo "Quick profile on a shared Mac. Raw runs are in [this run's artifact]($RUN_URL)."
+          } >"$RUNNER_TEMP/comment.md"
+          cat "$RUNNER_TEMP/comment.md" >>"$GITHUB_STEP_SUMMARY"
+      - name: Comment
+        if: github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          id=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" --paginate \
+            --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- unblock-bench -->"))) | .id' | head -1)
+          if [ -n "$id" ]; then
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$id" -F body=@"$RUNNER_TEMP/comment.md" >/dev/null
+          else
+            gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/comment.md"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bench-${{ github.event.pull_request.head.sha }}
+          path: .scratch/bench/ab-*/*.json
+          include-hidden-files: true
+          if-no-files-found: ignore
