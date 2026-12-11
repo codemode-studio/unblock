@@ -2966,6 +2966,50 @@ address, a project's `.un/extensions`, an imported space, and every update.
   and the sandbox applies whatever the report says. The audit matters most
   for a full-access extension, where there is no sandbox behind it.
 
+## Performance
+
+Speed is a priority, and a regression is found by measuring, not by feel.
+`vp run bench` (`scripts/bench`) is the timing tool, after T3 Code's
+`scripts/metrics/server`: it times a checkout, compares two files, and runs
+two checkouts in alternating rounds (A B, then B A) so a drift in load lands
+on both sides. A comparison takes each run's median as one sample and calls a
+metric worse only when the 95% bootstrap interval of the median difference
+clears both 10% of the old median and the metric's floor, and only with two or
+more runs a side; `noise` runs a checkout against itself to learn each
+metric's floor on a machine and marks the ones too noisy to gate. Each run
+records the machine's load and the CPU other node and agent processes took, and
+warns when it was busy. Timing is never asserted in the test suite.
+
+What it measures, from the kernel outwards: in one process, a command's
+dispatch with its Schema decode, one stream fanned out to 100 subscribers,
+loading and unloading 20 extensions of 20 commands, and the store's writes and
+reads; on a real kernel started with `un serve --detach` and the scripted
+agent, startup, `kernel.status` on one connection and on a new one each time,
+`un run` as a process, listing MCP tools as a thread's agent, starting threads
+in a folder and in a worktree, scripted turns, a burst of 2,000 text deltas
+watched on `threads.thread` and `threads.sidebar`, the first sidebar snapshot,
+`threads.list`, `threads.read` and a history page over a fleet of settled
+threads and one long one, the idle kernel's memory, CPU and event-loop delay,
+and `kernel.status` and `machines.call` between two kernels over the channel.
+
+Invariants we hold, each with the code that holds it:
+
+- **Bounded windows.** A thread's first snapshot on `threads.thread` is cut to
+  a row limit (`THREAD_HISTORY_SNAPSHOT_ROW_LIMIT`), a `threads.history` page to
+  256 KiB, and a resume replays at most `THREAD_RESUME_MAX_REPLAY_EVENTS`
+  events before it sends a snapshot instead.
+- **No raw tool bodies on the wire.** Command output and file changes' bodies
+  are left out of thread snapshots and events (`WireProjection.ts`); a client
+  that needs them asks for them.
+- **Live command output bypasses orchestration events.** An adapter sends a
+  command's raw output to `CommandOutputHub`, never through turn-item events.
+- **Streamed text is coalesced.** An agent's streaming answer reaches clients
+  at Markdown boundaries at most every 400 ms (`assistantStreaming.ts`), so a
+  burst of deltas costs clients a few items, and the sidebar does not move per
+  delta.
+- **Older settled threads stay out of the sidebar's snapshot.** It counts them
+  per project, and `threads.olderSettled` lists them.
+
 ## Layout
 
 ```text
