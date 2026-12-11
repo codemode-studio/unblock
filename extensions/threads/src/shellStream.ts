@@ -1,6 +1,8 @@
 import { type Caller, fenced } from "@unblock/contracts/caller";
 import {
   clampedPositiveInt,
+  type EnvironmentId,
+  isOlderSettledThreadShell,
   OrchestrationV2OlderSettledCursor,
   OrchestrationV2SubscribeShellInput,
   type OrchestrationV2ShellStreamItem,
@@ -36,6 +38,7 @@ import * as Stream from "effect/Stream";
 import * as Struct from "effect/Struct";
 
 import * as Fence from "./fence.ts";
+import * as Sidebar from "./sidebar.ts";
 
 export const Input = OrchestrationV2SubscribeShellInput.mapFields(
   Struct.pick(["compactShell", "compactIds", "acceptShellDeltas"]),
@@ -146,7 +149,7 @@ const boundedSnapshot = Effect.gen(function* () {
   });
 });
 
-export const subscribe = (input: Input, after: number | undefined, caller: Caller) =>
+const unfencedItems = (after: number | undefined) =>
   Stream.unwrap(
     Effect.gen(function* () {
       const threadManagement = yield* ThreadManagementService.ThreadManagementService;
@@ -288,6 +291,13 @@ export const subscribe = (input: Input, after: number | undefined, caller: Calle
       ),
     ),
   ).pipe(
+    Stream.mapError(
+      () => new ShellStreamFailed({ message: "Failed while streaming the list of threads." }),
+    ),
+  );
+
+export const subscribe = (input: Input, after: number | undefined, caller: Caller) =>
+  unfencedItems(after).pipe(
     fencedFor(caller),
     (stream) =>
       applyShellStreamWireOptions(
@@ -302,6 +312,43 @@ export const subscribe = (input: Input, after: number | undefined, caller: Calle
       () => new ShellStreamFailed({ message: "Failed while streaming the list of threads." }),
     ),
     Stream.flatMap((item) => Stream.fromIterable(sequenced(item))),
+  );
+
+const countOlderSettled = (caller: Caller) =>
+  Effect.fnUntraced(function* (before: string) {
+    const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+    if (!fenced(caller)) {
+      return (yield* threadManagement.listOlderSettledThreads({
+        before: { settledAt: before },
+        limit: 0,
+      })).counts;
+    }
+    const beforeMs = Date.parse(before);
+    const counts = new Map<ProjectId, number>();
+    for (const shell of (yield* threadManagement.getShellSnapshot({ location: "active" }))
+      .threads) {
+      if (Fence.sees(caller, shell) && isOlderSettledThreadShell(shell, beforeMs)) {
+        counts.set(shell.projectId, (counts.get(shell.projectId) ?? 0) + 1);
+      }
+    }
+    return Array.from(counts, ([projectId, count]) => ({ projectId, count }));
+  });
+
+export const sidebar = (environmentId: EnvironmentId, caller: Caller) =>
+  Stream.unwrap(
+    Effect.map(Effect.context<ThreadManagementService.ThreadManagementService>(), (services) =>
+      Sidebar.fromShell(unfencedItems(undefined), {
+        environmentId,
+        sees: (shell) => Fence.sees(caller, shell),
+        countOlderSettled: (before) =>
+          countOlderSettled(caller)(before).pipe(
+            Effect.provideContext(services),
+            Effect.mapError(
+              () => new ShellStreamFailed({ message: "Failed to count older settled threads." }),
+            ),
+          ),
+      }),
+    ),
   );
 
 const OLDER_SETTLED_DEFAULT_LIMIT = 25;

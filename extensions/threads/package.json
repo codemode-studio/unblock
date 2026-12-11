@@ -12,6 +12,7 @@
   "dependencies": {
     "@unblock/contracts": "workspace:*",
     "@unblock/orchestration": "workspace:*",
+    "@unblock/orchestration-client-runtime": "workspace:*",
     "@unblock/orchestration-contracts": "workspace:*",
     "@unblock/orchestration-shared": "workspace:*",
     "@unblock/provider-core": "workspace:*",
@@ -20,6 +21,7 @@
   },
   "devDependencies": {
     "@anomaly/tear": "catalog:",
+    "@effect/vitest": "catalog:",
     "@types/node": "catalog:",
     "typescript": "catalog:"
   }

@@ -30,6 +30,7 @@ import { register } from "./commands.ts";
 import * as Lifecycle from "./lifecycle.ts";
 import * as Providers from "./providers.ts";
 import * as ShellStream from "./shellStream.ts";
+import * as Sidebar from "./sidebar.ts";
 import * as ThreadStream from "./threadStream.ts";
 
 const ResponseStreaming = Setting.make("threads.responseStreaming", {
@@ -72,6 +73,16 @@ const Shell = Stream.make("threads.shell", {
     "The threads and their status: a snapshot, then each change. The snapshot leaves out older settled threads and counts them per project under olderSettled; threads.olderSettled lists them.",
   input: ShellStream.Input,
   item: OrchestrationV2ShellStreamItem,
+  access: "read",
+  acceptsLinks: true,
+});
+
+const SidebarStream = Stream.make("threads.sidebar", {
+  title: "Thread list",
+  description:
+    "One row per thread with its section (pinned, active, working, snoozed or settled), its orderKey there and what the row shows; the projects the rows are in; and per project how many older settled threads threads.olderSettled lists. A snapshot, then each row, project or count that changed, also when a snooze ends. Resuming with after sends a new snapshot.",
+  input: Schema.Struct({}),
+  item: Sidebar.Item,
   access: "read",
   acceptsLinks: true,
 });
@@ -227,6 +238,9 @@ export default Extension.make({
     yield* ShellStream.register.pipe(Effect.provideContext(services));
     yield* Stream.handle(Shell, (input, { after, caller }) =>
       ShellStream.subscribe(input, after, caller),
+    ).pipe(Effect.provideContext(services));
+    yield* Stream.handle(SidebarStream, (_input, { caller }) =>
+      ShellStream.sidebar(machine, caller),
     ).pipe(Effect.provideContext(services));
     yield* Stream.handle(Thread, (input, { after, caller }) =>
       ThreadStream.subscribe(input, after, caller),

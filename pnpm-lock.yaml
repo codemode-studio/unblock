@@ -526,6 +526,9 @@ importers:
       '@unblock/orchestration':
         specifier: workspace:*
         version: link:../../packages/orchestration
+      '@unblock/orchestration-client-runtime':
+        specifier: workspace:*
+        version: link:../../packages/orchestration-client-runtime
       '@unblock/orchestration-contracts':
         specifier: workspace:*
         version: link:../../packages/orchestration-contracts
@@ -545,6 +548,9 @@ importers:
       '@anomaly/tear':
         specifier: 'catalog:'
         version: 0.3.0(effect@4.2.1)(typescript@7.0.2)(vitest@5.1.2)
+      '@effect/vitest':
+        specifier: 'catalog:'
+        version: 4.2.1(effect@4.2.1)(vitest@5.1.2)
       '@types/node':
         specifier: 'catalog:'
         version: 24.12.4

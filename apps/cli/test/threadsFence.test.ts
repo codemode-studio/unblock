@@ -725,6 +725,123 @@ describe("work from a link", () => {
   );
 
   it(
+    "gives a link below full access a sidebar of only its own rows, projects and counts, also in later changes",
+    SLOW,
+    async () => {
+      const repo = repository("sidebar");
+      const otherFolder = NodePath.join(home, "sidebar-other");
+      const laterFolder = NodePath.join(home, "sidebar-later");
+      NodeFS.mkdirSync(otherFolder, { recursive: true });
+      NodeFS.mkdirSync(laterFolder, { recursive: true });
+      interface SidebarItem {
+        readonly kind: string;
+        readonly rows?: ReadonlyArray<{ readonly threadId: string; readonly projectId: string }>;
+        readonly projects?: ReadonlyArray<{ readonly id: string }>;
+        readonly olderSettled?: ReadonlyArray<{
+          readonly projectId: string;
+          readonly count: number;
+        }>;
+        readonly row?: { readonly threadId: string };
+        readonly project?: { readonly id: string };
+      }
+      const result = await run(
+        Effect.gen(function* () {
+          yield* allowRepos;
+          const link = yield* linkAs("monodrive-sidebar", "auto");
+          const createBy = Effect.map(
+            link.call<{ threadId: string }>("threads.create", {
+              folder: repo,
+              modelSelection: scripted,
+              accessMode: "auto-accept-edits",
+            }),
+            ({ threadId }) => threadId,
+          );
+          const createPerson = (at: string) =>
+            Effect.map(
+              invoke<{ threadId: string }>("threads.create", {
+                folder: at,
+                modelSelection: scripted,
+                accessMode: "full-access",
+              }),
+              ({ threadId }) => threadId,
+            );
+          const own = yield* createBy;
+          yield* link.call("threads.settle", { threadId: own });
+          const people = yield* Effect.forEach(Array.from({ length: 26 }), () =>
+            createPerson(folder()),
+          );
+          yield* Effect.forEach(people, (threadId) => invoke("threads.settle", { threadId }));
+          const otherActive = yield* createPerson(otherFolder);
+
+          const subscribed = yield* Deferred.make<void>();
+          let sentinel = "";
+          const watching = yield* Effect.forkScoped(
+            link.subscribe("threads.sidebar", {}).pipe(
+              Stream.map(({ item }) => item as SidebarItem),
+              Stream.tap(() => Deferred.succeed(subscribed, undefined)),
+              Stream.takeUntil(
+                (item) => item.kind === "row.updated" && item.row?.threadId === sentinel,
+              ),
+              Stream.runCollect,
+            ),
+          );
+          yield* Deferred.await(subscribed);
+          const later = yield* createPerson(laterFolder);
+          yield* invoke("threads.rename", { threadId: otherActive, title: "Not theirs" });
+          yield* invoke("threads.delete", { threadId: people[0] });
+          sentinel = yield* createBy;
+          const [snapshot, ...live] = (yield* Fiber.join(watching)) as ReadonlyArray<SidebarItem>;
+          const { projection } = yield* invoke<{ projection: { thread: { projectId: string } } }>(
+            "threads.get",
+            { threadId: own },
+          );
+          yield* Effect.forEach([...people.slice(1), otherActive, later], (threadId) =>
+            invoke("threads.delete", { threadId }),
+          );
+          const said = JSON.stringify(live);
+          return {
+            ownProject: projection.thread.projectId,
+            snapshot: {
+              rows: snapshot?.rows?.map((row) => row.threadId),
+              projects: snapshot?.projects?.map((project) => project.id),
+              olderSettled: snapshot?.olderSettled,
+            },
+            liveRows: [
+              ...new Set(
+                live.flatMap((item) => (item.row === undefined ? [] : [item.row.threadId])),
+              ),
+            ],
+            liveProjects: [
+              ...new Set(
+                live.flatMap((item) => (item.project === undefined ? [] : [item.project.id])),
+              ),
+            ],
+            liveCounts: live.flatMap((item) => item.olderSettled ?? []),
+            leaked: [later, otherActive, ...people].some((threadId) => said.includes(threadId)),
+            leakedFolder: [otherFolder, laterFolder, folder()].some((at) =>
+              said.includes(NodeFS.realpathSync(at)),
+            ),
+            sentinel,
+          };
+        }),
+      );
+      expect(result).toEqual({
+        ...result,
+        snapshot: {
+          rows: [],
+          projects: [result.ownProject],
+          olderSettled: [{ projectId: result.ownProject, count: 1 }],
+        },
+        liveRows: [result.sentinel],
+        liveProjects: [],
+        liveCounts: [],
+        leaked: false,
+        leakedFolder: false,
+      });
+    },
+  );
+
+  it(
     "lists to a link below full access only the older settled threads it started, and counts none in its snapshot",
     SLOW,
     async () => {
