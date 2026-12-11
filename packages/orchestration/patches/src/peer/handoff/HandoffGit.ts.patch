@@ -1,6 +1,81 @@
 --- a/src/peer/handoff/HandoffGit.ts
 +++ b/src/peer/handoff/HandoffGit.ts
-@@ -211,9 +211,9 @@ export class HandoffGit extends Context.Service<
+@@ -26,6 +26,8 @@ import * as VcsProcess from "../../vcs/VcsProcess.ts";
+ 
+ /** A bundle larger than one upload can carry is refused; push the branch first. */
+ export const MAX_HANDOFF_BUNDLE_BYTES = 50 * 1024 * 1024;
++/** The most a fenced import may write when it checks out the handed-off files. */
++export const MAX_FENCED_CHECKOUT_BYTES = 4 * 1024 * 1024 * 1024;
+ 
+ const SUBMODULE_CHECKOUT_TIMEOUT_MS = 120_000;
+ const MAX_SUBMODULE_DEPTH = 16;
+@@ -107,10 +109,32 @@ export class HandoffTooLargeError extends Schema.TaggedError<HandoffTooLargeErro
+ /** The checkout here lacks the commits the bundle builds on, even after fetching. */
+ export class HandoffMissingBaseError extends Schema.TaggedError<HandoffMissingBaseError>()(
+   "HandoffMissingBaseError",
+-  {},
++  { fenced: Schema.optional(Schema.Boolean) },
+ ) {
+   override get message(): string {
+-    return "This checkout lacks the commits the handoff builds on, even after fetching. Push the branch where it came from, then hand off again.";
++    return this.fenced === true
++      ? "This checkout lacks the commits the handoff builds on, and work from a limited link never fetches them. Fetch here, or push the branch where it came from, then hand off again."
++      : "This checkout lacks the commits the handoff builds on, even after fetching. Push the branch where it came from, then hand off again.";
++  }
++}
++
++/** Checking out the handed-off files would write more than this machine takes. */
++export class HandoffCheckoutTooLargeError extends Schema.TaggedError<HandoffCheckoutTooLargeError>()(
++  "HandoffCheckoutTooLargeError",
++  { checkoutBytes: Schema.Number, limitBytes: Schema.Number },
++) {
++  override get message(): string {
++    return `The handed-off files take ${Math.ceil(this.checkoutBytes / 1024 / 1024)} MiB, over the ${Math.floor(this.limitBytes / 1024 / 1024)} MiB this machine takes.`;
++  }
++}
++
++/** The handed-off work changes files a fenced import may not change, such as an agent's settings. */
++export class HandoffProtectedPathError extends Schema.TaggedError<HandoffProtectedPathError>()(
++  "HandoffProtectedPathError",
++  { paths: Schema.Array(Schema.String) },
++) {
++  override get message(): string {
++    return `The handed-off work changes ${this.paths.join(", ")}, which work from a limited link may not change. Undo that change, or move the thread over a full-access link.`;
+   }
+ }
+ 
+@@ -157,6 +181,8 @@ export type HandoffGitError =
+   | HandoffMissingBaseError
+   | HandoffBranchCheckedOutError
+   | HandoffBranchDivergedError
++  | HandoffCheckoutTooLargeError
++  | HandoffProtectedPathError
+   | HandoffGitStepError;
+ 
+ /**
+@@ -195,8 +221,20 @@ export class HandoffGit extends Context.Service<
+       readonly snapshot: string;
+       /** Project's saved worktreeSubmodules setting; null falls back to repoRoot's HEAD:unblock.json. */
+       readonly submodules?: WorktreeSubmodules | null | undefined;
+-      /** True when the move arrived over a non-full-access peer link. */
++      /**
++       * True when the move arrived over a non-full-access peer link. It then never fetches a
++       * missing base, checks the bundle's objects, runs no filter driver, refuses paths that
++       * collide here, moves no branch this checkout already has, keeps a relative
++       * `core.hooksPath` as it is here, and writes at most `MAX_FENCED_CHECKOUT_BYTES`.
++       */
+       readonly fenced?: boolean | undefined;
++      /**
++       * Paths, relative to a checkout, the work may not change, as `HEAD` has them here and as
++       * the files are checked out, at any depth and in any case: the agents' settings.
++       */
++      readonly protectedPaths?: ReadonlyArray<string> | undefined;
++      /** The most the checkout may write, summed from the snapshot's tree before writing. */
++      readonly checkoutLimitBytes?: number | undefined;
+       /** Commits the bundle also holds, each to become a new branch here. */
+       readonly extras?:
+         | ReadonlyArray<{ readonly branch: string; readonly commit: string }>
+@@ -211,9 +249,9 @@ export class HandoffGit extends Context.Service<
  
  const IDENTITY = {
    GIT_AUTHOR_NAME: "Unblock",
@@ -12,3 +87,280 @@
  };
  
  interface SubmoduleDeclaration {
+@@ -1912,6 +1950,77 @@ const make = Effect.gen(function* () {
+     },
+   );
+ 
++  const protectedPathspecs = (paths: ReadonlyArray<string>, anyDepth: boolean) =>
++    paths.flatMap((raw) => {
++      const trimmed = raw.replace(/^(?:\.\/)+/, "").replace(/\/+$/, "");
++      if (trimmed === "" || trimmed === ".." || trimmed.startsWith("../")) return [];
++      const escaped = trimmed.replace(/[*?[\]\\]/g, "\\$&");
++      const at = anyDepth ? `**/${escaped}` : escaped;
++      return [`:(glob,icase)${at}`, `:(glob,icase)${at}/**`];
++    });
++
++  // Hooks in a relative `core.hooksPath` live in the checkout, so the work must not bring any.
++  const relativeHooksPaths = Effect.fn("HandoffGit.relativeHooksPaths")(function* (cwd: string) {
++    const listed = yield* git(cwd, ["config", "-z", "--show-scope", "--get-all", "core.hooksPath"], {
++      allowNonZeroExit: true,
++    });
++    const fields = listed.stdout.split("\0");
++    const configured: Array<string> = [];
++    for (let index = 0; index + 1 < fields.length; index += 2) {
++      const value = fields[index + 1];
++      if (fields[index] !== "command" && value !== undefined) configured.push(value);
++    }
++    const value = configured.at(-1);
++    return value === undefined || path.isAbsolute(value) || value.startsWith("~") ? [] : [value];
++  });
++
++  const filterDriverDisables = Effect.fn("HandoffGit.filterDriverDisables")(function* (
++    cwd: string,
++  ) {
++    const listed = yield* git(
++      cwd,
++      ["config", "-z", "--name-only", "--get-regexp", "^filter\\..+\\.(smudge|clean|process)$"],
++      { allowNonZeroExit: true },
++    );
++    const names = new Set(
++      listed.stdout
++        .split("\0")
++        .flatMap((key) => /^filter\.(.+)\.(?:smudge|clean|process)$/.exec(key)?.[1] ?? []),
++    );
++    return [...names].flatMap((name): ReadonlyArray<readonly [string, string]> => [
++      [`filter.${name}.smudge`, ""],
++      [`filter.${name}.clean`, ""],
++      [`filter.${name}.process`, ""],
++      [`filter.${name}.required`, "false"],
++    ]);
++  });
++
++  const scanSnapshotTree = Effect.fn("HandoffGit.scanSnapshotTree")(function* (
++    repoRoot: string,
++    snapshot: string,
++    foldCase: boolean,
++  ) {
++    let bytes = 0;
++    const seen = new Map<string, string>();
++    const collisions: Array<string> = [];
++    yield* streamNullRecords(
++      repoRoot,
++      ["ls-tree", "-r", "-t", "-l", "-z", "--full-tree", snapshot],
++      (record) => {
++        const tab = record.indexOf("\t");
++        const [, type, , size] = record.slice(0, tab).split(/ +/);
++        if (type === "blob") bytes += Number(size);
++        const entryPath = record.slice(tab + 1);
++        const normalized = entryPath.normalize("NFC");
++        const key = foldCase ? normalized.toLowerCase() : normalized;
++        const other = seen.get(key);
++        if (other === undefined) seen.set(key, entryPath);
++        else collisions.push(`${other} and ${entryPath}`);
++      },
++    );
++    return { bytes, collisions };
++  });
++
+   const apply: HandoffGit["Service"]["apply"] = Effect.fn("HandoffGit.apply")(function* (input) {
+     const fetched = handoffRef(input.handoffId, "snapshot");
+     const fetchedStaged = handoffRef(input.handoffId, "index");
+@@ -1927,6 +2036,7 @@ const make = Effect.gen(function* () {
+       rolledBack = true;
+       return Effect.forEach(undo.toReversed(), (step) => step, { discard: true });
+     });
++    const fenced = input.fenced === true;
+     return yield* Effect.gen(function* () {
+       const repoRoot = yield* outPath(input.repoRoot, ["rev-parse", "--show-toplevel"]);
+       const resolvedCommonDir = yield* outPath(repoRoot, [
+@@ -1946,9 +2056,16 @@ const make = Effect.gen(function* () {
+         ],
+         hostPlatform,
+       );
++      const bundleVerified = fenced
++        ? git(repoRoot, ["bundle", "verify", input.bundlePath], {
++            allowNonZeroExit: true,
++            env: { GIT_NO_LAZY_FETCH: "1" },
++          }).pipe(Effect.map((result) => result.exitCode === 0))
++        : ok(repoRoot, ["bundle", "verify", input.bundlePath]);
+       // The bundle builds on commits the sender's base remote has; fetch them if missing.
+       // This checkout may not track the branch yet, so try its other remotes after that one.
+-      if (!(yield* ok(repoRoot, ["bundle", "verify", input.bundlePath]))) {
++      if (!(yield* bundleVerified)) {
++        if (fenced) return yield* new HandoffMissingBaseError({ fenced: true });
+         const remotes = (yield* out(repoRoot, ["remote"]))
+           .split(/\r?\n/)
+           .filter((name) => name !== "");
+@@ -1993,6 +2110,7 @@ const make = Effect.gen(function* () {
+         repoRoot,
+         [
+           ...NO_HOOKS_ARGS,
++          ...(fenced ? ["-c", "fetch.fsckObjects=true"] : []),
+           "fetch",
+           "--quiet",
+           "--no-tags",
+@@ -2004,7 +2122,7 @@ const make = Effect.gen(function* () {
+           ...(hasStaged ? [`+${fetchedStaged}:${fetchedStaged}`] : []),
+           ...(extras.length ? [`+${fetchedBranches}:${fetchedBranches}`] : []),
+         ],
+-        { env: noHooksEnv },
++        { env: fenced ? { ...noHooksEnv, GIT_NO_LAZY_FETCH: "1" } : noHooksEnv },
+       );
+       if ((yield* out(repoRoot, ["rev-parse", fetched])) !== input.snapshot) {
+         return yield* new HandoffGitStepError({
+@@ -2048,6 +2166,70 @@ const make = Effect.gen(function* () {
+         }
+       }
+ 
++      // Checked before anything is written: what the checkout would write, and what it may change.
++      const checkoutLimitBytes = Math.min(
++        input.checkoutLimitBytes ?? Number.POSITIVE_INFINITY,
++        fenced ? MAX_FENCED_CHECKOUT_BYTES : Number.POSITIVE_INFINITY,
++      );
++      if (fenced || Number.isFinite(checkoutLimitBytes)) {
++        const foldCase =
++          fenced &&
++          (yield* git(repoRoot, ["config", "--bool", "--get", "core.ignorecase"], {
++            allowNonZeroExit: true,
++          })).stdout.trim() === "true";
++        const scanned = yield* scanSnapshotTree(repoRoot, input.snapshot, foldCase);
++        if (scanned.bytes > checkoutLimitBytes) {
++          return yield* new HandoffCheckoutTooLargeError({
++            checkoutBytes: scanned.bytes,
++            limitBytes: checkoutLimitBytes,
++          });
++        }
++        if (fenced && scanned.collisions.length > 0) {
++          return yield* new HandoffGitStepError({
++            step: "checkout",
++            detail: `The handed-off work holds paths that are the same file here: ${scanned.collisions.slice(0, 3).join("; ")}.`,
++          });
++        }
++      }
++      const protectedSpecs = [
++        ...protectedPathspecs(input.protectedPaths ?? [], true),
++        ...(fenced ? protectedPathspecs(yield* relativeHooksPaths(repoRoot), false) : []),
++      ];
++      const protectedHead =
++        protectedSpecs.length === 0
++          ? null
++          : (yield* git(repoRoot, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], {
++              allowNonZeroExit: true,
++            })).stdout.trim();
++      if (protectedHead === "") {
++        return yield* new HandoffProtectedPathError({ paths: input.protectedPaths ?? [] });
++      }
++      if (protectedHead !== null) {
++        const changed = new Set<string>();
++        for (const commit of stagedCommit === null
++          ? [input.snapshot]
++          : [input.snapshot, stagedCommit]) {
++          yield* streamNullRecords(
++            repoRoot,
++            [
++              "diff-tree",
++              "-r",
++              "-z",
++              "--name-only",
++              "--no-renames",
++              protectedHead,
++              commit,
++              "--",
++              ...protectedSpecs,
++            ],
++            (record) => changed.add(record),
++          );
++        }
++        if (changed.size > 0) {
++          return yield* new HandoffProtectedPathError({ paths: [...changed].toSorted() });
++        }
++      }
++
+       // Plan and validate submodules before touching any branch or creating the worktree.
+       const snapshotGitlinks = yield* listTreeGitlinks(repoRoot, input.snapshot);
+       let submoduleMode: WorktreeSubmodules = "none";
+@@ -2056,7 +2238,6 @@ const make = Effect.gen(function* () {
+         const tipGitlinks = yield* listTreeGitlinks(repoRoot, input.tip);
+         const declaredByPath = yield* readGitmodules(repoRoot, input.snapshot);
+         submoduleMode = yield* resolveDestinationSubmoduleMode(repoRoot, input.submodules);
+-        const fenced = input.fenced === true;
+         const trustedHeadModules = fenced
+           ? yield* readGitmodules(repoRoot, "HEAD")
+           : yield* readGitmodules(repoRoot, "HEAD").pipe(
+@@ -2180,6 +2361,12 @@ const make = Effect.gen(function* () {
+               allowNonZeroExit: true,
+             });
+             const previous = existing.exitCode === 0 ? existing.stdout.trim() : null;
++            if (fenced && previous !== null) {
++              return yield* new HandoffGitStepError({
++                step: "branch",
++                detail: `${name} already exists here, and work from a limited link lands only on a new branch.`,
++              });
++            }
+             if (previous === commit) {
+               if (name === targetBranch && !(yield* branchAvailable)) targetBranch = null;
+               continue;
+@@ -2256,9 +2443,11 @@ const make = Effect.gen(function* () {
+           ...(yield* readConfiguredHookDisables(input.worktreePath)),
+         ]).entries(),
+       );
++      const worktreeFilterDisables = fenced ? yield* filterDriverDisables(input.worktreePath) : [];
+       const worktreeNoHooksEnv = withGitConfigs(
+-        { GIT_LFS_SKIP_SMUDGE: "1" },
++        { GIT_LFS_SKIP_SMUDGE: "1", ...(fenced ? { GIT_NO_LAZY_FETCH: "1" } : {}) },
+         [
++          ...worktreeFilterDisables,
+           ["core.hooksPath", "/dev/null"],
+           ...worktreeHookDisables,
+           ["submodule.recurse", "false"],
+@@ -2304,6 +2493,50 @@ const make = Effect.gen(function* () {
+           0,
+         );
+       }
++      if (protectedHead !== null) {
++        const checkedOut = [
++          ...protectedSpecs,
++          ...(fenced
++            ? protectedPathspecs(yield* relativeHooksPaths(input.worktreePath), false)
++            : []),
++        ];
++        const scratchIndex = path.join(
++          resolvedCommonDir,
++          `un-handoff-protected-index-${input.handoffId}`,
++        );
++        const changedOnDisk = yield* Effect.gen(function* () {
++          const env = { ...worktreeNoHooksEnv, GIT_INDEX_FILE: scratchIndex };
++          yield* git(input.worktreePath, [...NO_HOOKS_ARGS, "read-tree", protectedHead], { env });
++          const changed = new Set<string>();
++          yield* streamNullRecords(
++            input.worktreePath,
++            [
++              ...NO_HOOKS_ARGS,
++              "diff",
++              "--no-ext-diff",
++              "--no-textconv",
++              "--no-renames",
++              "--name-only",
++              "-z",
++              protectedHead,
++              "--",
++              ...checkedOut,
++            ],
++            (record) => changed.add(record),
++            { env },
++          );
++          yield* streamNullRecords(
++            input.worktreePath,
++            ["ls-files", "-z", "--others", "--", ...checkedOut],
++            (record) => changed.add(record),
++            { env },
++          );
++          return changed;
++        }).pipe(Effect.ensuring(fileSystem.remove(scratchIndex, { force: true }).pipe(Effect.ignore)));
++        if (changedOnDisk.size > 0) {
++          return yield* new HandoffProtectedPathError({ paths: [...changedOnDisk].toSorted() });
++        }
++      }
+       // By path, so the index is reset without writing the branch someone may have moved since.
+       yield* git(
+         input.worktreePath,
