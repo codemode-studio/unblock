@@ -82,6 +82,13 @@ export default defineConfig({
         },
       },
       {
+        files: PORTED.filter((file) => file.startsWith("packages/orchestration-client-runtime/")),
+        rules: {
+          "unicorn/consistent-function-scoping": "off",
+          "unicorn/no-array-sort": "off",
+        },
+      },
+      {
         files: ["packages/provider-core/src/**"],
         rules: {
           "eslint/no-shadow": "off",
