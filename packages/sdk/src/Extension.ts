@@ -8,7 +8,7 @@ import type { Credentials } from "./Credentials.ts";
 import type { DataDirectory } from "./DataDirectory.ts";
 import type { ExtensionContext } from "./ExtensionContext.ts";
 import type { Extensions } from "./Extensions.ts";
-import type { Machine } from "./Machine.ts";
+import type { Links, Machine } from "./Machine.ts";
 import type { Registry } from "./Registry.ts";
 import type { Settings } from "./Setting.ts";
 import type { Storage } from "./Store.ts";
@@ -28,6 +28,7 @@ export type Services =
   | Settings
   | Credentials
   | Machine
+  | Links
   | Extensions
   | FileSystem.FileSystem
   | Path.Path
