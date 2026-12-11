@@ -1631,8 +1631,12 @@ Security does not depend on the route. A user may bring any network, tunnel or
 relay, including one a stranger wrote as an extension, so the route is treated
 as a wire that anyone may be listening on.
 
-- **Every kernel and every install of the app has its own key pair,** made on
-  first run. A machine's id is its key. Nothing is trusted because of where a
+- **Every kernel and every client has its own key pair,** made on first run.
+  On a computer with a home, the client is that home: the app, `un` and the
+  agents that run `un` there share one key and one list of paired machines,
+  so a machine paired once in the app answers `un run --machine` too and
+  lists one device for that computer. The phone and the web build have no
+  home and keep their own. A machine's id is its key. Nothing is trusted because of where a
   connection comes from.
 - **Pairing is the only way a key becomes trusted.** It records the other
   side's public key and the access level it was given, which is the most that
@@ -1808,7 +1812,8 @@ installer, handoff and computers are not.
 - **On disk.** `<home>/access/devices.json` holds the devices (0600 in a 0700
   folder, written only by `Devices`); one that does not decode, or that other
   users can reach, refuses every connection and is never overwritten. The
-  `un` client keeps its own key in `<home>/identity/client.key`, apart from
+  home's client (`un` now, the app with it later) keeps its key in
+  `<home>/identity/client.key`, apart from
   the kernel's, and the machines it paired with, each pinned to its key, in
   `<home>/machines.json`: one record per machine, with its addresses in the
   order to try them (`addresses: [{ url, route, order }]`, `url` the first,
