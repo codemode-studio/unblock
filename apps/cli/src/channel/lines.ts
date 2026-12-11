@@ -1,4 +1,4 @@
-import type { Duplex } from "node:stream";
+import { Duplex } from "node:stream";
 
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -54,3 +54,41 @@ export const readLine = (stream: Duplex, limit: number) =>
     onReadable();
     return Effect.sync(cleanup);
   });
+
+/**
+ * `stream` as a duplex whose reading side ends at the first line longer than
+ * `limit` bytes, newline aside: that line is never passed on, `over` is
+ * called, and both are destroyed.
+ */
+export const capLines = (stream: Duplex, limit: number, over: () => void): Duplex => {
+  let run = 0;
+  const capped: Duplex = new Duplex({
+    read: () => void stream.resume(),
+    write: (chunk, encoding, callback) => void stream.write(chunk, encoding, callback),
+    final: (callback) => void stream.end(callback),
+    destroy: (error, callback) => {
+      stream.destroy();
+      callback(error);
+    },
+  });
+  stream.on("data", (chunk: Buffer) => {
+    let start = 0;
+    while (true) {
+      const end = chunk.indexOf(10, start);
+      run += (end === -1 ? chunk.length : end) - start;
+      if (run > limit) {
+        over();
+        capped.destroy();
+        return;
+      }
+      if (end === -1) break;
+      run = 0;
+      start = end + 1;
+    }
+    if (!capped.push(chunk)) stream.pause();
+  });
+  stream.once("end", () => capped.push(null));
+  stream.once("close", () => capped.destroy());
+  stream.on("error", (error) => capped.destroy(error));
+  return capped;
+};

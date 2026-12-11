@@ -25,6 +25,7 @@ import * as FileSecretStore from "./FileSecretStore.ts";
 import * as Identity from "./identity.ts";
 import { fileLogger, type Level, toLogLevel } from "./logFile.ts";
 import * as NodeExtensionLoader from "./NodeExtensionLoader.ts";
+import * as NodeRemoteDialer from "./NodeRemoteDialer.ts";
 import * as NodeRemoteListener from "./NodeRemoteListener.ts";
 import { resolvePaths, runDirectoryExists } from "./paths.ts";
 import * as RecursiveWatch from "./RecursiveWatch.ts";
@@ -133,7 +134,9 @@ export const serve = (options: { readonly version: string; readonly level: Level
         }),
       ),
       Layer.provide(Layer.succeed(Kernel.Devices.DevicesConfig, { file: paths.devices })),
+      Layer.provide(Layer.succeed(Kernel.Links.LinksConfig, { file: paths.links })),
       Layer.provide(NodeRemoteListener.layer(key)),
+      Layer.provide(NodeRemoteDialer.layer(key)),
       Layer.provide(NodeHttpServer.layer(NodeHttp.createServer, { host: "127.0.0.1", port: 0 })),
       Layer.provide(
         Layer.succeed(Kernel.ExtensionHost.ExtensionHostConfig, {

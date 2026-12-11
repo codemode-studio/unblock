@@ -11,6 +11,7 @@ import {
   OPENING_LIMIT,
   type PairingPhrase,
   phraseOf,
+  RefusalReason,
   Reply,
 } from "@unblock/contracts/machine";
 import * as NodeSocket from "@effect/platform-node/NodeSocket";
@@ -21,7 +22,7 @@ import * as Schema from "effect/Schema";
 import * as Socket from "effect/socket/Socket";
 import { createWebSocketStream, WebSocket } from "ws";
 
-import { readLine } from "./channel/lines.ts";
+import { capLines, readLine } from "./channel/lines.ts";
 import * as Tls from "./channel/tls.ts";
 import type { KeyPair } from "./identity.ts";
 
@@ -85,6 +86,15 @@ export class ConnectionLost extends Schema.TaggedError<ConnectionLost>()("Connec
   }
 }
 
+/** The kernel unpaired this side's key, as a `Leave` opening asked. */
+export class RemoteLeft extends Schema.TaggedError<RemoteLeft>()("RemoteLeft", {
+  url: Schema.String,
+}) {
+  override get message() {
+    return `The machine at ${this.url} unpaired this one.`;
+  }
+}
+
 /** The kernel at `url` proved a key the opening was not chosen for, and nothing was written to it. */
 export class Declined extends Schema.TaggedError<Declined>()("Declined", {
   url: Schema.String,
@@ -96,7 +106,7 @@ export class Declined extends Schema.TaggedError<Declined>()("Declined", {
 }
 
 export class RemoteRefused extends Schema.TaggedError<RemoteRefused>()("RemoteRefused", {
-  reason: Schema.String,
+  reason: RefusalReason,
   detail: Schema.String,
 }) {
   override get message() {
@@ -211,6 +221,8 @@ const DEADLINE = "10 seconds";
  * a client for its protocol, all for as long as the scope stays open. The
  * machine has `DEADLINE` to answer, and `reachWithin`, when given, to take
  * the WebSocket; only the wait for a person's decision after `Waiting` is longer.
+ * With `answerLimit`, an answer line longer than that ends the connection,
+ * and `cut` says so afterwards.
  */
 export const connect = Effect.fnUntraced(function* (options: {
   readonly url: string;
@@ -219,6 +231,7 @@ export const connect = Effect.fnUntraced(function* (options: {
   readonly open: Open | ((kernel: KeyId) => Open | undefined);
   readonly reachWithin?: Duration.Input | undefined;
   readonly waiting?: (phrase: PairingPhrase) => Effect.Effect<void>;
+  readonly answerLimit?: number | undefined;
 }) {
   const { url } = options;
   const context = yield* Tls.secureContext(options.key);
@@ -265,13 +278,27 @@ export const connect = Effect.fnUntraced(function* (options: {
   if (reply._tag === "Refused") {
     return yield* new RemoteRefused({ reason: reply.reason, detail: reply.message });
   }
-  if (reply._tag === "Left") return yield* lost;
+  if (reply._tag === "Left") return yield* new RemoteLeft({ url });
   const accepted = reply;
-  const socket = yield* NodeSocket.fromDuplex(Effect.succeed(tls), { disableReconnects: true });
+  let over = false;
+  const limit = options.answerLimit;
+  const stream =
+    limit === undefined
+      ? tls
+      : capLines(tls, limit, () => {
+          over = true;
+        });
+  const socket = yield* NodeSocket.fromDuplex(Effect.succeed(stream), { disableReconnects: true });
   const client = yield* Layer.build(
     KernelClient.layerSocket.pipe(Layer.provide(Layer.succeed(Socket.Socket, socket))),
   );
-  return { kernel: Schema.decodeSync(MachineId)(kernel), opened, accepted, client };
+  return {
+    kernel: Schema.decodeSync(MachineId)(kernel),
+    opened,
+    accepted,
+    client,
+    cut: () => over,
+  };
 });
 
 /** How long each address but the last gets to take the WebSocket when several are tried. */

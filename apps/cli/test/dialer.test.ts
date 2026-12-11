@@ -1,0 +1,276 @@
+import { once } from "node:events";
+import * as NodeFS from "node:fs";
+import * as NodeNet from "node:net";
+import * as NodePath from "node:path";
+import { PassThrough } from "node:stream";
+import * as NodeURL from "node:url";
+
+import type { Caller } from "@unblock/contracts/caller";
+import { ExtensionId } from "@unblock/contracts/extension";
+import { MachineId } from "@unblock/contracts/machine";
+import * as Kernel from "@unblock/kernel";
+import { Command, ExtensionContext, Registry as SdkRegistry } from "@unblock/sdk";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
+import type * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
+import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
+
+import { capLines } from "../src/channel/lines.ts";
+import * as FileSecretStore from "../src/FileSecretStore.ts";
+import * as Identity from "../src/identity.ts";
+import * as NodeRemoteDialer from "../src/NodeRemoteDialer.ts";
+import * as NodeRemoteListener from "../src/NodeRemoteListener.ts";
+
+const SCRATCH = NodeURL.fileURLToPath(new URL("../../../.scratch/tmp/", import.meta.url));
+const { ANSWER_LIMIT } = Kernel.RemoteDialer;
+const owner: Caller = { who: "person", level: "full-access" };
+const echo = Schema.decodeSync(ExtensionId)("echo");
+
+let home: string;
+const keyAt = (name: string) =>
+  Effect.runSync(Identity.load(NodePath.join(home, "identity", name)));
+
+beforeEach(() => {
+  NodeFS.mkdirSync(SCRATCH, { recursive: true });
+  home = NodeFS.mkdtempSync(NodePath.join(SCRATCH, "dialer-"));
+});
+
+afterEach(() => {
+  NodeFS.rmSync(home, { recursive: true, force: true });
+});
+
+const sized = Command.make("echo.sized", {
+  title: "Sized",
+  input: Schema.Struct({ bytes: Schema.Number }),
+  output: Schema.String,
+  access: "read",
+  expose: ["agent"],
+});
+
+/** A kernel with `echo.sized` that listens on 127.0.0.1, with its key in `<home>/identity/<name>`. */
+const kernelAt = (name: string) => {
+  const key = keyAt(name);
+  return {
+    key,
+    id: Schema.decodeSync(MachineId)(key.id),
+    layer: Kernel.Remote.layer.pipe(
+      Layer.provideMerge(Layer.mergeAll(Kernel.Commands.layer, Kernel.Streams.layer)),
+      Layer.provideMerge(Kernel.Devices.layer),
+      Layer.provideMerge(Kernel.Registry.layer),
+      Layer.provideMerge(
+        Layer.succeed(Kernel.ExtensionHost.ExtensionHost, {
+          list: Effect.succeed([]),
+          watch: Stream.empty,
+        }),
+      ),
+      Layer.provideMerge(
+        Layer.succeed(Kernel.MachineIdentity.MachineIdentity, {
+          id: Schema.decodeSync(MachineId)(key.id),
+        }),
+      ),
+      Layer.provide(
+        Layer.succeed(Kernel.Devices.DevicesConfig, {
+          file: NodePath.join(home, name, "devices.json"),
+        }),
+      ),
+      Layer.provide(
+        Layer.succeed(Kernel.KernelProcess.KernelProcess, {
+          info: Effect.succeed({ version: "0.0.0", pid: 1, startedAt: 0 }),
+          stop: Effect.void,
+        }),
+      ),
+      Layer.provide(NodeRemoteListener.layer(key)),
+      Layer.provide(FileSecretStore.layer),
+    ),
+  };
+};
+
+type Running = Effect.Success<ReturnType<typeof start>>;
+
+/** Starts `kernel` until the scope closes: it listens on a free port and answers `echo.sized`. */
+const start = (kernel: ReturnType<typeof kernelAt>) =>
+  Effect.gen(function* () {
+    const context = yield* Layer.build(kernel.layer);
+    const devices = (yield* Kernel.Devices.Devices.pipe(
+      Effect.provideContext(context),
+    )).forExtension({
+      id: Schema.decodeSync(ExtensionId)("machines"),
+      manifest: { name: "machines", version: "1", capabilities: ["devices"] },
+    });
+    const kernelRegistry = yield* SdkRegistry.pipe(Effect.provideContext(context));
+    yield* Command.handle(sized, ({ bytes }) => Effect.succeed("x".repeat(bytes))).pipe(
+      Effect.provideService(ExtensionContext, {
+        id: echo,
+        manifest: { name: "echo", version: "1" },
+      }),
+      Effect.provideService(SdkRegistry, Kernel.Registry.forExtension(kernelRegistry, echo)),
+    );
+    const { url } = yield* devices.listen({ enabled: true, host: "127.0.0.1", port: 0 });
+    const linkCode = devices
+      .pair({ level: "full-access", by: owner, kind: "link" })
+      .pipe(Effect.map(({ code }) => code));
+    return { url, id: kernel.id, devices, linkCode };
+  });
+
+const dialer = (name = "client.key") =>
+  Kernel.RemoteDialer.RemoteDialer.pipe(Effect.provide(NodeRemoteDialer.layer(keyAt(name))));
+
+/** Links this home's `client.key` to `kernel` with a link code, through the dialer. */
+const linked = (kernel: Running) =>
+  Effect.gen(function* () {
+    const code = yield* kernel.linkCode;
+    const dialed = yield* (yield* dialer()).dial({
+      urls: [kernel.url],
+      pin: { _tag: "Code", fingerprint: code.split("-")[1]! },
+      open: { _tag: "Redeem", code, name: "fsearch" },
+    });
+    return dialed;
+  });
+
+/** A TCP server on 127.0.0.1 that counts the connections it gets and answers none. */
+const counting = Effect.acquireRelease(
+  Effect.promise(async () => {
+    const server = NodeNet.createServer((socket) => {
+      state.connections += 1;
+      socket.destroy();
+    });
+    const state = { connections: 0, url: "", close: () => server.close() };
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    state.url = `ws://127.0.0.1:${(server.address() as NodeNet.AddressInfo).port}/ws`;
+    return state;
+  }),
+  ({ close }) => Effect.sync(close),
+);
+
+/** An address nothing listens on: a port taken, then let go. */
+const closedPort = Effect.promise(async () => {
+  const server = NodeNet.createServer();
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const { port } = server.address() as NodeNet.AddressInfo;
+  await new Promise((resolve) => server.close(resolve));
+  return `ws://127.0.0.1:${port}/ws`;
+});
+
+const run = <A, E>(effect: Effect.Effect<A, E, Scope.Scope>) =>
+  Effect.runPromise(Effect.scoped(effect));
+
+describe("the dialer", () => {
+  it("links with a code, runs a command as the caller it is given, and leaves, which ends the key's other connection", async () => {
+    const result = await run(
+      Effect.gen(function* () {
+        const kernel = yield* start(kernelAt("kernel.key"));
+        const dialed = yield* linked(kernel);
+        const answer = yield* dialed.invoke("echo.sized", { bytes: 3 }, { level: "full-access" });
+        const kindThere = (yield* kernel.devices.devices).map((each) => each.kind);
+        const left = yield* (yield* dialer()).leave([kernel.url], kernel.id);
+        const after = yield* Effect.flip(
+          dialed.invoke("echo.sized", { bytes: 3 }, { level: "full-access" }),
+        );
+        const again = yield* (yield* dialer()).leave([kernel.url], kernel.id);
+        return {
+          machine: dialed.machine === kernel.id,
+          accepted: [dialed.accepted.kind, dialed.accepted.level],
+          answer,
+          kindThere,
+          left,
+          after: after._tag,
+          again,
+          devicesThere: (yield* kernel.devices.devices).length,
+        };
+      }),
+    );
+
+    expect(result).toEqual({
+      machine: true,
+      accepted: ["link", "full-access"],
+      answer: "xxx",
+      kindThere: ["link"],
+      left: "left",
+      after: "DialLost",
+      again: "unpaired",
+      devicesThere: 0,
+    });
+  });
+
+  it("drops an answer line past 4 MiB as too large, and passes one under it", async () => {
+    const result = await run(
+      Effect.gen(function* () {
+        const kernel = yield* start(kernelAt("kernel.key"));
+        const dialed = yield* linked(kernel);
+        const under = yield* dialed.invoke(
+          "echo.sized",
+          { bytes: ANSWER_LIMIT - 1024 },
+          { level: "full-access" },
+        );
+        const over = yield* Effect.flip(
+          dialed.invoke("echo.sized", { bytes: ANSWER_LIMIT }, { level: "full-access" }),
+        );
+        return { under: (under as string).length, over: over._tag };
+      }),
+    );
+
+    expect(result).toEqual({ under: ANSWER_LIMIT - 1024, over: "DialAnswerTooLarge" });
+  });
+
+  it("cuts a line of 4 MiB and one byte, newline aside, and not one of 4 MiB", async () => {
+    const cut = (bytes: number) =>
+      new Promise<{ over: boolean; read: number }>((resolve) => {
+        const source = new PassThrough();
+        let over = false;
+        let read = 0;
+        const capped = capLines(source, ANSWER_LIMIT, () => (over = true));
+        capped.on("data", (chunk: Buffer) => (read += chunk.length));
+        capped.on("close", () => resolve({ over, read }));
+        source.write(Buffer.alloc(bytes, 120));
+        source.write("\n");
+        source.end();
+      });
+
+    expect(await cut(ANSWER_LIMIT)).toEqual({ over: false, read: ANSWER_LIMIT + 1 });
+    expect(await cut(ANSWER_LIMIT + 1)).toEqual({ over: true, read: 0 });
+  });
+
+  it("moves to the next address only when one can't be reached", async () => {
+    const result = await run(
+      Effect.gen(function* () {
+        const kernel = yield* start(kernelAt("kernel.key"));
+        const other = yield* start(kernelAt("other.key"));
+        const probe = yield* counting;
+        yield* linked(kernel);
+        const dial = (urls: ReadonlyArray<string>) =>
+          Effect.flatMap(dialer(), (each) =>
+            each.dial({ urls, pin: { _tag: "Key", id: kernel.id }, open: { _tag: "Connect" } }),
+          ).pipe(
+            Effect.map((dialed) => (dialed.url === kernel.url ? "reached" : dialed.url)),
+            Effect.catch((failure) =>
+              Effect.succeed(`${failure.reason}${failure.refusal ? ` ${failure.refusal}` : ""}`),
+            ),
+          );
+        const pastClosed = yield* dial([yield* closedPort, kernel.url]);
+        const wrong = yield* dial([other.url, probe.url]);
+        const refused = yield* Effect.flatMap(dialer("stranger.key"), (each) =>
+          each.dial({
+            urls: [kernel.url, probe.url],
+            pin: { _tag: "Key", id: kernel.id },
+            open: { _tag: "Connect" },
+          }),
+        ).pipe(
+          Effect.flip,
+          Effect.map((failure) => `${failure.reason} ${failure.refusal}`),
+        );
+        return { pastClosed, wrong, refused, probed: probe.connections };
+      }),
+    );
+
+    expect(result).toEqual({
+      pastClosed: "reached",
+      wrong: "wrong-machine",
+      refused: "refused unpaired",
+      probed: 0,
+    });
+  });
+});
