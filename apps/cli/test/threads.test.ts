@@ -1,10 +1,12 @@
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeReadline from "node:readline";
 import * as NodeURL from "node:url";
 
 import * as KernelClient from "@unblock/client";
+import type { AccessLevel } from "@unblock/contracts/caller";
 import type { ExtensionStatus } from "@unblock/contracts/extension";
 import type { StreamItem } from "@unblock/contracts/stream";
 import { SERVER_FAILURE_INTERRUPT_NOTE } from "@unblock/orchestration/orchestration-v2/RestartBackgroundNote";
@@ -169,6 +171,8 @@ interface Item {
 interface ShellThread {
   readonly id: string;
   readonly status: string;
+  readonly runtimeMode?: string;
+  readonly modelSelection?: { readonly instanceId: string; readonly model: string };
   readonly title?: string;
   readonly pinnedAt?: string | null;
   readonly pinOrderKey?: string | null;
@@ -304,6 +308,7 @@ const nextTurn = invoke<{
   runId: string;
   text: string;
   accessMode: string;
+  model: string;
   cwd: string | null;
   extraRoots: ReadonlyArray<string>;
   instructions: string;
@@ -311,6 +316,7 @@ const nextTurn = invoke<{
   environment: Record<string, string>;
 }>("scripted.next-turn", {});
 const complete = (turn: number) => invoke("scripted.complete", { turn });
+const longAnswer = (turn: number) => `Turn ${turn} answer. ${"x".repeat(150_000)}`;
 
 interface Waited {
   readonly status: string;
@@ -462,6 +468,259 @@ describe("the threads extension", () => {
         steered: expect.objectContaining({ delivery: "steered", isFirst: true }),
         steer: { text: "Skip hidden files", isFirst: true },
         secondText: "Then run the tests",
+      });
+    },
+  );
+
+  it(
+    "sends a message repeated with the same messageId once, and answers the repeat as the first send",
+    SLOW,
+    async () => {
+      const result = await run(
+        Effect.gen(function* () {
+          const threadId = yield* createThread;
+          const thread = yield* watchThread(threadId);
+          const sendOnce = (text: string) =>
+            invoke<Sent & { messageId: string; sequence: number }>("threads.send", {
+              threadId,
+              text,
+              messageId: "message:retried",
+            });
+          const first = yield* sendOnce("List the files");
+          const turn = yield* nextTurn;
+          const repeated = yield* sendOnce("List the files again");
+          yield* complete(turn.turn);
+          yield* thread.waitFor(runEnded(turn.runId, "completed"));
+          const afterRun = yield* sendOnce("List the files");
+          const { projection } = yield* invoke<{
+            projection: { messages: ReadonlyArray<Payload> };
+          }>("threads.get", { threadId });
+          const pick = (sent: typeof first) => ({
+            messageId: sent.messageId,
+            runId: sent.runId,
+            delivery: sent.delivery,
+            sequence: sent.sequence,
+          });
+          return {
+            first: pick(first),
+            repeated: pick(repeated),
+            afterRun: pick(afterRun),
+            ranFirst: first.runId === turn.runId,
+            userMessages: projection.messages
+              .filter((message) => message.role === "user")
+              .map((message) => message.text),
+          };
+        }),
+      );
+
+      expect(result).toEqual({
+        first: { ...result.first, messageId: "message:retried", delivery: "started" },
+        repeated: result.first,
+        afterRun: result.first,
+        ranFirst: true,
+        userMessages: ["List the files"],
+      });
+    },
+  );
+
+  it(
+    "pages a thread's history back from where its snapshot ends, within the page cap, with no item skipped or repeated",
+    SLOW,
+    async () => {
+      interface HistoryItem {
+        readonly item: { readonly id: string; readonly type: string; readonly text?: string };
+      }
+      interface HistoryPage {
+        readonly items: ReadonlyArray<HistoryItem>;
+        readonly nextCursor: string | null;
+        readonly hasMoreHistory: boolean;
+      }
+      const result = await run(
+        Effect.gen(function* () {
+          const threadId = yield* createThread;
+          for (let ordinal = 1; ordinal <= 12; ordinal++) {
+            yield* send(threadId, `Turn ${ordinal}`);
+            const turn = yield* nextTurn;
+            yield* invoke("scripted.text", {
+              turn: turn.turn,
+              itemId: `answer-${ordinal}`,
+              text: ordinal <= 2 ? longAnswer(ordinal) : `Turn ${ordinal} answer.`,
+              completed: true,
+            });
+            yield* complete(turn.turn);
+            yield* invoke("threads.wait", { threadId, timeoutSeconds: 60 });
+          }
+          const snapshot = yield* invoke<{
+            historyCursor?: string | null;
+            projection: { turnItems: ReadonlyArray<HistoryItem["item"]> };
+          }>("threads.get", { threadId });
+          const history = (cursor?: string) =>
+            invoke<HistoryPage>("threads.history", {
+              threadId,
+              ...(cursor === undefined ? {} : { cursor }),
+            });
+          const pages: Array<HistoryPage> = [yield* history()];
+          const fromSnapshot = yield* history(snapshot.historyCursor ?? undefined);
+          while (pages.at(-1)?.nextCursor != null) {
+            pages.push(yield* history(pages.at(-1)?.nextCursor ?? undefined));
+          }
+          const older = pages.toReversed().flatMap((page) => page.items.map(({ item }) => item));
+          const all = [...older, ...snapshot.projection.turnItems];
+          const badCursor = yield* refusalOf(invoke("threads.history", { threadId, cursor: "x" }));
+          return {
+            sameStart: JSON.stringify(fromSnapshot) === JSON.stringify(pages[0]),
+            pages: pages.length,
+            capped: pages.every(
+              (page) => Buffer.byteLength(JSON.stringify(page.items)) <= 256 * 1024 + 1024,
+            ),
+            last: pages.at(-1)?.hasMoreHistory,
+            unique: new Set(all.map((item) => item.id)).size === all.length,
+            userTurns: all.flatMap((item) => (item.type === "user_message" ? [item.text] : [])),
+            answers: all.flatMap((item) =>
+              item.type === "assistant_message" ? [item.text?.split(" answer.")[0]] : [],
+            ),
+            badCursor,
+          };
+        }),
+      );
+
+      const turns = Array.from({ length: 12 }, (_, index) => index + 1);
+      expect(result).toEqual({
+        sameStart: true,
+        pages: 2,
+        capped: true,
+        last: false,
+        unique: true,
+        userTurns: turns.map((turn) => `Turn ${turn}`),
+        answers: turns.map((turn) => `Turn ${turn}`),
+        badCursor: expect.stringContaining(
+          "That cursor is not one threads.thread or threads.history gave",
+        ),
+      });
+    },
+  );
+
+  it(
+    "changes a thread's model and access mode for its next turn, seen on both streams, refusing a model its agent lacks, a raise above the caller and any thread agent's raise",
+    SLOW,
+    async () => {
+      const result = await run(
+        Effect.gen(function* () {
+          yield* invoke("agent-claude.refresh", {});
+          const threadId = yield* createThread;
+          const other = yield* createThread;
+          const shell = yield* follow("threads.shell", {});
+          yield* shell.waitFor((item) => item.kind === "snapshot");
+          const thread = yield* watchThread(threadId);
+          const shellRow = (seen: (row: ShellThread) => boolean) =>
+            shell.waitFor(
+              (item) =>
+                item.kind === "thread.updated" && item.thread?.id === threadId && seen(item.thread),
+            );
+
+          yield* invoke("threads.setModel", {
+            threadId,
+            modelSelection: { instanceId: "scripted", model: "scripted-model-2" },
+          });
+          yield* thread.waitFor(event("thread.model-selection-updated"));
+          yield* shellRow((row) => row.modelSelection?.model === "scripted-model-2");
+          const lowered = yield* invoke<{ newSession: boolean }>("threads.setAccessMode", {
+            threadId,
+            accessMode: "auto-accept-edits",
+          });
+          yield* thread.waitFor(event("thread.runtime-mode-updated"));
+          yield* shellRow((row) => row.runtimeMode === "auto-accept-edits");
+
+          yield* send(threadId, "Carry on");
+          const turn = yield* nextTurn;
+          const asCaller = (id: string, input: object, level: AccessLevel) =>
+            refusalOf(
+              Effect.flatMap(KernelClient.KernelClient, (client) =>
+                client["command.invoke"]({ id, input, caller: { level } }),
+              ),
+            );
+          const refused = {
+            unknownAgent: yield* refusalOf(
+              invoke("threads.setModel", {
+                threadId,
+                modelSelection: { instanceId: "nobody", model: "any" },
+              }),
+            ),
+            unknownModel: yield* refusalOf(
+              invoke("threads.setModel", {
+                threadId,
+                modelSelection: { instanceId: "claudeAgent", model: "no-such-model" },
+              }),
+            ),
+            aboveCaller: yield* asCaller(
+              "threads.setAccessMode",
+              { threadId, accessMode: "full-access" },
+              "auto-accept-edits",
+            ),
+          };
+          const mcp = turn.mcp;
+          if (mcp === undefined) return yield* Effect.die("No MCP session.");
+          const ownAgent = yield* Effect.promise(() => connect(mcp.url, mcp.authorization));
+          const byAgents = {
+            ownRaise: yield* Effect.promise(() =>
+              ownAgent.call("threads_setAccessMode", { threadId, accessMode: "auto" }),
+            ),
+            otherRaise: yield* Effect.promise(() =>
+              ownAgent.call("threads_setAccessMode", {
+                threadId: other,
+                accessMode: "full-access",
+              }),
+            ),
+            ownLower: (yield* Effect.promise(() =>
+              ownAgent.call("threads_setAccessMode", { threadId, accessMode: "approval-required" }),
+            )).isError,
+          };
+          yield* complete(turn.turn);
+          yield* thread.waitFor(runEnded(turn.runId, "completed"));
+
+          const { threadId: claudeThread } = yield* invoke<{ threadId: string }>("threads.create", {
+            folder: folder(),
+            modelSelection: { instanceId: "claudeAgent", model: "claude-haiku-5-5" },
+            accessMode: "auto-accept-edits",
+          });
+          const claude = yield* invoke<{ newSession: boolean }>("threads.setAccessMode", {
+            threadId: claudeThread,
+            accessMode: "approval-required",
+          });
+          return {
+            lowered: lowered.newSession,
+            turn: { model: turn.model, accessMode: turn.accessMode },
+            refused,
+            byAgents,
+            claude: claude.newSession,
+          };
+        }),
+      );
+
+      expect(result).toEqual({
+        lowered: false,
+        turn: { model: "scripted-model-2", accessMode: "auto-accept-edits" },
+        refused: {
+          unknownAgent:
+            "No agent named nobody is available. Turn on the extension that provides it, or choose an agent from threads.providers.",
+          unknownModel:
+            "Claude Code has no model no-such-model. Choose one of the models threads.providers lists for claudeAgent.",
+          aboveCaller: expect.stringMatching(
+            /^Raising thread \S+ to full-access needs the full-access level; this caller has auto-accept-edits\.$/,
+          ),
+        },
+        byAgents: {
+          ownRaise: {
+            text: "threads.setAccessMode failed: A thread's agent cannot raise the access mode of its own thread; the person using Unblock does.",
+            isError: true,
+          },
+          otherRaise: {
+            text: expect.stringMatching(/can act only on its own thread, not on /),
+            isError: true,
+          },
+          ownLower: false,
+        },
+        claude: true,
       });
     },
   );
@@ -858,9 +1117,12 @@ describe("the threads extension", () => {
           author: { createdBy: written?.createdBy, creationSource: written?.creationSource },
         }).toEqual({
           tools: [
+            "threads_branches",
+            "threads_browse",
             "threads_create",
             "threads_delete",
             "threads_diff",
+            "threads_history",
             "threads_interrupt",
             "threads_list",
             "threads_olderSettled",
@@ -873,6 +1135,8 @@ describe("the threads extension", () => {
             "threads_respond",
             "threads_rollback",
             "threads_send",
+            "threads_setAccessMode",
+            "threads_setModel",
             "threads_settle",
             "threads_snooze",
             "threads_unpin",
@@ -1210,7 +1474,7 @@ describe("the threads extension", () => {
         names: own.instructions.includes("The `un` MCP server in this session"),
         unserved: unserved.filter((name) => own.instructions.includes(name)),
       }).toEqual({
-        tools: 22,
+        tools: 27,
         listed: true,
         read: { threadId: own.threadId, title: "Own thread" },
         sent: { delivery: "queued", isNext: true },
@@ -2238,6 +2502,115 @@ describe("a thread in a Git repository", () => {
         detached: `The worktree of thread ${threadId} has 1 commit that no other branch or remote has, which deleting it would lose. Push them or put them on another branch, or pass discardChanges: true to delete them anyway.`,
         removed: 3,
         refs: [],
+      });
+    },
+  );
+
+  it(
+    "lists a repository's branches current and default first, then the most recently committed, and browses a folder's subfolders with the projects already used",
+    SLOW,
+    async () => {
+      const { repo } = scratchRepository("pickers");
+      const commitOn = (branch: string, date: string) => {
+        gitIn(repo, "checkout", "-q", "-b", branch, "main");
+        NodeChildProcess.execFileSync("git", ["commit", "-q", "--allow-empty", "-m", branch], {
+          cwd: repo,
+          env: { ...process.env, GIT_COMMITTER_DATE: date },
+        });
+      };
+      gitIn(repo, "branch", "-M", "main");
+      commitOn("older", "2020-01-01T00:00:00Z");
+      commitOn("newer", "2030-01-01T00:00:00Z");
+      gitIn(repo, "update-ref", "refs/remotes/origin/main", "main");
+      gitIn(repo, "update-ref", "refs/remotes/origin/topic", "older");
+      gitIn(repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
+
+      const tree = NodePath.join(home, "browse");
+      for (const name of ["alpha", "Beta", ".hidden", "repository"]) {
+        NodeFS.mkdirSync(NodePath.join(tree, name), { recursive: true });
+      }
+      gitIn(NodePath.join(tree, "repository"), "init", "-q");
+      NodeFS.writeFileSync(NodePath.join(tree, "notes.txt"), "notes\n");
+      NodeFS.symlinkSync(repo, NodePath.join(tree, "linked"), "dir");
+
+      const result = await run(
+        Effect.gen(function* () {
+          yield* createThread;
+          const branches = yield* invoke<{
+            current: string | null;
+            defaultBranch: string | null;
+            branches: ReadonlyArray<{ name: string; remote: string | null }>;
+            truncated: boolean;
+          }>("threads.branches", { folder: repo });
+          interface Browsed {
+            readonly path: string | null;
+            readonly parent: string | null;
+            readonly entries: ReadonlyArray<{ name: string; isRepository: boolean }>;
+            readonly recent: ReadonlyArray<{ path: string }>;
+          }
+          const browsed = yield* invoke<Browsed>("threads.browse", { path: tree });
+          const homeFolder = yield* invoke<Browsed>("threads.browse", {});
+          return {
+            branches: {
+              ...branches,
+              branches: branches.branches.map((branch) => `${branch.remote ?? "-"} ${branch.name}`),
+            },
+            notRepository: yield* refusalOf(invoke("threads.branches", { folder: tree })),
+            browsed: {
+              path: browsed.path,
+              parent: browsed.parent,
+              entries: browsed.entries,
+              recent: browsed.recent.some(
+                (project) => project.path === NodeFS.realpathSync(folder()),
+              ),
+            },
+            home: homeFolder.path === NodeFS.realpathSync(NodeOS.homedir()),
+            missing: yield* refusalOf(
+              invoke("threads.browse", { path: NodePath.join(tree, "missing") }),
+            ),
+            relative: yield* refusalOf(invoke("threads.browse", { path: "browse" })),
+          };
+        }),
+      );
+
+      expect(result).toEqual({
+        branches: {
+          current: "newer",
+          defaultBranch: "main",
+          branches: ["- newer", "- main", "origin origin/main", "- older", "origin origin/topic"],
+          truncated: false,
+        },
+        notRepository: `${NodeFS.realpathSync(tree)} is not in a Git repository.`,
+        browsed: {
+          path: NodeFS.realpathSync(tree),
+          parent: NodeFS.realpathSync(home),
+          entries: [
+            {
+              name: "alpha",
+              path: NodePath.join(NodeFS.realpathSync(tree), "alpha"),
+              isRepository: false,
+            },
+            {
+              name: "Beta",
+              path: NodePath.join(NodeFS.realpathSync(tree), "Beta"),
+              isRepository: false,
+            },
+            {
+              name: "repository",
+              path: NodePath.join(NodeFS.realpathSync(tree), "repository"),
+              isRepository: true,
+            },
+            {
+              name: ".hidden",
+              path: NodePath.join(NodeFS.realpathSync(tree), ".hidden"),
+              isRepository: false,
+            },
+          ],
+          recent: true,
+        },
+        home: true,
+        missing: `There is no folder at ${NodePath.join(tree, "missing")}.`,
+        relative: "The folder must be an absolute path, not browse.",
       });
     },
   );

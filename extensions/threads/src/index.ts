@@ -28,7 +28,9 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 
 import { register } from "./commands.ts";
+import * as Composer from "./composer.ts";
 import * as Lifecycle from "./lifecycle.ts";
+import * as Pickers from "./pickers.ts";
 import * as Providers from "./providers.ts";
 import * as ShellStream from "./shellStream.ts";
 import * as Sidebar from "./sidebar.ts";
@@ -241,6 +243,8 @@ export default Extension.make({
     );
     const drive = yield* register(agents, linkFolders).pipe(Effect.provideContext(services));
     yield* Lifecycle.register(drive);
+    yield* Composer.register(drive, agents.list).pipe(Effect.provideContext(services));
+    yield* Pickers.register(drive, linkFolders).pipe(Effect.provideContext(services));
     yield* ShellStream.register.pipe(Effect.provideContext(services));
     yield* Stream.handle(Shell, (input, { after, caller }) =>
       ShellStream.subscribe(input, after, caller),

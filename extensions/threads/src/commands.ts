@@ -73,7 +73,7 @@ const RuntimeRequestRespond = fieldsOf(
     member.fields.type.literal === "runtime-request.respond",
 );
 
-const AgentModelSelection = Schema.Struct({
+export const AgentModelSelection = Schema.Struct({
   instanceId: Schema.String.annotate({ description: "An agent's `id` from threads.providers." }),
   model: Schema.String.annotate({
     description: "The `slug` of one of that agent's `models` from threads.providers.",
@@ -203,7 +203,7 @@ const Delete = Command.make("threads.delete", {
 const Send = Command.make("threads.send", {
   title: "Send a message to a thread",
   description:
-    "Sends a message to a thread and says whether it started a run, queued or steered. mode auto (the default) starts a run on an idle thread, and steers a running one when its agent can be steered or queues; queue waits for the running run to end; steer and restart need a running run. Omit threadId for this thread, and modelSelection to keep its model.",
+    "Sends a message to a thread and says whether it started a run, queued or steered. mode auto (the default) starts a run on an idle thread, and steers a running one when its agent can be steered or queues; queue waits for the running run to end; steer and restart need a running run. Omit threadId for this thread, and modelSelection to keep its model. A send repeated with the same messageId sends nothing again and answers as the first did.",
   access: "write",
   expose: ["palette", "cli", "agent"],
   acceptsLinks: true,
@@ -212,6 +212,12 @@ const Send = Command.make("threads.send", {
     text: MessageDispatch.text,
     modelSelection: Schema.optional(AgentModelSelection),
     mode: Schema.optional(Schema.Literals(["auto", "queue", "steer", "restart"])),
+    messageId: Schema.optional(
+      MessageId.annotate({
+        description:
+          "An id the sender chooses for the message, new for each message, so a send retried after a lost connection is not sent twice.",
+      }),
+    ),
   }),
   output: Schema.Struct({
     threadId: ThreadId,
@@ -389,7 +395,11 @@ const explain = (error: { readonly message: string }) =>
 
 export const refuse = (reason: string) => Effect.fail(new Command.Failure({ reason }));
 
-const fence = (caller: Caller, threadId: ThreadId, thread: Parameters<typeof Fence.sees>[1]) =>
+export const fence = (
+  caller: Caller,
+  threadId: ThreadId,
+  thread: Parameters<typeof Fence.sees>[1],
+) =>
   Fence.sees(caller, thread) || caller.origin === undefined
     ? Effect.void
     : refuse(Fence.notStartedBy(caller.origin, threadId));
@@ -416,13 +426,13 @@ const threadOf = (caller: Caller, threadId: ThreadId | undefined) =>
       : refuse("Pass threadId: only a thread's own agent can leave it out.");
 
 /** Nobody hands an agent more access than they have themselves. */
-const atLeast = (caller: Caller, mode: RuntimeMode, doing: string) =>
+export const atLeast = (caller: Caller, mode: RuntimeMode, doing: string) =>
   rank(caller.level) >= rank(mode)
     ? Effect.void
     : refuse(`${doing} needs the ${mode} level; this caller has ${caller.level}.`);
 
 /** The folder as one real, absolute directory, so every spelling of it is one project. */
-const realFolder = (folder: string) =>
+export const realFolder = (folder: string) =>
   Effect.suspend(() => {
     if (!NodePath.isAbsolute(folder)) {
       return refuse(`The folder must be an absolute path, not ${folder}.`);
@@ -443,7 +453,7 @@ const isInside = (folder: string, parent: string) => {
   );
 };
 
-const realOrNothing = (folder: string) => {
+export const realOrNothing = (folder: string) => {
   try {
     return [NodeFS.realpathSync.native(folder, { encoding: "utf8" })];
   } catch {
@@ -451,7 +461,7 @@ const realOrNothing = (folder: string) => {
   }
 };
 
-const insideAny = (folder: string, parents: ReadonlyArray<string>) =>
+export const insideAny = (folder: string, parents: ReadonlyArray<string>) =>
   parents.some((parent) => isInside(folder, parent));
 
 const notListed = (folder: string) =>
@@ -548,12 +558,8 @@ export const register = Effect.fnUntraced(function* (
           : Effect.void;
       }),
     );
-  /**
-   * Work from a link below full access starts threads only in a worktree of a repository whose
-   * root is inside a listed folder, from one of its local branches. Every way the folder can fail
-   * the list gets one refusal, which names only the folder as given.
-   */
-  const linkWorkspace = (folder: string, workspace: ThreadWorkspaces.Workspace | undefined) =>
+  /** The real folder, when it and its spelling are inside a folder threads.linkFolders lists. */
+  const linkFolder = (folder: string) =>
     Effect.gen(function* () {
       const listed = (yield* linkFolders).filter((entry) => NodePath.isAbsolute(entry));
       const realListed = listed.flatMap(realOrNothing);
@@ -567,15 +573,27 @@ export const register = Effect.fnUntraced(function* (
         return yield* notListed(folder);
       }
       const real = yield* realFolder(folder).pipe(Effect.catch(() => notListed(folder)));
+      return insideAny(real, realListed) ? real : yield* notListed(folder);
+    });
+  /** The real folder, when it is in a Git repository whose root is inside a listed folder too. */
+  const linkRepository = (folder: string) =>
+    Effect.gen(function* () {
+      const real = yield* linkFolder(folder);
       const root = yield* workspaces.repositoryRoot(real).pipe(Effect.orElseSucceed(() => null));
       const realRoot = root === null ? undefined : realOrNothing(root)[0];
-      if (
-        !insideAny(real, realListed) ||
-        realRoot === undefined ||
-        !insideAny(realRoot, realListed)
-      ) {
-        return yield* notListed(folder);
-      }
+      return realRoot !== undefined &&
+        insideAny(realRoot, (yield* linkFolders).flatMap(realOrNothing))
+        ? real
+        : yield* notListed(folder);
+    });
+  /**
+   * Work from a link below full access starts threads only in a worktree of a repository whose
+   * root is inside a listed folder, from one of its local branches. Every way the folder can fail
+   * the list gets one refusal, which names only the folder as given.
+   */
+  const linkWorkspace = (folder: string, workspace: ThreadWorkspaces.Workspace | undefined) =>
+    Effect.gen(function* () {
+      const real = yield* linkRepository(folder);
       if (workspace?.type === "folder") {
         return yield* refuse(
           "Work from a link always gets its own worktree: leave out workspace, or pass worktree.",
@@ -597,6 +615,25 @@ export const register = Effect.fnUntraced(function* (
           ...(base === undefined ? {} : { baseBranch: `refs/heads/${base}` }),
         } satisfies ThreadWorkspaces.Workspace,
       };
+    });
+  /** The agent a model choice names, when threads.providers lists it as available with that model. */
+  const checkModel = (selection: ModelSelection) =>
+    Effect.flatMap(agents.list, (listed) => {
+      const agent = listed.find(
+        (descriptor) => descriptor.id === selection.instanceId && descriptor.available,
+      );
+      if (agent === undefined) {
+        return refuse(
+          agents.reasonFor(selection.instanceId) ??
+            `No agent named ${selection.instanceId} is available. Turn on the extension that provides it, or choose an agent from threads.providers.`,
+        );
+      }
+      return agent.models === undefined ||
+        agent.models.some((model) => model.slug === selection.model)
+        ? Effect.succeed(agent)
+        : refuse(
+            `${agent.name} has no model ${selection.model}. Choose one of the models threads.providers lists for ${agent.id}.`,
+          );
     });
   /** Driving a thread's agent takes at least the access the thread gives it. */
   const mayDrive = (caller: Caller, threadId: ThreadId, doing: string) =>
@@ -669,6 +706,7 @@ export const register = Effect.fnUntraced(function* (
   yield* Command.handle(Create, (input, caller) =>
     Effect.gen(function* () {
       yield* atLeast(caller, input.accessMode, `Starting a thread at ${input.accessMode}`);
+      yield* checkModel(input.modelSelection);
       const { folder, workspace } = fenced(caller)
         ? yield* linkWorkspace(input.folder, input.workspace)
         : { folder: yield* realFolder(input.folder), workspace: input.workspace };
@@ -711,11 +749,14 @@ export const register = Effect.fnUntraced(function* (
       if (caller.origin !== undefined) {
         yield* underLinkCaps(caller.origin, { except: threadId, starting: false });
       }
-      const messageId = MessageId.make(newId("message"));
+      if (input.modelSelection !== undefined) yield* checkModel(input.modelSelection);
+      const messageId = input.messageId ?? MessageId.make(newId("message"));
       const sent = yield* threads
         .sendToThread({
           projectId: thread.projectId,
-          commandId: CommandId.make(newId("command")),
+          commandId: CommandId.make(
+            input.messageId === undefined ? newId("command") : `send:${input.messageId}`,
+          ),
           threadId,
           messageId,
           ...(caller.thread === undefined ? {} : { senderThreadId: ThreadId.make(caller.thread) }),
@@ -1122,5 +1163,5 @@ export const register = Effect.fnUntraced(function* (
     ),
   );
 
-  return { mayDrive, dispatch };
+  return { mayDrive, dispatch, failure, checkModel, linkFolder, linkRepository };
 });

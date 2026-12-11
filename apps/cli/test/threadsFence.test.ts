@@ -1083,6 +1083,105 @@ describe("work from a link", () => {
   );
 
   it(
+    "lets a link below full access change, page back, list branches of and browse only what its fence and cap allow",
+    SLOW,
+    async () => {
+      const repo = repository("pickers");
+      gitIn(repo, "branch", "-M", "main");
+      gitIn(repo, "branch", "feature");
+      gitIn(repo, "update-ref", "refs/remotes/origin/main", "HEAD");
+      const outside = NodePath.join(home, "pickers-outside");
+      NodeFS.mkdirSync(outside, { recursive: true });
+      const escape = NodePath.join(repos(), "pickers-escape");
+      NodeFS.symlinkSync(outside, escape, "dir");
+      interface Browsed {
+        readonly path: string | null;
+        readonly parent: string | null;
+        readonly entries: ReadonlyArray<{ readonly path: string }>;
+      }
+      const result = await run(
+        Effect.gen(function* () {
+          yield* allowRepos;
+          const link = yield* linkAs("monodrive-pickers", "auto-accept-edits");
+          const branches = yield* link.call<{
+            branches: ReadonlyArray<{ readonly name: string; readonly remote: string | null }>;
+          }>("threads.branches", { folder: repo });
+          const { threadId: own } = yield* link.call<{ threadId: string }>("threads.create", {
+            folder: repo,
+            modelSelection: scripted,
+            accessMode: "auto-accept-edits",
+          });
+          const { threadId: person } = yield* invoke<{ threadId: string }>("threads.create", {
+            folder: folder(),
+            modelSelection: scripted,
+            accessMode: "approval-required",
+          });
+          const refused = (id: string, input: object) => why(link.call(id, input));
+          const browsedRoot = yield* link.call<Browsed>("threads.browse", {});
+          const browsedRepos = yield* link.call<Browsed>("threads.browse", { path: repos() });
+          return {
+            raise: yield* refused("threads.setAccessMode", { threadId: own, accessMode: "auto" }),
+            lower: yield* link.call<{ sequence: number }>("threads.setAccessMode", {
+              threadId: own,
+              accessMode: "approval-required",
+            }),
+            otherMode: yield* refused("threads.setAccessMode", {
+              threadId: person,
+              accessMode: "approval-required",
+            }),
+            otherModel: yield* refused("threads.setModel", {
+              threadId: person,
+              modelSelection: scripted,
+            }),
+            otherHistory: yield* refused("threads.history", { threadId: person }),
+            ownHistory: (yield* link.call<{ items: ReadonlyArray<unknown> }>("threads.history", {
+              threadId: own,
+            })).items.length,
+            branches: branches.branches.map((branch) => branch.name).toSorted(),
+            remoteBranches: branches.branches.filter((branch) => branch.remote !== null).length,
+            branchesOutside: yield* refused("threads.branches", { folder: folder() }),
+            browsedRoot: browsedRoot.entries.map((entry) => entry.path),
+            browsedRepos: {
+              path: browsedRepos.path,
+              parent: browsedRepos.parent,
+              hasRepo: browsedRepos.entries.some(
+                (entry) => entry.path === NodeFS.realpathSync(repo),
+              ),
+            },
+            browseOutside: yield* refused("threads.browse", { path: outside }),
+            browseEscape: yield* refused("threads.browse", { path: escape }),
+            browseUp: yield* refused("threads.browse", { path: NodePath.join(repos(), "..") }),
+          };
+        }),
+      );
+      expect(result).toEqual({
+        raise: expect.stringMatching(
+          /^Raising thread \S+ to auto needs the auto level; this caller has auto-accept-edits\.$/,
+        ),
+        lower: { sequence: expect.any(Number), newSession: false },
+        otherMode: expect.stringMatching(
+          /^Thread \S+ wasn't started through monodrive-pickers's link/,
+        ),
+        otherModel: expect.stringMatching(
+          /^Thread \S+ wasn't started through monodrive-pickers's link/,
+        ),
+        otherHistory: expect.stringMatching(
+          /^Thread \S+ wasn't started through monodrive-pickers's link/,
+        ),
+        ownHistory: 0,
+        branches: ["feature", "main"],
+        remoteBranches: 0,
+        branchesOutside: refusedHere(folder()),
+        browsedRoot: [NodeFS.realpathSync(repos())],
+        browsedRepos: { path: NodeFS.realpathSync(repos()), parent: null, hasRepo: true },
+        browseOutside: refusedHere(outside),
+        browseEscape: refusedHere(escape),
+        browseUp: refusedHere(NodePath.join(repos(), "..")),
+      });
+    },
+  );
+
+  it(
     "refuses a ninth thread with a run in progress from one link, to create and to send, even at full access",
     SLOW,
     async () => {

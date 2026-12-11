@@ -89,6 +89,26 @@ export const WorktreeEntry = Schema.Struct({
 });
 export type WorktreeEntry = typeof WorktreeEntry.Type;
 
+/** A repository's branches as a branch picker lists them. */
+export const Branches = Schema.Struct({
+  /** The branch checked out in the folder; null on a detached HEAD. */
+  current: Schema.NullOr(Schema.String),
+  /** The branch origin's HEAD names; null without one. */
+  defaultBranch: Schema.NullOr(Schema.String),
+  /** The current branch, then the default one, then the most recently committed to. */
+  branches: Schema.Array(
+    Schema.Struct({
+      name: Schema.String,
+      /** The remote of a remote-tracking branch, whose name starts with it; null for a local one. */
+      remote: Schema.NullOr(Schema.String),
+      committedAt: Schema.String,
+    }),
+  ),
+  /** More branches than the limit exist. */
+  truncated: Schema.Boolean,
+});
+export type Branches = typeof Branches.Type;
+
 export class ThreadWorkspaceError extends Schema.TaggedError<ThreadWorkspaceError>()(
   "ThreadWorkspaceError",
   { message: Schema.String, cause: Schema.optional(Schema.Defect()) },
@@ -160,6 +180,11 @@ export class ThreadWorkspaces extends Context.Service<
     }) => Effect.Effect<PreparedWorkspace, ThreadWorkspaceError, Scope.Scope>;
     /** The root of the Git repository `folder` is in; null outside one. */
     readonly repositoryRoot: (folder: string) => Effect.Effect<string | null, ThreadWorkspaceError>;
+    /** The branches of `folder`'s repository, local ones only unless `remote`, at most `limit`. */
+    readonly branches: (
+      folder: string,
+      options: { readonly remote: boolean; readonly limit: number },
+    ) => Effect.Effect<Branches, ThreadWorkspaceError>;
     /** Whether `name` is a branch of `folder`'s repository, as `refs/heads/<name>`. */
     readonly hasLocalBranch: (folder: string, name: string) => Effect.Effect<boolean>;
     /** Removes the worktree and branch `prepare` made, for a launch that did not go ahead. */
@@ -508,6 +533,55 @@ export const make = Effect.gen(function* () {
         `refs/heads/${name}`,
       ]),
     );
+
+  const branches: ThreadWorkspaces["Service"]["branches"] = Effect.fn("ThreadWorkspaces.branches")(
+    function* (folder, { remote, limit }) {
+      if ((yield* git.repositoryRoot(folder)) === null) {
+        return yield* fail(`${folder} is not in a Git repository.`);
+      }
+      const current = yield* git.currentBranch(folder);
+      const originHead = yield* bookkeeping("defaultBranch", folder, [
+        "symbolic-ref",
+        "--quiet",
+        "--short",
+        "refs/remotes/origin/HEAD",
+      ]).pipe(Effect.orElseSucceed(() => ""));
+      const listed = (yield* bookkeeping("branches", folder, [
+        "for-each-ref",
+        "--sort=-committerdate",
+        "--format=%(refname)%09%(refname:lstrip=2)%09%(committerdate:iso-strict)%09%(symref)",
+        "refs/heads",
+        ...(remote ? ["refs/remotes"] : []),
+      ]))
+        .split("\n")
+        .flatMap((line) => {
+          const [ref = "", name = "", committedAt = "", symref = ""] = line.split("\t");
+          if (name === "" || symref !== "") return [];
+          const isRemote = ref.startsWith("refs/remotes/");
+          return [{ name, remote: isRemote ? (name.split("/")[0] ?? null) : null, committedAt }];
+        });
+      const named = originHead.startsWith("origin/") ? originHead.slice("origin/".length) : null;
+      const defaultBranch =
+        named !== null && (remote || listed.some((branch) => branch.name === named)) ? named : null;
+      const priority = (branch: (typeof listed)[number]) =>
+        branch.remote !== null
+          ? 2
+          : branch.name === current
+            ? 0
+            : branch.name === defaultBranch
+              ? 1
+              : 2;
+      return {
+        current,
+        defaultBranch,
+        branches: listed
+          .toSorted((left, right) => priority(left) - priority(right))
+          .slice(0, limit),
+        truncated: listed.length > limit,
+      };
+    },
+    (effect, folder) => explained(`Could not list the branches of ${folder}.`)(effect),
+  );
 
   const discard: ThreadWorkspaces["Service"]["discard"] = ({ folder, prepared }) =>
     prepared.worktreePath === null || prepared.branch === null
@@ -1121,6 +1195,7 @@ export const make = Effect.gen(function* () {
   return ThreadWorkspaces.of({
     prepare,
     repositoryRoot,
+    branches,
     hasLocalBranch,
     discard,
     ownsWorktree,
