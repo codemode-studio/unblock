@@ -1992,8 +1992,8 @@ B.
    Each option carries `sends` and `stays` (below).
 2. **Check and find the project there.** `threads.handoff` refuses, before
    anything is packed: the thread's own agent and its subagents (with the
-   command to ask the user to run), a caller with an origin or a device, a
-   thread that arrived over a limited link and was not adopted, a move already
+   command to ask the user to run), a caller with an origin, a paired device
+   that is an agent's or below full access, a thread that arrived over a limited link and was not adopted, a move already
    under way, a link that is missing, ended or below `auto-accept-edits`, a
    folder that is not a Git repository with a commit or has no remote, a
    thread with a run, a queued message or a pending request ("Stop it, then
@@ -3070,16 +3070,11 @@ Waiting on the user, about kernel links:
 Waiting on the user, about moving threads (each answered for now as
 recommended):
 
-1. **May a paired device start a move?** It makes this machine call another,
-   which a paired device otherwise can't. Every paired device is refused now.
-   The recommendation is to allow a paired person's device at full access, so
-   the app on another computer and the phone can move threads, and keep
-   refusing agents' devices and origins.
-2. **Forcing a cancel when the other machine can't answer.** Without it, a
+1. **Forcing a cancel when the other machine can't answer.** Without it, a
    thread whose import answer was lost stays read-only until that machine
    answers, forever if it was wiped; with it, there may be two live copies.
    `force` exists, and its result says so.
-3. **The source's worktree after a move.** It stays, as upstream keeps it,
+2. **The source's worktree after a move.** It stays, as upstream keeps it,
    until the departed thread is deleted with `discardChanges`, so nothing is
    lost if the other machine fails later. The alternative is removing it once
    the continuation run there ends, which saves disk and loses that copy.

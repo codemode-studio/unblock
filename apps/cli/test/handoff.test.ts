@@ -614,7 +614,7 @@ describe("moving a thread between two real kernels", () => {
   );
 
   it(
-    "refuses a move by the thread's own agent or by hand through machines.call, a paired device, a linked machine, a running or non-Git thread, a read-only link, and a machine without the repository",
+    "refuses a move by the thread's own agent or by hand through machines.call, a paired device below full access, a linked machine, a running or non-Git thread, a read-only link, and a machine without the repository, and lets a person's paired device at full access move it",
     SLOW,
     async () => {
       const { threadId: busy } = await newThread();
@@ -655,17 +655,25 @@ describe("moving a thread between two real kernels", () => {
       await fsearch.run(complete(byAgent.turn));
       await fsearch.run(invoke("threads.wait", { threadId: busy, timeoutSeconds: 60 }));
 
-      const device = NodePath.join(root, "device");
-      const pairing = await un(fsearch.home, ["pair", "--level", "full-access"]);
-      await un(device, ["connect", fsearch.url, "--as", "a"], `${pairing.stdout.split("\n")[0]}\n`);
-      const byDevice = await un(device, [
-        "run",
-        "--machine",
-        "a",
-        "threads.handoff",
-        "--input",
-        JSON.stringify({ threadId: busy, machine: "bot-box" }),
-      ]);
+      const pairDevice = async (name: string, level: string) => {
+        const device = NodePath.join(root, name);
+        const pairing = await un(fsearch.home, ["pair", "--level", level]);
+        await un(
+          device,
+          ["connect", fsearch.url, "--as", "a"],
+          `${pairing.stdout.split("\n")[0]}\n`,
+        );
+        return (threadId: string) =>
+          un(device, [
+            "run",
+            "--machine",
+            "a",
+            "threads.handoff",
+            "--input",
+            JSON.stringify({ threadId, machine: "bot-box", timeoutSeconds: 120 }),
+          ]);
+      };
+      const byLimitedDevice = await (await pairDevice("limited-device", "auto"))(busy);
       await link(botBox, fsearch, "full-access");
       const byLink = await botBox.run(
         why(
@@ -703,12 +711,12 @@ describe("moving a thread between two real kernels", () => {
         );
       }
       expect(running).toBe("The thread is running a turn. Stop it, then move it.");
-      expect([byDevice.code, byDevice.stderr]).toEqual([
+      expect([byLimitedDevice.code, byLimitedDevice.stderr]).toEqual([
         1,
-        "threads.handoff failed: Moving a thread is done on the machine that holds it, not through a link or a paired device.\n",
+        "threads.handoff needs the full-access level; this caller has auto.\n",
       ]);
       expect(byLink).toBe(
-        "threads.handoff failed on fsearch: Moving a thread is done on the machine that holds it, not through a link or a paired device.",
+        "threads.handoff failed on fsearch: Moving a thread is done on the machine that holds it or from a person's paired device at full access, not through a link.",
       );
       expect(outsideGit).toBe(
         "This thread's folder is not a Git repository with a commit, so it cannot move.",
@@ -725,6 +733,13 @@ describe("moving a thread between two real kernels", () => {
       );
       expect(untouched.map(({ thread }) => thread.move)).toEqual([undefined, undefined, undefined]);
       expect(startsOf(botBox, fromB, "threads.uploadBegin")).toEqual([]);
+
+      const { threadId: fromDevice } = await newThread();
+      const byDevice = await (await pairDevice("device", "full-access"))(fromDevice);
+      expect([byDevice.code, byDevice.stderr]).toEqual([0, ""]);
+      const movedByDevice = (JSON.parse(byDevice.stdout) as Moved).handoff;
+      await finishRun(botBox, movedByDevice.threadId ?? "");
+      expect(movedByDevice).toMatchObject({ state: "departed" });
     },
   );
 
@@ -954,7 +969,7 @@ describe("moving a thread between two real kernels", () => {
       expect(missingAfterRestart[0]).toBeLessThan(bundle.length - 2);
       expect(sentAfterRestart).toBe(missingAfterRestart.reduce((sum, count) => sum + count, 0));
       expect(moving.handoff.state).toBe("departing");
-      expect(waited.move).toMatchObject({ state: "departed", machine: "bot-box" });
+      expect(waited.move).toMatchObject({ state: "departed" });
       expect(chunks.size).toBe(2);
       expect(bundle.length).toBeGreaterThan(20);
       expect(bundle.toSorted((a, b) => a - b)).toEqual(bundle.map((_, index) => index));

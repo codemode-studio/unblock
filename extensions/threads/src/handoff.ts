@@ -376,9 +376,10 @@ const notFromItsAgents = (caller: Caller, threadId: ThreadId, family: ReadonlyAr
     ? refuse(
         `A thread's agent can't move its own thread. Ask the user to move it: \`un run threads.handoff --input '{"threadId":"${threadId}","machine":"<machine>"}'\`.`,
       )
-    : caller.origin !== undefined || caller.device !== undefined
+    : caller.origin !== undefined ||
+        (caller.device !== undefined && (caller.who !== "person" || caller.level !== "full-access"))
       ? refuse(
-          "Moving a thread is done on the machine that holds it, not through a link or a paired device.",
+          "Moving a thread is done on the machine that holds it or from a person's paired device at full access, not through a link.",
         )
       : Effect.void;
 
