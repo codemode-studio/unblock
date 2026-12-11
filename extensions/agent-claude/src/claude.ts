@@ -1,5 +1,10 @@
+import { THREAD_CREDENTIAL_ENV, THREAD_SOCKET_ENV } from "@unblock/contracts/kernel";
 import type * as Provider from "@unblock/extension-threads/Provider";
-import { ClaudeSettings } from "@unblock/orchestration-contracts";
+import {
+  ClaudeSettings,
+  DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER,
+  type ModelSelection,
+} from "@unblock/orchestration-contracts";
 import * as HostProcess from "@unblock/orchestration-shared/HostProcess";
 import * as ClaudeAdapterV2 from "@unblock/orchestration/orchestration-v2/Adapters/ClaudeAdapterV2";
 import {
@@ -10,12 +15,14 @@ import {
   makeClaudeEnvironment,
   mergeClaudeProcessEnvironment,
 } from "@unblock/orchestration/provider/Drivers/ClaudeHome";
+import { makeClaudeTextGeneration } from "@unblock/orchestration/textGeneration/ClaudeTextGeneration";
 import {
   isCommandMissingCause,
   parseCliVersionResult,
   providerProbeEnvironment,
   spawnAndCollect,
 } from "@unblock/provider-core/server/snapshotProbe";
+import type { ProviderTextGeneration } from "@unblock/provider-core/server/textGeneration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as ChildProcess from "effect/process/ChildProcess";
@@ -113,6 +120,7 @@ export const descriptorFor = (probed: Probed): Provider.Descriptor => ({
   available: probed.reason === undefined,
   ...(probed.reason === undefined ? {} : { reason: probed.reason }),
   models: resolveClaudeModelsForVersion(BUNDLED_CLAUDE_MODEL_CATALOG, probed.version),
+  textGeneration: true,
 });
 
 export const adapterFor = (settings: ClaudeSettings) =>
@@ -126,3 +134,32 @@ export const adapterFor = (settings: ClaudeSettings) =>
     },
     {},
   ).pipe(Effect.provide(ClaudeAdapterV2.layerQueryRunner));
+
+const smallModel: ModelSelection = {
+  instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
+  model: DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER[ClaudeAdapterV2.CLAUDE_PROVIDER] ?? "haiku",
+};
+
+const onSmallModel = <I extends { readonly modelSelection: ModelSelection }>(input: I) => ({
+  ...input,
+  modelSelection: smallModel,
+});
+
+export const textGenerationFor = (settings: ClaudeSettings) =>
+  Effect.gen(function* () {
+    const {
+      [THREAD_CREDENTIAL_ENV]: _credential,
+      [THREAD_SOCKET_ENV]: _socket,
+      ...environment
+    } = yield* mergeClaudeProcessEnvironment(settings, undefined, yield* HostProcess.Environment);
+    const claude = yield* makeClaudeTextGeneration(settings, environment);
+    return {
+      generateCommitMessage: (input) => claude.generateCommitMessage(onSmallModel(input)),
+      generatePrContent: (input) => claude.generatePrContent(onSmallModel(input)),
+      generateBranchName: (input) => claude.generateBranchName(onSmallModel(input)),
+      generateThreadTitle: (input) => claude.generateThreadTitle(onSmallModel(input)),
+      generateReviewGuide: (input) => claude.generateReviewGuide(onSmallModel(input)),
+      generateTranscriptionPostProcessing: (input) =>
+        claude.generateTranscriptionPostProcessing(onSmallModel(input)),
+    } satisfies ProviderTextGeneration;
+  });

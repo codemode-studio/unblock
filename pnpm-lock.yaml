@@ -376,6 +376,9 @@ importers:
 
   extensions/agent-claude:
     dependencies:
+      '@unblock/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
       '@unblock/extension-threads':
         specifier: workspace:*
         version: link:../threads

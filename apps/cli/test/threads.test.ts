@@ -7,6 +7,7 @@ import * as NodeURL from "node:url";
 
 import * as KernelClient from "@unblock/client";
 import type { AccessLevel } from "@unblock/contracts/caller";
+import { THREAD_CREDENTIAL_ENV } from "@unblock/contracts/kernel";
 import type { ExtensionStatus } from "@unblock/contracts/extension";
 import type { StreamItem } from "@unblock/contracts/stream";
 import { SERVER_FAILURE_INTERRUPT_NOTE } from "@unblock/orchestration/orchestration-v2/RestartBackgroundNote";
@@ -20,7 +21,7 @@ import * as Stream from "effect/Stream";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 
 import { socketPaths } from "../src/paths.ts";
-import { breakClaude, holdClaude } from "./fakeClaude.ts";
+import { breakClaude, holdClaude, lastPrint } from "./fakeClaude.ts";
 import "./fakeTailscale.ts";
 import { connect } from "./httpMcp.ts";
 
@@ -67,6 +68,7 @@ const startKernel = async () => {
       ...process.env,
       UNBLOCK_HOME: home,
       GIT_CONFIG_GLOBAL: gitConfigAllowingLocalSubmodules(),
+      [THREAD_CREDENTIAL_ENV]: "a credential in the kernel's own environment",
     },
     stdio: ["ignore", "pipe", "inherit"],
   });
@@ -2079,6 +2081,39 @@ describe("a thread's title", () => {
       expect(result).toEqual({
         kept: "My loader pass",
         neither: "Give threads.rename a title, or regenerate true to have an agent write one.",
+      });
+    },
+  );
+
+  it(
+    "comes from Claude Code's small model, with no tools, in a folder of its own, and without the thread's credential, when the thread's agent cannot write one",
+    SLOW,
+    async () => {
+      const title = await run(
+        Effect.gen(function* () {
+          yield* invoke("scripted.offer-again", { textGeneration: false });
+          const shell = yield* follow("threads.shell", {});
+          yield* shell.waitFor((item) => item.kind === "snapshot");
+          const threadId = yield* createThread;
+          yield* send(threadId, "Say hi");
+          yield* shell.waitFor(titled(threadId, "Fake Claude title"));
+          yield* endTurn;
+          return "Fake Claude title";
+        }).pipe(Effect.ensuring(Effect.ignore(invoke("scripted.offer-again", {})))),
+      );
+      const printed = lastPrint();
+      expect({
+        title,
+        model: printed.args[printed.args.indexOf("--model") + 1],
+        tools: printed.args[printed.args.indexOf("--tools") + 1],
+        folder: NodePath.basename(printed.cwd),
+        credential: printed.env.includes(THREAD_CREDENTIAL_ENV),
+      }).toEqual({
+        title: "Fake Claude title",
+        model: "claude-haiku-5-5",
+        tools: "",
+        folder: "claude-title",
+        credential: false,
       });
     },
   );

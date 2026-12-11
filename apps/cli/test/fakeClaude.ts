@@ -32,3 +32,13 @@ export const holdClaude = () => {
     NodeFS.rmSync(held);
   };
 };
+
+const printed = (name: string) =>
+  NodeFS.readFileSync(NodePath.join(folder, `print-${name}`), "utf8");
+
+/** What the last `claude -p` was given: its arguments, environment and folder. */
+export const lastPrint = () => ({
+  args: printed("args").split("\n").slice(0, -1),
+  env: printed("env"),
+  cwd: printed("cwd").trim(),
+});

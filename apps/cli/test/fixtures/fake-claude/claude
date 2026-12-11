@@ -5,4 +5,15 @@ if [ -n "$state" ] && [ -f "$state/broken" ]; then echo "claude is broken" >&2; 
 case "$1" in
   --version) echo "2.1.337 (Claude Code)" ;;
   auth) echo '{"loggedIn": true}' ;;
+  -p)
+    if [ -n "$state" ]; then
+      printf '%s\n' "$@" > "$state/print-args"
+      env > "$state/print-env"
+      pwd > "$state/print-cwd"
+      cat > "$state/print-prompt"
+    else
+      cat > /dev/null
+    fi
+    echo '{"structured_output": {"title": "Fake Claude title"}}'
+    ;;
 esac

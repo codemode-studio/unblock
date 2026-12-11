@@ -8,7 +8,7 @@ import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
-import { adapterFor, descriptorFor, probe, settingsFor } from "./claude.ts";
+import { adapterFor, descriptorFor, probe, settingsFor, textGenerationFor } from "./claude.ts";
 
 const Program = Setting.make("agent-claude.program", {
   title: "Claude Code program",
@@ -69,7 +69,10 @@ export default Extension.make({
         current = { key, scope };
         yield* ExtensionPoint.contribute(Provider.point, {
           descriptor,
-          implementation: { adapter: adapterFor(settings) },
+          implementation: {
+            adapter: adapterFor(settings),
+            textGeneration: textGenerationFor(settings),
+          },
         }).pipe(Scope.provide(scope));
         return descriptor;
       });

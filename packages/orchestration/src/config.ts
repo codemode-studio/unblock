@@ -11,6 +11,7 @@ export interface ServerDerivedPaths {
   readonly stateDir: string;
   readonly dbPath: string;
   readonly settingsPath: string;
+  readonly providerStatusCacheDir: string;
   readonly worktreesDir: string;
   readonly worktreeCheckoutCacheDir: string;
   readonly attachmentsDir: string;
@@ -33,12 +34,14 @@ export const deriveServerPaths = Effect.fn(function* (baseDir: string) {
   const { join } = yield* Path.Path;
   const stateDir = join(baseDir, "userdata");
   const logsDir = join(stateDir, "logs");
+  const providerStatusCacheDir = join(baseDir, "caches");
   return {
     stateDir,
     dbPath: join(stateDir, "statev2.sqlite"),
     settingsPath: join(stateDir, "settings.json"),
+    providerStatusCacheDir,
     worktreesDir: join(baseDir, "worktrees"),
-    worktreeCheckoutCacheDir: join(baseDir, "caches", "worktree-checkouts"),
+    worktreeCheckoutCacheDir: join(providerStatusCacheDir, "worktree-checkouts"),
     attachmentsDir: join(stateDir, "attachments"),
     logsDir,
     providerLogsDir: join(logsDir, "provider"),
