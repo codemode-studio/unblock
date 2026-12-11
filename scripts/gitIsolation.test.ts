@@ -4,6 +4,8 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 
+import { writeGitConfig } from "./gitIsolation.ts";
+
 const repo = path.join(import.meta.dirname, "..");
 const scratch = path.join(repo, ".scratch");
 
@@ -71,6 +73,29 @@ describe("tests' Git", () => {
         path.relative(scratch, path.join(dir, ".git", "config")),
         "command line:",
       ],
+    });
+  });
+
+  it("is written again only when it changed, and then as a new file, never emptied under a reader", () => {
+    const config = process.env.GIT_CONFIG_GLOBAL ?? "";
+    const current = fs.readFileSync(config, "utf8");
+    const past = new Date(2000, 0, 1);
+    fs.utimesSync(config, past, past);
+    writeGitConfig();
+    const unchangedAt = fs.statSync(config).mtime;
+
+    const stale = `${current}# stale\n`;
+    fs.writeFileSync(`${config}.stale`, stale);
+    fs.renameSync(`${config}.stale`, config);
+    const reader = fs.openSync(config, "r");
+    writeGitConfig();
+    const read = fs.readFileSync(reader, "utf8");
+    fs.closeSync(reader);
+
+    expect({ unchangedAt, read, written: fs.readFileSync(config, "utf8") }).toEqual({
+      unchangedAt: past,
+      read: stale,
+      written: current,
     });
   });
 });

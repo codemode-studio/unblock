@@ -53,17 +53,23 @@ export const gitEnvWith = (pairs: ReadonlyArray<readonly [string, string]>) => (
 /** A home of its own for tests, whose `.gitconfig` is the one `GIT_ENV` names. */
 export const TEST_HOME_ENV = { HOME, XDG_CONFIG_HOME: path.join(HOME, ".config") };
 
+const GIT_CONFIG = [
+  "[user]",
+  "\tname = Unblock Tests",
+  "\temail = tests@unblock.invalid",
+  "[credential]",
+  "\thelper =",
+  "",
+].join("\n");
+
+/**
+ * Writes the config `GIT_ENV` names when it differs, as a whole new file, so
+ * a `git` that another test process runs meanwhile never reads it half written.
+ */
 export const writeGitConfig = () => {
   fs.mkdirSync(HOME, { recursive: true });
-  fs.writeFileSync(
-    CONFIG,
-    [
-      "[user]",
-      "\tname = Unblock Tests",
-      "\temail = tests@unblock.invalid",
-      "[credential]",
-      "\thelper =",
-      "",
-    ].join("\n"),
-  );
+  if (fs.existsSync(CONFIG) && fs.readFileSync(CONFIG, "utf8") === GIT_CONFIG) return;
+  const written = `${CONFIG}.${process.pid}`;
+  fs.writeFileSync(written, GIT_CONFIG);
+  fs.renameSync(written, CONFIG);
 };
