@@ -531,6 +531,21 @@ export default test<Act, State, { devices: typeof devicesHost }>({
         generated("redeem", g.object({ op: "redeem" as const, device, code: g.element(codes) }), 3),
       );
     }
+    const unused = codes.filter((code) => !w.state.codes[code]!.used);
+    const fitting = unused.flatMap((code) => {
+      const { bound } = w.state.codes[code]!;
+      return (bound < 0 ? [0, 1, 2] : [bound]).map((each) => ({
+        op: "redeem" as const,
+        device: each,
+        code,
+      }));
+    });
+    if (fitting.length > 0) out.push(generated("redeem-fitting", g.element(fitting), 3));
+    const crossing = fitting.filter((each) => {
+      const paired = w.snapshots.devices.devices.find((one) => one.device === each.device);
+      return paired !== undefined && paired.kind !== w.state.codes[each.code]!.kind;
+    });
+    if (crossing.length > 0) out.push(generated("redeem-other-kind", g.element(crossing), 3));
     const listed = requests.flatMap((each, index) => (each.listed ? [index] : []));
     if (listed.length > 0) {
       const request = g.element(listed);
