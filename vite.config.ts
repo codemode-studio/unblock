@@ -149,7 +149,7 @@ export default defineConfig({
       ...TEST_HOME_ENV,
       ...GIT_ENV,
     },
-    exclude: ["**/node_modules/**", "**/dist/**", "refs/**", ".claude/**"],
+    exclude: ["**/node_modules/**", "**/dist/**", "refs/**", ".claude/**", ".scratch/**"],
     retry: 0,
     // Ported tests run real git and SQLite; upstream gives them two minutes under parallel load.
     testTimeout: 120_000,
