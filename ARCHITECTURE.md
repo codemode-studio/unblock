@@ -711,6 +711,11 @@ export class KernelRpcs extends RpcGroup.make(
   `machines.links` and `threads.list`, and are
   null when their extension is not loaded. These four act on this home only
   and take no `--machine`.
+- **The home is closed to other local users.** It holds every space's
+  database, with the threads' conversations, and the moves in flight. `un
+  serve` makes the home with mode 700, and at each start narrows a home this
+  user owns to 700 (the folder only, never what is inside), so files inside
+  made with the default modes stay out of other users' reach.
 - **Exit codes.** Every `un` command exits 0 on success and 1 when it fails,
   printing one line to stderr and no stack. Ctrl-C or SIGTERM ends any of
   them with 130. `un status` exits 3 when no kernel runs on the home.

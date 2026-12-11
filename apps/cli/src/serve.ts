@@ -1,3 +1,4 @@
+import * as NodeFS from "node:fs";
 import * as NodeHttp from "node:http";
 import * as NodeNet from "node:net";
 import * as NodePath from "node:path";
@@ -96,6 +97,15 @@ const localSocketServer = (path: string) =>
     }),
   );
 
+/** Closes the home to other local users when this user owns it: it holds the threads database. */
+const ownHomeClosed = (home: string) =>
+  Effect.sync(() => {
+    const info = NodeFS.statSync(home);
+    if (info.uid === process.getuid?.() && (info.mode & 0o077) !== 0) {
+      NodeFS.chmodSync(home, info.mode & 0o700);
+    }
+  });
+
 /** What `serve --detach` hears from the kernel it started once that kernel answers on its socket. */
 export const READY = "unblock-kernel-ready";
 
@@ -111,8 +121,9 @@ export const LOG_FILE_ENV = "UNBLOCK_LOG_FILE";
 export const serve = (options: { readonly version: string; readonly level: Level }) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
-    yield* fs.makeDirectory(resolvePaths().home, { recursive: true });
+    yield* fs.makeDirectory(resolvePaths().home, { recursive: true, mode: 0o700 });
     const paths = resolvePaths();
+    yield* ownHomeClosed(paths.home);
     yield* claimSocket(paths);
     yield* fs.makeDirectory(NodePath.dirname(paths.database), { recursive: true });
     yield* NodeExtensionLoader.linkHostPackages(paths.spacePackages, paths.builtinExtensions);

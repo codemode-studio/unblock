@@ -152,6 +152,8 @@ const overMcp = async <A>(
   }
 };
 
+const modeOf = (folder: string) => NodeFS.statSync(folder).mode & 0o777;
+
 const stopAs = (caller: Caller) =>
   Effect.gen(function* () {
     const kernel = yield* KernelClient.KernelClient;
@@ -275,6 +277,21 @@ export default Extension.make({
       code: 0,
       devices: { paired: 0, connected: 0, waitingForApproval: 0 },
       links: { problem: expect.stringContaining("links.json") },
+    });
+  });
+
+  it("closes its home to other users: makes a new one 700, and narrows one it owns", async () => {
+    const open = newHome("open");
+    NodeFS.chmodSync(open, 0o755);
+    const fresh = NodePath.join(open, "nested", "home");
+    await detach(open);
+    await detach(fresh);
+    const stopped = await un(fresh, "stop");
+
+    expect({ stopped: stopped.code, open: modeOf(open), fresh: modeOf(fresh) }).toEqual({
+      stopped: 0,
+      open: 0o700,
+      fresh: 0o700,
     });
   });
 
