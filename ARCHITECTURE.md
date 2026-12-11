@@ -2063,11 +2063,15 @@ under `threads.linkFolders`, and:
   (`configPaths` in the `threads/provider` descriptor; `agent-claude`
   declares `.claude/` and `.mcp.json`) and no relative `core.hooksPath`,
   checked on the tree and on the files as checked out; a refused import
-  releases the thread on A with B's line;
+  releases the thread on A with B's line. An agent's extension that declares
+  no `configPaths` has nothing protected here, so every agent extension
+  must declare the files that configure it;
 - it runs with `fetch.fsckObjects`, external filters off, no hooks, no LFS
   smudge and no new submodule URLs, refuses paths that collide on B's file
   system, and checks out at most 4 GiB and 200,000 files and folders;
-- its agent folder must resolve inside the new worktree.
+- its agent folder must resolve inside the new worktree. A symlink inside
+  the arrived tree may still point outside it: Git never writes through
+  one, and the agent's own file tools must resolve it before they write.
 
 **Adopt.** A thread that arrived over a limited link keeps its link's fence and
 can't move on. `threads.adopt`, which only a person at B may run, makes it a
