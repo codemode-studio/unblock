@@ -542,23 +542,25 @@ export const register = Effect.fnUntraced(function* (
     threadRecord(threadId).pipe(Effect.tap((thread) => fence(caller, threadId, thread)));
   /**
    * At most RUNNING_PER_LINK threads a link started have a run in progress, besides `except`,
-   * and with `starting`, fewer than KEPT_PER_LINK of them are unarchived.
+   * and with `starting`, fewer than KEPT_PER_LINK of them exist, archived or not.
    */
   const underLinkCaps = (origin: LinkOrigin, options: { except?: ThreadId; starting: boolean }) =>
-    threads.getShellSnapshot({ location: "active" }).pipe(
+    threads.getShellSnapshot().pipe(
       Effect.mapError(failure),
       Effect.flatMap((snapshot) => {
-        const started = snapshot.threads.filter(
+        const started = [...snapshot.threads, ...snapshot.archivedThreads].filter(
           (shell) => shell.linkOrigin?.sessionId === origin.link,
         );
         if (options.starting && started.length >= KEPT_PER_LINK) {
           return refuse(
-            `${KEPT_PER_LINK} threads started through ${origin.label}'s link are kept on the machine this ran on, so nothing was started. Archive one with threads.archive, or its owner can archive or delete them there.`,
+            `${KEPT_PER_LINK} threads started through ${origin.label}'s link are kept on the machine this ran on, archived ones included, so nothing was started. Its owner can delete them there.`,
           );
         }
         return started.filter(
           (shell) =>
-            shell.id !== options.except && IN_PROGRESS.has(ThreadRead.listItem(shell).status),
+            shell.archivedAt === null &&
+            shell.id !== options.except &&
+            IN_PROGRESS.has(ThreadRead.listItem(shell).status),
         ).length >= RUNNING_PER_LINK
           ? refuse(
               `${RUNNING_PER_LINK} threads started through ${origin.label}'s link are running on the machine this ran on, so nothing was started. Wait for one to finish.`,

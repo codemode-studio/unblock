@@ -855,7 +855,7 @@ describe("work from a link", () => {
   );
 
   it(
-    "refuses a thirty-third unarchived thread from one link, even at full access, until one is archived",
+    "refuses a thirty-third thread from one link, even at full access and with one archived, until one is deleted",
     SLOW,
     async () => {
       const result = await run(
@@ -871,15 +871,15 @@ describe("work from a link", () => {
           );
           const thirtyThird = yield* why(create);
           yield* link.call("threads.archive", { threadId: threads[0] });
-          const afterArchive = yield* create;
-          return { thirtyThird, afterArchive: afterArchive.threadId !== undefined };
+          const afterArchive = yield* why(create);
+          yield* link.call("threads.delete", { threadId: threads[0] });
+          const afterDelete = yield* create;
+          return { thirtyThird, afterArchive, afterDelete: afterDelete.threadId !== undefined };
         }),
       );
-      expect(result).toEqual({
-        thirtyThird:
-          "32 threads started through bot-box-kept's link are kept on the machine this ran on, so nothing was started. Archive one with threads.archive, or its owner can archive or delete them there.",
-        afterArchive: true,
-      });
+      const kept =
+        "32 threads started through bot-box-kept's link are kept on the machine this ran on, archived ones included, so nothing was started. Its owner can delete them there.";
+      expect(result).toEqual({ thirtyThird: kept, afterArchive: kept, afterDelete: true });
     },
   );
 });

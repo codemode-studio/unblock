@@ -1646,13 +1646,15 @@ Later it carries delegation and handoff.
   work), so listing a subfolder of a repository grants nothing. The folder is
   checked as given and then as its real path, and every way it fails gets one
   refusal that names only the path as given, so a link learns nothing about
-  the files there. Its base is only a local branch (`refs/heads/<name>`),
-  never a stash, a commit or a remote's ref; never with `workspace: folder`
-  or `fromRemote`, and never at an access mode above its level. Any caller
-  with an origin stamps the threads it creates, removes no worktree by path,
-  and is refused a ninth thread with a run in progress and a thirty-third
-  unarchived thread per link, so a link below `auto`, which can't delete
-  what it made, can't fill the disk. A command's refusal reaches A as a
+  the files there. Its base is the commit the listed repository has checked
+  out, which may be detached, or a local branch (`refs/heads/<name>`) the
+  caller names; never a stash, a commit it names or a remote's ref; never
+  with `workspace: folder` or `fromRemote`, and never at an access mode
+  above its level. Any caller with an origin stamps the threads it creates,
+  removes no worktree by path, and is refused a ninth thread with a run in
+  progress and a thirty-third thread per link that still exists, archived
+  or not, so a link below `auto`, which can't delete what it made, can't
+  fill the disk. A command's refusal reaches A as a
   failure there, so `threads`' refusals name "the machine this ran on" and
   say that nothing was started.
 - **The level follows the link device.** For any caller with an origin, B
