@@ -164,8 +164,7 @@ const repository = (name: string) => {
 /**
  * Pairs a new key as a link at `level` by redeeming a link code over the
  * channel, and keeps that connection for the scope: what it runs comes from
- * the link, as `name`. Its client is built apart from the local one, which
- * would otherwise stand in for it.
+ * the link, as `name`.
  */
 const linkAs = (name: string, level: AccessLevel) =>
   Effect.gen(function* () {
@@ -177,7 +176,7 @@ const linkAs = (name: string, level: AccessLevel) =>
         key,
         pin: { _tag: "Code", fingerprint: code.split("-")[1] ?? "" },
         open: { _tag: "Redeem", code, name },
-      }).pipe(Effect.provideServiceEffect(Layer.CurrentMemoMap, Layer.makeMemoMap)),
+      }),
     );
     const client = Context.get(linked.client, KernelClient.KernelClient);
     const call = <A>(id: string, input: object, asLevel?: AccessLevel) =>

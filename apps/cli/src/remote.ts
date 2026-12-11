@@ -290,7 +290,7 @@ export const connect = Effect.fnUntraced(function* (options: {
         });
   const socket = yield* NodeSocket.fromDuplex(Effect.succeed(stream), { disableReconnects: true });
   const client = yield* Layer.build(
-    KernelClient.layerSocket.pipe(Layer.provide(Layer.succeed(Socket.Socket, socket))),
+    Layer.fresh(KernelClient.layerSocket).pipe(Layer.provide(Layer.succeed(Socket.Socket, socket))),
   );
   return {
     kernel: Schema.decodeSync(MachineId)(kernel),
