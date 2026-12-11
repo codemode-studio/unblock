@@ -474,6 +474,32 @@ describe("ExtensionHost", () => {
     expect(result).toEqual({ notes: "after", added: "new" });
   });
 
+  it("reloads an extension for its own files, not for node_modules or dot-folders in it", async () => {
+    setup();
+    write(space(), "notes", "v1");
+    write(space(), "other", "v1");
+    const cache = NodePath.join(space(), "notes", "node_modules", ".vite", "vitest");
+    const dotFolder = NodePath.join(space(), "notes", ".cache");
+    NodeFS.mkdirSync(cache, { recursive: true });
+    NodeFS.mkdirSync(dotFolder);
+
+    const result = await run(
+      Effect.gen(function* () {
+        const host = yield* ExtensionHost.ExtensionHost;
+        NodeFS.writeFileSync(NodePath.join(cache, "results.json"), "{}");
+        NodeFS.writeFileSync(NodePath.join(dotFolder, "entry"), "cached");
+        write(space(), "other", "v2");
+        yield* until((extensions) => extensions.get("other")?.generation === 2);
+        const afterTools = (yield* host.list).find((status) => status.id === "notes")?.generation;
+        write(space(), "notes", "v2");
+        yield* until((extensions) => extensions.get("notes")?.generation === 2);
+        return { afterTools, afterSource: yield* say("notes") };
+      }),
+    );
+
+    expect(result).toEqual({ afterTools: 1, afterSource: "v2" });
+  });
+
   it("reports an extension that never loaded without stopping the others", async () => {
     setup();
     write(space(), "bad", "broken");

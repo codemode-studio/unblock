@@ -83,6 +83,9 @@ const WATCH_RETRY_LIMIT = 5_000;
 const isExtensionId = Schema.is(ExtensionId);
 const decodeManifest = Schema.decodeUnknownEffect(Schema.fromJsonString(ExtensionManifest));
 
+const extensionChangedBy = ([id, ...inside]: ReadonlyArray<string>) =>
+  inside.some((part) => part === "node_modules" || part.startsWith(".")) ? undefined : id;
+
 const deactivate = (active: Active | undefined) =>
   active === undefined ? Effect.void : Scope.close(active.scope, Exit.void);
 
@@ -400,7 +403,7 @@ const make = Effect.gen(function* () {
         },
       });
       const ended = yield* fileEvents.pipe(
-        Stream.map((event) => path.normalize(event.path).split(path.sep)[0]),
+        Stream.map((event) => extensionChangedBy(path.normalize(event.path).split(path.sep))),
         Stream.filter(isExtensionId),
         Stream.tap((id) => Effect.sync(() => pending.add(id))),
         Stream.debounce(RELOAD_DEBOUNCE),
