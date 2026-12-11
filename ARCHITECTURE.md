@@ -1077,7 +1077,7 @@ Upstream's own tests for the ported files run beside it.
   "New thread" once it has a message, and then an agent writes one in the
   background. The runtime asks the thread's own agent when its descriptor
   says `textGeneration`, and otherwise the first other agent offered that
-  does; with none, or when writing fails or takes over 30 seconds, the seed
+  does, which is given no model and chooses its own; with none, or when writing fails or takes over 30 seconds, the seed
   stays, and the send and the turn never wait on it. A title given before
   the first message, or with `threads.rename` at any time, is the user's:
   nothing generated replaces it, and a title being written when the user

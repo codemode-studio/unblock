@@ -3,6 +3,7 @@
 
 import {
   type EnvironmentId,
+  type ModelSelection,
   type ProviderDriverKind,
   type ProviderInstanceId,
   type RuntimeMode,
@@ -15,7 +16,11 @@ import * as IdAllocator from "@unblock/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@unblock/provider-core/server/McpProviderSessions";
 import type * as ProviderAdapter from "@unblock/provider-core/server/ProviderAdapter";
 import * as ProviderEventLoggers from "@unblock/provider-core/server/ProviderEventLoggers";
-import type { ProviderTextGeneration } from "@unblock/provider-core/server/textGeneration";
+import type {
+  ProviderTextGeneration,
+  ThreadTitleGenerationInput,
+  ThreadTitleGenerationResult,
+} from "@unblock/provider-core/server/textGeneration";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Context from "effect/Context";
@@ -108,6 +113,17 @@ type Adapter = ProviderAdapter.ProviderAdapterV2["Service"];
 type SessionRuntime = ProviderAdapter.ProviderAdapterV2SessionRuntime;
 type RuntimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy;
 
+export type TitleInput = Omit<ThreadTitleGenerationInput, "modelSelection"> & {
+  readonly modelSelection?: ModelSelection | undefined;
+};
+
+/** How an agent writes short text. A writer given no modelSelection chooses its own model. */
+export type TextWriter = Omit<ProviderTextGeneration, "generateThreadTitle"> & {
+  readonly generateThreadTitle: (
+    input: TitleInput,
+  ) => Effect.Effect<ThreadTitleGenerationResult, TextGenerationError>;
+};
+
 /** The adapters threads can run, which a host may add to and take from while the runtime runs. */
 export class Adapters extends Context.Service<
   Adapters,
@@ -121,7 +137,7 @@ export class Adapters extends Context.Service<
       options?: {
         readonly supportedRuntimeModes?: ReadonlyArray<RuntimeMode> | undefined;
         /** How the agent writes short text, such as a thread's title, when it can. */
-        readonly textGeneration?: ProviderTextGeneration | undefined;
+        readonly textGeneration?: TextWriter | undefined;
       },
     ) => Effect.Effect<void, never, Scope.Scope>;
   }
@@ -163,7 +179,7 @@ const makeAdapters = Effect.sync(() => {
   const live = new Map<ProviderInstanceId, Adapter>();
   const left = new Map<ProviderInstanceId, ProviderDriverKind>();
   const modes = new Map<ProviderInstanceId, ReadonlyArray<RuntimeMode> | undefined>();
-  const writers = new Map<ProviderInstanceId, ProviderTextGeneration>();
+  const writers = new Map<ProviderInstanceId, TextWriter>();
   const adapters = Adapters.of({
     add: (adapter, options) =>
       Effect.acquireRelease(
@@ -188,8 +204,9 @@ const makeAdapters = Effect.sync(() => {
   const textGeneration = TextGeneration.TextGeneration.of({
     generateThreadTitle: (input) =>
       Effect.suspend(() => {
-        const writer =
-          writers.get(input.modelSelection.instanceId) ?? writers.values().next().value;
+        const own = writers.get(input.modelSelection.instanceId);
+        const writer = own ?? writers.values().next().value;
+        const { modelSelection: _thread, ...withoutModel } = input;
         return writer === undefined
           ? Effect.fail(
               new TextGenerationError({
@@ -197,7 +214,7 @@ const makeAdapters = Effect.sync(() => {
                 detail: "No available agent can write a title.",
               }),
             )
-          : writer.generateThreadTitle(input).pipe(
+          : writer.generateThreadTitle(own === undefined ? withoutModel : input).pipe(
               Effect.timeoutOrElse({
                 duration: TEXT_GENERATION_TIMEOUT,
                 orElse: () =>

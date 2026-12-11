@@ -7,7 +7,6 @@ import {
 } from "@unblock/orchestration-contracts";
 import type * as OrchestrationRuntime from "@unblock/orchestration/host/OrchestrationRuntime";
 import type * as ProviderAdapter from "@unblock/provider-core/server/ProviderAdapter";
-import type { ProviderTextGeneration } from "@unblock/provider-core/server/textGeneration";
 import { ExtensionPoint } from "@unblock/sdk";
 import type * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -45,12 +44,13 @@ export interface Implementation {
    * Builds how the agent writes short text, when the descriptor says
    * `textGeneration`, beside the adapter and for as long. A thread's title
    * comes from its own agent when that agent can write one, and from any
-   * agent that can otherwise. `fromRunner` in
-   * `@unblock/provider-core/server/textGenerationOperations` makes one from a
-   * function that answers a prompt with JSON.
+   * agent that can otherwise. Another agent's writer is given no
+   * modelSelection, and then chooses its own model. `fromRunner` in
+   * `@unblock/provider-core/server/textGenerationOperations` makes the rest
+   * from a function that answers a prompt with JSON.
    */
   readonly textGeneration?: Effect.Effect<
-    ProviderTextGeneration,
+    OrchestrationRuntime.TextWriter,
     unknown,
     OrchestrationRuntime.AdapterHost
   >;

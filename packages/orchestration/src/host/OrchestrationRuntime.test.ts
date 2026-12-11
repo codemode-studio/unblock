@@ -5,6 +5,7 @@ import {
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
   MessageId,
+  type ModelSelection,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2StoredEvent,
   ProviderDriverKind,
@@ -13,7 +14,6 @@ import {
   TextGenerationError,
   ThreadId,
 } from "@unblock/orchestration-contracts";
-import type { ProviderTextGeneration } from "@unblock/provider-core/server/textGeneration";
 import * as TextGenerationOperations from "@unblock/provider-core/server/textGenerationOperations";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
@@ -87,8 +87,8 @@ const withRuntime = <A, E>(
   ) => Effect.Effect<A, E, Orchestrator.OrchestratorV2 | Scope.Scope>,
   options: {
     readonly title?: string;
-    readonly writer?: ProviderTextGeneration;
-    readonly helperWriter?: ProviderTextGeneration;
+    readonly writer?: OrchestrationRuntime.TextWriter;
+    readonly helperWriter?: OrchestrationRuntime.TextWriter;
   } = {},
 ) =>
   Effect.gen(function* () {
@@ -338,14 +338,26 @@ it.effect(
     ),
 );
 
-const writing = (answer: () => Effect.Effect<string, TextGenerationError>) =>
-  TextGenerationOperations.fromRunner("test", (request) =>
+const writing = (
+  answer: () => Effect.Effect<string, TextGenerationError>,
+  given: Array<ModelSelection | undefined> = [],
+): OrchestrationRuntime.TextWriter => {
+  const writer = TextGenerationOperations.fromRunner("test", (request) =>
     Effect.flatMap(answer(), (title) =>
       Schema.decodeUnknownEffect(request.outputSchema)({ title }).pipe(Effect.orDie),
     ),
   );
+  return {
+    ...writer,
+    generateThreadTitle: (input) => {
+      given.push(input.modelSelection);
+      return writer.generateThreadTitle({ ...input, modelSelection });
+    },
+  };
+};
 
-const titled = (title: string) => writing(() => Effect.succeed(title));
+const titled = (title: string, given?: Array<ModelSelection | undefined>) =>
+  writing(() => Effect.succeed(title), given);
 
 const sendFirstMessage = (text: string, titleSeed?: string) =>
   dispatch({
@@ -372,8 +384,9 @@ it.effect.each([
     own: undefined,
     helper: "Helper title",
   },
-])("a new thread is titled from its seed, then by the agent: $case", ({ own, helper }) =>
-  withRuntime(
+])("a new thread is titled from its seed, then by the agent: $case", ({ own, helper }) => {
+  const given: Array<ModelSelection | undefined> = [];
+  return withRuntime(
     (_provider, thread) =>
       Effect.gen(function* () {
         yield* sendFirstMessage("Name the files in this folder", "Name the files in this folder");
@@ -384,14 +397,15 @@ it.effect.each([
         assert.strictEqual(seeded.payload.title, "Name the files in this folder");
         const generated = yield* titleSettles(thread);
         assert.strictEqual(generated.payload.title, own ?? helper);
+        assert.deepStrictEqual(given, [own === undefined ? undefined : modelSelection]);
       }),
     {
       title: "New thread",
-      ...(own === undefined ? {} : { writer: titled(own) }),
-      helperWriter: titled(helper),
+      ...(own === undefined ? {} : { writer: titled(own, given) }),
+      helperWriter: titled(helper, given),
     },
-  ),
-);
+  );
+});
 
 it.effect("with no agent that writes, regenerating a title fails and keeps it", () =>
   withRuntime(

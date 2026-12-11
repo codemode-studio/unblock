@@ -3,6 +3,7 @@ import * as NodePath from "node:path";
 
 import * as Provider from "@unblock/extension-threads/Provider";
 import { CodexProviderCapabilitiesV2 } from "@unblock/orchestration/orchestration-v2/Adapters/CodexAdapterV2";
+import type * as OrchestrationRuntime from "@unblock/orchestration/host/OrchestrationRuntime";
 import * as ScriptedProvider from "@unblock/orchestration/host/testing/ScriptedProvider";
 import {
   ProviderDriverKind,
@@ -76,7 +77,20 @@ export default Extension.make({
             supportedRuntimeModes: ["approval-required", "auto-accept-edits", "full-access"],
             textGeneration,
           },
-          implementation: { adapter: provider.adapter, textGeneration: Effect.succeed(writer) },
+          implementation: {
+            adapter: provider.adapter,
+            textGeneration: Effect.succeed({
+              ...writer,
+              generateThreadTitle: (input: OrchestrationRuntime.TitleInput) =>
+                writer.generateThreadTitle({
+                  ...input,
+                  modelSelection: input.modelSelection ?? {
+                    instanceId: id,
+                    model: "scripted-model",
+                  },
+                }),
+            }),
+          },
         }).pipe(Scope.provide(offered));
       }).pipe(Effect.orDie);
     yield* offer();

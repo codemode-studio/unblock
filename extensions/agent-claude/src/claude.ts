@@ -6,6 +6,7 @@ import {
   type ModelSelection,
 } from "@unblock/orchestration-contracts";
 import * as HostProcess from "@unblock/orchestration-shared/HostProcess";
+import type * as OrchestrationRuntime from "@unblock/orchestration/host/OrchestrationRuntime";
 import * as ClaudeAdapterV2 from "@unblock/orchestration/orchestration-v2/Adapters/ClaudeAdapterV2";
 import {
   BUNDLED_CLAUDE_MODEL_CATALOG,
@@ -22,7 +23,6 @@ import {
   providerProbeEnvironment,
   spawnAndCollect,
 } from "@unblock/provider-core/server/snapshotProbe";
-import type { ProviderTextGeneration } from "@unblock/provider-core/server/textGeneration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as ChildProcess from "effect/process/ChildProcess";
@@ -140,7 +140,9 @@ const smallModel: ModelSelection = {
   model: DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER[ClaudeAdapterV2.CLAUDE_PROVIDER] ?? "haiku",
 };
 
-const onSmallModel = <I extends { readonly modelSelection: ModelSelection }>(input: I) => ({
+const onSmallModel = <I extends { readonly modelSelection?: ModelSelection | undefined }>(
+  input: I,
+) => ({
   ...input,
   modelSelection: smallModel,
 });
@@ -157,9 +159,10 @@ export const textGenerationFor = (settings: ClaudeSettings) =>
       generateCommitMessage: (input) => claude.generateCommitMessage(onSmallModel(input)),
       generatePrContent: (input) => claude.generatePrContent(onSmallModel(input)),
       generateBranchName: (input) => claude.generateBranchName(onSmallModel(input)),
-      generateThreadTitle: (input) => claude.generateThreadTitle(onSmallModel(input)),
+      generateThreadTitle: (input: OrchestrationRuntime.TitleInput) =>
+        claude.generateThreadTitle(onSmallModel(input)),
       generateReviewGuide: (input) => claude.generateReviewGuide(onSmallModel(input)),
       generateTranscriptionPostProcessing: (input) =>
         claude.generateTranscriptionPostProcessing(onSmallModel(input)),
-    } satisfies ProviderTextGeneration;
+    } satisfies OrchestrationRuntime.TextWriter;
   });
