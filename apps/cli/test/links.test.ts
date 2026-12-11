@@ -299,6 +299,33 @@ const failedThere = (command: string, detail: string) =>
 const admitted = (kernel: Kernel) =>
   kernel.log.filter((line) => line.includes('message="Remote connection admitted"')).length;
 
+/** What `machines.links` on `kernel` shows a new client device, or a new full-access link, paired there. */
+const linksSeenBy = (kernel: Kernel, kind: "client" | "link") =>
+  kernel.run(
+    Effect.gen(function* () {
+      const { code } = yield* invoke<{ code: string }>("machines.pair", {
+        ...(kind === "link" ? { kind } : {}),
+        level: kind === "link" ? "full-access" : "read-only",
+      });
+      const key = yield* Effect.orDie(
+        Identity.load(NodePath.join(kernel.home, "readers", `${kind}.key`)),
+      );
+      const reached = yield* Effect.orDie(
+        Remote.connect({
+          url: kernel.url,
+          key,
+          pin: { _tag: "Code", fingerprint: code.split("-")[1] ?? "" },
+          open: { _tag: "Redeem", code, name: `reader-${kind}` },
+        }),
+      );
+      const remote = Context.get(reached.client, KernelClient.KernelClient);
+      // machines.links declares this output's Schema on the kernel's side.
+      return (yield* remote["command.invoke"]({ id: "machines.links", input: {} })) as {
+        links: ReadonlyArray<object>;
+      };
+    }),
+  );
+
 describe("Remote.connect", () => {
   it(
     "talks to the machine it dialed even where a client for this machine's own kernel was built",
@@ -434,6 +461,29 @@ describe("links between kernels", () => {
         origin: a.machine,
         status: { count: 1, expired: 0 },
       });
+    },
+  );
+
+  it(
+    "shows a paired device and a linked machine only each link's name, label, level and whether it ended",
+    SLOW,
+    async () => {
+      const byDevice = await linksSeenBy(a, "client");
+      const byLink = await linksSeenBy(a, "link");
+      const summary = {
+        name: "bot-box",
+        label: "127.0.0.1",
+        level: "auto-accept-edits",
+        ended: false,
+      };
+
+      expect({ byDevice: byDevice.links, byLink: byLink.links }).toEqual({
+        byDevice: expect.arrayContaining([summary]),
+        byLink: expect.arrayContaining([summary]),
+      });
+      for (const each of [...byDevice.links, ...byLink.links]) {
+        expect(Object.keys(each).toSorted()).toEqual(["ended", "label", "level", "name"]);
+      }
     },
   );
 

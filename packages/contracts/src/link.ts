@@ -49,6 +49,15 @@ export const LinkState = Schema.Struct({
 });
 export type LinkState = typeof LinkState.Type;
 
+/** A link as a paired device or linked machine sees it: no key, address or who linked it. */
+export const LinkSummary = Schema.Struct({
+  name: LinkName,
+  label: DeviceName,
+  level: AccessLevel,
+  ended: Schema.Boolean,
+});
+export type LinkSummary = typeof LinkSummary.Type;
+
 export class LinksUnavailable extends Schema.TaggedError<LinksUnavailable>()("LinksUnavailable", {
   file: Schema.String,
   reason: Schema.String,

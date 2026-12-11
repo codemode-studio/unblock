@@ -1,7 +1,7 @@
 import * as NodeOS from "node:os";
 
 import { AccessLevel, type Caller } from "@unblock/contracts/caller";
-import { LinkName, LinkNotFound, LinkState } from "@unblock/contracts/link";
+import { LinkName, LinkState, LinkSummary } from "@unblock/contracts/link";
 import {
   AccessEvent,
   DeviceId,
@@ -153,11 +153,12 @@ const Forget = Command.make("machines.forget", {
 
 const Links = Command.make("machines.links", {
   title: "List linked machines",
-  description: "The machines this one links to, which machines.call can run commands on.",
+  description:
+    "The machines this one links to, which machines.call can run commands on. A paired device or a linked machine sees only each link's name, label, level and whether it ended.",
   access: "read",
   expose: ["palette", "cli", "agent"],
   input: Schema.Struct({}),
-  output: Schema.Struct({ links: Schema.Array(LinkState) }),
+  output: Schema.Struct({ links: Schema.Array(Schema.Union([LinkState, LinkSummary])) }),
 });
 
 const Call = Command.make("machines.call", {
@@ -438,16 +439,36 @@ export default Extension.make({
     yield* Command.handle(Forget, ({ device }, by) =>
       machine.forget(device, by).pipe(Effect.as({}), Effect.mapError(failure)),
     );
-    yield* Command.handle(Links, () =>
-      Effect.map(links.list, (all) => ({ links: all })).pipe(Effect.mapError(failure)),
+    yield* Command.handle(Links, (_, caller) =>
+      Effect.map(links.list, (all) => ({
+        links:
+          caller.device === undefined && caller.origin === undefined
+            ? all
+            : all.map(({ name, label, level, ended, status }) => ({
+                name,
+                label,
+                level,
+                ended: ended !== undefined || status === "expired",
+              })),
+      })).pipe(Effect.mapError(failure)),
     );
     yield* Command.handle(Call, ({ machine: name, command, input }, caller) =>
       Effect.gen(function* () {
-        const link = (yield* links.list).find(
-          (each) => each.name === name || each.machine === name,
+        const lookup = Effect.map(links.list, (all) =>
+          all.find((each) => each.name === name || each.machine === name),
         );
-        const output = yield* links.call(name, { command, input: input ?? {}, caller });
-        if (link === undefined) return yield* new LinkNotFound({ name });
+        const before = yield* lookup;
+        const output = yield* links.call(before?.machine ?? name, {
+          command,
+          input: input ?? {},
+          caller,
+        });
+        const link = before ?? (yield* lookup);
+        if (link === undefined) {
+          return yield* new Command.Failure({
+            reason: `${command} ran on ${name}, but its link was removed before this machine could tell which machine that is.`,
+          });
+        }
         return { machine: link.machine, output };
       }).pipe(Effect.mapError(failure)),
     );
