@@ -1892,8 +1892,9 @@ later it carries delegation.
   gets `CommandFenced` for `extension.list` and `extension.watch`, whose
   statuses carry each extension's install path and load error; it gets
   `kernel.status` (version, pid, start time).
-- **What `threads` opts in.** Every `threads` command and its streams accept
-  links. As in T3 Code (`apps/server/src/mcp/linkOrigin.ts`), reads are not
+- **What `threads` opts in.** Its streams and every `threads` command accept
+  links, except moving a thread (`threads.handoff`, `handoffCancel`,
+  `handoffOptions`) and `threads.adopt`. As in T3 Code (`apps/server/src/mcp/linkOrigin.ts`), reads are not
   fenced: a fenced caller lists, reads, waits on, diffs and streams every
   thread on this machine, the user's own included, with their whole
   conversations and tool output, as a paired device at its level would.
