@@ -180,6 +180,7 @@ interface ShellThread {
   readonly pinOrderKey?: string | null;
   readonly activeOrderKey?: string | null;
   readonly snoozedUntil?: string | null;
+  readonly autoSettleDisabledAt?: string | null;
   readonly lastVisitedAt?: string | null;
   readonly latestRunCompletedAt?: string | null;
   readonly titleRegeneration?: unknown;
@@ -1239,6 +1240,7 @@ describe("the threads extension", () => {
             "threads_rollback",
             "threads_send",
             "threads_setAccessMode",
+            "threads_setAutoSettle",
             "threads_setModel",
             "threads_settle",
             "threads_snooze",
@@ -1577,7 +1579,7 @@ describe("the threads extension", () => {
         names: own.instructions.includes("The `un` MCP server in this session"),
         unserved: unserved.filter((name) => own.instructions.includes(name)),
       }).toEqual({
-        tools: 30,
+        tools: 31,
         listed: true,
         read: { threadId: own.threadId, title: "Own thread" },
         sent: { delivery: "queued", isNext: true },
@@ -2962,6 +2964,16 @@ describe("a thread in a Git repository", () => {
             (row) => row.snoozedUntil != null,
           );
           const woken = yield* step("threads.unsnooze", {}, (row) => row.snoozedUntil == null);
+          const kept = yield* step(
+            "threads.setAutoSettle",
+            { enabled: false },
+            (row) => row.autoSettleDisabledAt != null,
+          );
+          const released = yield* step(
+            "threads.setAutoSettle",
+            { enabled: true },
+            (row) => row.autoSettleDisabledAt == null,
+          );
           const renamed = yield* step(
             "threads.rename",
             { title: "  Tidy the sidebar  " },
@@ -2997,6 +3009,8 @@ describe("a thread in a Git repository", () => {
             movedActive: movedActive?.activeOrderKey,
             snoozed: snoozed?.snoozedUntil === wakeAt,
             woken: woken?.snoozedUntil,
+            kept: kept?.autoSettleDisabledAt != null,
+            released: released?.autoSettleDisabledAt,
             renamed: renamed?.title,
             visited: visited === undefined ? undefined : unread(visited),
             markedUnread: markedUnread === undefined ? undefined : unread(markedUnread),
@@ -3014,6 +3028,8 @@ describe("a thread in a Git repository", () => {
         movedActive: "m",
         snoozed: true,
         woken: null,
+        kept: true,
+        released: null,
         renamed: "Tidy the sidebar",
         visited: false,
         markedUnread: true,

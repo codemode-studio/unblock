@@ -49,6 +49,13 @@ const Unsettle = lifecycleCommand("threads.unsettle", {
   input: OnThread,
 });
 
+const SetAutoSettle = lifecycleCommand("threads.setAutoSettle", {
+  title: "Turn a thread's auto-settle on or off",
+  description:
+    "With enabled false, the thread never settles by itself after threads.autoSettleAfterDays days without activity; with true it does again.",
+  input: Schema.Struct({ threadId: ThreadId, enabled: Schema.Boolean }),
+});
+
 const Pin = lifecycleCommand("threads.pin", {
   title: "Pin a thread",
   description:
@@ -171,6 +178,12 @@ export const register = Effect.fnUntraced(function* ({ mayDrive, dispatch, moves
   );
   yield* change(Unsettle, { doing: "unsettling it" }, ({ threadId }, commandId) =>
     Effect.succeed({ type: "thread.unsettle", commandId, threadId, reason: "user" }),
+  );
+  yield* change(
+    SetAutoSettle,
+    { doing: "changing its auto-settle", notByOwnAgent: "change auto-settle of" },
+    ({ threadId, enabled }, commandId) =>
+      Effect.succeed({ type: "thread.auto-settle.set", commandId, threadId, enabled }),
   );
   yield* change(
     Pin,

@@ -553,6 +553,10 @@ describe("work from a link", () => {
               until: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
             }),
             unsnooze: yield* refused("threads.unsnooze", { threadId: other }),
+            setAutoSettle: yield* refused("threads.setAutoSettle", {
+              threadId: other,
+              enabled: false,
+            }),
             rename: yield* refused("threads.rename", { threadId: other, title: "Mine now" }),
             visit: yield* refused("threads.visit", { threadId: other }),
             markUnread: yield* refused("threads.markUnread", { threadId: other }),
@@ -719,6 +723,7 @@ describe("work from a link", () => {
           reorder: fence(other),
           snooze: fence(other),
           unsnooze: fence(other),
+          setAutoSettle: fence(other),
           rename: fence(other),
           visit: "threads.visit is not available to agents.",
           markUnread: "threads.markUnread is not available to agents.",

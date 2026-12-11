@@ -12,6 +12,7 @@ import {
   OrchestrationV2ThreadStreamItem,
   ResponseStreamingMode,
   ServerSettingsError,
+  SidebarAutoSettleAfterDays,
   type ThreadId,
   WorktreeSubmodules,
 } from "@unblock/orchestration-contracts";
@@ -26,6 +27,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
+import * as EffectStream from "effect/Stream";
 
 import { register } from "./commands.ts";
 import * as Composer from "./composer.ts";
@@ -57,6 +59,14 @@ const Submodules = Setting.make("threads.worktreeSubmodules", {
     "none leaves them empty; top-level or recursive fetches them from their remotes and writes their URLs into the repository's Git config.",
   schema: WorktreeSubmodules,
   default: "none" as const,
+});
+
+const AutoSettleAfterDays = Setting.make("threads.autoSettleAfterDays", {
+  title: "Settle threads after days without activity",
+  description:
+    "From 1 to 90 days; 0 turns it off. A pinned or snoozed thread, one that runs or waits for an answer, and one with threads.setAutoSettle off stay where they are.",
+  schema: Schema.Union([Schema.Literal(0), SidebarAutoSettleAfterDays]),
+  default: DEFAULT_SERVER_SETTINGS.sidebarAutoSettleAfterDays ?? 7,
 });
 
 const LinkFolders = Setting.make("threads.linkFolders", {
@@ -204,6 +214,7 @@ export default Extension.make({
     yield* Setting.declare(ResponseStreaming);
     yield* Setting.declare(ContinueAfterRestart);
     yield* Setting.declare(Submodules);
+    yield* Setting.declare(AutoSettleAfterDays);
     yield* Setting.declare(LinkFolders);
     const settings = yield* Setting.Settings;
     const registry = yield* Registry;
@@ -222,13 +233,27 @@ export default Extension.make({
         responseStreamingMode: Setting.get(ResponseStreaming),
         continueThreadsAfterServerUpdate: Setting.get(ContinueAfterRestart),
         worktreeSubmodules: Setting.get(Submodules),
+        autoSettleAfterDays: Setting.get(AutoSettleAfterDays),
       }).pipe(
-        Effect.map((chosen) => ({ ...DEFAULT_SERVER_SETTINGS, ...chosen })),
+        Effect.map(({ autoSettleAfterDays, ...chosen }) => ({
+          ...DEFAULT_SERVER_SETTINGS,
+          ...chosen,
+          sidebarAutoSettleAfterDays: autoSettleAfterDays === 0 ? null : autoSettleAfterDays,
+          sidebarAutoSettleOnMerge: false,
+        })),
         Effect.provideService(Setting.Settings, settings),
         Effect.mapError(
           (cause) =>
             new ServerSettingsError({ settingsPath: "threads", operation: "normalize", cause }),
         ),
+      ),
+      settingsChanged: EffectStream.unwrap(Setting.changes()).pipe(
+        EffectStream.filter(
+          ({ item }) => item._tag === "Changed" && item.setting.id === AutoSettleAfterDays.id,
+        ),
+        EffectStream.map(() => undefined),
+        EffectStream.orDie,
+        EffectStream.provideService(Setting.Settings, settings),
       ),
       mcp: mcpCredentials(credentials, scope, machine),
     });
