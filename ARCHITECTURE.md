@@ -968,8 +968,11 @@ Upstream's own tests for the ported files run beside it.
   not list.
 - A contribution to `threads/provider` is a descriptor (name, driver,
   capabilities, whether it is available and why not, its models, the access
-  modes it supports) and an Effect that builds the adapter with the runtime's
-  services. Agents come and go while the kernel runs: the runtime keeps a
+  modes it supports, whether it writes short text) and an Effect that builds
+  the adapter with the runtime's services, with a second one that builds its
+  text generation (upstream's `ProviderTextGeneration`, which `fromRunner`
+  makes from a function that answers a prompt with JSON) when the descriptor
+  says `textGeneration`. Agents come and go while the kernel runs: the runtime keeps a
   live set of adapters and serves upstream's registry interface from it. A
   run on an agent whose extension unloads fails with a message that says so.
 - The first extension to offer an agent id keeps it; another offering the
@@ -1063,6 +1066,26 @@ Upstream's own tests for the ported files run beside it.
   before `latestRunCompletedAt`. They record what a person has seen, so they
   are not offered to agents, work from a link is an agent, and any caller
   that is not a person is refused.
+- **A thread's title** follows upstream's rules. `threads.send` seeds it from
+  the first message with upstream's `deriveThreadTitleSeed` (whitespace
+  folded to one line, cut at 50 characters), so a thread is never left as
+  "New thread" once it has a message, and then an agent writes one in the
+  background. The runtime asks the thread's own agent when its descriptor
+  says `textGeneration`, and otherwise the first other agent offered that
+  does; with none, or when writing fails or takes over 30 seconds, the seed
+  stays, and the send and the turn never wait on it. A title given before
+  the first message, or with `threads.rename` at any time, is the user's:
+  nothing generated replaces it, and a title being written when the user
+  renames is dropped. `threads.rename` with `regenerate: true` and no title
+  dispatches upstream's `regenerateTitle`, which writes a new one from the
+  whole conversation and replaces even the user's; a failure lands in the
+  shell's `lastTitleRegeneration`. Each change reaches `threads.shell`,
+  `threads.sidebar`, `threads.list` and `threads.read`.
+- `agent-claude` writes text with upstream's `ClaudeTextGeneration`: the
+  user's `claude -p` on upstream's small title model (Haiku), with no tools,
+  hooks or slash commands, in a folder of its own under `threads`' data folder
+  so no project's or folder's settings apply, and with the thread credential
+  variables taken out of its environment.
 - `threads.delete` deletes the thread for good with what it created. Upstream
   deletes its subagent threads and side chats with it; then the worktree
   Unblock made for it is removed, files Git ignores included, with its
