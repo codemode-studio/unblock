@@ -22,14 +22,14 @@ module.exports = {
           selection = id;
         })
       : {};
-    return ui.row({ w: "full", h: "full", fill: "bgDeep", py: 8, pr: 8 }, [
+    return ui.row({ w: "full", h: "full", fill: "bg-weak", py: 8, pr: 8 }, [
       sidebar,
       ui.col(
         {
           key: "gallery",
           grow: 1,
           h: "full",
-          fill: "bgBase",
+          fill: "bg-base",
           radius: radius.panel,
           pad: 32,
           shadow: "raised",
@@ -68,14 +68,22 @@ module.exports = {
           ]),
           sample("Surfaces", [
             strip(
-              ["bgDeep", "bgBase", "layer1", "layer2", "layer3"].map((name) =>
+              [
+                "bg-weak",
+                "bg-base",
+                "surface-1",
+                "surface-2",
+                "surface-3",
+                "surface-4",
+                "surface-floating",
+              ].map((name) =>
                 ui.col({ grow: 1, gap: 8 }, [
                   ui.box({
                     w: "full",
                     h: 48,
                     fill: name,
                     radius: radius.lg,
-                    border: "borderMuted",
+                    border: "border-weak",
                     borderWidth: 1,
                   }),
                   label(name, "meta"),
@@ -101,9 +109,9 @@ module.exports = {
           ]),
           sample("Thread states", [
             strip([
-              icon("attention", "warning", 13),
+              icon("attention", "status-warning", 13),
               label("Needs you"),
-              icon("working", "accent", 13),
+              icon("working", "text-interactive", 13),
               label("Working"),
               icon("snoozed"),
               label("Snoozed"),
@@ -138,7 +146,7 @@ module.exports = {
                 w: "full",
                 align: "center",
                 gap: 10,
-                fill: "layer1",
+                fill: "surface-1",
                 radius: radius.lg,
                 shadow: "raised",
                 px: 14,
@@ -148,7 +156,7 @@ module.exports = {
                 current ? ui.providerIcon(current, providers) : icon(selection.toLowerCase()),
                 label(current ? current.title : selection, "body", {
                   key: "selected-" + selection,
-                  color: "text",
+                  color: "text-strong",
                   grow: 1,
                   truncate: true,
                 }),

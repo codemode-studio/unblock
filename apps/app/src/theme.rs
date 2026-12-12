@@ -12,10 +12,8 @@ pub struct Theme {
 impl Theme {
     pub fn fixture() -> &'static Self {
         static THEME: LazyLock<Theme> = LazyLock::new(|| {
-            let [theme]: [Theme; 1] =
-                serde_json::from_str(include_str!("../fixtures/themes.list.json"))
-                    .expect("themes.list");
-            theme
+            serde_json::from_str(include_str!("../fixtures/themes.resolve.json"))
+                .expect("themes.resolve")
         });
         &THEME
     }

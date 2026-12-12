@@ -7,7 +7,7 @@ function detail(symbol, value, mono = false) {
   ]);
 }
 
-module.exports = function preview(view, { thread, project, color }, machine, providers) {
+module.exports = function preview(view, { thread, project }, machine, providers) {
   const { instanceId, model: slug } = thread.modelSelection;
   const model = providers
     .find((provider) => provider.id === instanceId)
@@ -21,17 +21,17 @@ module.exports = function preview(view, { thread, project, color }, machine, pro
       pt: 14,
       pb: 12,
       gap: 12,
-      fill: "layer1",
+      fill: "surface-floating",
       radius: radius.xl,
       shadow: "floating",
     },
     [
       label(thread.title, "card", { w: "full" }),
       col({ w: "full", gap: 9 }, [
-        detail(tile(project.title[0].toUpperCase(), color), project.title),
-        detail(icon("machines", "textFaint"), machine.name),
-        thread.branch ? detail(icon("branch", "textFaint"), thread.branch, true) : null,
-        worktree ? detail(icon("folder", "textFaint"), worktree, true) : null,
+        detail(tile(project.title), project.title),
+        detail(icon("machines", "icon-weak"), machine.name),
+        thread.branch ? detail(icon("branch", "icon-weak"), thread.branch, true) : null,
+        worktree ? detail(icon("folder", "icon-weak"), worktree, true) : null,
         detail(providerIcon(thread, providers, 14), model?.shortName ?? model?.name ?? slug),
       ]),
     ],

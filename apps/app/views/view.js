@@ -2,20 +2,20 @@ const ui = require("@rune/ui");
 const radius = require("./radius");
 
 const type = {
-  title: { size: 19, lineHeight: 25, weight: 600, color: "text" },
-  card: { size: 14, lineHeight: 18, weight: 500, color: "text" },
-  control: { size: 13, lineHeight: 16, weight: 400, color: "textMuted" },
-  reference: { size: 12, lineHeight: 16, weight: 400, mono: true, color: "textFaint" },
-  body: { size: 14, lineHeight: 18, weight: 400, color: "textMuted" },
-  section: { size: 12, lineHeight: 16, weight: 500, color: "textFaint" },
-  meta: { size: 11, lineHeight: 14, weight: 400, color: "textFaint" },
+  title: { size: 19, lineHeight: 25, weight: 600, color: "text-strong" },
+  card: { size: 14, lineHeight: 18, weight: 500, color: "text-strong" },
+  control: { size: 13, lineHeight: 16, weight: 400, color: "text-weak" },
+  reference: { size: 12, lineHeight: 16, weight: 400, mono: true, color: "text-weaker" },
+  body: { size: 14, lineHeight: 18, weight: 400, color: "text-weak" },
+  section: { size: 12, lineHeight: 16, weight: 500, color: "text-weaker" },
+  meta: { size: 11, lineHeight: 14, weight: 400, color: "text-weaker" },
 };
 
 function label(content, style = "body", props = {}) {
   return ui.text(content, { ...type[style], ...props });
 }
 
-function icon(name, color = "textMuted", size = 16) {
+function icon(name, color = "icon-base", size = 16) {
   return ui.icon({ name, color, size, ...(name === "working" ? { loop: "spin:1" } : {}) });
 }
 
@@ -26,7 +26,7 @@ function face(key, pin, corner, fill) {
       key: "highlight-" + key,
       pin,
       radius: corner,
-      fill: "hover",
+      fill: "surface-hover",
       revealOnHover: true,
       hoverTransition: "instant",
     }),
@@ -61,7 +61,7 @@ function item(key, title, selected, onPress, children, options = {}) {
         key,
         { left: inset, right: inset, top, bottom },
         inset ? radius.md : radius.lg,
-        selected && "layer1",
+        selected && "surface-1",
       ),
       ...children,
     ],
@@ -81,16 +81,18 @@ function button({ key, title, symbol, primary = false, selected = false, onPress
       shadow: "raised",
       h: symbol ? 28 : 32,
       radius: radius.lg,
-      fill: primary ? "text" : "hover",
-      hover: primary ? "textMuted" : "layer2",
-      press: primary ? "textMuted" : "pressed",
+      fill: primary ? "surface-inverse" : "surface-hover",
+      ...(primary ? {} : { hover: "surface-2", press: "surface-press" }),
       hoverTransition: reduced ? "instant" : 0.1,
       pressScale: reduced ? 1 : 0.97,
     },
     [
       symbol
-        ? icon(symbol, primary ? "bgBase" : "text")
-        : label(title, "control", { weight: 500, color: primary ? "bgBase" : "text" }),
+        ? icon(symbol, primary ? "text-on-inverse" : "text-strong")
+        : label(title, "control", {
+            weight: 500,
+            color: primary ? "text-on-inverse" : "text-strong",
+          }),
     ],
   );
 }
@@ -98,7 +100,7 @@ function button({ key, title, symbol, primary = false, selected = false, onPress
 function disclosureEnd(count, open) {
   return ui.row({ align: "center", gap: 6, shrink: false }, [
     label(String(count), "meta"),
-    icon(open ? "down" : "right", "textFaint", 10),
+    icon(open ? "down" : "right", "icon-weak", 10),
   ]);
 }
 
@@ -115,7 +117,7 @@ function disclosure(key, title, count, open, onPress, leading) {
 
 function segments(options, value, onChange) {
   return ui.row(
-    { pad: 2, fill: "bgDeep", radius: radius.lg },
+    { pad: 2, fill: "bg-weak", radius: radius.lg },
     options.map(({ key, title }) => {
       const selected = key === value;
       return ui.row(
@@ -134,8 +136,13 @@ function segments(options, value, onChange) {
           },
         },
         [
-          ...face(key, { left: 1, right: 1, top: 1, bottom: 1 }, radius.md, selected && "layer2"),
-          label(title, "control", { color: selected ? "text" : "textMuted" }),
+          ...face(
+            key,
+            { left: 1, right: 1, top: 1, bottom: 1 },
+            radius.md,
+            selected && "surface-2",
+          ),
+          label(title, "control", { color: selected ? "text-strong" : "text-weak" }),
         ],
       );
     }),
@@ -143,21 +150,26 @@ function segments(options, value, onChange) {
 }
 
 function badge(value) {
-  return ui.row({ minW: 18, h: 18, px: 5, center: true, fill: "accentSolid", radius: radius.xl }, [
-    label(String(value), "meta", { color: "text", weight: 600 }),
+  return ui.row({ minW: 18, h: 18, px: 5, center: true, fill: "accent", radius: radius.xl }, [
+    label(String(value), "meta", { color: "text-on-accent", weight: 600 }),
   ]);
 }
 
 function providerIcon(thread, providers, size = 16) {
   const id = thread.providerInstanceId;
   const driver = providers.find((provider) => provider.id === id)?.driver;
-  if (driver === "claudeAgent") return icon("claude", "text", size);
-  return tile(id[0].toUpperCase(), "textMuted");
+  if (driver === "claudeAgent") return icon("claude", "icon-strong", size);
+  return tile(id);
 }
 
-function tile(letter, color) {
-  return ui.row({ w: 14, h: 14, center: true, fill: color, radius: radius.sm }, [
-    ui.text(letter, { size: 9, weight: 600, color: "bgDeep" }),
+const avatars = ["orange", "yellow", "cyan", "green", "red", "pink", "blue", "purple"];
+
+function tile(name) {
+  let hash = 0;
+  for (const char of name) hash = (hash * 31 + char.codePointAt(0)) >>> 0;
+  const fill = "avatar-" + avatars[hash % avatars.length];
+  return ui.row({ w: 14, h: 14, center: true, fill, radius: radius.sm }, [
+    ui.text(name[0].toUpperCase(), { size: 9, weight: 600, color: "avatar-text" }),
   ]);
 }
 

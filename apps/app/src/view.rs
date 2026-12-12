@@ -36,9 +36,9 @@ fn anchored() -> HostNode {
 impl View {
     pub fn load(name: &str, sources: Sources, theme: &Theme, slot: Option<HostNode>) -> Self {
         let colors = theme.palette();
-        let highlight = colors["hover"];
-        let ring = colors["borderStrong"].alpha(0.16);
-        let shade = colors["bgDeep"].alpha(0.3);
+        let highlight = colors["surface-hover"];
+        let ring = colors["border-strong"].alpha(0.16);
+        let shade = colors["bg-weak"].alpha(0.3);
         let mut options = ScriptOptions::new()
             .time_limit(Duration::from_millis(50))
             .memory_limit(16 * 1024 * 1024)

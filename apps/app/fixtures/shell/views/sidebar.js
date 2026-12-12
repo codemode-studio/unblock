@@ -13,7 +13,6 @@ const {
   slot,
 } = require("./view");
 
-const colors = ["accent", "warning", "success", "textMuted", "danger", "accentSolid"];
 const groupInset = 4;
 const fixtureNow = Date.parse("2026-12-11T15:00:00.000Z");
 const sections = ["pinned", "active", "working", "snoozed", "settled"];
@@ -95,9 +94,9 @@ function card(key, threads, selection, renderThread) {
   const open = isOpen(key, needsYou || working);
   const selected = !open && threads.some((t) => t.threadId === selection);
   const status = needsYou
-    ? icon("attention", "warning", 13)
+    ? icon("attention", "status-warning", 13)
     : working
-      ? icon("working", "accent", 11)
+      ? icon("working", "text-interactive", 11)
       : label(ageOf(threads[0]), "meta");
   return col(
     {
@@ -106,8 +105,8 @@ function card(key, threads, selection, renderThread) {
       key: "card-" + key,
       py: 2,
       radius: radius.xl,
-      fill: "bgBase",
-      border: "border",
+      fill: "bg-base",
+      border: "border-base",
       borderWidth: 0.5,
     },
     [
@@ -117,8 +116,8 @@ function card(key, threads, selection, renderThread) {
         selected,
         () => expanded.set(key, !open),
         [
-          icon("group", "textMuted", 14),
-          label(title, "body", { grow: 1, color: "text", weight: 500, truncate: true }),
+          icon("group", "icon-base", 14),
+          label(title, "body", { grow: 1, color: "text-strong", weight: 500, truncate: true }),
           status,
           disclosureEnd(threads.length, open),
         ],
@@ -131,18 +130,19 @@ function card(key, threads, selection, renderThread) {
 
 function render(snapshot, layout, selection, select) {
   let overlay;
-  const projects = new Map(
-    snapshot.projects.map((project, index) => [
-      project.id,
-      { project, color: colors[index % colors.length] },
-    ]),
-  );
+  const projects = new Map(snapshot.projects.map((project) => [project.id, project]));
   const rows = ordered(snapshot.rows);
   const byProject = layout === "by-project";
 
   function thread(t, lastInGroup = false) {
     const selected = selection === t.threadId;
-    const input = { thread: t, ...projects.get(t.projectId), selected, age: ageOf(t), byProject };
+    const input = {
+      thread: t,
+      project: projects.get(t.projectId),
+      selected,
+      age: ageOf(t),
+      byProject,
+    };
     const inset = t.group ? groupInset : 0;
     if (preview === t.threadId && hovered === preview) {
       overlay = anchored({ anchor: t.threadId, side: "right", gap: 4 }, [
@@ -197,7 +197,7 @@ function render(snapshot, layout, selection, select) {
       key,
       bySection.get(key) || [],
       key[0].toUpperCase() + key.slice(1),
-      key === "snoozed" || key === "settled" ? icon(key, "textFaint", 13) : null,
+      key === "snoozed" || key === "settled" ? icon(key, "icon-weak", 13) : null,
       extra,
     );
   }
@@ -205,8 +205,8 @@ function render(snapshot, layout, selection, select) {
   if (byProject) {
     const visible = rows.filter((t) => t.section === "active" || t.section === "working");
     buckets(visible, (t) => t.projectId).forEach((entries, id) => {
-      const { project, color } = projects.get(id);
-      main.push(section(id, entries, project.title, tile(project.title[0].toUpperCase(), color)));
+      const project = projects.get(id);
+      main.push(section(id, entries, project.title, tile(project.title)));
     });
   } else main.push(shelf("active"));
 
@@ -232,7 +232,10 @@ function render(snapshot, layout, selection, select) {
             () => select(name),
             [
               icon(name.toLowerCase()),
-              label(name, "body", { grow: 1, color: selection === name ? "text" : "textMuted" }),
+              label(name, "body", {
+                grow: 1,
+                color: selection === name ? "text-strong" : "text-weak",
+              }),
               name === "Inbox" ? badge(3) : null,
             ],
             { height: 30, top: 0 },
