@@ -22,8 +22,11 @@ import {
   type VcsError,
   type VcsPullResult,
   type VcsRemoveWorktreeInput,
+  type GitRunStackedActionInput,
+  type GitRunStackedActionResult,
   type VcsStatusInput,
   type VcsStatusLocalResult,
+  type VcsStatusRemoteResult,
   type VcsStatusResult,
 } from "@unblock/orchestration-contracts";
 
@@ -53,6 +56,19 @@ export class GitWorkflowService extends Context.Service<
       options?: GitManager.GitLocalStatusOptions,
     ) => Effect.Effect<VcsStatusLocalResult, GitManagerServiceError>;
     readonly currentBranch: (cwd: string) => Effect.Effect<string | null, GitManagerServiceError>;
+    readonly upstreamDivergence: (cwd: string) => Effect.Effect<
+      {
+        readonly refName: string;
+        readonly aheadCount: number;
+        readonly behindCount: number;
+        readonly details: GitVcsDriver.GitRemoteStatusDetails;
+      } | null,
+      GitManagerServiceError
+    >;
+    readonly remoteStatus: (
+      input: VcsStatusInput,
+      options?: GitManager.GitRemoteStatusOptions,
+    ) => Effect.Effect<VcsStatusRemoteResult | null, GitManagerServiceError>;
     readonly invalidateLocalStatus: (cwd: string) => Effect.Effect<void, never>;
     readonly invalidateRemoteStatus: (cwd: string) => Effect.Effect<void, never>;
     readonly readStatusRefreshRefs: GitVcsDriver.GitVcsDriver["Service"]["readStatusRefreshRefs"];
@@ -69,6 +85,10 @@ export class GitWorkflowService extends Context.Service<
       VcsPullResult | "checkout-changed" | "not-on-default-branch" | "working-tree-changes",
       GitCommandError
     >;
+    readonly runStackedAction: (
+      input: GitRunStackedActionInput,
+      options?: GitManager.GitRunStackedActionOptions,
+    ) => Effect.Effect<GitRunStackedActionResult, GitManagerServiceError>;
     readonly listRefs: (
       input: VcsListRefsInput,
     ) => Effect.Effect<VcsListRefsResult, GitCommandError>;
@@ -378,6 +398,24 @@ export const make = Effect.gen(function* () {
         detail: "Failed to read the checked-out branch.",
       });
     }),
+    upstreamDivergence: Effect.fn("GitWorkflowService.upstreamDivergence")(function* (cwd) {
+      const details = yield* git.statusDetailsRemote(cwd, { refreshUpstream: false });
+      return details.hasUpstream && details.branch !== null
+        ? {
+            refName: details.branch,
+            aheadCount: details.aheadCount,
+            behindCount: details.behindCount,
+            details,
+          }
+        : null;
+    }),
+    remoteStatus: Effect.fn("GitWorkflowService.remoteStatus")(function (input, options) {
+      return detectGitRepositoryForStatus("GitWorkflowService.remoteStatus", input.cwd).pipe(
+        Effect.flatMap((isGitRepository) =>
+          isGitRepository ? gitManager.remoteStatus(input, options) : Effect.succeed(null),
+        ),
+      );
+    }),
     invalidateLocalStatus: gitManager.invalidateLocalStatus,
     invalidateRemoteStatus: gitManager.invalidateRemoteStatus,
     readStatusRefreshRefs: git.readStatusRefreshRefs,
@@ -428,6 +466,16 @@ export const make = Effect.gen(function* () {
         );
       },
     ),
+    runStackedAction: Effect.fn("GitWorkflowService.runStackedAction")(function (input, options) {
+      return ensureGit("GitWorkflowService.runStackedAction", input.cwd).pipe(
+        Effect.flatMap((handle) =>
+          withCheckoutLease(
+            handle.repository.rootPath,
+            gitManager.runStackedAction(input, options),
+          ),
+        ),
+      );
+    }),
     listRefs: Effect.fn("GitWorkflowService.listRefs")(function (input) {
       return detectGitRepositoryForCommand("GitWorkflowService.listRefs", input.cwd).pipe(
         Effect.flatMap((isGitRepository) =>

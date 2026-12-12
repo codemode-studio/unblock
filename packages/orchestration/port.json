@@ -193,7 +193,7 @@
       "upstream": "apps/server/src/git/GitWorkflowService.ts",
       "local": "src/git/GitWorkflowService.ts",
       "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282",
-      "patch": "Cut edge: drops the pull-request and remote-status members (runStackedAction, resolvePullRequest, preparePullRequestThread, remoteStatus, upstreamDivergence) and the helper only they used: pull requests and code hosts are not in this build. Remove only the record of the app's own missing worktree, never prune every missing worktree of the user's repository."
+      "patch": "Cut edge: drops the pull-request members (resolvePullRequest, preparePullRequestThread) and the helper only they used: pull requests and code hosts are not in this build. Remove only the record of the app's own missing worktree, never prune every missing worktree of the user's repository."
     },
     {
       "upstream": "apps/server/src/git/remoteRefs.ts",
@@ -3499,6 +3499,21 @@
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
+      "upstream": "apps/server/src/vcs/VcsProvisioningService.ts",
+      "local": "src/vcs/VcsProvisioningService.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "apps/server/src/vcs/VcsStatusBroadcaster.test.ts",
+      "local": "src/vcs/VcsStatusBroadcaster.test.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "apps/server/src/vcs/VcsStatusBroadcaster.ts",
+      "local": "src/vcs/VcsStatusBroadcaster.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
       "upstream": "apps/server/src/vcs/binaryFormatDiff.test.ts",
       "local": "src/vcs/binaryFormatDiff.test.ts",
       "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
@@ -3593,6 +3608,11 @@
   ],
   "standins": [
     {
+      "upstream": "apps/server/src/background/BackgroundPolicy.ts",
+      "local": "src/background/BackgroundPolicy.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
       "upstream": "apps/server/src/bin.ts",
       "local": "src/bin.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
@@ -3615,7 +3635,7 @@
     {
       "upstream": "apps/server/src/git/GitManager.ts",
       "local": "src/git/GitManager.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
       "upstream": "apps/server/src/orchestration-v2/runtimeLayer.ts",
@@ -3775,11 +3795,6 @@
     {
       "upstream": "apps/server/src/usage/UsageLimitSources.ts",
       "local": "src/usage/UsageLimitSources.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
-    },
-    {
-      "upstream": "apps/server/src/vcs/VcsStatusBroadcaster.ts",
-      "local": "src/vcs/VcsStatusBroadcaster.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
