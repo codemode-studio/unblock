@@ -45,6 +45,7 @@ const Start = Command.make("workflows.start", {
     "Starts a run of a workflow with its payload as input. A second start with the same key is the same run. Needs the workflow's accessMode or more.",
   access: "write",
   expose: ["palette", "cli", "agent"],
+  acceptsAutomations: true,
   input: Schema.Struct({
     workflow: Schema.String,
     input: Schema.optional(Schema.Json),

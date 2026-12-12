@@ -20,13 +20,13 @@ const Waited = Schema.Struct({
   runId: Schema.NullOr(Schema.String),
   pendingRequestIds: Schema.Array(Schema.String),
   sequence: Schema.Number,
+  output: Schema.optional(Schema.Json),
 });
 const Read = Schema.Struct({
   recentRuns: Schema.Array(
     Schema.Struct({
       runId: Schema.String,
       status: Schema.String,
-      output: Schema.optional(Schema.Json),
     }),
   ),
   items: Schema.Array(
@@ -172,7 +172,9 @@ export const make = Effect.fnUntraced(function* (options: Options) {
             ending,
             detail: run.status,
             reply,
-            ...(run.output === undefined ? {} : { output: run.output }),
+            ...(waited.runId !== turn.turnId || waited.output === undefined
+              ? {}
+              : { output: waited.output }),
           };
         }
       }),

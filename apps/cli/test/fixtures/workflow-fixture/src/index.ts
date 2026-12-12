@@ -104,7 +104,7 @@ const typed = Workflow.define(
         project,
         model: { instanceId: "scripted", model: "scripted-model" },
         workspace: { type: "root" },
-        returns: Schema.Struct({ count: Schema.Number }),
+        returns: Schema.Struct({ count: Schema.Number, note: Schema.optional(Schema.String) }),
       }),
       (counted) => counted.value.count,
     ),

@@ -346,7 +346,7 @@ describe("workflows", () => {
   });
 
   it(
-    "asks an agent step for a typed result in a thread kept out of the thread list",
+    "asks an agent step for a typed result as large as a run's result may be, in a thread kept out of the thread list",
     SLOW,
     async () => {
       const result = await run(
@@ -365,7 +365,7 @@ describe("workflows", () => {
           yield* invokeAs(
             { who: "agent", level: "auto-accept-edits", thread: threadId },
             "threads.submitOutput",
-            { json: JSON.stringify({ count: 3 }) },
+            { json: JSON.stringify({ count: 3, note: "n".repeat(31_000) }) },
           );
           yield* invoke("scripted.complete", { turn: turn.turn });
           const done = yield* untilRun(runId, (each) => each.status === "completed");
