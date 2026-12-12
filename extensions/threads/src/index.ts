@@ -380,7 +380,7 @@ export default Extension.make({
     const moves = yield* Handoff.moves({ folder, environmentId: machine }).pipe(
       Effect.provideContext(services),
     );
-    const drive = yield* register(agents, linkFolders, moves).pipe(Effect.provideContext(services));
+    const drive = yield* register(agents, linkFolders, moves, machine).pipe(Effect.provideContext(services));
     yield* Lifecycle.register(drive);
     yield* Attachments.register.pipe(Effect.provideContext(services));
     yield* Composer.register(drive, agents.list).pipe(Effect.provideContext(services));

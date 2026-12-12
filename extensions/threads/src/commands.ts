@@ -14,6 +14,7 @@ import {
   ChatAttachmentId,
   clampedPositiveInt,
   CommandId,
+  type EnvironmentId,
   MessageId,
   ModelSelection,
   NonNegativeInt,
@@ -129,6 +130,12 @@ const Create = Command.make("threads.create", {
     accessMode: ThreadCreate.runtimeMode,
     title: Schema.optional(ThreadCreate.title),
     workspace: Schema.optional(ThreadWorkspaces.Workspace),
+    owner: Schema.optional(
+      ThreadRead.ThreadOwner.annotate({
+        description:
+          "Only for an extension's own runs: the thread is a step, kept out of the lists.",
+      }),
+    ),
   }),
   output: Schema.Struct({
     threadId: ThreadId,
@@ -318,7 +325,7 @@ const Respond = Command.make("threads.respond", {
 const List = Command.make("threads.list", {
   title: "List threads",
   description:
-    "Lists the threads that are not settled, most recently updated first, with whether each waits for input; settled true lists the settled ones instead. Page with cursor; read one with threads.read.",
+    "Lists the threads that are not settled, most recently updated first, with whether each waits for input; settled true lists the settled ones instead. waitingForPerson lists only those waiting for a person's answer or approval, the steps of other extensions' runs included. Page with cursor; read one with threads.read.",
   access: "read",
   expose: ["palette", "cli", "agent"],
   acceptsLinks: true,
@@ -330,6 +337,13 @@ const List = Command.make("threads.list", {
     limit: Schema.optional(clampedPositiveInt(100)).annotate({
       description: `Default ${ThreadRead.DEFAULT_LIST_LIMIT}, max 100.`,
     }),
+    waitingForPerson: Schema.optional(Schema.Boolean),
+    owner: Schema.optional(
+      Schema.Struct({
+        extension: ThreadRead.ThreadOwner.fields.extension,
+        reference: Schema.optional(ThreadRead.ThreadOwner.fields.reference),
+      }).annotate({ description: "Only steps of this extension's runs." }),
+    ),
   }),
   output: Schema.Struct({
     threads: Schema.Array(ThreadRead.ThreadListItem),
@@ -605,10 +619,28 @@ interface Agents {
 
 export type Drive = Effect.Success<ReturnType<typeof register>>;
 
+/** Only an extension running commands as an automation or a bot makes a thread a step of its run. */
+const ownerFor = (caller: Caller, owner: ThreadRead.ThreadOwner | undefined) =>
+  owner === undefined
+    ? Effect.succeed(undefined)
+    : (caller.who === "automation" || caller.who === "bot") &&
+        caller.extension !== undefined &&
+        caller.thread === undefined &&
+        caller.origin === undefined
+      ? caller.extension === owner.extension
+        ? Effect.succeed(owner)
+        : refuse(
+            `Extension ${caller.extension} can make a thread a step only of its own runs: owner.extension must be ${caller.extension}, not ${owner.extension}.`,
+          )
+      : refuse(
+          "Only an extension running commands as an automation or a bot makes a thread a step of its run; a person, an agent or a linked machine starts a thread of its own.",
+        );
+
 export const register = Effect.fnUntraced(function* (
   agents: Agents,
   linkFolders: Effect.Effect<ReadonlyArray<string>>,
   moves: ThreadMoves.ThreadMoves,
+  machine: EnvironmentId,
 ) {
   const failure = (cause: unknown) =>
     new Command.Failure({
@@ -897,6 +929,7 @@ export const register = Effect.fnUntraced(function* (
   yield* Command.handle(Create, (input, caller) =>
     Effect.gen(function* () {
       yield* atLeast(caller, input.accessMode, `Starting a thread at ${input.accessMode}`);
+      const owner = yield* ownerFor(caller, input.owner);
       yield* checkModel(input.modelSelection);
       const { folder, workspace } = fenced(caller)
         ? yield* linkWorkspace(input.folder, input.workspace)
@@ -921,6 +954,16 @@ export const register = Effect.fnUntraced(function* (
         branch: prepared.branch,
         worktreePath: prepared.worktreePath,
         ...stamp(caller),
+        ...(owner === undefined
+          ? {}
+          : {
+              workflowRun: {
+                environmentId: machine,
+                workflow: TrimmedNonEmptyString.make(owner.extension),
+                runId: TrimmedNonEmptyString.make(owner.reference),
+                step: TrimmedNonEmptyString.make(owner.reference),
+              },
+            }),
       }).pipe(Effect.onError(() => workspaces.discard({ folder, prepared })));
       return {
         threadId,
@@ -1118,13 +1161,17 @@ export const register = Effect.fnUntraced(function* (
 
   yield* Command.handle(
     List,
-    ({ settled = false, cursor, limit = ThreadRead.DEFAULT_LIST_LIMIT }) =>
+    ({ settled = false, cursor, limit = ThreadRead.DEFAULT_LIST_LIMIT, owner, waitingForPerson }) =>
       Effect.gen(function* () {
         const after = cursor === undefined ? undefined : ThreadRead.decodeListCursor(cursor);
         if (after === null) return yield* refuse("That cursor is not one threads.list gave.");
-        const page = yield* listThreadPage({ settled, after, limit }).pipe(
-          Effect.mapError(failure),
-        );
+        const page = yield* listThreadPage({
+          settled,
+          after,
+          limit,
+          ...(owner === undefined ? {} : { owner }),
+          ...(waitingForPerson === undefined ? {} : { waitingForPerson }),
+        }).pipe(Effect.mapError(failure));
         const last = page.threads.at(-1);
         return {
           threads: page.threads.map(ThreadRead.listItem),

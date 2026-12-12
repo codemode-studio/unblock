@@ -45,6 +45,8 @@ export const Caller = Schema.Struct({
   origin: Schema.optional(LinkOrigin),
   /** Set only by the kernel: the linked machine sent this call for one of its agents. */
   sentForAgent: Schema.optional(Schema.Boolean),
+  /** Set only by the kernel: the extension that runs this call through the SDK's `Calls`. */
+  extension: Schema.optional(Schema.String),
 });
 export type Caller = typeof Caller.Type;
 

@@ -28,16 +28,38 @@ export const listThreadPage = Effect.fn("listThreadPage")(function* (input: {
   readonly settled: boolean;
   readonly after: ThreadListPosition | undefined;
   readonly limit: number;
+  /** Only the steps of this extension's runs, or of one run; without it, no run's steps. */
+  readonly owner?: { readonly extension: string; readonly reference?: string | undefined };
+  /** Only threads with a request pending a person's answer, steps of any run included. */
+  readonly waitingForPerson?: boolean;
 }) {
   const sql = yield* SqlClient.SqlClient;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const settledOverride = sql.literal(field("$.settledOverride"));
   const settledAt = sql.literal(field("$.settledAt"));
+  const workflowStep = sql.literal(field("$.lineage.workflowStep"));
+  const owned =
+    input.owner === undefined
+      ? input.waitingForPerson === true
+        ? sql``
+        : sql` AND ${workflowStep} IS NOT 1`
+      : sql` AND ${sql.literal(field("$.workflowRun.workflow"))} = ${input.owner.extension}${
+          input.owner.reference === undefined
+            ? sql``
+            : sql` AND ${sql.literal(field("$.workflowRun.runId"))} = ${input.owner.reference}`
+        }`;
+  const waiting =
+    input.waitingForPerson === true
+      ? sql` AND EXISTS (
+          SELECT 1 FROM orchestration_v2_projection_runtime_requests request
+          WHERE request.thread_id = t.thread_id AND request.status = 'pending'
+        )`
+      : sql``;
   const listed = sql`t.deleted_at IS NULL AND t.archived_at IS NULL AND ${
     input.settled
       ? sql`(${settledOverride} IS 'settled' OR ${settledAt} IS NOT NULL)`
       : sql`${settledOverride} IS NOT 'settled' AND ${settledAt} IS NULL`
-  }`;
+  }${owned}${waiting}`;
   const rows = yield* sql<{ readonly thread_id: string }>`
     SELECT t.thread_id FROM orchestration_v2_projection_threads t
     WHERE ${listed}${

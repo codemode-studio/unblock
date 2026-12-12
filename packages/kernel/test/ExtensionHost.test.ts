@@ -480,7 +480,7 @@ describe("ExtensionHost", () => {
     );
 
     expect(result).toEqual({
-      relay: JSON.stringify({ who: "automation", level: "read-only" }),
+      relay: JSON.stringify({ who: "automation", level: "read-only", extension: "relay" }),
       unallowed: "CallsNotAllowed",
       missing: "CommandNotFound",
       admin: "CommandNotAllowed",

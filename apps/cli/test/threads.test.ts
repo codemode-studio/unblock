@@ -1396,6 +1396,7 @@ describe("the threads extension", () => {
             "threads_snooze",
             "threads_startQueued",
             "threads_steerQueued",
+            "threads_submitOutput",
             "threads_taskCancel",
             "threads_taskStatus",
             "threads_unpin",
@@ -2592,6 +2593,131 @@ describe("a message that asks for a result", () => {
           owesOutput: true,
           next: "The run ended without submitting the result it was asked for. A later turn can still submit it: send a message asking for it, then wait again.",
         },
+      });
+    },
+  );
+});
+
+const STEP = { extension: "scripted", reference: "run-1/review" };
+const createAs = (who: string, owner: object) =>
+  invoke<{ threadId: string }>("scripted.call", {
+    command: "threads.create",
+    input: {
+      folder: folder(),
+      modelSelection: { instanceId: "scripted", model: "scripted-model" },
+      accessMode: "auto-accept-edits",
+      workspace: { type: "folder" },
+      owner,
+    },
+    who,
+    level: "auto-accept-edits",
+  });
+const listedIds = (input: object) =>
+  Effect.map(
+    invoke<{ threads: ReadonlyArray<{ threadId: string; owner?: object }> }>("threads.list", {
+      limit: 100,
+      ...input,
+    }),
+    ({ threads }) => threads,
+  );
+
+describe("a thread that is a step of another extension's run", () => {
+  it(
+    "stays out of the thread list, is listed by its owner and while it waits for a person, and only an extension's automation or bot makes one",
+    SLOW,
+    async () => {
+      const result = await run(
+        Effect.gen(function* () {
+          const { threadId } = yield* createAs("bot", STEP);
+          const person = yield* refusalOf(
+            invoke("threads.create", {
+              folder: folder(),
+              modelSelection: { instanceId: "scripted", model: "scripted-model" },
+              accessMode: "auto-accept-edits",
+              owner: STEP,
+            }),
+          );
+          const otherExtension = yield* refusalOf(
+            createAs("automation", { extension: "workflows", reference: "run-1/review" }),
+          );
+          yield* send(threadId, "Review the change");
+          const turn = yield* nextTurn;
+          if (turn.mcp === undefined) throw new Error("No MCP session.");
+          const agent = yield* Effect.promise(() =>
+            connect(turn.mcp?.url ?? "", turn.mcp?.authorization ?? ""),
+          );
+          const byAgent = yield* Effect.promise(() =>
+            agent.call("threads_create", {
+              folder: folder(),
+              modelSelection: { instanceId: "scripted", model: "scripted-model" },
+              accessMode: "auto-accept-edits",
+              owner: STEP,
+            }),
+          );
+          yield* invoke("scripted.approval", { turn: turn.turn, nativeId: "step-approval" });
+          const waited = yield* invoke<Waited>("threads.wait", { threadId, timeoutSeconds: 60 });
+          const sidebar = yield* follow("threads.sidebar", {});
+          const snapshot = yield* sidebar.next;
+          const unfiltered = yield* listedIds({});
+          const byOwner = yield* listedIds({ owner: { extension: "scripted" } });
+          const byRun = yield* listedIds({ owner: STEP });
+          const otherRun = yield* listedIds({
+            owner: { extension: "scripted", reference: "run-2/review" },
+          });
+          const waiting = yield* listedIds({ waitingForPerson: true });
+          const stepRead = yield* invoke<{ thread: { threadId: string; owner?: object } }>(
+            "threads.read",
+            { threadId },
+          );
+          yield* invoke("threads.respond", {
+            threadId,
+            requestId: waited.pendingRequestIds[0],
+            decision: "accept",
+          });
+          yield* complete(turn.turn);
+          const ended = yield* invoke<Waited>("threads.wait", { threadId, timeoutSeconds: 60 });
+          const waitingAfter = yield* listedIds({ waitingForPerson: true });
+          yield* invoke("threads.delete", { threadId });
+          const afterDelete = yield* listedIds({ owner: STEP });
+          const has = (threads: ReadonlyArray<{ threadId: string }>) =>
+            threads.some((thread) => thread.threadId === threadId);
+          return {
+            person,
+            otherExtension,
+            byAgent: byAgent.text,
+            waitedFor: waited.pendingRequestIds.length,
+            inSidebar: (snapshot.item.rows ?? []).some((row) => row.threadId === threadId),
+            unfiltered: has(unfiltered),
+            byOwner: byOwner.find((thread) => thread.threadId === threadId)?.owner,
+            byRun: has(byRun),
+            otherRun: has(otherRun),
+            waiting: has(waiting),
+            read: stepRead.thread.owner,
+            ended: ended.status,
+            waitingAfter: has(waitingAfter),
+            afterDelete: has(afterDelete),
+          };
+        }),
+      );
+
+      expect(result).toEqual({
+        person:
+          "Only an extension running commands as an automation or a bot makes a thread a step of its run; a person, an agent or a linked machine starts a thread of its own.",
+        otherExtension:
+          "threads.create failed: Extension scripted can make a thread a step only of its own runs: owner.extension must be scripted, not workflows.",
+        byAgent:
+          "threads.create failed: Only an extension running commands as an automation or a bot makes a thread a step of its run; a person, an agent or a linked machine starts a thread of its own.",
+        waitedFor: 1,
+        inSidebar: false,
+        unfiltered: false,
+        byOwner: STEP,
+        byRun: true,
+        otherRun: false,
+        waiting: true,
+        read: STEP,
+        ended: "completed",
+        waitingAfter: false,
+        afterDelete: false,
       });
     },
   );

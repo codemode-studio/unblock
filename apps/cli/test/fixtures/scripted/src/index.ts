@@ -13,7 +13,7 @@ import {
   TextGenerationError,
 } from "@unblock/orchestration-contracts";
 import * as TextGenerationOperations from "@unblock/provider-core/server/textGenerationOperations";
-import { Command, Extension, ExtensionPoint } from "@unblock/sdk";
+import { Calls, Command, Extension, ExtensionPoint } from "@unblock/sdk";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -174,6 +174,29 @@ export default Extension.make({
             ...(complete === undefined ? {} : { complete }),
           })
           .pipe(Effect.as({})),
+    );
+    const calls = yield* Calls.Calls;
+    yield* Command.handle(
+      command(
+        "call",
+        Schema.Struct({
+          command: Schema.String,
+          input: Schema.Unknown,
+          who: Schema.Literals(["automation", "bot"]),
+          level: Schema.Literals([
+            "read-only",
+            "approval-required",
+            "auto-accept-edits",
+            "auto",
+            "full-access",
+          ]),
+        }),
+        Schema.Unknown,
+      ),
+      ({ command: target, input, who, level }) =>
+        calls
+          .run(target, input, { who, level })
+          .pipe(Effect.mapError((error) => new Command.Failure({ reason: error.message }))),
     );
     yield* Command.handle(
       command("hold-titles", Schema.Struct({ held: Schema.Boolean }), Schema.Struct({})),

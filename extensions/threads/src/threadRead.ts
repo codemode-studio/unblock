@@ -129,6 +129,21 @@ export const pullRequestOf = (
   };
 };
 
+const OwnerText = Schema.String.check(
+  Schema.isTrimmed(),
+  Schema.isMinLength(1),
+  Schema.isMaxLength(200),
+);
+
+/** The other extension's run a thread is a step of: no conversation of its own in the lists. */
+export const ThreadOwner = Schema.Struct({ extension: OwnerText, reference: OwnerText });
+export type ThreadOwner = typeof ThreadOwner.Type;
+
+export const ownerOf = (shell: Pick<OrchestrationV2ThreadShell, "workflowRun">) =>
+  shell.workflowRun === undefined
+    ? undefined
+    : { extension: shell.workflowRun.workflow, reference: shell.workflowRun.runId };
+
 export const ThreadListItem = Schema.Struct({
   threadId: ThreadId,
   title: Schema.String,
@@ -145,6 +160,7 @@ export const ThreadListItem = Schema.Struct({
   updatedAt: IsoDateTime,
   move: Schema.optional(ThreadMove),
   pullRequest: Schema.optional(ThreadPullRequest),
+  owner: Schema.optional(ThreadOwner),
 });
 export type ThreadListItem = typeof ThreadListItem.Type;
 
@@ -234,6 +250,7 @@ const threadStatus = (shell: OrchestrationV2ThreadShell) => shell.activityRunSta
 export const listItem = (shell: OrchestrationV2ThreadShell): ThreadListItem => {
   const move = moveOf(shell.handoff);
   const pullRequest = pullRequestOf(shell);
+  const owner = ownerOf(shell);
   return {
     threadId: shell.id,
     title: shell.title,
@@ -250,6 +267,7 @@ export const listItem = (shell: OrchestrationV2ThreadShell): ThreadListItem => {
     updatedAt: iso(shell.updatedAt),
     ...(move === undefined ? {} : { move }),
     ...(pullRequest === undefined ? {} : { pullRequest }),
+    ...(owner === undefined ? {} : { owner }),
   };
 };
 
