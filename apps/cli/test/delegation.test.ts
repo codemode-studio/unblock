@@ -366,6 +366,46 @@ describe("delegation", () => {
     },
   );
 
+  it(
+    "starts at most eight tasks at once from one thread, however many calls arrive together",
+    SLOW,
+    async () => {
+      const result = await kernel.run(
+        Effect.gen(function* () {
+          const parent = yield* parentAt();
+          const calls = yield* Effect.all(
+            Array.from({ length: 12 }, (_, index) =>
+              parent.agent.call("threads_delegate", { task: `Check package ${index}` }),
+            ),
+            { concurrency: "unbounded" },
+          );
+          const started = calls.flatMap(({ text, isError }) =>
+            isError === true ? [] : [JSON.parse(text) as Task],
+          );
+          for (const _ of started) yield* nextTurn;
+          for (const task of started) {
+            yield* parent.agent.json("threads_taskCancel", { taskId: task.taskId });
+            yield* wait(task.childThreadId);
+          }
+          yield* finish(parent.turn.turn, "Checked.");
+          yield* wait(parent.threadId, { untilDelegatedWorkSettled: true });
+          return {
+            started: started.length,
+            refused: [
+              ...new Set(calls.filter(({ isError }) => isError === true).map(({ text }) => text)),
+            ],
+          };
+        }),
+      );
+      expect(result).toEqual({
+        started: 8,
+        refused: [
+          "threads.delegate failed: This thread already has 8 tasks running, the most it may. Wait for one to end, or cancel one with threads.taskCancel.",
+        ],
+      });
+    },
+  );
+
   it("answers fast calls on one session while a slow one waits there", SLOW, async () => {
     const result = await kernel.run(
       Effect.gen(function* () {

@@ -31,9 +31,7 @@ import * as Schema from "effect/Schema";
 import { atLeast, type Drive, newId, refuse } from "./commands.ts";
 
 /** How deep a task may delegate: a thread's tasks may delegate once more, theirs no further. */
-export const MAX_TASK_DEPTH = 2;
-/** The tasks one thread may have running at once. */
-export const MAX_RUNNING_TASKS = 8;
+const MAX_TASK_DEPTH = 2;
 
 const Delegate = Command.make("threads.delegate", {
   title: "Delegate a task to a subagent",
@@ -178,18 +176,6 @@ export const register = Effect.fnUntraced(function* (drive: Drive) {
       if (depth >= MAX_TASK_DEPTH) {
         return yield* refuse(
           `This thread is a task ${depth} levels below the thread that started the work, and a task that deep can't delegate further. Do the work yourself.`,
-        );
-      }
-      const { tasks: listed } = yield* tasks
-        .tasksOf(parentThreadId, Number.MAX_SAFE_INTEGER)
-        .pipe(Effect.mapError(explain));
-      const running = listed.filter(
-        (task) =>
-          task.status === "pending" || task.status === "running" || task.status === "waiting",
-      ).length;
-      if (running >= MAX_RUNNING_TASKS) {
-        return yield* refuse(
-          `This thread already has ${running} tasks running, the most it may. Wait for one to end, or cancel one with threads.taskCancel.`,
         );
       }
       if (caller.origin !== undefined) {

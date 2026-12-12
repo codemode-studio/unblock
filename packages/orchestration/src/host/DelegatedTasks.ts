@@ -34,6 +34,8 @@ import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
 import {
@@ -83,6 +85,8 @@ export class DelegatedTaskError extends Schema.TaggedError<DelegatedTaskError>()
 export const DEFAULT_WAIT_TIMEOUT_MS = 30_000;
 export const MAX_WAIT_TIMEOUT_MS = 45_000;
 const MAX_LISTED_TASKS = 10;
+/** The tasks one thread may have running at once. */
+const MAX_RUNNING_TASKS = 8;
 const TASK_WAKE_EVENTS = [
   { thread: "parent", eventType: "subagent.updated" },
   { thread: "child", eventType: "run.updated" },
@@ -235,6 +239,36 @@ const commandIdFor = (parentThreadId: ThreadId, requestKey: string, operation: s
 
 export const make = Effect.gen(function* () {
   const threads = yield* ThreadManagementService.ThreadManagementService;
+  const sql = yield* SqlClient.SqlClient;
+
+  const locks = new Map<ThreadId, { readonly lock: Semaphore.Semaphore; holders: number }>();
+  /** Runs `effect` alone among the delegations of one parent thread. */
+  const alone = <A, E, R>(parentThreadId: ThreadId, effect: Effect.Effect<A, E, R>) =>
+    Effect.acquireUseRelease(
+      Effect.sync(() => {
+        const entry = locks.get(parentThreadId) ?? { lock: Semaphore.makeUnsafe(1), holders: 0 };
+        entry.holders += 1;
+        locks.set(parentThreadId, entry);
+        return entry;
+      }),
+      (entry) => Semaphore.withPermit(entry.lock)(effect),
+      (entry) =>
+        Effect.sync(() => {
+          entry.holders -= 1;
+          if (entry.holders === 0) locks.delete(parentThreadId);
+        }),
+    );
+
+  const runningTasks = (parentThreadId: ThreadId) =>
+    sql<{ readonly running: number }>`
+      SELECT COUNT(*) AS running FROM orchestration_v2_projection_subagents
+      WHERE thread_id = ${parentThreadId}
+        AND status IN ('pending', 'starting', 'running', 'waiting')
+        AND origin = 'app_owned' AND child_thread_id IS NOT NULL
+    `.pipe(
+      Effect.map((rows) => rows[0]?.running ?? 0),
+      Effect.mapError(unreadable(parentThreadId)),
+    );
 
   const loadTasks = (threadId: ThreadId, taskIds: ReadonlyArray<NodeId>) =>
     threads.getThreadRecords(threadId, ["subagents"], { subagentIds: taskIds }).pipe(
@@ -537,33 +571,44 @@ export const make = Effect.gen(function* () {
     const commandId = commandIdFor(request.parentThreadId, request.requestKey, "delegate");
     return yield* Effect.uninterruptibleMask((restore) =>
       Effect.gen(function* () {
-        const result = yield* threads
-          .dispatch({
-            type: "delegated_task.request",
-            createdBy: "agent",
-            creationSource: "mcp",
-            commandId,
-            parentThreadId: request.parentThreadId,
-            parentRunId: parentRun.id,
-            parentNodeId,
-            task: request.task,
-            ...(request.title === undefined ? {} : { title: request.title }),
-            modelSelection: request.modelSelection,
-            runtimeMode: request.runtimeMode,
-            interactionMode: request.interactionMode,
-            ...(request.workspace === undefined
-              ? {}
-              : { workspaceStrategy: request.workspace.strategy }),
-            completionWake: request.mode === "wait" ? "settled_only" : "always",
-          })
-          .pipe(
-            Effect.mapError(
-              (error) =>
-                new DelegatedTaskError({
-                  message: `Unable to delegate the task: ${errorMessage(error)}`,
-                }),
-            ),
-          );
+        const result = yield* alone(
+          request.parentThreadId,
+          Effect.gen(function* () {
+            const running = yield* runningTasks(request.parentThreadId);
+            if (running >= MAX_RUNNING_TASKS) {
+              return yield* fail(
+                `This thread already has ${running} tasks running, the most it may. Wait for one to end, or cancel one with threads.taskCancel.`,
+              );
+            }
+            return yield* threads
+              .dispatch({
+                type: "delegated_task.request",
+                createdBy: "agent",
+                creationSource: "mcp",
+                commandId,
+                parentThreadId: request.parentThreadId,
+                parentRunId: parentRun.id,
+                parentNodeId,
+                task: request.task,
+                ...(request.title === undefined ? {} : { title: request.title }),
+                modelSelection: request.modelSelection,
+                runtimeMode: request.runtimeMode,
+                interactionMode: request.interactionMode,
+                ...(request.workspace === undefined
+                  ? {}
+                  : { workspaceStrategy: request.workspace.strategy }),
+                completionWake: request.mode === "wait" ? "settled_only" : "always",
+              })
+              .pipe(
+                Effect.mapError(
+                  (error) =>
+                    new DelegatedTaskError({
+                      message: `Unable to delegate the task: ${errorMessage(error)}`,
+                    }),
+                ),
+              );
+          }),
+        );
         const taskEvent = result.storedEvents.find(
           (stored) =>
             stored.event.type === "subagent.updated" && stored.event.payload.origin === "app_owned",
