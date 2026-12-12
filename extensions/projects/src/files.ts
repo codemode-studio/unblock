@@ -78,22 +78,19 @@ export const inside = (root: string, relativePath: string) =>
     return target;
   });
 
-/** Whether `path`, an absolute path that need not exist yet, lies in a `.git` folder or is a `.git` file, by its real path. */
+/** The real path of `path`, or of its nearest existing folder with the rest joined on. */
+const realOrNearest = async (path: string): Promise<string> => {
+  const real = await NodeFS.promises.realpath(path).catch(() => null);
+  if (real !== null) return real;
+  const parent = NodePath.dirname(path);
+  return parent === path
+    ? path
+    : NodePath.join(await realOrNearest(parent), NodePath.basename(path));
+};
+
+/** Whether `path`, which need not exist yet, is in a `.git` folder or is a `.git` file. */
 export const inGitFolder = (path: string) =>
-  Effect.promise(async () => {
-    let existing = path;
-    let rest: Array<string> = [];
-    for (;;) {
-      const real = await NodeFS.promises.realpath(existing).catch(() => null);
-      if (real !== null) {
-        return [...real.split(NodePath.sep), ...rest].includes(".git");
-      }
-      const parent = NodePath.dirname(existing);
-      if (parent === existing) return path.split(NodePath.sep).includes(".git");
-      rest = [NodePath.basename(existing), ...rest];
-      existing = parent;
-    }
-  });
+  Effect.promise(async () => (await realOrNearest(path)).split(NodePath.sep).includes(".git"));
 
 interface Index {
   readonly root: string;

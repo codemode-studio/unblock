@@ -456,6 +456,9 @@ describe("a project's files", () => {
   );
 });
 
+const writeConfig = (cwd: string, relativePath: string) =>
+  why(invoke("projects.writeFile", { cwd, relativePath, contents: "[core]\n" }));
+
 describe("a repository's .git folder", () => {
   it(
     "is written by no one, through a path or a symbolic link, and read by a person but not a thread's agent",
@@ -471,14 +474,12 @@ describe("a repository's .git folder", () => {
           const worktree = thread.worktreePath;
           NodeFS.symlinkSync(NodePath.join(own, ".git", "config"), NodePath.join(own, "config"));
           const agent = { who: "agent", level: "full-access", thread: thread.threadId } as const;
-          const write = (cwd: string, relativePath: string) =>
-            why(invoke("projects.writeFile", { cwd, relativePath, contents: "[core]\n" }));
           return {
-            config: yield* write(own, ".git/config"),
-            hook: yield* write(own, ".git/hooks/pre-commit"),
-            fromInside: yield* write(NodePath.join(own, ".git"), "config"),
-            throughLink: yield* write(own, "config"),
-            worktreeFile: yield* write(worktree, ".git"),
+            config: yield* writeConfig(own, ".git/config"),
+            hook: yield* writeConfig(own, ".git/hooks/pre-commit"),
+            fromInside: yield* writeConfig(NodePath.join(own, ".git"), "config"),
+            throughLink: yield* writeConfig(own, "config"),
+            worktreeFile: yield* writeConfig(worktree, ".git"),
             personReads: yield* invoke<Read>("projects.readFile", {
               cwd: own,
               relativePath: ".git/HEAD",
