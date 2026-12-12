@@ -137,6 +137,45 @@ mod tests {
     }
 
     #[test]
+    fn sidebar_groups_and_threads_share_icon_and_title_columns() {
+        let mut rt = gallery();
+        for layout in ["by-status", "by-project"] {
+            rt.click(layout);
+            let elements = rt.elements();
+            let columns = |row: &rune::ElementInfo| {
+                let prefix = format!("{}/", row.path);
+                let mut children = elements.iter().filter(|e| e.path.starts_with(&prefix));
+                let icon_or_tile = children
+                    .find(|e| e.role == "icon" || e.fill.a > 0.)
+                    .unwrap();
+                let title = children.find(|e| e.text == row.label).unwrap();
+                (
+                    icon_or_tile.rect[0] + icon_or_tile.rect[2] / 2.,
+                    title.rect[0],
+                )
+            };
+            let reference = elements
+                .iter()
+                .find(|e| e.key.as_deref() == Some("thread-001"))
+                .unwrap();
+            let expected = columns(reference);
+            for row in elements.iter().filter(|e| {
+                e.role == "button"
+                    && e.key
+                        .as_deref()
+                        .is_some_and(|k| k.starts_with("thread-") || k.contains("-group-"))
+            }) {
+                assert_eq!(
+                    columns(row),
+                    expected,
+                    "{layout} {} (icon center, title start)",
+                    row.path
+                );
+            }
+        }
+    }
+
+    #[test]
     fn project_layout_moves_work_into_its_project_and_keeps_selection() {
         let mut rt = gallery();
         rt.click("thread-007");
