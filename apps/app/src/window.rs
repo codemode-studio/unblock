@@ -208,7 +208,13 @@ fn view(state: &Window, cx: &mut Cx<Window>) -> El {
         .w_full()
         .h_full()
         .child(window)
-        .on_any_press(|window: &mut Window, _, _, tx| window.reset_hover_delay(tx))
+        .on_any_press(|window: &mut Window, _, _, tx| {
+            window.hover.target = None;
+            window.hover.due = None;
+            if window.hover.shown.take().is_none() {
+                tx.live_only();
+            }
+        })
         .instant_changes();
     if let Some(id) = &state.hover.shown {
         root = root.child(memo(
@@ -723,8 +729,16 @@ mod tests {
         assert!(rt.find("selected-thread-001").is_some());
         rt.click("thread-007");
         rt.frame(0.5);
-        assert!(rt.find("preview-thread-007").is_some());
+        assert!(rt.find("preview-thread-007").is_none());
         assert!(rt.find("selected-thread-007").is_some());
+        rt.pointer_move(600., 400.);
+        rt.frame(0.016);
+        rt.pointer_move(next.0, next.1);
+        rt.frame(0.016);
+        rt.frame(0.3);
+        assert!(rt.find("preview-thread-007").is_none());
+        rt.frame(0.1);
+        assert!(rt.find("preview-thread-007").is_some());
     }
 
     #[test]
