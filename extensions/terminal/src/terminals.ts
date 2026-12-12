@@ -65,14 +65,8 @@ export type Item = typeof Item.Type;
 
 const DEFAULT_COLS = 120;
 const DEFAULT_ROWS = 30;
-/** The most bytes one `terminal.write` carries, as T3 Code's `TERMINAL_WRITE_MAX_LENGTH`. */
 export const WRITE_MOST = 65_536;
 
-/**
- * What a shell never inherits from the kernel: the multiplexer pane and ports
- * it was started from, as T3 Code leaves out, and Unblock's own variables but
- * the home, so `un` in the terminal reaches this kernel as the person.
- */
 const BLOCKED = new Set([
   "PORT",
   "ELECTRON_RENDERER_PORT",
@@ -96,7 +90,6 @@ const inherited = (env: NodeJS.ProcessEnv) =>
     }),
   );
 
-/** What each shell gets on top of what it inherits, as T3 Code gives it. */
 const shellEnvironment = (env: Record<string, string>) => {
   const features = env.fish_features;
   return {
