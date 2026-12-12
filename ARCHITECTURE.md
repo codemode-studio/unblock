@@ -293,6 +293,11 @@ yield * Command.handle(Greet, ({ name }, caller) => Effect.succeed({ message: `H
   bad tool. `expose` may also name `link`: such a command is reached by a
   linked machine's connection (see Kernel links), and with `link` alone by
   no other agent; the same input and id rules apply.
+- An agent's tool list holds only the commands that say `listedToAgents`,
+  which a thread's agent needs in nearly every thread (`threads.create`,
+  `read`, `send` and `wait`), and `searchTools` and `callTool`; every other
+  command exposed to agents is found and run through those two (see MCP and
+  the `un` command), so a new command costs an agent nothing until it asks.
 - A command's id starts with its extension's id, so two extensions cannot
   claim the same one.
 - Every invocation carries a `Caller`: who (a person, an agent, an extension,
@@ -687,7 +692,25 @@ export class KernelRpcs extends RpcGroup.make(
   using `effect/ai/McpServer`. Tools are the commands exposed to agents, named
   by the command id with each `.` as `_`, from one definition both transports
   use (`McpTools` in the kernel). Over stdio a client is told when the tool
-  list changes. Over HTTP the protocols both share have no stream for the
+  list changes.
+- **An agent is listed a few tools and searches for the rest.** `tools/list`
+  holds the commands marked `listedToAgents` that the caller may reach, plus
+  `searchTools` and `callTool`. `searchTools` takes a query and ranks the
+  commands exposed to agents that this caller may reach (the same exposure
+  and link fence as a call) by their name, then title and description; an
+  exact tool name or command id comes first. It answers at most 8, each with
+  its description and input schema, within 8 KB (past the first, a schema
+  is left out before a tool is), and names the level a command needs when it
+  is above the caller's, as a refused call would. `callTool` takes a tool's
+  name and its `arguments` and runs it through the same path as a call by
+  name, so caller, level, fences and input decoding are the same. A call by
+  name to a tool that was never listed still works; `callTool` is there
+  because ACP agents freeze their tool list per turn (T3 Code's
+  `deferred-proxy` exposure) and Claude Code and Codex call only what they
+  were listed. Each command's search entry is made once per descriptor, and
+  `un mcp` keeps its listing until an extension changes. Upstream lists
+  every tool to Claude Code and Codex, which defer tools themselves, and
+  only ACP agents a core set; we list every client the same small set. Over HTTP the protocols both share have no stream for the
   server to push on, so a client sees a new tool on its next `tools/list`,
   and can call a tool by name as soon as its extension loads.
 - `un mcp --level <level>` sets the level every call is made with, and
@@ -701,7 +724,9 @@ export class KernelRpcs extends RpcGroup.make(
   given ahead of its own config files, so a thread's `un` replaces one the
   user added by hand: inside a thread the agent acts as that thread, never at
   the fixed level of a hand-added `un mcp`. What the agent is told says only
-  that it works in a thread and that `un` gives it the app's commands.
+  that it works in a thread, that `un` gives it the app's commands, and
+  that the ones not listed are found with `searchTools` and run with
+  `callTool`.
 - `un` is a plain command, not a terminal interface: `un serve`,
   `un stop`, `un status`, `un logs`, `un run <command>`, `un watch [stream]`,
   `un ext list`, `un pair`, `un approve`, `un connect`, `un link`, `un links`,
@@ -3301,7 +3326,8 @@ every 400 ms, so what such a client gets of a burst grows with the time the
 kernel takes over it, while a paced answer's count is bounded by its
 paragraphs), `threads.read` of a thread at 30
 and at 60 turns under one ceiling, a history page, what a 200 KB tool output
-adds to the lists and the thread, a thread's MCP tools, `kernel.hello`, and
+adds to the lists and the thread, a thread's MCP tools and one page of its
+tool search, `kernel.hello`, and
 `command.list` without schemas and with input schemas, as `un mcp` lists it. Bytes are counted on the decoded items re-serialized as JSON,
 with the home, the checkout and the host name replaced by fixed tokens. A
 ceiling is set about 15% above what was measured, or 120 bytes above it for a
@@ -3618,10 +3644,6 @@ that works is built first. Each is his to overturn:
 - **The terminal's daemon is OpenCode's published `@opencode/pty` binary,** a
   dependency per platform, not a Rust build in this repository: building it
   needs Zig and fetches Ghostty's source.
-- **A thread's agent finds most tools by searching.** The tool list it is
-  given holds the thread commands and a search tool; the rest are found and
-  called through it, so an extension's commands cost an agent nothing until
-  it asks.
 
 Waiting on the user, about moving threads (each answered for now as
 recommended):
