@@ -17,6 +17,15 @@ module.exports = {
   initialize(data, agents) {
     snapshot = sidebarView.indexSidebar(data, agents);
   },
+  adjacentRow(id, direction) {
+    const entries = snapshot.list.entries;
+    let index = entries.findIndex((entry) => entry.key === id);
+    if (index < 0) return null;
+    do {
+      index += direction;
+    } while (entries[index]?.spacer || entries[index]?.key === "projects");
+    return entries[index]?.rowKey ?? null;
+  },
   overlay(view, id) {
     return sidebarView.overlay(snapshot, id);
   },

@@ -112,6 +112,7 @@ function rowList(model, drawRow) {
         return motion(
           {
             fold: true,
+            focusReturn: "sidebar-rows",
             keepOnScreen: key === "projects" ? undefined : key,
             enter: "fade spring:0.1",
             exit: "none",
@@ -149,6 +150,7 @@ function rowList(model, drawRow) {
       return motion(
         {
           fold: true,
+          focusReturn: "sidebar-rows",
           keepOnScreen: entry.members ? entry.key : undefined,
           enter: "fade spring:0.1",
           exit: "none",
@@ -431,7 +433,7 @@ function render(view, snapshot, layout, selection, select, sidebarHeight) {
             ),
           ),
         ]),
-        motion({ virtualRows: true }, [rowList(model, drawRow)]),
+        motion({ virtualRows: true, navigate: "adjacentRow" }, [rowList(model, drawRow)]),
       ],
     );
   });
@@ -463,6 +465,7 @@ function render(view, snapshot, layout, selection, select, sidebarHeight) {
       exit: "fade spring:0.2",
       shrink: false,
       key: "sidebar",
+      directionalFocus: true,
       w: 280,
       h: "full",
       px: 10,

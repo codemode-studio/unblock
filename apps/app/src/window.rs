@@ -7,6 +7,7 @@ pub struct Window {
     shell: View,
     rows: Rc<View>,
     hover: Hover,
+    focused_row: Option<String>,
 }
 
 #[derive(Default)]
@@ -19,6 +20,38 @@ struct Hover {
 }
 
 impl Window {
+    pub(crate) fn row_focused(&mut self, tx: &mut rune::Tx) {
+        self.focused_row = tx.focused().map(str::to_owned);
+        tx.live_only();
+    }
+
+    pub(crate) fn resume_list(
+        &self,
+        query: &str,
+        event: &rune::KeyEvent,
+        tx: &mut rune::Tx,
+    ) -> bool {
+        let direction = match event.key {
+            rune::Key::Tab if event.mods.shift => -1.,
+            rune::Key::Tab | rune::Key::Down => 1.,
+            rune::Key::Up => -1.,
+            _ => return false,
+        };
+        let Some(id) = &self.focused_row else {
+            return false;
+        };
+        let Ok(Data::String(key)) = self
+            .shell
+            .script
+            .query(query, [Data::String(id.clone()), Data::Number(direction)])
+        else {
+            return false;
+        };
+        tx.scroll_into_view(key.clone());
+        tx.focus_when_shown(key, true);
+        true
+    }
+
     pub(crate) fn dismiss_preview(&mut self) {
         self.hover = Hover::default();
     }
@@ -141,11 +174,13 @@ impl Window {
             shell,
             rows,
             hover: Hover::default(),
+            focused_row: None,
         }
     }
 }
 
 fn view(state: &Window, cx: &mut Cx<Window>) -> El {
+    cx.press_on_return();
     cx.focus_ring(
         1.5,
         -1.,
@@ -461,9 +496,31 @@ mod tests {
                 prop_assert!(list.state.hover.shown.is_none());
                 list.frame(0.1);
                 prop_assert!(list.find("preview-thread-007").is_some());
+                list.pointer_move(600., 400.);
+                list.update(|_, tx| tx.focus("thread-007", true));
+                let press = |list: &mut Runtime<Window>, key| {
+                    let event = rune::KeyEvent {
+                        key,
+                        mods: rune::Mods::default(),
+                    };
+                    list.key(event.clone());
+                    list.key_up(event);
+                    list.frame(0.016);
+                };
+                press(&mut list, rune::Key::Enter);
+                prop_assert!(list.find("selected-thread-007").is_some());
+                press(&mut list, rune::Key::Down);
+                prop_assert_eq!(list.presented_focus_key(), Some("thread-008"));
+                press(&mut list, rune::Key::Up);
+                prop_assert_eq!(list.presented_focus_key(), Some("thread-007"));
                 list.wheel(140., 400., -6000.);
                 list.frame(0.016);
                 prop_assert!(list.find("thread-119").is_some(), "last thread unreachable");
+                list.frame(0.016);
+                prop_assert_eq!(list.presented_focus_key(), Some("sidebar-rows"));
+                press(&mut list, rune::Key::Tab);
+                list.frame(0.5);
+                prop_assert_eq!(list.presented_focus_key(), Some("thread-008"));
             }
             let mut rt = runtime(Window::new(snapshot));
             if ids.is_empty() {

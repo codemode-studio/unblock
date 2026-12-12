@@ -31,7 +31,14 @@ fn motion() -> HostNode {
             let [list]: [El; 1] = children
                 .try_into()
                 .map_err(|_| "Expected one virtual list")?;
-            let list = list.virtual_overscan(0.75, 0.35);
+            let mut list = list.virtual_overscan(0.75, 0.35);
+            if let Some(query) = args.string("navigate").map(str::to_owned) {
+                list = list.focusable(true).tab_index(-1).on_key(
+                    move |window: &mut Window, event, tx| {
+                        tx.key_on_focused() && window.resume_list(&query, event, tx)
+                    },
+                );
+            }
             return Ok(if args.reduced_motion() {
                 list
             } else {
@@ -58,6 +65,18 @@ fn motion() -> HostNode {
                 ));
             }
             let row = rune::col().children(children.into_iter().map(El::instant_changes));
+            let row = if let Some(list) = args.string("focusReturn") {
+                row.focus_return(list)
+                    .on_focus_within_change(|window: &mut Window, focused, tx| {
+                        if focused {
+                            window.row_focused(tx);
+                        } else {
+                            tx.live_only();
+                        }
+                    })
+            } else {
+                row
+            };
             return Ok(if args.reduced_motion() {
                 row
             } else {
@@ -70,6 +89,11 @@ fn motion() -> HostNode {
             rune::col().children(children)
         } else {
             rune::col().children(children.into_iter().map(El::instant_changes))
+        };
+        let child = if args.flag("directionalFocus") {
+            child.directional_focus()
+        } else {
+            child
         };
         let child = if args.flag("instantEntrances") {
             child.instant_entrances()
@@ -100,6 +124,9 @@ fn motion() -> HostNode {
                 | "virtualRows"
                 | "fold"
                 | "keepOnScreen"
+                | "directionalFocus"
+                | "navigate"
+                | "focusReturn"
         )
     })
 }
