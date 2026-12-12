@@ -1307,12 +1307,10 @@ replay too: 39 of 40 cases pass.
   their bytes behind, so the other machine's agent cannot open them, and a
   document (docx, xlsx) reaches the agent without the extracted text
   upstream writes beside it.
-- A thread's agent does not get the chosen code-host account's token.
-- A thread is not tied to its pull request: the orchestrator's pull request
-  service and settle rule read stand-ins that find none, so a thread does
-  not settle when its pull request merges.
-- Merging a pull request, answering its review threads, re-running its
-  checks and checking it out, and issues.
+- Of pull requests, only a thread's own branch's is linked: there are no
+  link and unlink commands, watches, stacks, reviews or edits, the
+  tracked repositories of a project are not looked at, and no URL is read
+  as a change request. Issues are not built.
 
 ### What a client sees
 
@@ -1704,10 +1702,37 @@ repository's folder takes in `git`, which offers its rule on `git/checkouts`;
 `create` opens a pull request only in the repository the identity names and
 refuses when gh's remote order would pick another; it takes `auto`, and an agent opens a pull request only from its own thread's
 branch, checked out where its thread runs; nothing accepts a link below full
-access. Agents get `read`, `find`, `create` and `checkLogs`. `github` sends
+access. `merge` (only while the head is still `expectedHeadSha`), `respond`
+(reply to a review thread, resolve or reopen it, or comment), `rerunChecks`
+and `checkout` take `auto` too, the level `create` takes: upstream gates
+those tools alike, for any caller that writes and is not linked. An agent
+checks out only where its own thread runs, and not while a person approves
+its shell commands, since checkout runs hooks. After an action the pull
+request is read again and threads linked to it are told. Agents get
+`read`, `find`, `create`, `checkLogs`, `merge`, `respond`, `rerunChecks`
+and `checkout`. `github` sends
 `github.com`'s API requests to the `github.apiUrl` setting (https, or http
 only on loopback), which tests point at a fake; every Node process a test
 starts refuses `fetch` beyond loopback.
+
+A thread knows its pull request through the `threads/pull-requests` point,
+which `threads` defines and `source-control` contributes to: it finds a
+branch's pull request and reads one, for the folders threads ask about, and
+answers from what it read until upstream's cadence says to read again
+(`fresh` reads now). The orchestrator reaches it as `PullRequestHost`
+(`packages/orchestration/src/host/PullRequestHost.ts`): `GitManager`'s
+`branchPullRequest` and the pull request service's summary are stand-ins
+over it, upstream's `ThreadPullRequestService` is ported and finds a thread's
+branch pull request after each run and in a sweep each minute, and a
+hand-written `PullRequestSyncReactor` links it to the thread, as upstream
+links the one a thread opened, and keeps the link's snapshot: at once for a
+new link or one the host says changed, after each run, and each minute for
+threads not settled, never again once merged. Nothing reads a code host as
+the kernel starts; the port's sweeps begin a minute in. The thread then
+settles by upstream's rule when the pull request merges after its last
+request (`threads.settleOnMerge`, on by default). `threads.read`,
+`threads.list` and the sidebar row carry its pull request and state as
+`pullRequest`.
 
 ### Accounts
 
@@ -1745,7 +1770,17 @@ holds one saved token, a secret, with its host and login.
 `source-control.chooseAccount` (full access) sets either choice and the
 `source-control.accounts` command lists them, with `chosen.by` saying which
 rule chose (`project`, `host`, `command` or `saved`) and `unavailable` when
-`gh` could not check its accounts. A token from `gh` is held in memory for
+`gh` could not check its accounts. A thread's agent gets its repository's
+account: `threads` defines the `threads/environment` point, whose
+contributions add variables to a provider session's shared environment as it
+starts (every agent applies it), and `source-control` gives the provider's
+variables for the account its commands would choose, `GH_TOKEN` and
+`GITHUB_TOKEN` for GitHub, asked of `gh` by name each time. When an account
+chosen for the repository or host has no token, the agent gets an empty
+token and a `gh` config folder of its own, so it acts as no account rather
+than the active one. A thread a link started gets what a person's thread in
+the same repository gets: its shell commands are approved here. A variable
+two extensions set goes to neither. A token from `gh` is held in memory for
 five minutes and never stored; a saved token is read from the setting each
 time it is needed; `gh` runs without the kernel's
 `GH_*` variables, so a token in the kernel's shell is never used. When
@@ -3505,8 +3540,11 @@ not do before.
    is built: accounts per host and per repository, the point, `github`, and
    reading, finding, opening and following pull requests and reading check
    logs, proven by `apps/cli/test/sourceControl.test.ts` against a fake `gh`
-   and a fake GitHub API. The agent's own environment, issues, merging and
-   reviews are not built.
+   and a fake GitHub API. So are the agent's own account in its
+   environment, a thread tied to its branch's pull request and settled when
+   it merges, and merging, answering review threads, re-running checks and
+   checking out, proven the same way. Issues and reviews are not built, and
+   nothing has run against real GitHub.
 6. **Views.** A minimal Rune client with the client kernel and the guardrails,
    the copied shared crates, the contract and its generator, the view host,
    themes drawn, the layout setting, the shell and thread views. Proof: an
