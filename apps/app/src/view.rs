@@ -24,6 +24,8 @@ struct Drawing {
     node: El,
 }
 
+const FOLD_SPRING: Spring = Spring::new(0.19, 0.);
+
 fn virtual_rows() -> HostNode {
     HostNode::new("virtualRows", |args| {
         let [list]: [El; 1] = std::mem::take(&mut args.children)
@@ -50,10 +52,13 @@ fn virtual_rows() -> HostNode {
                 .child_exit(Transition::opacity())
                 .child_exit_motion(Spring::new(0.09, 0.))
         } else {
-            list.animated_changes().growth(rune::GrowthSpec {
-                spring: Spring::new(0.16, 0.),
-                ..Default::default()
-            })
+            list.child_exit(Transition::opacity())
+                .child_exit_motion(Spring::new(0.15, 0.))
+                .animated_changes()
+                .growth(rune::GrowthSpec {
+                    spring: FOLD_SPRING,
+                    ..Default::default()
+                })
         })
     })
     .props(|p| matches!(p, "navigate" | "switching"))
@@ -62,8 +67,9 @@ fn virtual_rows() -> HostNode {
 fn fold() -> HostNode {
     HostNode::new("fold", |args| {
         let mut children = std::mem::take(&mut args.children);
+        let order = args.number("order").unwrap_or_default() as i16;
         if children.is_empty() {
-            return Ok(rune::col().arrives_whole());
+            return Ok(rune::col().paint_order(order).arrives_whole());
         }
         if let Some(key) = args.string("keepOnScreen").map(str::to_owned)
             && let Some(button) = children.pop()
@@ -76,6 +82,7 @@ fn fold() -> HostNode {
             ));
         }
         let row = rune::col()
+            .paint_order(order)
             .animated_changes()
             .children(children.into_iter().map(El::instant_changes));
         let row = if let Some(list) = args.string("focusReturn") {
@@ -93,10 +100,10 @@ fn fold() -> HostNode {
         Ok(if args.reduced_motion() {
             row
         } else {
-            row.fold_glide(Spring::new(0.16, 0.)).fold_feather(0.)
+            row.fold_glide(FOLD_SPRING).fold_feather(6.)
         })
     })
-    .props(|p| matches!(p, "keepOnScreen" | "focusReturn"))
+    .props(|p| matches!(p, "order" | "keepOnScreen" | "focusReturn"))
 }
 
 fn motion() -> HostNode {

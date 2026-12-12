@@ -83,7 +83,8 @@ function rowList(model, drawRow) {
     rowVersions: versions,
     renderRow(index) {
       const entry = entries[index];
-      if (entry.spacer) return fold({ h: entry.spacer, w: "full" }, []);
+      if (entry.spacer)
+        return fold({ order: entry.order, fill: "bg-weak", h: entry.spacer, w: "full" }, []);
       if (entry.section) {
         const { key, count, open, gap } = entry;
         const leading = key === "snoozed" || key === "settled" ? icon(key, "icon-weak", 13) : null;
@@ -105,6 +106,8 @@ function rowList(model, drawRow) {
         return fold(
           {
             focusReturn: "sidebar-rows",
+            fill: "bg-weak",
+            order: entry.order,
             keepOnScreen: key === "projects" ? undefined : key,
             enter: "fade spring:0.1",
             exit: "none",
@@ -142,6 +145,8 @@ function rowList(model, drawRow) {
       return fold(
         {
           focusReturn: "sidebar-rows",
+          fill: "bg-weak",
+          order: entry.order,
           keepOnScreen: entry.members ? entry.key : undefined,
           enter: "fade spring:0.1",
           exit: "none",
@@ -161,49 +166,54 @@ function header(key, members, project) {
   return { key, members, project, needsYou, working, open: isOpen(key, needsYou || working) };
 }
 
-function appendThreads(result, entries, scope, projectCard) {
+function appendThreads(result, entries, scope, order, projectCard) {
   const groups = buckets(
     entries.filter((t) => t.group),
     (t) => t.group.id,
   );
   for (const thread of entries) {
     if (!thread.group) {
-      result.push({ key: thread.threadId, thread, card: projectCard });
+      result.push({ order: order++, key: thread.threadId, thread, card: projectCard });
       continue;
     }
     const members = groups.get(thread.group.id);
     if (members[0] !== thread) continue;
     const group = header(scope + "-group-" + thread.group.id, members);
     const card = projectCard ?? group.key;
-    result.push({ ...group, card });
+    result.push({ ...group, card, order });
     if (group.open) {
-      for (const member of members) result.push({ key: member.threadId, thread: member, card });
+      for (const member of members)
+        result.push({ order, key: member.threadId, thread: member, card });
     }
+    order++;
   }
 }
 
 function buildList(snapshot, layout, height) {
   const entries = [];
+  let order = 1;
 
   function shelf(key, gap) {
     const rows = snapshot.bySection.get(key) ?? [];
     const extra = key === "settled" ? snapshot.olderSettled.reduce((n, p) => n + p.count, 0) : 0;
     if (!rows.length && !extra) return;
     const open = isOpen(key, key !== "snoozed" && key !== "settled");
-    entries.push({ key, section: true, open, count: rows.length + extra, gap });
-    if (open) appendThreads(entries, rows, key);
+    entries.push({ order: order++, key, section: true, open, count: rows.length + extra, gap });
+    if (open) appendThreads(entries, rows, key, order);
+    order += rows.length;
   }
   shelf("pinned", 0);
   if (layout === "by-project") {
-    entries.push({ key: "projects", section: true, gap: entries.length ? 12 : 0 });
+    entries.push({ order: order++, key: "projects", section: true, gap: entries.length ? 12 : 0 });
     snapshot.projectRows.forEach((rows, id) => {
       const project = header(id, rows, snapshot.projectById.get(id));
-      entries.push({ ...project, card: project.open ? id : null });
-      if (project.open) appendThreads(entries, rows, id, id);
+      entries.push({ ...project, order: order++, card: project.open ? id : null });
+      if (project.open) appendThreads(entries, rows, id, order, id);
+      order += rows.length;
     });
   } else shelf("active", entries.length ? 12 : 0);
   const bottom = entries.length;
-  entries.push({ key: "spacer", spacer: 24 });
+  entries.push({ order: order++, key: "spacer", spacer: 24 });
   if (layout !== "by-project") shelf("working", 0);
   shelf("snoozed", 0);
   shelf("settled", 0);
