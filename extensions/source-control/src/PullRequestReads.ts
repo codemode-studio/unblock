@@ -11,6 +11,8 @@ const MINUTE_MS = 60 * 1_000;
 const RATE_LIMIT_PAUSE_MS = 60 * 1_000;
 const MISSING_RETRY_MS = 15 * 60 * 1_000;
 
+const keyOf = (repository: string, number: number) => `${repository}#${number}`;
+
 export interface Pulled extends Schedule.Read {
   readonly number: number;
 }
@@ -52,8 +54,6 @@ export const make = <P extends Pulled>() =>
     const reading = new Map<string, Deferred.Deferred<P, Unread>>();
     const pausedUntil = new Map<string, number>();
     const spent = new Map<string, Array<number>>();
-
-    const keyOf = (repository: string, number: number) => `${repository}#${number}`;
 
     const spacing = (account: string) => {
       let followed = 0;
