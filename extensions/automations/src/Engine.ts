@@ -559,13 +559,14 @@ export const make = Effect.fnUntraced(function* (options: {
           yield* refreshArmed;
         }),
       ),
-    runNow: (id: string) =>
+    /** Runs it now; one that is off runs only `evenIfOff`, as a person trying it before turning it on. */
+    runNow: (id: string, evenIfOff = false) =>
       lock.withPermit(
         Effect.gen(function* () {
           const automation = yield* found(id);
-          if (!automation.enabled) {
+          if (!automation.enabled && !evenIfOff) {
             return yield* new Refused({
-              message: `Automation ${id} is turned off. Turn it on with automations.setEnabled first.`,
+              message: `Automation ${id} is turned off. A person can run it by hand to try it, or turn it on with automations.update.`,
             });
           }
           const trigger = automation.triggers.find((each) => each.kind === "manual") ?? {

@@ -126,7 +126,8 @@ const Get = Command.make("automations.get", {
 
 const RunNow = Command.make("automations.run", {
   title: "Run an automation now",
-  description: "Starts a run, or records it skipped while one is still going.",
+  description:
+    "Starts a run, or records it skipped while one is still going. Only a person runs one that is turned off.",
   access: "write",
   expose: ["palette", "cli", "agent"],
   input: Id,
@@ -171,6 +172,9 @@ const within = (caller: Caller, mode: AccessMode, doing: string) =>
   rank(caller.level) >= rank(mode)
     ? Effect.void
     : refuse(`${doing} works at ${mode}, which needs that level; this caller has ${caller.level}.`);
+
+const isPerson = (caller: Caller) =>
+  (caller.who ?? "person") === "person" && caller.thread === undefined;
 
 const byOf = (caller: Caller) => ({
   who: caller.who ?? "person",
@@ -299,7 +303,9 @@ export const register = Effect.fnUntraced(function* (options: {
   yield* Command.handle(RunNow, ({ automationId }, caller) =>
     Effect.gen(function* () {
       yield* existing(caller, automationId, "Running");
-      const run = yield* (yield* engine).runNow(automationId).pipe(Effect.mapError(explain));
+      const run = yield* (yield* engine)
+        .runNow(automationId, isPerson(caller))
+        .pipe(Effect.mapError(explain));
       return { run };
     }),
   );

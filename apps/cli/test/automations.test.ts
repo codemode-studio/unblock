@@ -395,6 +395,32 @@ describe("automations", () => {
     expect(result.listedRewrite).toEqual({ who: "agent", thread: "thread-parent" });
   });
 
+  it("lets a person try an automation that is off, and not an agent", SLOW, async () => {
+    const result = await run(
+      Effect.gen(function* () {
+        const { automation: off } = yield* automation({ name: "Not yet", enabled: false });
+        const byAgent = yield* why(
+          invokeAs(
+            { who: "agent", level: "full-access", thread: "thread-parent" },
+            "automations.run",
+            {
+              automationId: off.id,
+            },
+          ),
+        );
+        const { run: tried } = yield* invoke<{ run: Run }>("automations.run", {
+          automationId: off.id,
+        });
+        yield* complete((yield* nextTurn).turn);
+        const done = yield* untilAutomation(off.id, (each) => each.lastRun?.status === "succeeded");
+        return { byAgent, tried: tried.status, done: done?.lastRun?.id === tried.id };
+      }),
+    );
+
+    expect(result.byAgent).toContain("turned off");
+    expect(result).toMatchObject({ tried: "pending", done: true });
+  });
+
   it("keeps its automations when it unloads and loads again", SLOW, async () => {
     NodeFS.mkdirSync(NodePath.join(space("automations"), "src"), { recursive: true });
     NodeFS.writeFileSync(
