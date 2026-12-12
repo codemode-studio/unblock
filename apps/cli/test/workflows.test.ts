@@ -220,6 +220,7 @@ describe("workflows", () => {
     expect(listed.workflows.map((each) => [each.name, each.accessMode]).toSorted()).toEqual([
       ["agent", "auto-accept-edits"],
       ["asks", "auto-accept-edits"],
+      ["asks-later", "auto-accept-edits"],
       ["call-high", "full-access"],
       ["call-low", "read-only"],
       ["flaky", "auto-accept-edits"],
@@ -322,6 +323,43 @@ describe("workflows", () => {
     expect(result.done.result).toBe("yes");
     expect(countOf("asks")).toEqual(["after yes"]);
   });
+
+  it(
+    "drops an agent's signal kept for a question before it opened, and takes a person's",
+    SLOW,
+    async () => {
+      const result = await run(
+        Effect.gen(function* () {
+          const early = (runId: string, caller: "agent" | "person", choice: string) => {
+            const input = { runId, wait: "approve", value: { choice } };
+            return caller === "agent"
+              ? invokeAs<{ delivery: string }>(agentAt("full-access"), "workflows.signal", input)
+              : invoke<{ delivery: string }>("workflows.signal", input);
+          };
+          const byAgent = yield* start("asks-later", { counter: counted("asks-later") });
+          const byPerson = yield* start("asks-later", { counter: counted("asks-later") });
+          yield* untilRun(byAgent, (each) => each.detail === "go");
+          yield* untilRun(byPerson, (each) => each.detail === "go");
+          const kept = [
+            (yield* early(byAgent, "agent", "yes")).delivery,
+            (yield* early(byPerson, "person", "yes")).delivery,
+          ];
+          yield* invoke("workflows.signal", { runId: byAgent, wait: "go", value: "go" });
+          yield* invoke("workflows.signal", { runId: byPerson, wait: "go", value: "go" });
+          const personDone = yield* untilRun(byPerson, (each) => each.status === "completed");
+          yield* untilRun(byAgent, (each) => each.detail === "approve");
+          const asked = yield* get(byAgent);
+          yield* invoke("workflows.answer", { runId: byAgent, name: "approve", choice: "no" });
+          const agentDone = yield* untilRun(byAgent, (each) => each.status === "completed");
+          return { kept, asked, personDone, agentDone };
+        }),
+      );
+      expect(result.kept).toEqual(["buffered", "buffered"]);
+      expect(result.personDone.result).toBe("yes");
+      expect(result.asked.questions.map((question) => question.name)).toEqual(["approve"]);
+      expect(result.agentDone.result).toBe("no");
+    },
+  );
 
   it("runs an agent step as a turn in a thread and returns what the agent said", SLOW, async () => {
     const result = await run(

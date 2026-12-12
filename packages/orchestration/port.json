@@ -4232,7 +4232,8 @@
     {
       "upstream": "apps/server/src/workflows/WorkflowEngine.ts",
       "local": "src/workflows/WorkflowEngine.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282",
+      "patch": "A signal kept while a question opened is not delivered to it when its sender is nameless, matching workflow.ts: only a named sender answers a question early."
     },
     {
       "upstream": "apps/server/src/workflows/WorkflowForge.ts",
@@ -4255,7 +4256,7 @@
       "upstream": "apps/server/src/workflows/Workflows.test.ts",
       "local": "src/workflows/Workflows.test.ts",
       "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282",
-      "patch": "The server settings stand-in offers layerTest as a function of the module, not a static of the service."
+      "patch": "The server settings stand-in offers layerTest as a function of the module, not a static of the service. The kept-signal case checks that a nameless kept signal no longer answers a question: the question stays open and a person's answer ends the run."
     },
     {
       "upstream": "apps/server/src/workflows/Workflows.ts",
@@ -4290,7 +4291,8 @@
     {
       "upstream": "apps/server/src/workflows/workflow.ts",
       "local": "src/workflows/workflow.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282",
+      "patch": "A question takes a signal kept before it opened only from a sender the server named, so a nameless sender (an agent or an automation here) cannot answer a person's question early; a kept signal from it is dropped when the question opens."
     },
     {
       "upstream": "apps/server/src/workflows/workflowAgent.ts",

@@ -1297,6 +1297,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         yield* store.mailDelete(options.id);
         return yield* notForQueue(late.name);
       }
+      if (late.request_json !== null && sender.answeredBy === undefined) return "buffered" as const;
       const schema = WorkflowStore.jsonValue(late.schema_json) as Record<string, Schema.Json>;
       // Kept for a wait it fits; this one, the oldest on the channel, is not it.
       const answered = stamped(late, value, sender) ?? woke;

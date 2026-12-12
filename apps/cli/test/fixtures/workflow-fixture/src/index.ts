@@ -69,6 +69,17 @@ const asks = Workflow.define(
     }),
 );
 
+const asksLater = Workflow.define(
+  "asks-later",
+  { version: 1, accessMode: "auto-accept-edits", payload: Counted, returns: Schema.String },
+  () =>
+    Effect.gen(function* () {
+      yield* Workflow.wait("go", { returns: Schema.String });
+      const answer = yield* Workflow.ask("approve", { title: "Go on?", choices: ["yes", "no"] });
+      return Option.match(answer, { onNone: () => "none", onSome: (given) => given.choice });
+    }),
+);
+
 const agent = Workflow.define(
   "agent",
   {
@@ -180,6 +191,7 @@ export default Extension.make({
       steps,
       flaky,
       asks,
+      asksLater,
       agent,
       typed,
       loop,

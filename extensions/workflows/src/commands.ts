@@ -87,7 +87,7 @@ const Runs = Command.make("workflows.runs", {
 const Signal = Command.make("workflows.signal", {
   title: "Signal a workflow run",
   description:
-    "Wakes a run's wait with a value: by runId and wait, or by workflow and channel. A signal before its wait opens is kept for it. A question is answered with workflows.answer, by a person.",
+    "Wakes a run's wait with a value: by runId and wait, or by workflow and channel. A signal before its wait opens is kept for it, but a question takes a kept signal only from a person. A question is answered with workflows.answer, by a person.",
   access: "write",
   expose: ["palette", "cli", "agent"],
   input: Schema.Struct({
@@ -384,7 +384,10 @@ export const register = Effect.fnUntraced(function* (options: Options) {
       }
       const delivery = yield* runtime
         .withEngine((workflows) =>
-          workflows.signal(address, input.value, { id: input.id ?? crypto.randomUUID() }),
+          workflows.signal(address, input.value, {
+            id: input.id ?? crypto.randomUUID(),
+            ...(isPerson(caller) ? { answeredBy: "person" } : {}),
+          }),
         )
         .pipe(Effect.mapError(explain));
       return { delivery };
