@@ -1303,10 +1303,8 @@ replay too: 39 of 40 cases pass.
 - Sign-in started from Unblock, and installing an agent: each agent says
   whether its program is installed and signed in and what to do, and the
   user does it.
-- Attachments: a moved thread names them in the history it sends but leaves
-  their bytes behind, so the other machine's agent cannot open them, and a
-  document (docx, xlsx) reaches the agent without the extracted text
-  upstream writes beside it.
+- Attachments: a document (docx, xlsx) reaches the agent without the
+  extracted text upstream writes beside it.
 - A thread's agent does not get the chosen code-host account's token.
 - A thread is not tied to its pull request: the orchestrator's pull request
   service and settle rule read stand-ins that find none, so a thread does
@@ -1564,9 +1562,12 @@ A project is a folder on a machine that threads work in. It follows T3 Code.
   rest of `threads.linkFolders`. Nothing is written inside a repository's
   `.git` folder or to a worktree's `.git` file, by a path or through a
   symbolic link, and those two callers do not read there either; a person
-  does. They take the level starting a thread takes. The
-  three reads are exposed to agents, so an agent on another machine reads
-  what a thread did there through `machines.call`; writing is for people.
+  does. Reading a project (`list`, `get` and the three reads) takes read
+  access, as `git.diff` and `git.fileContents` do, since whoever reads a
+  diff already reads the file; writing a file takes the level starting a
+  thread takes. The three reads are exposed to agents, so an agent on
+  another machine reads what a thread did there through `machines.call`;
+  writing is for people.
 
 ## Git and code hosts
 
@@ -1599,9 +1600,15 @@ them. A push, pull or fetch is stopped after fifteen
 minutes; Git runs without a controlling terminal, so it never prompts. The
 `git.status` stream adds a `watch` item when the files are watched only partly
 or not at all. `threads` contributes every project's root folder and every
-thread's worktree, and says whom it holds to fewer (`heldTo`, which the
-projects' files apply and Git commands do not yet), and the threads with a run in progress in a checkout, from
-two narrow queries over its projections that decode no thread. No `git` command
+thread's worktree, and says whom it holds to fewer (`heldTo`): a thread's
+agent to its own thread's folder, work from a link below full access to the
+folders of the threads it started. Every `git` command and subscribing to
+`git.status` apply it, reads included, in `access.ts`, so a thread's agent
+runs Git only in its own thread's folder and reads another thread's work
+with `threads.diff`; `source-control`, which reads that rule through
+`git/checkouts`, is held the same way. It also gives the threads with a run
+in progress in a checkout, from two narrow queries over its projections that
+decode no thread. No `git` command
 or stream accepts a link below full access; a full-access link's agent reaches
 them as any full-access agent does, in listed folders.
 
@@ -2333,8 +2340,11 @@ and `threads.clone` and `threads.cloneCancel`, which need full access.
    a bundle of the commits its base remote lacks (`origin`, else the
    branch's remote; with neither, the commits no remote has, so a repository
    without any remote sends its whole history and `sends` says so) plus a
-   snapshot commit of the working tree, and the newest 2,000 user and
-   assistant messages, at most 4 MiB, as a history file. Its record,
+   snapshot commit of the working tree, the newest 2,000 user and
+   assistant messages, at most 4 MiB, as a history file that names each
+   message's attachments, and those attachments' bytes one after another as
+   a third file; an attachment whose file is gone here is named in its
+   message's text instead. Its record,
    `state.json`, is written last; a restart with it never packs again, so
    the same snapshot is sent. At each start A removes the folders of moves
    that are no longer `departing`.
@@ -2352,13 +2362,21 @@ and `threads.clone` and `threads.cloneCancel`, which need full access.
    same thread and answers it (`created: false`) before checking anything
    else. A new import is checked against the link's caps (8 running, 32
    kept), the target, the agent (missing refuses; a missing model falls back
-   to the agent's first, reported as `modelReplaced`), then applied with
+   to the agent's first, reported as `modelReplaced`), the attachments
+   against what the history names, kept in B's attachment store under new
+   ids of the arriving thread (removed again when the import fails), then
+   applied with
    `HandoffGit.apply` into a new worktree in `threads`' worktrees folder, and
    written with the ported `ThreadImportService`: upstream's run-less
    imported history, then one continuation run whose prompt says the
    conversation is the other machine's account, not a decision made on B.
    The run and that paragraph are always there; when A sends no prompt, B
-   asks the agent to continue where it left off.
+   asks the agent to continue where it left off. The imported messages keep
+   their attachments, and the continuation carries the newest of them that
+   fit one turn, since the history reaches an agent as text only; upstream
+   imports history with no attachments, and the three ported files that
+   carry them have recorded patches. Deleting the thread removes them as it
+   does any thread's.
    The thread is stamped with A's `linkOrigin` at the caller's capped level,
    and its mode is the lower of A's and that level. Its uploads are deleted
    once it exists.
@@ -2412,12 +2430,13 @@ Below full access, a person on B clones into a folder `threads.linkFolders`
 lists, since a fenced import lands only there.
 
 **What is sent and what stays.** `sends` names what B's owner will be able to
-read: the conversation (how many messages, and whether older ones stay),
+read: the conversation (how many messages, whether older ones stay, and how
+many attachments and how large),
 the commits the bundle carries, counted against the same remote it leaves
 out (`origin`, the branch's remote, or every remote) or the whole history
 when there is no remote, staged and unstaged changes, untracked files Git
 doesn't ignore, and tracked files an ignore rule matches. `stays`: untracked
-files Git ignores (`.env`, `node_modules`), attachments and checkpoints.
+files Git ignores (`.env`, `node_modules`) and checkpoints.
 `threads.handoff` returns the same `sends`, for a caller that skipped the
 options.
 
@@ -2476,9 +2495,9 @@ under `threads.linkFolders`, and:
 can't move on. `threads.adopt`, which only a person at B may run, makes it a
 normal thread of B; then it may move on from B like any other.
 
-**Limits** (B unless noted): a bundle of 50 MiB (A refuses a larger one when
-it packs, saying to push the branch first), a history of 4 MiB; 4 uploads and
-110 MiB waiting per link, 16 and 512 MiB in the kernel; 1 GiB of free space
+**Limits** (B unless noted): a bundle and the attachments of 50 MiB together
+(A refuses more when it packs, saying to push the branch first), a history of
+4 MiB; 6 uploads and 110 MiB waiting per link, 24 and 512 MiB in the kernel; 1 GiB of free space
 left after an upload, and a checkout within the free space; uploads expire 10
 minutes after their last chunk and a failed import keeps them until then, so
 a retry of a lost answer can use them; every upload is the link's own and is
@@ -3351,9 +3370,13 @@ gated), the first sidebar snapshot and a
 resume from it,
 `threads.list`, `threads.read` and a history page over a fleet of settled
 threads and one long one, the idle kernel's memory, CPU and event-loop delay
-(its window opens about 30 seconds into the kernel's life in the full profile,
-where V8's first collection after startup sometimes lands, so it reads 0% or
-about 8% CPU on the same commit),
+(read once the kernel is 45 seconds old: V8's memory reducer collects the whole
+heap about 30 and 39 seconds after any Node process starts, whatever it does,
+about 400 ms of CPU and a 15 to 25 ms pause; a window that met it read 12 to
+15% CPU and one that missed it 0.2% on the same commit, and memory 420 or
+620 MB. The event-loop delay counts only the seconds inside the window. Result
+files from before 2026-12-12 read these three idle metrics differently and do
+not compare with later ones),
 and `kernel.status` and `machines.call` between two kernels over the channel.
 
 Invariants we hold, each with the code that holds it:

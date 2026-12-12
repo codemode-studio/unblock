@@ -244,6 +244,13 @@ const textWrites = (target: Kernel, threadId: string) => {
   };
 };
 
+/**
+ * V8's memory reducer collects a process's heap in full about 30 and 39 seconds after it starts,
+ * whatever the process does (a plain Node script shows the same), so a kernel is read as idle
+ * only once those have passed.
+ */
+const SETTLED_AFTER_START_MS = 45_000;
+
 async function idle(target: Kernel, seconds: number): Promise<Measured> {
   const cpuSeconds = () => {
     const stat = fs.readFileSync(`/proc/${target.pid}/stat`, "utf8");
@@ -268,7 +275,10 @@ async function idle(target: Kernel, seconds: number): Promise<Measured> {
   };
   const sample = async () =>
     process.platform === "linux" ? { rssMB: rssMB(), cpu: cpuSeconds() } : psSample();
-  await new Promise((resolve) => setTimeout(resolve, 1_000));
+  const sinceStart = performance.now() - target.spawnedAt;
+  await new Promise((resolve) =>
+    setTimeout(resolve, Math.max(1_000, SETTLED_AFTER_START_MS - sinceStart)),
+  );
   const windowStart = Date.now();
   const before = await sample();
   const startedAt = performance.now();
@@ -286,8 +296,8 @@ async function idle(target: Kernel, seconds: number): Promise<Measured> {
             Schema.fromJsonString(Schema.Struct({ at: Schema.Number, p99Ms: Schema.Number })),
           )(line);
           return Option.isSome(parsed) &&
-            parsed.value.at > windowStart &&
-            parsed.value.at <= windowEnd + 1_000
+            parsed.value.at - 1_000 >= windowStart &&
+            parsed.value.at <= windowEnd
             ? [parsed.value.p99Ms]
             : [];
         })
