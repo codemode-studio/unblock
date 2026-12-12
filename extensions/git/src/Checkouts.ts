@@ -19,6 +19,17 @@ export interface Implementation {
   ) => Effect.Effect<{ readonly folder: string; readonly root: string }, Command.Failure>;
   /** The threads running now in `root`, a repository's top folder, or in a folder inside it. */
   readonly running: (root: string) => Effect.Effect<ReadonlyArray<string>>;
+  /**
+   * Runs `effect`, which changes the files of the checkout at `root`, as
+   * git.switch does: holding the checkout's lease and refused while work
+   * other than the caller's own thread runs there.
+   */
+  readonly exclusive: <A, E, R>(
+    root: string,
+    caller: Caller,
+    action: string,
+    effect: Effect.Effect<A, E, R>,
+  ) => Effect.Effect<A, E | Command.Failure, R>;
 }
 
 export const point = ExtensionPoint.make<Descriptor, Implementation>("git/checkouts");

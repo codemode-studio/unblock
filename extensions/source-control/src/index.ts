@@ -247,9 +247,9 @@ const RerunChecks = Command.make("source-control.rerunChecks", {
 const Checkout = Command.make("source-control.checkout", {
   title: "Check out a pull request",
   description:
-    "Checks a pull request's branch out in folder, a thread's worktree or a project folder, fetching it from its repository.",
+    "Checks a pull request's branch out in folder, a thread's worktree or a project folder, fetching it from its repository. Refused while a thread runs there.",
   access: "destructive",
-  expose: agents,
+  expose: human,
   input: Schema.Struct({ folder: Folder, number: Number }),
   output: Schema.Struct({ branch: Schema.String }),
 });
@@ -1100,18 +1100,6 @@ export default Extension.make({
         Effect.map(Option.getOrUndefined),
       );
 
-    /** Refuses an agent unless the checkout is the one its own thread runs in. */
-    const refuseOthersCheckout = (caller: Caller, root: string, what: string) =>
-      Effect.gen(function* () {
-        if (!ownsWork(caller)) return;
-        const running = yield* (yield* checkouts).running(root);
-        if (caller.thread === undefined || !running.includes(caller.thread)) {
-          return yield* new Command.Failure({
-            reason: `An agent may ${what} only in the folder its own thread works in. Ask a person to do this one.`,
-          });
-        }
-      });
-
     yield* Command.handle(Merge, ({ folder, number, expectedHeadSha, method }, caller) =>
       Effect.gen(function* () {
         const repository = yield* repositoryAt(folder, caller);
@@ -1215,20 +1203,24 @@ export default Extension.make({
     yield* Command.handle(Checkout, ({ folder, number }, caller) =>
       Effect.gen(function* () {
         const repository = yield* repositoryAt(folder, caller);
-        yield* refuseOthersCheckout(caller, repository.root, "check a pull request out");
         if (approvesShell(caller)) {
           return yield* new Command.Failure({
             reason:
-              "Checking a pull request out runs the repository's hooks, and a person approves each shell command this agent runs. Run `gh pr checkout` in your shell instead.",
+              "Checking a pull request out runs the repository's hooks, which are shell commands, and this caller's shell commands need a person's approval. Run `gh pr checkout` in a shell instead.",
           });
         }
-        yield* repository.connection.sourceControl
-          .checkoutChangeRequest({
-            cwd: repository.root,
-            ...(repository.context === undefined ? {} : { context: repository.context }),
-            reference: String(number),
-          })
-          .pipe(Effect.mapError(explain));
+        yield* (yield* checkouts).exclusive(
+          repository.root,
+          caller,
+          "checking a pull request out",
+          repository.connection.sourceControl
+            .checkoutChangeRequest({
+              cwd: repository.root,
+              ...(repository.context === undefined ? {} : { context: repository.context }),
+              reference: String(number),
+            })
+            .pipe(Effect.mapError(explain)),
+        );
         return { branch: yield* currentBranch(repository.root) };
       }),
     );

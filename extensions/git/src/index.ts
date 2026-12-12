@@ -254,6 +254,22 @@ export default Extension.make({
             Effect.map((work) => work.map((each) => each.thread)),
             Effect.provideService(Registry, registry),
           ),
+        exclusive: (root, caller, action, effect) =>
+          Access.exclusive({
+            root,
+            caller,
+            action,
+            running: (checkout) =>
+              Access.runningIn(checkout).pipe(Effect.provideService(Registry, registry)),
+            effect,
+          }).pipe(
+            Effect.tap(() =>
+              git.pipe(
+                Effect.flatMap(({ broadcaster }) => broadcaster.refreshAfterCheckout(root)),
+                Effect.ignore,
+              ),
+            ),
+          ),
       },
     });
 

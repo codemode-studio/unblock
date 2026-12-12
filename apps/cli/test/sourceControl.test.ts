@@ -1210,7 +1210,7 @@ export default Extension.make({
     expect(rerunBelowAuto).toContain("needs the auto level");
   });
 
-  it("checks a pull request out for a person, and for an agent only in its own thread's folder", async () => {
+  it("checks a pull request out for a person, never under a running thread, and never for an agent", async () => {
     const repository = github.repository("donnes-personal", "fsearch-checkout");
     const work = await checkout(kernel, "donnes-personal", "fsearch-checkout");
     const bare = NodePath.join(NodePath.dirname(work), "fsearch-checkout.git");
@@ -1234,16 +1234,30 @@ export default Extension.make({
     });
     const target = { folder: work, number: pull.number };
 
-    const others = await kernel.run(
+    const agent = await kernel.run(
       refusal("source-control.checkout", target, {
         who: "agent",
         thread: "thread-checkout",
-        level: "auto",
+        level: "full-access",
       }),
     );
+    const underThread = await kernel.run(
+      invoke("settings.set", {
+        id: "git-folders.running",
+        value: [{ folder: work, thread: "thread-fsearch", title: "Walk the tree" }],
+      }).pipe(
+        Effect.andThen(refusal("source-control.checkout", target)),
+        Effect.ensuring(
+          Effect.orDie(invoke("settings.set", { id: "git-folders.running", value: [] })),
+        ),
+      ),
+    );
+    const branchUnderThread = git(work, "rev-parse", "--abbrev-ref", "HEAD");
     const checkedOut = await kernel.run(invoke("source-control.checkout", target));
 
-    expect(others).toContain("only in the folder its own thread works in");
+    expect(agent).toContain("not available to agents");
+    expect(underThread).toContain('Thread "Walk the tree" is running in');
+    expect(branchUnderThread).toBe("main");
     expect(checkedOut).toEqual({ branch: "skip-hidden" });
     expect(git(work, "rev-parse", "--abbrev-ref", "HEAD")).toBe("skip-hidden");
     expect(NodeFS.existsSync(NodePath.join(work, "walk.ts"))).toBe(true);
