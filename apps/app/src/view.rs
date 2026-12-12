@@ -31,12 +31,18 @@ fn virtual_rows() -> HostNode {
             .map_err(|_| "Expected one virtual list")?;
         let mut list = list.virtual_overscan(0.75, 0.35);
         if let Some(query) = args.string("navigate").map(str::to_owned) {
-            list =
-                list.focusable(true)
-                    .tab_index(-1)
-                    .on_key(move |window: &mut Window, event, tx| {
-                        tx.key_on_focused() && window.resume_list(&query, event, tx)
-                    });
+            list = list
+                .role("list")
+                .focus_group()
+                .focusable(true)
+                .tab_index(-1)
+                .on_key(move |window: &mut Window, event, tx| {
+                    if tx.key_on_focused() && window.resume_list(&query, event, tx) {
+                        return true;
+                    }
+                    tx.live_only();
+                    false
+                });
         }
         Ok(if args.flag("switching") {
             list.no_scroll_anchor()

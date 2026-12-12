@@ -32,8 +32,7 @@ impl Window {
         tx: &mut rune::Tx,
     ) -> bool {
         let direction = match event.key {
-            rune::Key::Tab if event.mods.shift => -1.,
-            rune::Key::Tab | rune::Key::Down => 1.,
+            rune::Key::Down => 1.,
             rune::Key::Up => -1.,
             _ => return false,
         };
@@ -498,6 +497,7 @@ mod tests {
                 prop_assert!(list.find("preview-thread-007").is_some());
                 list.pointer_move(600., 400.);
                 list.update(|_, tx| tx.focus("thread-007", true));
+                list.frame(0.016);
                 let press = |list: &mut Runtime<Window>, key| {
                     let event = rune::KeyEvent {
                         key,
@@ -513,14 +513,23 @@ mod tests {
                 prop_assert_eq!(list.presented_focus_key(), Some("thread-008"));
                 press(&mut list, rune::Key::Up);
                 prop_assert_eq!(list.presented_focus_key(), Some("thread-007"));
+                press(&mut list, rune::Key::Tab);
+                prop_assert_eq!(list.presented_focus_key(), Some("by-status"));
+                list.update(|_, tx| tx.focus("thread-007", true));
+                list.frame(0.016);
                 list.wheel(140., 400., -6000.);
                 list.frame(0.016);
                 prop_assert!(list.find("thread-119").is_some(), "last thread unreachable");
                 list.frame(0.016);
                 prop_assert_eq!(list.presented_focus_key(), Some("sidebar-rows"));
-                press(&mut list, rune::Key::Tab);
+                press(&mut list, rune::Key::Down);
                 list.frame(0.5);
                 prop_assert_eq!(list.presented_focus_key(), Some("thread-008"));
+                list.click("collapse");
+                list.frame(0.5);
+                list.update(|_, tx| tx.focus("sidebar-rows", true));
+                press(&mut list, rune::Key::Down);
+                prop_assert_eq!(list.presented_focus_key(), Some("active"));
             }
             let mut rt = runtime(Window::new(snapshot));
             if ids.is_empty() {
