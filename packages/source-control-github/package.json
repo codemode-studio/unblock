@@ -1,0 +1,26 @@
+{
+  "name": "@unblock/source-control-github",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./*": "./src/*.ts"
+  },
+  "scripts": {
+    "test": "vp test run --config ../../vite.config.ts --dir .",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@effect/platform-node": "catalog:",
+    "@unblock/orchestration-contracts": "workspace:*",
+    "@unblock/orchestration-shared": "workspace:*",
+    "@unblock/provider-core": "workspace:*",
+    "@unblock/source-control-core": "workspace:*",
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@effect/vitest": "catalog:",
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vite-plus": "catalog:"
+  }
+}

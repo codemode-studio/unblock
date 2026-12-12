@@ -120,8 +120,16 @@ export default defineConfig({
         },
       },
       {
-        files: PORTED.filter((file) => file.startsWith("packages/source-control-core/")),
+        files: PORTED.filter(
+          (file) =>
+            file.startsWith("packages/source-control-core/") ||
+            file.startsWith("packages/source-control-github/"),
+        ),
         rules: {
+          "eslint/no-shadow": "off",
+          "eslint/no-underscore-dangle": "off",
+          "oxc/no-map-spread": "off",
+          "typescript/no-explicit-any": "off",
           "unicorn/consistent-function-scoping": "off",
         },
       },

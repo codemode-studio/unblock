@@ -1,0 +1,312 @@
+{
+  "upstream": {
+    "name": "T3 Code",
+    "url": "https://github.com/pingdotgg/t3code",
+    "notice": "Copyright (c) 2026 T3 Tools Inc. MIT License",
+    "license": "LICENSE-T3CODE",
+    "clone": "refs/src/t3code"
+  },
+  "specifiers": {
+    "@t3tools/contracts": "@unblock/orchestration-contracts",
+    "@t3tools/shared": "@unblock/orchestration-shared",
+    "@t3tools/source-control-core": "@unblock/source-control-core",
+    "@t3tools/provider-core": "@unblock/provider-core"
+  },
+  "renames": [
+    {
+      "from": "(?<![A-Za-z0-9])([Aa]) (?=[\"'`(]?[tT]3(?:[- ]?[cC]ode)?(?![A-Za-z0-9]))",
+      "to": "$1n "
+    },
+    {
+      "from": "@t3tools/source-control-github\\b",
+      "to": "@unblock/source-control-github"
+    },
+    {
+      "from": "@t3tools/source-control-core\\b",
+      "to": "@unblock/source-control-core"
+    },
+    {
+      "from": "@t3tools/contracts\\b",
+      "to": "@unblock/orchestration-contracts"
+    },
+    {
+      "from": "@t3tools/shared\\b",
+      "to": "@unblock/orchestration-shared"
+    },
+    {
+      "from": "@t3tools/provider-core\\b",
+      "to": "@unblock/provider-core"
+    },
+    {
+      "from": "\\bt3(\\\\?\\.)codes\\b",
+      "to": "unblock$1invalid"
+    },
+    {
+      "from": "T3[- ]Code",
+      "to": "Unblock"
+    },
+    {
+      "from": "T3[-_]code",
+      "to": "Unblock"
+    },
+    {
+      "from": "(?<![A-Za-z0-9])t3\\[-_ ?\\]\\??code",
+      "to": "un(?:block)?"
+    },
+    {
+      "from": "(?<![A-Za-z0-9])t3[-_]code",
+      "to": "un"
+    },
+    {
+      "from": "(?<![A-Za-z0-9])T3Tools(?=/)",
+      "to": "Unblock"
+    },
+    {
+      "from": "(?<![A-Za-z0-9@])t3tools(?=/)",
+      "to": "unblock"
+    },
+    {
+      "from": "T3Code",
+      "to": "Unblock"
+    },
+    {
+      "from": "(?<![A-Za-z0-9])t3Code",
+      "to": "unblock"
+    },
+    {
+      "from": "(?<=refs/)t3code|(?<![A-Za-z0-9/])t3code(?=\\)?/|\\(\\?:\\[-/\\])",
+      "to": "un"
+    },
+    {
+      "from": "(?<!pingdotgg/)t3code",
+      "to": "unblock"
+    },
+    {
+      "from": "(?<![A-Za-z0-9])T3CODE_|(?<![A-Za-z0-9])T3_CODE_|(?<![A-Za-z0-9])T3_",
+      "to": "UNBLOCK_"
+    },
+    {
+      "from": "(?<![A-Za-z0-9])t3(?=[A-Z])",
+      "to": "unblock"
+    },
+    {
+      "from": "(?<=[a-z])T3(?![a-z0-9])",
+      "to": "Unblock"
+    },
+    {
+      "from": "(?<![A-Za-z0-9])T3(?=[A-Z][a-z])",
+      "to": "Unblock"
+    },
+    {
+      "from": "(?<![A-Za-z0-9_])T3(?! Tools)(?![A-Za-z0-9_])",
+      "to": "Unblock"
+    },
+    {
+      "from": "(?<![A-Za-z0-9])t3(?=\\\\?\\.json(?![A-Za-z0-9]))",
+      "to": "unblock"
+    },
+    {
+      "from": "(?<![A-Za-z0-9])t3(?![A-Za-z0-9])",
+      "to": "un"
+    }
+  ],
+  "files": [
+    {
+      "upstream": "packages/source-control-github/schema/github.graphql.ts",
+      "local": "schema/github.graphql.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "packages/source-control-github/src/server/GitHubCredentials.ts",
+      "local": "src/server/GitHubCredentials.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "packages/source-control-github/src/server/GitHubPullRequestApi.ts",
+      "local": "src/server/GitHubPullRequestApi.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "packages/source-control-github/src/server/GitHubPullRequestProvider.test.ts",
+      "local": "src/server/GitHubPullRequestProvider.test.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "packages/source-control-github/src/server/GitHubPullRequestProvider.ts",
+      "local": "src/server/GitHubPullRequestProvider.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "packages/source-control-github/src/server/GitHubQuota.test.ts",
+      "local": "src/server/GitHubQuota.test.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "packages/source-control-github/src/server/GitHubQuota.ts",
+      "local": "src/server/GitHubQuota.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "packages/source-control-github/src/server/GitHubRequestPolicy.ts",
+      "local": "src/server/GitHubRequestPolicy.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "packages/source-control-github/src/server/GitHubRest.ts",
+      "local": "src/server/GitHubRest.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "packages/source-control-github/src/server/GitHubSourceControlProvider.ts",
+      "local": "src/server/GitHubSourceControlProvider.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "packages/source-control-github/src/server/gitHubAuthStatus.ts",
+      "local": "src/server/gitHubAuthStatus.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "packages/source-control-github/src/server/gitHubChangeRequestTemplate.ts",
+      "local": "src/server/gitHubChangeRequestTemplate.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "packages/source-control-github/src/server/gitHubCliProcess.ts",
+      "local": "src/server/gitHubCliProcess.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "packages/source-control-github/src/server/gitHubConditionalChecks.ts",
+      "local": "src/server/gitHubConditionalChecks.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "packages/source-control-github/src/server/gitHubGraphQlClient.test.ts",
+      "local": "src/server/gitHubGraphQlClient.test.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "packages/source-control-github/src/server/gitHubGraphQlClient.ts",
+      "local": "src/server/gitHubGraphQlClient.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "packages/source-control-github/src/server/gitHubPullRequestEvents.test.ts",
+      "local": "src/server/gitHubPullRequestEvents.test.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "packages/source-control-github/src/server/gitHubPullRequestEvents.ts",
+      "local": "src/server/gitHubPullRequestEvents.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "packages/source-control-github/src/server/gitHubPullRequestJson.test.ts",
+      "local": "src/server/gitHubPullRequestJson.test.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "packages/source-control-github/src/server/gitHubPullRequestJson.ts",
+      "local": "src/server/gitHubPullRequestJson.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "packages/source-control-github/src/server/gitHubPullRequests.ts",
+      "local": "src/server/gitHubPullRequests.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "packages/source-control-github/src/server/gitHubRepositoryResolution.test.ts",
+      "local": "src/server/gitHubRepositoryResolution.test.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "packages/source-control-github/src/server/gitHubRepositoryResolution.ts",
+      "local": "src/server/gitHubRepositoryResolution.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "packages/source-control-github/src/server/githubStackActions.ts",
+      "local": "src/server/githubStackActions.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "packages/source-control-github/src/server/githubStackRebase.ts",
+      "local": "src/server/githubStackRebase.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "packages/source-control-github/src/server/pullRequestBatches.graphql.ts",
+      "local": "src/server/pullRequestBatches.graphql.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "packages/source-control-github/src/server/pullRequestListings.graphql.ts",
+      "local": "src/server/pullRequestListings.graphql.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "packages/source-control-github/src/server/pullRequestMutations.graphql.ts",
+      "local": "src/server/pullRequestMutations.graphql.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "packages/source-control-github/src/server/pullRequestReads.graphql.ts",
+      "local": "src/server/pullRequestReads.graphql.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "packages/source-control-github/src/server/pullRequestReviews.graphql.ts",
+      "local": "src/server/pullRequestReviews.graphql.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "packages/source-control-github/src/server/sourceControlProvider.graphql.ts",
+      "local": "src/server/sourceControlProvider.graphql.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "packages/source-control-github/src/server/stackActions.graphql.ts",
+      "local": "src/server/stackActions.graphql.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "packages/source-control-github/src/shared/definition.test.ts",
+      "local": "src/shared/definition.test.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "packages/source-control-github/src/shared/definition.ts",
+      "local": "src/shared/definition.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "packages/source-control-github/src/shared/gitHubMedia.ts",
+      "local": "src/shared/gitHubMedia.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "packages/source-control-github/src/shared/icon.ts",
+      "local": "src/shared/icon.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "packages/source-control-github/src/shared/referenceAutolinks.ts",
+      "local": "src/shared/referenceAutolinks.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    }
+  ],
+  "standins": [
+    {
+      "upstream": "packages/source-control-github/src/server/GitHubAppAccess.ts",
+      "local": "src/server/GitHubAppAccess.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "packages/source-control-github/src/server/GitHubAppSignIn.ts",
+      "local": "src/server/GitHubAppSignIn.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    }
+  ]
+}
