@@ -146,15 +146,20 @@ const entryOf = (command: CommandEntry) => {
 };
 
 const scoreOf = (entry: Indexed, terms: ReadonlyArray<string>) => {
-  let total = 0;
+  let score = 0;
+  let matched = 0;
   for (const term of terms) {
-    if (entry.words.has(term)) total += 10;
-    else if (entry.name.includes(term)) total += 4;
-    if (entry.textWords.has(term)) total += 2;
-    else if (entry.text.includes(term)) total += 1;
+    const before = score;
+    if (entry.words.has(term)) score += 10;
+    else if (entry.name.includes(term)) score += 4;
+    if (entry.textWords.has(term)) score += 2;
+    else if (entry.text.includes(term)) score += 1;
+    if (score > before) matched += 1;
   }
-  return total;
+  return { score, matched };
 };
+
+const ACCESS_ORDER = ["read", "write", "destructive", "admin"];
 
 const encoder = new TextEncoder();
 const bytesOf = (value: unknown) => encoder.encode(JSON.stringify(value)).length;
@@ -181,16 +186,19 @@ const search = (reachable: ReadonlyArray<CommandEntry>, rawQuery: string, level:
       : candidates
           .map((command) => ({
             command,
-            score: scoreOf(entryOf(command), terms),
+            ...scoreOf(entryOf(command), terms),
             above: rank(level) < rank(levelFor[command.access]),
           }))
           .filter((match) => match.score > 0)
           .toSorted(
             (a, b) =>
               Number(a.above) - Number(b.above) ||
+              b.matched - a.matched ||
               b.score - a.score ||
               Number(b.command.listedToAgents === true) -
                 Number(a.command.listedToAgents === true) ||
+              ACCESS_ORDER.indexOf(a.command.access) - ACCESS_ORDER.indexOf(b.command.access) ||
+              a.command.id.length - b.command.id.length ||
               a.command.id.localeCompare(b.command.id),
           )
           .slice(0, MAX_RESULTS)

@@ -51,7 +51,7 @@ const CEILINGS = {
   "big tool output on the thread": { items: 24, bytes: 31_150 },
   "agent's MCP tools": { bytes: 44_700, tools: 86 },
   "agent's short MCP tools": { bytes: 6_250, tools: 6 },
-  "agent's tool search page": { bytes: 7_820, tools: 8 },
+  "agent's tool search page": { bytes: 7_910, tools: 8 },
   "kernel.hello": { bytes: 184 },
   "command.list": { bytes: 36_600 },
   "command.list with input schemas": { bytes: 69_500 },

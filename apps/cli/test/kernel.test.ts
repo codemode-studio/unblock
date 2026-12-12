@@ -1444,9 +1444,9 @@ export default Extension.make({ activate: Command.handle(Ping, () => Effect.succ
         hidden: { result: undefined, error: expect.anything() },
         found: [
           { name: "access_read", needs: undefined, schema: true },
-          { name: "access_admin", needs: "full-access", schema: true },
-          { name: "access_destructive", needs: "auto", schema: true },
           { name: "access_write", needs: "auto-accept-edits", schema: true },
+          { name: "access_destructive", needs: "auto", schema: true },
+          { name: "access_admin", needs: "full-access", schema: true },
         ],
         exact: ["access_write"],
         nothing:
