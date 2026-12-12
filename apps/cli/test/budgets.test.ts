@@ -291,9 +291,8 @@ const activeExtensions = Effect.gen(function* () {
         return next;
       },
     ),
-    Stream.filter(
-      (states) =>
-        ["threads", "scripted", "terminal"].every((id) => states.get(id) === "active"),
+    Stream.filter((states) =>
+      ["threads", "scripted", "terminal"].every((id) => states.get(id) === "active"),
     ),
     Stream.runHead,
   );
