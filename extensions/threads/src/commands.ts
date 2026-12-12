@@ -499,7 +499,7 @@ const ownThread = (caller: Caller, threadId: ThreadId, tasks = false) =>
       );
 
 /** A task the caller's thread delegated: a subagent thread Unblock runs, not its provider. */
-export const delegatedBy = (
+const delegatedBy = (
   caller: Caller,
   thread: Pick<OrchestrationV2AppThread, "lineage" | "creationSource">,
 ) =>

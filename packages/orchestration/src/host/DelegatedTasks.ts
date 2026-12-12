@@ -85,7 +85,7 @@ export class DelegatedTaskError extends Schema.TaggedError<DelegatedTaskError>()
   { message: Schema.String },
 ) {}
 
-export const DEFAULT_WAIT_TIMEOUT_MS = 30_000;
+const DEFAULT_WAIT_TIMEOUT_MS = 30_000;
 export const MAX_WAIT_TIMEOUT_MS = 45_000;
 const MAX_LISTED_TASKS = 10;
 /** The tasks one thread may have running at once. */
@@ -153,7 +153,7 @@ function delegatedTaskRun(
     : child.runs.find((run) => run.id === spawnTransfer.targetRunId);
 }
 
-export const isTerminalTaskStatus = (
+const isTerminalTaskStatus = (
   status: DelegatedTask["status"],
 ): status is TerminalTaskStatus =>
   status === "completed" ||
