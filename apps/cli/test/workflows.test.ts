@@ -116,8 +116,13 @@ const until = (predicate: (extensions: ReadonlyMap<string, ExtensionStatus>) => 
     );
   });
 
-const READY = ["threads", "projects", "scripted", "workflows", "workflow-fixture"];
+const READY = ["threads", "projects", "scripted", "automations", "workflows", "workflow-fixture"];
 const ready = until((all) => READY.every((id) => all.get(id)?.state === "active"));
+
+interface Automation {
+  readonly id: string;
+  readonly lastRun: { readonly status: string } | null;
+}
 
 interface WorkflowRun {
   readonly runId: string;
@@ -372,6 +377,55 @@ describe("workflows", () => {
       expect(result.done.result).toBe(3);
     },
   );
+
+  it("starts a run from an automation whose action is workflows.start", SLOW, async () => {
+    const result = await run(
+      Effect.gen(function* () {
+        const { project } = yield* invoke<{ project: { id: string } }>("projects.add", {
+          folder: repository(NodePath.join(home, "vorea")),
+        });
+        const { automation } = yield* invoke<{ automation: { id: string } }>("automations.create", {
+          name: "Nightly steps",
+          triggers: [{ kind: "manual" }],
+          projectId: project.id,
+          accessMode: "auto-accept-edits",
+          action: {
+            kind: "command",
+            command: "workflows.start",
+            input: { workflow: "steps", input: { counter: counted("automated") } },
+          },
+        });
+        yield* invoke("automations.run", { automationId: automation.id });
+        const client = yield* KernelClient.KernelClient;
+        yield* client["stream.subscribe"]({ id: "automations.all", input: {} }).pipe(
+          Stream.filter(({ item }) => {
+            // `automations.all` declares this item's Schema.
+            const change = item as {
+              _tag: string;
+              document?: Automation;
+              documents?: ReadonlyArray<Automation>;
+            };
+            const documents =
+              change._tag === "Snapshot" ? (change.documents ?? []) : [change.document];
+            return documents.some(
+              (each) => each?.id === automation.id && each.lastRun?.status === "succeeded",
+            );
+          }),
+          Stream.runHead,
+        );
+        const [ran] = (yield* invoke<{
+          runs: ReadonlyArray<{ status: string; result?: { runId?: string } }>;
+        }>("automations.runs", { automationId: automation.id })).runs;
+        const runId = ran?.result?.runId ?? "";
+        yield* untilRun(runId, (each) => each.detail === "go");
+        yield* invoke("workflows.signal", { runId, wait: "go", value: "nightly" });
+        return { ran, done: yield* untilRun(runId, (each) => each.status === "completed") };
+      }),
+    );
+    expect(result.ran?.status).toBe("succeeded");
+    expect(result.done.result).toBe("nightly then second");
+    expect(countOf("automated")).toEqual(["first", "second"]);
+  });
 
   it("cancels a waiting run, which runs nothing more", SLOW, async () => {
     const result = await run(
