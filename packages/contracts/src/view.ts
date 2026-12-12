@@ -74,12 +74,17 @@ export type ViewVirtualRows = typeof ViewVirtualRows.Type;
 
 /**
  * A row of a virtual list that opens and closes in place, gliding the rows after it; with no
- * children it is a spacer. Its last child is the toggle, and `onPress` is the toggle's handler,
- * called at once. With `keepOnScreen`, pressing the toggle keeps that key on screen while the
- * list changes. `focusReturn` names the list that remembers this row while focus is in it.
- * `order` is its paint order among its siblings, so a row gliding up can cover one fading out.
+ * children it is a spacer. Its first child is the toggle, and `onPress` is the toggle's handler,
+ * called at once. The children after it are what the fold opens: as it shuts they stay drawn
+ * where they were, cut off by its rising bottom edge, and a fold among them glides the same
+ * way. The fold's own fill and border follow that edge, and with `edge` its last child rides
+ * it, so a card can keep what it cuts off clear of its border. With `keepOnScreen`, pressing the
+ * toggle keeps that key on screen while the list changes. `focusReturn` names the list that
+ * remembers this row while focus is in it. `order` is its paint order among its siblings, so a
+ * row gliding up can cover one fading out.
  */
 export const ViewFold = Schema.Struct({
+  edge: Schema.optionalKey(Schema.Boolean),
   keepOnScreen: Schema.optionalKey(Schema.NonEmptyString),
   focusReturn: Schema.optionalKey(Schema.NonEmptyString),
   order: Schema.optionalKey(

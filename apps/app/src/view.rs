@@ -279,24 +279,50 @@ fn fold() -> HostNode {
         if children.is_empty() {
             return Ok(rune::col().paint_order(order).arrives_whole());
         }
-        if let Some(button) = children.pop() {
-            let button = args.on_press(button, "onPress");
-            let button = if let Some(key) = args.string("keepOnScreen").map(str::to_owned) {
-                button
-                    .press_on_down()
-                    .chain_on_press(move |_: &mut Window, tx: &mut rune::Tx| {
-                        tx.animated();
-                        tx.keep_on_screen(key.clone());
-                    })
-            } else {
-                button
-            };
-            children.push(button);
-        }
+        let edge = if args.flag("edge") {
+            children
+                .pop()
+                .map(|edge| edge.key("edge").paint_order(i16::MAX).ride_bottom(0.))
+        } else {
+            None
+        };
+        let contents = children.split_off(1);
+        let toggle = args.on_press(children.remove(0), "onPress");
+        let toggle = if let Some(key) = args.string("keepOnScreen").map(str::to_owned) {
+            toggle
+                .press_on_down()
+                .chain_on_press(move |_: &mut Window, tx: &mut rune::Tx| {
+                    tx.animated();
+                    tx.keep_on_screen(key.clone());
+                })
+        } else {
+            toggle
+        };
         let row = rune::col()
             .paint_order(order)
             .animated_changes()
-            .children(children.into_iter().map(El::instant_changes));
+            .child(toggle.instant_changes());
+        let row = if contents.is_empty() {
+            row
+        } else {
+            row.child(
+                rune::col()
+                    .key("contents")
+                    .w_full()
+                    .growth(rune::GrowthSpec {
+                        spring: FOLD_SPRING,
+                        ..Default::default()
+                    })
+                    .animated_changes()
+                    .transition(Transition::identity().fade_last(0.01))
+                    .transition_motion(FOLD_SPRING, FOLD_SPRING)
+                    .children(contents.into_iter().map(El::instant_changes)),
+            )
+        };
+        let row = match edge {
+            Some(edge) => row.child(edge.instant_changes()),
+            None => row,
+        };
         let row = if let Some(list) = args.string("focusReturn") {
             row.focus_return(list)
                 .on_focus_within_change(|window: &mut Window, focused, tx| {
@@ -312,10 +338,15 @@ fn fold() -> HostNode {
         Ok(if args.reduced_motion() {
             row
         } else {
-            row.fold_glide(FOLD_SPRING).fold_feather(14.)
+            row.fold_glide(FOLD_SPRING).fold_feather(0.)
         })
     })
-    .props(|p| matches!(p, "onPress" | "order" | "keepOnScreen" | "focusReturn"))
+    .props(|p| {
+        matches!(
+            p,
+            "onPress" | "order" | "keepOnScreen" | "focusReturn" | "edge"
+        )
+    })
 }
 
 fn motion() -> HostNode {

@@ -24,6 +24,7 @@ const {
 } = require("./view");
 
 const groupInset = 4;
+const cardGap = 3;
 const navigationHeight = 3 * 30 + 2;
 const navigationGap = 12;
 const fixtureNow = Date.parse("2026-12-11T15:00:00.000Z");
@@ -32,17 +33,14 @@ const expanded = new Map();
 let expandDefault;
 
 let generation = 0;
-let opening;
 
 function toggle(key, open) {
-  opening = open ? undefined : key;
   expanded.set(key, !open);
   generation++;
 }
 
 function expandAll(open) {
   generation++;
-  opening = undefined;
   expanded.clear();
   expandDefault = open;
 }
@@ -81,25 +79,60 @@ const cardFrame = {
   borderWidth: 0.5,
 };
 
-function cardEnd(edge) {
-  if (!edge) return null;
-  const r = radius.panel;
-  const corner = (side) =>
-    box({ pin: { [side]: 0, top: -r - edge }, w: groupInset, h: r, clip: true, fill: "bg-weak" }, [
-      box({ ...cardFrame, pin: { [side]: 0, bottom: 0 }, w: r * 2, h: r * 2 }),
-    ]);
-  return box({ pin: { left: 0, right: 0, top: 0 }, h: 0 }, [
-    corner("left"),
-    corner("right"),
-    box({ pin: { left: 0, right: 0, top: -edge - 2 }, h: edge + 2, clip: true, fill: "bg-weak" }, [
-      box({ ...cardFrame, pin: { left: 0, right: 0, bottom: edge }, h: r * 2 }),
-    ]),
+function cardLip() {
+  return box({ pin: { left: 0, right: 0, bottom: 0 }, h: 2.5, clip: true }, [
+    box({ ...cardFrame, pin: { left: 0, right: 0, bottom: 0 }, h: radius.panel * 2 }),
   ]);
 }
 
 function rowList(model, drawRow, switching, expanding) {
   const enter = switching || expanding ? "fade spring:0.1" : "none";
   const { entries, versions } = model;
+  const rowFill = switching ? undefined : "bg-weak";
+  function cardRow(entry, order) {
+    const { key, open, children } = entry;
+    const painted = !entry.project || open;
+    const outer = groupInset + cardGap;
+    const lastBottom = (i, count) => (i === count - 1 ? outer : 0);
+    const contents = children.map((child, i) => {
+      const bottom = lastBottom(i, children.length);
+      if (child.thread) return drawRow(child, { top: 0, bottom, inset: groupInset });
+      const members = child.children;
+      return fold({ keepOnScreen: child.key, w: "full" }, [
+        drawRow(child, { top: 0, bottom: members.length ? 0 : bottom, inset: groupInset }),
+        ...members.map((member, j) =>
+          drawRow(member, {
+            top: 0,
+            bottom: bottom && lastBottom(j, members.length),
+            inset: groupInset,
+          }),
+        ),
+      ]);
+    });
+    return fold(
+      {
+        focusReturn: "sidebar-rows",
+        order,
+        keepOnScreen: key,
+        enter,
+        exit: "none",
+        w: "full",
+        pt: groupInset,
+        pb: groupInset,
+        ...(painted ? cardFrame : { ...cardFrame, fill: rowFill, border: "bg-weak" }),
+        edge: painted,
+      },
+      [
+        drawRow(entry, {
+          top: outer,
+          bottom: children.length ? 0 : outer,
+          inset: groupInset,
+        }),
+        ...contents,
+        ...(painted ? [cardLip()] : []),
+      ],
+    );
+  }
   return {
     key: "sidebar-rows",
     scrollY: false,
@@ -112,12 +145,7 @@ function rowList(model, drawRow, switching, expanding) {
     renderRow(index) {
       const entry = entries[index];
       const order = switching ? 0 : entry.order;
-      if (entry.spacer)
-        return fold(
-          { order, fill: switching ? undefined : "bg-weak", h: entry.spacer, w: "full" },
-          [],
-        );
-      const end = cardEnd(entry.cap);
+      if (entry.spacer) return fold({ order, fill: rowFill, h: entry.spacer, w: "full" }, []);
       if (entry.section) {
         const { key, count, open, gap } = entry;
         const leading = key === "snoozed" || key === "settled" ? icon(key, "icon-weak", 13) : null;
@@ -141,47 +169,22 @@ function rowList(model, drawRow, switching, expanding) {
             pt: gap,
             pb: 1,
           },
-          [end, heading],
+          [heading],
         );
       }
-      const { card, first, last, edge, top, bottom } = entry;
-      const background = card
-        ? box(
-            {
-              key: first ? "card-" + card : undefined,
-              pin: { left: 0, right: 0, top: first ? edge : 0, bottom: last ? edge : 0 },
-              clip: true,
-            },
-            [
-              box({
-                pin: {
-                  left: 0,
-                  right: 0,
-                  top: first ? 0 : -radius.panel,
-                  bottom: last ? 0 : -radius.panel,
-                },
-                ...cardFrame,
-              }),
-            ],
-          )
-        : null;
+      if (entry.children) return cardRow(entry, order);
       return fold(
         {
           focusReturn: "sidebar-rows",
           fill: "bg-weak",
           order,
-          keepOnScreen: entry.members ? entry.key : undefined,
           enter,
           exit: "none",
           w: "full",
-          pt: top,
-          pb: bottom,
+          pt: 1,
+          pb: 1,
         },
-        [
-          end,
-          background,
-          drawRow(entry, { top, bottom, inset: card || entry.project ? groupInset : 0 }),
-        ],
+        [drawRow(entry, { top: 1, bottom: 1 })],
       );
     },
   };
@@ -193,102 +196,112 @@ function header(key, members, project) {
   return { key, members, project, needsYou, working, open: isOpen(key, needsYou || working) };
 }
 
-function appendThreads(result, entries, scope, order, projectCard) {
+function threadsOf(entries, scope) {
   const groups = buckets(
     entries.filter((t) => t.group),
     (t) => t.group.id,
   );
+  const result = [];
   for (const thread of entries) {
     if (!thread.group) {
-      result.push({ order: order++, key: thread.threadId, thread, card: projectCard });
+      result.push({ key: thread.threadId, thread });
       continue;
     }
     const members = groups.get(thread.group.id);
     if (members[0] !== thread) continue;
     const group = header(scope + "-group-" + thread.group.id, members);
-    const card = projectCard ?? group.key;
-    result.push({ ...group, card, order });
-    if (group.open) {
-      for (const member of members)
-        result.push({ order, key: member.threadId, thread: member, card });
-    }
-    order++;
+    const children = group.open ? members.map((t) => ({ key: t.threadId, thread: t })) : [];
+    result.push({ ...group, children });
   }
+  return result;
+}
+
+function heightOf(entry) {
+  if (entry.spacer) return entry.spacer;
+  if (entry.section) return 27 + entry.gap;
+  if (!entry.children) return 34;
+  const rows = entry.children.reduce((n, child) => n + 1 + (child.children?.length ?? 0), 1);
+  return rows * 32 + 2 * groupInset;
+}
+
+function versionOf(entry) {
+  if (entry.spacer) return entry.spacer;
+  if (entry.section) return (entry.open ? 1 : 0) + entry.gap * 2;
+  if (!entry.children) return 0;
+  return entry.children.reduce(
+    (bits, child, i) => bits + (child.open ? 2 << i : 0),
+    entry.open ? 1 : 0,
+  );
 }
 
 function buildList(snapshot, layout, height) {
   const entries = [];
-  let order = 1;
 
+  function push(entry) {
+    if (!entry.children) return entries.push(entry);
+    entries.push({ key: "gap-before-" + entry.key, spacer: cardGap });
+    entries.push(entry);
+    entries.push({ key: "gap-after-" + entry.key, spacer: cardGap });
+  }
   function shelf(key, gap) {
     const rows = snapshot.bySection.get(key) ?? [];
     const extra = key === "settled" ? snapshot.olderSettled.reduce((n, p) => n + p.count, 0) : 0;
     if (!rows.length && !extra) return;
     const open = isOpen(key, key !== "snoozed" && key !== "settled");
-    entries.push({ order: order++, key, section: true, open, count: rows.length + extra, gap });
-    if (open) appendThreads(entries, rows, key, order);
-    order += rows.length;
+    entries.push({ key, section: true, open, count: rows.length + extra, gap });
+    if (open) threadsOf(rows, key).forEach(push);
   }
   shelf("pinned", 0);
   if (layout === "by-project") {
-    entries.push({ order: order++, key: "projects", section: true, gap: entries.length ? 12 : 0 });
+    entries.push({ key: "projects", section: true, gap: entries.length ? 12 : 0 });
     snapshot.projectRows.forEach((rows, id) => {
       const project = header(id, rows, snapshot.projectById.get(id));
-      entries.push({ ...project, order: order++, card: project.open ? id : null });
-      if (project.open) appendThreads(entries, rows, id, order, id);
-      order += rows.length;
+      push({ ...project, children: project.open ? threadsOf(rows, id) : [] });
     });
   } else shelf("active", entries.length ? 12 : 0);
   const bottom = entries.length;
-  entries.push({ order: order++, key: "spacer", spacer: 24 });
+  entries.push({ key: "spacer", spacer: 24 });
   if (layout !== "by-project") shelf("working", 0);
   shelf("snoozed", 0);
   shelf("settled", 0);
+
   const positions = new Map();
-  const versions = [];
+  const focusOrder = [];
+  const base = [];
   let total = 0;
   let inProject = false;
-  for (let i = 0; i < entries.length; i++) {
-    const entry = entries[i];
-    const previous = entries[i - 1];
-    entry.cap =
-      previous?.last && previous.card === opening && snapshot.list?.layout === layout
-        ? previous.edge
-        : 0;
-    if (entry.spacer) {
-      entry.rowKey = "spacer";
-      versions.push(0);
-      total += entry.spacer;
-      continue;
-    }
+  entries.forEach((entry, i) => {
+    entry.order = i + 1;
     if (entry.section) inProject = entry.key === "projects";
-
-    entry.rowKey = (inProject ? "project-row-" : "entry-") + entry.key;
-    const first = entry.card && entry.card !== previous?.card;
-    const last = entry.card && entry.card !== entries[i + 1]?.card;
-    entry.first = first;
-    entry.last = last;
-    entry.edge = 3;
-    const closedProject = entry.project && !entry.card;
-    entry.top = first || closedProject ? entry.edge + groupInset : entry.card ? 0 : 1;
-    entry.bottom = last || closedProject ? entry.edge + groupInset : entry.card ? 0 : 1;
-    total += entry.section ? 27 + entry.gap : 32 + entry.top + entry.bottom;
-    versions.push(
-      entry.cap * 256 +
-        (entry.open ? 2 : 0) +
-        (first ? 4 : 0) +
-        (last ? 8 : 0) +
-        (entry.gap ?? 0) * 16,
-    );
+    entry.rowKey = entry.spacer ? entry.key : (inProject ? "project-row-" : "entry-") + entry.key;
+    total += heightOf(entry);
+    base.push(versionOf(entry));
+    if (entry.spacer || entry.key === "projects") return;
+    focusOrder.push({ id: entry.key, target: entry.rowKey });
     if (entry.thread) positions.set(entry.key, i);
-    else if (entry.members && !entry.open)
-      for (const t of entry.members) positions.set(t.threadId, i);
-  }
+    for (const member of entry.members ?? []) positions.set(member.threadId, i);
+    for (const child of entry.children ?? []) {
+      focusOrder.push({ id: child.key, target: child.key });
+      for (const member of child.children ?? [])
+        focusOrder.push({ id: member.key, target: member.key });
+    }
+  });
   if (height > total) {
     entries[bottom].spacer += height - total;
-    versions[bottom] = entries[bottom].spacer;
+    base[bottom] = entries[bottom].spacer;
   }
-  return { layout, revision: snapshot.revision, height, generation, entries, positions, versions };
+  return {
+    layout,
+    revision: snapshot.revision,
+    height,
+    generation,
+    entries,
+    positions,
+    focusOrder,
+    base,
+    versions: base.map((version) => version * 4096),
+    stamp: 0,
+  };
 }
 
 function indexSidebar(snapshot, providers) {
@@ -358,11 +371,14 @@ function render(snapshot, layout, selection, select, sidebarHeight, reducedMotio
   ) {
     model = snapshot.list = buildList(snapshot, layout, height);
   }
-  const previous = model.positions.get(model.selection);
-  const next = model.positions.get(selection);
-  if (previous !== undefined) model.versions[previous] &= ~1;
-  if (next !== undefined) model.versions[next] |= 1;
-  model.selection = selection;
+  if (model.selection !== selection) {
+    const previous = model.positions.get(model.selection);
+    const next = model.positions.get(selection);
+    if (previous !== undefined) model.versions[previous] = model.base[previous] * 4096;
+    if (next !== undefined)
+      model.versions[next] = model.base[next] * 4096 + (model.stamp++ % 4095) + 1;
+    model.selection = selection;
+  }
   const byProject = layout === "by-project";
   function drawRow(entry, options) {
     const { key, thread, project, members, needsYou, working, open } = entry;

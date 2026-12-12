@@ -520,9 +520,7 @@ mod tests {
                 list.set_wheel_glide(false);
                 list.wheel(140., 400., -3000.);
                 list.frame(0.016);
-                if ids.len() == 5 {
-                    list.wheel(140., 400., 1585.);
-                } else {
+                if ids.len() != 5 {
                     list.click("settled");
                     list.frame(0.5);
                     list.wheel(140., 400., -500.);
@@ -540,6 +538,9 @@ mod tests {
                     prop_assert!(list.find("thread-030").is_some());
                 } else if ids.len() == 5 {
                     let group = format!("active-group-{}", GROUPS[0].0);
+                    let (_, top) = list.find(&group).unwrap();
+                    list.wheel(140., 400., 630. - top);
+                    list.frame(0.016);
                     let (x, y) = list.find(&group).unwrap();
                     list.pointer_move(x, y);
                     for click in 0..2 {
@@ -845,7 +846,7 @@ mod tests {
         rt.frame(0.4);
         let ([x, y, width, height], _) = rt.presented("preview-thread-002").unwrap();
         let ([group_x, _, group_width, _], _) =
-            rt.presented("card-active-group-rune-client").unwrap();
+            rt.presented("entry-active-group-rune-client").unwrap();
         let ([row_x, _, row_width, _], _) = rt.presented("highlight-thread-002").unwrap();
         let group_end = group_x + group_width;
         assert_eq!(row_x - group_x, 4.);
@@ -908,7 +909,10 @@ mod tests {
     }
 
     fn sidebar_surfaces(rt: &Runtime<Window>) -> Vec<rune::ElementInfo> {
-        let elements = rt.elements();
+        surfaces_of(rt.elements())
+    }
+
+    fn surfaces_of(elements: Vec<rune::ElementInfo>) -> Vec<rune::ElementInfo> {
         let list = elements
             .iter()
             .find(|e| e.key.as_deref() == Some("sidebar"))
@@ -923,6 +927,42 @@ mod tests {
     fn face<'a>(surfaces: &'a [rune::ElementInfo], key: &str) -> Option<&'a rune::ElementInfo> {
         let key = format!("highlight-{key}");
         surfaces.iter().find(|e| e.key.as_deref() == Some(&key))
+    }
+
+    fn rows_stay_apart(elements: &[rune::ElementInfo]) -> Result<(), String> {
+        let list = elements
+            .iter()
+            .position(|e| e.key.as_deref() == Some("sidebar-rows"))
+            .ok_or("no list")?;
+        let shows = |e: &rune::ElementInfo| {
+            let [_, y, _, h] = e.visible;
+            e.opacity > 0.01 && h > 0.5 && (e.text.is_some() || e.fill.a > 0.) && y.is_finite()
+        };
+        let mut rows: Vec<_> = elements
+            .iter()
+            .filter(|e| e.parent == Some(list) && e.opacity > 0.01 && e.rect[3] > 0.5)
+            .collect();
+        rows.sort_by(|a, b| a.rect[1].total_cmp(&b.rect[1]));
+        for pair in rows.windows(2) {
+            let [_, y, _, h] = pair[0].rect;
+            if pair[1].rect[1] < y + h - 0.5 {
+                return Err(format!("{} overlaps {}", pair[1].path, pair[0].path));
+            }
+        }
+        for row in rows.iter().filter(|r| r.radius == 12.) {
+            let [_, top, _, height] = row.rect;
+            let inside = format!("{}/", row.path);
+            for e in elements
+                .iter()
+                .filter(|e| e.path.starts_with(&inside) && shows(e))
+            {
+                let [_, y, _, h] = e.visible;
+                if y < top - 1. || y + h > top + height + 1. {
+                    return Err(format!("{} shows outside its card {}", e.path, row.path));
+                }
+            }
+        }
+        Ok(())
     }
 
     #[tear_pbt::test]
@@ -1013,12 +1053,18 @@ mod tests {
                     let before = shape(&surfaces);
                     for _ in 0..2 {
                         rt.click(&header);
-                        rt.frame(0.5);
-                        prop_assert_eq!(
-                            shape(&sidebar_surfaces(&rt)),
-                            before,
-                            "{layout}: toggling {header} moved or reshaped it"
-                        );
+                        for step in [1. / 60., 3. / 60., 4. / 60., 0.5] {
+                            rt.frame(step);
+                            let elements = rt.elements();
+                            if let Err(problem) = rows_stay_apart(&elements) {
+                                prop_assert!(false, "{layout}: toggling {header}: {problem}");
+                            }
+                            prop_assert_eq!(
+                                shape(&surfaces_of(elements)),
+                                before,
+                                "{layout}: toggling {header} moved or reshaped it"
+                            );
+                        }
                     }
                 }
             }

@@ -56,7 +56,6 @@ function item(key, title, selected, onPress, children, options = {}) {
       key,
       selected,
       focusable: true,
-      press: "surface-press",
       radius: radius.lg,
       hoverGroup: true,
       hoverTransition: 0.075,
@@ -140,7 +139,7 @@ function iconButton({ key, title, symbol, onPress, color = "icon-base", size = 2
 function disclosureEnd(count, open) {
   return ui.row({ align: "center", gap: 6, shrink: false }, [
     label(String(count), "meta"),
-    ui.motion({ w: 10, h: 10, rotate: open ? 90 : 0 }, [icon("right", "icon-weak", 10)]),
+    ui.row({ w: 10, h: 10, center: true, rotate: open ? 90 : 0 }, [icon("right", "icon-weak", 10)]),
   ]);
 }
 
