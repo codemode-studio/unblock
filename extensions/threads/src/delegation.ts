@@ -239,6 +239,11 @@ export const register = Effect.fnUntraced(function* (drive: Drive) {
               const base = yield* workspaces
                 .headCommit(parent.worktreePath ?? folder)
                 .pipe(Effect.mapError(explain));
+              if (parent.worktreePath !== null && !(yield* workspaces.hasCommit(folder, base))) {
+                return yield* refuse(
+                  `Isolation worktree makes the task's worktree in ${folder}, which lacks the commit this thread has checked out. Use isolation shared to work in this thread's folder.`,
+                );
+              }
               return {
                 strategy: { type: "worktree", baseRef: base, startFromOrigin: false },
                 prepare: () =>
