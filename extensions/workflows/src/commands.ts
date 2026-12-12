@@ -17,6 +17,8 @@ import * as Workflow from "./Workflow.ts";
 
 const STEPS_LISTED = 100;
 const RESULT_CHARS = 4_000;
+const LISTED_CHARS = 1_000;
+const TITLE_CHARS = 200;
 const RUNS_DEFAULT = 20;
 
 const Definition = Schema.Struct({
@@ -60,7 +62,7 @@ const Start = Command.make("workflows.start", {
 
 const Get = Command.make("workflows.get", {
   title: "Read a workflow run",
-  description: `A run with its steps (the last ${STEPS_LISTED}), what each produced (cut at ${RESULT_CHARS} characters) and its open questions.`,
+  description: `A run with its steps (the last ${STEPS_LISTED}), what each produced and its open questions, each value cut at ${RESULT_CHARS} characters.`,
   access: "read",
   expose: ["palette", "cli", "agent"],
   input: RunId,
@@ -182,21 +184,27 @@ const within = (caller: Caller, mode: AccessLevel, doing: string) =>
     ? Effect.void
     : refuse(`${doing} works at ${mode}, which needs that level; this caller has ${caller.level}.`);
 
-const cut = (value: Schema.Json | null): Schema.Json | null => {
-  if (value === null) return null;
+const cut = (value: Schema.Json, most: number): Schema.Json => {
   const text = JSON.stringify(value);
-  return text.length <= RESULT_CHARS
+  return text.length <= most
     ? value
-    : `${text.slice(0, RESULT_CHARS)}… (cut: ${text.length} characters in all)`;
+    : `${text.slice(0, most)}… (cut: ${text.length} characters in all)`;
 };
 
-/** A run as these commands show it: its result cut, and retired by what is defined now. */
+const cutText = (text: string | null, most: number) =>
+  text === null || text.length <= most
+    ? text
+    : `${text.slice(0, most)}… (cut: ${text.length} characters in all)`;
+
 const present = (
   run: WorkflowRun,
   defined: ReadonlyArray<{ readonly descriptor: Workflow.Descriptor }>,
+  most = RESULT_CHARS,
 ) => ({
   ...run,
-  result: run.result === null ? null : cut(run.result),
+  title: cutText(run.title, TITLE_CHARS) ?? "",
+  detail: cutText(run.detail, most),
+  result: run.result === null ? null : cut(run.result, most),
   retired:
     run.endedAt === null &&
     !defined.some(
@@ -204,7 +212,26 @@ const present = (
     ),
 });
 
-const cutStep = (step: WorkflowStep) => ({ ...step, result: cut(step.result) });
+const cutStep = (step: WorkflowStep) => ({
+  ...step,
+  detail: cutText(step.detail, RESULT_CHARS),
+  said: cutText(step.said, RESULT_CHARS),
+  result: step.result === null ? null : cut(step.result, RESULT_CHARS),
+});
+
+const cutQuestion = (question: WorkflowQuestion, most = RESULT_CHARS) => ({
+  ...question,
+  request: cut(question.request, most),
+});
+
+const tooLarge = (what: string, value: unknown) => {
+  const size = JSON.stringify(value)?.length ?? 0;
+  return size <= Workflow.MAX_CHARS
+    ? Effect.void
+    : refuse(
+        `${what} is ${size} characters, and it can be at most ${Workflow.MAX_CHARS}. Write a larger value to a file and pass its path.`,
+      );
+};
 
 /** A definition as workflows.list shows it, with why the engine refused it when it did. */
 const listed = (
@@ -294,6 +321,7 @@ export const register = Effect.fnUntraced(function* (options: Options) {
         );
       }
       yield* within(caller, newest.descriptor.accessMode, `Workflow ${input.workflow}`);
+      yield* tooLarge("The run's input", input.input ?? {});
       const runtime = yield* options.runtime;
       return yield* starting.withPermit(
         Effect.gen(function* () {
@@ -332,7 +360,7 @@ export const register = Effect.fnUntraced(function* (options: Options) {
         run: present(found.run, defined),
         steps,
         stepsLeftOut: found.steps.length - steps.length,
-        questions: found.questions,
+        questions: found.questions.map((question) => cutQuestion(question)),
       };
     }),
   );
@@ -354,13 +382,14 @@ export const register = Effect.fnUntraced(function* (options: Options) {
         runs: runs
           .filter((run) => workflow === undefined || run.workflow === workflow)
           .slice(0, limit ?? RUNS_DEFAULT)
-          .map((run) => present(run, defined)),
+          .map((run) => present(run, defined, LISTED_CHARS)),
       };
     }),
   );
 
   yield* handle(Signal, (input, caller) =>
     Effect.gen(function* () {
+      yield* tooLarge("The signal's value", input.value);
       const runtime = yield* options.runtime;
       let address:
         | { readonly runId: string; readonly wait: string }
@@ -425,6 +454,7 @@ export const register = Effect.fnUntraced(function* (options: Options) {
       if (!isPerson(caller)) {
         return yield* refuse("Only a person answers a workflow's question, as an approval is.");
       }
+      yield* tooLarge("The answer", { choice, reason });
       const runtime = yield* allowed(caller, runId, "Answering");
       yield* runtime
         .withEngine((workflows) =>
@@ -448,9 +478,11 @@ export const register = Effect.fnUntraced(function* (options: Options) {
         const snapshot = {
           _tag: "snapshot" as const,
           runs: (yield* Effect.orDie(workflows.list({ limit: 50 }))).map((run) =>
-            present(run, defined),
+            present(run, defined, LISTED_CHARS),
           ),
-          questions: yield* Effect.orDie(workflows.questions),
+          questions: (yield* Effect.orDie(workflows.questions)).map((question) =>
+            cutQuestion(question, LISTED_CHARS),
+          ),
         };
         const updates = EffectStream.fromSubscription(changes).pipe(
           EffectStream.mapEffect((runId) =>
@@ -460,8 +492,10 @@ export const register = Effect.fnUntraced(function* (options: Options) {
               return [
                 {
                   _tag: "run" as const,
-                  run: present(found.value.run, yield* options.definitions),
-                  questions: found.value.questions,
+                  run: present(found.value.run, yield* options.definitions, LISTED_CHARS),
+                  questions: found.value.questions.map((question) =>
+                    cutQuestion(question, LISTED_CHARS),
+                  ),
                 },
               ];
             }),

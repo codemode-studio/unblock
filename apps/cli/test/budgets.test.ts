@@ -63,6 +63,8 @@ const CEILINGS = {
   "threads.queue of one long message": { bytes: 16_500 },
   "terminal.output snapshot": { bytes: 600 },
   "terminal.output of 30 KB": { bytes: 41_500 },
+  "workflows.get of a full-size run": { bytes: 9_100 },
+  "workflows.all snapshot with a full-size run": { bytes: 1_610 },
 } satisfies Record<string, Measured>;
 
 type Scenario = keyof typeof CEILINGS;
@@ -300,7 +302,9 @@ const activeExtensions = Effect.gen(function* () {
       },
     ),
     Stream.filter((states) =>
-      ["threads", "scripted", "terminal"].every((id) => states.get(id) === "active"),
+      ["threads", "scripted", "terminal", "workflows", "workflow-fixture"].every(
+        (id) => states.get(id) === "active",
+      ),
     ),
     Stream.runHead,
   );
@@ -362,6 +366,15 @@ beforeAll(async () => {
   NodeFS.copyFileSync(
     NodePath.join(SCRIPTED, "extension.json"),
     NodePath.join(target, "extension.json"),
+  );
+  const fixture = NodePath.join(REPO, "apps/cli/test/fixtures/workflow-fixture");
+  const workflows = NodePath.join(home, "spaces", "default", "extensions", "workflow-fixture");
+  NodeFS.cpSync(NodePath.join(fixture, "src"), NodePath.join(workflows, "src"), {
+    recursive: true,
+  });
+  NodeFS.copyFileSync(
+    NodePath.join(fixture, "extension.json"),
+    NodePath.join(workflows, "extension.json"),
   );
   await startKernel();
   await run(activeExtensions);
@@ -607,6 +620,37 @@ describe("what the kernel sends stays within its budget", () => {
       });
     },
   );
+
+  it("sends a workflow run's full-size values within a bound", SLOW, async () => {
+    const result = await run(
+      Effect.gen(function* () {
+        const client = yield* KernelClient.KernelClient;
+        const full = "x".repeat(31_900);
+        const { runId } = yield* Effect.flatMap(
+          invokeRaw("workflows.start", { workflow: "echo", input: { text: full } }),
+          Schema.decodeUnknownEffect(Schema.Struct({ runId: Schema.String })),
+        );
+        yield* client["stream.subscribe"]({ id: "workflows.all", input: {} }).pipe(
+          Stream.filter(({ item }) => JSON.stringify(item).includes('"detail":"approve"')),
+          Stream.runHead,
+        );
+        yield* invokeRaw("workflows.signal", { runId, wait: "later", value: full });
+        const got = yield* invokeRaw("workflows.get", { runId });
+        const snapshot = yield* client["stream.subscribe"]({
+          id: "workflows.all",
+          input: {},
+        }).pipe(Stream.runHead);
+        yield* invokeRaw("workflows.cancel", { runId });
+        return [
+          ...violations("workflows.get of a full-size run", { bytes: bytesOf(got) }),
+          ...violations("workflows.all snapshot with a full-size run", {
+            bytes: bytesOf(Option.getOrThrow(snapshot)),
+          }),
+        ];
+      }),
+    );
+    expect(result).toEqual([]);
+  });
 
   it("gives a thread's agent a tool list of bounded size", SLOW, async () => {
     const result = await run(

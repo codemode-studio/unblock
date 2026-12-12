@@ -223,6 +223,7 @@ describe("workflows", () => {
       ["asks-later", "auto-accept-edits"],
       ["call-high", "full-access"],
       ["call-low", "read-only"],
+      ["echo", "auto-accept-edits"],
       ["flaky", "auto-accept-edits"],
       ["high", "full-access"],
       ["loop", "read-only"],
@@ -681,6 +682,33 @@ describe("workflows", () => {
       expect(result.above).toContain("full-access");
       expect(result.readOnly).toContain("needs the auto-accept-edits level");
       expect(countOf("refused")).toEqual([]);
+    },
+  );
+
+  it(
+    "refuses an input, a signal or an answer past 32,000 characters, and pauses at a step's",
+    SLOW,
+    async () => {
+      const result = await run(
+        Effect.gen(function* () {
+          const over = "x".repeat(32_001);
+          const input = yield* why(start("echo", { text: over }));
+          const runId = yield* start("echo", { text: "", size: 32_001 });
+          const paused = yield* untilRun(runId, (each) => each.status === "paused");
+          const signal = yield* why(
+            invoke("workflows.signal", { runId, wait: "later", value: over }),
+          );
+          const answer = yield* why(
+            invoke("workflows.answer", { runId, name: "approve", choice: "yes", reason: over }),
+          );
+          yield* invoke("workflows.cancel", { runId });
+          return { input, paused, signal, answer };
+        }),
+      );
+      expect(result.input).toContain("at most 32000");
+      expect(result.paused.detail).toContain("at most 32000");
+      expect(result.signal).toContain("at most 32000");
+      expect(result.answer).toContain("at most 32000");
     },
   );
 

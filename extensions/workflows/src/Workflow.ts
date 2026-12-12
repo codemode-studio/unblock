@@ -55,21 +55,58 @@ const withGuard = <A, E, R>(use: (primitives: Primitives["Service"]) => Effect.E
 
 type StepOptions<A, I> = { readonly returns: Schema.Codec<A, I>; readonly retry?: StepRetry };
 
+/** The most characters a run's input, a step's result, a signal's value or an answer may take as JSON. */
+export const MAX_CHARS = 32_000;
+
+export class TooLarge extends Schema.TaggedError<TooLarge>()("WorkflowValueTooLarge", {
+  message: Schema.String,
+}) {}
+
+const capped = <A, I, E, R>(
+  name: string,
+  returns: Schema.Codec<A, I>,
+  code: Effect.Effect<A, E, R>,
+) =>
+  Effect.flatMap(code, (value) =>
+    Effect.flatMap(
+      Effect.option(Schema.encodeUnknownEffect(Schema.toCodecJson(returns))(value)),
+      (encoded) => {
+        const size = encoded._tag === "Some" ? (JSON.stringify(encoded.value)?.length ?? 0) : 0;
+        return size <= MAX_CHARS
+          ? Effect.succeed(value)
+          : Effect.fail(
+              new TooLarge({
+                message: `Step ${name}'s result is ${size} characters, and a step's result can be at most ${MAX_CHARS}. Write a larger result to a file and return its path.`,
+              }),
+            );
+      },
+    ),
+  );
+
 /**
- * Do something once per run. Its result is stored, and a replay returns it.
+ * Do something at least once per run; a finished step never runs again. Its
+ * result, at most 32,000 characters as JSON, is stored, and a replay returns it.
  * A failure is retried by `retry`, then pauses the run at this step until
  * someone resumes it.
  */
 export const step = Object.assign(
   <A, I, E>(name: string, options: StepOptions<A, I>, code: Effect.Effect<A, E, InStep>) =>
     withGuard((primitives) =>
-      primitives.step(name, options, Effect.provideService(code, Primitives, primitives)),
+      primitives.step(
+        name,
+        options,
+        Effect.provideService(capped(name, options.returns, code), Primitives, primitives),
+      ),
     ),
   {
     /** As `step`, but a failure left after the retries comes back as `failed` with the reason. */
     try: <A, I, E>(name: string, options: StepOptions<A, I>, code: Effect.Effect<A, E, InStep>) =>
       withGuard((primitives) =>
-        primitives.step.try(name, options, Effect.provideService(code, Primitives, primitives)),
+        primitives.step.try(
+          name,
+          options,
+          Effect.provideService(capped(name, options.returns, code), Primitives, primitives),
+        ),
       ),
   },
 );

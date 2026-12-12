@@ -79,6 +79,30 @@ const naps = Workflow.define(
     }),
 );
 
+const echo = Workflow.define(
+  "echo",
+  {
+    version: 1,
+    accessMode: "auto-accept-edits",
+    payload: Schema.Struct({ text: Schema.String, size: Schema.optional(Schema.Number) }),
+    returns: Schema.Number,
+  },
+  ({ text, size }) =>
+    Effect.gen(function* () {
+      const echoed = yield* Workflow.step(
+        "echo",
+        { returns: Schema.String },
+        Effect.succeed(size === undefined ? text : "x".repeat(size)),
+      );
+      yield* Workflow.ask("approve", {
+        title: `Keep ${echoed.slice(0, 31_000)}?`,
+        choices: ["yes", "no"],
+        data: { text: echoed },
+      });
+      return echoed.length;
+    }),
+);
+
 const asksLater = Workflow.define(
   "asks-later",
   { version: 1, accessMode: "auto-accept-edits", payload: Counted, returns: Schema.String },
@@ -202,6 +226,7 @@ export default Extension.make({
       flaky,
       asks,
       asksLater,
+      echo,
       naps,
       agent,
       typed,
