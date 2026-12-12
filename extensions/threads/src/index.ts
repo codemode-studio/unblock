@@ -24,15 +24,25 @@ import * as ProjectionStore from "@unblock/orchestration/orchestration-v2/Projec
 import * as ProjectStore from "@unblock/orchestration/orchestration-v2/ProjectStore";
 import * as ThreadSearch from "@unblock/orchestration/orchestration-v2/ThreadSearch";
 import * as OrchestrationEventStore from "@unblock/orchestration/persistence/OrchestrationEventStore";
-import { Credentials, DataDirectory, Extension, Registry, Setting, Stream } from "@unblock/sdk";
+import {
+  Credentials,
+  DataDirectory,
+  Extension,
+  ExtensionPoint,
+  Registry,
+  Setting,
+  Stream,
+} from "@unblock/sdk";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as EffectStream from "effect/Stream";
 
 import * as Attachments from "./attachments.ts";
 import { register } from "./commands.ts";
+import * as Environment from "./Environment.ts";
 import * as Clone from "./clone.ts";
 import * as Composer from "./composer.ts";
 import * as GitFolders from "./gitFolders.ts";
@@ -147,9 +157,11 @@ const mcpCredentials = (
   credentials: Credentials.Credentials["Service"],
   scope: Scope.Scope,
   machine: EnvironmentId,
+  registry: Registry["Service"],
 ) =>
   Effect.gen(function* () {
     const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const projects = yield* ProjectStore.ProjectStoreV2;
     const issued = new Map<
       string,
       { readonly scope: McpThreadInvocationScope; readonly revoke: Effect.Effect<void> }
@@ -171,6 +183,34 @@ const mcpCredentials = (
           ...origin,
         })),
       );
+    const folderOf = (threadId: ThreadId) =>
+      Effect.flatMap(projections.getThread(threadId), (thread) =>
+        thread.worktreePath !== null
+          ? Effect.succeed(thread.worktreePath)
+          : Effect.map(projects.getShell(thread.projectId), (project) =>
+              Option.getOrUndefined(Option.map(project, (each) => each.workspaceRoot)),
+            ),
+      );
+    const variablesOf = (threadId: ThreadId) =>
+      Effect.gen(function* () {
+        const folder = yield* folderOf(threadId);
+        if (folder === undefined) return {};
+        const contributions = yield* ExtensionPoint.contributions(Environment.point).pipe(
+          Effect.provideService(Registry, registry),
+        );
+        if (contributions.length === 0) return {};
+        return yield* Environment.variablesFor(contributions, {
+          folder,
+          caller: yield* callerOf(threadId),
+        });
+      }).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning(
+            "Could not read a thread's folder for its agent's variables",
+            cause,
+          ).pipe(Effect.as({})),
+        ),
+      );
     const revokeWhere = (matches: (scope: McpThreadInvocationScope) => boolean) =>
       Effect.forEach(
         [...issued].filter(([, entry]) => matches(entry.scope)),
@@ -187,6 +227,7 @@ const mcpCredentials = (
             .issue(callerOf(threadId))
             .pipe(Scope.provide(scope), Effect.orDie);
           const providerSessionId = `mcp:${threadId}:${NodeCrypto.randomUUID()}`;
+          const variables = yield* variablesOf(threadId);
           issued.set(credential.token, {
             revoke: credential.revoke,
             scope: {
@@ -210,6 +251,7 @@ const mcpCredentials = (
               endpoint: credential.url,
               authorizationHeader: `Bearer ${credential.token}`,
               agentDeviceEnvironment: {
+                ...variables,
                 [THREAD_CREDENTIAL_ENV]: credential.token,
                 [THREAD_SOCKET_ENV]: credential.socket,
               },
@@ -272,7 +314,7 @@ export default Extension.make({
         EffectStream.orDie,
         EffectStream.provideService(Setting.Settings, settings),
       ),
-      mcp: mcpCredentials(credentials, scope, machine),
+      mcp: mcpCredentials(credentials, scope, machine, registry),
     });
     const services = yield* Layer.build(
       Layer.mergeAll(

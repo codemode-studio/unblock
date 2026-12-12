@@ -118,6 +118,7 @@ const startKernel = async (name: string) => {
   const home = NodeFS.mkdtempSync(NodePath.join(SCRATCH, `source-control-${name}-`));
   homes.push(home);
   install(home, "git-folders");
+  install(home, "scripted");
   signInGh(home, SIGNED_IN);
   const ssh = NodePath.join(home, "fake-ssh");
   NodeFS.mkdirSync(ssh);
@@ -172,6 +173,8 @@ const startKernel = async (name: string) => {
       (all) =>
         active(all, "git") &&
         active(all, "git-folders") &&
+        active(all, "threads") &&
+        active(all, "scripted") &&
         active(all, "source-control") &&
         active(all, "github"),
     ),
@@ -732,6 +735,70 @@ export default Extension.make({
     ).toMatchObject({ number: pull.number });
   });
 
+  it("gives each thread's agent its repository's account, and none when that account is gone, without switching gh", async () => {
+    const work = await checkout(kernel, "donnes-work", "vorea-agents");
+    const personal = await checkout(kernel, "donnes-personal", "fsearch-agents");
+    const gone = await checkout(kernel, "donnes-personal", "configs-agents");
+    await kernel.run(
+      Effect.all([
+        invoke("source-control.chooseAccount", {
+          host: "github.com",
+          login: "donnes-work",
+          folder: work,
+        }),
+        invoke("source-control.chooseAccount", {
+          host: "github.com",
+          login: "donnes-signed-out",
+          folder: gone,
+        }),
+      ]),
+    );
+    const activeBefore = NodeFS.readFileSync(
+      NodePath.join(kernel.home, "fake-gh", "users", "github.com"),
+      "utf8",
+    );
+    const environments = await kernel.run(
+      Effect.gen(function* () {
+        const seen = new Map<string, Record<string, string>>();
+        for (const folder of [work, personal, gone]) {
+          const { threadId } = (yield* invoke("threads.create", {
+            folder,
+            modelSelection: { instanceId: "scripted", model: "scripted-model" },
+            accessMode: "full-access",
+          })) as { threadId: string };
+          yield* invoke("threads.send", { threadId, text: "Push your branch." });
+          const turn = (yield* invoke("scripted.next-turn", {})) as {
+            turn: number;
+            environment: Record<string, string>;
+          };
+          yield* invoke("scripted.complete", { turn: turn.turn });
+          seen.set(folder, turn.environment);
+        }
+        return seen;
+      }),
+    );
+    await kernel.run(
+      Effect.all([
+        invoke("source-control.chooseAccount", { host: "github.com", login: null, folder: work }),
+        invoke("source-control.chooseAccount", { host: "github.com", login: null, folder: gone }),
+      ]),
+    );
+
+    expect(environments.get(work)).toMatchObject({ GH_TOKEN: WORK, GITHUB_TOKEN: WORK });
+    expect(environments.get(personal)).toMatchObject({
+      GH_TOKEN: PERSONAL,
+      GITHUB_TOKEN: PERSONAL,
+    });
+    expect(environments.get(gone)).toMatchObject({
+      GH_TOKEN: "",
+      GITHUB_TOKEN: "",
+      GH_CONFIG_DIR: expect.stringContaining("signed-out"),
+    });
+    expect(
+      NodeFS.readFileSync(NodePath.join(kernel.home, "fake-gh", "users", "github.com"), "utf8"),
+    ).toBe(activeBefore);
+  });
+
   it("never writes a token to the home or the debug log", async () => {
     const leaks: Array<string> = [];
     const visit = (folder: string) => {
@@ -751,6 +818,7 @@ export default Extension.make({
       leaks,
       logged: log.includes(PERSONAL) || log.includes(WORK),
       followed: log.includes("command=source-control.read"),
-    }).toEqual({ leaks: [], logged: false, followed: true });
+      agentsStarted: log.includes("command=scripted.next-turn"),
+    }).toEqual({ leaks: [], logged: false, followed: true, agentsStarted: true });
   });
 });

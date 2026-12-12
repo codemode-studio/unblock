@@ -1,6 +1,10 @@
+import * as NodeFS from "node:fs/promises";
+import * as NodePath from "node:path";
+
 import * as Provider from "@unblock/extension-source-control/Provider";
-import { Extension, ExtensionPoint, Setting } from "@unblock/sdk";
+import { DataDirectory, Extension, ExtensionPoint, Setting } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 
 import * as Gh from "./gh.ts";
@@ -36,12 +40,23 @@ export default Extension.make({
       Effect.orElseSucceed(() => ApiUrl.default),
       Effect.provideService(Setting.Settings, settings),
     );
+    const { path: dataFolder } = yield* DataDirectory;
+    const signedOut = NodePath.join(dataFolder, "signed-out");
     yield* ExtensionPoint.contribute(Provider.point, {
       descriptor: { kind: "github", title: "GitHub", hosts: ["github.com"], command: "gh" },
       implementation: {
         signedIn: Gh.signedIn,
         active: Gh.active,
         token: Gh.token,
+        agentVariables: (_host, token) =>
+          token === null
+            ? Effect.promise(() => NodeFS.mkdir(signedOut, { recursive: true, mode: 0o700 })).pipe(
+                Effect.as({ GH_TOKEN: "", GITHUB_TOKEN: "", GH_CONFIG_DIR: signedOut }),
+              )
+            : Effect.sync(() => {
+                const value = Redacted.value(token);
+                return { GH_TOKEN: value, GITHUB_TOKEN: value };
+              }),
         connect: (account) =>
           Effect.gen(function* () {
             const { connect } = yield* Effect.promise(() => import("./connection.ts"));

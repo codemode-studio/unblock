@@ -9,6 +9,7 @@ import type { ProviderCheckReference } from "@unblock/source-control-core/server
 import * as SourceControlHost from "@unblock/source-control-core/server/SourceControlHost";
 import type { SourceControlProviderContext } from "@unblock/source-control-core/server/SourceControlProvider";
 import * as Checkouts from "@unblock/extension-git/Checkouts";
+import * as Environment from "@unblock/extension-threads/Environment";
 import { parseGitRemoteHost } from "@unblock/source-control-core/shared/definition";
 import {
   Command,
@@ -267,6 +268,7 @@ export default Extension.make({
       ),
     );
 
+    const registry = yield* Registry;
     const withSettings = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
       Effect.provideService(effect, Setting.Settings, settings);
 
@@ -329,7 +331,6 @@ export default Extension.make({
       return yield* entry.connection;
     });
 
-    const registry = yield* Registry;
     const follower = Follower.make<Detail, Provider.Implementation>(scope);
 
     yield* ExtensionPoint.watch(Provider.point).pipe(
@@ -413,6 +414,40 @@ export default Extension.make({
         host: resolved.hostname.toLowerCase(),
         info: sourceControlDefinitions.recognizeRemote(resolved.remoteUrl),
       };
+    });
+
+    const agentVariables = Effect.fnUntraced(function* (folder: string) {
+      const identity = yield* (yield* services).identity(folder);
+      const resolved =
+        identity === null ? null : parseGitRemoteHost(`https://${identity.canonicalKey}`);
+      if (identity === null || resolved === null) return {};
+      const host = resolved.hostname.toLowerCase();
+      const info = sourceControlDefinitions.recognizeRemote(resolved.remoteUrl);
+      const provider = yield* providerFor(info?.kind, host);
+      const variablesOf = provider.implementation.agentVariables;
+      if (variablesOf === undefined) return {};
+      const account = yield* withSettings(Accounts.choose(provider, host, identity.canonicalKey));
+      const token = yield* account.token.pipe(Effect.option);
+      if (Option.isSome(token)) return yield* variablesOf(host, token.value);
+      yield* Effect.logWarning(
+        `A thread's agent in ${folder} acts as no account on ${host}: ${account.login}'s token could not be had.`,
+      );
+      return account.by === "command" ? {} : yield* variablesOf(host, null);
+    });
+
+    yield* ExtensionPoint.contribute(Environment.point, {
+      descriptor: { title: "Code host accounts" },
+      implementation: {
+        variables: ({ folder }) =>
+          agentVariables(folder).pipe(
+            Effect.provideService(Registry, registry),
+            Effect.catchTag("CommandFailure", (refused) =>
+              Effect.logDebug(
+                `A thread's agent in ${folder} gets no code host account: ${refused.reason}`,
+              ).pipe(Effect.as({})),
+            ),
+          ),
+      },
     });
 
     const repositoryAt = Effect.fnUntraced(function* (folder: string, caller: Caller) {

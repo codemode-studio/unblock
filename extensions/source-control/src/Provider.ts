@@ -59,6 +59,16 @@ export interface Implementation {
     host: string,
     login: string,
   ) => Effect.Effect<Redacted.Redacted<string>, Unavailable>;
+  /**
+   * The variables that make the host's command, and Git over HTTPS through
+   * it, act as one account in an agent's processes: with its token, or with
+   * none when the chosen account's token could not be had, so they act as no
+   * account rather than whichever one the command has active.
+   */
+  readonly agentVariables?: (
+    host: string,
+    token: Redacted.Redacted<string> | null,
+  ) => Effect.Effect<Readonly<Record<string, string>>>;
   /** Builds a connection that acts as `account` for as long as the scope lasts. */
   readonly connect: (
     account: Account,

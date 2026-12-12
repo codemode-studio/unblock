@@ -170,7 +170,7 @@ export interface OrchestrationRuntimeOptions<E> {
   readonly mcp: Effect.Effect<
     McpSessionRegistry.McpCredentials,
     never,
-    ProjectionStore.ProjectionStoreV2
+    ProjectionStore.ProjectionStoreV2 | ProjectStore.ProjectStoreV2
   >;
 }
 
@@ -567,7 +567,9 @@ export const layer = <E>(options: OrchestrationRuntimeOptions<E>) => {
         ProviderInstallationGate.layer,
         ThreadCommandExecutor.layer,
         McpProviderSessions.layer,
-        McpSessionRegistry.layer(options.mcp).pipe(Layer.provide(ProjectionStore.layer)),
+        McpSessionRegistry.layer(options.mcp).pipe(
+          Layer.provide(Layer.merge(ProjectionStore.layer, ProjectStore.layer)),
+        ),
       ),
     ),
   );
