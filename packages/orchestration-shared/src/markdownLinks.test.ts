@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/shared/src/markdownLinks.test.ts
-// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration-shared/LICENSE-T3CODE.
 
 import { describe, expect, it } from "vite-plus/test";
@@ -283,6 +283,8 @@ describe("absoluteFilePathMatches", () => {
     [`see ‘/tmp/dir/file.ts’ now`, "/tmp/dir/file.ts"],
     [`see «/tmp/dir/file.ts» now`, "/tmp/dir/file.ts"],
     [`see „/tmp/dir/file.ts” now`, "/tmp/dir/file.ts"],
+    [`see ‚/tmp/dir/file.ts‘ now`, "/tmp/dir/file.ts"],
+    [`see ‛/tmp/dir/file.ts’ now`, "/tmp/dir/file.ts"],
   ])("finds %s as %s", (text, path) => {
     expect(absoluteFilePathMatches(text).map((match) => match.path)).toEqual([path]);
   });
@@ -291,5 +293,23 @@ describe("absoluteFilePathMatches", () => {
     expect(
       absoluteFilePathMatches("see /tmp/dir/file.ts… and more").map((match) => match.path),
     ).toEqual(["/tmp/dir/file.ts"]);
+  });
+
+  it("ends a path at a dash that runs into the next word", () => {
+    for (const [text, path] of [
+      ["see /tmp/dir/file.ts—the handler", "/tmp/dir/file.ts"],
+      ["see /tmp/dir/file.ts:12–that one", "/tmp/dir/file.ts:12"],
+      ["see /tmp/dir/file.ts—", "/tmp/dir/file.ts"],
+      ["see /tmp/draft—final.md now", "/tmp/draft—final.md"],
+      ["see /tmp/a—b/file.ts now", "/tmp/a—b/file.ts"],
+      ["see /tmp/v1.2—old/file.ts now", "/tmp/v1.2—old/file.ts"],
+      ["see /tmp/a.md—b.md now", "/tmp/a.md—b.md"],
+      ["see /tmp/notes.2024—draft.md now", "/tmp/notes.2024—draft.md"],
+      ["see /tmp/a.md—b.md:12 now", "/tmp/a.md—b.md:12"],
+      ["see /tmp/draft—final.md#L12 now", "/tmp/draft—final.md#L12"],
+      ["see (/tmp/draft—final.md) now", "/tmp/draft—final.md"],
+    ]) {
+      expect(absoluteFilePathMatches(text!).map((match) => match.path)).toEqual([path]);
+    }
   });
 });

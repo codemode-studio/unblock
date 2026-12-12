@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/contracts/src/server.test.ts
-// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration-contracts/LICENSE-T3CODE.
 
 import * as Duration from "effect/Duration";
@@ -828,6 +828,19 @@ describe("sparse ServerSettings wire encoding", () => {
     const legacyBytes = utf8Bytes(JSON.stringify(legacyWire));
     const sparseBytes = utf8Bytes(JSON.stringify(sparseWire));
     expect(sparseBytes).toBeLessThan(legacyBytes * 0.1);
+  });
+
+  it("keeps prompt suggestions off for full settings from servers that predate them", () => {
+    const { promptSuggestionsEnabled: _, ...oldServerWire } = encodeServerSettingsJson(
+      DEFAULT_SERVER_SETTINGS,
+    ) as Record<string, unknown>;
+    expect(decodeServerSettingsUpdateResult(oldServerWire).promptSuggestionsEnabled).toBe(false);
+    expect(
+      decodeServerSettingsUpdateResult({ _tag: "SparseServerSettings", settings: {} })
+        .promptSuggestionsEnabled,
+    ).toBe(true);
+    expect(decodeSparseServerSettings({}).promptSuggestionsEnabled).toBe(true);
+    expect(DEFAULT_SERVER_SETTINGS.promptSuggestionsEnabled).toBe(true);
   });
 
   it("expands CompactServerConfig with sparseSettings and modelCapabilityProfiles", () => {

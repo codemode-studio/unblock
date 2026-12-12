@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/mcp/resolveAgentTools.test.ts
-// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
 import {
@@ -9,6 +9,7 @@ import {
   type ServerProvider,
   type ServerSettings,
 } from "@unblock/orchestration-contracts";
+import { isAgentMcpServerOff } from "@unblock/orchestration-shared/agentTools";
 import { describe, expect, it } from "vite-plus/test";
 
 import { listAgentTools, resolveAgentTools } from "./resolveAgentTools.ts";
@@ -93,5 +94,19 @@ describe("listAgentTools", () => {
     expect(
       resolveAgentTools(settings, projectId, overrides).servers.map((server) => server.name),
     ).toEqual(["github", "tracker"]);
+  });
+});
+
+describe("resolveAgentTools", () => {
+  it("turns off only the agents' own servers, never one Unblock gives them", () => {
+    const off = { ...settings, disabledAgentMcpServers: ["figma", "docs", "tracker", "figma"] };
+    const tools = resolveAgentTools(off, projectId);
+    expect(tools.disabledAgentMcpServers).toEqual(["figma"]);
+    expect(tools.servers.map((server) => server.name)).toEqual(["docs", "tracker"]);
+    // The notice and every project agree: a name Unblock defines in a project is never "turned off".
+    expect(resolveAgentTools(off, null).disabledAgentMcpServers).toEqual(["figma"]);
+    expect(["figma", "docs", "tracker"].filter((name) => isAgentMcpServerOff(off, name))).toEqual([
+      "figma",
+    ]);
   });
 });

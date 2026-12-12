@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/provider-core/src/server/ProviderContinuationRequests.ts
-// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/provider-core/LICENSE-T3CODE.
 
 import {
@@ -10,6 +10,7 @@ import {
   RunId,
   ThreadId,
 } from "@unblock/orchestration-contracts";
+import { Quiescence } from "@unblock/orchestration-shared/Quiescence";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -38,10 +39,16 @@ export interface ProviderContinuationRequest {
   readonly onRunEndedWithoutStarting?: () => Effect.Effect<void>;
 }
 
+export interface TrackedProviderContinuationRequest {
+  readonly request: ProviderContinuationRequest;
+  readonly release: () => void;
+}
+
 /** The default drops requests; share the live layer with the worker that drains them. */
 export class ProviderContinuationRequests extends Context.Reference<{
   readonly offer: (request: ProviderContinuationRequest) => Effect.Effect<void>;
   readonly take: Effect.Effect<ProviderContinuationRequest>;
+  readonly takeTracked?: Effect.Effect<TrackedProviderContinuationRequest>;
 }>("@unblock/provider-core/server/ProviderContinuationRequests", {
   defaultValue: () => ({ offer: () => Effect.void, take: Effect.never }),
 }) {}
@@ -49,14 +56,26 @@ export class ProviderContinuationRequests extends Context.Reference<{
 export const layer = Layer.effect(
   ProviderContinuationRequests,
   Effect.gen(function* () {
-    const queue = yield* Queue.unbounded<ProviderContinuationRequest>();
+    const quiescence = yield* Quiescence;
+    const queue = yield* Queue.unbounded<TrackedProviderContinuationRequest>();
+    const takeTracked = Queue.take(queue);
     return {
       offer: Effect.fn("ProviderContinuationRequests.offer")(function (
         request: ProviderContinuationRequest,
       ) {
-        return Queue.offer(queue, request).pipe(Effect.asVoid);
+        return Effect.suspend(() => {
+          const release = quiescence.enqueue();
+          return Queue.offer(queue, { request, release }).pipe(
+            Effect.onInterrupt(() => Effect.sync(release)),
+            Effect.asVoid,
+          );
+        });
       }),
-      take: Queue.take(queue),
+      take: Effect.map(takeTracked, ({ request, release }) => {
+        release();
+        return request;
+      }),
+      takeTracked,
     };
   }),
 );

@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/shared/src/nodeSqliteClient.ts
-// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration-shared/LICENSE-T3CODE.
 
 import * as NodeSqlite from "node:sqlite";
@@ -485,8 +485,14 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
             received,
             savepoints: [...pendingSavepoints],
           };
-          // oxlint-disable-next-line unicorn/require-post-message-target-origin -- Node workers do not accept a target origin.
-          worker.postMessage(message);
+          try {
+            // oxlint-disable-next-line unicorn/require-post-message-target-origin -- Node workers do not accept a target origin.
+            worker.postMessage(message);
+          } catch (error) {
+            pending.delete(id);
+            if (pending.size === 0) worker.unref();
+            throw error;
+          }
           // An unsent savepoint must stay queued, or its rollback would target an older sibling's.
           pendingSavepoints.length = 0;
         });
@@ -752,7 +758,6 @@ const startCheckpointWorker = Effect.fnUntraced(function* (filename: string) {
     return undefined;
   }
   const worker = started.success;
-  worker.unref();
   const runFork = Effect.runForkWith(yield* Effect.context<never>());
   let stopped = false;
   const stop = (reason: string) => {
@@ -766,6 +771,8 @@ const startCheckpointWorker = Effect.fnUntraced(function* (filename: string) {
   });
   worker.on("error", (cause) => stop(cause.message));
   worker.on("exit", (code) => stop(`exited with code ${code}`));
+  // Attaching the "message" listener starts and re-refs the worker port, so unref after listeners are registered.
+  worker.unref();
   yield* Effect.addFinalizer(() =>
     Effect.promise(() => {
       stopped = true;
@@ -1115,6 +1122,17 @@ const make = Effect.fn("makeWithDatabase")(function* (
     }),
   );
 
+  const isNoTransactionError = (error: SqlError): boolean => {
+    const cause = error.reason.cause;
+    const message =
+      typeof cause === "string"
+        ? cause
+        : Predicate.hasProperty(cause, "message") && typeof cause.message === "string"
+          ? cause.message
+          : "";
+    return /no transaction is active/i.test(message);
+  };
+
   const client = yield* Client.make({
     driver: "node:sqlite",
     acquirer: transactionAcquirer,
@@ -1123,6 +1141,12 @@ const make = Effect.fn("makeWithDatabase")(function* (
     transactionAcquirer,
     // BEGIN IMMEDIATE avoids read-then-write SQLITE_BUSY_SNAPSHOT, which busy_timeout cannot resolve.
     beginTransaction: options.readonly === true ? "BEGIN" : "BEGIN IMMEDIATE",
+    onCommitFailure: (conn) =>
+      Effect.catchIf(
+        conn.executeUnprepared("ROLLBACK", [], undefined),
+        isNoTransactionError,
+        () => Effect.void,
+      ).pipe(Effect.asVoid),
     spanAttributes: [
       ...(options.spanAttributes ? Object.entries(options.spanAttributes) : []),
       [ATTR_DB_SYSTEM_NAME, "sqlite"],

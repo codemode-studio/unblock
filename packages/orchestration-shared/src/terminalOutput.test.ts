@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/shared/src/terminalOutput.test.ts
-// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration-shared/LICENSE-T3CODE.
 
 import { describe, expect, it } from "vite-plus/test";
@@ -54,6 +54,11 @@ describe("appendTerminalOutput", () => {
     const state = feed(["one\r", "\ntwo\r\n"]);
     expect(state.text).toBe("one\ntwo\n");
     expect(state.pending).toBe("");
+  });
+
+  it("moves to the next line on vertical tab and form feed, also inside a CSI", () => {
+    expect(feed(["one\u000btwo\u000cthree"]).text).toBe("one\ntwo\nthree");
+    expect(feed(["a\u001b[3\u000c1mb"]).text).toBe("a\n\u001b[0;31mb\u001b[0m");
   });
 
   it("holds an escape sequence split across chunks until it finishes", () => {

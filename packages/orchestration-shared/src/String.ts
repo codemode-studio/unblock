@@ -1,6 +1,8 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/shared/src/String.ts
-// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration-shared/LICENSE-T3CODE.
+
+import { THREAD_SEARCH_QUERY_MAX_LENGTH } from "@unblock/orchestration-contracts";
 
 // Thai/Lao AM vowels (U+0E33, U+0EB3) are Lo letters with SpacingMark grapheme-break class.
 const EXTENDER = /[\p{M}\p{Grapheme_Extend}\p{Emoji_Modifier}\u0e33\u0eb3]/u;
@@ -114,4 +116,21 @@ export function graphemeCutIndex(characters: readonly string[], end: number): nu
     end -= pairedIndicators % 2;
   }
   return end;
+}
+
+/** Trims a thread search query and cuts it to the contract limit without splitting a grapheme. */
+export function normalizeThreadSearchQuery(query: string): string {
+  const trimmed = query.trim();
+  if (trimmed.length <= THREAD_SEARCH_QUERY_MAX_LENGTH) return trimmed;
+  const characters: string[] = [];
+  let units = 0;
+  let end = 0;
+  for (const character of trimmed) {
+    characters.push(character);
+    if (units + character.length > THREAD_SEARCH_QUERY_MAX_LENGTH) break;
+    units += character.length;
+    end += 1;
+  }
+  end = graphemeCutIndex(characters, end);
+  return trimCutPrefix(characters.slice(0, end).join(""), characters[end] ?? "");
 }

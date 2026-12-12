@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/orchestration-v2/CheckpointService.ts
-// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
 import {
@@ -963,19 +963,22 @@ export const layer: Layer.Layer<
             Effect.forEach(
               snapshots,
               (snapshot) =>
-                Effect.gen(function* () {
-                  const beforeRollback = beforeRollbackRefs.get(snapshot.checkpointRef);
-                  if (beforeRollback === undefined) return;
-                  yield* checkpointStore.deleteCheckpointRefs({
-                    cwd: snapshot.cwd,
-                    checkpointRefs: [beforeRollback],
-                  });
-                  yield* checkpointStore.copyCheckpointRef({
-                    cwd: snapshot.cwd,
-                    fromCheckpointRef: snapshot.checkpointRef,
-                    toCheckpointRef: beforeRollback,
-                  });
-                }).pipe(Effect.ignore({ log: true })),
+                withWorkspaceLock(
+                  snapshot.cwd,
+                  Effect.gen(function* () {
+                    const beforeRollback = beforeRollbackRefs.get(snapshot.checkpointRef);
+                    if (beforeRollback === undefined) return;
+                    yield* checkpointStore.deleteCheckpointRefs({
+                      cwd: snapshot.cwd,
+                      checkpointRefs: [beforeRollback],
+                    });
+                    yield* checkpointStore.copyCheckpointRef({
+                      cwd: snapshot.cwd,
+                      fromCheckpointRef: snapshot.checkpointRef,
+                      toCheckpointRef: beforeRollback,
+                    });
+                  }),
+                ).pipe(Effect.ignore({ log: true })),
               { discard: true },
             ),
           ),
@@ -983,7 +986,18 @@ export const layer: Layer.Layer<
             Effect.forEach(
               snapshots.toReversed(),
               (snapshot) =>
-                withWorkspaceLock(snapshot.cwd, checkpointStore.restoreCheckpoint(snapshot)).pipe(
+                withWorkspaceLock(
+                  snapshot.cwd,
+                  checkpointStore
+                    .restoreCheckpoint(snapshot)
+                    .pipe(
+                      Effect.flatMap((restored) =>
+                        restored
+                          ? Effect.void
+                          : Effect.fail("Pre-rewind checkpoint ref is unavailable."),
+                      ),
+                    ),
+                ).pipe(
                   Effect.catchCause((cause) => {
                     unrecovered.add(snapshot.checkpointRef);
                     return Effect.logWarning("A failed rewind left a folder partly restored", {
@@ -1001,12 +1015,13 @@ export const layer: Layer.Layer<
               Effect.forEach(
                 snapshots.filter((snapshot) => !unrecovered.has(snapshot.checkpointRef)),
                 (snapshot) =>
-                  checkpointStore
-                    .deleteCheckpointRefs({
+                  withWorkspaceLock(
+                    snapshot.cwd,
+                    checkpointStore.deleteCheckpointRefs({
                       cwd: snapshot.cwd,
                       checkpointRefs: [snapshot.checkpointRef],
-                    })
-                    .pipe(Effect.ignore),
+                    }),
+                  ).pipe(Effect.ignore),
                 { discard: true },
               ),
             ),

@@ -1,13 +1,12 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/shared/src/markdownGithubAlerts.ts
-// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration-shared/LICENSE-T3CODE.
 
 interface MarkdownAstNode {
   type?: string;
   value?: unknown;
-  data?: {
-    hProperties?: Record<string, unknown>;
-  };
+  data?: { hProperties?: Record<string, unknown> | undefined } | undefined;
+  position?: { start: { line: number; column: number; offset?: number | undefined } } | undefined;
   children?: MarkdownAstNode[];
 }
 
@@ -28,6 +27,11 @@ function readGithubAlert(node: MarkdownAstNode): void {
   const markerEndsItsLine = /[\r\n]$/.test(match[0]);
   if (remainder.length > 0) {
     text.value = remainder;
+    const start = text.position?.start;
+    if (text.position && start?.offset !== undefined) {
+      const offset = start.offset + match[0].length;
+      text.position.start = { line: start.line + 1, column: 1, offset };
+    }
   } else if (markerEndsItsLine || paragraph.children?.length === 1) {
     paragraph.children?.shift();
     if (paragraph.children?.length === 0) {

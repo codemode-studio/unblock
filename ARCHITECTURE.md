@@ -117,7 +117,8 @@ These are the whole kernel. Everything else is an extension built on them.
     go with their extension (one catch-all route that looks contributions up
     per request), and a rule for who a request on such a route is.
 11. **MCP server.** Commands marked for agents, served as tools.
-12. **Themes.** A value for every design token, contributed by extensions.
+12. **Themes.** Values for the design tokens, contributed by extensions and
+    resolved to one for every token.
 13. **Views.** The kernel does not draw. It serves each extension's view files
     to the app and says when they change.
 
@@ -526,13 +527,24 @@ data from those machines and are drawn by the home kernel's views.
 
 ### Themes
 
-A theme is a contribution to the `theme` point: an id, a name, light or dark,
-and a value for every token (color, font, radius). Tokens live in
-`packages/contracts`, and the default dark theme is the Paper file's.
+A theme is a contribution to the `theme` point: an id, a name, a dark variant,
+a light variant or both, and optionally fonts and radii. A variant gives colors
+by token. The tokens live in `packages/contracts/src/theme.ts`: opencode-rune's
+56 view tokens by the same names, so a drawing made for its plugins carries
+over, and three of ours. The default theme's dark values are the Paper file's.
 
 - Views name tokens and never a raw color, so every theme reaches every view.
+- A theme may leave any token out. A missing token takes the value of the
+  token it falls back to (`themeFallbacks`), then the default theme's. A theme
+  with one variant shows it in both appearances. So adding a token never
+  breaks a theme someone wrote, as long as the token has a fallback or a value
+  in the default theme, which a test holds.
+- `themes.resolve` returns a value for every token, font and radius of one
+  theme in one appearance. Clients draw with that and hold no fallback logic.
+- Elevation is three named levels a node asks for (`raised`, `floating`,
+  `overlay`). The app owns their shadows; a theme does not set them yet.
 - A theme may set a background image or color for the window, the sidebar and
-  the thread area.
+  the thread area. Not built yet.
 - The user picks one theme for light and one for dark, or pins one. That
   choice is a setting (`themes.selected`), so an agent can change it with a command.
 - Code and diff colors are a token group of their own, added with those views.
@@ -1401,6 +1413,9 @@ Instances belong to a space, so Personal and Work keep separate sign-ins.
 - **The composer's menus** are assembled, not hard-coded: `/` offers Unblock's
   commands, the agent's commands and its skills; `@` offers threads, machines,
   models, projects and files; `#` offers pull requests.
+- **Prompt suggestions are off** until a client shows them: the host turns
+  off upstream's `promptSuggestionsEnabled`, which asks the agent to predict
+  the next prompt after every completed turn and spends the user's tokens.
 
 ## Projects
 
@@ -3205,7 +3220,7 @@ unblock/
 │   ├── effect-acp/       Agent Client Protocol in Effect (ported)
 │   └── testing/          in-memory kernel, extension harness, fake provider
 ├── extensions/           built in, same SDK as everyone else
-│   ├── themes/           the default theme and the `themes.list` command
+│   ├── themes/           the default theme, `themes.list` and `themes.resolve`
 │   ├── shell/            the window: sidebar, title bar, pages, right panel
 │   ├── threads/          orchestration as commands, streams and tools; its views
 │   ├── agent-*/          one per agent: claude, codex, acp

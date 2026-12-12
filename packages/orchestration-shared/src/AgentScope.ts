@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/shared/src/AgentScope.ts
-// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration-shared/LICENSE-T3CODE.
 
 import * as Context from "effect/Context";
@@ -26,6 +26,12 @@ export interface AgentScopeShape {
    * descendants outside its process group. Preserves systemd OOM diagnosis.
    */
   readonly stop: (unit: string) => Effect.Effect<void>;
+  /**
+   * Windows has no scope to launch into: once the agent is running, this puts it in a job
+   * object that `stop` ends, so background work whose shell has exited ends with it.
+   * Elsewhere the scope already holds the agent.
+   */
+  readonly hold: (unit: string, pid: number) => Effect.Effect<void>;
   /**
    * SIGKILLs every process in the thread's own scope, which works even while
    * the kernel throttles them. Shared scopes serve other threads and are never
@@ -60,7 +66,7 @@ export interface AgentControlGroups {
 export interface AgentScopeCommand {
   readonly command: string;
   readonly args: ReadonlyArray<string>;
-  /** The systemd scope the command runs in, for `stop`. */
+  /** The systemd scope the command runs in, or the Windows job it is held in, for `stop`. */
   readonly unit?: string | undefined;
   /** The POSIX shell that runs the launch script; hosts without /bin/sh resolve another. */
   readonly shell?: string | undefined;
@@ -71,6 +77,7 @@ export const AgentScope = Context.Reference<AgentScopeShape>("@unblock/orchestra
     wrap: ({ command, args }) => Effect.succeed({ command, args }),
     oomKilled: () => Effect.succeed(false),
     stop: () => Effect.void,
+    hold: () => Effect.void,
     kill: () => Effect.succeed(false),
     controlGroups: Effect.undefined,
     clear: () => Effect.void,

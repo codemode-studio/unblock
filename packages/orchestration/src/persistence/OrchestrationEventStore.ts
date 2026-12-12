@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/persistence/OrchestrationEventStore.ts
-// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
 import {
@@ -218,6 +218,7 @@ function metadataForV2Event(event: OrchestrationV2DomainEvent): Record<string, u
       ? {}
       : { providerInstanceId: event.providerInstanceId }),
     ...(event.rawEventId === undefined ? {} : { rawEventId: event.rawEventId }),
+    ...(event.cleanup === undefined ? {} : { cleanup: event.cleanup }),
   };
 }
 
@@ -240,6 +241,7 @@ const rowToV2StoredEvent = Effect.fnUntraced(function* (row: ApplicationEventRow
       ? {}
       : { providerInstanceId: values.providerInstanceId }),
     ...(values.rawEventId === undefined ? {} : { rawEventId: values.rawEventId }),
+    ...(values.cleanup === undefined ? {} : { cleanup: values.cleanup }),
   });
   const { sequence, commandId } = yield* decodeV2StoredEventHeader({
     sequence: row.sequence,
@@ -478,7 +480,8 @@ const makeEventStore = Effect.gen(function* () {
               : encoded.type === "turn-item.updated" && encoded.payload.type === "subagent"
                 ? encoded.payload
                 : undefined;
-          const promptKey = subagent === undefined ? undefined : `${event.type}:${subagent.id}`;
+          const promptKey =
+            subagent === undefined ? undefined : `${event.threadId}:${event.type}:${subagent.id}`;
           const hint = promptKey === undefined ? undefined : promptHints.get(promptKey);
           const payloadJson = yield* encodeJson(encoded.payload);
           // Deduplicate repeated progress prompts via anchor rows; pruning keeps anchors that retained rows reference.
@@ -487,6 +490,8 @@ const makeEventStore = Effect.gen(function* () {
               ? sql`CASE WHEN EXISTS (
                   SELECT 1 FROM orchestration_events
                   WHERE sequence = ${hint}
+                    AND aggregate_kind = 'thread'
+                    AND stream_id = ${event.threadId}
                     AND json_type(payload_json, '$.promptSequence') IS NULL
                     AND json_extract(payload_json, '$.prompt') = ${subagent.prompt}
                 ) THEN json_set(${payloadJson}, '$.prompt', '', '$.promptSequence', CAST(${hint} AS INTEGER))

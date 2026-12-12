@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/checkpointing/CheckpointDiffQuery.ts
-// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
 import {
@@ -37,6 +37,7 @@ import {
   type CheckpointServiceError,
 } from "./Errors.ts";
 import * as CheckpointStore from "./CheckpointStore.ts";
+import { collapseBinaryFormatPatches } from "../vcs/binaryFormatDiff.ts";
 import { isGitImport, parseTurnDiffFilesFromNumstat, type TurnDiffFileSummary } from "./Diffs.ts";
 
 // Windows limits a command line to 32,767 characters. Leave room for the rest of git's arguments.
@@ -164,7 +165,7 @@ export const make = Effect.gen(function* () {
     let diff = "";
     let remainingBytes = maxBytes;
     for (const filePaths of pathBatches) {
-      const patch = yield* checkpointStore
+      const rawPatch = yield* checkpointStore
         .diffCheckpoints({
           ...comparison,
           ...(filePaths === undefined ? {} : { filePaths }),
@@ -172,9 +173,10 @@ export const make = Effect.gen(function* () {
           maxOutputBytes: remainingBytes + 1,
         })
         .pipe(Effect.withSpan("checkpoint.turnDiff.diffCheckpoints"));
+      const patch = collapseBinaryFormatPatches(rawPatch);
       const patchBytes = Buffer.byteLength(patch);
       diff += patch;
-      if (patchBytes > remainingBytes) {
+      if (Buffer.byteLength(rawPatch) > remainingBytes) {
         // Reserve marker space only on overflow, which may trim an earlier batch.
         // Streaming decode drops an incomplete final UTF-8 character at the byte boundary.
         diff =
@@ -279,10 +281,11 @@ export const make = Effect.gen(function* () {
 
       const projection = yield* threads.getCheckpointContext(input.threadId).pipe(
         Effect.mapError(
-          () =>
+          (cause) =>
             new CheckpointThreadNotFoundError({
               operation,
               threadId: input.threadId,
+              cause,
             }),
         ),
         Effect.withSpan("checkpoint.turnDiff.lookupContext"),

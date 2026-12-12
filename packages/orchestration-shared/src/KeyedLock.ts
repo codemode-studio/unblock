@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/shared/src/KeyedLock.ts
-// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration-shared/LICENSE-T3CODE.
 
 import * as Effect from "effect/Effect";
@@ -7,6 +7,8 @@ import * as FiberSet from "effect/FiberSet";
 import * as Ref from "effect/Ref";
 import type * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
+
+import { Quiescence } from "./Quiescence.ts";
 
 export interface KeyedLock<Key> {
   readonly withLock: <A, E, R>(key: Key, effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
@@ -81,10 +83,21 @@ export const makeRunner = Effect.fn("KeyedLock.makeRunner")(function* <Key>(): E
 > {
   const lock = yield* make<Key>();
   const fibers = yield* FiberSet.make<void, never>();
+  const quiescence = yield* Quiescence;
   return {
     run: (key, effect) =>
-      FiberSet.run(fibers, lock.withLock(key, effect), { startImmediately: true }).pipe(
-        Effect.asVoid,
-      ),
+      Effect.suspend(() => {
+        const release = quiescence.enqueue();
+        return FiberSet.run(
+          fibers,
+          quiescence
+            .busy(Effect.sync(release).pipe(Effect.andThen(lock.withLock(key, effect))))
+            .pipe(Effect.ensuring(Effect.sync(release))),
+          { startImmediately: true },
+        ).pipe(
+          Effect.onInterrupt(() => Effect.sync(release)),
+          Effect.asVoid,
+        );
+      }),
   } satisfies KeyedRunner<Key>;
 });

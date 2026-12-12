@@ -1,0 +1,229 @@
+# Designing Unblock
+
+Read this before you draw anything that is Unblock's window or shows it: a view in an extension, a feature crate in the app, a screen in the Paper file "Unblock", or an HTML prototype of a screen. It holds the judgment and the decisions already made. Exact measurements live in Paper and token values live in code; this file says where, and what to do when they are silent.
+
+Every rule here is written so it can be checked against a screenshot. When you add one, write it the same way: "A thread row is one line" can be checked, "keep the sidebar clean" cannot.
+
+## Scope
+
+- **Covered:** the desktop and web app's window, every view an extension draws in it, the Paper screens, and prototypes of them.
+- **Not covered:** the phone app, which has its own screens (the tokens, icons and words below still apply to it); the app icon, which has its own projects and script in `assets/app-icons/`; the Cover and Showcase pages in Paper, which are announcements; documents and reports about the project.
+- **One appearance is designed:** dark. Light is a `light` variant of a theme, with a value for each token it changes. Never design light screen by screen.
+
+## Who uses it, and for what
+
+A person who works through coding agents, with several threads running at once across projects and machines. They look at the window to answer three questions, in this order: what needs me, what is running, what finished. Then they read one thread closely.
+
+- The sidebar answers the three questions without a click. A state that matters is visible on the row, as an icon.
+- The thread is for reading: one column, and nothing beside it unless the user opened it.
+- The second user is an agent. Every part of the window is a view an agent can be asked to change, so a part is small, has one job, and is built only from the view contract's nodes and tokens.
+
+## Where the truth lives
+
+| What                                | Where                                                                                           |
+| ----------------------------------- | ----------------------------------------------------------------------------------------------- |
+| Token names, fallbacks and types    | `packages/contracts/src/theme.ts`                                                               |
+| The default dark values             | `extensions/themes/src/dark.ts`, equal to the Paper file's tokens                               |
+| Components and exact measurements   | Paper, Components page: Foundations, Sidebar, Thread, Right panel, Bots, Pages                  |
+| Screens                             | Paper pages Threads, Bots, Inbox, Automations, Machines, Extensions, Spaces                     |
+| Icons                               | Paper, Foundations › Icons; brand files in `assets/brands/`; agent files in `assets/providers/` |
+| How views, slots and themes work    | `ARCHITECTURE.md`, Views and Themes                                                             |
+| Judgment, decisions, what to refuse | this file                                                                                       |
+
+When two of them disagree:
+
+1. A decision in this file wins over an older artboard. Say which artboard is stale.
+2. Paper wins over this file on a measurement.
+3. The code's tokens and Paper's tokens must be equal. When they are not, stop and report it; never pick one.
+
+When all of them are silent, follow the references in this order: T3 Code for how threads, the composer, pickers, trackers and machines behave; OpenCode's desktop app for the raised component style and the dark sidebar beside a raised panel; Monocode for the look of pages. Then show options before building, and wait for the pick.
+
+## Foundations
+
+### Color
+
+A view names a token and never a literal color. A token is a string such as `"surface-1"`; Paper's name for it adds a `--color-` prefix (`--color-surface-1`). The names are opencode-rune's, so a drawing made for its plugins names the same colors here.
+
+| Token                                                                              | Dark                                       | Use                                                                                                                    |
+| ---------------------------------------------------------------------------------- | ------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------- |
+| `bg-weak`                                                                          | `#080808`                                  | The window and the sidebar; the track of a segmented control                                                           |
+| `bg-base`                                                                          | `#161616`                                  | The raised panel that holds a thread or a page; an input                                                               |
+| `surface-1`                                                                        | `#242424`                                  | A card, a raised row                                                                                                   |
+| `surface-2`                                                                        | `#2E2E2E`                                  | The selected segment of a segmented control                                                                            |
+| `surface-3`                                                                        | `#3A3A3A`                                  | A control's track                                                                                                      |
+| `surface-4`                                                                        | `#5C5C5C`                                  | The strongest fill a control uses                                                                                      |
+| `surface-hover`                                                                    | `#FFFFFF0F`                                | A row or control under the pointer; a neutral button's fill                                                            |
+| `surface-press`                                                                    | `#FFFFFF1A`                                | A row or control being pressed                                                                                         |
+| `surface-inverse`                                                                  | `#DBDBDB`                                  | The primary button's fill                                                                                              |
+| `surface-floating`                                                                 | `#1C1C1C`                                  | A menu, a popover, a hover card                                                                                        |
+| `text-strong`                                                                      | `#FAFAFA`                                  | Titles, body, a row's title                                                                                            |
+| `text-weak`                                                                        | `#AEAEAE`                                  | A second line, meta, an icon at rest                                                                                   |
+| `text-weaker`                                                                      | `#808080`                                  | A section label, a count, an age, a placeholder                                                                        |
+| `text-interactive`                                                                 | `#A2BCFF`                                  | Accent text and icons: a browse title's phrase, a working run's spinner and time, an unread dot, a link's access label |
+| `text-on-inverse`                                                                  | `#161616`                                  | The primary button's label and icon                                                                                    |
+| `text-on-accent`                                                                   | `#FFFFFF`                                  | Text on an `accent` fill                                                                                               |
+| `icon-weaker`                                                                      | `#5C5C5C`                                  | The faintest icons                                                                                                     |
+| `border-weak`                                                                      | `#FFFFFF14`                                | The rule under a header and between rows of one group                                                                  |
+| `border-base`                                                                      | `#FFFFFF1A`                                | An outline at rest                                                                                                     |
+| `border-strong`                                                                    | `#FFFFFF33`                                | An outline that must be seen                                                                                           |
+| `border-focus`                                                                     | `#A2BCFF`                                  | The keyboard focus ring                                                                                                |
+| `accent`                                                                           | `#3B5CF6`                                  | Accent fills: a switch that is on, a count badge, the dot on Update                                                    |
+| `status-success`                                                                   | `#6BD586`                                  | Passed, a route in use                                                                                                 |
+| `status-warning`                                                                   | `#F2CF76`                                  | Needs you, Full access, Modified, an expired link                                                                      |
+| `status-danger`                                                                    | `#F17471`                                  | Failed, Delete                                                                                                         |
+| `status-info`                                                                      | `#7698FD`                                  | Not used on any screen yet; ask before giving it a meaning                                                             |
+| `status-success-bg`, `-warning-bg`, `-danger-bg`, `-info-bg`                       | `#14361D`, `#4B4025`, `#461516`, `#021945` | A tinted background behind a status message                                                                            |
+| `avatar-orange`, `-yellow`, `-cyan`, `-green`, `-red`, `-pink`, `-blue`, `-purple` | in `dark.ts`                               | The tile of a project, a bot or a space, picked from its name                                                          |
+| `avatar-text`                                                                      | `#FFFFFF`                                  | The letter on a tile                                                                                                   |
+| `scrim`                                                                            | `#00000099`                                | Behind a dialog                                                                                                        |
+
+- **`accent` is a fill, never text.** Accent text and icons are `text-interactive`.
+- **19 more names fall back to one of these**, listed in `themeFallbacks`: `icon-base` is `text-weak`, `text-muted` is `text-weak`, `surface-selected` is `surface-press`, the `markdown-*` names follow the text scale. Use the name that says what the thing is (`icon-base` for an icon at rest), so a theme that sets it reaches your view.
+- A theme may leave any token out and holds a dark variant, a light variant or both. A view draws with the resolved theme, which has a value for every token (`themes.resolve`).
+- Color carries state or an action and nothing else. The only decorative color is the tile of a project, a bot or a space.
+- `status-warning` on a row means the user must act. Never use it for emphasis.
+- Paper holds tokens the contract does not have: `--color-agent-*`, `--color-brand`, the text sizes and weights, the spacing steps and `--container-session`. A view that needs one adds it to the contract and the default theme first. Never write its value into a view.
+
+### Type
+
+Inter for everything. IBM Plex Mono only for a reference, a branch, a path, a command or code, and only for that word, not its sentence.
+
+| Role                   | Size / line  | Weight                    | Color                                                             |
+| ---------------------- | ------------ | ------------------------- | ----------------------------------------------------------------- |
+| Browse title           | 26 / 32      | 600                       | `text-strong`, one phrase in `text-interactive`; tracking -0.02em |
+| Detail title           | 19 / 25      | 600                       | `text-strong`; tracking -0.01em                                   |
+| Page title, card title | 14 / 18      | 500                       | `text-strong`                                                     |
+| Body, thread row       | 14 / 22      | 400                       | `text-strong`                                                     |
+| Controls, menus        | 13 / 16      | 400, a button's label 500 | `text-strong`                                                     |
+| Section label          | 12 / 16      | 500                       | `text-weaker`                                                     |
+| Meta                   | 12 / 16      | 400                       | `text-weak`                                                       |
+| References, code       | 12 / 16 mono | 400                       | `text-weak`                                                       |
+
+- These are the only sizes, plus 11 / 14 for a count inside a tab. Nothing is smaller than 11.
+- Everything is sentence case, section labels included. No all-caps labels.
+- A title that does not fit is cut with an ellipsis on one line. It never wraps a row to two lines and never shrinks.
+
+### Space, shape and elevation
+
+- **Space** is a 4px base: 4, 8, 12, 16, 24, 32.
+- **Radius** tokens: `xs` 2, `sm` 4, `md` 6, `lg` 8, `xl` 10, `panel` 12. A segment is 6, a button 8, a card and a panel 12.
+- **Elevation** has three levels a view can ask for by name, `raised`, `floating` and `overlay`, and the app owns their shadows; an input draws its own inset. Paper has no overlay yet. Each is a half-pixel top highlight (`#FFFFFF0F`, offset -0.5px), a half-pixel ring (`#FFFFFF29`), and a shadow:
+
+  | Level    | For                          | Fill                           | Shadow                                            |
+  | -------- | ---------------------------- | ------------------------------ | ------------------------------------------------- |
+  | Inset    | Inputs                       | `bg-base`                      | Inside: 0 1 2 `#00000066`                         |
+  | Raised   | Cards, rows, panels          | `surface-1`, a panel `bg-base` | 0 1 2 and 0 2 4, each `#0000004D`                 |
+  | Floating | Menus, popovers, hover cards | `surface-floating`             | Raised, plus 0 8 16 and 0 16 32, each `#0000004D` |
+
+- The ring is a region's edge. Regions are not separated by drawn borders, and the sidebar has no dividers.
+- A surface is earned by being a thing the user opens, moves or selects. Don't box a group that spacing and a section label already separate.
+
+### Buttons
+
+- **Primary:** fill `surface-inverse`, label and icon `text-on-inverse`. It is the one creating action of a page ("New automation", "Pair") or of a box ("Create", "Build"). A header has at most one.
+- **Neutral:** fill `surface-hover`, label `text-strong`, with the ring. Everything else that needs to look like a button.
+- **Icon button:** a square neutral button, the icon in `icon-base`. The "⋯" button has no fill.
+- A button is 32 high alone and 28 high inside a 48px header or the titlebar.
+- A split button keeps its most likely action on the face and the rest in its menu ("Start thread" holds Fix it, Plan a fix, Ask a question).
+
+## The window
+
+- A dark sidebar on `bg-weak`, 280 wide, beside one raised panel on `bg-base` with radius 12. A right panel, when open, is a second raised panel.
+- The sidebar's titlebar and a page's header are both 48 high and sit on one line.
+- A thread's column is at most 744 wide. A browse page's content is at most 980 wide, centered, 36 from the top. A list and detail page puts a 440 list on the left.
+- The right panel holds surfaces: Browser, Terminal, Files, Diff, Pull request, Linked items, Device, Side chat, Computer. Code changes are read there, never as a card in the thread.
+- With the sidebar hidden, its toggle shows at the left of the page header, after the traffic lights.
+
+## Sidebar
+
+Copy the artboard "Sidebar · one line" on the Components page, then mark the open thread, bot or page as selected. Every screen shows the same sidebar.
+
+- **Titlebar:** traffic lights, the sidebar toggle, then at the right a search icon and the new-thread button (a light square with a square-and-pen icon), each 28. Search is an icon, not an input.
+- **Navigation:** Inbox, Automations, Machines, each 30 high, with a count badge when it has one.
+- **Bots:** rows when expanded (a 22 avatar, the name, a status icon), a stack of avatars when collapsed. Always visible.
+- **Sections:** Active, Working, Snoozed, Settled, in that order, each with a count. Snoozed (moon) and Settled (check in a circle) collapse to one line at the bottom.
+- **A thread row** is one line, 32 high: a 14 project tile, the title, then at the right either the needs-you icon, a spinner with the run's time, or the thread's age. Grouped by project instead, a project header (tile, name, "+") lists rows that lead with the agent's icon, and there is no Working section.
+- **Needs you is an icon on the row.** It is never its own section.
+- **A thread group** is a faintly filled card in the list: a header (stack icon, name, its most urgent status, count, chevron) over one-line rows. Collapsed, it is the header alone. A thread stays in its group while it works.
+- **Hovering a row** opens a floating card: title, repository, machine, branch, worktree, model, then linked pull requests.
+- **Footer:** the spaces' avatars at the left (avatars only, even with one space; a space that needs you carries a dot), then Usage; Update at the far right. Settings lives in the spaces menu.
+
+## Thread
+
+- **Header:** the title, then at the right "⋯" for the thread's options, a thread-details icon, and the right-panel toggle. Details open in a popover from the header. The header never repeats the thread's machine.
+- **Composer:** a compact model picker with the agent's icon, an access picker, and a send button that is a rounded square. No Build or Plan modes and no microphone.
+- **Model picker:** a rail of agents with Favorites (a star) first, a model list, and a segmented Low, Medium, High, Max effort control in the footer. ⌘1 to ⌘9 belong to favorites.
+- **Access picker:** Ask for approval, Accept edits, Approve for me, Full access. Full access is in `status-warning`.
+- **Turns rail:** on the right edge of the transcript, one bar of the same size per message, the turns in view brighter with a thin accent line beside them.
+- **Rich content** renders in the thread: the user's images, prototype previews with labelled options and one selected, simulator screenshots.
+- **A change to Unblock itself** is asked for in an ordinary thread and ends with a change card: the extension's name, lines added and removed, a Live badge, a view-code icon, Before and After of the real part, and Undo and Keep. The change is already live while the user decides. There is no "Change with agent" menu anywhere.
+- **A bot's chat** is a chat, not a coding transcript: bubbles on both sides, images and pages rendered, no tool calls or terminal output. Another bot it messaged shows as a small note, and a thread it started as a card that opens the thread.
+
+## Pages
+
+- **Page header:** 48 high. An icon, the title, then a count or segmented tabs, and at the right at most one primary button. No chevrons and no subtitle.
+- **Browse page** (Extensions, New automation): a browse title with one accent phrase, a describe box with the sparkle and a primary button, then pill category tabs. No idea chips, no search or filter row, no subtitle.
+- **Card:** radius 12, a 26 icon tile, a card title, a muted description of at most two lines, and a footer row with a rule above it.
+- **List row:** a bare 16 icon, a title, a second line, and a status line. The selected row is raised.
+- **Detail:** a detail title with its actions at the right, segmented tabs, then labelled groups of rows, each row a 16 icon, a name and its value at the right.
+- **Inbox** is a feed from integrations (issues, pull requests, mentions), never agents' questions, which stay on their threads. A row shows the source's icon, its reference, the title, a reason chip, and "In a thread" when it is being worked on.
+- **Automations:** a row has a trigger icon, a name, a "when · where" line, the last run's status and a switch. Detail has Settings and Runs; Runs shows a red dot after a failure.
+- **Machines:** List and Map tabs and a "Pair" button. Every machine card and device row has a "⋯" menu, so the list can do what the map does. A selection's details float in a card beside the selected machine or link, and the map fills the page. "Relink" appears only on an expired link, in `status-warning`.
+- **Extensions:** compact one-line cards in sections, with a switch or Install. Installed has three tiers: Always on (no switch; a changed one shows "Modified" in `status-warning` and "Reset to original"), Built in (a switch), Added by you (a switch and a "⋯" menu).
+- **A bot** is managed from one screen: the chat and an inspector. There is no bot home page, no description, and the inspector does not show the model.
+
+## Icons
+
+- Reuse a path from Foundations › Icons. Draw a new icon only when none fits, in the same 16px box and line weight, and add it to that sheet.
+- Prefer an icon to status text: the agent's logo for a model, a status icon for a state.
+- **Status:** needs you is a filled `status-warning` circle with an exclamation mark; working is a spinner; watching an eye; scheduled a clock; passed a `status-success` check in a circle; failed a `status-danger` exclamation in a circle.
+- **Meaning is fixed:** the sparkle is an agent action (in `text-interactive` inside a describe box, plain elsewhere); the lightning bolt is Automations and nothing else; the moon is Snooze; the clock is a schedule.
+- A brand or an agent is its real file from `assets/`. Never draw a stand-in, and never recolor one.
+
+## Words
+
+- **The vocabulary:** thread, run, bot, machine, space, extension, settled. Not session, environment, profile or archived. A thread is settled or deleted; there is no archive.
+- A control is named for what it does: "Copy to Clipboard", "Start thread", "Pair", "Relink", "Reset to original".
+- Before adding helper text, a subtitle, a tooltip or a toast, change the UI until the labels say it. Explanatory text is for a cost the user cannot undo, a step they must do first, or a format an input requires.
+- No counter in front of a heading or a label. Number only the steps of a process.
+- Ages and durations are short: 12m, 2h, 1d, 1h 52m.
+- The command in copy is `un`.
+
+## Example data
+
+- Projects are personal ones only: unblock, monodrive, vorea, fsearch, bot-box, configs. Never a work project's name.
+- Bots are Chief of Staff, Shipwright, Courier and Radar. Machines are named like `donnes-pc` and `bot-box`.
+- Use data the feature can really show: a real branch name, a real reference (`donnes/vorea #48`, `UNB-21`), a plausible time. Never invent a state the product does not have.
+
+## Refuse these
+
+Each was tried and rejected. When a design reaches for one, rework the part so it is not needed.
+
+- A thread row of two or three lines.
+- A "Needs you" or "Recent" section in the sidebar.
+- A search input, a machine list, a settings gear or dividers in the sidebar.
+- A bare pencil as the new-thread icon.
+- The space switcher in the titlebar, or a space's name beside its avatar.
+- Thread groups drawn as a tree or as lineage.
+- A diff card inside a thread.
+- Turn-rail bars of varying width.
+- A "Change with agent" menu, button or special mode.
+- Extensions shown as a settings list.
+- A subtitle, idea chips or a search and filter row on a browse page.
+- A selection's details pinned to a corner of the map or placed between two machines.
+- A mocked terminal standing in for a bot's computer; show its real desktop.
+- Status written as text where an icon exists.
+- A drawn stand-in for a brand or agent icon.
+- A circle for the send button.
+- An example about a shop checkout or any invented company; the showcase is Unblock building itself.
+
+## How to work
+
+- **In Paper:** use the file's tokens as CSS variables, put a new component on the Components artboard for the place it lives, and copy an existing part before drawing one. Screens are 1440 by 900.
+- **In a prototype:** keep the surrounding app recognizable by building on the real sidebar and frame. Show labelled options side by side when the direction is not settled here.
+- **In a view:** name tokens and node properties only. A need the contract lacks becomes a token, a slot or a reusable node in `packages/contracts`, and Paper gets the same token.
+- **Before handing back:** look at the result at full size. Check that a long title is cut and does not wrap, that icons and trailing items share a vertical line across rows, that every string you added is needed, and that nothing in "Refuse these" came back.
+
+## Changing this file
+
+A correction goes to the narrowest place that can enforce it: a value becomes a token in the contract, the theme and Paper; the shape of a part goes on the Components page; a judgment goes here, as a statement a screenshot can confirm or refute. Rewrite the rule that changed and delete what it replaced. This file holds what is decided, not how it was decided.

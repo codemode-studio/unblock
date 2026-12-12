@@ -55,6 +55,8 @@ export interface ScriptedTurn {
   readonly mcp: McpProviderSessionConfig | undefined;
   /** The instructions a real agent would be given beside its prompt. */
   readonly instructions: string;
+  /** Whether the agent would be asked to suggest the next prompt once the turn completes. */
+  readonly promptSuggestions: boolean;
   readonly providerTurnId: ProviderTurnId;
   readonly emit: (event: AdapterEvent) => Effect.Effect<void>;
   readonly assistantText: (input: {
@@ -170,6 +172,7 @@ export const make = Effect.fn("ScriptedProvider.make")(function* (options: {
         const scriptTurn = (
           turn: TurnInput,
           mcp: McpProviderSessionConfig | undefined,
+          promptSuggestions: boolean,
         ): ScriptedTurn => {
           const providerTurnId = providerTurnIdOf(turn);
           let ordinal = 0;
@@ -236,6 +239,7 @@ export const make = Effect.fn("ScriptedProvider.make")(function* (options: {
               buildRuntimeInstructions({ harness: "Scripted agent", pullRequestLinking: false }),
               unblockOrchestrationSystemPrompt(mcp !== undefined, false, false)?.trim() ?? "",
             ].join("\n\n"),
+            promptSuggestions,
             providerTurnId,
             emit,
             assistantText: ({ itemId, text, completed }) =>
@@ -419,7 +423,14 @@ export const make = Effect.fn("ScriptedProvider.make")(function* (options: {
             Effect.gen(function* () {
               running.set(providerTurnIdOf(turn), turn);
               yield* turnUpdated(turn, "running");
-              yield* Queue.offer(turns, scriptTurn(turn, yield* mcpSessions.read(turn.threadId)));
+              yield* Queue.offer(
+                turns,
+                scriptTurn(
+                  turn,
+                  yield* mcpSessions.read(turn.threadId),
+                  yield* input.promptSuggestions ?? Effect.succeed(false),
+                ),
+              );
             }),
           steerTurn: (steer) => Queue.offer(steers, steer).pipe(Effect.asVoid),
           interruptTurn: ({ providerTurnId }) =>

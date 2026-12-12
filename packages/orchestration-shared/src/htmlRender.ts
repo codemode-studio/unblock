@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/shared/src/htmlRender.ts
-// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration-shared/LICENSE-T3CODE.
 
 import {
@@ -10,6 +10,7 @@ import {
 } from "./themePalettes.ts";
 import { GENERIC_MIME_TYPES } from "./image.ts";
 import { EVENT_CODE_SHORTCUT_KEYS } from "./keybindings.ts";
+import { graphemeCutIndex } from "./String.ts";
 
 export const HTML_RENDER_TOOL_NAME = "html_render";
 export const HTML_RENDER_MIN_HEIGHT = 80;
@@ -358,10 +359,14 @@ function isHtmlRenderImageSource(src: string): boolean {
 function readHtmlRenderImage(src: unknown, name: unknown): HtmlRenderImage | undefined {
   if (typeof src !== "string" || !isHtmlRenderImageSource(src)) return undefined;
   const trimmed = typeof name === "string" ? name.trim() : "";
-  // The page sends any alt text; never end the label on half an emoji.
-  const last = trimmed.charCodeAt(HTML_RENDER_MAX_TITLE_LENGTH - 1);
-  const end = HTML_RENDER_MAX_TITLE_LENGTH - (last >= 0xd800 && last <= 0xdbff ? 1 : 0);
-  const label = trimmed.slice(0, end);
+  // The page sends any alt text; never end the label inside a grapheme cluster.
+  const characters = Array.from(trimmed);
+  let end = 0;
+  for (let units = 0; end < characters.length; end++) {
+    units += characters[end]!.length;
+    if (units > HTML_RENDER_MAX_TITLE_LENGTH) break;
+  }
+  const label = characters.slice(0, graphemeCutIndex(characters, end)).join("");
   return { src, name: label || "Image" };
 }
 

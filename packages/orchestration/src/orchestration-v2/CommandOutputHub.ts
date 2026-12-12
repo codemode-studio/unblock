@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/orchestration-v2/CommandOutputHub.ts
-// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
 import {
@@ -189,13 +189,16 @@ export const make = Effect.gen(function* () {
         let snapshotOutput: string | undefined;
         let lost: Cause.Cause<unknown> | undefined;
         let settled: Extract<OrchestrationV2TurnItem, { type: "command_execution" }> | undefined;
-        const observe = (item: OrchestrationV2TurnItem | undefined) =>
+        let streamObserved = false;
+        const observe = (item: OrchestrationV2TurnItem | undefined, fromStream = false) =>
           Effect.suspend(() => {
             if (item === undefined || item.type !== "command_execution") return Effect.void;
             if (!isOrchestrationV2WorkActive(item.status)) {
               settled = item;
+              if (fromStream) streamObserved = true;
             } else if (item.output !== undefined && item.output !== snapshotOutput) {
               snapshotOutput = item.output;
+              if (fromStream) streamObserved = true;
             } else {
               return Effect.void;
             }
@@ -212,7 +215,7 @@ export const make = Effect.gen(function* () {
           .pipe(
             Stream.runForEach((stored) =>
               stored.event.type === "turn-item.updated" && stored.event.payload.id === target.itemId
-                ? observe(stored.event.payload)
+                ? observe(stored.event.payload, true)
                 : Effect.void,
             ),
             // A lost event stream cannot settle the row; end with an error.
@@ -231,7 +234,9 @@ export const make = Effect.gen(function* () {
             message: "No such command.",
           });
         }
-        yield* observe(item);
+        if (!streamObserved) {
+          yield* observe(item);
+        }
         yield* Queue.offer(wake, undefined);
 
         let lastFrameAt: number | undefined;

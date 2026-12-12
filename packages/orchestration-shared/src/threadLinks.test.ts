@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/shared/src/threadLinks.test.ts
-// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration-shared/LICENSE-T3CODE.
 
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -321,6 +321,12 @@ describe("hosted thread links", () => {
           "https://app.unblock.invalid/threads/there/t1?prompt=go",
           "https://app.unblock.invalid/threads/local/task.foo?prompt=go",
           "https://app.unblock.invalid/threads/local/task.foo/extra",
+          "https://app.unblock.invalid/threads/local/mcp:launch:1234",
+          "https://app.unblock.invalid/threads/there/t1+extra https://app.unblock.invalid/threads/there/t1&a=1",
+          "https://app.unblock.invalid/threads/there/t1;v=2 https://app.unblock.invalid/threads/there/t1!v2",
+          "[https://app.unblock.invalid/threads/there/t1] https://app.unblock.invalid/threads/there/t1。",
+          'https://app.unblock.invalid/threads/there/t1&amp; https://app.unblock.invalid/threads/there/t1<a title="https://app.unblock.invalid/threads/there/t1">x</a>',
+          "“https://app.unblock.invalid/threads/there/t1” https://app.unblock.invalid/threads/there/t1’s https://app.unblock.invalid/threads/there/t1… https://app.unblock.invalid/threads/there/t1🎉",
         ].join("\n"),
         local,
         title,
@@ -338,6 +344,12 @@ describe("hosted thread links", () => {
         "https://app.unblock.invalid/threads/there/t1?prompt=go",
         "https://app.unblock.invalid/threads/local/task.foo?prompt=go",
         "https://app.unblock.invalid/threads/local/task.foo/extra",
+        "https://app.unblock.invalid/threads/local/mcp:launch:1234",
+        "https://app.unblock.invalid/threads/there/t1+extra https://app.unblock.invalid/threads/there/t1&a=1",
+        "https://app.unblock.invalid/threads/there/t1;v=2 https://app.unblock.invalid/threads/there/t1!v2",
+        "[[There](un-thread://v2/there/t1)] [There](un-thread://v2/there/t1)。",
+        '[There](un-thread://v2/there/t1)&amp; [There](un-thread://v2/there/t1)<a title="https://app.unblock.invalid/threads/there/t1">x</a>',
+        "“[There](un-thread://v2/there/t1)” [There](un-thread://v2/there/t1)’s [There](un-thread://v2/there/t1)… [There](un-thread://v2/there/t1)🎉",
       ].join("\n"),
     );
     expect(
@@ -348,6 +360,9 @@ describe("hosted thread links", () => {
     ]);
     expect(threadLinkRefs("https://app.unblock.invalid/threads/local/task.foo", local)).toEqual([
       ref("local", "task.foo"),
+    ]);
+    expect(threadLinkRefs("|a|\n|-|\n|https://app.unblock.invalid/threads/local/t1|", local)).toEqual([
+      ref("local", "t1"),
     ]);
     expect(threadLinkRefs("https://app.unblock.invalid/threads/local/task.foo?prompt=go", local)).toEqual(
       [],

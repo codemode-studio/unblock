@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/shared/src/logging.rotation.test.ts
-// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration-shared/LICENSE-T3CODE.
 
 // @effect-diagnostics nodeBuiltinImport:off
@@ -104,6 +104,28 @@ effectIt.layer(NodeServices.layer)("log rotation recovery", (it) => {
         expect(yield* fs.readFileString(`${filePath}.1`)).toBe(active ? "active" : "staged");
         if (active) expect(yield* fs.readFileString(`${filePath}.2`)).toBe("staged");
         if (backup) expect(yield* fs.readFileString(`${filePath}.3`)).toBe("backup");
+      }),
+  );
+
+  it.effect.each(modes.map((mode) => ({ mode })))(
+    "$mode sink rotates past a directory in the oldest backup slot",
+    ({ mode }) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const directory = yield* fs.makeTempDirectoryScoped();
+        const filePath = path.join(directory, "provider.log");
+        yield* fs.writeFileString(filePath, "active");
+        yield* fs.writeFileString(`${filePath}.1`, "one");
+        yield* fs.makeDirectory(`${filePath}.2`);
+        yield* fs.writeFileString(path.join(`${filePath}.2`, "stray.txt"), "x");
+
+        const sink = yield* openSink(mode, filePath, 4, 2);
+        yield* sink.write("next");
+
+        expect(yield* fs.readFileString(filePath)).toBe("next");
+        expect(yield* fs.readFileString(`${filePath}.1`)).toBe("active");
+        expect(yield* fs.readFileString(`${filePath}.2`)).toBe("one");
       }),
   );
 });

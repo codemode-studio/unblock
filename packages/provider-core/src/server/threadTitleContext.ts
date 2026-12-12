@@ -1,8 +1,13 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/provider-core/src/server/threadTitleContext.ts
-// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/provider-core/LICENSE-T3CODE.
 
-import type { ChatAttachment } from "@unblock/orchestration-contracts";
+import {
+  type ChatAttachment,
+  isCompactionCommandMessage,
+  type OrchestrationV2Actor,
+  type OrchestrationV2CreationSource,
+} from "@unblock/orchestration-contracts";
 import { assistantCitationsToPlainText } from "@unblock/orchestration-shared/assistantCitations";
 import { isAttachmentOnlyBootstrapPrompt } from "@unblock/orchestration-shared/composerContextReferences";
 
@@ -10,10 +15,17 @@ export type ThreadTitleMessage = {
   readonly role: "user" | "assistant" | "system" | "reasoning";
   readonly text: string;
   readonly attachments?: ReadonlyArray<ChatAttachment> | undefined;
+  readonly createdBy?: OrchestrationV2Actor | undefined;
+  readonly creationSource?: OrchestrationV2CreationSource | undefined;
 };
+
+const isAutomatedNotice = (message: ThreadTitleMessage) =>
+  isCompactionCommandMessage(message) ||
+  (message.role === "user" && message.createdBy === "agent" && message.creationSource === "server");
 
 const MAX_CONTEXT = 8_000;
 const MAX_MESSAGE = 2_000;
+const MIN_LATER_USER_MESSAGE = 160;
 const OMITTED = "[Earlier content truncated]\n\n";
 const TRUNCATED = "\n[Content truncated]\n";
 
@@ -38,6 +50,7 @@ export function formatThreadTitleContext(messages: ReadonlyArray<ThreadTitleMess
     if (
       message.role === "system" ||
       message.role === "reasoning" ||
+      isAutomatedNotice(message) ||
       (!message.text.trim() && !message.attachments?.length)
     )
       return [];
@@ -70,10 +83,16 @@ export function formatThreadTitleContext(messages: ReadonlyArray<ThreadTitleMess
 
   const firstUser = sections.find((section) => section.message.role === "user");
   if (firstUser) add(firstUser, MAX_MESSAGE);
-  for (const section of sections.toReversed()) {
-    if (section.message.role === "user") {
-      add(section, Math.min(MAX_MESSAGE, remaining - 2_000));
-    }
+  const laterUsers = sections.filter(
+    (section) => section.message.role === "user" && section !== firstUser,
+  );
+  // Split the user budget evenly so a long run of detailed requests keeps its oldest ones.
+  const share = Math.max(
+    MIN_LATER_USER_MESSAGE,
+    Math.floor((remaining - 2_000) / Math.max(1, laterUsers.length)),
+  );
+  for (const section of laterUsers.toReversed()) {
+    add(section, Math.min(MAX_MESSAGE, share, remaining - 2_000));
   }
   for (const section of sections.toReversed()) {
     if (section.message.role === "assistant") add(section, MAX_MESSAGE);

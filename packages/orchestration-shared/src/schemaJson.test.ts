@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/shared/src/schemaJson.test.ts
-// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration-shared/LICENSE-T3CODE.
 
 import * as Schema from "effect/Schema";
@@ -29,6 +29,18 @@ Done.`),
     ).toBe('{"subject":"fix(web): ok","body":""}');
     expect(extractJsonObject('Use the "{key}" placeholder, then {"subject":"x"}')).toBe(
       '{"subject":"x"}',
+    );
+    expect(extractJsonObject('Use the "{" placeholder, then {"subject":"x"}')).toBe(
+      '{"subject":"x"}',
+    );
+    expect(extractJsonObject('Use the "{" placeholder, then {"subject":"x","body":"}"}')).toBe(
+      '{"subject":"x","body":"}"}',
+    );
+    expect(extractJsonObject('Wrap with "{" then {"subject":"x","body":"a \\"b\\" c"}')).toBe(
+      '{"subject":"x","body":"a \\"b\\" c"}',
+    );
+    expect(extractJsonObject('The 5" screen: {"subject":"x","body":"{}"}')).toBe(
+      '{"subject":"x","body":"{}"}',
     );
     expect(extractJsonObject("loaded nvm {default}\n{oops} {")).toBe("{default}");
   });

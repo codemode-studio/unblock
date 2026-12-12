@@ -164,20 +164,12 @@ export interface OrchestrationRuntimeOptions<E> {
   /** Emits when the settings may have changed, so what reads them can act without a restart. */
   readonly settingsChanged?: Stream.Stream<void>;
   /** Built once while the runtime starts: how each provider session gets its MCP credential. */
-  readonly mcp?: Effect.Effect<
+  readonly mcp: Effect.Effect<
     McpSessionRegistry.McpCredentials,
     never,
     ProjectionStore.ProjectionStoreV2
   >;
 }
-
-const noMcpServer: McpSessionRegistry.McpCredentials = {
-  issue: () => Effect.die(new Error("This runtime gives agents no MCP server.")),
-  resolve: () => Effect.undefined,
-  revokeProviderSession: () => Effect.void,
-  revokeThread: () => Effect.void,
-  revokeAll: Effect.void,
-};
 
 const noLegacyThreads = LegacyV1ThreadImporter.LegacyV1ThreadImporter.of({
   pendingThreadCount: Effect.succeed(0),
@@ -252,8 +244,9 @@ const makeAdapters = Effect.sync(() => {
     },
     list: () => Effect.sync(() => [...live.keys()]),
   });
-  const withInstances = (settings: ServerSettingsValue): ServerSettingsValue => ({
+  const hostSettings = (settings: ServerSettingsValue): ServerSettingsValue => ({
     ...settings,
+    promptSuggestionsEnabled: false,
     providerInstances: {
       ...settings.providerInstances,
       ...Object.fromEntries([
@@ -273,7 +266,7 @@ const makeAdapters = Effect.sync(() => {
     },
   });
   const supportedRuntimeModes = (instanceId: ProviderInstanceId) => modes.get(instanceId);
-  return { adapters, registry, withInstances, supportedRuntimeModes, textGeneration };
+  return { adapters, registry, hostSettings, supportedRuntimeModes, textGeneration };
 });
 
 /**
@@ -286,6 +279,8 @@ const sessionMembers = {
   providerSessionId: "kept",
   providerSession: "kept",
   canResumeAfterRestart: "kept",
+  endRestartLoad: "kept",
+  retryRestartLoad: "kept",
   idleTimeoutMs: "kept",
   events: "kept",
   subscribeEvents: "kept",
@@ -432,8 +427,8 @@ export const layer = <E>(options: OrchestrationRuntimeOptions<E>) => {
   ).pipe(Layer.provide(layerLiveAdapters));
   const layerSettings = Layer.effect(
     ServerSettings.ServerSettingsService,
-    Effect.map(LiveAdapters, ({ withInstances }) => {
-      const getSettings = Effect.map(options.settings, withInstances);
+    Effect.map(LiveAdapters, ({ hostSettings }) => {
+      const getSettings = Effect.map(options.settings, hostSettings);
       return {
         getSettings,
         subscribeChanges: Effect.succeed(
@@ -555,9 +550,7 @@ export const layer = <E>(options: OrchestrationRuntimeOptions<E>) => {
   const layerCommandOutputHub = CommandOutputHub.layer.pipe(
     Layer.provide(Layer.merge(layerEventSink, ProjectionStore.layer)),
   );
-  const layerProviderSessionManager = ProviderSessionManager.layerWithOptions({
-    configureMcp: options.mcp !== undefined,
-  }).pipe(
+  const layerProviderSessionManager = ProviderSessionManager.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
         layerCommandOutputHub,
@@ -569,9 +562,7 @@ export const layer = <E>(options: OrchestrationRuntimeOptions<E>) => {
         ProviderInstallationGate.layer,
         ThreadCommandExecutor.layer,
         McpProviderSessions.layer,
-        McpSessionRegistry.layer(options.mcp ?? Effect.succeed(noMcpServer)).pipe(
-          Layer.provide(ProjectionStore.layer),
-        ),
+        McpSessionRegistry.layer(options.mcp).pipe(Layer.provide(ProjectionStore.layer)),
       ),
     ),
   );

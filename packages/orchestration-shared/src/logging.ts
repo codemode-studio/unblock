@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/shared/src/logging.ts
-// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration-shared/LICENSE-T3CODE.
 
 // @effect-diagnostics nodeBuiltinImport:off
@@ -53,7 +53,7 @@ interface RotationFileSystem<E> {
   exists(path: string): Effect.Effect<boolean, E>;
   isDirectory(path: string): Effect.Effect<boolean, E>;
   rename(source: string, target: string): Effect.Effect<void, E>;
-  remove(path: string): Effect.Effect<void, E>;
+  remove(path: string, options?: { readonly recursive?: boolean }): Effect.Effect<void, E>;
   read(path: string): Effect.Effect<string, E>;
   write(path: string, content: string): Effect.Effect<void, E>;
 }
@@ -106,7 +106,11 @@ function makeRotation<E>(fs: RotationFileSystem<E>, filePath: string, maxFiles: 
     for (let index = maxFiles; index >= 1; index--) {
       const source = backup(index);
       if (!(yield* fs.exists(source))) continue;
-      if (index === maxFiles && (yield* fs.isDirectory(source))) yield* fs.remove(source);
+      if (index === maxFiles && (yield* fs.isDirectory(source))) {
+        // Not a backup: clear the slot instead of shifting it, or the parked slot stays blocked.
+        yield* fs.remove(source, { recursive: true });
+        continue;
+      }
       backups.push(index);
     }
     yield* fs.write(draft, yield* encodeRotationPlan({ oldest: maxFiles, backups }));
@@ -195,7 +199,7 @@ export class RotatingFileSink {
         exists: (path) => Effect.sync(() => NodeFS.existsSync(path)),
         isDirectory: (path) => run(() => NodeFS.lstatSync(path).isDirectory()),
         rename: (source, target) => run(() => NodeFS.renameSync(source, target)),
-        remove: (path) => run(() => NodeFS.rmSync(path, { force: true })),
+        remove: (path, options) => run(() => NodeFS.rmSync(path, { force: true, ...options })),
         read: (path) => run(() => NodeFS.readFileSync(path, "utf8")),
         write: (path, content) => run(() => NodeFS.writeFileSync(path, content)),
       },
@@ -334,7 +338,7 @@ export const makeAsyncRotatingFileSink = Effect.fnUntraced(function* (
       exists: fs.exists,
       isDirectory: (path) => fs.lstat(path).pipe(Effect.map((stat) => stat.type === "Directory")),
       rename: fs.rename,
-      remove: (path) => fs.remove(path, { force: true }),
+      remove: (path, options) => fs.remove(path, { force: true, ...options }),
       read: fs.readFileString,
       write: fs.writeFileString,
     },

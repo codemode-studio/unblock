@@ -1257,6 +1257,14 @@ describe("un mcp", () => {
         ((await mcp.request("tools/list")).result?.tools ?? []).map((tool) => tool.name).toSorted();
       const listed = await names();
       const themes = await mcp.request("tools/call", { name: "themes_list", arguments: {} });
+      const resolved = await mcp.request("tools/call", {
+        name: "themes_resolve",
+        arguments: { id: "themes.dark", appearance: "light" },
+      });
+      const unknownTheme = await mcp.request("tools/call", {
+        name: "themes_resolve",
+        arguments: { id: "space.missing", appearance: "dark" },
+      });
       const admin = await mcp.request("tools/call", { name: "access_admin", arguments: {} });
       const hidden = await mcp.request("tools/call", { name: "access_hidden", arguments: {} });
 
@@ -1292,6 +1300,18 @@ export default Extension.make({ activate: Command.handle(Ping, () => Effect.succ
         themes: (
           JSON.parse(themes.result?.content?.[0]?.text ?? "[]") as Array<{ id: string }>
         ).map((theme) => theme.id),
+        resolved: (() => {
+          const theme = JSON.parse(resolved.result?.content?.[0]?.text ?? "{}") as {
+            appearance?: string;
+            colors?: Record<string, string>;
+          };
+          return {
+            appearance: theme.appearance,
+            tokens: Object.keys(theme.colors ?? {}).length,
+            textMuted: theme.colors?.["text-muted"],
+          };
+        })(),
+        unknownTheme: unknownTheme.result,
         admin: admin.result,
         hiddenListed: listed.includes("access_hidden"),
         hidden: { result: hidden.result, error: hidden.error },
@@ -1305,8 +1325,19 @@ export default Extension.make({ activate: Command.handle(Ping, () => Effect.succ
           "access_read",
           "access_write",
           "themes_list",
+          "themes_resolve",
         ]),
         themes: ["themes.dark"],
+        resolved: { appearance: "light", tokens: 59, textMuted: "#AEAEAE" },
+        unknownTheme: {
+          content: [
+            {
+              type: "text",
+              text: "themes.resolve failed: No theme named space.missing. List the themes with `un run themes.list`.",
+            },
+          ],
+          isError: true,
+        },
         admin: {
           content: [
             {

@@ -38,10 +38,10 @@
      readonly invalidateLocalStatus: (cwd: string) => Effect.Effect<void, never>;
      readonly invalidateRemoteStatus: (cwd: string) => Effect.Effect<void, never>;
      readonly readStatusRefreshRefs: GitVcsDriver.GitVcsDriver["Service"]["readStatusRefreshRefs"];
-@@ -82,16 +62,6 @@ export class GitWorkflowService extends Context.Service<
-     /** The checkout's own HEAD file, inside a linked worktree's admin directory when there is one. */
-     readonly headPath: (cwd: string) => Effect.Effect<string | null, never>;
-     readonly pullCurrentBranch: (cwd: string) => Effect.Effect<VcsPullResult, GitCommandError>;
+@@ -89,16 +69,6 @@ export class GitWorkflowService extends Context.Service<
+       VcsPullResult | "checkout-changed" | "not-on-default-branch" | "working-tree-changes",
+       GitCommandError
+     >;
 -    readonly runStackedAction: (
 -      input: GitRunStackedActionInput,
 -      options?: GitManager.GitRunStackedActionOptions,
@@ -55,7 +55,7 @@
      readonly listRefs: (
        input: VcsListRefsInput,
      ) => Effect.Effect<VcsListRefsResult, GitCommandError>;
-@@ -149,6 +119,7 @@ export class GitWorkflowService extends Context.Service<
+@@ -156,6 +126,7 @@ export class GitWorkflowService extends Context.Service<
      ) => Effect.Effect<void, GitCommandError>;
      readonly pruneWorktrees: (input: {
        readonly cwd: string;
@@ -63,7 +63,7 @@
      }) => Effect.Effect<void, GitCommandError>;
      readonly deleteLocalBranch: (
        input: GitVcsDriver.GitDeleteLocalBranchInput,
-@@ -305,14 +276,6 @@ export const make = Effect.gen(function* () {
+@@ -317,14 +288,6 @@ export const make = Effect.gen(function* () {
      return true;
    });
  
@@ -78,7 +78,7 @@
    return GitWorkflowService.of({
      repositoryRoot: Effect.fn("GitWorkflowService.repositoryRoot")(function (cwd) {
        return registry.detect({ cwd }).pipe(
-@@ -403,24 +366,6 @@ export const make = Effect.gen(function* () {
+@@ -415,24 +378,6 @@ export const make = Effect.gen(function* () {
          detail: "Failed to read the checked-out branch.",
        });
      }),
@@ -103,10 +103,10 @@
      invalidateLocalStatus: gitManager.invalidateLocalStatus,
      invalidateRemoteStatus: gitManager.invalidateRemoteStatus,
      readStatusRefreshRefs: git.readStatusRefreshRefs,
-@@ -447,34 +392,6 @@ export const make = Effect.gen(function* () {
-         Effect.andThen(git.pullCurrentBranch(cwd)),
-       );
-     }),
+@@ -483,34 +428,6 @@ export const make = Effect.gen(function* () {
+         );
+       },
+     ),
 -    runStackedAction: Effect.fn("GitWorkflowService.runStackedAction")(function (input, options) {
 -      return ensureGit("GitWorkflowService.runStackedAction", input.cwd).pipe(
 -        Effect.flatMap((handle) =>

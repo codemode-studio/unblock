@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/provider-core/src/server/instanceEnvironment.test.ts
-// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/provider-core/LICENSE-T3CODE.
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -7,12 +7,24 @@ import { describe, expect, it } from "@effect/vitest";
 import { SecretProviderId } from "@unblock/orchestration-contracts";
 import * as Effect from "effect/Effect";
 import * as Path from "effect/Path";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as HostProcess from "@unblock/orchestration-shared/HostProcess";
 
 import {
   mergeProviderInstanceEnvironment,
   withVendorCliInstallPath,
 } from "./instanceEnvironment.ts";
+
+// Effect's spawner extends the real process.env, so these cases set it and return what was there.
+function replaceServerEnv(values: Record<string, string | undefined>) {
+  const previous = Object.fromEntries(Object.keys(values).map((key) => [key, process.env[key]]));
+  for (const [key, value] of Object.entries(values)) {
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
+  return previous;
+}
 
 describe("mergeProviderInstanceEnvironment", () => {
   it.effect.each([{ value: "~/.account", tail: ".account" }])(
@@ -117,6 +129,36 @@ describe("mergeProviderInstanceEnvironment", () => {
           ...(environment ? { CUSTOM_VALUE: "set" } : {}),
         });
       }),
+  );
+
+  it.live("keeps the AppImage runtime out of a spawn that extends the server's environment", () =>
+    Effect.gen(function* () {
+      const runtime = {
+        APPIMAGE: "/home/ada/Unblock.AppImage",
+        APPDIR: appDir,
+        ARGV0: "/home/ada/Unblock.AppImage",
+        OWD: "/home/ada",
+        LD_LIBRARY_PATH: `${appDir}/usr/lib`,
+      };
+      const keys = Object.keys(runtime);
+      yield* Effect.acquireRelease(
+        Effect.sync(() => replaceServerEnv(runtime)),
+        (previous) => Effect.sync(() => replaceServerEnv(previous)),
+      );
+      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const seen = yield* spawner.string(
+        ChildProcess.make(
+          process.execPath,
+          [
+            "-e",
+            `process.stdout.write(JSON.stringify(${JSON.stringify(keys)}.filter((key) => key in process.env)))`,
+          ],
+          { env: yield* mergeProviderInstanceEnvironment(undefined), extendEnv: true },
+        ),
+      );
+
+      expect(JSON.parse(seen)).toEqual([]);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
   it.effect("replaces every inherited spelling of a name on Windows, and only there", () =>

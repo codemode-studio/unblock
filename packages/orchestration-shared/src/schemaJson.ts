@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/shared/src/schemaJson.ts
-// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration-shared/LICENSE-T3CODE.
 
 import * as Effect from "effect/Effect";
@@ -60,23 +60,12 @@ export const fromLenientJson = <S extends Schema.Top>(schema: S) =>
 
 const decodeLenientUnknown = Schema.decodeExit(fromLenientJson(Schema.Unknown));
 
-export function extractJsonObject(raw: string): string {
-  const trimmed = raw.trim();
-  if (trimmed.length === 0) {
-    return trimmed;
-  }
-
-  let start = trimmed.indexOf("{");
-  if (start < 0) {
-    return trimmed;
-  }
-
-  let firstObject: string | undefined;
+function balancedObjectEnd(text: string, start: number): number {
   let depth = 0;
   let inString = false;
   let escaping = false;
-  for (let index = start; index < trimmed.length; index += 1) {
-    const char = trimmed[index];
+  for (let index = start; index < text.length; index += 1) {
+    const char = text[index];
     if (inString) {
       if (escaping) {
         escaping = false;
@@ -85,37 +74,43 @@ export function extractJsonObject(raw: string): string {
       } else if (char === '"') {
         inString = false;
       }
-      continue;
-    }
-
-    if (char === '"') {
+    } else if (char === '"') {
       inString = true;
-      continue;
-    }
-
-    if (char === "{") {
+    } else if (char === "{") {
       depth += 1;
-      continue;
-    }
-
-    if (char === "}") {
+    } else if (char === "}") {
       depth -= 1;
       if (depth === 0) {
-        const candidate = trimmed.slice(start, index + 1);
-        if (Exit.isSuccess(decodeLenientUnknown(candidate))) {
-          return candidate;
-        }
-        firstObject ??= candidate;
-        start = trimmed.indexOf("{", index + 1);
-        if (start < 0) {
-          break;
-        }
-        index = start - 1;
+        return index;
       }
     }
   }
+  return -1;
+}
 
-  return firstObject ?? trimmed.slice(start);
+export function extractJsonObject(raw: string): string {
+  const trimmed = raw.trim();
+  const firstStart = trimmed.indexOf("{");
+  if (firstStart < 0) {
+    return trimmed;
+  }
+
+  // Try every brace in order: a brace quoted in prose (`Use the "{" placeholder`) shifts the
+  // string state, so its scan may never balance or may balance on a brace inside the object.
+  let firstObject: string | undefined;
+  for (let start = firstStart; start >= 0; start = trimmed.indexOf("{", start + 1)) {
+    const end = balancedObjectEnd(trimmed, start);
+    if (end < 0) {
+      continue;
+    }
+    const candidate = trimmed.slice(start, end + 1);
+    if (Exit.isSuccess(decodeLenientUnknown(candidate))) {
+      return candidate;
+    }
+    firstObject ??= candidate;
+  }
+
+  return firstObject ?? trimmed.slice(firstStart);
 }
 
 export const fromJsonStringPretty = <S extends Schema.Top>(schema: S) =>
