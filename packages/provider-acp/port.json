@@ -122,7 +122,8 @@
     {
       "upstream": "packages/provider-acp/src/server/adapter.ts",
       "local": "src/server/adapter.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282",
+      "patch": "The ACP agent's process environment carries the session's agent device variables (agentDeviceVariables), as the Claude adapter's does, so its shell acts as its thread; upstream applies them only for Claude."
     },
     {
       "upstream": "packages/provider-acp/src/server/clientPolicy.test.ts",

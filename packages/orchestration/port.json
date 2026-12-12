@@ -342,7 +342,7 @@
       "upstream": "apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.test.ts",
       "local": "src/orchestration-v2/Adapters/CodexAdapterV2.test.ts",
       "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282",
-      "patch": "This build's provider compatibility is a stand-in that refuses no version, so the test of a broken Codex version is dropped; and our orchestration instructions are one Unblock section, so the context test looks for it instead of upstream's delegate tool."
+      "patch": "This build's provider compatibility is a stand-in that refuses no version, so the test of a broken Codex version is dropped; and our orchestration instructions are one Unblock section, so the context test looks for it instead of upstream's delegate tool. The MCP launch test gives the session agent device variables and expects them in the thread's shell policy."
     },
     {
       "upstream": "apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.testkit.ts",
@@ -352,7 +352,8 @@
     {
       "upstream": "apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts",
       "local": "src/orchestration-v2/Adapters/CodexAdapterV2.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282",
+      "patch": "Each thread's shell policy sets the session's agent device variables (agentDeviceVariables) beside UNBLOCK_THREAD_ID, so Codex's shell acts as its thread; upstream applies them only for Claude."
     },
     {
       "upstream": "apps/server/src/orchestration-v2/Adapters/KiroAdapterV2.test.ts",

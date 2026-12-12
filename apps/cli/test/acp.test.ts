@@ -400,6 +400,22 @@ describe("ACP agents", () => {
     },
   );
 
+  it("gives each agent's processes its thread's credential and kernel socket", SLOW, async () => {
+    const shellOf = (id: string) =>
+      Effect.gen(function* () {
+        const threadId = yield* thread(id, id === "opencode" ? "fake-swift" : "default");
+        yield* send(threadId, "check your shell");
+        yield* wait(threadId);
+        return (yield* answers(threadId))[0];
+      });
+    const result = await run(
+      Effect.all({ opencode: shellOf("opencode"), kiro: shellOf("kiro"), fx: shellOf("fx") }),
+    );
+
+    const both = "UNBLOCK_THREAD_CREDENTIAL set, UNBLOCK_THREAD_SOCKET set";
+    expect(result).toEqual({ opencode: both, kiro: both, fx: both });
+  });
+
   it("leaves no agent behind once the extension is off", SLOW, async () => {
     const override = NodePath.join(extensions(), "agent-acp");
     const result = await run(

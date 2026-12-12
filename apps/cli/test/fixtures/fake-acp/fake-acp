@@ -157,6 +157,14 @@ const prompt = async (id, { sessionId, prompt: blocks }) => {
     send({ id, result: { stopReason: "cancelled" } });
     return;
   }
+  if (text.includes("check your shell")) {
+    const seen = ["UNBLOCK_THREAD_CREDENTIAL", "UNBLOCK_THREAD_SOCKET"]
+      .map((variable) => `${variable} ${process.env[variable] ? "set" : "missing"}`)
+      .join(", ");
+    update(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: seen } });
+    send({ id, result: { stopReason: "end_turn" } });
+    return;
+  }
   if (text.includes("list your tools")) {
     const server = mcpServers.get(sessionId)?.find((entry) => entry.name === "un");
     const tools = server === undefined ? [] : await listTools(server);
