@@ -119,7 +119,8 @@
     {
       "upstream": "packages/source-control-github/src/server/GitHubCredentials.ts",
       "local": "src/server/GitHubCredentials.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282",
+      "patch": "Errors name our fixes, `source-control.chooseAccount`, `source-control.token` and `gh auth login`, instead of upstream's Settings page, and the access hint no longer tells an agent that the user needs to know."
     },
     {
       "upstream": "packages/source-control-github/src/server/GitHubPullRequestApi.ts",

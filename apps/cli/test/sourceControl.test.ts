@@ -460,9 +460,11 @@ describe("source control", () => {
       invoke("source-control.chooseAccount", { host: "github.com", login: "donnes-saved" }),
     );
     await kernel.run(invoke("settings.reset", { id: "source-control.token" }));
-    expect(
-      await kernel.run(refusal("source-control.read", { folder: work, number: pull.number })),
-    ).toContain("No GitHub credential for donnes-saved");
+    const missing = await kernel.run(
+      refusal("source-control.read", { folder: work, number: pull.number }),
+    );
+    expect(missing).toContain("No GitHub credential for donnes-saved");
+    expect(missing).toContain("choose another with `source-control.chooseAccount`");
     await kernel.run(invoke("source-control.chooseAccount", { host: "github.com", login: null }));
   });
 
@@ -494,6 +496,8 @@ describe("source control", () => {
     );
 
     expect(refused).toContain("the credential cannot see it");
+    expect(refused).toContain("choose it with `source-control.chooseAccount`");
+    expect(refused).not.toContain("Settings");
     expect(read).toMatchObject({ number: pull.number, title: "Quiet hours" });
     expect(tokens).toEqual([WORK]);
   });
