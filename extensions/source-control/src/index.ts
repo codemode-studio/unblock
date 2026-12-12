@@ -296,21 +296,26 @@ export default Extension.make({
     const identityOf = Effect.fnUntraced(function* (folder: string, caller: Caller) {
       const { root } = yield* (yield* checkouts).repository(folder, caller);
       const identity = yield* (yield* services).identity(root);
-      const remote = identity === null ? null : parseGitRemoteHost(identity.locator.remoteUrl);
-      if (identity === null || remote === null) {
+      const resolved =
+        identity === null ? null : parseGitRemoteHost(`https://${identity.canonicalKey}`);
+      if (identity === null || resolved === null) {
         return yield* new Command.Failure({
           reason: `The repository at ${root} has no remote on a code host. Add one with git remote add origin <url>.`,
         });
       }
-      return { root, identity, host: remote.hostname.toLowerCase() };
+      return {
+        root,
+        identity,
+        host: resolved.hostname.toLowerCase(),
+        info: sourceControlDefinitions.recognizeRemote(resolved.remoteUrl),
+      };
     });
 
     const repositoryAt = Effect.fnUntraced(function* (folder: string, caller: Caller) {
-      const { root, identity, host } = yield* identityOf(folder, caller);
-      const provider = yield* providerFor(identity.provider, host);
+      const { root, identity, host, info } = yield* identityOf(folder, caller);
+      const provider = yield* providerFor(info?.kind, host);
       const account = yield* withSettings(Accounts.choose(provider, host, identity.canonicalKey));
       const connection = yield* connectionFor(provider, account);
-      const info = sourceControlDefinitions.recognizeRemote(identity.locator.remoteUrl);
       const context: SourceControlProviderContext | undefined =
         info === null
           ? undefined
@@ -423,7 +428,7 @@ export default Extension.make({
       Effect.gen(function* () {
         const found = folder === undefined ? undefined : yield* identityOf(folder, caller);
         const host = found?.host ?? named ?? "github.com";
-        const provider = yield* providerFor(found?.identity.provider, host);
+        const provider = yield* providerFor(found?.info?.kind, host);
         const signedIn = yield* provider.implementation
           .signedIn(host)
           .pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<Provider.SignedIn>));

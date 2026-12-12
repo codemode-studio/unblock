@@ -113,8 +113,20 @@ const startKernel = async (name: string) => {
     { login: "donnes-personal", token: PERSONAL, active: true },
     { login: "donnes-work", token: WORK },
   ]);
+  const ssh = NodePath.join(home, "fake-ssh");
+  NodeFS.mkdirSync(ssh);
+  NodeFS.writeFileSync(
+    NodePath.join(ssh, "ssh"),
+    `#!/bin/sh\n[ "$1" = "-G" ] || exit 255\ncase "$2" in *@github.com-personal) echo "hostname github.com" ;; *) echo "hostname \${2#*@}" ;; esac\n`,
+    { mode: 0o755 },
+  );
   const kernel = NodeChildProcess.spawn(process.execPath, [MAIN, "serve", "--log-level", "debug"], {
-    env: { ...process.env, UNBLOCK_HOME: home, GH_TOKEN: "gho_fromTheKernelsShellNeverUsed" },
+    env: {
+      ...process.env,
+      PATH: `${ssh}${NodePath.delimiter}${process.env.PATH ?? ""}`,
+      UNBLOCK_HOME: home,
+      GH_TOKEN: "gho_fromTheKernelsShellNeverUsed",
+    },
     stdio: ["ignore", "pipe", "inherit"],
   });
   children.push(kernel);
@@ -162,6 +174,7 @@ const checkout = async (
   owner: string,
   name: string,
   branch = "main",
+  origin = `https://github.com/${owner}/${name}.git`,
 ) => {
   const root = NodeFS.realpathSync(NodeFS.mkdtempSync(NodePath.join(kernel.home, "repo-")));
   const work = NodePath.join(root, name);
@@ -170,7 +183,7 @@ const checkout = async (
   NodeFS.writeFileSync(NodePath.join(work, "README.md"), `${name}\n`);
   git(work, "add", "README.md");
   git(work, "commit", "-m", `Start ${name}`);
-  git(work, "remote", "add", "origin", `https://github.com/${owner}/${name}.git`);
+  git(work, "remote", "add", "origin", origin);
   if (branch !== "main") git(work, "switch", "-c", branch);
   await kernel.run(
     invoke("settings.set", {
@@ -262,6 +275,34 @@ describe("source control", () => {
           /^auth token --hostname github\.com --user donnes-(personal|work)$/.test(call),
       ),
     ).toBe(true);
+  });
+
+  it("reads a repository whose origin goes through an ssh alias for github.com", async () => {
+    const repository = github.repository("donnes-personal", "configs");
+    const pull = github.pull(repository, {
+      title: "Link dotfiles",
+      head: "link",
+      author: "donnes-personal",
+    });
+    const work = await checkout(
+      kernel,
+      "donnes-personal",
+      "configs",
+      "link",
+      "git@github.com-personal:donnes-personal/configs.git",
+    );
+
+    expect(await kernel.run(invoke("source-control.accounts", { folder: work }))).toMatchObject({
+      host: "github.com",
+      repository: "github.com/donnes-personal/configs",
+    });
+    expect(await kernel.run(invoke("source-control.find", { folder: work }))).toMatchObject({
+      pullRequest: { number: pull.number, headBranch: "link" },
+    });
+    expect(await kernel.run(invoke("source-control.read", { folder: work }))).toMatchObject({
+      number: pull.number,
+      title: "Link dotfiles",
+    });
   });
 
   it("acts as the repository's account, then the host's, then the one gh has active, without switching gh", async () => {
