@@ -1,5 +1,6 @@
 import { type AccessLevel, rank } from "@unblock/contracts/caller";
 import type { CommandEntry } from "@unblock/contracts/command";
+import { Command } from "@unblock/sdk";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -36,8 +37,6 @@ interface Failure {
   readonly message: string;
 }
 
-const toolName = (commandId: string) => commandId.replaceAll(".", "_");
-
 const isToolInput = Schema.is(McpSchema.ToolJson);
 
 const text = (value: string, isError = false) =>
@@ -47,7 +46,7 @@ const toTool = (command: CommandEntry) =>
   isToolInput(command.input)
     ? [
         new McpSchema.Tool({
-          name: toolName(command.id),
+          name: Command.toolName(command.id),
           title: command.title,
           description: command.description,
           inputSchema: command.input,
@@ -135,7 +134,7 @@ const entryOf = (command: CommandEntry) => {
   if (known !== undefined) return known;
   const described = `${command.title} ${command.description ?? ""}`;
   const entry: Indexed = {
-    name: toolName(command.id).toLowerCase(),
+    name: Command.toolName(command.id).toLowerCase(),
     id: command.id.toLowerCase(),
     words: new Set(wordsOf(command.id)),
     textWords: new Set(wordsOf(described)),
@@ -207,7 +206,7 @@ const search = (reachable: ReadonlyArray<CommandEntry>, rawQuery: string, level:
   for (const command of found) {
     const needs = levelFor[command.access];
     const compact = {
-      name: toolName(command.id),
+      name: Command.toolName(command.id),
       description: command.description ?? command.title,
       ...(rank(level) < rank(needs) ? { needs } : {}),
     };
@@ -251,7 +250,7 @@ export const tools = <R>(kernel: {
 }) => {
   const find = (name: string) =>
     Effect.map(kernel.list, (all) =>
-      forAgents(all).find((command) => toolName(command.id) === name),
+      forAgents(all).find((command) => Command.toolName(command.id) === name),
     );
   const run = (id: string, input: unknown) =>
     Effect.map(kernel.invoke(id, input), (output) => text(JSON.stringify(output)));

@@ -326,7 +326,7 @@ const nextTurn = invoke<{
   cwd: string | null;
   extraRoots: ReadonlyArray<string>;
   instructions: string;
-  mcp?: { url: string; authorization: string };
+  mcp?: { url: string; authorization: string; readOnlyTools: ReadonlyArray<string> };
   environment: Record<string, string>;
 }>("scripted.next-turn", {});
 const complete = (turn: number) => invoke("scripted.complete", { turn });
@@ -1723,6 +1723,17 @@ describe("the threads extension", () => {
         }),
       );
 
+      const readTools = await run(
+        Effect.map(KernelClient.KernelClient, (client) => client["command.list"]()).pipe(
+          Effect.flatten,
+          Effect.map((all) =>
+            all
+              .filter((command) => command.access === "read" && command.expose.includes("agent"))
+              .map((command) => command.id.replaceAll(".", "_"))
+              .toSorted(),
+          ),
+        ),
+      );
       const unserved = [
         "delegate_task",
         "task_status",
@@ -1763,6 +1774,12 @@ describe("the threads extension", () => {
         delegation: own.instructions.includes("`threads_delegate`"),
         search: own.instructions.includes("`searchTools`"),
         unserved: unserved.filter((name) => own.instructions.includes(name)),
+        readOnlyTools: {
+          all: own.mcp.readOnlyTools.toSorted(),
+          some: ["threads_list", "terminal_read", "threads_send", "terminal_run"].filter((name) =>
+            own.mcp?.readOnlyTools.includes(name),
+          ),
+        },
       }).toEqual({
         tools: { threads: 44, search: [] },
         shortTools: [
@@ -1804,6 +1821,7 @@ describe("the threads extension", () => {
         delegation: true,
         search: false,
         unserved: [],
+        readOnlyTools: { all: readTools, some: ["threads_list", "terminal_read"] },
       });
     },
   );

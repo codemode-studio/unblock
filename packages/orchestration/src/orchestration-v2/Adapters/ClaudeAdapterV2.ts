@@ -3093,29 +3093,6 @@ export const readClaudeLaunchArgSettings = Effect.fn("ClaudeAdapterV2.readLaunch
 
 export const CLAUDE_UNBLOCK_MCP_TOOL_WILDCARD = "mcp__un__*";
 
-// Keep in sync with OrchestratorToolkit Tool.Readonly annotations; ClaudeAdapterV2.test.ts checks this.
-export const CLAUDE_READ_ONLY_UNBLOCK_MCP_ALLOWED_TOOLS: ReadonlyArray<string> = [
-  "mcp__un__orchestrator_capabilities",
-  "mcp__un__list_scheduled_tasks",
-  "mcp__un__un_background_wait",
-  "mcp__un__un_thread_list",
-  "mcp__un__un_thread_wait",
-  "mcp__un__un_worktree_status",
-  "mcp__un__un_worktree_list",
-  "mcp__un__un_project_list",
-  "mcp__un__un_project_read",
-  "mcp__un__un_thread_search",
-  "mcp__un__un_preview_list",
-  "mcp__un__un_environment_read",
-  "mcp__un__un_environment_links",
-  "mcp__un__un_mcp_servers_read",
-  "mcp__un__un_theme_read",
-  "mcp__un__html_preview",
-  "mcp__un__html_render",
-  "mcp__un__send_to_user",
-  "mcp__un__un_submit_output",
-];
-
 // The name this adapter registers Unblock's MCP server under, and so the one Claude gives for it.
 const CLAUDE_UNBLOCK_MCP_SERVER = "un";
 
@@ -3140,7 +3117,7 @@ export function claudeMcpQueryOverrides(input: {
   }
   const tools = session.tools ?? McpProviderSession.EMPTY_MCP_PROVIDER_SESSION_TOOLS;
   const mcpAllowedTools = input.readOnlySandbox
-    ? CLAUDE_READ_ONLY_UNBLOCK_MCP_ALLOWED_TOOLS
+    ? (session.readOnlyTools ?? []).map((name) => `mcp__${CLAUDE_UNBLOCK_MCP_SERVER}__${name}`)
     : [CLAUDE_UNBLOCK_MCP_TOOL_WILDCARD];
   // The user's servers are not pre-approved: full access already skips the
   // prompt, so an allow rule would only bypass the modes that ask to approve.

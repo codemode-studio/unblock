@@ -2,6 +2,7 @@ import type { Caller } from "@unblock/contracts/caller";
 import { ExtensionPoint } from "@unblock/sdk";
 import type * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import type * as Stream from "effect/Stream";
 
 /** Where a thread works and who its agent is, which threads offers and no other extension can supply. */
 export const Descriptor = Schema.Struct({ title: Schema.String });
@@ -17,6 +18,11 @@ export interface Workspace {
 export interface Implementation {
   /** The thread's workspace, or undefined when there is no such thread. */
   readonly thread: (threadId: string) => Effect.Effect<Workspace | undefined>;
+  /**
+   * Of the threads given, those that no longer exist, then each thread deleted from now on, whose
+   * worktree goes with it.
+   */
+  readonly removed: (known: ReadonlyArray<string>) => Stream.Stream<string>;
 }
 
 export const point = ExtensionPoint.make<Descriptor, Implementation>("threads/workspaces");
