@@ -3416,7 +3416,9 @@ AutomationRun {
   workflow (`workflows.start`, which declares `acceptsAutomations`).
 - **One run at a time** per automation. A trigger that fires while a run is
   active or waits for a slot is recorded as skipped, not stacked, and never
-  shows as the last run. A `waiting` run frees its automation.
+  shows as the last run, except a `thread-finished` firing for the active
+  run's own thread, which waits for that run to end: its thread can end
+  before the run is marked done. A `waiting` run frees its automation.
 - **Bounds.** At most `automations.maxRunning` runs (4 by default) are in
   flight across every automation; the others wait as pending and start in
   the order they came due. There are at most 100 automations.
@@ -3519,39 +3521,53 @@ export default Extension.make({
   `effect/workflow` on `effect/cluster`'s `SingleRunner`, each step an
   `Activity`, waits and asks `DurableDeferred`s, sleeps `DurableClock`, and
   upstream's own tables beside the cluster's, in `workflows.sqlite` in the
-  extension's data folder with upstream's workflow migrations. A failed step
-  pauses its run (upstream's `SuspendOnFailure`) until `workflows.resume`;
-  `resumeAfter` defaults to none here, so nothing retries by itself unless
-  the author asks. Upstream's loader, triggers in the file, hooks, issues,
-  linked environments and its server forge are not used.
-- **Nothing when unused.** `src/index.ts` registers the point, the commands
-  and the stream. A definition alone is probed with `node:sqlite` for an
-  unfinished run after `Extensions.started`; the engine's modules
-  (`src/runtime.ts` and what it imports) load by dynamic `import()` only for
-  such a run or a command that needs them. The running engine is not idle
-  (the cluster polls its message and shard tables every few seconds,
-  upstream sweeps every 15), so it is built only while a run of a defined
-  workflow can go on by itself (running, waiting, or paused with
-  `resumeAfter`) and closed when the last one ends or pauses for a person;
-  reads while it is closed use upstream's memory engine over the same store.
-  A run waiting on a person keeps it running. Measured on 2026-12-12 on a scratch
-  kernel with the scripted agent, CPU over two minutes after a 30-second
-  settle: 3 ticks (of 100 a second) with the test fixture's workflows
-  defined and no run, 4 with none defined; after a run ended, 2 a minute
-  and the engine closed; while a run waited for a signal, 5 a minute.
+  extension's data folder with upstream's workflow migrations and ours
+  (`900` and up: agent steps' threads and turns, who started each run). A
+  step runs at least once, and a finished step never again: one in flight
+  when the kernel stops runs again. A failed step pauses its run (upstream's
+  `SuspendOnFailure`) until `workflows.resume`; `resumeAfter` defaults to
+  none here. A body that throws, or returns what its `returns` refuses,
+  pauses the run with the reason. Changing a definition without a new
+  version is the author's risk: a renamed step is a new step that runs, and
+  a step whose `returns` changed pauses its run when its stored result no
+  longer decodes. Upstream's loader, triggers in the file, hooks, issues,
+  pools, linked environments and its server forge are not used.
+- **The engine runs only while a run can go on.** `src/index.ts` registers
+  the point, the commands and the stream; a definition alone is probed with
+  `node:sqlite` after `Extensions.started`, and `src/runtime.ts` (and the
+  engine it imports) loads by dynamic `import()` only for an unfinished run
+  or a command that needs it. `workflows.all` loads nothing while no run
+  exists. The running engine polls (the cluster's message and shard tables
+  every few seconds, upstream's sweep every 15), so it runs only while a run
+  is running, an agent step's turn is watched, a paused run will resume by
+  itself, or a wait's or sleep's deadline is due; it closes once runs have
+  been quiet for 2 seconds, and one timer opens it at the earliest deadline.
+  `start`, `signal`, `answer`, `resume` and `cancel` open it. Measured on
+  2026-12-12 on a scratch kernel, CPU over two minutes with one run waiting
+  on a question: 37 ticks (of 100 a second), the same as with no run; 44
+  before the engine closed while runs waited. Closing waits up to 5 seconds
+  for the commands using the engine, then ends them with a refusal to try
+  again; no wait for its lock is uninterruptible, and the kernel's stop
+  waits at most 15 seconds for it.
 - **Commands.** `workflows.list` (definitions, and whether the engine is
-  unloaded, idle or running), `start`, `get` (steps, the last 100, results
-  cut at 4,000 characters, and open questions), `runs`, `signal`, `resume`,
-  `cancel` and `answer`, and the `workflows.all` stream: the latest runs and
-  open questions, then each run as it changes. Agents reach all but
-  `answer`, found through the tool search; upstream's agent tool also
-  resumes and signals.
+  unloaded, idle or running), `start` (accepts automations), `get` (who
+  started the run, its steps, the last 100, and open questions, each value
+  cut at 4,000 characters), `runs` (one page of one workflow or status,
+  filtered in SQL, values cut at 1,000), `signal`, `resume`, `cancel` and
+  `answer`, and the `workflows.all` stream: the latest runs and open
+  questions, then each run as it changes. Agents reach all but `answer`,
+  found through the tool search. A workflow keeps its newest hundred
+  finished runs; older ones go when a run of it ends, once the engine has
+  pruned their journal.
 - **Agent steps** are threads, through `Calls` (`src/agents.ts`):
   `projects.get`, `threads.create` with `owner { extension: "workflows",
   reference: <run id> }`, which keeps the thread out of the lists,
   `threads.send` with the step's `returns` as `outputSchema` and a message
-  id made from the step's key, `threads.wait`, `threads.read` for the reply
-  and the submitted output, and `threads.interrupt`. A step names its
+  id made from the step's key, `threads.wait` for the end and the typed
+  result (a result is at most 32,000 characters), `threads.read` for the
+  reply, and `threads.interrupt` at the run's level. A turn that a kernel
+  stop or crash left failed or cancelled is sent once more on the same
+  thread after the start; a person's Stop pauses the run. A step names its
   project and model; another machine and issues are refused.
 - **Who may.** A definition's `accessMode` is the most its commands and
   agents do: every agent step's thread and every `call` works at it, as
@@ -3567,9 +3583,11 @@ export default Extension.make({
   opened only from a person. No `workflows.*` command answers a run's own
   `call`. No command accepts links. Defining a workflow is installing an
   extension, a person's act through `extensions.*`.
-- **Bounds.** `workflows.maxRunning` (4) runs going on or waiting at once,
-  past which a start is refused; `workflows.maxSteps` (200) steps per run,
-  past which the run pauses with the reason.
+- **Bounds.** `workflows.maxRunning` (4) runs of a defined workflow going
+  on or waiting at once, counted and started under one lock, past which a
+  start is refused (a retired run holds no slot); `workflows.maxSteps` (200)
+  steps per run, past which the run pauses with the reason; 32,000
+  characters for a run's input, a step's result, a signal and an answer.
 - **Starting.** Automations stay the one scheduler: an automation whose
   action is the command `workflows.start` starts a run on its triggers.
 - **Not built.** Pull request waits and issue steps (a step reads pull
@@ -4281,6 +4299,21 @@ that works is built first. Each is his to overturn:
   engine. Automations stay the one scheduler and the one cap on work a
   machine starts by itself: an automation starts a workflow. The engine
   loads only when a run needs it and runs only while a run can go on.
+- **A failed workflow step waits for a person.** T3 Code retries a failed
+  step after 5, 20 and 80 minutes; here `resumeAfter` defaults to none, so a
+  step that touches the world runs again only when someone resumes it.
+- **Agents may resume a workflow run and never answer its question.** A
+  signal to an open question is refused unless a person sends it, and a
+  question takes a signal kept before it opened only from a person.
+- **A workflow step's `call` never reaches `workflows.*`.** A run that
+  started runs of itself made 1,212 in 35 seconds; a step wakes another run
+  with `signal`, and a child run from a step is not built.
+- **The workflow engine runs only while a run can go on or a deadline is
+  due.** A run waiting for a person or a signal costs nothing; one timer
+  opens the engine at the earliest deadline.
+- **A workflow run's input, each step's result, each signal and each answer
+  are at most 32,000 characters,** the cap of a thread run's result; more is
+  a file whose path the value gives.
 - **A run's result is at most 32,000 characters, and a larger result is a
   file** whose path the result gives. It travels in `threads.wait` and
   `threads.read` into callers' contexts, so it gets the schema's own cap.
