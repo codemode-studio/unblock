@@ -124,6 +124,8 @@ export const ThemeColors = Schema.Struct({
   "avatar-blue": color,
   /** A letter tile's fill, the eighth of eight. */
   "avatar-purple": color,
+  /** A gray letter tile's fill. Unblock's: a project's icon may be gray. */
+  "avatar-gray": color,
   /** The letter on a tile. */
   "avatar-text": color,
   /** The hairline inside a tile's edge. */

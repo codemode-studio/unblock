@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/orchestration-v2/testkit/fixtures/index.ts
-// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
 import { ProviderDriverKind } from "@unblock/orchestration-contracts";
@@ -84,6 +84,8 @@ import { assertMuseSubagentV2Output } from "./subagent_v2/muse_output.ts";
 import { assertMuseMultiTurnOutput } from "./multi_turn/muse_output.ts";
 import { assertMuseTurnInterruptOutput } from "./turn_interrupt/muse_output.ts";
 import { piCompactionInput } from "./pi_compaction/input.ts";
+import { piLateExtensionOutputInput } from "./pi_late_extension_output/input.ts";
+import { assertPiLateExtensionOutput } from "./pi_late_extension_output/output.ts";
 import { assertPiCompactionOutput } from "./pi_compaction/output.ts";
 import { providerThreadResumeInput } from "./provider_thread_resume/input.ts";
 import { assertPiProviderThreadResumeOutput } from "./provider_thread_resume/pi_output.ts";
@@ -269,7 +271,6 @@ export const ORCHESTRATOR_REPLAY_FIXTURES: ReadonlyArray<OrchestratorReplayFixtu
           import.meta.url,
         ),
         modelSelection: CLAUDE_MODEL_SELECTION,
-        runContinuationWorker: true,
         assertOutput: assertClaudeBackgroundSubagentAfterRootOutput,
       },
     ],
@@ -285,7 +286,6 @@ export const ORCHESTRATOR_REPLAY_FIXTURES: ReadonlyArray<OrchestratorReplayFixtu
           import.meta.url,
         ),
         modelSelection: CLAUDE_MODEL_SELECTION,
-        runContinuationWorker: true,
         assertOutput: assertClaudeBackgroundTaskAfterRootOutput,
       },
     ],
@@ -301,7 +301,6 @@ export const ORCHESTRATOR_REPLAY_FIXTURES: ReadonlyArray<OrchestratorReplayFixtu
           import.meta.url,
         ),
         modelSelection: CLAUDE_MODEL_SELECTION,
-        runContinuationWorker: true,
         assertOutput: assertClaudeBackgroundSubagentLifecycleOutput,
       },
     ],
@@ -317,7 +316,6 @@ export const ORCHESTRATOR_REPLAY_FIXTURES: ReadonlyArray<OrchestratorReplayFixtu
           import.meta.url,
         ),
         modelSelection: CLAUDE_MODEL_SELECTION,
-        runContinuationWorker: true,
         assertOutput: assertClaudeBackgroundTaskInterruptOutput,
       },
     ],
@@ -333,7 +331,6 @@ export const ORCHESTRATOR_REPLAY_FIXTURES: ReadonlyArray<OrchestratorReplayFixtu
           import.meta.url,
         ),
         modelSelection: CLAUDE_MODEL_SELECTION,
-        runContinuationWorker: true,
         assertOutput: assertClaudeBackgroundWakeBeforeQueuedPromptOutput,
       },
     ],
@@ -349,7 +346,6 @@ export const ORCHESTRATOR_REPLAY_FIXTURES: ReadonlyArray<OrchestratorReplayFixtu
           import.meta.url,
         ),
         modelSelection: CLAUDE_MODEL_SELECTION,
-        runContinuationWorker: true,
         assertOutput: assertClaudeBackgroundWakeBeforeQueuedPromptNoEchoOutput,
       },
     ],
@@ -365,7 +361,6 @@ export const ORCHESTRATOR_REPLAY_FIXTURES: ReadonlyArray<OrchestratorReplayFixtu
           import.meta.url,
         ),
         modelSelection: CLAUDE_MODEL_SELECTION,
-        runContinuationWorker: true,
         assertOutput: assertClaudeCompactAfterResumeWakeOutput,
       },
     ],
@@ -381,7 +376,6 @@ export const ORCHESTRATOR_REPLAY_FIXTURES: ReadonlyArray<OrchestratorReplayFixtu
           import.meta.url,
         ),
         modelSelection: CLAUDE_MODEL_SELECTION,
-        runContinuationWorker: true,
         assertOutput: assertClaudeCompactAfterPeerTurnOutput,
       },
     ],
@@ -397,7 +391,6 @@ export const ORCHESTRATOR_REPLAY_FIXTURES: ReadonlyArray<OrchestratorReplayFixtu
           import.meta.url,
         ),
         modelSelection: CLAUDE_MODEL_SELECTION,
-        runContinuationWorker: true,
         assertOutput: assertClaudeCompactAfterPeerTurnNoEchoOutput,
       },
     ],
@@ -413,7 +406,6 @@ export const ORCHESTRATOR_REPLAY_FIXTURES: ReadonlyArray<OrchestratorReplayFixtu
           import.meta.url,
         ),
         modelSelection: CLAUDE_MODEL_SELECTION,
-        runContinuationWorker: true,
         assertOutput: assertClaudeBackgroundMonitorWakeOutput,
       },
     ],
@@ -429,7 +421,6 @@ export const ORCHESTRATOR_REPLAY_FIXTURES: ReadonlyArray<OrchestratorReplayFixtu
           import.meta.url,
         ),
         modelSelection: CLAUDE_MODEL_SELECTION,
-        runContinuationWorker: true,
         assertOutput: assertClaudeBackgroundTaskWakeOutput,
       },
     ],
@@ -487,7 +478,6 @@ export const ORCHESTRATOR_REPLAY_FIXTURES: ReadonlyArray<OrchestratorReplayFixtu
           import.meta.url,
         ),
         modelSelection: CLAUDE_MODEL_SELECTION,
-        runContinuationWorker: true,
         assertOutput: assertClaudeNestedBackgroundSubagentWakeOutput,
       },
     ],
@@ -1098,7 +1088,6 @@ export const ORCHESTRATOR_REPLAY_FIXTURES: ReadonlyArray<OrchestratorReplayFixtu
           import.meta.url,
         ),
         modelSelection: OPENCODE_MODEL_SELECTION,
-        runContinuationWorker: true,
         assertOutput: assertOpenCodeBackgroundWakeOutput,
       },
     ],
@@ -1258,7 +1247,6 @@ export const ORCHESTRATOR_REPLAY_FIXTURES: ReadonlyArray<OrchestratorReplayFixtu
           instanceId: OPENCODE2_MODEL_SELECTION.instanceId,
           model: "opencode/big-pickle",
         },
-        runContinuationWorker: true,
         assertOutput: assertOpenCode2BackgroundOutput,
       },
     ],
@@ -1481,7 +1469,6 @@ export const ORCHESTRATOR_REPLAY_FIXTURES: ReadonlyArray<OrchestratorReplayFixtu
         driver: ProviderDriverKind.make("muse"),
         transcriptFile: new URL("./muse_workflow/muse_transcript.ndjson", import.meta.url),
         modelSelection: MUSE_MODEL_SELECTION,
-        runContinuationWorker: true,
         assertOutput: assertMuseWorkflowOutput,
       },
     ],
@@ -1495,6 +1482,18 @@ export const ORCHESTRATOR_REPLAY_FIXTURES: ReadonlyArray<OrchestratorReplayFixtu
         transcriptFile: new URL("./pi_compaction/pi_transcript.ndjson", import.meta.url),
         modelSelection: PI_MODEL_SELECTION,
         assertOutput: assertPiCompactionOutput,
+      },
+    ],
+  },
+  {
+    name: "pi_late_extension_output",
+    buildInput: piLateExtensionOutputInput,
+    providers: [
+      {
+        driver: ProviderDriverKind.make("pi"),
+        transcriptFile: new URL("./pi_late_extension_output/pi_transcript.ndjson", import.meta.url),
+        modelSelection: PI_MODEL_SELECTION,
+        assertOutput: assertPiLateExtensionOutput,
       },
     ],
   },

@@ -11,6 +11,7 @@ import type { Caller } from "@unblock/contracts/caller";
 import type { ExtensionStatus } from "@unblock/contracts/extension";
 import { SettingsEvent, SettingState } from "@unblock/contracts/setting";
 import type { StreamItem } from "@unblock/contracts/stream";
+import { ThemeToken } from "@unblock/contracts/theme";
 import { KernelRpcs, serialization } from "@unblock/contracts/rpc";
 import * as NodeSocket from "@effect/platform-node/NodeSocket";
 import * as NodeSocketServer from "@effect/platform-node/NodeSocketServer";
@@ -1328,7 +1329,7 @@ export default Extension.make({ activate: Command.handle(Ping, () => Effect.succ
           "themes_resolve",
         ]),
         themes: ["themes.dark"],
-        resolved: { appearance: "light", tokens: 59, textMuted: "#AEAEAE" },
+        resolved: { appearance: "light", tokens: ThemeToken.literals.length, textMuted: "#AEAEAE" },
         unknownTheme: {
           content: [
             {
