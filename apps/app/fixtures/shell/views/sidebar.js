@@ -274,7 +274,15 @@ function render(snapshot, layout, selection, select, chrome) {
     buckets(visible, (t) => t.projectId).forEach((entries, id) => {
       projectList.push(projectRow(projects.get(id), entries));
     });
-    main.push(col({ key: "projects", w: "full", gap: 2, shrink: false }, projectList));
+    main.push(
+      col({ key: "projects", w: "full", gap: 2, shrink: false }, [
+        row({ w: "full", h: 26, shrink: false, align: "center", gap: 6, pl: 10, pr: 4 }, [
+          label("Projects", "section", { grow: 1 }),
+          iconButton({ key: "add-project", title: "Add project", symbol: "plus", size: 22 }),
+        ]),
+        ...projectList,
+      ]),
+    );
   } else main.push(shelf("active"));
 
   const titlebar = windowDrag([
