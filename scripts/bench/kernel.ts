@@ -315,12 +315,14 @@ const kernelEnv = (checkout: string, folder: string, home: string): Record<strin
       path.join(fixtures, "fake-claude"),
       path.join(fixtures, "fake-codex"),
       path.join(fixtures, "fake-tailscale"),
+      path.join(fixtures, "fake-acp"),
       process.env.PATH ?? "",
     ].join(path.delimiter),
     FAKE_CLAUDE_STATE: path.join(folder, "fake-claude"),
     CLAUDE_CONFIG_DIR: path.join(folder, "claude"),
     FAKE_CODEX_STATE: path.join(folder, "fake-codex"),
     CODEX_HOME: path.join(folder, "codex"),
+    FAKE_ACP_STATE: path.join(folder, "fake-acp"),
   };
 };
 
