@@ -1,0 +1,173 @@
+import { Command, DataDirectory, Extension, Setting, Stream } from "@unblock/sdk";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+
+import { OUTPUT_MOST } from "./run.ts";
+import * as Terminals from "./terminals.ts";
+import { AttachmentId, Cols, Item, Rows, Terminal, TerminalId, WRITE_MOST } from "./terminals.ts";
+
+const Shell = Setting.make("terminal.shell", {
+  title: "Terminal shell",
+  description: "The program a new terminal runs. Empty means $SHELL, or /bin/sh without it.",
+  schema: Schema.String,
+  default: "",
+});
+
+const ThreadInput = Schema.Struct({ threadId: Schema.String });
+const TerminalInput = Schema.Struct({ threadId: Schema.String, terminalId: TerminalId });
+
+const List = Command.make("terminal.list", {
+  title: "List a thread's terminals",
+  input: ThreadInput,
+  output: Schema.Struct({ terminals: Schema.Array(Terminal) }),
+  access: "read",
+  expose: ["palette", "cli"],
+});
+
+const Open = Command.make("terminal.open", {
+  title: "Open a terminal",
+  description:
+    "Starts a shell for a thread in its worktree, or its project's folder when it has none. Watch it with the terminal.output stream.",
+  input: Schema.Struct({
+    threadId: Schema.String,
+    cols: Schema.optional(Cols),
+    rows: Schema.optional(Rows),
+  }),
+  output: Terminal,
+  access: "destructive",
+  expose: ["palette", "cli"],
+});
+
+const Write = Command.make("terminal.write", {
+  title: "Type into a terminal",
+  description:
+    "Writes text to the shell. With attachmentId, as the watcher that controls the terminal; without, takes control for this write and hands it back.",
+  input: Schema.Struct({
+    ...TerminalInput.fields,
+    data: Schema.String.check(Schema.isMaxLength(WRITE_MOST)),
+    attachmentId: Schema.optional(AttachmentId),
+  }),
+  output: Schema.Struct({}),
+  access: "destructive",
+  expose: ["cli"],
+});
+
+const Resize = Command.make("terminal.resize", {
+  title: "Resize a terminal",
+  description: "Sets the size, as the watcher that controls the terminal when one does.",
+  input: Schema.Struct({
+    ...TerminalInput.fields,
+    cols: Cols,
+    rows: Rows,
+    attachmentId: Schema.optional(AttachmentId),
+  }),
+  output: Schema.Struct({}),
+  access: "destructive",
+  expose: ["cli"],
+});
+
+const Control = Command.make("terminal.control", {
+  title: "Take control of a terminal",
+  description:
+    "Makes a watcher, by the attachmentId its terminal.output snapshot gave, the one that types and sets the size; the one before only watches.",
+  input: Schema.Struct({
+    ...TerminalInput.fields,
+    attachmentId: AttachmentId,
+    cols: Cols,
+    rows: Rows,
+  }),
+  output: Schema.Struct({}),
+  access: "destructive",
+  expose: ["cli"],
+});
+
+const Close = Command.make("terminal.close", {
+  title: "Close a terminal",
+  description: "Ends the shell and everything running in it.",
+  input: TerminalInput,
+  output: Schema.Struct({}),
+  access: "destructive",
+  expose: ["palette", "cli"],
+});
+
+const Read = Command.make("terminal.read", {
+  title: "Read a terminal",
+  description:
+    "The last rows of a thread's terminal as text, its screen's height when rows is left out. Without terminalId, the last one that runs.",
+  input: Schema.Struct({
+    threadId: Schema.String,
+    terminalId: Schema.optional(TerminalId),
+    rows: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 5000 }))),
+  }),
+  output: Schema.Struct({
+    terminal: Terminal,
+    text: Schema.String,
+    cursor: Schema.Struct({ x: Schema.Int, y: Schema.Int }),
+  }),
+  access: "read",
+  expose: ["cli", "agent"],
+});
+
+const Run = Command.make("terminal.run", {
+  title: "Run a command in a terminal",
+  description: `Types a shell command into a thread's terminal, where the person sees it, and returns its exit code and the last ${OUTPUT_MOST / 1024} KiB of its output once it ends. Without terminalId, the last one that runs, or a new one. After timeoutSeconds (default 30, at most 300) it returns what came so far and the command keeps running; read it with terminal.read.`,
+  input: Schema.Struct({
+    threadId: Schema.String,
+    terminalId: Schema.optional(TerminalId),
+    command: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(WRITE_MOST / 2)),
+    timeoutSeconds: Schema.optional(
+      Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 300 })),
+    ),
+  }),
+  output: Schema.Struct({
+    terminalId: Schema.Int,
+    exitCode: Schema.NullOr(Schema.Int),
+    output: Schema.String,
+    truncated: Schema.Boolean,
+    timedOut: Schema.Boolean,
+  }),
+  access: "destructive",
+  expose: ["cli", "agent"],
+});
+
+const Output = Stream.make("terminal.output", {
+  title: "A terminal's output",
+  description:
+    "A redraw of the screen (snapshot, with the attachmentId to take control with), then the output after it, in base64; each sequence is the byte offset reached. Resuming after a sequence the terminal still holds sends only what came after it, and otherwise a new snapshot.",
+  input: Schema.Struct({ ...TerminalInput.fields, attachmentId: Schema.optional(AttachmentId) }),
+  item: Item,
+  access: "read",
+});
+
+export default Extension.make({
+  activate: Effect.gen(function* () {
+    yield* Setting.declare(Shell);
+    const settings = yield* Setting.Settings;
+    const { path: data } = yield* DataDirectory;
+    const terminals = yield* Terminals.make({
+      data,
+      shell: Setting.get(Shell).pipe(
+        Effect.provideService(Setting.Settings, settings),
+        Effect.orElseSucceed(() => ""),
+        Effect.map((shell) => shell || process.env.SHELL || "/bin/sh"),
+      ),
+    });
+    yield* Command.handle(List, (input, caller) =>
+      Effect.map(terminals.list(input.threadId, caller), (all) => ({ terminals: all })),
+    );
+    yield* Command.handle(Open, terminals.open);
+    yield* Command.handle(Write, (input, caller) => Effect.as(terminals.write(input, caller), {}));
+    yield* Command.handle(Resize, (input, caller) =>
+      Effect.as(terminals.resize(input, caller), {}),
+    );
+    yield* Command.handle(Control, (input, caller) =>
+      Effect.as(terminals.control(input, caller), {}),
+    );
+    yield* Command.handle(Close, (input, caller) => Effect.as(terminals.close(input, caller), {}));
+    yield* Command.handle(Read, terminals.read);
+    yield* Command.handle(Run, terminals.run);
+    yield* Stream.handle(Output, (input, { after, caller }) =>
+      terminals.watch(input, after, caller),
+    );
+  }),
+});

@@ -1,0 +1,633 @@
+// Ported from OpenCode (https://github.com/anomalyco/opencode), packages/core/src/persistent-pty/daemon.ts
+// at commit 491b0b8f6c63e8b9c17f70cb5c3f5806ff251878.
+// Copyright (c) 2025 opencode. MIT License: see extensions/terminal/LICENSE-OPENCODE.
+// Changed for Unblock: one daemon this transport spawned and owns, never one it found running, in a
+// runtime folder and socket folder it is given; no restart handoff, pipe processes or wait; and a
+// subscription is a scoped Stream.
+
+import * as NodeChildProcess from "node:child_process";
+import * as NodeFS from "node:fs/promises";
+import * as NodeNet from "node:net";
+import * as NodePath from "node:path";
+
+import * as Data from "effect/Data";
+import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import type * as Scope from "effect/Scope";
+import * as Semaphore from "effect/Semaphore";
+import * as Stream from "effect/Stream";
+
+const ProtocolVersion = 9;
+const MaxFrameBytes = 8 * 1024 * 1024;
+
+const Lifecycle = Schema.Union([
+  Schema.Struct({ status: Schema.Literal("running") }),
+  Schema.Struct({
+    status: Schema.Literal("exited"),
+    exit_code: Schema.NullOr(Schema.Number),
+    signal: Schema.optional(Schema.NullOr(Schema.String)),
+  }),
+  Schema.Struct({ status: Schema.Literal("failed"), message: Schema.String }),
+]);
+
+const PtyInfo = Schema.Struct({
+  title: Schema.String,
+  user_title: Schema.NullOr(Schema.String),
+  foreground_process: Schema.NullOr(Schema.String),
+  cols: Schema.Number,
+  rows: Schema.Number,
+});
+
+export const ProcessInfo = Schema.Struct({
+  id: Schema.Number,
+  mode: Schema.Literals(["pty", "pipe"]),
+  pid: Schema.NullOr(Schema.Number),
+  command: Schema.Array(Schema.String),
+  cwd: Schema.String,
+  group_id: Schema.String,
+  lifecycle: Lifecycle,
+  output_head: Schema.Number,
+  output_tail: Schema.Number,
+  started_at: Schema.Number,
+  exited_at: Schema.optional(Schema.NullOr(Schema.Number)),
+  pty: Schema.optional(Schema.NullOr(PtyInfo)),
+});
+export type ProcessInfo = typeof ProcessInfo.Type;
+
+const Registration = Schema.Struct({
+  instance_id: Schema.String,
+  pid: Schema.Number,
+  protocol: Schema.Number,
+  socket: Schema.String,
+  token: Schema.String,
+  features: Schema.Array(Schema.String),
+});
+type Registration = typeof Registration.Type;
+
+export const WireResponse = Schema.Union([
+  Schema.Struct({
+    type: Schema.Literal("pong"),
+    instance_id: Schema.String,
+    pid: Schema.Number,
+    protocol: Schema.Number,
+    features: Schema.Array(Schema.String),
+  }),
+  Schema.Struct({ type: Schema.Literal("created"), process: ProcessInfo }),
+  Schema.Struct({ type: Schema.Literal("processes"), processes: Schema.Array(ProcessInfo) }),
+  Schema.Struct({ type: Schema.Literal("process"), process: ProcessInfo }),
+  Schema.Struct({ type: Schema.Literal("ok") }),
+  Schema.Struct({ type: Schema.Literal("owned") }),
+  Schema.Struct({
+    type: Schema.Literal("snapshot"),
+    process: ProcessInfo,
+    text: Schema.String,
+    checkpoint_base64: Schema.String,
+    cursor_x: Schema.Number,
+    cursor_y: Schema.Number,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("rows"),
+    process: ProcessInfo,
+    lines: Schema.Array(Schema.String),
+    cursor_x: Schema.Number,
+    cursor_y: Schema.Number,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("attached"),
+    process: ProcessInfo,
+    role: Schema.Literals(["controller", "observer"]),
+    generation: Schema.Number,
+    requested_offset: Schema.Number,
+    available_offset: Schema.Number,
+    end_offset: Schema.Number,
+    truncated: Schema.Boolean,
+    replay_base64: Schema.String,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("resized"),
+    cols: Schema.Number,
+    rows: Schema.Number,
+    generation: Schema.Number,
+    checkpoint_base64: Schema.String,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("exited"),
+    exit_code: Schema.NullOr(Schema.Number),
+    signal: Schema.optional(Schema.NullOr(Schema.String)),
+    final_offset: Schema.Number,
+    exited_at: Schema.Number,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("controller_changed"),
+    attachment_id: Schema.NullOr(Schema.String),
+    generation: Schema.Number,
+  }),
+  Schema.Struct({ type: Schema.Literal("title_changed"), title: Schema.String }),
+  Schema.Struct({
+    type: Schema.Literal("foreground_process_changed"),
+    process: Schema.NullOr(Schema.String),
+  }),
+  Schema.Struct({ type: Schema.Literal("error"), message: Schema.String }),
+]);
+export type WireResponse = typeof WireResponse.Type;
+export type Attached = Extract<WireResponse, { type: "attached" }>;
+
+export type Role = "controller" | "observer";
+
+export type StreamEvent =
+  | {
+      readonly type: "output";
+      readonly start: number;
+      readonly end: number;
+      readonly data: Uint8Array;
+    }
+  | {
+      readonly type: "resized";
+      readonly cols: number;
+      readonly rows: number;
+      readonly checkpoint: Uint8Array;
+    }
+  | { readonly type: "exited"; readonly exitCode: number | null; readonly finalOffset: number }
+  | { readonly type: "controller_changed"; readonly attachmentId: string | null }
+  | { readonly type: "title_changed"; readonly title: string }
+  | { readonly type: "foreground_process_changed"; readonly process: string | null };
+
+export interface SubscribeInput {
+  readonly offset: number;
+  readonly attachmentId: string;
+  readonly role: Role;
+}
+
+/**
+ * `connect`, `spawn` and `protocol` mean the daemon could not be reached or started and the request never
+ * ran. `response` means the request was sent but its reply was lost. `request` is the daemon's own `error`
+ * reply.
+ */
+export class DaemonError extends Data.TaggedError("TerminalDaemonError")<{
+  readonly kind: "connect" | "response" | "protocol" | "spawn" | "request";
+  readonly message: string;
+}> {}
+
+export interface Options {
+  /** The `opencode-pty` program. */
+  readonly binary: () => Promise<string>;
+  /** Holds each daemon's runtime folder, `<runtimeRoot>/<name>`. */
+  readonly runtimeRoot: string;
+  /** The daemon puts its socket in `opencode-pty-<uid>` inside this folder. */
+  readonly socketDir: string;
+  /** The daemon's environment, which every shell it starts inherits. */
+  readonly env: Readonly<Record<string, string>>;
+}
+
+export interface Transport {
+  /** Sends one request; with `start`, starts the daemon first when it is not running. */
+  readonly request: (value: object, start?: boolean) => Effect.Effect<WireResponse, DaemonError>;
+  /** As `request`, and undefined when no daemon runs. */
+  readonly requestIfRunning: (
+    value: object,
+  ) => Effect.Effect<WireResponse | undefined, DaemonError>;
+  /** The process id of the daemon this transport started, while it runs. */
+  readonly pid: Effect.Effect<number | undefined>;
+  /** Asks the daemon to stop with every shell in it, and waits until its process has exited. */
+  readonly shutdown: Effect.Effect<void>;
+  /** Attaches to a terminal: what was replayed, then its events until it exits or the scope closes. */
+  readonly subscribe: (
+    id: number,
+    input: SubscribeInput,
+  ) => Effect.Effect<
+    { readonly attached: Attached; readonly events: Stream.Stream<StreamEvent, DaemonError> },
+    DaemonError,
+    Scope.Scope
+  >;
+}
+
+interface Running {
+  readonly registration: Registration;
+  readonly child: NodeChildProcess.ChildProcess;
+  readonly exited: Deferred.Deferred<void>;
+  readonly owner: NodeNet.Socket;
+}
+
+export const make = Effect.fn("TerminalDaemon.make")(function* (options: Options) {
+  const startup = Semaphore.makeUnsafe(1);
+  let running: Running | undefined;
+  let closed = false;
+
+  const discover = Effect.fn("TerminalDaemon.discover")(function* (directory: string, pid: number) {
+    const value = yield* Effect.tryPromise({
+      try: () => NodeFS.readFile(NodePath.join(directory, "service.json"), "utf8"),
+      catch: (cause) => failure("connect", cause),
+    });
+    const decoded = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(Registration))(
+      value,
+    ).pipe(Effect.mapError((cause) => failure("protocol", cause)));
+    if (decoded.pid !== pid) {
+      return yield* new DaemonError({
+        kind: "protocol",
+        message: `the terminal daemon's registration names process ${decoded.pid}, not the ${pid} Unblock started`,
+      });
+    }
+    if (decoded.protocol !== ProtocolVersion) {
+      return yield* new DaemonError({
+        kind: "protocol",
+        message: `the terminal daemon speaks protocol ${decoded.protocol}, and Unblock speaks ${ProtocolVersion}`,
+      });
+    }
+    const response = yield* oneShot(decoded, { op: "ping" });
+    if (
+      response.type !== "pong" ||
+      response.instance_id !== decoded.instance_id ||
+      response.pid !== decoded.pid
+    ) {
+      return yield* new DaemonError({
+        kind: "protocol",
+        message: "the terminal daemon answered for another registration",
+      });
+    }
+    return decoded;
+  });
+
+  const spawnDaemon = Effect.fn("TerminalDaemon.spawn")(function* () {
+    const executable = yield* Effect.tryPromise({
+      try: options.binary,
+      catch: (cause) => failure("spawn", cause),
+    });
+    const directory = NodePath.join(options.runtimeRoot, crypto.randomUUID());
+    yield* Effect.tryPromise({
+      try: async () => {
+        await NodeFS.mkdir(options.runtimeRoot, { recursive: true, mode: 0o700 });
+        await NodeFS.mkdir(options.socketDir, { recursive: true, mode: 0o700 });
+      },
+      catch: (cause) => failure("spawn", cause),
+    });
+    const exited = yield* Deferred.make<void>();
+    const child = yield* Effect.tryPromise({
+      try: () =>
+        new Promise<NodeChildProcess.ChildProcess>((resolve, reject) => {
+          const spawned = NodeChildProcess.spawn(
+            executable,
+            [
+              "daemon",
+              "--runtime-dir",
+              options.runtimeRoot,
+              "--name",
+              NodePath.basename(directory),
+            ],
+            {
+              detached: true,
+              stdio: "ignore",
+              env: { ...options.env, OPENCODE_PTY_SOCKET_DIR: options.socketDir },
+            },
+          );
+          spawned.once("spawn", () => resolve(spawned));
+          spawned.once("error", reject);
+          spawned.once("exit", () => Deferred.doneUnsafe(exited, Effect.void));
+        }),
+      catch: (cause) => failure("spawn", cause),
+    });
+    const pid = child.pid;
+    if (pid === undefined) {
+      return yield* new DaemonError({ kind: "spawn", message: "the terminal daemon has no pid" });
+    }
+    return yield* Effect.gen(function* () {
+      const deadline = Date.now() + 5_000;
+      let last: DaemonError | undefined;
+      while (Date.now() < deadline && child.exitCode === null && child.signalCode === null) {
+        const found = yield* discover(directory, pid).pipe(
+          Effect.map((value) => ({ value })),
+          Effect.catch((error) => {
+            if (error.kind === "protocol") return Effect.fail(error);
+            last = error;
+            return Effect.succeed(undefined);
+          }),
+        );
+        if (found) {
+          const owner = yield* Effect.tryPromise({
+            try: (signal) => openOwner(found.value, signal),
+            catch: (cause) => failure("connect", cause),
+          }).pipe(
+            Effect.timeoutOrElse({
+              duration: Duration.seconds(5),
+              orElse: () =>
+                Effect.fail(
+                  new DaemonError({
+                    kind: "connect",
+                    message: "claiming the terminal daemon timed out",
+                  }),
+                ),
+            }),
+          );
+          const started: Running = { registration: found.value, child, exited, owner };
+          owner.once("close", () => {
+            if (running === started) running = undefined;
+          });
+          return started;
+        }
+        yield* Effect.sleep(50);
+      }
+      return yield* Effect.fail(
+        last ??
+          new DaemonError({ kind: "connect", message: "the terminal daemon did not become ready" }),
+      );
+    }).pipe(Effect.onError(() => Effect.sync(() => child.kill("SIGKILL"))));
+  });
+
+  const connect = (start: boolean) =>
+    Effect.suspend(() => {
+      if (closed) {
+        return Effect.fail(
+          new DaemonError({ kind: "connect", message: "the terminal extension is stopping" }),
+        );
+      }
+      if (running) return Effect.succeed(running);
+      if (!start) return Effect.succeed(undefined);
+      return startup.withPermit(
+        Effect.suspend(() => {
+          if (running) return Effect.succeed(running);
+          return Effect.tap(spawnDaemon(), (started) =>
+            Effect.sync(() => {
+              running = started;
+            }),
+          );
+        }),
+      );
+    });
+
+  const request = (value: object, start = false) =>
+    Effect.flatMap(connect(start), (current) =>
+      current === undefined
+        ? Effect.fail(
+            new DaemonError({ kind: "connect", message: "the terminal daemon is not running" }),
+          )
+        : oneShot(current.registration, value),
+    );
+
+  const requestIfRunning = (value: object) =>
+    Effect.flatMap(connect(false), (current) =>
+      current === undefined ? Effect.undefined : oneShot(current.registration, value),
+    );
+
+  const shutdown = Effect.gen(function* () {
+    closed = true;
+    yield* startup.withPermit(Effect.void);
+    const current = running;
+    if (current === undefined) return;
+    yield* oneShot(current.registration, { op: "shutdown" }).pipe(Effect.ignore);
+    yield* Deferred.await(current.exited).pipe(
+      Effect.timeoutOrElse({
+        duration: Duration.seconds(5),
+        orElse: () =>
+          Effect.andThen(
+            Effect.sync(() => current.child.kill("SIGKILL")),
+            Deferred.await(current.exited),
+          ),
+      }),
+    );
+    current.owner.destroy();
+    running = undefined;
+  });
+
+  yield* Effect.addFinalizer(() => shutdown);
+
+  const subscribe = (id: number, input: SubscribeInput) =>
+    Effect.flatMap(connect(false), (current) =>
+      current === undefined
+        ? Effect.fail(
+            new DaemonError({ kind: "connect", message: "the terminal daemon is not running" }),
+          )
+        : Effect.acquireRelease(
+            Effect.tryPromise({
+              try: () => openSubscription(current.registration, id, input),
+              catch: (cause) => (cause instanceof DaemonError ? cause : failure("connect", cause)),
+            }),
+            (subscription) => Effect.sync(() => subscription.socket.destroy()),
+          ).pipe(
+            Effect.map(({ attached, frames }) => ({
+              attached,
+              events: Stream.fromAsyncIterable(events(frames), (cause) =>
+                cause instanceof DaemonError ? cause : failure("response", cause),
+              ),
+            })),
+          ),
+    );
+
+  return {
+    request,
+    requestIfRunning,
+    pid: Effect.sync(() => running?.child.pid),
+    shutdown,
+    subscribe,
+  } satisfies Transport;
+});
+
+async function openOwner(registration: Registration, signal: AbortSignal) {
+  const socket = NodeNet.createConnection({ path: registration.socket });
+  const frames = decoder(socket);
+  const abort = () => socket.destroy();
+  signal.addEventListener("abort", abort, { once: true });
+  try {
+    await new Promise<void>((resolve, reject) => {
+      socket.once("connect", resolve);
+      socket.once("error", reject);
+      socket.once("close", () =>
+        reject(new Error("the terminal daemon closed its owner connection")),
+      );
+    });
+    socket.write(
+      encode({
+        token: registration.token,
+        request: { op: "own", instance_id: registration.instance_id, ticket: null },
+      }),
+    );
+    const frame = await frames.next();
+    if (frame.done) throw new Error("the terminal daemon closed its owner connection");
+    const response = decode(frame.value);
+    if (response.type === "error") throw new Error(response.message);
+    if (response.type !== "owned") throw new Error("the terminal daemon refused ownership");
+    socket.on("error", () => {});
+    socket.unref();
+    return socket;
+  } catch (error) {
+    socket.destroy();
+    throw error;
+  } finally {
+    signal.removeEventListener("abort", abort);
+  }
+}
+
+const oneShot = Effect.fnUntraced(function* (registration: Registration, request: object) {
+  const payload = yield* Effect.try({
+    try: () => encode({ token: registration.token, request }),
+    catch: (cause) => failure("protocol", cause),
+  });
+  let dispatched = false;
+  return yield* Effect.acquireUseRelease(
+    Effect.tryPromise({
+      try: (signal) =>
+        new Promise<NodeNet.Socket>((resolve, reject) => {
+          const socket = NodeNet.createConnection({ path: registration.socket, signal });
+          socket.once("connect", () => resolve(socket));
+          socket.once("error", reject);
+        }),
+      catch: (cause) => failure("connect", cause),
+    }),
+    (socket) =>
+      Effect.gen(function* () {
+        yield* Effect.try({
+          try: () => {
+            dispatched = true;
+            socket.write(payload);
+          },
+          catch: (cause) => failure("response", cause),
+        });
+        const first = yield* Effect.tryPromise({
+          try: async (signal) => {
+            const frames = decoder(socket);
+            const abort = () => socket.destroy();
+            signal.addEventListener("abort", abort, { once: true });
+            try {
+              const frame = await frames.next();
+              if (frame.done) throw new Error("the terminal daemon closed without a response");
+              return frame.value;
+            } finally {
+              signal.removeEventListener("abort", abort);
+            }
+          },
+          catch: (cause) => failure("response", cause),
+        });
+        const response = yield* Effect.try({
+          try: () => decode(first),
+          catch: (cause) => failure("response", cause),
+        });
+        if (response.type === "error") {
+          return yield* new DaemonError({ kind: "request", message: response.message });
+        }
+        return response;
+      }),
+    (socket) => Effect.sync(() => socket.destroy()),
+  ).pipe(
+    Effect.timeoutOrElse({
+      duration: Duration.seconds(5),
+      orElse: () =>
+        Effect.fail(
+          new DaemonError({
+            kind: dispatched ? "response" : "connect",
+            message: "the terminal daemon did not answer in 5 seconds",
+          }),
+        ),
+    }),
+  );
+});
+
+async function openSubscription(registration: Registration, id: number, input: SubscribeInput) {
+  const socket = NodeNet.createConnection(registration.socket);
+  const frames = decoder(socket);
+  try {
+    await new Promise<void>((resolve, reject) => {
+      socket.once("connect", resolve);
+      socket.once("error", reject);
+    });
+    socket.on("error", () => {});
+    socket.write(
+      encode({
+        token: registration.token,
+        request: {
+          op: "subscribe",
+          id,
+          offset: input.offset,
+          attachment_id: input.attachmentId,
+          role: input.role,
+          takeover: false,
+        },
+      }),
+    );
+    const initial = await frames.next();
+    if (initial.done) throw new Error("the terminal daemon closed before attaching");
+    const response = decode(initial.value);
+    if (response.type === "error") {
+      throw new DaemonError({ kind: "request", message: response.message });
+    }
+    if (response.type !== "attached") {
+      throw new Error(`unexpected terminal daemon response: ${response.type}`);
+    }
+    return { socket, attached: response, frames };
+  } catch (error) {
+    socket.destroy();
+    throw error;
+  }
+}
+
+async function* events(frames: AsyncGenerator<Buffer>): AsyncGenerator<StreamEvent> {
+  for await (const frame of frames) {
+    if (frame[0] === 0) {
+      if (frame.length < 17) throw new Error("invalid terminal daemon output frame");
+      yield {
+        type: "output",
+        start: Number(frame.readBigUInt64BE(1)),
+        end: Number(frame.readBigUInt64BE(9)),
+        data: Uint8Array.from(frame.subarray(17)),
+      };
+      continue;
+    }
+    const event = decode(frame);
+    if (event.type === "resized") {
+      yield {
+        type: "resized",
+        cols: event.cols,
+        rows: event.rows,
+        checkpoint: Buffer.from(event.checkpoint_base64, "base64"),
+      };
+    }
+    if (event.type === "controller_changed") {
+      yield { type: "controller_changed", attachmentId: event.attachment_id };
+    }
+    if (event.type === "title_changed") yield { type: "title_changed", title: event.title };
+    if (event.type === "foreground_process_changed") {
+      yield { type: "foreground_process_changed", process: event.process };
+    }
+    if (event.type === "exited") {
+      yield { type: "exited", exitCode: event.exit_code, finalOffset: event.final_offset };
+      return;
+    }
+  }
+}
+
+function encode(value: unknown) {
+  const payload = Buffer.from(JSON.stringify(value));
+  if (payload.length > MaxFrameBytes) throw new Error("terminal daemon frame too large");
+  const output = Buffer.allocUnsafe(payload.length + 4);
+  output.writeUInt32BE(payload.length);
+  payload.copy(output, 4);
+  return output;
+}
+
+async function* decoder(socket: NodeNet.Socket) {
+  let pending = Buffer.alloc(0);
+  for await (const value of socket) {
+    const chunk = Buffer.isBuffer(value) ? value : Buffer.from(value);
+    pending = pending.length === 0 ? chunk : Buffer.concat([pending, chunk]);
+    while (pending.length >= 4) {
+      const length = pending.readUInt32BE(0);
+      if (length > MaxFrameBytes) throw new Error("terminal daemon frame too large");
+      if (pending.length < length + 4) break;
+      yield pending.subarray(4, length + 4);
+      pending = pending.subarray(length + 4);
+    }
+  }
+  if (pending.length !== 0) throw new Error("terminal daemon truncated frame");
+}
+
+const decodeWireResponse = Schema.decodeUnknownSync(Schema.fromJsonString(WireResponse));
+
+function decode(payload: Uint8Array) {
+  return decodeWireResponse(Buffer.from(payload).toString("utf8"));
+}
+
+function failure(kind: DaemonError["kind"], cause: unknown) {
+  return new DaemonError({
+    kind,
+    message: cause instanceof Error ? cause.message : String(cause),
+  });
+}

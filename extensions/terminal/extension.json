@@ -1,0 +1,6 @@
+{
+  "name": "Terminal",
+  "version": "0.1.0",
+  "description": "Shells for each thread, in its worktree, that you and its agent can watch, type into and run commands in.",
+  "capabilities": ["credentials"]
+}

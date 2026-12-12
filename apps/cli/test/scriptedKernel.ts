@@ -82,9 +82,11 @@ export const start = async (prefix: string) => {
     }),
   );
   const stop = async () => {
-    const exited = new Promise((resolve) => kernel.once("exit", resolve));
-    kernel.kill();
-    await exited;
+    if (kernel.exitCode === null && kernel.signalCode === null) {
+      const exited = new Promise((resolve) => kernel.once("exit", resolve));
+      kernel.kill();
+      await exited;
+    }
     NodeFS.rmSync(home, { recursive: true, force: true });
   };
   return { home, run, stop };
