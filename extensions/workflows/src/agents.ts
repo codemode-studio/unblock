@@ -48,7 +48,6 @@ const ENDINGS: Record<string, AgentResult["ending"]> = {
 };
 const WAIT_SECONDS = 300;
 
-/** Threads are started by a caller with write access; a workflow below that cannot start one. */
 export interface Options {
   readonly calls: Calls.Calls["Service"];
   /** The access mode of the definition the run belongs to. */
