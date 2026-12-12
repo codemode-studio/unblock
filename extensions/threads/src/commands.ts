@@ -278,6 +278,9 @@ const Send = Command.make("threads.send", {
   }),
 });
 
+/** As large as the schema may be: a result travels in threads.wait and threads.read to callers' contexts. */
+const MAX_OUTPUT_CHARS = 32_000;
+
 const SubmitOutput = Command.make("threads.submitOutput", {
   title: "Submit a run's result",
   description:
@@ -1045,6 +1048,11 @@ export const register = Effect.fnUntraced(function* (
           "Only a thread's own agent submits its run's result, from the turn that was asked for it.",
         );
       }
+      if (json.length > MAX_OUTPUT_CHARS) {
+        return yield* refuse(
+          `The result is ${json.length} characters, and a run's result can be at most ${MAX_OUTPUT_CHARS}. Write a larger result to a file and return its path.`,
+        );
+      }
       const threadId = ThreadId.make(caller.thread);
       yield* changeable(caller, threadId);
       return yield* threads
@@ -1379,7 +1387,11 @@ export const register = Effect.fnUntraced(function* (
       const agentFolder = yield* workspaces
         .agentFolder(detail.projection.thread)
         .pipe(Effect.mapError(explain));
-      return { ...detail, agentFolder };
+      return {
+        ...detail,
+        projection: ThreadRead.projectionForClients(detail.projection),
+        agentFolder,
+      };
     }),
   );
 

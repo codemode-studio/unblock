@@ -35,6 +35,8 @@ import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";
 import * as Stream from "effect/Stream";
 
+import * as ThreadRead from "./threadRead.ts";
+
 export const Input = OrchestrationV2SubscribeThreadInput.mapFields(
   Struct.omit(["afterSequence", "requestCompletionMarker"]),
 );
@@ -71,12 +73,13 @@ export const subscribe = (input: Input, after: number | undefined) =>
       const withLiveDedupe = <E, R>(
         stream: Stream.Stream<OrchestrationV2ThreadStreamItem, E, R>,
       ) => {
+        const forClients = Stream.map(stream, ThreadRead.streamItemForClients);
         const withDeltas = !textDeltas
-          ? stream
+          ? forClients
           : liveTexts === undefined
-            ? withLiveTextDeltas(stream)
+            ? withLiveTextDeltas(forClients)
             : withLiveTextDeltas(
-                Stream.merge(stream, liveTexts, { haltStrategy: "left" }),
+                Stream.merge(forClients, liveTexts, { haltStrategy: "left" }),
                 (target, id) => assistantText.latest(input.threadId, target, id),
               );
         const compacted = compactItemBodies

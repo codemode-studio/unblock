@@ -2510,6 +2510,7 @@ describe("a message that asks for a result", () => {
       const submit = (json: string) =>
         agent.call("callTool", { name: "threads_submitOutput", arguments: { json } });
       const wrong = await submit(JSON.stringify({ count: "three" }));
+      const tooLarge = await submit(JSON.stringify({ count: 3, note: "x".repeat(32_000) }));
       const right = await submit(JSON.stringify({ count: 3 }));
       const other = await otherAgent.call("threads_submitOutput", {
         json: JSON.stringify({ count: 3 }),
@@ -2559,6 +2560,7 @@ describe("a message that asks for a result", () => {
         shortList: shortTools.includes("threads_submitOutput"),
         found: found.includes("threads_submitOutput"),
         wrong: { isError: wrong.isError, says: wrong.text.includes("does not match the schema") },
+        tooLarge: tooLarge.text,
         right: JSON.parse(right.text),
         other: other.text,
         person,
@@ -2578,6 +2580,8 @@ describe("a message that asks for a result", () => {
         shortList: false,
         found: true,
         wrong: { isError: true, says: true },
+        tooLarge:
+          "threads.submitOutput failed: The result is 32021 characters, and a run's result can be at most 32000. Write a larger result to a file and return its path.",
         right: { runId: asked.runId },
         other:
           "threads.submitOutput failed: This turn was not asked for a result. Reply in your message instead.",

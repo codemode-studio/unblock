@@ -46,6 +46,9 @@ const CEILINGS = {
   "thread during a paced answer": { items: 26, bytes: 60_600 },
   "thread during a paced answer, live text": { items: 41, bytes: 84_500 },
   "threads.read of a long thread": { bytes: 10_300 },
+  "threads.read of a full-size result": { bytes: 1_510 },
+  "threads.wait of a full-size result": { bytes: 32_600 },
+  "thread snapshot with a full-size result": { bytes: 47_650 },
   "threads.history page": { bytes: 145_200 },
   "big tool output in the lists": { bytes: 0 },
   "big tool output on the thread": { items: 24, bytes: 31_150 },
@@ -544,6 +547,66 @@ describe("what the kernel sends stays within its budget", () => {
     );
     expect(result).toEqual([]);
   });
+
+  it(
+    "sends a run's full-size result and schema once, keeping the run on threads.read",
+    SLOW,
+    async () => {
+      const result = await run(
+        Effect.gen(function* () {
+          const threadId = yield* createIn("results", "A full-size result");
+          const outputSchema = {
+            type: "object",
+            description: "x".repeat(31_900),
+            properties: { text: { type: "string" } },
+          };
+          yield* invoke("threads.send", { threadId, text: "Report.", outputSchema }, Sent);
+          const next = yield* invoke("scripted.next-turn", {}, NextTurn);
+          if (next.mcp === undefined) throw new Error("No MCP session.");
+          const agent = yield* Effect.promise(() =>
+            connect(next.mcp!.url, next.mcp!.authorization),
+          );
+          const json = JSON.stringify({ text: "y".repeat(31_980) });
+          const submitted = yield* Effect.promise(() =>
+            agent.call("threads_submitOutput", { json }),
+          );
+          yield* invoke("scripted.complete", { turn: next.turn }, Empty);
+          const waited = yield* invokeRaw("threads.wait", { threadId, timeoutSeconds: 60 });
+          const readRaw = yield* invokeRaw("threads.read", { threadId });
+          const read = yield* Schema.decodeUnknownEffect(
+            Schema.Struct({
+              recentRuns: Schema.Array(Schema.Struct({ output: Schema.optional(Schema.Unknown) })),
+              note: Schema.optional(Schema.String),
+            }),
+          )(readRaw);
+          const thread = yield* follow("threads.thread", {
+            threadId,
+            acceptBoundedSnapshot: true,
+            acceptTextDeltas: true,
+          });
+          const [snapshot] = yield* thread.until(isSnapshot);
+          return {
+            submitted: submitted.isError,
+            runs: read.recentRuns.length,
+            note: read.note,
+            violations: [
+              ...violations("threads.read of a full-size result", { bytes: bytesOf(readRaw) }),
+              ...violations("threads.wait of a full-size result", { bytes: bytesOf(waited) }),
+              ...violations("thread snapshot with a full-size result", {
+                bytes: snapshot?.bytes ?? 0,
+              }),
+            ],
+          };
+        }),
+      );
+      expect(result).toEqual({
+        submitted: false,
+        runs: 1,
+        note: "The newest run's output is left out to fit: threads.wait gives it.",
+        violations: [],
+      });
+    },
+  );
 
   it("gives a thread's agent a tool list of bounded size", SLOW, async () => {
     const result = await run(
