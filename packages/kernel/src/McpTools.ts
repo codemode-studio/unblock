@@ -184,11 +184,10 @@ const search = (reachable: ReadonlyArray<CommandEntry>, rawQuery: string, level:
     exact !== undefined
       ? [exact]
       : candidates
-          .map((command) => ({
-            command,
-            ...scoreOf(entryOf(command), terms),
-            above: rank(level) < rank(levelFor[command.access]),
-          }))
+          .map((command) => {
+            const { score, matched } = scoreOf(entryOf(command), terms);
+            return { command, score, matched, above: rank(level) < rank(levelFor[command.access]) };
+          })
           .filter((match) => match.score > 0)
           .toSorted(
             (a, b) =>
