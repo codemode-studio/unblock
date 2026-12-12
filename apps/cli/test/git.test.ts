@@ -27,7 +27,7 @@ const MAIN = NodePath.join(REPO, "apps/cli/src/main.ts");
 const SCRATCH = NodePath.join(REPO, ".scratch", "tmp");
 const FIXTURES = NodeURL.fileURLToPath(new URL("./fixtures/", import.meta.url));
 
-const AGENT: Caller = { who: "agent", level: "auto-accept-edits", thread: "thread-1" };
+const AGENT: Caller = { who: "agent", level: "auto-accept-edits" };
 const AUTO_AGENT: Caller = { ...AGENT, level: "auto" };
 
 const children: Array<NodeChildProcess.ChildProcess> = [];
@@ -803,6 +803,13 @@ describe("git in threads' folders", () => {
             { who: "person", level: "read-only" },
           )) as { readonly hasWorkingTreeChanges: boolean },
         };
+        install(kernel.home, "git-folders");
+        yield* until((all) => active(all, "git-folders"));
+        yield* invoke("settings.set", {
+          id: "git-folders.folders",
+          value: [{ path: other, kind: "project" }],
+        });
+        const widened = yield* refusal("git.refresh", { folder: other }, reader);
 
         const inFolder = yield* createThread(work, { type: "folder" });
         yield* invoke("threads.send", {
@@ -820,7 +827,17 @@ describe("git in threads' folders", () => {
         const switched = (yield* invoke("git.switch", { folder: work, name: "index" })) as {
           readonly refName: string;
         };
-        return { status, belowAuto, committed, outside, held, busy, inWorktree, switched };
+        return {
+          status,
+          belowAuto,
+          committed,
+          outside,
+          held,
+          widened,
+          busy,
+          inWorktree,
+          switched,
+        };
       }),
     );
 
@@ -837,6 +854,7 @@ describe("git in threads' folders", () => {
     expect(result.held.streamOwn).toBe("snapshot");
     expect(result.held.streamProject.message).toContain("its own thread's folder");
     expect(result.held.person.hasWorkingTreeChanges).toBe(false);
+    expect(result.widened).toContain("its own thread's folder");
     expect(result.busy).toContain(
       `" is running in ${work}, so switching branches there would change its files under it.`,
     );

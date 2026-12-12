@@ -520,7 +520,7 @@ describe("source control", () => {
     ).toContain("needs the auto level");
     expect(
       await kernel.run(refusal("source-control.create", open, { ...thread, level: "auto" })),
-    ).toContain("only from its own thread's branch");
+    ).toContain("only in its own thread's folder");
     expect(repository.pulls).toEqual([]);
 
     await kernel.run(

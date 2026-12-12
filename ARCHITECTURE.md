@@ -1602,7 +1602,10 @@ minutes; Git runs without a controlling terminal, so it never prompts. The
 or not at all. `threads` contributes every project's root folder and every
 thread's worktree, and says whom it holds to fewer (`heldTo`): a thread's
 agent to its own thread's folder, work from a link below full access to the
-folders of the threads it started. Every `git` command and subscribing to
+folders of the threads it started. Once any contributor holds a caller to
+fewer, the caller reaches only the folders the contributors hold it to, so a
+contributor that says nothing about holding never widens a held agent. Every
+`git` command and subscribing to
 `git.status` apply it, reads included, in `access.ts`, so a thread's agent
 runs Git only in its own thread's folder and reads another thread's work
 with `threads.diff`; `source-control`, which reads that rule through
