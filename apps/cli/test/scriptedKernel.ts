@@ -17,6 +17,7 @@ import { socketPaths } from "../src/paths.ts";
 import "./fakeClaude.ts";
 import "./fakeCodex.ts";
 import "./fakeTailscale.ts";
+import { runOptions } from "./testSignal.ts";
 
 const REPO = NodeURL.fileURLToPath(new URL("../../../", import.meta.url));
 const MAIN = NodePath.join(REPO, "apps/cli/src/main.ts");
@@ -56,6 +57,7 @@ export const start = async (prefix: string) => {
         ),
         Effect.scoped,
       ),
+      runOptions(),
     );
   await run(
     Effect.gen(function* () {

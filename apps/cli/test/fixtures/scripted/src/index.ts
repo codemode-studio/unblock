@@ -19,6 +19,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import * as Scope from "effect/Scope";
 
 const Turn = Schema.Struct({ turn: Schema.Number });
@@ -245,10 +246,27 @@ export default Extension.make({
         : Effect.succeed(found);
     };
 
+    const waitingTurns: Array<ScriptedProvider.ScriptedTurn> = [];
+    const taking = yield* Semaphore.make(1);
+    const takeTurn = (threadId: string | undefined) =>
+      taking.withPermit(
+        Effect.gen(function* () {
+          const ours = (turn: ScriptedProvider.ScriptedTurn) =>
+            threadId === undefined || turn.input.threadId === threadId;
+          const kept = waitingTurns.findIndex(ours);
+          if (kept >= 0) return waitingTurns.splice(kept, 1)[0]!;
+          while (true) {
+            const turn = yield* Queue.take(provider.turns);
+            if (ours(turn)) return turn;
+            waitingTurns.push(turn);
+          }
+        }),
+      );
+
     yield* Command.handle(
       command(
         "next-turn",
-        Schema.Struct({}),
+        Schema.Struct({ threadId: Schema.optional(Schema.String) }),
         Schema.Struct({
           turn: Schema.Number,
           runId: Schema.String,
@@ -277,8 +295,8 @@ export default Extension.make({
           ),
         }),
       ),
-      () =>
-        Effect.map(Queue.take(provider.turns), (turn) => {
+      ({ threadId }) =>
+        Effect.map(takeTurn(threadId), (turn) => {
           turns.set(turns.size + 1, turn);
           return {
             turn: turns.size,

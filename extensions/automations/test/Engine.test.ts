@@ -3,6 +3,7 @@ import { Store } from "@unblock/sdk";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as Queue from "effect/Queue";
 import type * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
@@ -580,6 +581,38 @@ describe("automations", () => {
       byAgent: "none",
       afterRemove: 0,
     });
+  });
+
+  it("fires once more for a run's own thread that ends before the run is marked done", async () => {
+    const result = await test(
+      Effect.gen(function* () {
+        const fake = yield* fakeThreads();
+        const { engine } = yield* engineOn(memoryStorage(), fake.threads);
+        const automation = yield* engine.create(
+          settings({ triggers: [{ kind: "manual", id: "after" }] }),
+          { who: "person" },
+        );
+        yield* engine.runNow(automation.id);
+        yield* Queue.take(fake.started);
+        yield* settle;
+        yield* TestClock.adjust(1);
+        const firing = yield* Effect.forkChild(
+          engine.fire({ automationId: automation.id, triggerId: "after", thread: "thread-1" }),
+        );
+        yield* settle;
+        yield* fake.end("thread-1");
+        yield* Fiber.join(firing);
+        yield* settle;
+        return (yield* engine.runs(automation.id, 10))
+          .toReversed()
+          .map((run) => ({ status: run.status, depth: run.depth }));
+      }),
+    );
+
+    expect(result).toEqual([
+      { status: "succeeded", depth: 0 },
+      { status: "running", depth: 1 },
+    ]);
   });
 
   it("keeps the latest hundred runs of an automation", async () => {

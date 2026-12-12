@@ -174,6 +174,7 @@ export const make = Effect.fnUntraced(function* (options: {
   const lock = yield* Semaphore.make(1);
   const cache = new Map<string, Automation>();
   const active = new Map<string, Fiber.Fiber<void>>();
+  const activeThreads = new Map<string, string>();
   const waiting: Array<Run> = [];
   const armed = yield* SubscriptionRef.make<ReadonlyArray<Trigger.Armed>>([]);
   let timer: Fiber.Fiber<void> | undefined;
@@ -339,6 +340,9 @@ export const make = Effect.fnUntraced(function* (options: {
         if (current._tag === "Some") {
           yield* record({ ...current.value, threadId });
           yield* keepDepth(threadId, current.value.depth);
+          if (active.has(current.value.automationId)) {
+            activeThreads.set(current.value.automationId, threadId);
+          }
         }
         const automation =
           current._tag === "Some" ? cache.get(current.value.automationId) : undefined;
@@ -404,13 +408,17 @@ export const make = Effect.fnUntraced(function* (options: {
       const fiber = yield* execute(run.id).pipe(
         Effect.ensuring(
           Effect.suspend(() => {
-            if (active.get(run.automationId) === fiber) active.delete(run.automationId);
+            if (active.get(run.automationId) === fiber) {
+              active.delete(run.automationId);
+              activeThreads.delete(run.automationId);
+            }
             return Effect.forkIn(lock.withPermit(drain), scope);
           }),
         ),
         Effect.forkIn(scope),
       );
       active.set(run.automationId, fiber);
+      if (run.threadId !== null) activeThreads.set(run.automationId, run.threadId);
     });
 
   /** Starts the runs that wait for a slot, oldest first, while fewer than the most run. Holds the lock. */
@@ -556,15 +564,27 @@ export const make = Effect.fnUntraced(function* (options: {
       return known === 0 ? (1 as const) : undefined;
     });
 
+  const ownRunEnding = (firing: Trigger.Firing) => {
+    const running = active.get(firing.automationId);
+    return running !== undefined &&
+      firing.thread !== undefined &&
+      activeThreads.get(firing.automationId) === firing.thread
+      ? Fiber.await(running)
+      : Effect.void;
+  };
+
   const fire = (firing: Trigger.Firing) =>
-    lock.withPermit(
-      Effect.gen(function* () {
-        const automation = cache.get(firing.automationId);
-        const trigger = automation?.triggers.find((each) => each.id === firing.triggerId);
-        if (automation === undefined || trigger === undefined || !automation.enabled) return;
-        const depth = yield* firingDepth(firing);
-        if (depth !== undefined) yield* fireLocked(automation, trigger, firing, depth);
-      }),
+    Effect.andThen(
+      ownRunEnding(firing),
+      lock.withPermit(
+        Effect.gen(function* () {
+          const automation = cache.get(firing.automationId);
+          const trigger = automation?.triggers.find((each) => each.id === firing.triggerId);
+          if (automation === undefined || trigger === undefined || !automation.enabled) return;
+          const depth = yield* firingDepth(firing);
+          if (depth !== undefined) yield* fireLocked(automation, trigger, firing, depth);
+        }),
+      ),
     );
 
   const follow = options.kindChanges.pipe(

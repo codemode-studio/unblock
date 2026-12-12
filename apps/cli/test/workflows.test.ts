@@ -21,6 +21,7 @@ import "./fakeClaude.ts";
 import "./fakeCodex.ts";
 import "./fakeTailscale.ts";
 import { invoke, invokeAs, repository, why } from "./scriptedKernel.ts";
+import { runOptions } from "./testSignal.ts";
 
 const REPO = NodeURL.fileURLToPath(new URL("../../../", import.meta.url));
 const MAIN = NodePath.join(REPO, "apps/cli/src/main.ts");
@@ -96,6 +97,7 @@ const run = <A, E>(effect: Effect.Effect<A, E, KernelClient.KernelClient | Scope
       ),
       Effect.scoped,
     ),
+    runOptions(),
   );
 
 const until = (predicate: (extensions: ReadonlyMap<string, ExtensionStatus>) => boolean) =>
