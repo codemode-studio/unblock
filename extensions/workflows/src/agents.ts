@@ -119,6 +119,15 @@ export const make = Effect.fnUntraced(function* (options: Options) {
 
   const levelOf = (runId: string) => options.levelOf(runId);
 
+  const gone = (threadId: string) =>
+    call("read-only", "threads.wait", { threadId, timeoutSeconds: 0 }, Schema.Unknown).pipe(
+      Effect.as(false),
+      Effect.catchIf(
+        (error) => error.reason.includes(`There is no thread ${threadId}.`),
+        () => Effect.succeed(true),
+      ),
+    );
+
   return WorkflowAgents.of({
     start: (input) =>
       Effect.gen(function* () {
@@ -174,7 +183,20 @@ export const make = Effect.fnUntraced(function* (options: Options) {
             "threads.wait",
             { threadId: turn.threadId, runId: current, timeoutSeconds: WAIT_SECONDS },
             Waited,
+          ).pipe(
+            Effect.catch((error) =>
+              Effect.flatMap(gone(turn.threadId), (deleted) =>
+                deleted ? Effect.succeed(undefined) : Effect.fail(error),
+              ),
+            ),
           );
+          if (waited === undefined) {
+            return {
+              ending: "stopped" as const,
+              detail: `its thread ${turn.threadId} was deleted; resuming starts it on a new thread`,
+              reply: "",
+            };
+          }
           const run = waited.resultRun;
           if (waited.timedOut || run === undefined) continue;
           if (run.status === "cancelled" || run.status === "failed") {

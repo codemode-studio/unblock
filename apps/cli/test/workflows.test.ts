@@ -731,6 +731,42 @@ describe("workflows", () => {
   );
 
   it(
+    "starts a step whose thread was deleted on a new thread when its run is resumed",
+    SLOW,
+    async () => {
+      const result = await run(
+        Effect.gen(function* () {
+          const folder = repository(NodePath.join(home, "unblock"));
+          const { project } = yield* invoke<{ project: { id: string } }>("projects.add", {
+            folder,
+          });
+          const runId = yield* start("agent", { project: project.id });
+          yield* invoke("scripted.next-turn", {});
+          const [step] = (yield* get(runId)).steps;
+          const deleted = step?.threadId ?? "";
+          yield* invoke("threads.delete", { threadId: deleted });
+          const paused = yield* untilRun(runId, (each) => each.status === "paused");
+          yield* invoke("workflows.resume", { runId });
+          const turn = yield* invoke<{ turn: number; text: string }>("scripted.next-turn", {});
+          yield* invoke("scripted.text", {
+            turn: turn.turn,
+            itemId: "answer",
+            text: "Reviewed on a new thread.",
+            completed: true,
+          });
+          yield* invoke("scripted.complete", { turn: turn.turn });
+          const done = yield* untilRun(runId, (each) => each.status === "completed");
+          const [after] = (yield* get(runId)).steps;
+          return { deleted, paused, done, threadId: after?.threadId };
+        }),
+      );
+      expect(result.paused.detail).toContain(result.deleted);
+      expect(result.done.result).toBe("Reviewed on a new thread.");
+      expect(result.threadId).not.toBe(result.deleted);
+    },
+  );
+
+  it(
     "asks an agent step for a typed result as large as a run's result may be, in a thread kept out of the thread list",
     SLOW,
     async () => {
