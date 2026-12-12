@@ -3,7 +3,6 @@ import { Store } from "@unblock/sdk";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import * as Fiber from "effect/Fiber";
 import * as Queue from "effect/Queue";
 import type * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
@@ -593,14 +592,14 @@ describe("automations", () => {
           { who: "person" },
         );
         yield* engine.runNow(automation.id);
-        const { run } = yield* Queue.take(fake.started);
+        const started = yield* Queue.take(fake.started);
         yield* settle;
         yield* TestClock.adjust(1);
         yield* engine.fire({
           automationId: automation.id,
           triggerId: "after",
           thread: "thread-1",
-          data: { runId: run.id },
+          data: { runId: started.run.id },
         });
         yield* settle;
         yield* fake.end("thread-1");
@@ -630,7 +629,7 @@ describe("automations", () => {
           { who: "person" },
         );
         yield* engine.runNow(long.id);
-        const { run } = yield* Queue.take(fake.started);
+        const started = yield* Queue.take(fake.started);
         yield* settle;
         yield* TestClock.adjust(1);
         const personTurn = yield* Effect.forkChild(
@@ -646,7 +645,7 @@ describe("automations", () => {
             automationId: long.id,
             triggerId: "after",
             thread: "thread-1",
-            data: { runId: run.id },
+            data: { runId: started.run.id },
           }),
         );
         yield* settle;
