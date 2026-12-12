@@ -347,7 +347,8 @@ describe("ThreadPullRequestServiceV2 reads", () => {
           const service = yield* ThreadPullRequestService.make;
           yield* service.start();
           yield* Deferred.succeed(activation, undefined);
-          while (!(yield* Deferred.isDone(sweepStarted))) yield* TestClock.adjust("1 minute");
+          yield* TestClock.adjust("1 minute");
+          yield* Deferred.await(sweepStarted);
           yield* service.drain;
         }).pipe(Effect.provide(dependencies));
 
@@ -460,7 +461,8 @@ describe("ThreadPullRequestServiceV2 reads", () => {
           const service = yield* ThreadPullRequestService.make;
           yield* service.start();
           yield* Deferred.succeed(activation, undefined);
-          while (!(yield* Deferred.isDone(sweepStarted))) yield* TestClock.adjust("1 minute");
+          yield* TestClock.adjust("1 minute");
+          yield* Deferred.await(sweepStarted);
           yield* service.drain;
         }).pipe(Effect.provide(dependencies));
 
@@ -602,7 +604,8 @@ describe("ThreadPullRequestServiceV2 reads", () => {
           const service = yield* ThreadPullRequestService.make;
           yield* service.start();
           yield* Deferred.succeed(activation, undefined);
-          while (!(yield* Deferred.isDone(sweepStarted))) yield* TestClock.adjust("1 minute");
+          yield* TestClock.adjust("1 minute");
+          yield* Deferred.await(sweepStarted);
           yield* service.drain;
         }).pipe(Effect.provide(dependencies));
 

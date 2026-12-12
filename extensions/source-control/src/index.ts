@@ -789,7 +789,6 @@ export default Extension.make({
         })
         .pipe(Effect.mapError((unread) => new Command.Failure({ reason: unread.reason })));
 
-    /** The repository a thread's folder is a checkout of, or none when it is on no code host here. */
     const threadIdentity = (folder: string) =>
       identityAt(folder).pipe(
         Effect.map(Option.some),
@@ -1098,7 +1097,6 @@ export default Extension.make({
       }),
     );
 
-    /** Reads a pull request after acting on it, and tells threads linked to it that it changed. */
     const acted = (repository: Repository, number: number) =>
       repository.connection.pullRequests.getChangeRequest({ ...ref(repository), number }).pipe(
         Effect.flatMap((read) =>

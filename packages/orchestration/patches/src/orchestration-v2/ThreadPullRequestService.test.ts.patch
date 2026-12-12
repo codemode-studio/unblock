@@ -1,15 +1,14 @@
 --- a/src/orchestration-v2/ThreadPullRequestService.test.ts
 +++ b/src/orchestration-v2/ThreadPullRequestService.test.ts
-@@ -347,7 +347,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
+@@ -347,6 +347,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
            const service = yield* ThreadPullRequestService.make;
            yield* service.start();
            yield* Deferred.succeed(activation, undefined);
--          yield* Deferred.await(sweepStarted);
-+          while (!(yield* Deferred.isDone(sweepStarted))) yield* TestClock.adjust("1 minute");
++          yield* TestClock.adjust("1 minute");
+           yield* Deferred.await(sweepStarted);
            yield* service.drain;
          }).pipe(Effect.provide(dependencies));
- 
-@@ -355,166 +355,6 @@ describe("ThreadPullRequestServiceV2 reads", () => {
+@@ -355,166 +356,6 @@ describe("ThreadPullRequestServiceV2 reads", () => {
        }),
    );
  
@@ -176,25 +175,23 @@
    it.effect.each([
      { state: "open", checkedOut: false },
      { state: "merged", checkedOut: false },
-@@ -620,7 +460,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
+@@ -620,6 +461,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
            const service = yield* ThreadPullRequestService.make;
            yield* service.start();
            yield* Deferred.succeed(activation, undefined);
--          yield* Deferred.await(sweepStarted);
-+          while (!(yield* Deferred.isDone(sweepStarted))) yield* TestClock.adjust("1 minute");
++          yield* TestClock.adjust("1 minute");
+           yield* Deferred.await(sweepStarted);
            yield* service.drain;
          }).pipe(Effect.provide(dependencies));
- 
-@@ -762,7 +602,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
+@@ -762,6 +604,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
            const service = yield* ThreadPullRequestService.make;
            yield* service.start();
            yield* Deferred.succeed(activation, undefined);
--          yield* Deferred.await(sweepStarted);
-+          while (!(yield* Deferred.isDone(sweepStarted))) yield* TestClock.adjust("1 minute");
++          yield* TestClock.adjust("1 minute");
+           yield* Deferred.await(sweepStarted);
            yield* service.drain;
          }).pipe(Effect.provide(dependencies));
- 
-@@ -890,6 +730,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
+@@ -890,6 +733,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
          const service = yield* ThreadPullRequestService.make;
          yield* service.start();
          yield* Deferred.succeed(activation, undefined);

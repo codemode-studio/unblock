@@ -902,7 +902,7 @@
       "upstream": "apps/server/src/orchestration-v2/ThreadPullRequestService.test.ts",
       "local": "src/orchestration-v2/ThreadPullRequestService.test.ts",
       "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282",
-      "patch": "The startup sweep waits a minute, so the tests that await it move the test clock on; the tracked repositories' cases are left out, as this build's source control definitions read no change request URL and projects have no tracked folders."
+      "patch": "The startup sweep waits a minute, so the tests that await it move the test clock a minute first; the tracked repositories' cases are left out, as this build's source control definitions read no change request URL and projects have no tracked folders."
     },
     {
       "upstream": "apps/server/src/orchestration-v2/ThreadPullRequestService.ts",
