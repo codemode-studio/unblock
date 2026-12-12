@@ -2811,7 +2811,11 @@ are T3 Code's.
   path to ready, and owns over one connection. Its runtime folder is under
   the extension's data folder, with a fresh name each start, and its socket
   folder beside the kernel's own socket, so it never meets OpenCode's
-  daemons; one it did not start is never adopted. Closing the app only
+  daemons; one it did not start is never adopted. The extension checks the
+  socket's path fits before it starts the daemon (it names
+  `XDG_RUNTIME_DIR` when it does not), waits on the daemon's registration
+  file, keeps the daemon's own error output in the kernel's debug log, and
+  removes the runtime folder of a start that failed. Closing the app only
   detaches from a shell. Unloading the extension or stopping the kernel stops
   the daemon by the protocol's `shutdown`, and its shells with it; a crashed
   kernel's daemon stops when it loses its owner. Handing the daemon to the
@@ -2820,23 +2824,31 @@ are T3 Code's.
 - **A terminal belongs to a thread** and starts in the thread's worktree, or
   its project's folder when it has none, which `threads` offers on
   `threads/workspaces`. The shell is the `terminal.shell` setting, else
-  `$SHELL`, else `/bin/sh`. It inherits the kernel's environment without
-  Unblock's variables (but `UNBLOCK_HOME`) and the multiplexer and port
-  variables T3 Code leaves out, plus T3 Code's `TERM_PROGRAM` and fish
-  settings; only a shell its thread's agent opened gets the thread's
-  credential, so `un` there acts as that agent. A deleted thread's terminals
-  are not closed yet.
+  `$SHELL`, else `/bin/sh`. Its environment is the kernel's without
+  Unblock's variables (but `UNBLOCK_HOME`), the multiplexer and port
+  variables T3 Code leaves out and `VITE_*`, with `OPENCODE_PTY_SOCKET_DIR`
+  as the kernel had it or unset (the daemon's own value never reaches it, so
+  an OpenCode started there keeps its sockets apart), plus the daemon's
+  `TERM` and T3 Code's `TERM_PROGRAM` and fish settings. Only a shell its
+  thread's agent opened gets the thread's credential, so `un` there acts as
+  that agent; the credential is refused once that shell has exited. A
+  deleted thread's terminals are not closed yet: `threads` offers no way to
+  learn that a thread was deleted or its worktree removed, and the terminal
+  would need one (a stream or an event on `threads/workspaces`).
 - **Attaching** gets a redraw of the screen, made by the same emulator on the
   daemon's side, then live output from a byte offset: the `terminal.output`
   stream, whose sequence is the offset and whose bytes are base64. A
   subscriber that resumes inside the daemon's 2 MiB replay buffer gets only
-  the gap; one further behind gets a fresh redraw. The daemon drops a watcher
+  the gap; one further behind, as the daemon reports when it attaches, gets
+  a fresh redraw. The daemon drops a watcher
   that stays too slow, which ends the stream, and resuming catches up.
 - **Several people or devices can watch one terminal.** One of them controls
   it: types and sets the size. The others observe, and anyone allowed can take
   over with `terminal.control`, naming the watcher by the attachment its
-  snapshot gave. A write without one takes control for that write and hands
-  it back.
+  snapshot gave. The kernel makes every attachment id and binds it to the
+  caller that subscribed, with whether it may type: only that caller may
+  resume as it, take control with it, write or resize as it. A write without
+  one takes control for that write and hands it back.
 - **Watching and typing are separate permissions.** Watching and reading are
   `read`; opening, typing, resizing, taking control, running and closing are
   the same right as running code on the machine, the `auto` level at which an
@@ -2851,8 +2863,15 @@ are T3 Code's.
   `terminal.run` types a command into one, the last that runs or a new one,
   between two invisible OSC marks its shell prints, the second with the exit
   status, and returns the status and the last 16 KiB of output, or what came
-  by its timeout while the command keeps running. It refuses a terminal whose
-  foreground program is not the shell. Neither reference gives agents both.
+  by its timeout while the command keeps running. A thread's agent that names
+  no terminal gets the last one it opened itself, or a new one, never a
+  person's, which it reaches only by naming it. A run holds control of the
+  terminal while it waits; a person who takes control ends it with
+  `controlTaken`. It refuses a terminal whose foreground program is not the
+  shell, and waits for one it opened to show its prompt first. The command's
+  own text could read the marks' nonce from the shell's history and forge its
+  exit status; only the caller's own command can, so the marks stay. Neither
+  reference gives agents both.
 - **An agent's own shell calls are not terminals.** Their output is a separate,
   bounded stream that the transcript shows, as in T3 Code.
 - **Find, links, the paste check and shell marks** are in the app and need

@@ -110,7 +110,7 @@ const Read = Command.make("terminal.read", {
 
 const Run = Command.make("terminal.run", {
   title: "Run a command in a terminal",
-  description: `Types a shell command into a thread's terminal, where the person sees it, and returns its exit code and the last ${OUTPUT_MOST / 1024} KiB of its output once it ends. Without terminalId, the last one that runs (for a thread's agent, the last it opened), or a new one. After timeoutSeconds (default 30, at most 300), or once a person takes control, it returns what came so far and the command keeps running; read it with terminal.read.`,
+  description: `Types a shell command into a thread's terminal, where the person sees it, and returns its exit code and the last ${OUTPUT_MOST / 1024} KiB of its output once it ends. Without terminalId, the last one that runs (an agent's own), or a new one. After timeoutSeconds (default 30, at most 300), or when a person takes control, it returns what came so far; read the rest with terminal.read.`,
   input: Schema.Struct({
     threadId: Schema.String,
     terminalId: Schema.optional(TerminalId),
@@ -134,7 +134,7 @@ const Run = Command.make("terminal.run", {
 const Output = Stream.make("terminal.output", {
   title: "A terminal's output",
   description:
-    "A redraw of the screen (snapshot, with the attachmentId to take control and resume with, which only the same caller can use), then the output after it, in base64; each sequence is the byte offset reached. Resuming after a sequence the terminal still holds sends only what came after it, and otherwise a new snapshot.",
+    "A redraw of the screen (snapshot, with this watcher's attachmentId, which only its caller can use to resume or take control), then the output after it, in base64; each sequence is the byte offset reached. Resuming after a sequence the terminal still holds sends only what came after it, else a new snapshot.",
   input: Schema.Struct({ ...TerminalInput.fields, attachmentId: Schema.optional(AttachmentId) }),
   item: Item,
   access: "read",
