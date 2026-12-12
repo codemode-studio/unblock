@@ -1,7 +1,7 @@
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
-import { rank, type Caller } from "@unblock/contracts/caller";
+import { approvesShell, type Caller } from "@unblock/contracts/caller";
 import * as GitVcsDriver from "@unblock/orchestration/vcs/GitVcsDriver";
 import { withGitCheckoutLease } from "@unblock/orchestration/workspace/workspaceLease";
 import { Command, ExtensionPoint } from "@unblock/sdk";
@@ -161,14 +161,6 @@ export const filesFromRoot = (
         )
       : Effect.succeed(relative);
   }).pipe(Effect.map((relative) => (files === undefined ? undefined : relative)));
-
-/** Work a person must approve each shell command of: an agent's below `auto`. */
-const approvesShell = (caller: Caller) => {
-  const who = caller.who ?? "person";
-  return (
-    (who === "agent" || who === "bot" || who === "automation") && rank(caller.level) < rank("auto")
-  );
-};
 
 /** Refuses a command that runs the repository's hooks to work whose shell commands a person approves. */
 export const runsHooks = (caller: Caller, action: string, command: string) =>
