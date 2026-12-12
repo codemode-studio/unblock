@@ -9,7 +9,7 @@ pub struct View {
 }
 
 impl View {
-    pub fn load(name: &str, source: &str, theme: &Theme, slot: Option<HostNode>) -> Self {
+    pub fn load(name: &str, sources: Sources, theme: &Theme, slot: Option<HostNode>) -> Self {
         let colors = theme.palette();
         let highlight = colors["borderMuted"];
         let shade = colors["bgDeep"].alpha(0.3);
@@ -39,7 +39,7 @@ impl View {
         if let Some(node) = slot {
             options = options.node(node);
         }
-        let sources = Sources::single(source)
+        let sources = sources
             .with("view.js", include_str!("../views/view.js"))
             .with(
                 "radius.js",

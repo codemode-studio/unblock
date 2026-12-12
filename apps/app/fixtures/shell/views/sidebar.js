@@ -1,0 +1,202 @@
+const {
+  box,
+  col,
+  row,
+  label,
+  icon,
+  tile,
+  item,
+  badge,
+  disclosure,
+  radius,
+  slot,
+} = require("./view");
+
+const colors = ["accent", "warning", "info", "success", "danger", "textMuted"];
+const sections = ["pinned", "active", "working", "snoozed", "settled"];
+const expanded = new Map();
+let expandDefault;
+
+function expandAll(open) {
+  expanded.clear();
+  expandDefault = open;
+}
+
+function isOpen(key, initial) {
+  return expanded.get(key) ?? expandDefault ?? initial;
+}
+
+function ageOf(thread) {
+  const minutes = Math.floor(
+    (Date.parse("2026-12-11T15:00:00.000Z") -
+      Date.parse(thread.workingSince || thread.settledAt || thread.updatedAt)) /
+      60000,
+  );
+  if (minutes >= 1440) return Math.floor(minutes / 1440) + "d";
+  if (minutes >= 60)
+    return Math.floor(minutes / 60) + "h" + (minutes % 60 ? " " + (minutes % 60) + "m" : "");
+  return minutes + "m";
+}
+
+function compare(a, b) {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+function ordered(rows) {
+  return rows.toSorted(
+    (a, b) =>
+      compare(sections.indexOf(a.section), sections.indexOf(b.section)) ||
+      compare(a.orderKey, b.orderKey) ||
+      compare(a.threadId, b.threadId),
+  );
+}
+
+function buckets(entries, key) {
+  const result = new Map();
+  for (const entry of entries) {
+    const id = key(entry);
+    if (!result.has(id)) result.set(id, []);
+    result.get(id).push(entry);
+  }
+  return result;
+}
+
+function card(key, threads, selection, renderThread) {
+  const title = threads[0].group.name;
+  const needsYou = threads.some((t) => t.needsYou);
+  const working = threads.some((t) => t.working);
+  const open = isOpen(key, needsYou || working);
+  const selected = !open && threads.some((t) => t.threadId === selection);
+  const status = needsYou
+    ? icon("attention", "warning", 13)
+    : working
+      ? icon("working", "accent", 11)
+      : label(ageOf(threads[0]), "meta");
+  return col(
+    {
+      w: "full",
+      shrink: false,
+      key: "card-" + key,
+      pad: 2,
+      radius: radius.xl,
+      fill: "bgBase",
+      border: "border",
+      borderWidth: 0.5,
+    },
+    [
+      item(
+        key,
+        title,
+        selected,
+        () => expanded.set(key, !open),
+        [
+          row({ w: 20, center: true }, [icon("group", "textMuted", 14)]),
+          label(title, "body", { grow: 1, color: "text", weight: 500, truncate: true }),
+          status,
+          label(String(threads.length), "meta"),
+          icon(open ? "down" : "right", "textFaint", 10),
+        ],
+        true,
+      ),
+      ...(open ? threads.map(renderThread) : []),
+    ],
+  );
+}
+
+function render(snapshot, layout, selection, select) {
+  const projects = new Map(
+    snapshot.projects.map((project, index) => [
+      project.id,
+      { project, color: colors[index % colors.length] },
+    ]),
+  );
+  const rows = ordered(snapshot.rows);
+  const byProject = layout === "by-project";
+
+  function thread(t) {
+    const selected = selection === t.threadId;
+    const input = { thread: t, ...projects.get(t.projectId), selected, age: ageOf(t), byProject };
+    return item(
+      t.threadId,
+      t.title,
+      selected,
+      () => select(t.threadId),
+      [slot({ name: "sidebar.thread-row", id: t.threadId, input })],
+      !!t.group,
+    );
+  }
+
+  function list(entries, scope) {
+    const groups = buckets(entries, (t) => (t.group ? "group-" + t.group.id : "row-" + t.threadId));
+    const result = [];
+    groups.forEach((members, key) => {
+      result.push(
+        members[0].group ? card(scope + "-" + key, members, selection, thread) : thread(members[0]),
+      );
+    });
+    return result;
+  }
+
+  function section(key, entries, title, leading, extra = 0) {
+    if (!entries.length && !extra) return null;
+    const open = isOpen(key, key !== "snoozed" && key !== "settled");
+    return col({ key: "section-" + key, w: "full", gap: 2, shrink: false }, [
+      disclosure(key, title, entries.length + extra, open, () => expanded.set(key, !open), leading),
+      ...(open ? list(entries, key) : []),
+    ]);
+  }
+
+  const bySection = buckets(rows, (t) => t.section);
+  function shelf(key) {
+    const extra = key === "settled" ? snapshot.olderSettled.reduce((n, p) => n + p.count, 0) : 0;
+    return section(
+      key,
+      bySection.get(key) || [],
+      key[0].toUpperCase() + key.slice(1),
+      key === "snoozed" || key === "settled" ? icon(key, "textFaint", 13) : null,
+      extra,
+    );
+  }
+  const main = [];
+  if (byProject) {
+    const visible = rows.filter((t) => t.section === "active" || t.section === "working");
+    buckets(visible, (t) => t.projectId).forEach((entries, id) => {
+      const { project, color } = projects.get(id);
+      main.push(section(id, entries, project.title, tile(project.title[0].toUpperCase(), color)));
+    });
+  } else main.push(shelf("active"));
+
+  return col(
+    {
+      key: "sidebar",
+      w: 280,
+      h: "full",
+      px: 10,
+      pt: 16,
+      pb: 4,
+      gap: 12,
+      scrollY: true,
+    },
+    [
+      col(
+        { w: "full", shrink: false },
+        ["Inbox", "Automations", "Machines"].map((name) =>
+          item(name, name, selection === name, () => select(name), [
+            icon(name.toLowerCase()),
+            label(name, "body", { grow: 1, color: selection === name ? "text" : "textMuted" }),
+            name === "Inbox" ? badge(3) : null,
+          ]),
+        ),
+      ),
+      shelf("pinned"),
+      ...main,
+      box({ grow: 1 }),
+      col({ w: "full", shrink: false, gap: 2 }, [
+        !byProject && shelf("working"),
+        shelf("snoozed"),
+        shelf("settled"),
+      ]),
+    ],
+  );
+}
+module.exports = { render, expandAll };

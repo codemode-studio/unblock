@@ -122,7 +122,10 @@
       },
       "providerInstanceId": "claudeAgent",
       "runtimeMode": "auto-accept-edits",
-      "group": null
+      "group": {
+        "id": "sale",
+        "name": "Black Friday"
+      }
     },
     {
       "threadId": "thread-005",
@@ -161,8 +164,8 @@
       "threadId": "thread-006",
       "projectId": "project-unblock",
       "title": "Prototype the session screen",
-      "section": "working",
-      "orderKey": "a0006",
+      "section": "active",
+      "orderKey": "a0002b",
       "needsYou": null,
       "unread": false,
       "woke": false,
@@ -513,6 +516,39 @@
       "providerInstanceId": "claudeAgent",
       "runtimeMode": "auto-accept-edits",
       "group": null
+    },
+    {
+      "threadId": "thread-018",
+      "projectId": "project-vorea",
+      "title": "Show the sale price in the cart",
+      "section": "active",
+      "orderKey": "a0004b",
+      "needsYou": null,
+      "unread": false,
+      "woke": false,
+      "working": false,
+      "workingSince": null,
+      "updatedAt": "2026-12-10T12:00:00.000Z",
+      "wakesAt": null,
+      "settledAt": null,
+      "branch": "un/018c41e2a9",
+      "worktreePath": "/home/donnes/Work/donnes/vorea/.un/worktrees/thread-018",
+      "modelSelection": {
+        "instanceId": "claudeAgent",
+        "model": "claude-opus-5-5",
+        "options": [
+          {
+            "id": "effort",
+            "value": "high"
+          }
+        ]
+      },
+      "providerInstanceId": "claudeAgent",
+      "runtimeMode": "auto-accept-edits",
+      "group": {
+        "id": "sale",
+        "name": "Black Friday"
+      }
     }
   ],
   "projects": [

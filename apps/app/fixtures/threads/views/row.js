@@ -1,9 +1,9 @@
-const { row, tile, icon, label } = require("./view");
+const { row, tile, icon, label, providerIcon } = require("./view");
 
 module.exports = {
-  render(view, { thread, project, color, selected, age }) {
+  render(view, { thread, project, color, selected, age, byProject }) {
     return row({ key: "content-" + thread.threadId, minW: 0, grow: 1, gap: 10, align: "center" }, [
-      tile(project.title[0].toUpperCase(), color),
+      byProject ? providerIcon(thread, 14) : tile(project.title[0].toUpperCase(), color),
       label(thread.title, "body", {
         grow: 1,
         truncate: true,
@@ -11,7 +11,9 @@ module.exports = {
       }),
       thread.needsYou ? icon("attention", "warning", 13) : null,
       thread.working ? icon("working", "accent", 11) : null,
-      !thread.needsYou && age ? label(age, "meta") : null,
+      !thread.needsYou && age
+        ? label(age, "meta", { color: thread.working ? "accent" : "textFaint" })
+        : null,
     ]);
   },
 };

@@ -1,6 +1,6 @@
 use crate::{theme::Theme, view::View};
 use rune::{AppSpec, Cx, El, memo::memo};
-use rune_psychoscript::{Data, HostNode};
+use rune_psychoscript::{Data, HostNode, Sources};
 use std::rc::Rc;
 
 pub struct Window {
@@ -13,7 +13,7 @@ fn init() -> Window {
     let theme = Theme::fixture();
     let rows = Rc::new(View::load(
         "threads",
-        include_str!("../fixtures/threads/views/row.js"),
+        Sources::single(include_str!("../fixtures/threads/views/row.js")),
         &theme,
         None,
     ));
@@ -34,7 +34,10 @@ fn init() -> Window {
     .props(|p| matches!(p, "name" | "id" | "input"));
     let shell = View::load(
         "shell",
-        include_str!("../fixtures/shell/views/window.js"),
+        Sources::single(include_str!("../fixtures/shell/views/window.js")).with(
+            "sidebar.js",
+            include_str!("../fixtures/shell/views/sidebar.js"),
+        ),
         &theme,
         Some(slot),
     );
@@ -64,6 +67,7 @@ fn view(state: &Window, cx: &mut Cx<Window>) -> El {
             state
                 .shell
                 .draw("window", std::slice::from_ref(&state.sidebar))
+                .instant_changes()
         },
     )
 }
@@ -83,7 +87,6 @@ pub fn spec() -> AppSpec<Window> {
 mod tests {
     use super::*;
     use rune::{Env, Runtime};
-    use rune_psychoscript::Sources;
 
     fn gallery() -> Runtime<Window> {
         let spec = spec();
@@ -114,6 +117,41 @@ mod tests {
         assert!(rt.find("thread-002").is_none());
         rt.click("toggle");
         assert!(rt.find("thread-002").is_some());
+    }
+
+    #[test]
+    fn groups_keep_the_kernel_order_and_collapse_together() {
+        let mut rt = gallery();
+        let y = |key| rt.find(key).unwrap().1;
+        assert!(y("thread-002") < y("thread-006"));
+        assert!(y("thread-006") < y("thread-005"));
+        assert!(y("thread-005") < y("thread-003"));
+        rt.click("active-group-rune-client");
+        for id in ["thread-002", "thread-005", "thread-006"] {
+            assert!(rt.find(id).is_none());
+        }
+        assert!(rt.find("thread-003").is_some());
+        rt.click("active-group-sale");
+        assert!(rt.find("thread-004").is_some());
+        assert!(rt.find("thread-018").is_some());
+    }
+
+    #[test]
+    fn project_layout_moves_work_into_its_project_and_keeps_selection() {
+        let mut rt = gallery();
+        rt.click("thread-007");
+        rt.click("by-project");
+        assert!(rt.find("selected-thread-007").is_some());
+        assert!(rt.find("working").is_none());
+        assert!(rt.find("project-unblock-group-rune-client").is_some());
+        assert!(rt.find("thread-007").is_some());
+        rt.click("project-monodrive");
+        assert!(rt.find("thread-007").is_none());
+        assert!(rt.find("thread-003").is_none());
+        assert!(rt.find("thread-006").is_some());
+        rt.click("by-status");
+        assert!(rt.find("working").is_some());
+        assert!(rt.find("selected-thread-007").is_some());
     }
 
     #[test]

@@ -16,7 +16,7 @@ function icon(name, color = "textMuted", size = 16) {
   return ui.icon({ name, color, size });
 }
 
-function item(key, title, selected, onPress, children) {
+function item(key, title, selected, onPress, children, inset = false) {
   return ui.row(
     {
       key,
@@ -28,11 +28,11 @@ function item(key, title, selected, onPress, children) {
       w: "full",
       h: 32,
       shrink: false,
-      px: 10,
+      px: inset ? 8 : 10,
       gap: 10,
       align: "center",
       radius: radius.lg,
-      fill: selected ? "layer1" : "bgDeep",
+      ...(selected ? { fill: "layer1", shadow: "raised" } : {}),
       hover: selected ? "layer2" : "hover",
       press: "pressed",
     },
@@ -93,10 +93,43 @@ function disclosure(key, title, count, open, onPress, leading) {
   );
 }
 
+function segments(options, value, onChange) {
+  return ui.row(
+    { gap: 2, pad: 3, fill: "bgDeep", radius: radius.lg },
+    options.map(({ key, title }) => {
+      const selected = key === value;
+      return ui.row(
+        {
+          key,
+          role: "button",
+          label: title,
+          selected,
+          h: 26,
+          px: 12,
+          center: true,
+          radius: radius.md,
+          ...(selected ? { fill: "layer1", shadow: "raised" } : { hover: "hover" }),
+          hoverTransition: "instant",
+          press: "pressed",
+          onPress() {
+            onChange(key);
+          },
+        },
+        [label(title, "section", { color: selected ? "text" : "textMuted" })],
+      );
+    }),
+  );
+}
+
 function badge(value) {
   return ui.row({ minW: 18, h: 18, px: 5, center: true, fill: "accentSolid", radius: radius.xl }, [
     label(String(value), "meta", { color: "text", weight: 600 }),
   ]);
+}
+
+function providerIcon(thread, size = 16) {
+  if (thread.providerInstanceId === "claudeAgent") return icon("claude", "text", size);
+  return tile(thread.providerInstanceId[0].toUpperCase(), "textMuted");
 }
 
 function tile(letter, color) {
@@ -111,7 +144,9 @@ module.exports = {
   item,
   disclosure,
   tile,
+  providerIcon,
   badge,
+  segments,
   radius,
   button,
   row: ui.row,

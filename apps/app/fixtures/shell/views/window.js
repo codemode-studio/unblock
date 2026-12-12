@@ -1,69 +1,9 @@
 const ui = require("./view");
-const { label, icon, item, disclosure, button, radius } = ui;
-const colors = ["accent", "warning", "info", "success", "danger", "textMuted"];
-const sections = ["pinned", "active", "working", "snoozed", "settled"];
-const expanded = { pinned: true, active: true, working: true };
+const { label, icon, button, radius } = ui;
+const sidebarView = require("./sidebar");
 let selection;
 let showSidebar = true;
-
-function ageOf(row) {
-  const minutes =
-    (Date.parse("2026-12-11T15:00:00.000Z") -
-      Date.parse(row.workingSince || row.settledAt || row.updatedAt)) /
-    60000;
-  if (minutes >= 1440) return Math.floor(minutes / 1440) + "d";
-  if (minutes >= 60)
-    return Math.floor(minutes / 60) + "h" + (minutes % 60 ? " " + (minutes % 60) + "m" : "");
-  return minutes + "m";
-}
-
-function thread(row, projects) {
-  const index = projects.findIndex((p) => p.id === row.projectId);
-  const selected = selection === row.threadId;
-  return item(
-    row.threadId,
-    row.title,
-    selected,
-    () => {
-      selection = row.threadId;
-    },
-    [
-      ui.slot({
-        name: "sidebar.thread-row",
-        id: row.threadId,
-        input: {
-          thread: row,
-          project: projects[index],
-          color: colors[index % colors.length],
-          selected,
-          age: ageOf(row),
-        },
-      }),
-    ],
-  );
-}
-
-function group(section, { rows, projects, olderSettled }) {
-  const entries = rows.filter((row) => row.section === section);
-  const extra =
-    section === "settled" ? olderSettled.reduce((total, entry) => total + entry.count, 0) : 0;
-  if (!entries.length && !extra) return null;
-  const leading =
-    section === "snoozed" || section === "settled" ? icon(section, "textFaint", 13) : null;
-  return ui.col({ w: "full", shrink: false }, [
-    disclosure(
-      section,
-      section[0].toUpperCase() + section.slice(1),
-      entries.length + extra,
-      expanded[section],
-      () => {
-        expanded[section] = !expanded[section];
-      },
-      leading,
-    ),
-    ...(expanded[section] ? entries.map((row) => thread(row, projects)) : []),
-  ]);
-}
+let layout = "by-status";
 
 function sample(title, children) {
   return ui.col({ w: "full", gap: 12, shrink: false }, [label(title, "section"), ...children]);
@@ -75,36 +15,16 @@ function strip(children) {
 module.exports = {
   render(view, sidebar) {
     const { rows } = sidebar;
-    selection ??= rows[0].threadId;
+    selection ??= rows[0]?.threadId ?? "Inbox";
     const current = rows.find((row) => row.threadId === selection);
     return ui.row({ w: "full", h: "full", fill: "bgDeep", py: 8, pr: 8 }, [
       showSidebar &&
-        ui.col({ w: 280, h: "full", px: 10, pt: 16, gap: 12, scrollY: true }, [
-          ui.col(
-            { w: "full", shrink: false },
-            ["Inbox", "Automations", "Machines"].map((name) =>
-              item(
-                name,
-                name,
-                selection === name,
-                () => {
-                  selection = name;
-                },
-                [
-                  icon(name.toLowerCase()),
-                  label(name, "body", {
-                    grow: 1,
-                    color: selection === name ? "text" : "textMuted",
-                  }),
-                  name === "Inbox" ? ui.badge(3) : null,
-                ],
-              ),
-            ),
-          ),
-          ...sections.map((section) => group(section, sidebar)),
-        ]),
+        sidebarView.render(sidebar, layout, selection, (id) => {
+          selection = id;
+        }),
       ui.col(
         {
+          key: "gallery",
           grow: 1,
           h: "full",
           fill: "bgBase",
@@ -127,7 +47,17 @@ module.exports = {
               },
               reduced: view.reducedMotion,
             }),
-            label("Sidebar components", "title"),
+            label("Sidebar components", "title", { grow: 1 }),
+            ui.segments(
+              [
+                { key: "by-status", title: "By status" },
+                { key: "by-project", title: "By project" },
+              ],
+              layout,
+              (value) => {
+                layout = value;
+              },
+            ),
           ]),
           sample("Type", [
             strip([label("Thread title"), label("Section", "section"), label("12m", "meta")]),
@@ -155,6 +85,7 @@ module.exports = {
                 "sidebar",
                 "search",
                 "compose",
+                "group",
                 "inbox",
                 "automations",
                 "machines",
@@ -183,7 +114,7 @@ module.exports = {
                 title: "Expand all sections",
                 primary: true,
                 onPress() {
-                  for (const key of sections) expanded[key] = true;
+                  sidebarView.expandAll(true);
                 },
                 reduced: view.reducedMotion,
               }),
@@ -191,7 +122,7 @@ module.exports = {
                 key: "collapse",
                 title: "Collapse all sections",
                 onPress() {
-                  for (const key of sections) expanded[key] = false;
+                  sidebarView.expandAll(false);
                 },
                 reduced: view.reducedMotion,
               }),
@@ -210,7 +141,7 @@ module.exports = {
                 h: 44,
               },
               [
-                icon(current ? "claude" : selection.toLowerCase()),
+                current ? ui.providerIcon(current) : icon(selection.toLowerCase()),
                 label(current ? current.title : selection, "body", {
                   key: "selected-" + selection,
                   color: "text",
