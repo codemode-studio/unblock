@@ -114,6 +114,7 @@ export type Built =
 const DRAIN = Duration.seconds(5);
 const SHUTDOWN = Duration.seconds(15);
 const QUIET = Duration.seconds(2);
+const DECIDE_AT_MOST = Duration.minutes(1);
 const KEPT_RUNS = 100;
 
 export class EngineRestarted extends Schema.TaggedError<EngineRestarted>()("EngineRestarted", {}) {
@@ -198,22 +199,22 @@ export const make = Effect.fnUntraced(function* (options: Options) {
   const registered = () => built.flatMap((each) => ("definition" in each ? [each.definition] : []));
 
   const needed = Effect.gen(function* () {
-    const tags = new Set(registered().map(Upstream.engineTag));
-    const resting = new Set(
-      registered()
-        .filter((definition) => definition.resumeAfter.length > 0)
-        .map(Upstream.engineTag),
+    const byTag = new Map(
+      registered().map((definition) => [Upstream.engineTag(definition), definition]),
     );
     const rows = yield* sql<{
       readonly engine_tag: string;
       readonly status: string;
+      readonly pauses: number;
+      readonly held: number;
+      readonly updated_at: string;
       readonly open_waits: number;
       readonly watched: number;
       readonly sleeping: number;
       readonly wait_deadline: string | null;
       readonly sleep_until: string | null;
     }>`
-      SELECT r.engine_tag, r.status,
+      SELECT r.engine_tag, r.status, r.pauses, r.held, r.updated_at,
         (SELECT COUNT(*) FROM workflow_waits w
           WHERE w.run_id = r.run_id AND w.signalled_at IS NULL) AS open_waits,
         (SELECT COUNT(*) FROM workflow_waits w
@@ -228,20 +229,27 @@ export const make = Effect.fnUntraced(function* (options: Options) {
     `.pipe(Effect.orDie);
     const now = yield* Clock.currentTimeMillis;
     let next: number | undefined;
+    const due = (at: number) => {
+      if (Number.isNaN(at)) return false;
+      if (at <= now) return true;
+      next = next === undefined ? at : Math.min(next, at);
+      return false;
+    };
     for (const row of rows) {
-      if (!tags.has(row.engine_tag)) continue;
+      const definition = byTag.get(row.engine_tag);
+      if (definition === undefined) continue;
       if (row.status === "paused") {
-        if (resting.has(row.engine_tag)) return { now: true } as const;
+        const rest = definition.resumeAfter[Number(row.pauses) - 1];
+        if (Number(row.held) === 1 || rest === undefined) continue;
+        const at = Date.parse(row.updated_at) + Duration.toMillis(Duration.fromInputUnsafe(rest));
+        if (due(at)) return { now: true } as const;
         continue;
       }
       if (row.status !== "waiting") return { now: true } as const;
       if (Number(row.watched) > 0) return { now: true } as const;
       if (Number(row.open_waits) === 0 && Number(row.sleeping) === 0) return { now: true } as const;
       for (const deadline of [row.wait_deadline, row.sleep_until]) {
-        const at = deadline === null ? Number.NaN : Date.parse(deadline);
-        if (Number.isNaN(at)) continue;
-        if (at <= now) return { now: true } as const;
-        next = next === undefined ? at : Math.min(next, at);
+        if (deadline !== null && due(Date.parse(deadline))) return { now: true } as const;
       }
     }
     return { now: false, next } as const;
@@ -281,7 +289,8 @@ export const make = Effect.fnUntraced(function* (options: Options) {
     }
     yield* close;
     if (need.next !== undefined) {
-      yield* after(Math.max(0, need.next - (yield* Clock.currentTimeMillis)));
+      const left = need.next - (yield* Clock.currentTimeMillis);
+      yield* after(Math.min(Duration.toMillis(DECIDE_AT_MOST), Math.max(0, left)));
     }
   });
 
