@@ -315,6 +315,28 @@ describe("ACP agents", () => {
     },
   );
 
+  it(
+    "stops each of several messages as soon as it is sent, whichever state its run has reached",
+    { timeout: 200_000 },
+    async () => {
+      const stopOnce = Effect.gen(function* () {
+        const threadId = yield* thread("opencode");
+        yield* send(threadId, "hello");
+        yield* wait(threadId);
+        yield* send(threadId, "hang until stopped");
+        const stopped = yield* invoke<{ status: string }>("threads.interrupt", { threadId });
+        const after = yield* invoke<Waited & { timedOut: boolean }>("threads.wait", {
+          threadId,
+          timeoutSeconds: 30,
+        });
+        return `${stopped.status} ${after.timedOut ? "timed out" : "ended"}`;
+      });
+      const result = await run(Effect.forEach([1, 2, 3, 4, 5], () => stopOnce));
+
+      expect(new Set(result)).toEqual(new Set(["interrupt_requested ended"]));
+    },
+  );
+
   it("runs Kiro and fx through their own adapters", SLOW, async () => {
     const result = await run(
       Effect.gen(function* () {

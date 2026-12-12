@@ -235,7 +235,7 @@ const Send = Command.make("threads.send", {
 const Interrupt = Command.make("threads.interrupt", {
   title: "Stop a run",
   description:
-    "Stops a thread's running run, or the run runId names. When nothing is running it does nothing and says no_active_run. With holdQueue the queued messages wait instead of starting, until threads.startQueued. Omit threadId for this thread.",
+    "Stops a thread's running run, or the run runId names. A message sent but not yet started is held instead, until threads.startQueued; when there is neither, it says no_active_run. With holdQueue the queued messages wait instead of starting, until threads.startQueued. Omit threadId for this thread.",
   access: "write",
   expose: ["palette", "cli", "agent"],
   acceptsLinks: true,
@@ -829,6 +829,27 @@ export const register = Effect.fnUntraced(function* (
     }),
   );
 
+  /**
+   * A message sent to an idle thread waits as a queued run until the queue starts it, so a Stop
+   * that finds nothing running yet holds that run, as upstream's Stop (`thread.stop`) does.
+   */
+  const holdStarting = (projectId: ProjectId, threadId: ThreadId) =>
+    Effect.gen(function* () {
+      const { runs } = yield* threads
+        .getProjectThreadRecords({ projectId, threadId }, ["runs"], { runStatuses: ["queued"] })
+        .pipe(Effect.mapError(failure));
+      const starting = runs.find((run) => run.status === "queued" && run.queueHeld !== true);
+      if (starting === undefined)
+        return { threadId, runId: null, status: "no_active_run" } as const;
+      yield* dispatch({
+        type: "thread.stop",
+        commandId: CommandId.make(newId("command")),
+        threadId,
+        stopDelegatedTasks: false,
+      });
+      return { threadId, runId: starting.id, status: "interrupt_requested" } as const;
+    });
+
   yield* Command.handle(Interrupt, (input, caller) =>
     Effect.gen(function* () {
       const threadId = yield* threadOf(caller, input.threadId);
@@ -845,8 +866,7 @@ export const register = Effect.fnUntraced(function* (
             ThreadManagementService.isActiveRun(run) &&
             (input.runId === undefined || run.id === input.runId),
         );
-        if (active === undefined)
-          return { threadId, runId: null, status: "no_active_run" } as const;
+        if (active === undefined) return yield* holdStarting(thread.projectId, threadId);
         yield* dispatch({
           type: "run.interrupt",
           commandId: CommandId.make(newId("command")),
@@ -868,7 +888,9 @@ export const register = Effect.fnUntraced(function* (
         .pipe(Effect.mapError(failure));
       switch (result.type) {
         case "no_active_run":
-          return { threadId, runId: null, status: "no_active_run" } as const;
+          return input.runId === undefined
+            ? yield* holdStarting(thread.projectId, threadId)
+            : ({ threadId, runId: null, status: "no_active_run" } as const);
         case "already_terminal":
           return { threadId, runId: result.run.id, status: result.run.status };
         case "interrupt_requested":
