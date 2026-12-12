@@ -149,10 +149,11 @@ function appendThreads(result, entries, scope, projectCard) {
   });
 }
 
-function indexSidebar(snapshot) {
+function indexSidebar(snapshot, providers) {
   const rows = ordered(snapshot.rows);
   return {
     ...snapshot,
+    drivers: new Map(providers.map((p) => [p.id, p.driver])),
     threads: new Map(rows.map((t) => [t.threadId, t])),
     projectById: new Map(snapshot.projects.map((p) => [p.id, p])),
     bySection: buckets(rows, (t) => t.section),
@@ -167,6 +168,7 @@ function overlay(snapshot, id) {
   const thread = snapshot.threads.get(id);
   if (!thread) return null;
   const project = snapshot.projectById.get(thread.projectId);
+  const driver = snapshot.drivers.get(thread.providerInstanceId);
   return anchored({ anchor: id, side: "right", gap: 4 }, [
     motion(
       {
@@ -174,7 +176,13 @@ function overlay(snapshot, id) {
         enter: "fade scale:0.98 spring:0.16",
         exit: "fade scale:0.99 spring:0.11",
       },
-      [slot({ name: "sidebar.thread-preview", id: "preview-" + id, input: { thread, project } })],
+      [
+        slot({
+          name: "sidebar.thread-preview",
+          id: "preview-" + id,
+          input: { thread, project, driver },
+        }),
+      ],
     ),
   ]);
 }
@@ -191,6 +199,7 @@ function render(view, snapshot, layout, selection, select) {
         const input = {
           thread,
           project: projects.get(thread.projectId),
+          driver: snapshot.drivers.get(thread.providerInstanceId),
           selected,
           age: ageOf(thread),
           byProject,

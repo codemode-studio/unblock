@@ -2,7 +2,6 @@ const ui = require("./view");
 const { label, icon, button, radius, tile } = ui;
 const sidebarView = require("./sidebar");
 let snapshot;
-let providers;
 let selection;
 let showSidebar = true;
 let layout = "by-status";
@@ -16,8 +15,7 @@ function strip(children, gap = 16) {
 
 module.exports = {
   initialize(data, agents) {
-    snapshot = sidebarView.indexSidebar(data);
-    providers = agents;
+    snapshot = sidebarView.indexSidebar(data, agents);
   },
   overlay(view, id) {
     return sidebarView.overlay(snapshot, id);
@@ -174,7 +172,9 @@ module.exports = {
                 h: 44,
               },
               [
-                current ? ui.providerIcon(current, providers) : icon(selection.toLowerCase()),
+                current
+                  ? ui.providerIcon(current, snapshot.drivers.get(current.providerInstanceId))
+                  : icon(selection.toLowerCase()),
                 label(current ? current.title : selection, "body", {
                   key: "selected-" + selection,
                   enter: "none",

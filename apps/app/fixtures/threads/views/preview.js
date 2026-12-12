@@ -7,7 +7,7 @@ function detail(symbol, value, mono = false) {
   ]);
 }
 
-module.exports = function preview(view, { thread, project }, machine, providers) {
+module.exports = function preview(view, { thread, project, driver }, machine, providers) {
   const { instanceId, model: slug } = thread.modelSelection;
   const model = providers
     .find((provider) => provider.id === instanceId)
@@ -32,7 +32,7 @@ module.exports = function preview(view, { thread, project }, machine, providers)
         detail(icon("machines", "icon-weak"), machine.name),
         thread.branch ? detail(icon("branch", "icon-weak"), thread.branch, true) : null,
         worktree ? detail(icon("folder", "icon-weak"), worktree, true) : null,
-        detail(providerIcon(thread, providers, 14), model?.shortName ?? model?.name ?? slug),
+        detail(providerIcon(thread, driver, 14), model?.shortName ?? model?.name ?? slug),
       ]),
     ],
   );

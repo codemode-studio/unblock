@@ -206,9 +206,8 @@ function badge(value) {
   ]);
 }
 
-function providerIcon(thread, providers, size = 16) {
+function providerIcon(thread, driver, size = 16) {
   const id = thread.providerInstanceId;
-  const driver = providers.find((provider) => provider.id === id)?.driver;
   if (driver === "claudeAgent") return icon("claude", "icon-strong", size);
   return tile({ title: id, projectIcon: null }, size);
 }

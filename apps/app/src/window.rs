@@ -80,9 +80,7 @@ impl Window {
                 return Err("Expected a slot input object".into());
             };
             match args.string("name") {
-                Some("sidebar.thread-row") => {
-                    Ok(renderer.slot("render", key, &[input, providers.clone()]))
-                }
+                Some("sidebar.thread-row") => Ok(renderer.slot("render", key, &[input])),
                 Some("thread.header") => Ok(renderer.slot("header", key, &[input])),
                 Some("sidebar.thread-preview") => {
                     Ok(renderer.slot("preview", key, &[input, machine.clone(), providers.clone()]))
@@ -122,6 +120,7 @@ fn view(state: &Window, cx: &mut Cx<Window>) -> El {
     let inset = cx.titlebar_inset();
     state.shell.script.set_reduced_motion(reduced);
     state.rows.script.set_reduced_motion(reduced);
+    state.rows.begin_frame();
     let window = memo(
         "window",
         (

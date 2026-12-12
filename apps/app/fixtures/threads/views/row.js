@@ -3,9 +3,9 @@ const { row, tile, icon, label, lead, providerIcon } = require("./view");
 module.exports = {
   preview: require("./preview"),
   header: require("./header"),
-  render(view, { thread, project, selected, age, byProject }, providers) {
+  render(view, { thread, project, selected, age, byProject, driver }) {
     return row({ key: "content-" + thread.threadId, minW: 0, grow: 1, gap: 10, align: "center" }, [
-      lead(byProject ? providerIcon(thread, providers, 14) : tile(project, 20)),
+      lead(byProject ? providerIcon(thread, driver, 14) : tile(project, 20)),
       label(thread.title, "body", {
         grow: 1,
         truncate: true,

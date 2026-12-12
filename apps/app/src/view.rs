@@ -1,14 +1,22 @@
 use crate::{icons, images, theme::Theme, window::Window};
 use rune::{Align, Anim, El, Shadow, Side, Spring, Transition, el};
 use rune_psychoscript::{Data, HostNode, Script, ScriptOptions, Sources};
-use std::{cell::RefCell, collections::HashMap, rc::Rc, time::Duration};
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    rc::{Rc, Weak},
+    time::Duration,
+};
 
 pub struct View {
     pub script: Script,
     drawings: RefCell<HashMap<String, Drawing>>,
+    generation: Cell<u64>,
 }
 
 struct Drawing {
+    last_used: u64,
+    visible: Weak<Cell<bool>>,
     version: u64,
     reduced: bool,
     args: Vec<Data>,
@@ -182,19 +190,40 @@ impl View {
         Self {
             script: Script::with_options(name, sources, options),
             drawings: RefCell::default(),
+            generation: Cell::default(),
+        }
+    }
+
+    pub fn begin_frame(&self) {
+        let current = rune::runtime_commit_generation();
+        let previous = self.generation.replace(current);
+        if current != previous {
+            self.drawings.borrow_mut().retain(|_, d| {
+                d.last_used == previous || d.visible.upgrade().is_some_and(|v| v.get())
+            });
         }
     }
 
     pub fn slot(&self, entry: &str, key: &str, args: &[Data]) -> El {
-        let version = self.script.version();
-        if let Some(drawing) = self.drawings.borrow().get(key)
-            && drawing.version == version
-            && drawing.reduced == self.script.reduced_motion()
-            && drawing.args == args
-        {
-            return drawing.node.clone();
-        }
-        self.draw(entry, key, args)
+        self.begin_frame();
+        let cached = self.drawings.borrow_mut().get_mut(key).and_then(|d| {
+            d.last_used = self.generation.get();
+            (d.version == self.script.version()
+                && d.reduced == self.script.reduced_motion()
+                && d.args == args)
+                .then(|| d.node.clone())
+        });
+        let node = cached.unwrap_or_else(|| self.draw(entry, key, args));
+        let mut drawings = self.drawings.borrow_mut();
+        let Some(drawing) = drawings.get_mut(key) else {
+            return node;
+        };
+        let visible = drawing.visible.upgrade().unwrap_or_default();
+        drawing.visible = Rc::downgrade(&visible);
+        node.on_visible_any(move |shown, tx| {
+            visible.set(shown);
+            tx.live_only();
+        })
     }
 
     pub fn draw(&self, entry: &str, key: &str, args: &[Data]) -> El {
@@ -210,6 +239,8 @@ impl View {
                     self.drawings.borrow_mut().insert(
                         key.to_owned(),
                         Drawing {
+                            last_used: self.generation.get(),
+                            visible: Weak::new(),
                             version: self.script.version(),
                             reduced: self.script.reduced_motion(),
                             args: args.to_vec(),
