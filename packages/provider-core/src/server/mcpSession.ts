@@ -19,7 +19,7 @@ import type * as Effect from "effect/Effect";
 export const MCP_TOOL_EXPOSURE_HEADER = "un-tool-exposure";
 /** Sent on Codex's direct-only MCP registration so `tools/list` returns only its direct pair. */
 export const MCP_DIRECT_TOOLS_HEADER = "un-direct-tools";
-export const CODEX_DIRECT_ONLY_UNBLOCK_TOOLS = ["un_thread_wait", "delegate_task"] as const;
+export const CODEX_DIRECT_ONLY_UNBLOCK_TOOLS = ["threads_wait", "threads_delegate"] as const;
 export const CODEX_DIRECT_ONLY_UNBLOCK_TOOL_SET: ReadonlySet<string> = new Set(
   CODEX_DIRECT_ONLY_UNBLOCK_TOOLS,
 );

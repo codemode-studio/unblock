@@ -98,6 +98,26 @@
              "mcp_servers.envprobe.env.UNBLOCK_THREAD_ID": `thread-${scenario}`,
              "mcp_servers.shared": {
                command: "node",
+@@ -2835,16 +2785,16 @@ describe("CodexAdapterV2 post-settle continuation", () => {
+               url: "http://127.0.0.1:43123/mcp",
+               tool_timeout_sec: 3_900,
+               http_headers: { Authorization: "Bearer secret-codex-token" },
+-              disabled_tools: ["un_thread_wait", "delegate_task"],
++              disabled_tools: ["threads_wait", "threads_delegate"],
+             },
+             "mcp_servers.un-direct": {
+               url: "http://127.0.0.1:43123/mcp",
+               tool_timeout_sec: 3_900,
+               http_headers: {
+                 Authorization: "Bearer secret-codex-token",
+-                "un-direct-tools": "1",
++                "un-direct-tools": "threads_wait,threads_delegate",
+               },
+-              enabled_tools: ["un_thread_wait", "delegate_task"],
++              enabled_tools: ["threads_wait", "threads_delegate"],
+               omit_tools_from: ["code_mode", "deferred"],
+             },
+           },
 @@ -4045,10 +3995,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
          hasUnblockMcp: true,
          cyberAccess: { defaultProgram: "daybreakBlue" },

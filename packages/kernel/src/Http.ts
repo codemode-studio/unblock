@@ -23,6 +23,11 @@ class ShortToolList extends Context.Service<ShortToolList, boolean>()(
   "unblock/kernel/Http/ShortToolList",
 ) {}
 
+/** The tools the request named, by `McpTools.NAMED_TOOLS_HEADER`, to be listed only those. */
+class NamedTools extends Context.Service<NamedTools, ReadonlySet<string> | undefined>()(
+  "unblock/kernel/Http/NamedTools",
+) {}
+
 const forbidden = (message: string) => HttpServerResponse.text(message, { status: 403 });
 
 const unauthorized = HttpServerResponse.text(
@@ -34,7 +39,7 @@ const unauthorized = HttpServerResponse.text(
  * Refuses a request that did not name this server as its host or came from a
  * web page, then one without a live bearer token, before MCP reads it.
  */
-const Guard = HttpRouter.middleware<{ provides: RequestCaller | ShortToolList }>()(
+const Guard = HttpRouter.middleware<{ provides: RequestCaller | ShortToolList | NamedTools }>()(
   Effect.gen(function* () {
     const credentials = yield* Credentials;
     const { address } = yield* HttpServer.HttpServer;
@@ -58,6 +63,10 @@ const Guard = HttpRouter.middleware<{ provides: RequestCaller | ShortToolList }>
             ShortToolList,
             McpTools.asksShortList(headers[McpTools.EXPOSURE_HEADER]),
           ),
+          Effect.provideService(
+            NamedTools,
+            McpTools.namedTools(headers[McpTools.NAMED_TOOLS_HEADER]),
+          ),
         );
       });
   }),
@@ -66,11 +75,12 @@ const Guard = HttpRouter.middleware<{ provides: RequestCaller | ShortToolList }>
 const tools = Layer.unwrap(
   Effect.gen(function* () {
     const commands = yield* Commands;
-    return McpTools.tools<RequestCaller | ShortToolList>({
+    return McpTools.tools<RequestCaller | ShortToolList | NamedTools>({
       list: commands.list,
       listed: Effect.flatMap(RequestCaller, commands.listFor),
       level: Effect.map(RequestCaller, (caller) => caller.level),
       short: Effect.service(ShortToolList),
+      named: Effect.service(NamedTools),
       invoke: (id, input) =>
         Effect.flatMap(RequestCaller, (caller) => commands.invoke(id, input, caller)),
     });

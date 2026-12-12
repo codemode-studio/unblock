@@ -1882,7 +1882,7 @@ function codexThreadRuntimeParams(input: {
             ...unblockServer,
             http_headers: {
               ...unblockServer.http_headers,
-              [McpProviderSession.MCP_DIRECT_TOOLS_HEADER]: "1",
+              [McpProviderSession.MCP_DIRECT_TOOLS_HEADER]: CODEX_DIRECT_ONLY_UNBLOCK_TOOLS.join(","),
             },
             enabled_tools: CODEX_DIRECT_ONLY_UNBLOCK_TOOLS,
             omit_tools_from: ["code_mode", "deferred"],

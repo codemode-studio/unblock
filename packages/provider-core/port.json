@@ -282,7 +282,7 @@
       "upstream": "packages/provider-core/src/server/mcpSession.ts",
       "local": "src/server/mcpSession.ts",
       "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282",
-      "patch": "Adds agentDeviceVariables, the session's agent device variables without its PATH shims, for adapters that hand an agent's processes an environment to merge. Adds readOnlyTools, the tools of Unblock's MCP server a read-only caller may run, which the host gives each session."
+      "patch": "Adds agentDeviceVariables, the session's agent device variables without its PATH shims, for adapters that hand an agent's processes an environment to merge. Adds readOnlyTools, the tools of Unblock's MCP server a read-only caller may run, which the host gives each session. Codex's direct-only tools are threads_wait and threads_delegate, the names of Unblock's blocking wait and delegate tools; upstream's names do not exist here."
     },
     {
       "upstream": "packages/provider-core/src/server/mcpToolPresentation.test.ts",
