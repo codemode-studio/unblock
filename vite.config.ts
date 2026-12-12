@@ -156,6 +156,7 @@ export default defineConfig({
       ...GIT_ENV,
       ...COMPILE_CACHE_ENV,
     },
+    include: ["**/*.{test,spec,story}.?(c|m)[jt]s?(x)"],
     exclude: ["**/node_modules/**", "**/dist/**", "refs/**", ".claude/**", ".scratch/**"],
     retry: 0,
     // Ported tests run real git and SQLite; upstream gives them two minutes under parallel load.
