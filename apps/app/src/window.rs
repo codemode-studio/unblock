@@ -6,22 +6,29 @@ use std::rc::Rc;
 pub struct Window {
     shell: View,
     rows: Rc<View>,
-    sidebar: Data,
+    data: [Data; 2],
 }
 
 fn init() -> Window {
     let theme = Theme::fixture();
     let rows = Rc::new(View::load(
         "threads",
-        Sources::single(include_str!("../fixtures/threads/views/row.js")),
-        &theme,
+        Sources::single(include_str!("../fixtures/threads/views/row.js")).with(
+            "preview.js",
+            include_str!("../fixtures/threads/views/preview.js"),
+        ),
+        theme,
         None,
     ));
+    let [sidebar, machine, providers] = [
+        include_str!("../fixtures/threads.sidebar.json"),
+        include_str!("../fixtures/machines.status.json"),
+        include_str!("../fixtures/threads.providers.json"),
+    ]
+    .map(|json| Data::from_json(&serde_json::from_str(json).expect("fixture snapshot")));
+    let data = [sidebar, providers.clone()];
     let renderer = rows.clone();
     let slot = HostNode::new("slot", move |args| {
-        if args.string("name") != Some("sidebar.thread-row") {
-            return Err("Unknown slot".into());
-        }
         let key = args
             .string("id")
             .filter(|id| !id.is_empty())
@@ -29,7 +36,15 @@ fn init() -> Window {
         let Some(input @ Data::Map(_)) = args.data("input") else {
             return Err("Expected a slot input object".into());
         };
-        Ok(renderer.draw(key, &[input]))
+        match args.string("name") {
+            Some("sidebar.thread-row") => {
+                Ok(renderer.draw("render", key, &[input, providers.clone()]))
+            }
+            Some("sidebar.thread-preview") => {
+                Ok(renderer.draw("preview", key, &[input, machine.clone(), providers.clone()]))
+            }
+            _ => Err("Unknown slot".into()),
+        }
     })
     .props(|p| matches!(p, "name" | "id" | "input"));
     let shell = View::load(
@@ -38,18 +53,10 @@ fn init() -> Window {
             "sidebar.js",
             include_str!("../fixtures/shell/views/sidebar.js"),
         ),
-        &theme,
+        theme,
         Some(slot),
     );
-    let sidebar = Data::from_json(
-        &serde_json::from_str(include_str!("../fixtures/threads.sidebar.json"))
-            .expect("threads.sidebar"),
-    );
-    Window {
-        shell,
-        rows,
-        sidebar,
-    }
+    Window { shell, rows, data }
 }
 
 fn view(state: &Window, cx: &mut Cx<Window>) -> El {
@@ -66,7 +73,7 @@ fn view(state: &Window, cx: &mut Cx<Window>) -> El {
         || {
             state
                 .shell
-                .draw("window", std::slice::from_ref(&state.sidebar))
+                .draw("render", "window", &state.data)
                 .instant_changes()
         },
     )
@@ -74,6 +81,10 @@ fn view(state: &Window, cx: &mut Cx<Window>) -> El {
 
 pub fn spec() -> AppSpec<Window> {
     let mut spec = AppSpec::new("Unblock", (1000., 700.), init, view);
+    #[cfg(not(target_arch = "wasm32"))]
+    rune::text::add_font(include_bytes!("../fonts/IBMPlexMono-Regular.ttf").as_slice());
+    let fonts = &Theme::fixture().fonts;
+    spec.families = (&fonts["sans"], &fonts["mono"]);
     spec.min_size = Some((820., 480.));
     spec.poll = Some(|s, t, tx| s.shell.script.poll(t, tx) | s.rows.script.poll(t, tx));
     spec.setup = Some(|s, w| {
@@ -131,7 +142,7 @@ mod tests {
             assert!(rt.find(id).is_none());
         }
         assert!(rt.find("thread-003").is_some());
-        rt.click("active-group-sale");
+        rt.click("active-group-release");
         assert!(rt.find("thread-004").is_some());
         assert!(rt.find("thread-018").is_some());
     }
@@ -146,7 +157,7 @@ mod tests {
                 let prefix = format!("{}/", row.path);
                 let mut children = elements.iter().filter(|e| e.path.starts_with(&prefix));
                 let icon_or_tile = children
-                    .find(|e| e.role == "icon" || e.fill.a > 0.)
+                    .find(|e| e.role == "icon" || (e.fill.a > 0. && e.rect[2] == e.rect[3]))
                     .unwrap();
                 let title = children.find(|e| e.text == row.label).unwrap();
                 (
@@ -190,6 +201,65 @@ mod tests {
         assert!(rt.find("thread-006").is_some());
         rt.click("by-status");
         assert!(rt.find("working").is_some());
+        assert!(rt.find("selected-thread-007").is_some());
+    }
+
+    #[test]
+    fn adjacent_rows_and_segments_leave_no_unclickable_pixels() {
+        let rt = gallery();
+        let hit = |x, y| rt.element_at_with(x, y, rune::Pick::default().interactive(true));
+        for (first, last) in [
+            ("Inbox", "Machines"),
+            ("active", "active-group-release"),
+            ("working", "settled"),
+        ] {
+            let start = rt.find(first).unwrap().1 as i32;
+            let end = rt.find(last).unwrap().1 as i32;
+            for y in start..end {
+                for x in [12., 140., 268.] {
+                    let target =
+                        hit(x, y as f32 + 0.5).unwrap_or_else(|| panic!("dead zone at {x}, {y}"));
+                    assert_ne!(target.key(), Some("sidebar"), "dead zone at {x}, {y}");
+                }
+            }
+        }
+        let (x, y) = rt.find("by-status").unwrap();
+        let end = rt.find("by-project").unwrap().0;
+        for x in x as i32..end as i32 {
+            let target = hit(x as f32 + 0.5, y).unwrap();
+            assert!(matches!(target.key(), Some("by-status" | "by-project")));
+        }
+    }
+
+    #[test]
+    fn hovering_previews_one_thread_without_selecting_it_or_moving_the_list() {
+        let mut rt = gallery();
+        let first = rt.find("thread-002").unwrap();
+        let next = rt.find("thread-007").unwrap();
+        rt.pointer_move(first.0, first.1);
+        rt.frame(0.1);
+        assert!(rt.find("preview-thread-002").is_none());
+        rt.frame(0.4);
+        let ([x, y, width, height], _) = rt.presented("preview-thread-002").unwrap();
+        let ([group_x, _, group_width, _], _) =
+            rt.presented("card-active-group-rune-client").unwrap();
+        let ([row_x, _, row_width, _], _) = rt.presented("highlight-thread-002").unwrap();
+        let group_end = group_x + group_width;
+        assert_eq!(row_x - group_x, 4.);
+        assert_eq!(group_end - (row_x + row_width), 4.);
+        assert_eq!(x - group_end, 4.);
+        let (window_width, window_height) = spec().size;
+        assert!(x + width <= window_width && y >= 0. && y + height <= window_height);
+        assert_eq!(rt.find("thread-002"), Some(first));
+        rt.pointer_move(next.0, next.1);
+        rt.frame(0.016);
+        assert!(rt.find("preview-thread-002").is_none());
+        let ([next_x, next_y, _, next_height], _) = rt.presented("preview-thread-007").unwrap();
+        assert_eq!(x, next_x);
+        assert!(next_y + next_height <= window_height);
+        assert!(rt.find("selected-thread-001").is_some());
+        rt.click("thread-007");
+        assert!(rt.find("preview-thread-007").is_none());
         assert!(rt.find("selected-thread-007").is_some());
     }
 

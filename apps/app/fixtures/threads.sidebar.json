@@ -4,7 +4,7 @@
     {
       "threadId": "thread-001",
       "projectId": "project-vorea",
-      "title": "Fix checkout crash on resume",
+      "title": "Restore the last workspace after a restart",
       "section": "active",
       "orderKey": "a0001",
       "needsYou": "approval",
@@ -97,7 +97,7 @@
     {
       "threadId": "thread-004",
       "projectId": "project-vorea",
-      "title": "Polish the product page",
+      "title": "Check the release notes",
       "section": "active",
       "orderKey": "a0004",
       "needsYou": null,
@@ -123,8 +123,8 @@
       "providerInstanceId": "claudeAgent",
       "runtimeMode": "auto-accept-edits",
       "group": {
-        "id": "sale",
-        "name": "Black Friday"
+        "id": "release",
+        "name": "Release prep"
       }
     },
     {
@@ -163,7 +163,7 @@
     {
       "threadId": "thread-006",
       "projectId": "project-unblock",
-      "title": "Prototype the session screen",
+      "title": "Prototype the thread screen",
       "section": "active",
       "orderKey": "a0002b",
       "needsYou": null,
@@ -310,7 +310,7 @@
     {
       "threadId": "thread-011",
       "projectId": "project-vorea",
-      "title": "Try Stripe's new payment sheet",
+      "title": "Refresh the project icons",
       "section": "snoozed",
       "orderKey": "a0011",
       "needsYou": null,
@@ -490,7 +490,7 @@
     {
       "threadId": "thread-017",
       "projectId": "project-vorea",
-      "title": "Ship the size guide",
+      "title": "Publish the release notes",
       "section": "settled",
       "orderKey": "a0017",
       "needsYou": null,
@@ -520,7 +520,7 @@
     {
       "threadId": "thread-018",
       "projectId": "project-vorea",
-      "title": "Show the sale price in the cart",
+      "title": "Verify the Linux build",
       "section": "active",
       "orderKey": "a0004b",
       "needsYou": null,
@@ -546,8 +546,8 @@
       "providerInstanceId": "claudeAgent",
       "runtimeMode": "auto-accept-edits",
       "group": {
-        "id": "sale",
-        "name": "Black Friday"
+        "id": "release",
+        "name": "Release prep"
       }
     }
   ],

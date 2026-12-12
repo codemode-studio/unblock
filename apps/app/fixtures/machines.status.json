@@ -1,0 +1,7 @@
+{
+  "machine": "ed25519:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+  "name": "donnes-pc",
+  "listen": { "_tag": "Off" },
+  "routes": [],
+  "addresses": []
+}

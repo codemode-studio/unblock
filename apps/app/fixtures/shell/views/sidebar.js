@@ -1,9 +1,51 @@
-const { box, col, label, icon, tile, item, badge, disclosure, radius, slot } = require("./view");
+const {
+  anchored,
+  box,
+  col,
+  label,
+  icon,
+  tile,
+  item,
+  badge,
+  disclosure,
+  disclosureEnd,
+  radius,
+  slot,
+} = require("./view");
 
-const colors = ["accent", "warning", "info", "success", "danger", "textMuted"];
+const colors = ["accent", "warning", "success", "textMuted", "danger", "accentSolid"];
+const groupInset = 4;
+const fixtureNow = Date.parse("2026-12-11T15:00:00.000Z");
 const sections = ["pinned", "active", "working", "snoozed", "settled"];
 const expanded = new Map();
 let expandDefault;
+
+let hovered;
+let preview;
+let timer;
+
+function hover(id, entered) {
+  if (!entered && id !== hovered) return;
+  clearTimeout(timer);
+  hovered = entered ? id : undefined;
+  if (!entered) {
+    timer = setTimeout(() => {
+      preview = undefined;
+    }, 80);
+  } else if (preview) {
+    preview = id;
+  } else {
+    timer = setTimeout(() => {
+      preview = id;
+    }, 350);
+  }
+}
+
+function dismissPreview() {
+  clearTimeout(timer);
+  hovered = undefined;
+  preview = undefined;
+}
 
 function expandAll(open) {
   expanded.clear();
@@ -15,11 +57,8 @@ function isOpen(key, initial) {
 }
 
 function ageOf(thread) {
-  const minutes = Math.floor(
-    (Date.parse("2026-12-11T15:00:00.000Z") -
-      Date.parse(thread.workingSince || thread.settledAt || thread.updatedAt)) /
-      60000,
-  );
+  const since = thread.workingSince || thread.settledAt || thread.updatedAt;
+  const minutes = Math.floor((fixtureNow - Date.parse(since)) / 60000);
   if (minutes >= 1440) return Math.floor(minutes / 1440) + "d";
   if (minutes >= 60)
     return Math.floor(minutes / 60) + "h" + (minutes % 60 ? " " + (minutes % 60) + "m" : "");
@@ -65,7 +104,7 @@ function card(key, threads, selection, renderThread) {
       w: "full",
       shrink: false,
       key: "card-" + key,
-      pad: 2,
+      py: 2,
       radius: radius.xl,
       fill: "bgBase",
       border: "border",
@@ -81,17 +120,17 @@ function card(key, threads, selection, renderThread) {
           icon("group", "textMuted", 14),
           label(title, "body", { grow: 1, color: "text", weight: 500, truncate: true }),
           status,
-          label(String(threads.length), "meta"),
-          icon(open ? "down" : "right", "textFaint", 10),
+          disclosureEnd(threads.length, open),
         ],
-        true,
+        { inset: groupInset, top: 3, bottom: open ? 0 : 3 },
       ),
-      ...(open ? threads.map(renderThread) : []),
+      ...(open ? threads.map((t, index) => renderThread(t, index === threads.length - 1)) : []),
     ],
   );
 }
 
 function render(snapshot, layout, selection, select) {
+  let overlay;
   const projects = new Map(
     snapshot.projects.map((project, index) => [
       project.id,
@@ -101,16 +140,33 @@ function render(snapshot, layout, selection, select) {
   const rows = ordered(snapshot.rows);
   const byProject = layout === "by-project";
 
-  function thread(t) {
+  function thread(t, lastInGroup = false) {
     const selected = selection === t.threadId;
     const input = { thread: t, ...projects.get(t.projectId), selected, age: ageOf(t), byProject };
+    const inset = t.group ? groupInset : 0;
+    if (preview === t.threadId && hovered === preview) {
+      overlay = anchored({ anchor: t.threadId, side: "right", gap: 4 }, [
+        slot({
+          name: "sidebar.thread-preview",
+          id: "preview-" + t.threadId,
+          input,
+        }),
+      ]);
+    }
     return item(
       t.threadId,
       t.title,
       selected,
-      () => select(t.threadId),
+      () => {
+        dismissPreview();
+        select(t.threadId);
+      },
       [slot({ name: "sidebar.thread-row", id: t.threadId, input })],
-      !!t.group,
+      {
+        inset,
+        ...(t.group ? { top: 0, bottom: lastInGroup ? 3 : 0 } : {}),
+        onHover: (event) => hover(t.threadId, event.entered),
+      },
     );
   }
 
@@ -154,7 +210,7 @@ function render(snapshot, layout, selection, select) {
     });
   } else main.push(shelf("active"));
 
-  return col(
+  const sidebar = col(
     {
       key: "sidebar",
       w: 280,
@@ -167,13 +223,20 @@ function render(snapshot, layout, selection, select) {
     },
     [
       col(
-        { w: "full", shrink: false },
+        { w: "full", shrink: false, gap: 1 },
         ["Inbox", "Automations", "Machines"].map((name) =>
-          item(name, name, selection === name, () => select(name), [
-            icon(name.toLowerCase()),
-            label(name, "body", { grow: 1, color: selection === name ? "text" : "textMuted" }),
-            name === "Inbox" ? badge(3) : null,
-          ]),
+          item(
+            name,
+            name,
+            selection === name,
+            () => select(name),
+            [
+              icon(name.toLowerCase()),
+              label(name, "body", { grow: 1, color: selection === name ? "text" : "textMuted" }),
+              name === "Inbox" ? badge(3) : null,
+            ],
+            { height: 30, top: 0 },
+          ),
         ),
       ),
       shelf("pinned"),
@@ -186,5 +249,6 @@ function render(snapshot, layout, selection, select) {
       ]),
     ],
   );
+  return { sidebar, overlay };
 }
-module.exports = { render, expandAll };
+module.exports = { render, expandAll, dismissPreview };

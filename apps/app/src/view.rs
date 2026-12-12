@@ -1,5 +1,5 @@
 use crate::{icons, theme::Theme, window::Window};
-use rune::{El, Shadow, el};
+use rune::{Align, El, Shadow, Side, el};
 use rune_psychoscript::{Data, HostNode, Script, ScriptOptions, Sources};
 use std::{cell::RefCell, collections::HashMap, rc::Rc, time::Duration};
 
@@ -8,10 +8,36 @@ pub struct View {
     drawings: RefCell<HashMap<String, El>>,
 }
 
+fn anchored() -> HostNode {
+    HostNode::new("anchored", |args| {
+        let [child]: [El; 1] = std::mem::take(&mut args.children)
+            .try_into()
+            .map_err(|_| "Expected one floating child")?;
+        let anchor = args
+            .string("anchor")
+            .filter(|key| !key.is_empty())
+            .ok_or("Missing anchor")?;
+        let side = match args.string("side") {
+            Some("left") => Side::Left,
+            Some("right") => Side::Right,
+            Some("top") => Side::Top,
+            Some("bottom") => Side::Bottom,
+            _ => return Err("Invalid anchor side".into()),
+        };
+        let gap = args.number("gap").ok_or("Missing gap")? as f32;
+        if !gap.is_finite() || gap < 0. {
+            return Err("Invalid gap".into());
+        }
+        Ok(child.anchored_fit(anchor, side, Align::Start, gap))
+    })
+    .props(|p| matches!(p, "anchor" | "side" | "gap"))
+}
+
 impl View {
     pub fn load(name: &str, sources: Sources, theme: &Theme, slot: Option<HostNode>) -> Self {
         let colors = theme.palette();
-        let highlight = colors["borderMuted"];
+        let highlight = colors["hover"];
+        let ring = colors["borderStrong"].alpha(0.16);
         let shade = colors["bgDeep"].alpha(0.3);
         let mut options = ScriptOptions::new()
             .time_limit(Duration::from_millis(50))
@@ -26,15 +52,21 @@ impl View {
                     color,
                     inset: false,
                 };
-                (name == "raised").then(|| {
-                    vec![
-                        shadow(-0.5, 0., 0., highlight),
-                        shadow(0., 0., 0.5, highlight),
-                        shadow(1., 2., 0., shade),
-                        shadow(2., 4., 0., shade),
-                    ]
-                })
+                if !matches!(name, "raised" | "floating") {
+                    return None;
+                }
+                let mut layers = vec![
+                    shadow(-0.5, 0., 0., highlight),
+                    shadow(0., 0., 0.5, ring),
+                    shadow(1., 2., 0., shade),
+                    shadow(2., 4., 0., shade),
+                ];
+                if name == "floating" {
+                    layers.extend([shadow(8., 16., 0., shade), shadow(16., 32., 0., shade)]);
+                }
+                Some(layers)
             }))
+            .node(anchored())
             .node(icons::node());
         if let Some(node) = slot {
             options = options.node(node);
@@ -54,10 +86,10 @@ impl View {
         }
     }
 
-    pub fn draw(&self, key: &str, args: &[Data]) -> El {
+    pub fn draw(&self, entry: &str, key: &str, args: &[Data]) -> El {
         let render = self.script.module().and_then(|module| {
             self.script
-                .with_ctx(|ctx| module.get_fn(ctx, "render"))
+                .with_ctx(|ctx| module.get_fn(ctx, entry))
                 .flatten()
         });
         if let Some(render) = render {

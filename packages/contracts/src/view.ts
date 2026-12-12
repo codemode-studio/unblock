@@ -17,3 +17,11 @@ export const ViewSlot = Schema.Struct({
   input: Schema.JsonObject,
 });
 export type ViewSlot = typeof ViewSlot.Type;
+
+/** Position a single floating child beside a keyed element in the window. */
+export const ViewAnchor = Schema.Struct({
+  anchor: Schema.NonEmptyString,
+  side: Schema.Literals(["top", "right", "bottom", "left"]),
+  gap: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)),
+});
+export type ViewAnchor = typeof ViewAnchor.Type;

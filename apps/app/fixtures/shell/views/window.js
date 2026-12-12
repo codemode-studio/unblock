@@ -13,15 +13,17 @@ function strip(children) {
 }
 
 module.exports = {
-  render(view, sidebar) {
-    const { rows } = sidebar;
+  render(view, snapshot, providers) {
+    const { rows } = snapshot;
     selection ??= rows[0]?.threadId ?? "Inbox";
     const current = rows.find((row) => row.threadId === selection);
-    return ui.row({ w: "full", h: "full", fill: "bgDeep", py: 8, pr: 8 }, [
-      showSidebar &&
-        sidebarView.render(sidebar, layout, selection, (id) => {
+    const { sidebar, overlay } = showSidebar
+      ? sidebarView.render(snapshot, layout, selection, (id) => {
           selection = id;
-        }),
+        })
+      : {};
+    return ui.row({ w: "full", h: "full", fill: "bgDeep", py: 8, pr: 8 }, [
+      sidebar,
       ui.col(
         {
           key: "gallery",
@@ -43,6 +45,7 @@ module.exports = {
               selected: showSidebar,
               primary: showSidebar,
               onPress() {
+                sidebarView.dismissPreview();
                 showSidebar = !showSidebar;
               },
               reduced: view.reducedMotion,
@@ -55,6 +58,7 @@ module.exports = {
               ],
               layout,
               (value) => {
+                sidebarView.dismissPreview();
                 layout = value;
               },
             ),
@@ -141,7 +145,7 @@ module.exports = {
                 h: 44,
               },
               [
-                current ? ui.providerIcon(current) : icon(selection.toLowerCase()),
+                current ? ui.providerIcon(current, providers) : icon(selection.toLowerCase()),
                 label(current ? current.title : selection, "body", {
                   key: "selected-" + selection,
                   color: "text",
@@ -153,6 +157,7 @@ module.exports = {
           ]),
         ],
       ),
+      overlay,
     ]);
   },
 };
