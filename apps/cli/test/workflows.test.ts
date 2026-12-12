@@ -234,6 +234,13 @@ const agentAt = (level: "read-only" | "auto-accept-edits" | "full-access") => ({
   thread: "thread-of-an-agent",
 });
 
+const early = (runId: string, caller: "agent" | "person", choice: string) => {
+  const input = { runId, wait: "approve", value: { choice } };
+  return caller === "agent"
+    ? invokeAs<{ delivery: string }>(agentAt("full-access"), "workflows.signal", input)
+    : invoke<{ delivery: string }>("workflows.signal", input);
+};
+
 describe("workflows", () => {
   beforeAll(async () => {
     const scratch = NodePath.join(REPO, ".scratch", "tmp");
@@ -401,7 +408,7 @@ describe("workflows", () => {
             "0.1.0",
             `Workflow.define("bad name!", { version: 1, accessMode: "read-only", payload: Schema.Struct({}) }, () => Effect.void)`,
           );
-          const badly = yield* until((all) => all.get("badly")?.state === "failed");
+          yield* until((all) => all.get("badly")?.state === "failed");
           const both = (version: string, renamed: string, returns: string, value: string) =>
             writeDefinition(
               "drift",
@@ -495,12 +502,6 @@ describe("workflows", () => {
     async () => {
       const result = await run(
         Effect.gen(function* () {
-          const early = (runId: string, caller: "agent" | "person", choice: string) => {
-            const input = { runId, wait: "approve", value: { choice } };
-            return caller === "agent"
-              ? invokeAs<{ delivery: string }>(agentAt("full-access"), "workflows.signal", input)
-              : invoke<{ delivery: string }>("workflows.signal", input);
-          };
           const byAgent = yield* start("asks-later", { counter: counted("asks-later") });
           const byPerson = yield* start("asks-later", { counter: counted("asks-later") });
           yield* untilRun(byAgent, (each) => each.detail === "go");
@@ -561,16 +562,16 @@ describe("workflows", () => {
           const { project } = yield* invoke<{ project: { id: string } }>("projects.add", {
             folder,
           });
-          const runId = yield* start("agent", { project: project.id });
+          const first = yield* start("agent", { project: project.id });
           yield* invoke("scripted.next-turn", {});
-          const [step] = (yield* get(runId)).steps;
-          const cancelled = yield* start("agent", { project: project.id });
+          const [step] = (yield* get(first)).steps;
+          const second = yield* start("agent", { project: project.id });
           yield* invoke("scripted.next-turn", {});
-          const [cancelledStep] = (yield* get(cancelled)).steps;
+          const [cancelledStep] = (yield* get(second)).steps;
           return {
-            runId,
+            runId: first,
             threadId: step?.threadId ?? "",
-            cancelled,
+            cancelled: second,
             cancelledThread: cancelledStep?.threadId ?? "",
           };
         }),
@@ -753,12 +754,12 @@ describe("workflows", () => {
     async () => {
       const { target, relays } = await run(
         Effect.gen(function* () {
-          const target = yield* start("steps", { counter: counted("relay-target") });
-          yield* untilRun(target, (each) => each.detail === "go");
+          const waiting = yield* start("steps", { counter: counted("relay-target") });
+          yield* untilRun(waiting, (each) => each.detail === "go");
           const relaying = logged("scripted.call");
-          const relays = yield* Effect.all(
+          const started = yield* Effect.all(
             [0, 1, 2].map((index) =>
-              start("relay", { counter: counted(`relay-${index}`), runId: target }),
+              start("relay", { counter: counted(`relay-${index}`), runId: waiting }),
             ),
           );
           yield* Effect.promise(() => relaying);
@@ -770,7 +771,7 @@ describe("workflows", () => {
           install("workflow-fixture");
           yield* ready;
           yield* Effect.promise(() => again);
-          return { target, relays };
+          return { target: waiting, relays: started };
         }),
       );
 

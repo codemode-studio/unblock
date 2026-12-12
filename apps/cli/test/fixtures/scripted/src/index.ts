@@ -68,6 +68,9 @@ const ItemSpec = Schema.Union([
 ]);
 type ItemSpec = typeof ItemSpec.Type;
 
+const forThread = (threadId: string | undefined) => (turn: ScriptedProvider.ScriptedTurn) =>
+  threadId === undefined || turn.input.threadId === threadId;
+
 const command = <I, O>(
   name: string,
   input: Schema.Codec<I, unknown>,
@@ -251,8 +254,7 @@ export default Extension.make({
     const takeTurn = (threadId: string | undefined) =>
       taking.withPermit(
         Effect.gen(function* () {
-          const ours = (turn: ScriptedProvider.ScriptedTurn) =>
-            threadId === undefined || turn.input.threadId === threadId;
+          const ours = forThread(threadId);
           const kept = waitingTurns.findIndex(ours);
           if (kept >= 0) return waitingTurns.splice(kept, 1)[0]!;
           while (true) {
