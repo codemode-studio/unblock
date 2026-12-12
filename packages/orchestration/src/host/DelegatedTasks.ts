@@ -1,4 +1,4 @@
-// Follows T3 Code's apps/server/src/mcp/OrchestratorMcpService.ts (delegateTask, readTask,
+// Follows the order of T3 Code's apps/server/src/mcp/OrchestratorMcpService.ts (delegateTask, readTask,
 // awaitTask, waitForTask and cancelTask, with the helpers they read) at commit
 // ecc3ba72778f1835c1d6df110f4080e387b8f282, https://github.com/pingdotgg/t3code. Tasks run on this
 // machine only; the caller's checks, the target agent and the child's worktree are the host's.
