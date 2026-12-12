@@ -287,38 +287,28 @@ export const make = Effect.gen(function* () {
     ),
   );
 
-  const configuredHookNames = Effect.fnUntraced(function* (
-    input: VcsProcessInput,
-    env: NodeJS.ProcessEnv,
-    baseError: VcsProcessErrorContext,
-  ) {
-    const repository = input.args[0] === "-C" ? input.args.slice(0, 2) : [];
-    const listed = yield* processRunner
+  const configuredHookNames = (input: VcsProcessInput, env: NodeJS.ProcessEnv) =>
+    processRunner
       .run({
         command: "git",
-        args: [...repository, "config", "--null", "--name-only", "--get-regexp", "^hook\\..+\\.command$"],
+        args: [
+          ...(input.args[0] === "-C" ? input.args.slice(0, 2) : []),
+          ...["config", "--null", "--name-only", "--get-regexp", "^hook\\..+\\.command$"],
+        ],
         cwd: input.cwd,
         ...(input.spawnCwd !== undefined ? { spawnCwd: input.spawnCwd } : {}),
         env,
         timeout: input.timeoutMs ?? DEFAULT_TIMEOUT_MS,
         maxOutputBytes: DEFAULT_MAX_OUTPUT_BYTES,
-        outputMode: "error",
-        timeoutBehavior: "error",
       })
-      .pipe(Effect.mapError((cause) => new VcsProcessSpawnError({ ...baseError, cause })));
-    // Git exits 1 when no key matches.
-    if (listed.code === 1 && listed.stdout === "") return [];
-    if (listed.code !== 0) {
-      return yield* VcsProcessExitError.fromProcessExit(
-        baseError,
-        { exitCode: listed.code ?? -1, stderr: listed.stderr, stderrTruncated: listed.stderrTruncated },
-        "command-failed",
+      .pipe(
+        Effect.map((listed) =>
+          listed.code === 0
+            ? listed.stdout.split("\0").flatMap((key) => /^hook\.(.+)\.command$/s.exec(key)?.[1] ?? [])
+            : [],
+        ),
+        Effect.orElseSucceed(() => []),
       );
-    }
-    return listed.stdout
-      .split("\0")
-      .flatMap((key) => /^hook\.(.+)\.command$/s.exec(key)?.[1] ?? []);
-  });
 
   const spawn = Effect.fn("VcsProcess.spawn")(function* (
     input: VcsProcessInput,
@@ -344,7 +334,7 @@ export const make = Effect.gen(function* () {
         : {}),
     };
     if (input.command === "git" && (yield* gitLacksHookEventSwitch)) {
-      for (const name of yield* configuredHookNames(input, env, baseError)) {
+      for (const name of yield* configuredHookNames(input, env)) {
         Object.assign(
           env,
           gitConfigEnv({ ...process.env, ...env }, `hook.${name}.enabled`, "false", hostPlatform),
