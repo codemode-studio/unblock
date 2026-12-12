@@ -21,7 +21,16 @@ import * as GitWorkflowService from "@unblock/orchestration/git/GitWorkflowServi
 import * as GitVcsDriver from "@unblock/orchestration/vcs/GitVcsDriver";
 import * as VcsProvisioningService from "@unblock/orchestration/vcs/VcsProvisioningService";
 import * as VcsStatusBroadcaster from "@unblock/orchestration/vcs/VcsStatusBroadcaster";
-import { Command, DataDirectory, Extension, Setting, Stream } from "@unblock/sdk";
+import * as Checkouts from "@unblock/extension-source-control/Checkouts";
+import {
+  Command,
+  DataDirectory,
+  Extension,
+  ExtensionPoint,
+  Registry,
+  Setting,
+  Stream,
+} from "@unblock/sdk";
 import type { Caller } from "@unblock/contracts/caller";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -234,6 +243,20 @@ export default Extension.make({
     const watches = yield* Watch.makeWatches(driver, (cwd) =>
       broadcaster.refreshLocalStatus(cwd).pipe(Effect.ignore),
     );
+
+    const registry = yield* Registry;
+    yield* ExtensionPoint.contribute(Checkouts.point, {
+      descriptor: { title: "Git" },
+      implementation: {
+        repository: (folder, caller) =>
+          Access.repository(driver, folder, caller).pipe(Effect.provideService(Registry, registry)),
+        running: (root) =>
+          Access.runningIn(root).pipe(
+            Effect.map((work) => work.map((each) => each.thread)),
+            Effect.provideService(Registry, registry),
+          ),
+      },
+    });
 
     const upstreamOf = (root: string) =>
       driver

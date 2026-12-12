@@ -1,0 +1,720 @@
+import * as NodeHttp from "node:http";
+
+/**
+ * A stand-in for GitHub's API on 127.0.0.1: the REST endpoints and the
+ * GraphQL fields Unblock's pull request commands read, answered from the
+ * repositories a test puts in it. GraphQL is evaluated over that data, so a
+ * query batched under aliases or spread over fragments gets the answer GitHub
+ * would give; a field the data lacks reads as null.
+ */
+
+export interface FakeCheck {
+  readonly name: string;
+  readonly status: "QUEUED" | "IN_PROGRESS" | "COMPLETED";
+  readonly conclusion: "SUCCESS" | "FAILURE" | "CANCELLED" | null;
+  readonly job: number;
+  readonly log?: string;
+}
+
+export interface FakeReview {
+  readonly id: string;
+  readonly author: string;
+  readonly state: "APPROVED" | "CHANGES_REQUESTED" | "COMMENTED";
+  readonly body: string;
+}
+
+export interface FakeThread {
+  readonly id: string;
+  readonly path: string;
+  readonly line: number;
+  readonly resolved: boolean;
+  readonly comments: ReadonlyArray<{
+    readonly id: string;
+    readonly author: string;
+    readonly body: string;
+  }>;
+}
+
+export interface FakePull {
+  number: number;
+  title: string;
+  body: string;
+  state: "OPEN" | "CLOSED" | "MERGED";
+  isDraft: boolean;
+  head: string;
+  base: string;
+  headSha: string;
+  author: string;
+  createdAt: string;
+  updatedAt: string;
+  checks: Array<FakeCheck>;
+  reviews: Array<FakeReview>;
+  threads: Array<FakeThread>;
+}
+
+export interface FakeRepository {
+  readonly owner: string;
+  readonly name: string;
+  readonly defaultBranch: string;
+  readonly pulls: Array<FakePull>;
+}
+
+export interface FakeRequest {
+  readonly method: string;
+  readonly path: string;
+  /** The bearer token the request carried. */
+  readonly token: string | null;
+  readonly operations: ReadonlyArray<string>;
+}
+
+type Value =
+  | { readonly kind: "variable"; readonly name: string }
+  | { readonly kind: "literal"; readonly value: unknown };
+
+interface Directive {
+  readonly name: string;
+  readonly args: Record<string, Value>;
+}
+
+type Selection =
+  | {
+      readonly kind: "field";
+      readonly name: string;
+      readonly alias: string;
+      readonly args: Record<string, Value>;
+      readonly directives: ReadonlyArray<Directive>;
+      readonly selections: ReadonlyArray<Selection> | null;
+    }
+  | {
+      readonly kind: "spread";
+      readonly name: string;
+      readonly directives: ReadonlyArray<Directive>;
+    }
+  | {
+      readonly kind: "inline";
+      readonly on: string | null;
+      readonly directives: ReadonlyArray<Directive>;
+      readonly selections: ReadonlyArray<Selection>;
+    };
+
+interface Document {
+  readonly operations: ReadonlyArray<{
+    readonly name: string;
+    readonly selections: ReadonlyArray<Selection>;
+  }>;
+  readonly fragments: ReadonlyMap<
+    string,
+    { readonly on: string; readonly selections: ReadonlyArray<Selection> }
+  >;
+}
+
+const tokenize = (source: string) => {
+  const tokens: Array<string> = [];
+  const pattern =
+    /\s+|,|#[^\n]*|(\.\.\.)|("(?:\\.|[^"\\])*")|(-?\d+(?:\.\d+)?)|([_A-Za-z][_0-9A-Za-z]*)|([{}()[\]:!$@=])/gy;
+  let match: RegExpExecArray | null;
+  while (pattern.lastIndex < source.length && (match = pattern.exec(source)) !== null) {
+    const token = match[1] ?? match[2] ?? match[3] ?? match[4] ?? match[5];
+    if (token !== undefined) tokens.push(token);
+  }
+  return tokens;
+};
+
+const literal = (each: Value) => (each.kind === "literal" ? each.value : { $: each.name });
+
+const parse = (source: string): Document => {
+  const tokens = tokenize(source);
+  let at = 0;
+  const peek = () => tokens[at];
+  const next = () => tokens[at++] ?? "";
+  const expect = (token: string) => {
+    const got = next();
+    if (got !== token) throw new Error(`fake GitHub: expected ${token}, got ${got}`);
+  };
+  const value = (): Value => {
+    const token = next();
+    if (token === "$") return { kind: "variable", name: next() };
+    if (token === "[") {
+      const items: Array<unknown> = [];
+      while (peek() !== "]") items.push(literal(value()));
+      next();
+      return { kind: "literal", value: items };
+    }
+    if (token === "{") {
+      const fields: Record<string, unknown> = {};
+      while (peek() !== "}") {
+        const name = next();
+        expect(":");
+        fields[name] = literal(value());
+      }
+      next();
+      return { kind: "literal", value: fields };
+    }
+    if (token.startsWith('"')) return { kind: "literal", value: JSON.parse(token) };
+    if (/^-?\d/.test(token)) return { kind: "literal", value: Number(token) };
+    if (token === "true" || token === "false") return { kind: "literal", value: token === "true" };
+    if (token === "null") return { kind: "literal", value: null };
+    return { kind: "literal", value: token };
+  };
+  const args = () => {
+    const result: Record<string, Value> = {};
+    if (peek() !== "(") return result;
+    next();
+    while (peek() !== ")") {
+      const name = next();
+      expect(":");
+      result[name] = value();
+    }
+    next();
+    return result;
+  };
+  const directives = () => {
+    const result: Array<Directive> = [];
+    while (peek() === "@") {
+      next();
+      result.push({ name: next(), args: args() });
+    }
+    return result;
+  };
+  const type = () => {
+    if (peek() === "[") {
+      next();
+      type();
+      expect("]");
+    } else next();
+    if (peek() === "!") next();
+  };
+  const selections = (): Array<Selection> => {
+    expect("{");
+    const result: Array<Selection> = [];
+    while (peek() !== "}") {
+      if (peek() === "...") {
+        next();
+        if (peek() === "on") {
+          next();
+          const on = next();
+          result.push({ kind: "inline", on, directives: directives(), selections: selections() });
+        } else if (peek() === "@" || peek() === "{") {
+          result.push({
+            kind: "inline",
+            on: null,
+            directives: directives(),
+            selections: selections(),
+          });
+        } else {
+          result.push({ kind: "spread", name: next(), directives: directives() });
+        }
+        continue;
+      }
+      let name = next();
+      let alias = name;
+      if (peek() === ":") {
+        next();
+        name = next();
+      }
+      const fieldArgs = args();
+      const fieldDirectives = directives();
+      result.push({
+        kind: "field",
+        name,
+        alias,
+        args: fieldArgs,
+        directives: fieldDirectives,
+        selections: peek() === "{" ? selections() : null,
+      });
+    }
+    next();
+    return result;
+  };
+  const operations: Array<{ name: string; selections: ReadonlyArray<Selection> }> = [];
+  const fragments = new Map<string, { on: string; selections: ReadonlyArray<Selection> }>();
+  while (at < tokens.length) {
+    if (peek() === "{") {
+      operations.push({ name: "", selections: selections() });
+      continue;
+    }
+    const keyword = next();
+    if (keyword === "fragment") {
+      const name = next();
+      expect("on");
+      const on = next();
+      directives();
+      fragments.set(name, { on, selections: selections() });
+      continue;
+    }
+    const name = peek() === "(" || peek() === "{" || peek() === "@" ? "" : next();
+    if (peek() === "(") {
+      next();
+      while (peek() !== ")") {
+        expect("$");
+        next();
+        expect(":");
+        type();
+        if (peek() === "=") {
+          next();
+          value();
+        }
+        directives();
+      }
+      next();
+    }
+    directives();
+    operations.push({ name, selections: selections() });
+  }
+  return { operations, fragments };
+};
+
+const CONCRETE = new Set([
+  "User",
+  "Bot",
+  "Team",
+  "Organization",
+  "Mannequin",
+  "StatusContext",
+  "CheckRun",
+  "PullRequest",
+  "Issue",
+  "ReviewDismissedEvent",
+  "RemovedFromMergeQueueEvent",
+]);
+
+type Node = Record<string, unknown>;
+
+const isNode = (value: unknown): value is Node =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+const merge = (into: Node, from: Node) => {
+  for (const [key, value] of Object.entries(from)) {
+    const existing = into[key];
+    if (isNode(existing) && isNode(value)) merge(existing, value);
+    else into[key] = value;
+  }
+  return into;
+};
+
+const TYPENAME = "__typename";
+
+const matches = (node: Node, on: string | null) =>
+  on === null || !CONCRETE.has(on) || node[TYPENAME] === on;
+
+const execute = (document: Document, variables: Record<string, unknown>) => {
+  const resolveValue = (each: Value): unknown => {
+    if (each.kind === "variable") return variables[each.name] ?? null;
+    const unwrap = (raw: unknown): unknown =>
+      Array.isArray(raw)
+        ? raw.map(unwrap)
+        : isNode(raw)
+          ? "$" in raw && typeof raw.$ === "string"
+            ? (variables[raw.$] ?? null)
+            : Object.fromEntries(Object.entries(raw).map(([key, item]) => [key, unwrap(item)]))
+          : raw;
+    return unwrap(each.value);
+  };
+  const included = (directives: ReadonlyArray<Directive>) =>
+    directives.every((directive) => {
+      const condition = directive.args.if === undefined ? true : resolveValue(directive.args.if);
+      if (directive.name === "include") return condition === true;
+      if (directive.name === "skip") return condition !== true;
+      return true;
+    });
+  const select = (node: Node, selections: ReadonlyArray<Selection>): Node => {
+    const result: Node = {};
+    for (const selection of selections) {
+      if (!included(selection.directives)) continue;
+      if (selection.kind === "field") {
+        if (selection.name === TYPENAME) {
+          result[selection.alias] = node[TYPENAME] ?? null;
+          continue;
+        }
+        const args = Object.fromEntries(
+          Object.entries(selection.args).map(([name, each]) => [name, resolveValue(each)]),
+        );
+        const raw = node[selection.name];
+        const found = typeof raw === "function" ? (raw as (args: Node) => unknown)(args) : raw;
+        const complete = (value: unknown): unknown =>
+          value === undefined || value === null
+            ? null
+            : Array.isArray(value)
+              ? value.map(complete)
+              : selection.selections !== null && isNode(value)
+                ? select(value, selection.selections)
+                : value;
+        const completed = complete(found);
+        const existing = result[selection.alias];
+        result[selection.alias] =
+          isNode(existing) && isNode(completed) ? merge(existing, completed) : completed;
+        continue;
+      }
+      const fragment =
+        selection.kind === "spread"
+          ? document.fragments.get(selection.name)
+          : { on: selection.on, selections: selection.selections };
+      if (fragment !== undefined && matches(node, fragment.on)) {
+        merge(result, select(node, fragment.selections));
+      }
+    }
+    return result;
+  };
+  return select;
+};
+
+const connection = <A>(nodes: ReadonlyArray<A>) => ({
+  nodes,
+  totalCount: nodes.length,
+  pageInfo: { hasNextPage: false, endCursor: null },
+});
+
+const user = (login: string) => ({
+  __typename: "User",
+  login,
+  name: null,
+  avatarUrl: `https://avatars.example.invalid/${login}`,
+  id: `U_${login}`,
+  databaseId: login.length,
+});
+
+const noReactions: ReadonlyArray<never> = [];
+
+const json = (response: NodeHttp.ServerResponse, status: number, body: unknown) => {
+  response.writeHead(status, {
+    "content-type": "application/json; charset=utf-8",
+    "x-ratelimit-limit": "5000",
+    "x-ratelimit-remaining": "4999",
+    "x-ratelimit-used": "1",
+    "x-ratelimit-reset": "4102444800",
+    "x-ratelimit-resource": "core",
+  });
+  response.end(JSON.stringify(body));
+};
+
+export const makeFakeGitHub = async () => {
+  const repositories = new Map<string, FakeRepository>();
+  const requests: Array<FakeRequest> = [];
+  const viewers = new Map<string, string>();
+  let nextNumber = 1;
+
+  const repositoryOf = (owner: unknown, name: unknown) =>
+    repositories.get(`${String(owner)}/${String(name)}`.toLowerCase());
+
+  const checkNode = (pull: FakePull, check: FakeCheck, repository: FakeRepository) => ({
+    __typename: "CheckRun",
+    name: check.name,
+    status: check.status,
+    conclusion: check.conclusion,
+    startedAt: pull.createdAt,
+    completedAt: check.status === "COMPLETED" ? pull.updatedAt : null,
+    detailsUrl: `https://github.com/${repository.owner}/${repository.name}/actions/runs/${check.job}/job/${check.job}`,
+    isRequired: false,
+    checkSuite: {
+      workflowRun: {
+        event: "pull_request",
+        runNumber: check.job,
+        workflow: { id: "W_1", name: "CI" },
+      },
+    },
+  });
+
+  const pullNode = (repository: FakeRepository, pull: FakePull, viewer: string) => ({
+    __typename: "PullRequest",
+    id: `PR_${repository.name}_${pull.number}`,
+    number: pull.number,
+    title: pull.title,
+    url: `https://github.com/${repository.owner}/${repository.name}/pull/${pull.number}`,
+    body: pull.body,
+    state: pull.state,
+    isDraft: pull.isDraft,
+    mergeable: "MERGEABLE",
+    mergeStateStatus: "CLEAN",
+    reviewDecision: pull.reviews.some((review) => review.state === "CHANGES_REQUESTED")
+      ? "CHANGES_REQUESTED"
+      : pull.reviews.some((review) => review.state === "APPROVED")
+        ? "APPROVED"
+        : "REVIEW_REQUIRED",
+    additions: 3,
+    deletions: 1,
+    changedFiles: 1,
+    createdAt: pull.createdAt,
+    updatedAt: pull.updatedAt,
+    mergedAt: pull.state === "MERGED" ? pull.updatedAt : null,
+    closedAt: pull.state === "OPEN" ? null : pull.updatedAt,
+    mergeCommit: null,
+    mergedBy: null,
+    headRefName: pull.head,
+    baseRefName: pull.base,
+    headRefOid: pull.headSha,
+    isCrossRepository: false,
+    maintainerCanModify: true,
+    headRepositoryOwner: { __typename: "User", login: repository.owner },
+    headRepository: {
+      name: repository.name,
+      nameWithOwner: `${repository.owner}/${repository.name}`,
+      viewerPermission: "WRITE",
+    },
+    headRef: { id: `REF_${pull.head}` },
+    baseRef: { compare: { behindBy: 0 } },
+    author: user(pull.author),
+    autoMergeRequest: null,
+    timelineItems: connection([]),
+    viewerCanUpdate: true,
+    viewerDidAuthor: pull.author === viewer,
+    viewerCanUpdateBranch: false,
+    reviewRequests: connection([]),
+    labels: connection([]),
+    reactionGroups: noReactions,
+    commits: connection([
+      {
+        commit: {
+          id: `C_${pull.headSha}`,
+          oid: pull.headSha,
+          messageHeadline: pull.title,
+          committedDate: pull.updatedAt,
+          parents: { totalCount: 1 },
+          authors: connection([
+            {
+              name: pull.author,
+              email: null,
+              avatarUrl: `https://avatars.example.invalid/${pull.author}`,
+              user: { login: pull.author },
+            },
+          ]),
+          statusCheckRollup: {
+            state: pull.checks.some((check) => check.conclusion === "FAILURE")
+              ? "FAILURE"
+              : "SUCCESS",
+            contexts: connection(pull.checks.map((check) => checkNode(pull, check, repository))),
+          },
+        },
+      },
+    ]),
+    comments: connection([]),
+    reviews: connection(
+      pull.reviews.map((review) => ({
+        id: review.id,
+        body: review.body,
+        state: review.state,
+        submittedAt: pull.updatedAt,
+        lastEditedAt: null,
+        url: `https://github.com/${repository.owner}/${repository.name}/pull/${pull.number}#${review.id}`,
+        isMinimized: false,
+        author: user(review.author),
+        reactionGroups: noReactions,
+      })),
+    ),
+    latestReviews: connection(
+      pull.reviews.map((review) => ({
+        state: review.state,
+        isMinimized: false,
+        author: user(review.author),
+      })),
+    ),
+    reviewThreads: connection(
+      pull.threads.map((thread) => ({
+        id: thread.id,
+        isResolved: thread.resolved,
+        isOutdated: false,
+        path: thread.path,
+        line: thread.line,
+        diffSide: "RIGHT",
+        comments: connection(
+          thread.comments.map((comment) => ({
+            id: comment.id,
+            author: user(comment.author),
+            body: comment.body,
+            createdAt: pull.updatedAt,
+            lastEditedAt: null,
+            url: `https://github.com/${repository.owner}/${repository.name}/pull/${pull.number}#${comment.id}`,
+            isMinimized: false,
+            pullRequestReview: null,
+            reactionGroups: noReactions,
+          })),
+        ),
+      })),
+    ),
+  });
+
+  const root = (viewer: string) => ({
+    viewer: user(viewer),
+    rateLimit: { remaining: 4_999, limit: 5_000, resetAt: "2099-01-01T00:00:00Z", cost: 1 },
+    repository: ({ owner, name }: Node) => {
+      const repository = repositoryOf(owner, name);
+      if (repository === undefined) return null;
+      const states = (args: Node) =>
+        Array.isArray(args.states) && args.states.length > 0
+          ? (args.states as ReadonlyArray<string>)
+          : ["OPEN", "CLOSED", "MERGED"];
+      return {
+        __typename: "Repository",
+        id: `R_${repository.name}`,
+        name: repository.name,
+        nameWithOwner: `${repository.owner}/${repository.name}`,
+        mergeCommitAllowed: true,
+        squashMergeAllowed: true,
+        rebaseMergeAllowed: true,
+        autoMergeAllowed: false,
+        viewerPermission: "WRITE",
+        defaultBranchRef: { name: repository.defaultBranch },
+        pullRequest: ({ number }: Node) => {
+          const pull = repository.pulls.find((each) => each.number === number);
+          return pull === undefined ? null : pullNode(repository, pull, viewer);
+        },
+        pullRequests: (args: Node) => {
+          const wanted = states(args);
+          const pulls = repository.pulls
+            .filter((pull) => wanted.includes(pull.state))
+            .filter((pull) => args.headRefName == null || pull.head === args.headRefName)
+            .toSorted((a, b) => b.number - a.number)
+            .slice(0, typeof args.first === "number" ? args.first : 100)
+            .map((pull) => pullNode(repository, pull, viewer));
+          return connection(pulls);
+        },
+      };
+    },
+  });
+
+  const rest = (
+    method: string,
+    path: string,
+    body: Node,
+    viewer: string,
+    response: NodeHttp.ServerResponse,
+  ) => {
+    if (method === "GET" && path === "/user") return json(response, 200, { login: viewer, id: 1 });
+    const repo = /^\/repos\/([^/]+)\/([^/]+)(\/.*)?$/.exec(path);
+    const repository = repo === null ? undefined : repositoryOf(repo[1], repo[2]);
+    if (repo === null || repository === undefined) {
+      return json(response, 404, { message: "Not Found" });
+    }
+    const below = repo[3] ?? "";
+    if (method === "GET" && below === "") {
+      return json(response, 200, {
+        id: repository.name.length,
+        name: repository.name,
+        full_name: `${repository.owner}/${repository.name}`,
+        html_url: `https://github.com/${repository.owner}/${repository.name}`,
+        ssh_url: `git@github.com:${repository.owner}/${repository.name}.git`,
+        clone_url: `https://github.com/${repository.owner}/${repository.name}.git`,
+        default_branch: repository.defaultBranch,
+        private: false,
+        owner: { login: repository.owner },
+      });
+    }
+    if (method === "POST" && below === "/pulls") {
+      if (repository.pulls.some((pull) => pull.head === body.head && pull.state === "OPEN")) {
+        return json(response, 422, {
+          message: "Validation Failed",
+          errors: [
+            {
+              message: `A pull request already exists for ${repository.owner}:${String(body.head)}.`,
+            },
+          ],
+        });
+      }
+      const now = new Date().toISOString();
+      const pull: FakePull = {
+        number: nextNumber++,
+        title: String(body.title),
+        body: String(body.body ?? ""),
+        state: "OPEN",
+        isDraft: body.draft === true,
+        head: String(body.head),
+        base: String(body.base),
+        headSha: "0".repeat(40),
+        author: viewer,
+        createdAt: now,
+        updatedAt: now,
+        checks: [],
+        reviews: [],
+        threads: [],
+      };
+      repository.pulls.push(pull);
+      return json(response, 201, {
+        number: pull.number,
+        html_url: `https://github.com/${repository.owner}/${repository.name}/pull/${pull.number}`,
+      });
+    }
+    if (method === "GET" && below === "/actions/runs") {
+      return json(response, 200, { total_count: 0, workflow_runs: [] });
+    }
+    const logs = /^\/actions\/jobs\/(\d+)\/logs$/.exec(below);
+    if (method === "GET" && logs !== null) {
+      const check = repository.pulls
+        .flatMap((pull) => pull.checks)
+        .find((each) => String(each.job) === logs[1]);
+      if (check?.log === undefined) return json(response, 404, { message: "Not Found" });
+      response.writeHead(200, { "content-type": "text/plain; charset=utf-8" });
+      response.end(check.log);
+      return;
+    }
+    return json(response, 404, { message: `fake GitHub has no ${method} ${path}` });
+  };
+
+  const server = NodeHttp.createServer((request, response) => {
+    const chunks: Array<Buffer> = [];
+    request.on("data", (chunk: Buffer) => chunks.push(chunk));
+    request.on("end", () => {
+      const authorization = request.headers.authorization ?? "";
+      const token = /^(?:bearer|token) (.+)$/i.exec(authorization)?.[1] ?? null;
+      const viewer = token === null ? undefined : viewers.get(token);
+      const path = new URL(request.url ?? "/", "http://fake").pathname;
+      const text = Buffer.concat(chunks).toString("utf8");
+      const body = text === "" ? {} : (JSON.parse(text) as Node);
+      const method = request.method ?? "GET";
+      if (path === "/graphql") {
+        const document = parse(String(body.query ?? ""));
+        requests.push({
+          method,
+          path,
+          token,
+          operations: document.operations.map((operation) => operation.name),
+        });
+        if (viewer === undefined) return json(response, 401, { message: "Bad credentials" });
+        const select = execute(document, isNode(body.variables) ? body.variables : {});
+        const data: Node = {};
+        for (const operation of document.operations)
+          merge(data, select(root(viewer), operation.selections));
+        return json(response, 200, { data });
+      }
+      requests.push({ method, path, token, operations: [] });
+      if (viewer === undefined) return json(response, 401, { message: "Bad credentials" });
+      rest(method, path, body, viewer, response);
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  const port = typeof address === "object" && address !== null ? address.port : 0;
+
+  return {
+    url: `http://127.0.0.1:${port}`,
+    requests,
+    /** Makes GitHub accept `token` as `login`'s. */
+    account: (login: string, token: string) => viewers.set(token, login),
+    repository: (owner: string, name: string, defaultBranch = "main") => {
+      const repository: FakeRepository = { owner, name, defaultBranch, pulls: [] };
+      repositories.set(`${owner}/${name}`.toLowerCase(), repository);
+      return repository;
+    },
+    pull: (
+      repository: FakeRepository,
+      pull: Partial<FakePull> & Pick<FakePull, "title" | "head" | "author">,
+    ) => {
+      const now = new Date().toISOString();
+      const made: FakePull = {
+        number: nextNumber++,
+        body: "",
+        state: "OPEN",
+        isDraft: false,
+        base: repository.defaultBranch,
+        headSha: "1".repeat(40),
+        createdAt: now,
+        updatedAt: now,
+        checks: [],
+        reviews: [],
+        threads: [],
+        ...pull,
+      };
+      repository.pulls.push(made);
+      return made;
+    },
+    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+  };
+};

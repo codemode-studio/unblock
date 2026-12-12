@@ -398,6 +398,7 @@ export default Extension.make({
 
 describe("a kernel's log and who may stop it", () => {
   const SECRET = "vault-token-that-must-stay-out-of-logs";
+  const GITHUB_TOKEN = "gho_savedGitHubTokenThatMustStayOutOfLogs";
   let a: string;
   let b: string;
   let code: string;
@@ -445,6 +446,19 @@ export default Extension.make({
       JSON.stringify({ id: "vault.account", value: { token: SECRET } }),
     );
     expect(secret.code, secret.stderr).toBe(0);
+    const saved = await un(
+      a,
+      "run",
+      "settings.set",
+      "--input",
+      JSON.stringify({
+        id: "source-control.token",
+        value: { host: "github.com", login: "donnes-personal", token: GITHUB_TOKEN },
+      }),
+    );
+    expect(saved.code, saved.stderr).toBe(0);
+    const accounts = await un(a, "run", "source-control.accounts", "--input", "{}");
+    expect(accounts.code, accounts.stderr).toBe(0);
     const pairing = await un(a, "pair", "--level", "full-access");
     const [first = "", , ready = ""] = pairing.stdout.trim().split("\n");
     code = first;
@@ -470,7 +484,7 @@ export default Extension.make({
       lines.some((line) => parts.every((part) => line.includes(part)));
 
     expect({
-      secret: log.includes(SECRET),
+      secret: log.includes(SECRET) || log.includes(GITHUB_TOKEN),
       code: log.includes(code),
       linkCode: log.includes(linkCode) || linkingLog.includes(linkCode),
       linked: has('message="Remote connection admitted"', "level=read-only"),

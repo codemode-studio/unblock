@@ -49,7 +49,7 @@ const CEILINGS = {
   "threads.history page": { bytes: 165_000 },
   "big tool output in the lists": { bytes: 120 },
   "big tool output on the thread": { items: 28, bytes: 36_000 },
-  "agent's MCP tools": { bytes: 46_500, tools: 78 },
+  "agent's MCP tools": { bytes: 46_500, tools: 82 },
   "kernel.hello": { bytes: 300 },
   "command.list": { bytes: 34_500 },
   "command.list with input schemas": { bytes: 63_300 },
