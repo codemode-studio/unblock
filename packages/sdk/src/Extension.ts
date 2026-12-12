@@ -7,6 +7,7 @@ import type * as Scope from "effect/Scope";
 import type { Credentials } from "./Credentials.ts";
 import type { DataDirectory } from "./DataDirectory.ts";
 import type { ExtensionContext } from "./ExtensionContext.ts";
+import type { KernelHome } from "./KernelHome.ts";
 import type { Extensions } from "./Extensions.ts";
 import type { Links, Machine } from "./Machine.ts";
 import type { Registry } from "./Registry.ts";
@@ -23,6 +24,7 @@ export type Services =
   | Scope.Scope
   | ExtensionContext
   | DataDirectory
+  | KernelHome
   | Registry
   | Storage
   | Settings

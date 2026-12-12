@@ -333,6 +333,7 @@ const kernel = () =>
         ],
         typechecker: { command: "tsc", args: [] },
         dataDirectory: NodePath.join(home, "data"),
+        home,
       }),
     ),
     Layer.provide(loader),

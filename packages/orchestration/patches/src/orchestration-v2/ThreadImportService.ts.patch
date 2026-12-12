@@ -1,0 +1,28 @@
+--- a/src/orchestration-v2/ThreadImportService.ts
++++ b/src/orchestration-v2/ThreadImportService.ts
+@@ -3,6 +3,7 @@
+ // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
+ 
+ import {
++  type ChatAttachment,
+   CommandId,
+   EventId,
+   threadMoveMessageId,
+@@ -88,6 +89,8 @@ export class ThreadImportService extends Context.Service<
+         readonly runtimeMode: RuntimeMode;
+         readonly interactionMode: ProviderInteractionMode;
+         readonly linkOrigin: OrchestrationV2LinkOrigin | undefined;
++        /** Files the continuation carries, which this machine already keeps. */
++        readonly continuationAttachments?: ReadonlyArray<ChatAttachment>;
+         /** Prepares the thread's checkout, only when this import creates the thread. */
+         readonly workspace?: Effect.Effect<ImportedWorkspace, E>;
+       },
+@@ -260,7 +263,7 @@ const make = Effect.gen(function* () {
+               title: input.title,
+             },
+             text: input.continuationPrompt,
+-            attachments: [],
++            attachments: input.continuationAttachments ?? [],
+             modelSelection: input.modelSelection,
+             dispatchMode: { type: "start_immediately" },
+             createdBy: "agent",

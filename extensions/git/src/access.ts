@@ -20,11 +20,12 @@ const realPath = (folder: string) =>
 
 const { isWithin } = Folders;
 
-const reachable = (caller: Caller) =>
+const reachable = (caller: Caller, use?: Folders.Use) =>
   Effect.flatMap(ExtensionPoint.contributions(Folders.point), (contributions) =>
     Folders.reachable(
       caller,
       contributions.map((contribution) => contribution.implementation),
+      use,
     ),
   );
 
@@ -35,21 +36,31 @@ const absolute = (folder: string) =>
         new Command.Failure({ reason: `Give folder as an absolute path, not ${folder}.` }),
       );
 
-const outsideListed = (folder: string) =>
-  new Command.Failure({
-    reason: `${folder} is not a project folder or a thread's worktree, so Git commands cannot run there. Add it as a project first, or ask a person at full access.`,
+/** Why `caller` may not run Git in `folder`: held to fewer folders than are kept, or outside all of them. */
+const outsideListed = Effect.fnUntraced(function* (folder: string, real: string, caller: Caller) {
+  const kept = yield* reachable(caller);
+  const held = kept === "any" || kept.some((parent) => isWithin(real, parent));
+  return yield* new Command.Failure({
+    reason: held
+      ? `A thread's agent runs Git only in its own thread's folder, and ${folder} is not in it. Read another thread's work with threads.diff.`
+      : `${folder} is not a project folder or a thread's worktree, so Git commands cannot run there. Add it as a project first, or ask a person at full access.`,
   });
+});
 
 /**
  * The real path of a folder the caller may run Git in: any folder for a
  * person at full access, otherwise one an extension keeps (a project, a
- * thread's worktree) or a folder inside it.
+ * thread's worktree) and holds the caller to for `use`, or a folder inside it.
  */
-export const allowed = Effect.fnUntraced(function* (folder: string, caller: Caller) {
+export const allowed = Effect.fnUntraced(function* (
+  folder: string,
+  caller: Caller,
+  use: Folders.Use,
+) {
   const real = yield* absolute(folder);
-  const known = yield* reachable(caller);
+  const known = yield* reachable(caller, use);
   if (known === "any" || known.some((parent) => isWithin(real, parent))) return real;
-  return yield* outsideListed(folder);
+  return yield* outsideListed(folder, real, caller);
 });
 
 const notRepository = (folder: string) =>
@@ -90,16 +101,17 @@ export const checkout = Effect.fnUntraced(function* (
   driver: Driver,
   folder: string,
   caller: Caller,
+  use: Folders.Use,
 ) {
   const real = yield* absolute(folder);
   const found = yield* repositoryAt(driver, real);
-  const reached = yield* reachable(caller);
+  const reached = yield* reachable(caller, use);
   if (reached === "any") return { folder: real, root: found?.root ?? null };
   const known = reached;
   const listed = known
     .filter((parent) => isWithin(real, parent))
     .toSorted((a, b) => b.length - a.length)[0];
-  if (listed === undefined) return yield* outsideListed(folder);
+  if (listed === undefined) return yield* outsideListed(folder, real, caller);
   if (found === null) return yield* notRepository(folder);
   if (!known.includes(found.root)) {
     return yield* new Command.Failure({
@@ -122,8 +134,9 @@ export const repository = Effect.fnUntraced(function* (
   driver: Driver,
   folder: string,
   caller: Caller,
+  use: Folders.Use,
 ) {
-  const found = yield* checkout(driver, folder, caller);
+  const found = yield* checkout(driver, folder, caller, use);
   if (found.root === null) return yield* notRepository(folder);
   return { folder: found.folder, root: found.root };
 });

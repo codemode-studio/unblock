@@ -66,23 +66,27 @@ export type Keeper = Pick<Implementation, "folders" | "heldTo">;
 
 /**
  * The real paths of the folders `caller` may work in, or "any" for a person
- * at full access: those `keepers` keep, and with `use`, only those each holds
- * the caller to. Git and the projects' files both decide by it.
+ * at full access: those `keepers` keep, or with `use`, once any keeper holds
+ * the caller to fewer, only the folders the keepers hold it to. Git and the
+ * projects' files both decide by it.
  */
 export const reachable = (caller: Caller, keepers: ReadonlyArray<Keeper>, use?: Use) =>
   Effect.gen(function* () {
     if (choosesAnyFolder(caller)) return "any" as const;
-    const listed = yield* Effect.forEach(
-      keepers,
-      (keeper) =>
-        Effect.gen(function* () {
-          const held =
-            use === undefined || keeper.heldTo === undefined
-              ? undefined
-              : yield* keeper.heldTo(caller, use);
-          return held ?? (yield* keeper.folders).map((folder) => folder.path);
-        }),
-      { concurrency: "unbounded" },
-    );
-    return realPaths(listed.flat());
+    const held =
+      use === undefined
+        ? []
+        : yield* Effect.forEach(
+            keepers,
+            (keeper) =>
+              keeper.heldTo === undefined ? Effect.undefined : keeper.heldTo(caller, use),
+            { concurrency: "unbounded" },
+          );
+    if (held.some((folders) => folders !== undefined)) {
+      return realPaths(held.flatMap((folders) => folders ?? []));
+    }
+    const listed = yield* Effect.forEach(keepers, (keeper) => keeper.folders, {
+      concurrency: "unbounded",
+    });
+    return realPaths(listed.flat().map((folder) => folder.path));
   });
