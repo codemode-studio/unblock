@@ -187,9 +187,34 @@ export const ThreadDetail = Schema.Struct({
 });
 export type ThreadDetail = typeof ThreadDetail.Type;
 
+export const RunOutputFields = {
+  output: Schema.optional(
+    Schema.Json.annotate({
+      description: "The result the run's agent submitted against the outputSchema it was sent.",
+    }),
+  ),
+  owesOutput: Schema.optional(
+    Schema.Literal(true).annotate({
+      description:
+        "The run was asked for a result and none was submitted yet; a run that ended so ended without one.",
+    }),
+  ),
+};
+
+export const ThreadRun = Schema.Struct({ ...OrchestratorMcpThreadRun.fields, ...RunOutputFields });
+export type ThreadRun = typeof ThreadRun.Type;
+
+/** What a run returned as data, or that it still owes it. */
+export const outputOf = (run: OrchestrationV2Run) =>
+  run.output !== undefined
+    ? { output: run.output.value }
+    : run.outputSchema !== undefined
+      ? { owesOutput: true as const }
+      : {};
+
 export const ThreadReadResult = Schema.Struct({
   thread: ThreadDetail,
-  recentRuns: Schema.Array(OrchestratorMcpThreadRun),
+  recentRuns: Schema.Array(ThreadRun),
   items: Schema.Array(OrchestratorMcpThreadTimelineItem),
   nextPosition: Schema.NullOr(NonNegativeInt),
   hasMore: Schema.Boolean,
@@ -277,7 +302,7 @@ export const threadDetail = (input: {
 export const threadRun = (
   providerTurns: ReadonlyArray<OrchestrationV2ProviderTurn>,
   run: OrchestrationV2Run,
-): OrchestratorMcpThreadRun => ({
+): ThreadRun => ({
   runId: run.id,
   ordinal: run.ordinal,
   status: run.status,
@@ -287,6 +312,7 @@ export const threadRun = (
   requestedAt: iso(run.requestedAt),
   startedAt: run.startedAt === null ? null : iso(run.startedAt),
   completedAt: run.completedAt === null ? null : iso(run.completedAt),
+  ...outputOf(run),
 });
 
 const jsonText = (value: unknown) => {
@@ -473,7 +499,7 @@ const timelineItemWithin = (input: ItemInput, maxBytes: number) => {
  */
 export const readPage = (input: {
   readonly thread: ThreadDetail;
-  readonly recentRuns: ReadonlyArray<OrchestratorMcpThreadRun>;
+  readonly recentRuns: ReadonlyArray<ThreadRun>;
   readonly rows: ReadonlyArray<OrchestrationV2ProjectedTurnItem>;
   readonly hasMore: boolean;
   readonly hasEarlier: boolean;
@@ -482,7 +508,7 @@ export const readPage = (input: {
   readonly textOffset?: number;
   readonly messages: ReadonlyMap<string, OrchestrationV2ConversationMessage>;
 }): ThreadReadResult => {
-  const envelopeWith = (recentRuns: ReadonlyArray<OrchestratorMcpThreadRun>) => ({
+  const envelopeWith = (recentRuns: ReadonlyArray<ThreadRun>) => ({
     thread: input.thread,
     recentRuns,
     items: [],
