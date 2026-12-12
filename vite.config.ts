@@ -182,6 +182,7 @@ export default defineConfig({
       ...GIT_ENV,
       ...COMPILE_CACHE_ENV,
     },
+    setupFiles: [path.join(import.meta.dirname, "scripts/fakeAcpCheck.ts")],
     include: ["**/*.{test,spec,story}.?(c|m)[jt]s?(x)"],
     exclude: ["**/node_modules/**", "**/dist/**", "refs/**", ".claude/**", ".scratch/**"],
     retry: 0,

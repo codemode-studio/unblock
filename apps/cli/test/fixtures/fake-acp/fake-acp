@@ -17,6 +17,20 @@ const args = process.argv.slice(2);
 const invocation = `${name} ${args.join(" ")}`.trim();
 log(invocation);
 
+const ACP_STARTS = new Set([
+  "gemini --acp",
+  "claude-agent-acp",
+  "copilot --acp",
+  "opencode acp",
+  "goose acp",
+  "qwen --acp --experimental-skills",
+  "kimi acp",
+  "vibe-acp",
+  "auggie --acp",
+  "kiro-cli acp --agent-engine=v3 --auth-method=cli",
+  "fx acp",
+]);
+
 const kiroModels = {
   models: [
     { model_id: "auto", model_name: "Auto" },
@@ -45,6 +59,12 @@ const CLI = {
       : answer(0, { auth: "fake-login", model: "fake-fx" }),
   "fx models --json": () => answer(0, { ids: ["fake-fx", "fake-fx-deep"] }),
 };
+
+if (!ACP_STARTS.has(invocation) && CLI[invocation] === undefined) {
+  if (state !== "") fs.appendFileSync(path.join(state, "unknown.log"), `${invocation}\n`);
+  process.stderr.write(`The fake ACP agent does not stand for \`${invocation}\`.\n`);
+  process.exit(2);
+}
 
 if (flag("broken")) {
   process.stderr.write(`${name} is broken\n`);
