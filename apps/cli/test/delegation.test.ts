@@ -461,8 +461,8 @@ describe("delegation", () => {
           yield* finish(wake.turn, "Answered.");
           yield* wait(parent.threadId);
           yield* finish(child.turn, "Named it Bolt.");
-          const result = yield* nextTurn;
-          yield* finish(result.turn, "Done.");
+          const reported = yield* nextTurn;
+          yield* finish(reported.turn, "Done.");
           yield* wait(parent.threadId, { untilDelegatedWorkSettled: true });
           return {
             byDecision,
@@ -503,7 +503,7 @@ describe("delegation", () => {
           [task.childThreadId, subtask.childThreadId].map((threadId) =>
             Effect.map(
               invoke<{ thread: { accessMode: string } }>("threads.read", { threadId }),
-              ({ thread }) => thread.accessMode,
+              (read) => read.thread.accessMode,
             ),
           ),
         );
