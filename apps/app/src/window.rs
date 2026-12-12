@@ -163,6 +163,9 @@ impl Window {
         );
         if let Err(error) = shell.script.call("initialize", data) {
             eprintln!("initialize: {}", error.message);
+            if let Err(error) = shell.script.reload(shell.script.sources()) {
+                eprintln!("reload: {}", error.message);
+            }
         }
         Window {
             shell,
@@ -465,7 +468,7 @@ mod tests {
             });
             if ids.len() == 1 {
                 let mut broken = snapshot.clone();
-                broken["rows"] = serde_json::Value::Null;
+                broken["rows"] = "x".repeat(500_000).into();
                 let mut recovering = runtime(Window::new(broken));
                 prop_assert!(recovering.find("Inbox").is_some());
                 let rows = Data::from_json(&snapshot);
