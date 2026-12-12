@@ -125,7 +125,7 @@ const make = Effect.gen(function* () {
   let loads = 0;
   const changes = yield* PubSub.unbounded<ExtensionEvent>();
   const oneAtATime = yield* Semaphore.make(1);
-  const started = yield* Deferred.make<void>();
+  const loadedAtStart = yield* Deferred.make<void>();
 
   const isDirectory = (directory: string) =>
     fs.stat(directory).pipe(
@@ -368,7 +368,7 @@ const make = Effect.gen(function* () {
   const extensions: Extensions.Extensions["Service"] = {
     list: statuses,
     sources,
-    started: Deferred.await(started),
+    started: Deferred.await(loadedAtStart),
     tryActivate,
     typechecker,
   };
@@ -474,7 +474,7 @@ const make = Effect.gen(function* () {
     for (const id of yield* idsIn(directory)) initial.add(id);
   }
   yield* Effect.forEach(initial, syncQueued, { discard: true });
-  yield* Deferred.succeed(started, undefined);
+  yield* Deferred.succeed(loadedAtStart, undefined);
 
   return ExtensionHost.of({
     list: statuses,
