@@ -213,7 +213,8 @@ module.exports = {
           h: "full",
           shrink: false,
           moveFrame: true,
-          clip: true,
+          clip: !view.reducedMotion,
+          raise: view.reducedMotion,
         },
         [sidebar],
       ),
@@ -231,7 +232,7 @@ module.exports = {
         },
         [header, ui.box({ w: "full", h: 1, shrink: false, fill: "border-weak" }), gallery],
       ),
-      ui.row({ pin: { left: toggleLeft, top: 18 } }, [
+      ui.row({ raise: true, pin: { left: toggleLeft, top: 18 } }, [
         ui.iconButton({
           key: "toggle",
           title: showSidebar ? "Hide sidebar" : "Show sidebar",

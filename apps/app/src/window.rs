@@ -528,9 +528,13 @@ mod tests {
                 prop_assert!(!rt.frame(0.016), "empty sidebar kept animating");
             }
             rt.click("expand");
+            rt.frame(0.5);
             for layout in ["by-status", "by-project"] {
+                let inbox = rt.find("Inbox");
                 rt.click(layout);
-                let elements = rt.elements();
+                rt.frame(1. / 60.);
+                prop_assert_eq!(rt.find("Inbox"), inbox);
+                let elements: Vec<_> = rt.elements().into_iter().filter(|e| !e.exiting).collect();
                 let key = |e: &rune::ElementInfo, k: &str| e.key.as_deref() == Some(k);
                 let sidebar = elements.iter().find(|e| key(e, "sidebar")).unwrap();
                 let (left, right) = (sidebar.rect[0], sidebar.rect[0] + sidebar.rect[2]);

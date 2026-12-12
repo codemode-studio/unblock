@@ -297,6 +297,7 @@ function render(view, snapshot, layout, selection, select, sidebarHeight) {
   const body = view.Memo("sidebar-body", [layout, selection, generation, height], () => {
     const projects = snapshot.projectById;
     let model = snapshot.list;
+    const switching = model && model.layout !== layout;
     if (
       !model ||
       model.generation !== generation ||
@@ -433,7 +434,7 @@ function render(view, snapshot, layout, selection, select, sidebarHeight) {
             ),
           ),
         ]),
-        virtualRows({ navigate: "adjacentRow" }, [rowList(model, drawRow)]),
+        virtualRows({ switching, navigate: "adjacentRow" }, [rowList(model, drawRow)]),
       ],
     );
   });
@@ -465,6 +466,7 @@ function render(view, snapshot, layout, selection, select, sidebarHeight) {
       exit: "fade spring:0.2",
       shrink: false,
       key: "sidebar",
+      fill: "bg-weak",
       directionalFocus: true,
       w: 280,
       h: "full",

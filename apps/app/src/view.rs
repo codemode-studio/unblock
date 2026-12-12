@@ -38,8 +38,11 @@ fn virtual_rows() -> HostNode {
                         tx.key_on_focused() && window.resume_list(&query, event, tx)
                     });
         }
-        Ok(if args.reduced_motion() {
-            list
+        Ok(if args.flag("switching") {
+            list.no_scroll_anchor()
+                .instant_changes()
+                .child_exit(Transition::opacity())
+                .child_exit_motion(Spring::new(0.09, 0.))
         } else {
             list.animated_changes().growth(rune::GrowthSpec {
                 spring: Spring::new(0.16, 0.),
@@ -47,7 +50,7 @@ fn virtual_rows() -> HostNode {
             })
         })
     })
-    .props(|p| p == "navigate")
+    .props(|p| matches!(p, "navigate" | "switching"))
 }
 
 fn fold() -> HostNode {
@@ -67,7 +70,9 @@ fn fold() -> HostNode {
                 },
             ));
         }
-        let row = rune::col().children(children.into_iter().map(El::instant_changes));
+        let row = rune::col()
+            .animated_changes()
+            .children(children.into_iter().map(El::instant_changes));
         let row = if let Some(list) = args.string("focusReturn") {
             row.focus_return(list)
                 .on_focus_within_change(|window: &mut Window, focused, tx| {
@@ -92,8 +97,7 @@ fn fold() -> HostNode {
 fn motion() -> HostNode {
     HostNode::new("motion", |args| {
         let children = std::mem::take(&mut args.children);
-        let hold = args.flag("holdWidth");
-        let move_frame = args.flag("moveFrame") || hold;
+        let move_frame = args.flag("moveFrame");
         let child = if move_frame {
             rune::col().children(children)
         } else {
@@ -110,26 +114,23 @@ fn motion() -> HostNode {
             child
         };
         if args.reduced_motion() {
-            return Ok(child);
+            return Ok(child
+                .animated_changes()
+                .frame_motion(Anim::INSTANT)
+                .transition(Transition::opacity())
+                .transition_motion(Spring::new(0.1, 0.), Spring::new(0.1, 0.)));
         }
         let child = child
             .animated_changes()
             .motion(Spring::new(0.16, 0.))
             .transition(Transition::none());
-        Ok(if hold {
-            child.hold_landing_width()
-        } else if move_frame {
+        Ok(if move_frame {
             child
         } else {
             child.frame_motion(Anim::INSTANT)
         })
     })
-    .props(|p| {
-        matches!(
-            p,
-            "moveFrame" | "holdWidth" | "instantEntrances" | "directionalFocus"
-        )
-    })
+    .props(|p| matches!(p, "moveFrame" | "instantEntrances" | "directionalFocus"))
 }
 
 fn scroll_origin() -> HostNode {
