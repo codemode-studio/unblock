@@ -2,6 +2,7 @@ const ui = require("./view");
 const { label, icon, button, radius, tile } = ui;
 const sidebarView = require("./sidebar");
 let snapshot;
+let providers;
 let selection;
 let showSidebar = true;
 let layout = "by-status";
@@ -14,14 +15,16 @@ function strip(children, gap = 16) {
 }
 
 module.exports = {
+  initialize(data, agents) {
+    snapshot = sidebarView.indexSidebar(data);
+    providers = agents;
+  },
   overlay(view, id) {
     return sidebarView.overlay(snapshot, id);
   },
-  render(view, data, providers, chrome) {
-    snapshot = data;
-    const { rows } = snapshot;
-    selection ??= rows[0]?.threadId ?? "Inbox";
-    const current = rows.find((row) => row.threadId === selection);
+  render(view, chrome) {
+    selection ??= snapshot.rows[0]?.threadId ?? "Inbox";
+    const current = snapshot.threads.get(selection);
     function toggleSidebar() {
       showSidebar = !showSidebar;
     }
@@ -30,7 +33,7 @@ module.exports = {
           selection = id;
         })
       : null;
-    const project = current && snapshot.projects.find((p) => p.id === current.projectId);
+    const project = current && snapshot.projectById.get(current.projectId);
     const toggleLeft = chrome.titlebarInset ? chrome.titlebarInset + 8 : 14;
     const header = ui.row(
       {
@@ -128,7 +131,7 @@ module.exports = {
               label("Needs you"),
             ]),
             ui.row({ align: "center", gap: 8 }, [
-              icon("working", "text-interactive", 13),
+              icon("working", "text-interactive", 13, false),
               label("Working"),
             ]),
             ui.row({ align: "center", gap: 8 }, [icon("snoozed"), label("Snoozed")]),

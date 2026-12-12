@@ -6,7 +6,6 @@ use std::rc::Rc;
 pub struct Window {
     shell: View,
     rows: Rc<View>,
-    data: [Data; 2],
     hover: Hover,
 }
 
@@ -101,10 +100,13 @@ impl Window {
             theme,
             Some(slot),
         );
+        shell
+            .script
+            .call("initialize", data)
+            .expect("sidebar fixture");
         Window {
             shell,
             rows,
-            data,
             hover: Hover::default(),
         }
     }
@@ -129,15 +131,10 @@ fn view(state: &Window, cx: &mut Cx<Window>) -> El {
             inset.to_bits(),
         ),
         || {
-            let [sidebar, providers] = &state.data;
             let chrome = Data::from_json(&serde_json::json!({ "titlebarInset": inset }));
             state
                 .shell
-                .draw(
-                    "render",
-                    "window",
-                    &[sidebar.clone(), providers.clone(), chrome],
-                )
+                .draw("render", "window", &[chrome])
                 .instant_changes()
         },
     );
@@ -393,7 +390,31 @@ mod tests {
             } else {
                 "threads"
             });
+            if ids.len() == 12 {
+                let mut long = snapshot.clone();
+                let rows = long["rows"].as_array_mut().unwrap();
+                let mut thread = rows[0].clone();
+                thread["section"] = "active".into();
+                thread["group"] = serde_json::Value::Null;
+                rows.clear();
+                for i in 0..120 {
+                    thread["threadId"] = format!("thread-{i:03}").into();
+                    thread["orderKey"] = format!("{i:03}").into();
+                    rows.push(thread.clone());
+                }
+                let mut list = runtime(Window::new(long));
+                prop_assert!(list.find("thread-000").is_some());
+                prop_assert!(list.find("thread-119").is_none(), "built offscreen threads");
+                list.set_wheel_glide(false);
+                list.wheel(140., 400., -6000.);
+                list.frame(0.016);
+                prop_assert!(list.find("thread-119").is_some(), "last thread unreachable");
+            }
             let mut rt = runtime(Window::new(snapshot));
+            if ids.is_empty() {
+                rt.frame(1.);
+                prop_assert!(!rt.frame(0.016), "empty sidebar kept animating");
+            }
             rt.click("expand");
             for layout in ["by-status", "by-project"] {
                 rt.click(layout);

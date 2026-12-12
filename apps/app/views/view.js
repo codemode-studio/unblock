@@ -15,8 +15,13 @@ function label(content, style = "body", props = {}) {
   return ui.text(content, { ...type[style], ...props });
 }
 
-function icon(name, color = "icon-base", size = 16) {
-  return ui.icon({ name, color, size, ...(name === "working" ? { loop: "spin:1" } : {}) });
+function icon(name, color = "icon-base", size = 16, animate = true) {
+  return ui.icon({
+    name,
+    color,
+    size,
+    ...(animate && name === "working" ? { loop: "spin:1" } : {}),
+  });
 }
 
 function face(key, pin, corner, fill) {
@@ -356,6 +361,7 @@ module.exports = {
   radius,
   button,
   iconButton,
+  virtualList: ui.virtualList,
   motion: ui.motion,
   row: ui.row,
   col: ui.col,
