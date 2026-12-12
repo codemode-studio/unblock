@@ -47,8 +47,8 @@ function face(key, pin, corner, fill) {
 }
 
 function item(key, title, selected, onPress, children, options = {}) {
-  const { inset = 0, onHover, height = 32, top = 1, bottom = 1 } = options;
-  return ui.row(
+  const { inset = 0, preview, height = 32, top = 1, bottom = 1 } = options;
+  const node = ui.row(
     {
       key,
       selected,
@@ -60,7 +60,6 @@ function item(key, title, selected, onPress, children, options = {}) {
       label: title,
       role: "button",
       onPress,
-      onHover,
       w: "full",
       h: height + top + bottom,
       mt: -top,
@@ -82,6 +81,7 @@ function item(key, title, selected, onPress, children, options = {}) {
       ...children,
     ],
   );
+  return preview ? ui.hoverIntent({ id: key, openDelay: 350, closeDelay: 80 }, [node]) : node;
 }
 
 function action(onPress) {

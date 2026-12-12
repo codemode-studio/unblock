@@ -40,6 +40,23 @@ fn motion() -> HostNode {
     .props(|p| p == "moveFrame")
 }
 
+fn hover_intent() -> HostNode {
+    HostNode::new("hoverIntent", |args| {
+        let [child]: [El; 1] = std::mem::take(&mut args.children)
+            .try_into()
+            .map_err(|_| "Expected one child")?;
+        let id = args.string("id").ok_or("Missing hover id")?.to_owned();
+        let open = args.number("openDelay").unwrap_or_default() / 1000.;
+        let close = args.number("closeDelay").unwrap_or_default() / 1000.;
+        Ok(
+            child.on_hover_change(move |window: &mut Window, inside, tx| {
+                window.hover(&id, inside, if inside { open } else { close }, tx);
+            }),
+        )
+    })
+    .props(|p| matches!(p, "id" | "openDelay" | "closeDelay"))
+}
+
 fn anchored() -> HostNode {
     HostNode::new("anchored", |args| {
         let [child]: [El; 1] = std::mem::take(&mut args.children)
@@ -131,6 +148,7 @@ impl View {
                 Some(layers)
             }))
             .node(motion())
+            .node(hover_intent())
             .node(anchored())
             .node(window_drag())
             .node(image())

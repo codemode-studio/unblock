@@ -1,6 +1,7 @@
 const ui = require("./view");
 const { label, icon, button, radius, tile } = ui;
 const sidebarView = require("./sidebar");
+let snapshot;
 let selection;
 let showSidebar = true;
 let layout = "by-status";
@@ -13,19 +14,22 @@ function strip(children, gap = 16) {
 }
 
 module.exports = {
-  render(view, snapshot, providers, chrome) {
+  overlay(view, id) {
+    return sidebarView.overlay(snapshot, id);
+  },
+  render(view, data, providers, chrome) {
+    snapshot = data;
     const { rows } = snapshot;
     selection ??= rows[0]?.threadId ?? "Inbox";
     const current = rows.find((row) => row.threadId === selection);
     function toggleSidebar() {
-      sidebarView.dismissPreview();
       showSidebar = !showSidebar;
     }
-    const { sidebar, overlay } = showSidebar
-      ? sidebarView.render(snapshot, layout, selection, (id) => {
+    const sidebar = showSidebar
+      ? sidebarView.render(view, snapshot, layout, selection, (id) => {
           selection = id;
         })
-      : {};
+      : null;
     const project = current && snapshot.projects.find((p) => p.id === current.projectId);
     const toggleLeft = chrome.titlebarInset ? chrome.titlebarInset + 8 : 14;
     const header = ui.row(
@@ -64,7 +68,6 @@ module.exports = {
             ],
             layout,
             (value) => {
-              sidebarView.dismissPreview();
               layout = value;
             },
           ),
@@ -206,7 +209,6 @@ module.exports = {
             onPress: toggleSidebar,
           }),
         ]),
-        overlay,
       ],
     );
   },

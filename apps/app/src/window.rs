@@ -7,6 +7,37 @@ pub struct Window {
     shell: View,
     rows: Rc<View>,
     data: [Data; 2],
+    hover: Hover,
+}
+
+#[derive(Default)]
+struct Hover {
+    target: Option<String>,
+    shown: Option<String>,
+    due: Option<f64>,
+    version: u64,
+}
+
+impl Window {
+    pub(crate) fn hover(&mut self, id: &str, inside: bool, delay: f64, tx: &mut rune::Tx) {
+        if !inside && self.hover.target.as_deref() != Some(id) {
+            return tx.live_only();
+        }
+        self.hover.target = inside.then(|| id.to_owned());
+        self.hover.version = self.shell.script.version();
+        if inside && self.hover.shown.is_some() {
+            self.hover.shown = self.hover.target.clone();
+            self.hover.due = None;
+            tx.instant();
+        } else {
+            let due = tx.clock() + delay;
+            self.hover.due = (self.hover.target != self.hover.shown).then_some(due);
+            if self.hover.due.is_some() {
+                tx.wake_at(due);
+            }
+            tx.live_only();
+        }
+    }
 }
 
 fn init() -> Window {
@@ -70,7 +101,12 @@ impl Window {
             theme,
             Some(slot),
         );
-        Window { shell, rows, data }
+        Window {
+            shell,
+            rows,
+            data,
+            hover: Hover::default(),
+        }
     }
 }
 
@@ -84,7 +120,7 @@ fn view(state: &Window, cx: &mut Cx<Window>) -> El {
     let inset = cx.titlebar_inset();
     state.shell.script.set_reduced_motion(reduced);
     state.rows.script.set_reduced_motion(reduced);
-    memo(
+    let window = memo(
         "window",
         (
             state.shell.script.version(),
@@ -104,7 +140,26 @@ fn view(state: &Window, cx: &mut Cx<Window>) -> El {
                 )
                 .instant_changes()
         },
-    )
+    );
+    let mut root = rune::col()
+        .w_full()
+        .h_full()
+        .child(window)
+        .instant_changes();
+    if state.hover.version == state.shell.script.version()
+        && let Some(id) = &state.hover.shown
+    {
+        root = root.child(memo(
+            "overlay",
+            (id, reduced, state.rows.script.version()),
+            || {
+                state
+                    .shell
+                    .draw("overlay", "overlay", &[Data::String(id.clone())])
+            },
+        ));
+    }
+    root
 }
 
 /// The traffic lights sit centered in the sidebar's 48-point titlebar, which starts 8 below the top.
@@ -122,7 +177,15 @@ pub fn spec() -> AppSpec<Window> {
     spec.families = (&fonts["sans"], &fonts["mono"]);
     spec.min_size = Some((820., 480.));
     spec.poll = Some(|s, t, tx| {
-        let changed = s.shell.script.poll(t, tx) | s.rows.script.poll(t, tx);
+        if s.hover.version != s.shell.script.version() {
+            s.hover = Hover::default();
+        }
+        let due = s.hover.due.is_some_and(|due| t >= due);
+        if due {
+            s.hover.shown = s.hover.target.clone();
+            s.hover.due = None;
+        }
+        let changed = due | s.shell.script.poll(t, tx) | s.rows.script.poll(t, tx);
         if changed {
             tx.animated();
         }
