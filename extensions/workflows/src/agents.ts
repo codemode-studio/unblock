@@ -8,6 +8,7 @@ import {
 } from "@unblock/orchestration/workflows/WorkflowAgents";
 import type { Calls } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
@@ -49,11 +50,9 @@ const WAIT_SECONDS = 300;
 
 export interface Options {
   readonly calls: Calls.Calls["Service"];
-  /** The access mode of the definition the run belongs to. */
   readonly levelOf: (runId: string) => Effect.Effect<AccessLevel>;
 }
 
-/** A message id threads.send accepts, the same for the same turn of the same step. */
 const messageIdOf = (key: string) =>
   `workflow.${NodeCrypto.createHash("sha256").update(key).digest("hex").slice(0, 48)}`;
 
@@ -76,15 +75,25 @@ export const migration = Effect.gen(function* () {
   `;
 });
 
+export const restartMigration = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`ALTER TABLE workflow_agent_turns ADD COLUMN current_run_id TEXT`;
+  yield* sql`ALTER TABLE workflow_agent_turns ADD COLUMN settled INTEGER NOT NULL DEFAULT 0`;
+  yield* sql`ALTER TABLE workflow_agent_turns ADD COLUMN restarted INTEGER NOT NULL DEFAULT 0`;
+});
+
 const Turn = Schema.Struct({
   run_id: Schema.String,
   key: Schema.String,
   text: Schema.String,
   output_schema_json: Schema.NullOr(Schema.String),
+  current_run_id: Schema.NullOr(Schema.String),
+  restarted: Schema.Number,
 });
 
 export const make = Effect.fnUntraced(function* (options: Options) {
   const sql = yield* SqlClient.SqlClient;
+  yield* sql`UPDATE workflow_agent_turns SET restarted = 1 WHERE settled = 0`;
 
   const call = <S extends Schema.Top>(
     level: AccessLevel,
@@ -187,7 +196,7 @@ export const make = Effect.fnUntraced(function* (options: Options) {
             Read,
           );
           const run = read.recentRuns.find((each) => each.runId === current);
-          if (run?.status === "cancelled") {
+          if (run?.status === "cancelled" || run?.status === "failed") {
             const again = yield* sendAgain(turn, current);
             if (again !== undefined) {
               current = again;
@@ -201,6 +210,9 @@ export const make = Effect.fnUntraced(function* (options: Options) {
                 ? "stopped"
                 : ENDINGS[run.status];
           if (ending === undefined || run === undefined) continue;
+          yield* sql`UPDATE workflow_agent_turns SET settled = 1 WHERE turn_id = ${turn.turnId}`.pipe(
+            Effect.orDie,
+          );
           const reply =
             read.items.findLast(
               (item) => item.runId === current && item.type === "assistant_message",
@@ -216,45 +228,59 @@ export const make = Effect.fnUntraced(function* (options: Options) {
         }
       }),
     interrupt: (thread) =>
-      Effect.map(
-        call(
-          "auto-accept-edits",
+      Effect.gen(function* () {
+        const turn = thread.turnId === undefined ? undefined : yield* turnOf(thread.turnId);
+        const result = yield* call(
+          turn === undefined ? "read-only" : yield* levelOf(turn.run_id),
           "threads.interrupt",
           {
             threadId: thread.threadId,
-            ...(thread.turnId === undefined ? {} : { runId: thread.turnId }),
+            ...(thread.turnId === undefined
+              ? {}
+              : { runId: turn?.current_run_id ?? thread.turnId }),
           },
           Interrupted,
-        ),
-        (result) => (result.status === "no_active_run" ? "ended" : "stopped"),
-      ),
+        );
+        return result.status === "no_active_run" ? ("ended" as const) : ("stopped" as const);
+      }),
   });
+
+  function turnOf(turnId: string) {
+    return Effect.map(
+      sql`
+        SELECT run_id, key, text, output_schema_json, current_run_id, restarted
+        FROM workflow_agent_turns
+        WHERE turn_id = ${turnId}
+      `.pipe(Effect.orDie),
+      (rows) => Option.getOrUndefined(Schema.decodeUnknownOption(Turn)(rows[0])),
+    );
+  }
 
   function sendAgain(
     turn: { readonly threadId: string; readonly turnId: string },
     cancelled: string,
   ) {
     return Effect.gen(function* () {
-      const rows = yield* sql`
-        SELECT run_id, key, text, output_schema_json FROM workflow_agent_turns
-        WHERE turn_id = ${turn.turnId}
-      `.pipe(Effect.orDie);
-      const found = Schema.decodeUnknownOption(Turn)(rows[0]);
-      if (found._tag === "None") return undefined;
+      const found = yield* turnOf(turn.turnId);
+      if (found === undefined || found.restarted === 0) return undefined;
       const sent = yield* call(
-        yield* levelOf(found.value.run_id),
+        yield* levelOf(found.run_id),
         "threads.send",
         {
           threadId: turn.threadId,
-          text: found.value.text,
+          text: found.text,
           mode: "auto",
-          messageId: messageIdOf(`${found.value.key}:after:${cancelled}`),
-          ...(found.value.output_schema_json === null
+          messageId: messageIdOf(`${found.key}:after:${cancelled}`),
+          ...(found.output_schema_json === null
             ? {}
-            : { outputSchema: JSON.parse(found.value.output_schema_json) }),
+            : { outputSchema: JSON.parse(found.output_schema_json) }),
         },
         Sent,
       );
+      yield* sql`
+        UPDATE workflow_agent_turns SET current_run_id = ${sent.runId}, restarted = 0
+        WHERE turn_id = ${turn.turnId}
+      `.pipe(Effect.orDie);
       yield* Effect.logDebug("Sent a workflow's agent step again after its turn was cancelled");
       return sent.runId;
     });

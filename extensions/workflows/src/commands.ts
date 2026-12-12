@@ -236,7 +236,6 @@ const tooLarge = (what: string, value: unknown) => {
       );
 };
 
-/** A definition as workflows.list shows it, with why the engine refused it when it did. */
 const listed = (
   each: { readonly extensionId: string; readonly descriptor: Workflow.Descriptor },
   built: ReadonlyArray<Runtime.Built>,
@@ -254,11 +253,9 @@ const listed = (
 };
 
 export interface Options {
-  /** The runtime, loading it first. */
   readonly runtime: Effect.Effect<Runtime.Runtime>;
-  /** The runtime when something loaded it; undefined while nothing needed it. */
   readonly loaded: () => Runtime.Runtime | undefined;
-  /** Whether any run was ever kept, so a read needs the runtime. */
+  readonly whenLoaded: Effect.Effect<Runtime.Runtime>;
   readonly anyRuns: Effect.Effect<boolean>;
   readonly definitions: Effect.Effect<
     ReadonlyArray<{ readonly extensionId: string; readonly descriptor: Workflow.Descriptor }>
@@ -273,7 +270,6 @@ export const register = Effect.fnUntraced(function* (options: Options) {
       all.find((each) => each.descriptor.name === workflow && each.descriptor.version === version),
     );
 
-  /** A run, and the access mode its definition gives it; full access for a run whose definition is gone. */
   const runOf = (runtime: Runtime.Runtime, runId: string) =>
     Effect.gen(function* () {
       const row = yield* runtime.store.run(runId);
@@ -472,16 +468,14 @@ export const register = Effect.fnUntraced(function* (options: Options) {
     }),
   );
 
-  let sequence = Date.now();
-  yield* Stream.handle(All, () =>
+  const follow = (runtime: Runtime.Runtime) =>
     EffectStream.unwrap(
       Effect.gen(function* () {
-        const runtime = yield* options.runtime;
         const changes = yield* PubSub.subscribe(runtime.store.changes);
         const workflows = yield* runtime.reader;
         const defined = yield* options.definitions;
-        const snapshot = {
-          _tag: "snapshot" as const,
+        const snapshot: typeof Item.Type = {
+          _tag: "snapshot",
           runs: (yield* Effect.orDie(workflows.list({ limit: 50 }))).map((run) =>
             present(run, defined, LISTED_CHARS),
           ),
@@ -507,9 +501,22 @@ export const register = Effect.fnUntraced(function* (options: Options) {
           ),
           EffectStream.flatMap((items) => EffectStream.fromIterable(items)),
         );
-        return EffectStream.concat(EffectStream.make(snapshot), updates).pipe(
-          EffectStream.map((item) => ({ sequence: ++sequence, item })),
-        );
+        return EffectStream.concat(EffectStream.make(snapshot), updates);
+      }),
+    );
+
+  yield* Stream.handle(All, () =>
+    EffectStream.unwrap(
+      Effect.gen(function* () {
+        let sequence = 0;
+        const unloaded = options.loaded() === undefined && !(yield* options.anyRuns);
+        const items: EffectStream.Stream<typeof Item.Type> = unloaded
+          ? EffectStream.concat(
+              EffectStream.make({ _tag: "snapshot" as const, runs: [], questions: [] }),
+              EffectStream.unwrap(Effect.map(options.whenLoaded, follow)),
+            )
+          : follow(yield* options.runtime);
+        return items.pipe(EffectStream.map((item) => ({ sequence: ++sequence, item })));
       }),
     ),
   );

@@ -42,7 +42,6 @@ import * as Stream from "effect/Stream";
 import * as Agents from "./agents.ts";
 import * as Workflow from "./Workflow.ts";
 
-/** A definition a space extension contributed, as the engine registers it. */
 export interface Defined {
   readonly descriptor: Workflow.Descriptor;
   readonly implementation: Workflow.Implementation;
@@ -71,6 +70,7 @@ const migrations = Migrator.fromRecord({
       )
     `,
   ),
+  "902_UnblockAgentStepRestarts": Agents.restartMigration,
 });
 
 const primitivesOf = (
@@ -107,7 +107,6 @@ export interface Options {
   readonly maxSteps: Effect.Effect<number>;
 }
 
-/** One built definition, or why its definition was refused. */
 export type Built =
   | { readonly descriptor: Workflow.Descriptor; readonly definition: Upstream.WorkflowDefinition }
   | { readonly descriptor: Workflow.Descriptor; readonly error: string };
@@ -130,12 +129,6 @@ export interface Starter {
 
 const describe = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-/**
- * The workflows' database, and the engine while a run needs it. The engine
- * (effect/cluster's runner and upstream's sweep) polls while it is up, so it
- * is built when a run starts or is found unfinished, and closed once no run
- * of a registered workflow can go on by itself.
- */
 export const make = Effect.fnUntraced(function* (options: Options) {
   const scope = yield* Effect.scope;
   const database = NodeSqliteClient.layer({
@@ -445,13 +438,10 @@ export const make = Effect.fnUntraced(function* (options: Options) {
     built: () => built,
     withEngine,
     reading,
-    /** An engine that only reads, for as long as the scope it is built in. */
     reader: Effect.map(Effect.orDie(Layer.build(engineOf([]))), (context) =>
       Context.get(context, Workflows.Workflows),
     ),
-    /** Whether the engine is running now. */
     running: () => active !== undefined,
-    /** Runs that go on or wait now: not paused and not ended. */
     startedBy: (runId: string, starter: Starter) =>
       sql`
         INSERT INTO workflow_run_starters (run_id, who, thread)

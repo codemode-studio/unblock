@@ -181,6 +181,15 @@ const get = (runId: string) =>
     startedBy: { who: string; thread?: string } | null;
   }>("workflows.get", { runId });
 
+/** Waits for the engine to stop, failing with why instead of at the case's timeout. */
+const engineStops = (stopped: Promise<string>) =>
+  Effect.promise(() => stopped).pipe(
+    Effect.timeoutOrElse({
+      duration: "20 seconds",
+      orElse: () => Effect.die(new Error("The workflow engine did not stop within 20 seconds.")),
+    }),
+  );
+
 const engine = Effect.map(
   invoke<{ engine: string; workflows: ReadonlyArray<{ name: string }> }>("workflows.list", {}),
   (out) => out.engine,
@@ -214,12 +223,16 @@ describe("workflows", () => {
     NodeFS.rmSync(home, { recursive: true, force: true });
   });
 
-  it("lists what the space defines without loading the engine", SLOW, async () => {
+  it("lists what the space defines and follows runs without loading the engine", SLOW, async () => {
     const listed = await run(
-      invoke<{ engine: string; workflows: ReadonlyArray<{ name: string; accessMode: string }> }>(
-        "workflows.list",
-        {},
-      ),
+      Effect.gen(function* () {
+        const client = yield* KernelClient.KernelClient;
+        yield* client["stream.subscribe"]({ id: "workflows.all", input: {} }).pipe(Stream.runHead);
+        return yield* invoke<{
+          engine: string;
+          workflows: ReadonlyArray<{ name: string; accessMode: string }>;
+        }>("workflows.list", {});
+      }),
     );
     expect(listed.engine).toBe("unloaded");
     expect(listed.workflows.map((each) => [each.name, each.accessMode]).toSorted()).toEqual([
@@ -261,7 +274,7 @@ describe("workflows", () => {
           const stopped = logged("Stopped the workflow engine");
           yield* invoke("workflows.signal", { runId, wait: "go", value: "go" });
           const done = yield* untilRun(runId, (each) => each.status === "completed");
-          yield* Effect.promise(() => stopped);
+          yield* engineStops(stopped);
           return { done, steps: (yield* get(runId)).steps, engine: yield* engine };
         }),
       );
@@ -287,14 +300,14 @@ describe("workflows", () => {
         Effect.gen(function* () {
           const closedForQuestion = logged("Stopped the workflow engine");
           const asked = yield* start("asks", { counter: counted("closed") });
-          yield* Effect.promise(() => closedForQuestion);
+          yield* engineStops(closedForQuestion);
           const whileAsking = yield* engine;
           yield* invoke("workflows.answer", { runId: asked, name: "approve", choice: "yes" });
           const answered = yield* untilRun(asked, (each) => each.status === "completed");
 
           const closedForSleep = logged("Stopped the workflow engine");
           const napping = yield* start("naps", { counter: counted("naps") });
-          yield* Effect.promise(() => closedForSleep);
+          yield* engineStops(closedForSleep);
           const whileSleeping = yield* engine;
           const woke = yield* untilRun(napping, (each) => each.status === "completed");
           return { whileAsking, answered, whileSleeping, woke };
@@ -422,10 +435,10 @@ describe("workflows", () => {
   });
 
   it(
-    "goes on with an agent step on the same thread after un stop, and pauses at a person's Stop",
+    "goes on with an agent step on the same thread after un stop, stops that turn when cancelled, and pauses at a person's Stop",
     { timeout: 180_000 },
     async () => {
-      const { runId, threadId } = await run(
+      const { runId, threadId, cancelled, cancelledThread } = await run(
         Effect.gen(function* () {
           const folder = repository(NodePath.join(home, "bot-box"));
           const { project } = yield* invoke<{ project: { id: string } }>("projects.add", {
@@ -434,7 +447,15 @@ describe("workflows", () => {
           const runId = yield* start("agent", { project: project.id });
           yield* invoke("scripted.next-turn", {});
           const [step] = (yield* get(runId)).steps;
-          return { runId, threadId: step?.threadId ?? "" };
+          const cancelled = yield* start("agent", { project: project.id });
+          yield* invoke("scripted.next-turn", {});
+          const [cancelledStep] = (yield* get(cancelled)).steps;
+          return {
+            runId,
+            threadId: step?.threadId ?? "",
+            cancelled,
+            cancelledThread: cancelledStep?.threadId ?? "",
+          };
         }),
       );
       await stopKernel();
@@ -444,8 +465,15 @@ describe("workflows", () => {
           yield* ready;
           const turn = yield* invoke<{ turn: number; text: string; runId: string }>(
             "scripted.next-turn",
-            {},
+            { threadId },
           );
+          yield* invoke("scripted.next-turn", { threadId: cancelledThread });
+          yield* invoke("workflows.cancel", { runId: cancelled });
+          yield* untilRun(cancelled, (each) => each.status === "cancelled");
+          const stoppedAgain = yield* invoke<{ status: string }>("threads.wait", {
+            threadId: cancelledThread,
+            timeoutSeconds: 60,
+          });
           yield* invoke("scripted.text", {
             turn: turn.turn,
             itemId: "answer",
@@ -462,10 +490,11 @@ describe("workflows", () => {
           yield* invoke("threads.interrupt", { threadId: step?.threadId ?? "" });
           const paused = yield* untilRun(stopped, (each) => each.status === "paused");
           yield* invoke("workflows.cancel", { runId: stopped });
-          return { turn, done, steps, paused };
+          return { turn, done, steps, paused, stoppedAgain: stoppedAgain.status };
         }),
       );
-      expect(result.turn.text).toBe("Review what changed.");
+      expect(result.turn.text).toContain("Review what changed.");
+      expect(result.stoppedAgain).toBe("interrupted");
       expect(result.done.result).toBe("Reviewed after a restart.");
       expect(result.steps.map((step) => step.threadId)).toEqual([threadId]);
       expect(result.paused.detail).toContain("interrupted");

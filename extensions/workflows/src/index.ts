@@ -3,6 +3,7 @@ import * as NodePath from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 import { Calls, DataDirectory, Extension, ExtensionPoint, Extensions, Setting } from "@unblock/sdk";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
@@ -31,10 +32,6 @@ const MaxSteps = Setting.make("workflows.maxSteps", {
 
 const tagOf = (descriptor: Workflow.Descriptor) => `${descriptor.name}@${descriptor.version}`;
 
-/**
- * Reads the database without the engine: whether it keeps any run, and
- * whether a run of these definitions can go on by itself.
- */
 const probe = (file: string, descriptors: ReadonlyArray<Workflow.Descriptor>) =>
   Effect.sync(() => {
     if (!NodeFS.existsSync(file)) return { anyRuns: false, unfinished: false };
@@ -79,6 +76,7 @@ export default Extension.make({
     );
 
     let runtime: Runtime.Runtime | undefined;
+    const loaded = yield* Deferred.make<Runtime.Runtime>();
     const loading = yield* Semaphore.make(1);
     const load = loading.withPermit(
       Effect.suspend(() =>
@@ -91,6 +89,7 @@ export default Extension.make({
                 .pipe(Effect.orDie, Effect.provideService(Scope.Scope, scope));
               yield* made.define(yield* definitions);
               runtime = made;
+              yield* Deferred.succeed(loaded, made);
               yield* Effect.logDebug("Loaded the workflow engine's modules");
               return made;
             }),
@@ -100,6 +99,7 @@ export default Extension.make({
     yield* Commands.register({
       runtime: load,
       loaded: () => runtime,
+      whenLoaded: Deferred.await(loaded),
       anyRuns: Effect.map(probe(file, []), (found) => found.anyRuns),
       definitions,
       maxRunning: settingOf(MaxRunning),
