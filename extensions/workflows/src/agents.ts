@@ -16,21 +16,11 @@ const Project = Schema.Struct({ project: Schema.Struct({ workspaceRoot: Schema.S
 const Created = Schema.Struct({ threadId: Schema.String });
 const Sent = Schema.Struct({ runId: Schema.String, sequence: Schema.Number });
 const Waited = Schema.Struct({
-  status: Schema.String,
   timedOut: Schema.Boolean,
-  runId: Schema.NullOr(Schema.String),
-  pendingRequestIds: Schema.Array(Schema.String),
-  sequence: Schema.Number,
+  resultRun: Schema.optional(Schema.Struct({ runId: Schema.String, status: Schema.String })),
   output: Schema.optional(Schema.Json),
 });
 const Read = Schema.Struct({
-  recentRuns: Schema.Array(
-    Schema.Struct({
-      runId: Schema.String,
-      ordinal: Schema.Number,
-      status: Schema.String,
-    }),
-  ),
   items: Schema.Array(
     Schema.Struct({
       runId: Schema.NullOr(Schema.String),
@@ -178,56 +168,42 @@ export const make = Effect.fnUntraced(function* (options: Options) {
       Effect.gen(function* () {
         const level = "read-only";
         let current = (yield* turnOf(turn.turnId))?.current_run_id ?? turn.turnId;
-        let after: number | undefined;
         while (true) {
           const waited = yield* call(
             level,
             "threads.wait",
-            {
-              threadId: turn.threadId,
-              timeoutSeconds: WAIT_SECONDS,
-              ...(after === undefined ? {} : { afterSequence: after }),
-            },
+            { threadId: turn.threadId, runId: current, timeoutSeconds: WAIT_SECONDS },
             Waited,
           );
-          after = waited.sequence;
-          if (waited.timedOut) continue;
-          const read = yield* call(
-            level,
-            "threads.read",
-            { threadId: turn.threadId, limit: 50, runLimit: 50, maxCharsPerItem: 20_000 },
-            Read,
-          );
-          const run = read.recentRuns.find((each) => each.runId === current);
-          if (run?.status === "cancelled" || run?.status === "failed") {
-            const again = yield* goOn(turn, run, read.recentRuns);
+          const run = waited.resultRun;
+          if (waited.timedOut || run === undefined) continue;
+          if (run.status === "cancelled" || run.status === "failed") {
+            const again = yield* sendAgain(turn, run.runId);
             if (again !== undefined) {
               current = again;
-              after = undefined;
               continue;
             }
           }
-          const ending =
-            run === undefined
-              ? undefined
-              : run.status === "cancelled"
-                ? "stopped"
-                : ENDINGS[run.status];
-          if (ending === undefined || run === undefined) continue;
+          const ending = run.status === "cancelled" ? "stopped" : ENDINGS[run.status];
+          if (ending === undefined) continue;
           yield* sql`UPDATE workflow_agent_turns SET settled = 1 WHERE turn_id = ${turn.turnId}`.pipe(
             Effect.orDie,
           );
+          const read = yield* call(
+            level,
+            "threads.read",
+            { threadId: turn.threadId, limit: 50, runLimit: 1, maxCharsPerItem: 20_000 },
+            Read,
+          );
           const reply =
             read.items.findLast(
-              (item) => item.runId === current && item.type === "assistant_message",
+              (item) => item.runId === run.runId && item.type === "assistant_message",
             )?.text ?? "";
           return {
             ending,
             detail: run.status,
             reply,
-            ...(waited.runId !== current || waited.output === undefined
-              ? {}
-              : { output: waited.output }),
+            ...(waited.output === undefined ? {} : { output: waited.output }),
           };
         }
       }),
@@ -260,27 +236,10 @@ export const make = Effect.fnUntraced(function* (options: Options) {
     );
   }
 
-  function goOn(
-    turn: { readonly threadId: string; readonly turnId: string },
-    cut: { readonly runId: string; readonly ordinal: number },
-    runs: ReadonlyArray<{ readonly runId: string; readonly ordinal: number }>,
-  ) {
+  function sendAgain(turn: { readonly threadId: string; readonly turnId: string }, cut: string) {
     return Effect.gen(function* () {
       const found = yield* turnOf(turn.turnId);
       if (found === undefined || found.restarted === 0) return undefined;
-      const resent = (runId: string) =>
-        sql`
-          UPDATE workflow_agent_turns SET current_run_id = ${runId}, restarted = 0
-          WHERE turn_id = ${turn.turnId}
-        `.pipe(Effect.orDie);
-      const later = runs
-        .filter((each) => each.ordinal > cut.ordinal)
-        .toSorted((a, b) => a.ordinal - b.ordinal)[0];
-      if (later !== undefined) {
-        yield* resent(later.runId);
-        yield* Effect.logDebug("Following the run that continued a workflow's cut agent step");
-        return later.runId;
-      }
       const sent = yield* call(
         yield* levelOf(found.run_id),
         "threads.send",
@@ -288,14 +247,17 @@ export const make = Effect.fnUntraced(function* (options: Options) {
           threadId: turn.threadId,
           text: `${RESTARTED} ${found.text}`,
           mode: "auto",
-          messageId: messageIdOf(`${found.key}:after:${cut.runId}`),
+          messageId: messageIdOf(`${found.key}:after:${cut}`),
           ...(found.output_schema_json === null
             ? {}
             : { outputSchema: JSON.parse(found.output_schema_json) }),
         },
         Sent,
       );
-      yield* resent(sent.runId);
+      yield* sql`
+        UPDATE workflow_agent_turns SET current_run_id = ${sent.runId}, restarted = 0
+        WHERE turn_id = ${turn.turnId}
+      `.pipe(Effect.orDie);
       yield* Effect.logDebug("Sent a workflow's agent step again after its turn was cancelled");
       return sent.runId;
     });

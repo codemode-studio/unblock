@@ -87,6 +87,13 @@ const stopKernel = async () => {
   expect(stopped.status, stopped.stderr).toBe(0);
 };
 
+/** Kills the kernel by the PID it started with, as a crash ends it, waited for until it is gone. */
+const killKernel = async () => {
+  const exited = new Promise((resolve) => kernel.once("exit", resolve));
+  kernel.kill("SIGKILL");
+  await exited;
+};
+
 const run = <A, E>(effect: Effect.Effect<A, E, KernelClient.KernelClient | Scope.Scope>) =>
   Effect.runPromise(
     effect.pipe(
@@ -640,6 +647,52 @@ describe("workflows", () => {
       expect(ended.done.result).toBe("Reviewed after a restart.");
       expect(ended.steps.map((step) => step.threadId)).toEqual([threadId]);
       expect(ended.paused.detail).toContain("interrupted");
+    },
+  );
+
+  it(
+    "follows the turn threads continue after a crash instead of sending the step again",
+    { timeout: 180_000 },
+    async () => {
+      const { runId, threadId } = await run(
+        Effect.gen(function* () {
+          const folder = repository(NodePath.join(home, "configs"));
+          const { project } = yield* invoke<{ project: { id: string } }>("projects.add", {
+            folder,
+          });
+          const started = yield* start("agent", { project: project.id });
+          yield* invoke("scripted.next-turn", {});
+          const [step] = (yield* get(started)).steps;
+          return { runId: started, threadId: step?.threadId ?? "" };
+        }),
+      );
+      await killKernel();
+      await startKernel();
+      const result = await run(
+        Effect.gen(function* () {
+          yield* ready;
+          const turn = yield* invoke<{ turn: number; text: string }>("scripted.next-turn", {
+            threadId,
+          });
+          yield* invoke("scripted.text", {
+            turn: turn.turn,
+            itemId: "answer",
+            text: "Reviewed after a crash.",
+            completed: true,
+          });
+          yield* invoke("scripted.complete", { turn: turn.turn });
+          const done = yield* untilRun(runId, (each) => each.status === "completed");
+          const read = yield* invoke<{ recentRuns: ReadonlyArray<{ status: string }> }>(
+            "threads.read",
+            { threadId, runLimit: 10 },
+          );
+          return { turn, done, runs: read.recentRuns.map((each) => each.status) };
+        }),
+      );
+      expect(result.turn.text).toContain("Continue where you left off.");
+      expect(result.done.result).toBe("Reviewed after a crash.");
+      expect(result.runs).toHaveLength(2);
+      expect(result.runs[0]).toBe("completed");
     },
   );
 
