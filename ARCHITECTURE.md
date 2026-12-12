@@ -1360,8 +1360,11 @@ from the first:
   `attachmentFinish` (images to 10 MiB, other files to 50 MiB, as upstream
   caps them), and `threads.send` takes their ids; it accepts only the
   sender's own finished uploads, claims them for the thread in its data
-  folder, and they are removed with the thread. A move leaves them here and
-  names them in the history it sends. The command is acknowledged once the intent is stored, and
+  folder, and they are removed with the thread. Not built yet: a document
+  (docx, xlsx) reaches the agent without the extracted text upstream writes
+  beside it, and a move names the attachments in the history it sends but
+  leaves their bytes here, so the other machine's agent cannot open them.
+  The command is acknowledged once the intent is stored, and
   a resend with the same id is answered from its receipt.
 - With no run active, it starts one. With a run active, it steers the agent if
   the provider can be steered, and queues otherwise. The user can also choose
