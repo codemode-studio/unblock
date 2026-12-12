@@ -17,22 +17,16 @@ import {
   VcsStatusStreamEvent,
   VcsSwitchRefResult,
 } from "@unblock/orchestration-contracts";
-import * as GitWorkflowService from "@unblock/orchestration/git/GitWorkflowService";
-import * as GitVcsDriver from "@unblock/orchestration/vcs/GitVcsDriver";
-import * as VcsProvisioningService from "@unblock/orchestration/vcs/VcsProvisioningService";
-import * as VcsStatusBroadcaster from "@unblock/orchestration/vcs/VcsStatusBroadcaster";
 import { Command, DataDirectory, Extension, Setting, Stream } from "@unblock/sdk";
 import type { Caller } from "@unblock/contracts/caller";
-import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
 import * as EffectStream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import * as Access from "./access.ts";
-import * as Runtime from "./runtime.ts";
 import * as Watch from "./watch.ts";
 
 const FetchInterval = Setting.make("git.fetchInterval", {
@@ -226,32 +220,36 @@ export default Extension.make({
       Effect.provideService(Setting.Settings, settings),
     );
     const { path: dataFolder } = yield* DataDirectory;
-    const services = yield* Layer.build(Runtime.layer({ folder: dataFolder, fetchInterval }));
-    const broadcaster = Context.get(services, VcsStatusBroadcaster.VcsStatusBroadcaster);
-    const workflow = Context.get(services, GitWorkflowService.GitWorkflowService);
-    const driver = Context.get(services, GitVcsDriver.GitVcsDriver);
-    const provisioning = Context.get(services, VcsProvisioningService.VcsProvisioningService);
-    const watches = yield* Watch.makeWatches(driver, (cwd) =>
-      broadcaster.refreshLocalStatus(cwd).pipe(Effect.ignore),
+    const outer = yield* Effect.scope;
+    const git = yield* Effect.cached(
+      Effect.gen(function* () {
+        const Runtime = yield* Effect.promise(() => import("./runtime.ts"));
+        const services = yield* Runtime.make({ folder: dataFolder, fetchInterval });
+        const watches = yield* Watch.makeWatches(services.driver, (cwd) =>
+          services.broadcaster.refreshLocalStatus(cwd).pipe(Effect.ignore),
+        );
+        return { ...services, watches };
+      }).pipe(Effect.orDie, Scope.provide(outer), Effect.uninterruptible),
     );
 
     const upstreamOf = (root: string) =>
-      driver
-        .execute({
+      Effect.flatMap(git, ({ driver }) =>
+        driver.execute({
           operation: "git.upstream",
           cwd: root,
           args: ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"],
           allowNonZeroExit: true,
-        })
-        .pipe(
-          Effect.map((result) => (result.exitCode === 0 ? result.stdout.trim() : "")),
-          Effect.orElseSucceed(() => ""),
-        );
+        }),
+      ).pipe(
+        Effect.map((result) => (result.exitCode === 0 ? result.stdout.trim() : "")),
+        Effect.orElseSucceed(() => ""),
+      );
 
     let sequence = Date.now();
     yield* Stream.handle(Status, ({ folder, omitFiles }, { caller }) =>
       EffectStream.unwrap(
         Effect.gen(function* () {
+          const { driver, broadcaster, watches } = yield* git;
           const found = yield* Access.checkout(driver, folder, caller);
           const cwd = found.root ?? found.folder;
           const coverage = yield* watches.retain(cwd);
@@ -283,10 +281,13 @@ export default Extension.make({
     );
 
     const refreshQuietly = (cwd: string) =>
-      broadcaster.refreshStatus(cwd, { localOnly: true }).pipe(Effect.ignore);
+      Effect.flatMap(git, ({ broadcaster }) =>
+        broadcaster.refreshStatus(cwd, { localOnly: true }).pipe(Effect.ignore),
+      );
 
     yield* Command.handle(Refresh, ({ folder }, caller) =>
       Effect.gen(function* () {
+        const { driver, broadcaster } = yield* git;
         const found = yield* Access.checkout(driver, folder, caller);
         return yield* broadcaster
           .refreshStatus(found.root ?? found.folder, { localOnly: true })
@@ -296,6 +297,7 @@ export default Extension.make({
 
     yield* Command.handle(Fetch, ({ folder }, caller) =>
       Effect.gen(function* () {
+        const { driver, workflow, broadcaster } = yield* git;
         const { root } = yield* Access.repository(driver, folder, caller);
         const remoteName = yield* workflow.resolvePrimaryRemoteName(root).pipe(
           Effect.mapError(
@@ -318,6 +320,7 @@ export default Extension.make({
 
     yield* Command.handle(Refs, ({ folder, query, kind, cursor, limit }, caller) =>
       Effect.gen(function* () {
+        const { driver, workflow } = yield* git;
         const { root } = yield* Access.repository(driver, folder, caller);
         return yield* workflow
           .listRefs({
@@ -333,6 +336,7 @@ export default Extension.make({
 
     yield* Command.handle(CreateBranch, ({ folder, name, switch: switchRef }, caller) =>
       Effect.gen(function* () {
+        const { driver, workflow, broadcaster } = yield* git;
         const { root } = yield* Access.repository(driver, folder, caller);
         if (switchRef !== true) {
           const created = yield* workflow
@@ -358,6 +362,7 @@ export default Extension.make({
 
     yield* Command.handle(Switch, ({ folder, name }, caller) =>
       Effect.gen(function* () {
+        const { driver, broadcaster } = yield* git;
         const { root } = yield* Access.repository(driver, folder, caller);
         yield* Access.runsHooks(caller, "Switching branches", `git switch ${name}`);
         const switched = yield* Access.exclusive({
@@ -376,6 +381,7 @@ export default Extension.make({
 
     yield* Command.handle(Pull, ({ folder }, caller) =>
       Effect.gen(function* () {
+        const { driver, broadcaster } = yield* git;
         const { root } = yield* Access.repository(driver, folder, caller);
         yield* Access.runsHooks(caller, "Pulling", "git pull --ff-only");
         const upstream = yield* upstreamOf(root);
@@ -393,6 +399,7 @@ export default Extension.make({
 
     yield* Command.handle(Init, ({ folder }, caller) =>
       Effect.gen(function* () {
+        const { driver, provisioning } = yield* git;
         const cwd = yield* Access.allowed(folder, caller);
         yield* provisioning.initRepository({ cwd }).pipe(Effect.mapError(explain));
         yield* Access.repository(driver, folder, caller).pipe(
@@ -411,6 +418,7 @@ export default Extension.make({
       files: ReadonlyArray<string> | undefined,
     ) =>
       Effect.gen(function* () {
+        const { driver, workflow, broadcaster } = yield* git;
         const { folder: real, root } = yield* Access.repository(driver, folder, caller);
         if (action !== "push") yield* Access.runsHooks(caller, "Committing", "git commit");
         const filePaths = yield* Access.filesFromRoot(real, root, files);
@@ -451,6 +459,7 @@ export default Extension.make({
 
     yield* Command.handle(Commits, ({ folder, ...input }, caller) =>
       Effect.gen(function* () {
+        const { driver } = yield* git;
         const { root } = yield* Access.repository(driver, folder, caller);
         return yield* driver
           .getReviewBranchCommits({ cwd: root, ...input })
@@ -460,6 +469,7 @@ export default Extension.make({
 
     yield* Command.handle(Diff, ({ folder, ...input }, caller) =>
       Effect.gen(function* () {
+        const { driver } = yield* git;
         const { root } = yield* Access.repository(driver, folder, caller);
         return yield* driver
           .getReviewDiffPreview({ cwd: root, ...input })
@@ -469,6 +479,7 @@ export default Extension.make({
 
     yield* Command.handle(FileContents, ({ folder, ...input }, caller) =>
       Effect.gen(function* () {
+        const { driver } = yield* git;
         const { root } = yield* Access.repository(driver, folder, caller);
         return yield* driver
           .getReviewDiffFileContents({ cwd: root, ...input })

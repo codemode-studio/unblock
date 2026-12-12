@@ -18,6 +18,7 @@ import {
 } from "@unblock/sdk";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
@@ -124,6 +125,7 @@ const make = Effect.gen(function* () {
   let loads = 0;
   const changes = yield* PubSub.unbounded<ExtensionEvent>();
   const oneAtATime = yield* Semaphore.make(1);
+  const started = yield* Deferred.make<void>();
 
   const isDirectory = (directory: string) =>
     fs.stat(directory).pipe(
@@ -366,6 +368,7 @@ const make = Effect.gen(function* () {
   const extensions: Extensions.Extensions["Service"] = {
     list: statuses,
     sources,
+    started: Deferred.await(started),
     tryActivate,
     typechecker,
   };
@@ -471,6 +474,7 @@ const make = Effect.gen(function* () {
     for (const id of yield* idsIn(directory)) initial.add(id);
   }
   yield* Effect.forEach(initial, syncQueued, { discard: true });
+  yield* Deferred.succeed(started, undefined);
 
   return ExtensionHost.of({
     list: statuses,
