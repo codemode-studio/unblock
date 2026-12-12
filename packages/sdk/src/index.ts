@@ -5,6 +5,7 @@ export { DataDirectory } from "./DataDirectory.ts";
 export * as Extension from "./Extension.ts";
 export { ExtensionContext } from "./ExtensionContext.ts";
 export * as ExtensionPoint from "./ExtensionPoint.ts";
+export { KernelHome } from "./KernelHome.ts";
 export * as Machine from "./Machine.ts";
 export * as Extensions from "./Extensions.ts";
 export { Registry } from "./Registry.ts";

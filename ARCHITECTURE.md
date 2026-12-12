@@ -1562,7 +1562,10 @@ A project is a folder on a machine that threads work in. It follows T3 Code.
   rest of `threads.linkFolders`. Nothing is written inside a repository's
   `.git` folder or to a worktree's `.git` file, by a path or through a
   symbolic link, and those two callers do not read there either; a person
-  does. Reading a project (`list`, `get` and the three reads) takes read
+  does. A folder that holds the kernel's home (`KernelHome` in the SDK) keeps
+  it from every caller below full access: a path inside it is refused, and
+  lists and search leave it out, unless the folder the caller reaches is
+  itself kept there, as threads' worktrees are. Reading a project (`list`, `get` and the three reads) takes read
   access, as `git.diff` and `git.fileContents` do, since whoever reads a
   diff already reads the file; writing a file takes the level starting a
   thread takes. The three reads are exposed to agents, so an agent on

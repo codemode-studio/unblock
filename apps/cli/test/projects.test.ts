@@ -23,14 +23,17 @@ interface Project {
 }
 
 let kernel: Awaited<ReturnType<typeof start>>;
-const at = (...parts: Array<string>) => NodePath.join(kernel.home, ...parts);
+const work = () => `${kernel.home}-work`;
+const at = (...parts: Array<string>) => NodePath.join(work(), ...parts);
 
 beforeAll(async () => {
   kernel = await start("projects-");
+  NodeFS.mkdirSync(work());
 });
 
 afterAll(async () => {
   await kernel.stop();
+  NodeFS.rmSync(work(), { recursive: true, force: true });
 });
 
 const list = (archived?: boolean) =>
@@ -494,6 +497,72 @@ describe("a project's files", () => {
       expect(NodeFS.existsSync(NodePath.join(other, "notes.md"))).toBe(false);
       expect(result.readOnlyAgent.own.contents).toBe("# repo\n");
       expect(result.readOnlyAgent.other).toContain("its own thread's folder");
+    },
+  );
+});
+
+describe("a project folder that holds the kernel's home", () => {
+  it(
+    "keeps the home's files from every caller below full access, and leaves it out of lists and search",
+    SLOW,
+    async () => {
+      const scratch = NodePath.dirname(kernel.home);
+      const folder = NodeFS.mkdtempSync(NodePath.join(scratch, "configs-"));
+      NodeFS.writeFileSync(NodePath.join(folder, "notes.md"), "# configs\n");
+      const inner = await start(`${NodePath.basename(folder)}/home-`);
+      try {
+        const home = NodePath.basename(inner.home);
+        const manifest = `${home}/spaces/default/extensions/scripted/extension.json`;
+        const readOnly = { who: "person", level: "read-only" } as const;
+        const result = await inner.run(
+          Effect.gen(function* () {
+            yield* invoke("projects.add", { folder });
+            return {
+              reads: yield* why(
+                invokeAs(readOnly, "projects.readFile", { cwd: folder, relativePath: manifest }),
+              ),
+              listsInside: yield* why(
+                invokeAs(readOnly, "projects.listEntries", { cwd: folder, directoryPath: home }),
+              ),
+              searchesInside: yield* why(
+                invokeAs(readOnly, "projects.searchEntries", {
+                  cwd: inner.home,
+                  query: "extension",
+                }),
+              ),
+              lists: yield* invokeAs<Entries>(readOnly, "projects.listEntries", { cwd: folder }),
+              searches: yield* invokeAs<Entries>(readOnly, "projects.searchEntries", {
+                cwd: folder,
+                query: "",
+              }),
+              writes: yield* why(
+                invokeAs({ who: "person", level: "auto" }, "projects.writeFile", {
+                  cwd: folder,
+                  relativePath: `${home}/notes.md`,
+                  contents: "mine\n",
+                }),
+              ),
+              personReads: yield* invoke<Read>("projects.readFile", {
+                cwd: folder,
+                relativePath: manifest,
+              }),
+              personLists: yield* invoke<Entries>("projects.listEntries", { cwd: folder }),
+            };
+          }),
+        );
+        expect(result.reads).toContain("inside Unblock's home");
+        expect(result.listsInside).toContain("inside Unblock's home");
+        expect(result.searchesInside).toContain("inside Unblock's home");
+        expect(result.lists.entries).toEqual([{ path: "notes.md", kind: "file" }]);
+        expect(result.searches.entries).toEqual([{ path: "notes.md", kind: "file" }]);
+        expect(result.writes).toContain("inside Unblock's home");
+        expect(NodeFS.existsSync(NodePath.join(inner.home, "notes.md"))).toBe(false);
+        expect(result.personReads.contents).toContain('"name"');
+        expect(result.personLists.entries).toContainEqual({ path: home, kind: "directory" });
+      } finally {
+        await inner.stop();
+        NodeFS.rmSync(folder, { recursive: true, force: true });
+      }
     },
   );
 });

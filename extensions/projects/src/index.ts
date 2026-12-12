@@ -14,7 +14,7 @@ import {
 } from "@unblock/orchestration-contracts";
 import { type Caller, fenced } from "@unblock/contracts/caller";
 import * as Folders from "@unblock/extension-git/Folders";
-import { Command, Extension, ExtensionPoint } from "@unblock/sdk";
+import { Command, Extension, ExtensionPoint, KernelHome } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
@@ -258,16 +258,16 @@ const outsideGitFolder = (path: string, caller: Caller, use: Folders.Use) =>
     }
   });
 
-/** `cwd` as a real folder the caller may `use`, by the rule git commands follow. */
+/** `cwd` as a real folder the caller may `use`, by the rule git commands follow, with the kept folders it is in. */
 const rootFor = (cwd: string, caller: Caller, use: Folders.Use) =>
   Effect.gen(function* () {
     const real = yield* realFolder(cwd);
     yield* outsideGitFolder(real, caller, use);
     const reached = yield* Folders.reachable(caller, [(yield* store).folders], use);
-    if (reached !== "any" && !reached.some((folder) => Folders.isWithin(real, folder))) {
-      return yield* refuse(heldMessage(caller, cwd, use));
-    }
-    return real;
+    if (reached === "any") return { root: real, holders: [] };
+    const holders = reached.filter((folder) => Folders.isWithin(real, folder));
+    if (holders.length === 0) return yield* refuse(heldMessage(caller, cwd, use));
+    return { root: real, holders };
   });
 
 const inside = (root: string, relativePath: string) =>
@@ -283,9 +283,36 @@ const named = (projectId: ProjectId, title: string | undefined) =>
         projects.update(projectId, { title }).pipe(Effect.mapError(explain)),
       );
 
+const realHome = (path: string) => {
+  try {
+    return NodeFS.realpathSync(path);
+  } catch {
+    return path;
+  }
+};
+
 export default Extension.make({
   activate: Effect.gen(function* () {
     const indexes = yield* Files.makeIndexes;
+    const home = realHome((yield* KernelHome).path);
+    type Reached = Effect.Success<ReturnType<typeof rootFor>>;
+    const keepsHome = (caller: Caller, { holders }: Reached) =>
+      caller.level !== "full-access" && !holders.some((folder) => Folders.isWithin(folder, home));
+    /**
+     * Refuses `path` inside the kernel's home to a caller below full access, unless a folder it
+     * reaches there holds it, as threads' worktrees are kept in the home.
+     */
+    const outsideHome = (reached: Reached, path: string, caller: Caller) =>
+      Effect.gen(function* () {
+        if (keepsHome(caller, reached) && (yield* Files.isIn(path, home))) {
+          return yield* refuse(
+            `${path} is inside Unblock's home, which holds its keys and data and is read only at full access.`,
+          );
+        }
+      });
+    /** The entry path of the kernel's home inside `root`, left out of what a caller below full access sees. */
+    const hiddenIn = (reached: Reached, caller: Caller) =>
+      keepsHome(caller, reached) ? Files.entryPathOf(reached.root, home) : undefined;
     yield* Command.handle(List, ({ archived = false }) =>
       Effect.gen(function* () {
         const all = yield* (yield* store).list.pipe(Effect.mapError(explain));
@@ -362,25 +389,37 @@ export default Extension.make({
     );
     yield* Command.handle(ListEntries, ({ cwd, directoryPath }, caller) =>
       Effect.gen(function* () {
-        const root = yield* rootFor(cwd, caller, "read");
+        const reached = yield* rootFor(cwd, caller, "read");
+        const { root } = reached;
         const folder = directoryPath === undefined ? root : yield* inside(root, directoryPath);
         yield* outsideGitFolder(folder, caller, "read");
-        return yield* Files.list(root, folder);
+        yield* outsideHome(reached, folder, caller);
+        return yield* Files.list(root, folder, hiddenIn(reached, caller));
       }),
     );
 
     yield* Command.handle(SearchEntries, ({ cwd, query, limit = 50, kind }, caller) =>
       Effect.gen(function* () {
-        const root = yield* rootFor(cwd, caller, "read");
-        return yield* indexes.search({ root, query, limit, kind });
+        const reached = yield* rootFor(cwd, caller, "read");
+        const { root } = reached;
+        yield* outsideHome(reached, root, caller);
+        return yield* indexes.search({
+          root,
+          query,
+          limit,
+          kind,
+          hidden: hiddenIn(reached, caller),
+        });
       }),
     );
 
     yield* Command.handle(ReadFile, ({ cwd, relativePath }, caller) =>
       Effect.gen(function* () {
-        const root = yield* rootFor(cwd, caller, "read");
+        const reached = yield* rootFor(cwd, caller, "read");
+        const { root } = reached;
         const path = yield* inside(root, relativePath);
         yield* outsideGitFolder(path, caller, "read");
+        yield* outsideHome(reached, path, caller);
         const read = yield* Files.read(path).pipe(Effect.mapError(explain));
         return { relativePath: relativeTo(root, path), ...read };
       }),
@@ -388,9 +427,11 @@ export default Extension.make({
 
     yield* Command.handle(WriteFile, ({ cwd, relativePath, contents }, caller) =>
       Effect.gen(function* () {
-        const root = yield* rootFor(cwd, caller, "write");
+        const reached = yield* rootFor(cwd, caller, "write");
+        const { root } = reached;
         const path = yield* inside(root, relativePath);
         yield* outsideGitFolder(path, caller, "write");
+        yield* outsideHome(reached, path, caller);
         yield* Files.write(path, contents).pipe(Effect.mapError(explain));
         return { relativePath: relativeTo(root, path) };
       }),

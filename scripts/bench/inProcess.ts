@@ -207,6 +207,7 @@ const kernel = (home: string, commandsEach: number) =>
         ],
         typechecker: { command: "tsc", args: [] },
         dataDirectory: path.join(home, "data"),
+        home,
       }),
     ),
     Layer.provide(loader(commandsEach)),
