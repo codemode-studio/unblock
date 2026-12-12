@@ -705,6 +705,11 @@ export class KernelRpcs extends RpcGroup.make(
   activity and keep their per-tool permission rules. Both stay callable by
   name for every client. The kernel reads only the header, never which
   agent sent it.
+- **A client can name the tools it is listed.** A request that sends
+  `un-direct-tools` with tool names separated by commas is listed only those
+  it may reach. Codex's second, direct-only registration sends
+  `threads_wait,threads_delegate`, so its code mode runs those blocking
+  calls as plain tool calls; its main registration disables the two.
 - `searchTools` takes a query and ranks the commands exposed to agents that
   this caller may reach (the same exposure and link fence as a call). Terms
   under 3 characters and common stop words are ignored, and words are
@@ -1342,32 +1347,36 @@ upstream's `OrchestratorMcpService` for these, and the commands are
 
 - A child never runs above its parent's access mode or the caller's level
   (upstream's `delegatedTaskModes.ts`, ported), and an agent's own session
-  mode is picked only at full access.
+  mode is picked only at full access. Lowering a thread's access mode lowers
+  every task below it that runs above the new mode, in the same command;
+  raising it raises none. Upstream does not cascade.
 - Work a link started stays inside the link's fence: the task inherits the
   parent's `linkOrigin`, so it is that link's thread, counts against its caps,
   and a worktree of its own is made only for a repository inside
   `threads.linkFolders`.
 - A thread two tasks below the thread that started the work cannot delegate,
-  and a thread has at most eight tasks running. Upstream has neither limit;
-  its instructions only tell a child to delegate when its task says to, which
-  ours say too.
+  and a thread has at most eight tasks running, counted and requested under a
+  lock per parent so calls that arrive together cannot pass it. Upstream has
+  neither limit; its instructions only tell a child to delegate when its task
+  says to, which ours say too. A retry with the same `requestId` answers the
+  task the first call started, without the checks, as upstream's does.
+- A task's ids keep one length at any depth: its command ids carry a hash of
+  its parent's thread id, not the id itself.
 - A parent's agent may send to and interrupt its own tasks and answer their
   questions, never their approvals, as upstream's thread tools let it; it
   reads any thread. Another thread's agent reaches none of them, and only the
   thread that delegated a task reads or cancels it.
 - Stopping a thread with `threads.interrupt` stops its tasks, as upstream's
-  Stop does, and deleting it deletes them, removing the worktrees they had of
-  their own with the same loss checks as its own.
+  Stop does, and deleting it deletes them and theirs, removing the worktrees
+  each had of its own with the same loss checks as its own; one refusal names
+  every one with unsaved work.
 - A task's question wakes its parent through upstream's
   `DelegatedTaskQuestionReactor`, which the runtime runs, unless the parent is
   waiting on it in mode `wait`, which the question ends.
 
 Upstream's remote delegation to a linked environment, workflows, spawn
 groups, task analytics and `orchestrator_capabilities` are not ported:
-`threads.providers` lists what a delegating agent chooses from. Codex's
-direct-only MCP registration (`CODEX_DIRECT_ONLY_UNBLOCK_TOOLS`) still names
-upstream's blocking pair, so Codex code mode does not get our
-`threads_wait` and `threads_delegate` as direct tools.
+`threads.providers` lists what a delegating agent chooses from.
 
 **Not there yet:**
 
@@ -3911,6 +3920,12 @@ that works is built first. Each is his to overturn:
 - **A secret value becomes `[secret]` in every event of every agent's
   session,** not only its own thread's, so one thread's token never shows in
   another's history either.
+- **A thread delegates at most two levels deep and runs at most eight tasks
+  at once.** Both limits are ours; upstream has neither.
+- **Lowering a thread's access mode lowers its tasks',** because a task
+  never runs above its parent; upstream leaves them as they were.
+- **`threads.delegate` is in the short tool list** (`listedToAgents`), so
+  an agent that freezes its tools per turn can delegate without searching.
 - **Reads on a pull request's cadence stop at 20 a minute per account;**
   reads that follow a run's end or an action here do not count, so a thread
   sees its own pull request change at once.
