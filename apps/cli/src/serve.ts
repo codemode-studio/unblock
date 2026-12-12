@@ -27,7 +27,7 @@ import { fileLogger, type Level, toLogLevel } from "./logFile.ts";
 import * as NodeExtensionLoader from "./NodeExtensionLoader.ts";
 import * as NodeRemoteDialer from "./NodeRemoteDialer.ts";
 import * as NodeRemoteListener from "./NodeRemoteListener.ts";
-import { resolvePaths, runDirectoryExists } from "./paths.ts";
+import { resolvePaths, runDirectoryExists, socketFits } from "./paths.ts";
 import * as RecursiveWatch from "./RecursiveWatch.ts";
 import { isListening, KernelAlreadyRunning, LOG_FILE_ENV, READY } from "./serving.ts";
 
@@ -36,6 +36,7 @@ const claimSocket = Effect.fnUntraced(function* (paths: ReturnType<typeof resolv
   const fs = yield* FileSystem.FileSystem;
   yield* fs.makeDirectory(paths.runDirectory, { recursive: true, mode: 0o700 });
   yield* runDirectoryExists(paths.runDirectory);
+  yield* socketFits(paths.socket);
   if (yield* isListening(paths.socket)) {
     return yield* new KernelAlreadyRunning({ socket: paths.socket });
   }

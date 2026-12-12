@@ -311,6 +311,23 @@ it.effect(
     ),
 );
 
+it.effect("a background task that wakes an idle thread starts a run with its message", () =>
+  withRuntime((provider, thread) =>
+    Effect.gen(function* () {
+      const first = yield* startFirstRun(provider, thread);
+      yield* first.complete;
+      yield* awaitRunEnd(thread, first.input.runId, "completed");
+
+      yield* provider.wake(threadId, "The build finished.");
+      const woken = yield* Queue.take(provider.turns);
+      assert.strictEqual(woken.input.message.text, "The build finished.");
+      assert.notStrictEqual(woken.input.runId, first.input.runId);
+      yield* woken.complete;
+      yield* awaitRunEnd(thread, woken.input.runId, "completed");
+    }),
+  ),
+);
+
 it.effect("an interrupt stops the run and the thread settles", () =>
   withRuntime((provider, thread) =>
     Effect.gen(function* () {
@@ -1120,8 +1137,15 @@ const settledOverride = (id: ThreadId) =>
     return (yield* orchestrator.getThreadProjection(id)).thread.settledOverride;
   });
 
+/**
+ * Moves the clock a day and a minute on, letting each sweep the clock wakes finish before the
+ * next step: a sweep reads the time before its real I/O, which the clock does not wait for.
+ */
 const idleFor = Effect.gen(function* () {
+  const settlement = yield* ThreadSettlementService.ThreadSettlementServiceV2;
+  yield* settlement.drain;
   yield* TestClock.adjust("1 day");
+  yield* settlement.drain;
   yield* TestClock.adjust("1 minute");
 });
 

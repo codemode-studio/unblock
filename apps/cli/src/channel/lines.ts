@@ -58,7 +58,8 @@ export const readLine = (stream: Duplex, limit: number) =>
 /**
  * `stream` as a duplex whose reading side ends at the first line longer than
  * `limit` bytes, newline aside: that line is never passed on, `over` is
- * called, and both are destroyed.
+ * called, and both are destroyed. A failed write, such as one the channel
+ * cancels after the reader left, destroys it without an unhandled 'error'.
  */
 export const capLines = (stream: Duplex, limit: number, over: () => void): Duplex => {
   let run = 0;
@@ -90,5 +91,6 @@ export const capLines = (stream: Duplex, limit: number, over: () => void): Duple
   stream.once("end", () => capped.push(null));
   stream.once("close", () => capped.destroy());
   stream.on("error", (error) => capped.destroy(error));
+  capped.on("error", () => undefined);
   return capped;
 };

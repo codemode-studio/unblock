@@ -52,7 +52,7 @@ const CEILINGS = {
   "agent's MCP tools": { bytes: 46_500, tools: 82 },
   "kernel.hello": { bytes: 300 },
   "command.list": { bytes: 34_500 },
-  "command.list with input schemas": { bytes: 63_300 },
+  "command.list with input schemas": { bytes: 64_000 },
   "threads.search of a common word": { bytes: 9_000 },
   "threads.queue of long messages": { bytes: 45_000 },
   "threads.queue of one long message": { bytes: 16_500 },

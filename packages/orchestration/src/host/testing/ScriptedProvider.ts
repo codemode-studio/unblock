@@ -14,6 +14,7 @@ import {
 } from "@unblock/orchestration-contracts";
 import * as IdAllocator from "@unblock/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@unblock/provider-core/server/McpProviderSessions";
+import * as ProviderContinuationRequests from "@unblock/provider-core/server/ProviderContinuationRequests";
 import type { McpProviderSessionConfig } from "@unblock/provider-core/server/mcpSession";
 import { unblockOrchestrationSystemPrompt } from "@unblock/provider-core/server/orchestrationInstructions";
 import * as ProviderAdapter from "@unblock/provider-core/server/ProviderAdapter";
@@ -22,6 +23,9 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
+
+import { resolveAttachmentPath } from "../../attachmentStore.ts";
+import * as ServerConfig from "../../config.ts";
 
 type TurnInput = ProviderAdapter.ProviderAdapterV2TurnInput;
 type AdapterEvent = ProviderAdapter.ProviderAdapterV2Event;
@@ -53,6 +57,8 @@ export interface ScriptedTurn {
   readonly cwd: string | null;
   /** The thread's MCP session when the turn started, as a real agent is given it. */
   readonly mcp: McpProviderSessionConfig | undefined;
+  /** Where the message's attachments are stored, as a real adapter finds them; null for one it cannot. */
+  readonly attachmentPaths: ReadonlyArray<string | null>;
   /** The instructions a real agent would be given beside its prompt. */
   readonly instructions: string;
   /** Whether the agent would be asked to suggest the next prompt once the turn completes. */
@@ -92,9 +98,11 @@ export interface ScriptedProvider {
   readonly adapter: Effect.Effect<
     ProviderAdapter.ProviderAdapterV2["Service"],
     never,
-    McpProviderSessions.McpProviderSessions
+    McpProviderSessions.McpProviderSessions | ServerConfig.ServerConfig
   >;
   readonly turns: Queue.Dequeue<ScriptedTurn>;
+  /** Wakes the thread as a background task that finished would, with `text` as the message. */
+  readonly wake: (threadId: ThreadId, text: string) => Effect.Effect<void>;
   readonly steers: Queue.Dequeue<ProviderAdapter.ProviderAdapterV2SteerInput>;
   readonly responses: Queue.Dequeue<ProviderAdapter.ProviderAdapterV2RuntimeRequestResponseInput>;
 }
@@ -110,10 +118,14 @@ export const make = Effect.fn("ScriptedProvider.make")(function* (options: {
   const responses =
     yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2RuntimeRequestResponseInput>();
   const nativeRef = (nativeId: string) => ({ driver, nativeId, strength: "strong" as const });
+  let continuations:
+    | Effect.Success<typeof ProviderContinuationRequests.ProviderContinuationRequests>
+    | undefined;
 
   const openSession =
     (
       mcpSessions: McpProviderSessions.McpProviderSessions["Service"],
+      attachmentsDir: string,
     ): ProviderAdapter.ProviderAdapterV2["Service"]["openSession"] =>
     (input) =>
       Effect.gen(function* () {
@@ -235,6 +247,9 @@ export const make = Effect.fn("ScriptedProvider.make")(function* (options: {
             input: turn,
             cwd: turn.runtimePolicy.cwd,
             mcp,
+            attachmentPaths: turn.message.attachments.map((attachment) =>
+              resolveAttachmentPath({ attachmentsDir, attachment }),
+            ),
             instructions: [
               buildRuntimeInstructions({ harness: "Scripted agent", pullRequestLinking: false }),
               unblockOrchestrationSystemPrompt(mcp !== undefined, false, false)?.trim() ?? "",
@@ -383,7 +398,7 @@ export const make = Effect.fn("ScriptedProvider.make")(function* (options: {
         };
 
         const providerThreadFor = (threadId: ThreadId): OrchestrationV2ProviderThread => ({
-          id: ProviderThreadId.make(`provider-thread:${threadId}`),
+          id: providerThreadIdOf(threadId),
           driver,
           providerInstanceId: instanceId,
           providerSessionId: input.providerSessionId,
@@ -450,18 +465,38 @@ export const make = Effect.fn("ScriptedProvider.make")(function* (options: {
       });
 
   return {
-    adapter: Effect.map(McpProviderSessions.McpProviderSessions, (mcpSessions) => ({
-      instanceId,
-      driver,
-      getCapabilities: () => Effect.succeed(capabilities),
-      planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
-      openSession: openSession(mcpSessions),
-    })),
+    adapter: Effect.gen(function* () {
+      const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+      const { attachmentsDir } = yield* ServerConfig.ServerConfig;
+      continuations = yield* ProviderContinuationRequests.ProviderContinuationRequests;
+      return {
+        instanceId,
+        driver,
+        getCapabilities: () => Effect.succeed(capabilities),
+        planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
+        openSession: openSession(mcpSessions, attachmentsDir),
+      };
+    }),
     turns,
+    wake: (threadId, text) =>
+      Effect.suspend(() =>
+        continuations === undefined
+          ? Effect.die("The scripted provider's adapter was not built.")
+          : continuations.offer({
+              threadId,
+              providerThreadId: providerThreadIdOf(threadId),
+              driver,
+              detail: text,
+              delivery: "message_text",
+            }),
+      ),
     steers,
     responses,
   } satisfies ScriptedProvider;
 });
+
+const providerThreadIdOf = (threadId: ThreadId) =>
+  ProviderThreadId.make(`provider-thread:${threadId}`);
 
 const providerTurnIdOf = (turn: TurnInput) =>
   ProviderTurnId.make(`provider-turn:${turn.attemptId}`);

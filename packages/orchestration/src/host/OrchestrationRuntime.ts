@@ -13,6 +13,7 @@ import {
   type ThreadId,
 } from "@unblock/orchestration-contracts";
 import * as IdAllocator from "@unblock/provider-core/server/IdAllocator";
+import * as ProviderContinuationRequests from "@unblock/provider-core/server/ProviderContinuationRequests";
 import * as McpProviderSessions from "@unblock/provider-core/server/McpProviderSessions";
 import type * as ProviderAdapter from "@unblock/provider-core/server/ProviderAdapter";
 import * as ProviderEventLoggers from "@unblock/provider-core/server/ProviderEventLoggers";
@@ -60,6 +61,7 @@ import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterReg
 import * as ProviderEventIngestor from "../orchestration-v2/ProviderEventIngestor.ts";
 import * as ProviderRuntimeRecoveryService from "../orchestration-v2/ProviderRuntimeRecoveryService.ts";
 import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
+import * as ProviderContinuationService from "../orchestration-v2/ProviderContinuationService.ts";
 import * as ProviderSwitchService from "../orchestration-v2/ProviderSwitchService.ts";
 import * as ProviderTurnControlService from "../orchestration-v2/ProviderTurnControlService.ts";
 import * as ProviderTurnStartService from "../orchestration-v2/ProviderTurnStartService.ts";
@@ -94,6 +96,7 @@ import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
+import * as AttachmentCleanup from "./attachmentCleanup.ts";
 import * as AssistantTextHub from "./AssistantTextHub.ts";
 import * as RepositoryClones from "./RepositoryClones.ts";
 import * as ThreadWorkspaces from "./ThreadWorkspaces.ts";
@@ -401,7 +404,9 @@ export const layer = <E>(options: OrchestrationRuntimeOptions<E>) => {
       return SqlitePersistence.layerFromPath(dbPath);
     }),
   );
+  const layerContinuationRequests = ProviderContinuationRequests.layer;
   const layerAdapterHost = Layer.mergeAll(
+    layerContinuationRequests,
     IdAllocator.layer,
     McpProviderSessions.layer,
     ProviderInstallationGate.layer,
@@ -658,6 +663,7 @@ export const layer = <E>(options: OrchestrationRuntimeOptions<E>) => {
         ProviderSwitchService.layer.pipe(Layer.provide(layerRegistry)),
         layerRunExecutionService,
         ThreadForkService.layer,
+        layerContinuationRequests,
       ),
     ),
   );
@@ -677,6 +683,7 @@ export const layer = <E>(options: OrchestrationRuntimeOptions<E>) => {
       EffectWorker.layerExecutor.pipe(
         Layer.provide(
           Layer.mergeAll(
+            AttachmentCleanup.layer,
             layerRunFinalizationService,
             layerCheckpointRollbackService,
             layerProviderSessionManager,
@@ -696,6 +703,11 @@ export const layer = <E>(options: OrchestrationRuntimeOptions<E>) => {
       ),
     ),
     Layer.provide(layerStores),
+  );
+  const layerContinuationWorker = ProviderContinuationService.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(layerThreadManagement, IdAllocator.layer, layerContinuationRequests),
+    ),
   );
   const layerRecovery = ProviderRuntimeRecoveryService.layer.pipe(
     Layer.provide(
@@ -743,6 +755,7 @@ export const layer = <E>(options: OrchestrationRuntimeOptions<E>) => {
     layerProviderSessionManager,
     layerRecovery,
     layerThreadSettlement,
+    layerContinuationWorker,
   );
   const layerStarted = Layer.effectDiscard(
     Effect.gen(function* () {

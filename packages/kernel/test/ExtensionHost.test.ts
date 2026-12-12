@@ -147,6 +147,24 @@ const loader = Layer.succeed(ExtensionLoader.ExtensionLoader, {
           }),
         });
       }
+      if (behavior === "after-start") {
+        return Extension.make({
+          activate: Effect.gen(function* () {
+            const { started, list } = yield* SdkExtensions.Extensions;
+            const seen = yield* Effect.forkScoped(
+              Effect.andThen(
+                started,
+                Effect.map(list, (all) =>
+                  all.flatMap((status) => (status.state === "active" ? [status.id] : [])),
+                ),
+              ),
+            );
+            yield* Command.handle(say, () =>
+              Effect.map(Fiber.join(seen), (ids) => ids.toSorted().join(" ")),
+            );
+          }),
+        });
+      }
       if (behavior === "tries-itself") {
         return Extension.make({
           activate: Effect.gen(function* () {
@@ -525,6 +543,17 @@ describe("ExtensionHost", () => {
       outside: "extension.json is invalid: its entry must be a file inside the extension's folder.",
       good: "fine",
     });
+  });
+
+  it("tells an extension the kernel has started once every extension it started with is active", async () => {
+    setup();
+    write(builtin(), "early", "after-start");
+    write(builtin(), "late", "hello");
+    write(space(), "later", "hello");
+
+    const result = await run(say("early"));
+
+    expect(result).toBe("early late later");
   });
 
   it("tries an activation apart from the live one, with a store and settings of its own", async () => {
