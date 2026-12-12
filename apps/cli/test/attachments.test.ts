@@ -182,7 +182,7 @@ describe("attachments on threads.send", () => {
   );
 
   it(
-    "refuses wrong bytes, an unfinished upload, a file too large, and another sender's upload",
+    "refuses wrong bytes, an unfinished upload, a file too large, and another sender's upload, and finishes an upload twice at once",
     SLOW,
     async () => {
       const bytes = Buffer.from("hello\n");
@@ -207,6 +207,17 @@ describe("attachments on threads.send", () => {
             sha256: sha256(bytes),
           });
           const mine = yield* upload("c.txt", "text/plain", bytes);
+          const twice = yield* invoke<{ attachmentId: string }>("threads.attachmentBegin", {
+            name: "d.txt",
+            mimeType: "text/plain",
+            size: bytes.length,
+            sha256: sha256(bytes),
+          });
+          yield* invoke("threads.attachmentChunk", {
+            attachmentId: twice.attachmentId,
+            index: 0,
+            data: bytes.toString("base64"),
+          });
           const agent = { who: "agent", level: "full-access", thread: threadId } as const;
           return {
             mismatch: yield* why(
@@ -235,6 +246,14 @@ describe("attachments on threads.send", () => {
                 sha256: sha256(bytes),
               }),
             ),
+            finishedTwice: yield* Effect.all(
+              [1, 2].map(() =>
+                invoke<{ attachment: Attachment }>("threads.attachmentFinish", {
+                  attachmentId: twice.attachmentId,
+                }),
+              ),
+              { concurrency: "unbounded" },
+            ),
             byAgent: yield* why(
               invokeAs(agent, "threads.send", { text: "x", attachments: [mine.attachment.id] }),
             ),
@@ -246,6 +265,10 @@ describe("attachments on threads.send", () => {
       expect(result.tooLarge).toContain("must be 1 byte to 50 MiB");
       expect(result.imageTooLarge).toContain("must be 1 byte to 10 MiB");
       expect(result.byAgent).toContain("There is no upload");
+      expect(result.finishedTwice.map(({ attachment }) => attachment.name)).toEqual([
+        "d.txt",
+        "d.txt",
+      ]);
     },
   );
 

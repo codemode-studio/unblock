@@ -214,9 +214,10 @@ export const make = Effect.gen(function* () {
       };
       const path = resolveAttachmentPath({ attachmentsDir: config.attachmentsDir, attachment });
       if (path === null) return yield* refused(`${input.name} cannot be stored.`);
-      yield* Effect.promise(() =>
-        NodeFS.promises.writeFile(`${path}.part`, "", { flag: "wx", mode: 0o600 }),
-      );
+      yield* Effect.tryPromise({
+        try: () => NodeFS.promises.writeFile(`${path}.part`, "", { flag: "wx", mode: 0o600 }),
+        catch: (error) => refused(`${input.name} cannot be stored: ${(error as Error).message}`),
+      });
       const upload: Upload = {
         owner: input.owner,
         attachment,
@@ -270,11 +271,25 @@ export const make = Effect.gen(function* () {
       if (missing.length > 0) {
         return yield* refused(`${missing.length} chunks of this upload have not arrived yet.`);
       }
-      const digest = yield* Effect.promise(async () => {
-        const hash = NodeCrypto.createHash("sha256");
-        for await (const part of NodeFS.createReadStream(`${upload.path}.part`)) hash.update(part);
-        return hash.digest("hex");
-      });
+      const keptByAnother = (error: unknown) =>
+        NodeFS.existsSync(upload.path)
+          ? Effect.succeed(null)
+          : Effect.fail(
+              refused(
+                `The upload could not be kept: ${(error as Error).message}. Begin it again with threads.attachmentBegin.`,
+              ),
+            );
+      const digest = yield* Effect.tryPromise({
+        try: async () => {
+          const hash = NodeCrypto.createHash("sha256");
+          for await (const part of NodeFS.createReadStream(`${upload.path}.part`)) {
+            hash.update(part);
+          }
+          return hash.digest("hex");
+        },
+        catch: (error) => error,
+      }).pipe(Effect.catch(keptByAnother));
+      if (digest === null) return upload.attachment;
       if (digest !== upload.sha256) {
         forget(input.attachmentId);
         yield* Effect.promise(() => NodeFS.promises.rm(`${upload.path}.part`, { force: true }));
@@ -282,7 +297,10 @@ export const make = Effect.gen(function* () {
           "The bytes that arrived do not match the sha256 the upload began with, so they were dropped. Upload the file again.",
         );
       }
-      yield* Effect.promise(() => NodeFS.promises.rename(`${upload.path}.part`, upload.path));
+      yield* Effect.tryPromise({
+        try: () => NodeFS.promises.rename(`${upload.path}.part`, upload.path),
+        catch: (error) => error,
+      }).pipe(Effect.catch(keptByAnother));
       upload.finished = true;
       return upload.attachment;
     });

@@ -466,7 +466,7 @@ describe("a project's files", () => {
       expect(NodeFS.existsSync(NodePath.join(result.worktree, "notes.md"))).toBe(false);
       expect(result.agentOther).toContain("its own thread's folder");
       expect(result.agentProjectFolder).toContain("its own thread's folder");
-      expect(result.readOnly).toEqual(expect.any(String));
+      expect(result.readOnly).toContain("needs the auto-accept-edits level");
     },
   );
 });
@@ -603,7 +603,7 @@ describe("a project's files from a link below full access", () => {
       expect(result.ownThread.entries).toEqual([{ path: "README.md", kind: "file" }]);
       expect(result.otherProject).toContain("monodrive's link reads files only");
       expect(result.otherThread).toContain("monodrive's link reads files only");
-      expect(result.writes).toEqual(expect.any(String));
+      expect(result.writes).toContain("projects.writeFile is not available");
     },
   );
 });

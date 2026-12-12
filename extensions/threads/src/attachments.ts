@@ -19,7 +19,7 @@ export const ownerOf = (caller: Caller) =>
 
 const Begin = Command.make("threads.attachmentBegin", {
   title: "Begin attaching a file",
-  description: `Begins the upload of an image or file to send with threads.send, in chunks of ${AttachmentUploads.CHUNK_BYTES} bytes, and says which are missing; with attachmentId, resumes it. Images up to 10 MiB, other files up to ${PROVIDER_SEND_TURN_MAX_FILE_BYTES / 1024 / 1024} MiB, at most ${AttachmentUploads.PENDING_PER_OWNER} waiting to be sent. An upload not sent within a day is removed.`,
+  description: `Begins the upload of an image or file to send with threads.send, in chunks of ${AttachmentUploads.CHUNK_BYTES} bytes, and says which are missing; with attachmentId, says it again. Images up to 10 MiB, other files up to ${PROVIDER_SEND_TURN_MAX_FILE_BYTES / 1024 / 1024} MiB, at most ${AttachmentUploads.PENDING_PER_OWNER} waiting to be sent. An upload is lost when the kernel restarts, and removed when it is not sent within a day.`,
   access: "write",
   expose: ["cli"],
   input: Schema.Struct({
