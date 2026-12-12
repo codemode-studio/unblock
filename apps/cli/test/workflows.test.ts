@@ -226,6 +226,7 @@ describe("workflows", () => {
       ["flaky", "auto-accept-edits"],
       ["high", "full-access"],
       ["loop", "read-only"],
+      ["naps", "auto-accept-edits"],
       ["relay", "full-access"],
       ["steps", "auto-accept-edits"],
       ["typed", "auto-accept-edits"],
@@ -269,6 +270,34 @@ describe("workflows", () => {
       ]);
       expect(countOf("steps")).toEqual(["first", "second"]);
       expect(result.engine).toBe("idle");
+    },
+  );
+
+  it(
+    "closes the engine while runs wait only for a person or a deadline, and opens it again for them",
+    SLOW,
+    async () => {
+      const result = await run(
+        Effect.gen(function* () {
+          const closedForQuestion = logged("Stopped the workflow engine");
+          const asked = yield* start("asks", { counter: counted("closed") });
+          yield* Effect.promise(() => closedForQuestion);
+          const whileAsking = yield* engine;
+          yield* invoke("workflows.answer", { runId: asked, name: "approve", choice: "yes" });
+          const answered = yield* untilRun(asked, (each) => each.status === "completed");
+
+          const closedForSleep = logged("Stopped the workflow engine");
+          const napping = yield* start("naps", { counter: counted("naps") });
+          yield* Effect.promise(() => closedForSleep);
+          const whileSleeping = yield* engine;
+          const woke = yield* untilRun(napping, (each) => each.status === "completed");
+          return { whileAsking, answered, whileSleeping, woke };
+        }),
+      );
+      expect(result.whileAsking).toBe("idle");
+      expect(result.answered.result).toBe("yes");
+      expect(result.whileSleeping).toBe("idle");
+      expect(result.woke.result).toBe("woke");
     },
   );
 

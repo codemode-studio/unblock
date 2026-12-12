@@ -69,6 +69,16 @@ const asks = Workflow.define(
     }),
 );
 
+const naps = Workflow.define(
+  "naps",
+  { version: 1, accessMode: "auto-accept-edits", payload: Counted, returns: Schema.String },
+  ({ counter }) =>
+    Effect.gen(function* () {
+      yield* Workflow.sleep("long", "4 seconds");
+      return yield* Workflow.step("woke", { returns: Schema.String }, count(counter, "woke"));
+    }),
+);
+
 const asksLater = Workflow.define(
   "asks-later",
   { version: 1, accessMode: "auto-accept-edits", payload: Counted, returns: Schema.String },
@@ -192,6 +202,7 @@ export default Extension.make({
       flaky,
       asks,
       asksLater,
+      naps,
       agent,
       typed,
       loop,

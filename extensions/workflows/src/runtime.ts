@@ -22,6 +22,7 @@ import * as Workflows from "@unblock/orchestration/workflows/Workflows";
 import * as WorkflowStore from "@unblock/orchestration/workflows/WorkflowStore";
 import * as NodeSqliteClient from "@unblock/orchestration-shared/nodeSqliteClient";
 import type { Calls } from "@unblock/sdk";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -103,6 +104,7 @@ export type Built =
 
 const DRAIN = Duration.seconds(5);
 const SHUTDOWN = Duration.seconds(15);
+const QUIET = Duration.seconds(2);
 
 export class EngineRestarted extends Schema.TaggedError<EngineRestarted>()("EngineRestarted", {}) {
   override get message() {
@@ -186,20 +188,54 @@ export const make = Effect.fnUntraced(function* (options: Options) {
 
   const registered = () => built.flatMap((each) => ("definition" in each ? [each.definition] : []));
 
-  const needsEngine = Effect.gen(function* () {
+  const needed = Effect.gen(function* () {
     const tags = new Set(registered().map(Upstream.engineTag));
     const resting = new Set(
       registered()
         .filter((definition) => definition.resumeAfter.length > 0)
         .map(Upstream.engineTag),
     );
-    if (tags.size === 0) return false;
-    const rows = yield* sql<{ readonly engine_tag: string; readonly status: string }>`
-      SELECT engine_tag, status FROM workflow_runs WHERE ended_at IS NULL
+    const rows = yield* sql<{
+      readonly engine_tag: string;
+      readonly status: string;
+      readonly open_waits: number;
+      readonly watched: number;
+      readonly sleeping: number;
+      readonly wait_deadline: string | null;
+      readonly sleep_until: string | null;
+    }>`
+      SELECT r.engine_tag, r.status,
+        (SELECT COUNT(*) FROM workflow_waits w
+          WHERE w.run_id = r.run_id AND w.signalled_at IS NULL) AS open_waits,
+        (SELECT COUNT(*) FROM workflow_waits w
+          WHERE w.run_id = r.run_id AND w.signalled_at IS NULL AND w.watch_json IS NOT NULL) AS watched,
+        (SELECT COUNT(*) FROM workflow_steps s
+          WHERE s.run_id = r.run_id AND s.kind = 'sleep' AND s.status = 'running') AS sleeping,
+        (SELECT MIN(w.deadline) FROM workflow_waits w
+          WHERE w.run_id = r.run_id AND w.signalled_at IS NULL) AS wait_deadline,
+        (SELECT MIN(s.detail) FROM workflow_steps s
+          WHERE s.run_id = r.run_id AND s.kind = 'sleep' AND s.status = 'running') AS sleep_until
+      FROM workflow_runs r WHERE r.ended_at IS NULL
     `.pipe(Effect.orDie);
-    return rows.some(
-      (row) => tags.has(row.engine_tag) && (row.status !== "paused" || resting.has(row.engine_tag)),
-    );
+    const now = yield* Clock.currentTimeMillis;
+    let next: number | undefined;
+    for (const row of rows) {
+      if (!tags.has(row.engine_tag)) continue;
+      if (row.status === "paused") {
+        if (resting.has(row.engine_tag)) return { now: true } as const;
+        continue;
+      }
+      if (row.status !== "waiting") return { now: true } as const;
+      if (Number(row.watched) > 0) return { now: true } as const;
+      if (Number(row.open_waits) === 0 && Number(row.sleeping) === 0) return { now: true } as const;
+      for (const deadline of [row.wait_deadline, row.sleep_until]) {
+        const at = deadline === null ? Number.NaN : Date.parse(deadline);
+        if (Number.isNaN(at)) continue;
+        if (at <= now) return { now: true } as const;
+        next = next === undefined ? at : Math.min(next, at);
+      }
+    }
+    return { now: false, next } as const;
   });
 
   const close = Effect.gen(function* () {
@@ -225,17 +261,46 @@ export const make = Effect.fnUntraced(function* (options: Options) {
     return active;
   });
 
-  const settle = transitions.withPermit(
-    Effect.gen(function* () {
-      if (active === undefined || inUse > 0) return;
-      if (!(yield* needsEngine)) yield* close;
-    }),
-  );
+  let timer: Fiber.Fiber<void> | undefined;
+
+  const decide: Effect.Effect<void> = Effect.gen(function* () {
+    if (inUse > 0) return;
+    const need = yield* needed;
+    if (need.now) {
+      yield* open;
+      return;
+    }
+    yield* close;
+    if (need.next !== undefined) {
+      yield* after(Math.max(0, need.next - (yield* Clock.currentTimeMillis)));
+    }
+  });
+
+  function after(millis: number) {
+    return Effect.gen(function* () {
+      const replaced = timer;
+      const fiber = yield* Effect.forkIn(
+        Effect.sleep(Duration.millis(millis)).pipe(
+          Effect.andThen(
+            Effect.suspend(() => {
+              if (timer === fiber) timer = undefined;
+              return transitions.withPermit(decide);
+            }),
+          ),
+        ),
+        scope,
+      );
+      timer = fiber;
+      if (replaced !== undefined) yield* Effect.forkIn(Fiber.interrupt(replaced), scope);
+    });
+  }
+
+  const settle = after(Duration.toMillis(QUIET));
 
   const leave = Effect.suspend(() => {
     inUse--;
     if (inUse === 0) idle.openUnsafe();
-    return Effect.asVoid(Effect.forkIn(settle, scope));
+    return settle;
   });
 
   const using = <A, E>(
@@ -294,7 +359,7 @@ export const make = Effect.fnUntraced(function* (options: Options) {
         defined = contributions;
         built = defined.map(build);
         yield* close;
-        if (yield* needsEngine) yield* open;
+        yield* decide;
       }),
     );
 
