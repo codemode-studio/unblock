@@ -14,6 +14,7 @@ import {
   ChatAttachmentId,
   clampedPositiveInt,
   CommandId,
+  type EnvironmentId,
   MessageId,
   ModelSelection,
   NonNegativeInt,
@@ -50,6 +51,7 @@ import * as ProjectionStore from "@unblock/orchestration/orchestration-v2/Projec
 import * as ThreadManagementService from "@unblock/orchestration/orchestration-v2/ThreadManagementService";
 import { THREAD_HISTORY_SNAPSHOT_ROW_LIMIT } from "@unblock/orchestration/orchestration-v2/threadHistoryPaging";
 import { buildBoundedThreadStreamSnapshot } from "@unblock/orchestration/orchestration-v2/ThreadStream";
+import { rejectionText } from "@unblock/orchestration/orchestration-v2/runOutput";
 import { userFacingDispatchErrorMessage } from "@unblock/orchestration/orchestration-v2/UserFacingErrors";
 import * as GitVcsDriver from "@unblock/orchestration/vcs/GitVcsDriver";
 import { Command } from "@unblock/sdk";
@@ -108,6 +110,8 @@ export const AgentModelSelection = Schema.Struct({
   options: Schema.optional(Schema.NullOr(ProviderOptionSelections)),
 }).pipe(Schema.decodeTo(ModelSelection, SchemaTransformation.passthrough({ strict: false })));
 
+const OutputSchema = Schema.Record(Schema.String, Schema.Json);
+
 export const OwnThreadId = Schema.optional(
   ThreadId.annotate({ description: "Omit threadId for this thread." }),
 );
@@ -126,6 +130,12 @@ const Create = Command.make("threads.create", {
     accessMode: ThreadCreate.runtimeMode,
     title: Schema.optional(ThreadCreate.title),
     workspace: Schema.optional(ThreadWorkspaces.Workspace),
+    owner: Schema.optional(
+      ThreadRead.ThreadOwner.annotate({
+        description:
+          "Only for an extension's own runs: the thread is a step, kept out of the lists.",
+      }),
+    ),
   }),
   output: Schema.Struct({
     threadId: ThreadId,
@@ -252,6 +262,11 @@ const Send = Command.make("threads.send", {
           "An id the sender chooses for the message, new for each message, so a send retried after a lost connection is not sent twice: 1 to 128 letters, digits, '.', '_', ':' or '-'. The message is stored under an id made from it and the thread, which the output gives.",
       }),
     ),
+    outputSchema: Schema.optional(
+      OutputSchema.annotate({
+        description: "A JSON Schema the run's result must match; threads.wait gives it as output.",
+      }),
+    ),
   }),
   output: Schema.Struct({
     threadId: ThreadId,
@@ -261,6 +276,17 @@ const Send = Command.make("threads.send", {
     delivery: OrchestratorMcpThreadSendResult.fields.delivery,
     sequence: OrchestrationV2DispatchCommandResult.fields.sequence,
   }),
+});
+
+const SubmitOutput = Command.make("threads.submitOutput", {
+  title: "Submit a run's result",
+  description:
+    "Returns this turn's result as data, when its message asked for one. json: JSON text matching the schema it gave. A rejection says what did not fit; fix it and call again.",
+  access: "read",
+  expose: ["cli", "agent"],
+  acceptsLinks: true,
+  input: Schema.Struct({ json: Schema.String.check(Schema.isMaxLength(200_000)) }),
+  output: Schema.Struct({ runId: RunId }),
 });
 
 const Interrupt = Command.make("threads.interrupt", {
@@ -299,7 +325,7 @@ const Respond = Command.make("threads.respond", {
 const List = Command.make("threads.list", {
   title: "List threads",
   description:
-    "Lists the threads that are not settled, most recently updated first, with whether each waits for input; settled true lists the settled ones instead. Page with cursor; read one with threads.read.",
+    "Lists the threads that are not settled, most recently updated first, with whether each waits for input; settled true lists the settled ones instead. waitingForPerson lists only those waiting for a person's answer or approval, the steps of other extensions' runs included. Page with cursor; read one with threads.read.",
   access: "read",
   expose: ["palette", "cli", "agent"],
   acceptsLinks: true,
@@ -311,6 +337,13 @@ const List = Command.make("threads.list", {
     limit: Schema.optional(clampedPositiveInt(100)).annotate({
       description: `Default ${ThreadRead.DEFAULT_LIST_LIMIT}, max 100.`,
     }),
+    waitingForPerson: Schema.optional(Schema.Boolean),
+    owner: Schema.optional(
+      Schema.Struct({
+        extension: ThreadRead.ThreadOwner.fields.extension,
+        reference: Schema.optional(ThreadRead.ThreadOwner.fields.reference),
+      }).annotate({ description: "Only steps of this extension's runs." }),
+    ),
   }),
   output: Schema.Struct({
     threads: Schema.Array(ThreadRead.ThreadListItem),
@@ -372,6 +405,7 @@ const Wait = Command.make("threads.wait", {
     next: Schema.String,
     move: Schema.optional(ThreadRead.ThreadMove),
     resultRun: Schema.optional(Schema.Struct({ runId: RunId, status: OrchestrationV2RunStatus })),
+    ...ThreadRead.RunOutputFields,
   }),
 });
 
@@ -397,6 +431,7 @@ const nextAfterWait = (wait: {
   readonly waitingForInput: boolean;
   readonly sequence: number;
   readonly move?: ThreadRead.ThreadMove | undefined;
+  readonly owesOutput?: true;
 }) =>
   wait.move?.state === "departed"
     ? `This thread continues on ${wait.move.machine} as ${wait.move.threadId}: wait there with machines.call threads.wait.`
@@ -410,7 +445,9 @@ const nextAfterWait = (wait: {
             ? `Still ${wait.status}. Call threads.wait again with afterSequence ${wait.sequence}; don't poll threads.read in between.`
             : wait.status === "idle"
               ? "The thread has no run to wait for. Start one with threads.send."
-              : `The run is ${wait.status}. Read what it did with threads.read.`;
+              : wait.owesOutput === true && wait.status === "completed"
+                ? "The run ended without submitting the result it was asked for. A later turn can still submit it: send a message asking for it, then wait again."
+                : `The run is ${wait.status}. Read what it did with threads.read.`;
 
 const Get = Command.make("threads.get", {
   title: "Read a thread in full",
@@ -582,10 +619,28 @@ interface Agents {
 
 export type Drive = Effect.Success<ReturnType<typeof register>>;
 
+/** Only an extension running commands as an automation or a bot makes a thread a step of its run. */
+const ownerFor = (caller: Caller, owner: ThreadRead.ThreadOwner | undefined) =>
+  owner === undefined
+    ? Effect.succeed(undefined)
+    : (caller.who === "automation" || caller.who === "bot") &&
+        caller.extension !== undefined &&
+        caller.thread === undefined &&
+        caller.origin === undefined
+      ? caller.extension === owner.extension
+        ? Effect.succeed(owner)
+        : refuse(
+            `Extension ${caller.extension} can make a thread a step only of its own runs: owner.extension must be ${caller.extension}, not ${owner.extension}.`,
+          )
+      : refuse(
+          "Only an extension running commands as an automation or a bot makes a thread a step of its run; a person, an agent or a linked machine starts a thread of its own.",
+        );
+
 export const register = Effect.fnUntraced(function* (
   agents: Agents,
   linkFolders: Effect.Effect<ReadonlyArray<string>>,
   moves: ThreadMoves.ThreadMoves,
+  machine: EnvironmentId,
 ) {
   const failure = (cause: unknown) =>
     new Command.Failure({
@@ -874,6 +929,7 @@ export const register = Effect.fnUntraced(function* (
   yield* Command.handle(Create, (input, caller) =>
     Effect.gen(function* () {
       yield* atLeast(caller, input.accessMode, `Starting a thread at ${input.accessMode}`);
+      const owner = yield* ownerFor(caller, input.owner);
       yield* checkModel(input.modelSelection);
       const { folder, workspace } = fenced(caller)
         ? yield* linkWorkspace(input.folder, input.workspace)
@@ -898,6 +954,16 @@ export const register = Effect.fnUntraced(function* (
         branch: prepared.branch,
         worktreePath: prepared.worktreePath,
         ...stamp(caller),
+        ...(owner === undefined
+          ? {}
+          : {
+              workflowRun: {
+                environmentId: machine,
+                workflow: TrimmedNonEmptyString.make(owner.extension),
+                runId: TrimmedNonEmptyString.make(owner.reference),
+                step: TrimmedNonEmptyString.make(owner.reference),
+              },
+            }),
       }).pipe(Effect.onError(() => workspaces.discard({ folder, prepared })));
       return {
         threadId,
@@ -928,7 +994,7 @@ export const register = Effect.fnUntraced(function* (
           : {
               messageId: MessageId.make(`sent:${digest(threadId, input.messageId)}`),
               commandId: CommandId.make(
-                `send:${digest(threadId, input.messageId, JSON.stringify([input.text, input.mode ?? "auto", input.modelSelection ?? null, ...(input.attachments ?? [])]))}`,
+                `send:${digest(threadId, input.messageId, JSON.stringify([input.text, input.mode ?? "auto", input.modelSelection ?? null, ...(input.attachments ?? [])]), ...(input.outputSchema === undefined ? [] : [JSON.stringify(input.outputSchema)]))}`,
               ),
             };
       const resent = input.messageId !== undefined && (yield* threads.hasReceipt(commandId));
@@ -953,6 +1019,7 @@ export const register = Effect.fnUntraced(function* (
         titleSeed: deriveThreadTitleSeed({ text: input.text, attachments: [] }),
         ...(input.modelSelection === undefined ? {} : { modelSelection: input.modelSelection }),
         mode: input.mode ?? "auto",
+        ...(input.outputSchema === undefined ? {} : { outputSchema: input.outputSchema }),
         ...provenance(caller),
       };
       const sent = yield* (
@@ -968,6 +1035,27 @@ export const register = Effect.fnUntraced(function* (
         delivery: sent.delivery,
         sequence: sent.dispatch.sequence,
       };
+    }),
+  );
+
+  yield* Command.handle(SubmitOutput, ({ json }, caller) =>
+    Effect.gen(function* () {
+      if (caller.thread === undefined) {
+        return yield* refuse(
+          "Only a thread's own agent submits its run's result, from the turn that was asked for it.",
+        );
+      }
+      const threadId = ThreadId.make(caller.thread);
+      yield* changeable(caller, threadId);
+      return yield* threads
+        .submitRunOutput({ threadId, commandId: CommandId.make(newId("command")), json })
+        .pipe(
+          Effect.mapError((error) =>
+            error._tag === "ThreadManagementRunOutputRejectedError"
+              ? new Command.Failure({ reason: rejectionText(error) })
+              : failure(error),
+          ),
+        );
     }),
   );
 
@@ -1073,13 +1161,17 @@ export const register = Effect.fnUntraced(function* (
 
   yield* Command.handle(
     List,
-    ({ settled = false, cursor, limit = ThreadRead.DEFAULT_LIST_LIMIT }) =>
+    ({ settled = false, cursor, limit = ThreadRead.DEFAULT_LIST_LIMIT, owner, waitingForPerson }) =>
       Effect.gen(function* () {
         const after = cursor === undefined ? undefined : ThreadRead.decodeListCursor(cursor);
         if (after === null) return yield* refuse("That cursor is not one threads.list gave.");
-        const page = yield* listThreadPage({ settled, after, limit }).pipe(
-          Effect.mapError(failure),
-        );
+        const page = yield* listThreadPage({
+          settled,
+          after,
+          limit,
+          ...(owner === undefined ? {} : { owner }),
+          ...(waitingForPerson === undefined ? {} : { waitingForPerson }),
+        }).pipe(Effect.mapError(failure));
         const last = page.threads.at(-1);
         return {
           threads: page.threads.map(ThreadRead.listItem),
@@ -1237,6 +1329,15 @@ export const register = Effect.fnUntraced(function* (
         const timedOut =
           settled?.timedOut === true ||
           !(doneWaiting(shell) && changedAfter(afterSequence, sequence));
+        const latestRun =
+          timedOut || item.latestRunId === null
+            ? undefined
+            : (yield* threads
+                .getProjectThreadRecords({ projectId: shell.projectId, threadId }, ["runs"], {
+                  runIds: [item.latestRunId],
+                })
+                .pipe(Effect.mapError(failure))).runs.find((run) => run.id === item.latestRunId);
+        const output = latestRun === undefined ? {} : ThreadRead.outputOf(latestRun);
         const pendingRequestIds = item.waitingForInput
           ? (yield* threads
               .getProjectThreadRecords(
@@ -1258,8 +1359,9 @@ export const register = Effect.fnUntraced(function* (
           next:
             settled?.timedOut === true
               ? `The run ended, but the tasks it delegated are still working. Call threads.wait again with untilDelegatedWorkSettled and afterSequence ${sequence}.`
-              : nextAfterWait({ ...item, timedOut, sequence }),
+              : nextAfterWait({ ...item, ...output, timedOut, sequence }),
           ...(item.move === undefined ? {} : { move: item.move }),
+          ...output,
           ...(settled?.resultRun === undefined
             ? {}
             : { resultRun: { runId: settled.resultRun.id, status: settled.resultRun.status } }),

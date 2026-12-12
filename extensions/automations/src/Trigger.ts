@@ -54,9 +54,10 @@ export interface Firing {
   /** The threads `thread` descends from as a fork or a subagent, which it takes its depth from. */
   readonly ancestors?: ReadonlyArray<string> | undefined;
   /**
-   * The thread was started by an agent through `threads.create`, which keeps
-   * no record of which thread's agent it was: unless an ancestor is known, it
-   * fires nothing, since it may be an automation's run's.
+   * The thread was started by an agent, or by another extension's automation
+   * or bot, through `threads.create`, which keeps no record of which one it
+   * was: unless it or an ancestor is known, it fires nothing, since it may be
+   * an automation's run's.
    */
   readonly startedByAgent?: boolean | undefined;
 }

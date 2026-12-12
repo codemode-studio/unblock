@@ -4,6 +4,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Queue from "effect/Queue";
+import type * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
@@ -102,6 +103,38 @@ const fakeThreads = (finishAtOnce = false) =>
     return { threads, started, end, gone, resumed, count: () => count };
   });
 
+/** Commands that return what the test gives them, each call in `called`, held until the test ends it. */
+const fakeCommands = Effect.gen(function* () {
+  const called = yield* Queue.unbounded<{
+    readonly command: string;
+    readonly input: Readonly<Record<string, Schema.Json>>;
+  }>();
+  const pending: Array<Deferred.Deferred<Schema.Json, Engine.RunFailed>> = [];
+  const commands: Engine.Commands = {
+    run: (_automation, command, input) =>
+      Effect.gen(function* () {
+        const done = yield* Deferred.make<Schema.Json, Engine.RunFailed>();
+        pending.push(done);
+        yield* Queue.offer(called, { command, input });
+        return yield* Deferred.await(done);
+      }),
+  };
+  /** Ends the oldest call still running, with a result or a failure's message. */
+  const end = (outcome: { readonly result: Schema.Json } | { readonly failure: string }) =>
+    Effect.gen(function* () {
+      yield* settle;
+      const done = pending.shift();
+      if (done === undefined) return yield* Effect.die("no command is running");
+      yield* "result" in outcome
+        ? Deferred.succeed(done, outcome.result)
+        : Deferred.fail(done, new Engine.RunFailed({ message: outcome.failure }));
+      yield* settle;
+    });
+  return { commands, called, end };
+});
+
+const noCommands: Engine.Commands = { run: () => Effect.die("no command action here") };
+
 /** Lets forked work reach its next wait; the store is in memory, so this is a fixed number of steps. */
 const settle = Effect.forEach(Array.from({ length: 100 }), () => Effect.yieldNow, {
   discard: true,
@@ -123,11 +156,17 @@ const settings = (overrides: Partial<Engine.Settings> = {}): Engine.Settings => 
 });
 
 /** An engine over `storage`, started; closing `scope` stops it as unloading or a stopped kernel does. */
-const engineOn = (storage: Store.Storage["Service"], threads: Engine.Threads, maxRunning = 4) =>
+const engineOn = (
+  storage: Store.Storage["Service"],
+  threads: Engine.Threads,
+  maxRunning = 4,
+  commands = noCommands,
+) =>
   Effect.gen(function* () {
     const scope = yield* Scope.make();
     const engine = yield* Engine.make({
       threads,
+      commands,
       kinds: Effect.succeed(kinds),
       kindChanges: Stream.never,
       maxRunning: Effect.succeed(maxRunning),
@@ -695,5 +734,107 @@ describe("automations", () => {
 
     expect(result[0]).toContain("no trigger kind github.labeled");
     expect(result[1]).toContain("exactly one of");
+  });
+
+  it("runs a command action's command with the trigger's data only in its dataField, one run at a time, and keeps what it returned", async () => {
+    const result = await test(
+      Effect.gen(function* () {
+        const fake = yield* fakeThreads(true);
+        const commands = yield* fakeCommands;
+        const { engine } = yield* engineOn(memoryStorage(), fake.threads, 4, commands.commands);
+        const fetch = { kind: "command" as const, command: "git.fetch", input: { folder: "/r" } };
+        const withData = yield* engine.create(
+          settings({
+            prompt: "",
+            triggers: [{ kind: "manual", id: "hook" }],
+            action: { ...fetch, dataField: "event" },
+          }),
+          { who: "person" },
+        );
+        const withoutData = yield* engine.create(
+          settings({ prompt: "", triggers: [{ kind: "manual", id: "hook" }], action: fetch }),
+          { who: "person" },
+        );
+        const data = { branch: "main" };
+        yield* engine.fire({ automationId: withData.id, triggerId: "hook", data });
+        const first = yield* Queue.take(commands.called);
+        yield* TestClock.adjust(1);
+        const whileRunning = (yield* engine.runNow(withData.id)).status;
+        yield* commands.end({ result: { fetched: true } });
+        yield* engine.fire({ automationId: withoutData.id, triggerId: "hook", data });
+        const second = yield* Queue.take(commands.called);
+        yield* commands.end({ failure: "git.fetch: The remote is gone." });
+        yield* TestClock.adjust(1);
+        yield* engine.runNow(withData.id);
+        yield* Queue.take(commands.called);
+        yield* commands.end({ result: "x".repeat(40_000) });
+        const kept = yield* engine.runs(withData.id, 10);
+        return {
+          first: first.input,
+          second: second.input,
+          whileRunning,
+          kept: kept.toReversed().map((run) => ({
+            status: run.status,
+            command: run.command,
+            result: typeof run.result === "string" ? run.result.slice(0, 5) : run.result,
+            threadId: run.threadId,
+          })),
+          failed: (yield* engine.runs(withoutData.id, 1))[0]?.error,
+          threadsStarted: fake.count(),
+        };
+      }),
+    );
+
+    expect(result).toEqual({
+      first: { folder: "/r", event: { branch: "main" } },
+      second: { folder: "/r" },
+      whileRunning: "skipped",
+      kept: [
+        { status: "succeeded", command: "git.fetch", result: { fetched: true }, threadId: null },
+        { status: "skipped", command: undefined, result: undefined, threadId: null },
+        { status: "succeeded", command: "git.fetch", result: '"xxxx', threadId: null },
+      ],
+      failed: "git.fetch: The remote is gone.",
+      threadsStarted: 0,
+    });
+  });
+
+  it("marks a command run that was in flight when the kernel stopped as failed and does not run it again", async () => {
+    const result = await test(
+      Effect.gen(function* () {
+        const storage = memoryStorage();
+        const fake = yield* fakeThreads(true);
+        const commands = yield* fakeCommands;
+        const first = yield* engineOn(storage, fake.threads, 4, commands.commands);
+        const automation = yield* first.engine.create(
+          settings({
+            prompt: "",
+            triggers: [{ kind: "manual" }],
+            action: { kind: "command", command: "git.fetch", input: {} },
+          }),
+          { who: "person" },
+        );
+        yield* first.engine.runNow(automation.id);
+        yield* Queue.take(commands.called);
+        yield* first.stop;
+        const { engine } = yield* engineOn(storage, fake.threads, 4, commands.commands);
+        const [run] = yield* engine.runs(automation.id, 1);
+        return {
+          run: { status: run?.status, error: run?.error },
+          calledAgain: yield* Queue.size(commands.called),
+          free: (yield* engine.runNow(automation.id)).status,
+        };
+      }),
+    );
+
+    expect(result).toEqual({
+      run: {
+        status: "failed",
+        error:
+          "It was running its command when it stopped. A command may not be safe to run twice, so it is not run again by itself.",
+      },
+      calledAgain: 0,
+      free: "pending",
+    });
   });
 });

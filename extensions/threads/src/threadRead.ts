@@ -129,6 +129,21 @@ export const pullRequestOf = (
   };
 };
 
+const OwnerText = Schema.String.check(
+  Schema.isTrimmed(),
+  Schema.isMinLength(1),
+  Schema.isMaxLength(200),
+);
+
+/** The other extension's run a thread is a step of: no conversation of its own in the lists. */
+export const ThreadOwner = Schema.Struct({ extension: OwnerText, reference: OwnerText });
+export type ThreadOwner = typeof ThreadOwner.Type;
+
+export const ownerOf = (shell: Pick<OrchestrationV2ThreadShell, "workflowRun">) =>
+  shell.workflowRun === undefined
+    ? undefined
+    : { extension: shell.workflowRun.workflow, reference: shell.workflowRun.runId };
+
 export const ThreadListItem = Schema.Struct({
   threadId: ThreadId,
   title: Schema.String,
@@ -145,6 +160,7 @@ export const ThreadListItem = Schema.Struct({
   updatedAt: IsoDateTime,
   move: Schema.optional(ThreadMove),
   pullRequest: Schema.optional(ThreadPullRequest),
+  owner: Schema.optional(ThreadOwner),
 });
 export type ThreadListItem = typeof ThreadListItem.Type;
 
@@ -187,9 +203,34 @@ export const ThreadDetail = Schema.Struct({
 });
 export type ThreadDetail = typeof ThreadDetail.Type;
 
+export const RunOutputFields = {
+  output: Schema.optional(
+    Schema.Json.annotate({
+      description: "The result the run's agent submitted against the outputSchema it was sent.",
+    }),
+  ),
+  owesOutput: Schema.optional(
+    Schema.Literal(true).annotate({
+      description:
+        "The run was asked for a result and none was submitted yet; a run that ended so ended without one.",
+    }),
+  ),
+};
+
+export const ThreadRun = Schema.Struct({ ...OrchestratorMcpThreadRun.fields, ...RunOutputFields });
+export type ThreadRun = typeof ThreadRun.Type;
+
+/** What a run returned as data, or that it still owes it. */
+export const outputOf = (run: OrchestrationV2Run) =>
+  run.output !== undefined
+    ? { output: run.output.value }
+    : run.outputSchema !== undefined
+      ? { owesOutput: true as const }
+      : {};
+
 export const ThreadReadResult = Schema.Struct({
   thread: ThreadDetail,
-  recentRuns: Schema.Array(OrchestratorMcpThreadRun),
+  recentRuns: Schema.Array(ThreadRun),
   items: Schema.Array(OrchestratorMcpThreadTimelineItem),
   nextPosition: Schema.NullOr(NonNegativeInt),
   hasMore: Schema.Boolean,
@@ -209,6 +250,7 @@ const threadStatus = (shell: OrchestrationV2ThreadShell) => shell.activityRunSta
 export const listItem = (shell: OrchestrationV2ThreadShell): ThreadListItem => {
   const move = moveOf(shell.handoff);
   const pullRequest = pullRequestOf(shell);
+  const owner = ownerOf(shell);
   return {
     threadId: shell.id,
     title: shell.title,
@@ -225,6 +267,7 @@ export const listItem = (shell: OrchestrationV2ThreadShell): ThreadListItem => {
     updatedAt: iso(shell.updatedAt),
     ...(move === undefined ? {} : { move }),
     ...(pullRequest === undefined ? {} : { pullRequest }),
+    ...(owner === undefined ? {} : { owner }),
   };
 };
 
@@ -277,7 +320,7 @@ export const threadDetail = (input: {
 export const threadRun = (
   providerTurns: ReadonlyArray<OrchestrationV2ProviderTurn>,
   run: OrchestrationV2Run,
-): OrchestratorMcpThreadRun => ({
+): ThreadRun => ({
   runId: run.id,
   ordinal: run.ordinal,
   status: run.status,
@@ -287,6 +330,7 @@ export const threadRun = (
   requestedAt: iso(run.requestedAt),
   startedAt: run.startedAt === null ? null : iso(run.startedAt),
   completedAt: run.completedAt === null ? null : iso(run.completedAt),
+  ...outputOf(run),
 });
 
 const jsonText = (value: unknown) => {
@@ -473,7 +517,7 @@ const timelineItemWithin = (input: ItemInput, maxBytes: number) => {
  */
 export const readPage = (input: {
   readonly thread: ThreadDetail;
-  readonly recentRuns: ReadonlyArray<OrchestratorMcpThreadRun>;
+  readonly recentRuns: ReadonlyArray<ThreadRun>;
   readonly rows: ReadonlyArray<OrchestrationV2ProjectedTurnItem>;
   readonly hasMore: boolean;
   readonly hasEarlier: boolean;
@@ -482,7 +526,7 @@ export const readPage = (input: {
   readonly textOffset?: number;
   readonly messages: ReadonlyMap<string, OrchestrationV2ConversationMessage>;
 }): ThreadReadResult => {
-  const envelopeWith = (recentRuns: ReadonlyArray<OrchestratorMcpThreadRun>) => ({
+  const envelopeWith = (recentRuns: ReadonlyArray<ThreadRun>) => ({
     thread: input.thread,
     recentRuns,
     items: [],

@@ -1,5 +1,6 @@
 {
   "name": "Scripted agent",
   "version": "0.1.0",
-  "description": "An agent for tests that does exactly what its commands tell it to."
+  "description": "An agent for tests that does exactly what its commands tell it to.",
+  "capabilities": ["commands"]
 }

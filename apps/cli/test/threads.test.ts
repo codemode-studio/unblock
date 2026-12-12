@@ -1396,6 +1396,7 @@ describe("the threads extension", () => {
             "threads_snooze",
             "threads_startQueued",
             "threads_steerQueued",
+            "threads_submitOutput",
             "threads_taskCancel",
             "threads_taskStatus",
             "threads_unpin",
@@ -1781,7 +1782,7 @@ describe("the threads extension", () => {
           ),
         },
       }).toEqual({
-        tools: { threads: 44, search: [] },
+        tools: { threads: 45, search: [] },
         shortTools: [
           "callTool",
           "searchTools",
@@ -2465,6 +2466,262 @@ const holdTitles = (held: boolean) => invoke("scripted.hold-titles", { held });
 const answerTitle = (answer: { readonly title?: string; readonly failure?: string }) =>
   invoke<{ prompt: string }>("scripted.answer-title", answer);
 const endTurn = Effect.flatMap(nextTurn, ({ turn }) => complete(turn));
+
+const turnWith = (text: string, outputSchema?: object) =>
+  run(
+    Effect.gen(function* () {
+      const threadId = yield* createThread;
+      yield* invoke("threads.send", {
+        threadId,
+        text,
+        ...(outputSchema === undefined ? {} : { outputSchema }),
+      });
+      return { threadId, ...(yield* nextTurn) };
+    }),
+  );
+
+describe("a message that asks for a result", () => {
+  const COUNT = {
+    type: "object",
+    properties: { count: { type: "integer" } },
+    required: ["count"],
+    additionalProperties: false,
+  };
+  interface Output {
+    readonly runId: string | null;
+    readonly status: string;
+    readonly output?: unknown;
+    readonly owesOutput?: true;
+    readonly next: string;
+  }
+  it(
+    "returns the value its agent submitted to whoever reads the thread, and refuses one that does not match",
+    SLOW,
+    async () => {
+      const asked = await turnWith("Count the files", COUNT);
+      const plain = await turnWith("Look around");
+      if (asked.mcp === undefined || plain.mcp === undefined) throw new Error("No MCP session.");
+      const agent = await connect(asked.mcp.url, asked.mcp.authorization, {
+        "un-tool-exposure": "deferred-proxy",
+      });
+      const otherAgent = await connect(plain.mcp.url, plain.mcp.authorization);
+      const shortTools = await agent.tools();
+      const found = await agent.found("submit the turn's result");
+      const submit = (json: string) =>
+        agent.call("callTool", { name: "threads_submitOutput", arguments: { json } });
+      const wrong = await submit(JSON.stringify({ count: "three" }));
+      const right = await submit(JSON.stringify({ count: 3 }));
+      const other = await otherAgent.call("threads_submitOutput", {
+        json: JSON.stringify({ count: 3 }),
+      });
+      const person = await run(refusalOf(invoke("threads.submitOutput", { json: "{}" })));
+      const badSchema = await run(
+        refusalOf(
+          invoke("threads.send", {
+            threadId: plain.threadId,
+            text: "Count again",
+            outputSchema: { type: "object", description: "x".repeat(32_000) },
+          }),
+        ),
+      );
+      const ended = await run(
+        Effect.gen(function* () {
+          yield* complete(asked.turn);
+          yield* complete(plain.turn);
+          return yield* invoke<Output>("threads.wait", {
+            threadId: asked.threadId,
+            timeoutSeconds: 60,
+          });
+        }),
+      );
+      const readBack = await run(
+        invoke<{ recentRuns: ReadonlyArray<{ runId: string; output?: unknown }> }>("threads.read", {
+          threadId: asked.threadId,
+        }),
+      );
+      const plainWait = await run(
+        invoke<Output>("threads.wait", { threadId: plain.threadId, timeoutSeconds: 60 }),
+      );
+      const owing = await turnWith("Count the folders", COUNT);
+      const unanswered = await run(
+        Effect.gen(function* () {
+          yield* complete(owing.turn);
+          return yield* invoke<Output>("threads.wait", {
+            threadId: owing.threadId,
+            timeoutSeconds: 60,
+          });
+        }),
+      );
+
+      expect({
+        instructions: asked.text.includes("call the `threads_submitOutput` tool once"),
+        plainInstructions: plain.text.includes("threads_submitOutput"),
+        shortList: shortTools.includes("threads_submitOutput"),
+        found: found.includes("threads_submitOutput"),
+        wrong: { isError: wrong.isError, says: wrong.text.includes("does not match the schema") },
+        right: JSON.parse(right.text),
+        other: other.text,
+        person,
+        badSchema,
+        ended: { status: ended.status, output: ended.output, owesOutput: ended.owesOutput },
+        read: readBack.recentRuns.find((each) => each.runId === asked.runId)?.output,
+        plainWait: { output: plainWait.output, owesOutput: plainWait.owesOutput },
+        unanswered: {
+          status: unanswered.status,
+          output: unanswered.output,
+          owesOutput: unanswered.owesOutput,
+          next: unanswered.next,
+        },
+      }).toEqual({
+        instructions: true,
+        plainInstructions: false,
+        shortList: false,
+        found: true,
+        wrong: { isError: true, says: true },
+        right: { runId: asked.runId },
+        other:
+          "threads.submitOutput failed: This turn was not asked for a result. Reply in your message instead.",
+        person:
+          "Only a thread's own agent submits its run's result, from the turn that was asked for it.",
+        badSchema: "The output schema is larger than 32000 characters.",
+        ended: { status: "completed", output: { count: 3 }, owesOutput: undefined },
+        read: { count: 3 },
+        plainWait: { output: undefined, owesOutput: undefined },
+        unanswered: {
+          status: "completed",
+          output: undefined,
+          owesOutput: true,
+          next: "The run ended without submitting the result it was asked for. A later turn can still submit it: send a message asking for it, then wait again.",
+        },
+      });
+    },
+  );
+});
+
+const STEP = { extension: "scripted", reference: "run-1/review" };
+const createAs = (who: string, owner: object) =>
+  invoke<{ threadId: string }>("scripted.call", {
+    command: "threads.create",
+    input: {
+      folder: folder(),
+      modelSelection: { instanceId: "scripted", model: "scripted-model" },
+      accessMode: "auto-accept-edits",
+      workspace: { type: "folder" },
+      owner,
+    },
+    who,
+    level: "auto-accept-edits",
+  });
+const listedIds = (input: object) =>
+  Effect.map(
+    invoke<{ threads: ReadonlyArray<{ threadId: string; owner?: object }> }>("threads.list", {
+      limit: 100,
+      ...input,
+    }),
+    ({ threads }) => threads,
+  );
+
+describe("a thread that is a step of another extension's run", () => {
+  it(
+    "stays out of the thread list, is listed by its owner and while it waits for a person, and only an extension's automation or bot makes one",
+    SLOW,
+    async () => {
+      const result = await run(
+        Effect.gen(function* () {
+          const { threadId } = yield* createAs("bot", STEP);
+          const person = yield* refusalOf(
+            invoke("threads.create", {
+              folder: folder(),
+              modelSelection: { instanceId: "scripted", model: "scripted-model" },
+              accessMode: "auto-accept-edits",
+              owner: STEP,
+            }),
+          );
+          const otherExtension = yield* refusalOf(
+            createAs("automation", { extension: "workflows", reference: "run-1/review" }),
+          );
+          yield* send(threadId, "Review the change");
+          const turn = yield* nextTurn;
+          if (turn.mcp === undefined) throw new Error("No MCP session.");
+          const agent = yield* Effect.promise(() =>
+            connect(turn.mcp?.url ?? "", turn.mcp?.authorization ?? ""),
+          );
+          const byAgent = yield* Effect.promise(() =>
+            agent.call("threads_create", {
+              folder: folder(),
+              modelSelection: { instanceId: "scripted", model: "scripted-model" },
+              accessMode: "auto-accept-edits",
+              owner: STEP,
+            }),
+          );
+          yield* invoke("scripted.approval", { turn: turn.turn, nativeId: "step-approval" });
+          const waited = yield* invoke<Waited>("threads.wait", { threadId, timeoutSeconds: 60 });
+          const sidebar = yield* follow("threads.sidebar", {});
+          const snapshot = yield* sidebar.next;
+          const unfiltered = yield* listedIds({});
+          const byOwner = yield* listedIds({ owner: { extension: "scripted" } });
+          const byRun = yield* listedIds({ owner: STEP });
+          const otherRun = yield* listedIds({
+            owner: { extension: "scripted", reference: "run-2/review" },
+          });
+          const waiting = yield* listedIds({ waitingForPerson: true });
+          const stepRead = yield* invoke<{ thread: { threadId: string; owner?: object } }>(
+            "threads.read",
+            { threadId },
+          );
+          yield* invoke("threads.respond", {
+            threadId,
+            requestId: waited.pendingRequestIds[0],
+            decision: "accept",
+          });
+          yield* complete(turn.turn);
+          const ended = yield* invoke<Waited>("threads.wait", { threadId, timeoutSeconds: 60 });
+          const waitingAfter = yield* listedIds({ waitingForPerson: true });
+          yield* invoke("threads.delete", { threadId });
+          const afterDelete = yield* listedIds({ owner: STEP });
+          const has = (threads: ReadonlyArray<{ threadId: string }>) =>
+            threads.some((thread) => thread.threadId === threadId);
+          return {
+            person,
+            otherExtension,
+            byAgent: byAgent.text,
+            waitedFor: waited.pendingRequestIds.length,
+            inSidebar: (snapshot.item.rows ?? []).some((row) => row.threadId === threadId),
+            unfiltered: has(unfiltered),
+            byOwner: byOwner.find((thread) => thread.threadId === threadId)?.owner,
+            byRun: has(byRun),
+            otherRun: has(otherRun),
+            waiting: has(waiting),
+            read: stepRead.thread.owner,
+            ended: ended.status,
+            waitingAfter: has(waitingAfter),
+            afterDelete: has(afterDelete),
+          };
+        }),
+      );
+
+      expect(result).toEqual({
+        person:
+          "Only an extension running commands as an automation or a bot makes a thread a step of its run; a person, an agent or a linked machine starts a thread of its own.",
+        otherExtension:
+          "threads.create failed: Extension scripted can make a thread a step only of its own runs: owner.extension must be scripted, not workflows.",
+        byAgent:
+          "threads.create failed: Only an extension running commands as an automation or a bot makes a thread a step of its run; a person, an agent or a linked machine starts a thread of its own.",
+        waitedFor: 1,
+        inSidebar: false,
+        unfiltered: false,
+        byOwner: STEP,
+        byRun: true,
+        otherRun: false,
+        waiting: true,
+        read: STEP,
+        ended: "completed",
+        waitingAfter: false,
+        afterDelete: false,
+      });
+    },
+  );
+});
 
 describe("a thread's title", () => {
   it(

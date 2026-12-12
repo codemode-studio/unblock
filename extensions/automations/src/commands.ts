@@ -1,4 +1,5 @@
 import { type Caller, rank } from "@unblock/contracts/caller";
+import { type CommandAccess, levelNeeded } from "@unblock/contracts/command";
 import { type Calls, Collection, Command, Store, Stream } from "@unblock/sdk";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -8,6 +9,7 @@ import * as EffectStream from "effect/Stream";
 import * as Engine from "./Engine.ts";
 import {
   AccessMode,
+  Action,
   Automation,
   AutomationId,
   DEFAULT_GRACE_MINUTES,
@@ -37,10 +39,14 @@ const Machine = Schema.String.annotate({
 const settingsFields = {
   name: Name,
   triggers: Schema.Array(TriggerInput).check(Schema.isMinLength(1)),
-  prompt: Schema.NonEmptyString,
+  prompt: Schema.NonEmptyString.annotate({ description: "What a thread action's thread is sent." }),
   projectId: Schema.String,
   modelSelection: ModelSelection,
   accessMode: AccessMode,
+  action: Action.annotate({
+    description:
+      "thread (the default) starts a thread with the prompt; command runs one command at accessMode, never an automations or threads one.",
+  }),
   workspace: Workspace,
   threadMode: ThreadMode.annotate({
     description: "new: a thread per run (default); continue: one thread for every run.",
@@ -53,11 +59,14 @@ const settingsFields = {
 const Create = Command.make("automations.create", {
   title: "Create an automation",
   description:
-    "Starts threads by itself in a project with a prompt, agent and access mode, when one of its triggers fires.",
+    "Starts threads by itself in a project with a prompt, agent and access mode, or runs one command, when one of its triggers fires.",
   access: "write",
   expose: ["palette", "cli", "agent"],
   input: Schema.Struct({
     ...settingsFields,
+    prompt: Schema.optional(settingsFields.prompt),
+    modelSelection: Schema.optional(ModelSelection),
+    action: Schema.optional(settingsFields.action),
     workspace: Schema.optional(settingsFields.workspace),
     threadMode: Schema.optional(settingsFields.threadMode),
     missedGraceMinutes: Schema.optional(Grace),
@@ -80,6 +89,7 @@ const Update = Command.make("automations.update", {
     projectId: Schema.optionalKey(settingsFields.projectId),
     modelSelection: Schema.optionalKey(ModelSelection),
     accessMode: Schema.optionalKey(settingsFields.accessMode),
+    action: Schema.optionalKey(settingsFields.action),
     workspace: Schema.optionalKey(settingsFields.workspace),
     threadMode: Schema.optionalKey(settingsFields.threadMode),
     missedGraceMinutes: Schema.optionalKey(Grace),
@@ -188,11 +198,15 @@ const freshContext = (mode: ThreadMode | undefined) =>
       )
     : Effect.void;
 
+/** Commands that start runs or threads would let an action get around the rules on depth and loops. */
+const STARTS_WORK = ["automations.", "threads."];
+
 export const register = Effect.fnUntraced(function* (options: {
   readonly engine: Deferred.Deferred<Engine.Engine>;
   readonly machine: string;
   readonly calls: Calls.Calls["Service"];
   readonly kinds: Effect.Effect<ReadonlyArray<Engine.Kind>>;
+  readonly commandAccess: (id: string) => Effect.Effect<CommandAccess | undefined>;
 }) {
   const engine = Deferred.await(options.engine);
 
@@ -220,6 +234,48 @@ export const register = Effect.fnUntraced(function* (options: {
             Effect.catchTag("CallsNotAllowed", explain),
           );
 
+  /** What a run of this automation does is something it may do at its access mode. */
+  const checkAction = (automation: {
+    readonly action?: typeof Action.Type | undefined;
+    readonly accessMode: AccessMode;
+    readonly prompt: string;
+    readonly modelSelection?: typeof ModelSelection.Type | undefined;
+  }) =>
+    Effect.gen(function* () {
+      const action = automation.action;
+      if (action?.kind !== "command") {
+        return automation.prompt === "" || automation.modelSelection === undefined
+          ? yield* refuse("An automation that starts a thread needs a prompt and a modelSelection.")
+          : undefined;
+      }
+      if (STARTS_WORK.some((prefix) => action.command.startsWith(prefix))) {
+        return yield* refuse(
+          `An automation cannot run ${action.command}: automations and threads commands start work that the rules on runs and loops would not see. Use the thread action to start a thread.`,
+        );
+      }
+      const access = yield* options.commandAccess(action.command);
+      if (access === undefined) {
+        return yield* refuse(`There is no command ${action.command}. command.list lists them.`);
+      }
+      if (access === "admin") {
+        return yield* refuse(
+          `${action.command} is an admin command: only a person runs it, never an automation.`,
+        );
+      }
+      const needed = levelNeeded[access];
+      if (rank(automation.accessMode) < rank(needed)) {
+        return yield* refuse(
+          `${action.command} needs the ${needed} level, and this automation works at ${automation.accessMode}.`,
+        );
+      }
+      if (action.dataField !== undefined && action.dataField in action.input) {
+        return yield* refuse(
+          `The input already has a field ${action.dataField}; dataField must name one the trigger's data can fill.`,
+        );
+      }
+      return undefined;
+    });
+
   const existing = (caller: Caller, automationId: AutomationId, doing: string) =>
     Effect.gen(function* () {
       const automation = yield* Effect.mapError((yield* engine).get(automationId), explain);
@@ -232,18 +288,23 @@ export const register = Effect.fnUntraced(function* (options: {
       yield* within(caller, input.accessMode, "This automation");
       yield* onThisMachine(input.machine);
       yield* freshContext(input.threadMode);
+      const settings = {
+        prompt: input.prompt ?? "",
+        accessMode: input.accessMode,
+        ...(input.modelSelection === undefined ? {} : { modelSelection: input.modelSelection }),
+        ...(input.action === undefined ? {} : { action: input.action }),
+      };
+      yield* checkAction(settings);
       yield* projectExists(input.projectId);
       const automation = yield* (yield* engine)
         .create(
           {
+            ...settings,
             name: input.name,
             enabled: input.enabled ?? true,
             triggers: input.triggers,
-            prompt: input.prompt,
             projectId: input.projectId,
             machine: options.machine,
-            modelSelection: input.modelSelection,
-            accessMode: input.accessMode,
             workspace: input.workspace ?? "worktree",
             threadMode: input.threadMode ?? "new",
             missedGraceMinutes: input.missedGraceMinutes ?? DEFAULT_GRACE_MINUTES,
@@ -257,8 +318,9 @@ export const register = Effect.fnUntraced(function* (options: {
 
   yield* Command.handle(Update, ({ automationId, ...change }, caller) =>
     Effect.gen(function* () {
-      yield* existing(caller, automationId, "Changing");
+      const before = yield* existing(caller, automationId, "Changing");
       if (change.accessMode !== undefined) yield* within(caller, change.accessMode, "The change");
+      yield* checkAction({ ...before, ...change });
       yield* freshContext(change.threadMode);
       yield* projectExists(change.projectId);
       const automation = yield* (yield* engine)

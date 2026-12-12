@@ -12,6 +12,14 @@ export type CommandId = typeof CommandId.Type;
 export const CommandAccess = Schema.Literals(["read", "write", "destructive", "admin"]);
 export type CommandAccess = typeof CommandAccess.Type;
 
+/** The level a caller needs to run a command of each access. */
+export const levelNeeded: Record<CommandAccess, AccessLevel> = {
+  read: "read-only",
+  write: "auto-accept-edits",
+  destructive: "auto",
+  admin: "full-access",
+};
+
 export const CommandExposure = Schema.Literals(["palette", "cli", "agent", "link"]);
 export type CommandExposure = typeof CommandExposure.Type;
 

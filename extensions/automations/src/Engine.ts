@@ -9,6 +9,7 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import {
+  type Action,
   Automation,
   AutomationId,
   type CreatedBy,
@@ -79,6 +80,15 @@ export interface Threads {
   ) => Effect.Effect<"succeeded" | "waiting", RunFailed>;
 }
 
+/** How a command action reaches its command: through Calls in the extension, through a fake in tests. */
+export interface Commands {
+  readonly run: (
+    automation: Automation,
+    command: string,
+    input: Readonly<Record<string, Schema.Json>>,
+  ) => Effect.Effect<Schema.Json, RunFailed>;
+}
+
 export type Kind = ExtensionPoint.Contribution<Trigger.Descriptor, Trigger.Implementation>;
 
 /** What a person or an agent sets on an automation. */
@@ -89,8 +99,9 @@ export interface Settings {
   readonly prompt: string;
   readonly projectId: string;
   readonly machine: string;
-  readonly modelSelection: typeof ModelSelection.Type;
+  readonly modelSelection?: typeof ModelSelection.Type | undefined;
   readonly accessMode: AccessMode;
+  readonly action?: Action | undefined;
   readonly workspace: typeof Workspace.Type;
   readonly threadMode: ThreadMode;
   readonly missedGraceMinutes: number;
@@ -98,6 +109,8 @@ export interface Settings {
 
 const MAX_SLEEP_MS = 86_400_000;
 const STOPPED = "It stopped before its thread was made.";
+const COMMAND_STOPPED =
+  "It was running its command when it stopped. A command may not be safe to run twice, so it is not run again by itself.";
 const MISSED =
   "It came due while this machine was off or asleep, longer ago than its grace period.";
 const BUSY = "Its previous run was still going.";
@@ -136,12 +149,19 @@ const promptFor = (automation: Automation, run: Run) =>
 
 const failedWith = (error: string) => ({ status: "failed" as const, error });
 
+/** The command's input, with what the trigger reported in the field the action names. */
+const commandInput = (action: Extract<Action, { kind: "command" }>, run: Run) =>
+  action.dataField === undefined || run.data === undefined
+    ? action.input
+    : { ...action.input, [action.dataField]: run.data };
+
 const decodeTrigger = Schema.decodeUnknownEffect(StoredTrigger);
 
 const newRunId = () => RunId.make(`run-${crypto.randomUUID()}`);
 
 export const make = Effect.fnUntraced(function* (options: {
   readonly threads: Threads;
+  readonly commands: Commands;
   readonly kinds: Effect.Effect<ReadonlyArray<Kind>>;
   readonly kindChanges: Stream.Stream<ReadonlyArray<Kind>>;
   /** How many runs may be in flight at once across every automation; the rest wait as pending. */
@@ -260,7 +280,11 @@ export const make = Effect.fnUntraced(function* (options: {
 
   const finishRun = (
     runId: RunId,
-    outcome: { readonly status: "succeeded" | "waiting" | "failed"; readonly error: string | null },
+    outcome: {
+      readonly status: "succeeded" | "waiting" | "failed";
+      readonly error: string | null;
+      readonly result?: Schema.Json;
+    },
   ) =>
     lock.withPermit(
       Effect.gen(function* () {
@@ -271,6 +295,7 @@ export const make = Effect.fnUntraced(function* (options: {
           status: outcome.status,
           finishedAt: yield* Clock.currentTimeMillis,
           error: outcome.error,
+          ...(outcome.result === undefined ? {} : { result: keptData(outcome.result) }),
         });
       }),
     );
@@ -332,10 +357,12 @@ export const make = Effect.fnUntraced(function* (options: {
           const automation = cache.get(current.value.automationId);
           if (automation === undefined) return undefined;
           if (current.value.status === "running") return { automation, run: current.value };
+          const action = automation.action;
           const run: Run = {
             ...current.value,
             status: "running",
             startedAt: yield* Clock.currentTimeMillis,
+            ...(action?.kind === "command" ? { command: action.command } : {}),
           };
           yield* record(run);
           return { automation, run };
@@ -343,19 +370,33 @@ export const make = Effect.fnUntraced(function* (options: {
       );
       if (started === undefined) return;
       const { automation, run } = started;
-      const text = promptFor(automation, run);
-      const begin =
-        run.threadId === null
-          ? options.threads.start(automation, run, text, (threadId) => setThread(runId, threadId))
-          : options.threads.resume(automation, { ...run, threadId: run.threadId }, text);
-      const outcome = yield* begin.pipe(
-        Effect.flatMap((begun) => options.threads.finish(automation, begun)),
-        Effect.map((status) => ({ status, error: null })),
-        Effect.catch((failure) => Effect.succeed(failedWith(failure.message))),
-        Effect.catchDefect((defect) => Effect.succeed(failedWith(`It crashed: ${String(defect)}`))),
-      );
+      const action = automation.action;
+      const outcome =
+        run.threadId === null && action?.kind === "command"
+          ? yield* options.commands.run(automation, action.command, commandInput(action, run)).pipe(
+              Effect.map((result) => ({ status: "succeeded" as const, error: null, result })),
+              Effect.catch((failure) => Effect.succeed(failedWith(failure.message))),
+              Effect.catchDefect((defect) =>
+                Effect.succeed(failedWith(`It crashed: ${String(defect)}`)),
+              ),
+            )
+          : yield* runThread(automation, run);
       yield* finishRun(runId, outcome);
     });
+
+  const runThread = (automation: Automation, run: Run) => {
+    const text = promptFor(automation, run);
+    const begin =
+      run.threadId === null
+        ? options.threads.start(automation, run, text, (threadId) => setThread(run.id, threadId))
+        : options.threads.resume(automation, { ...run, threadId: run.threadId }, text);
+    return begin.pipe(
+      Effect.flatMap((begun) => options.threads.finish(automation, begun)),
+      Effect.map((status) => ({ status, error: null })),
+      Effect.catch((failure) => Effect.succeed(failedWith(failure.message))),
+      Effect.catchDefect((defect) => Effect.succeed(failedWith(`It crashed: ${String(defect)}`))),
+    );
+  };
 
   /** Starts `run`'s work. Holds the lock, so the work begins only once the caller lets go. */
   const launch = (run: Run) =>
@@ -482,6 +523,8 @@ export const make = Effect.fnUntraced(function* (options: {
       for (const run of yield* Effect.orDie(runs.query({ status: "running" }))) {
         if (!cache.has(run.automationId)) {
           yield* Effect.orDie(runs.delete(run.id));
+        } else if (run.command !== undefined) {
+          yield* record({ ...run, status: "failed", finishedAt: now, error: COMMAND_STOPPED });
         } else if (run.threadId === null) {
           yield* record({ ...run, status: "failed", finishedAt: now, error: STOPPED });
         } else {

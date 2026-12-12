@@ -1093,12 +1093,28 @@ Upstream's own tests for the ported files run beside it.
   through upstream's `waitForThread`, for the tasks the thread delegated and
   the runs their results wake, and answers `resultRun`, the run with the
   thread's final answer. Upstream's option to wait for a run's output is left
-  out, as runs here are never sent an output schema.
+  out: a run that owes its output ends as completed with `owesOutput`, and the
+  caller sends again and waits once more.
+- **A message can ask for a typed result,** as upstream's can.
+  `threads.send` takes `outputSchema`, a JSON Schema (at most 32,000
+  characters, checked by the ported `runOutput.ts`), stored with the run,
+  which then runs as its own turn, never a steer; its prompt ends with
+  upstream's instructions, naming `threads_submitOutput`. `threads.submitOutput`
+  (`{ json }`, JSON text) is for a thread's own agent only, at `read` so an
+  agent at any level can answer, and takes the value for its running run, or
+  the run an earlier turn still owes, through upstream's `submitRunOutput`; a
+  value that does not fit is refused with what did not fit. It is found by
+  the tool search, not listed up front. `threads.read`'s recent runs and
+  `threads.wait` carry the value as `output`, and `owesOutput` while a run
+  asked for one has none: a run that ended so ended without it, and `next`
+  says a later turn can still submit it. `threads.create` takes no first
+  message, so the schema goes on the send.
 - What an agent reads is sized for its context, as upstream's MCP tools are:
   `threads.list` pages compact rows (ten by default), most recently updated
-  first and then by id as SQLite compares text; the order, the `settled`
-  filter and the cursor run in SQL over the active shell index of migration
-  98 (`packages/orchestration/src/host/threadListPage.ts`), and only the
+  first and then by id as SQLite compares text; the order, the `settled`,
+  `owner` and `waitingForPerson` filters and the cursor run in SQL over the
+  active shell index of migration 98
+  (`packages/orchestration/src/host/threadListPage.ts`), and only the
   page's threads are decoded, so a page costs the same at 30 threads as at
   3,000. `threads.read` gives
   the thread, its recent runs and a page of its items cut to 30,000 bytes,
@@ -1198,6 +1214,22 @@ Upstream's own tests for the ported files run beside it.
   `settled` or `settledAt` is set), and with `settled` the settled ones;
   `threads.read` says `settled`, and `threads.get` and `threads.shell` carry
   upstream's fields.
+- **A thread can be a step of another extension's run,** as a workflow's
+  agent step is upstream. `threads.create` takes `owner { extension,
+  reference }`, recorded as upstream's `workflowRun` (the extension as
+  `workflow`, the reference as `runId` and `step`), which also sets
+  `lineage.workflowStep`. Only an extension running commands through `Calls`
+  as an automation or a bot sets it, and only with its own id: `Calls` stamps
+  the caller with the calling extension (`Caller.extension`, set only by the
+  kernel; the local person at full access can claim any caller, as always).
+  A person, an agent or a link is refused. Such a thread has no row in
+  `threads.sidebar` (upstream's list rules hide it) and is left out of
+  `threads.list` unless the caller names `owner` (an extension, and a
+  reference for one run); `threads.list` with `waitingForPerson` lists every
+  thread with a pending approval or question, steps included, which is where
+  a step's requests reach a person until the owning extension shows its
+  runs. List rows and `threads.read` say `owner`. Reading, waiting, sending,
+  settling and deleting it are as for any thread.
 - A thread also settles by itself after `threads.autoSettleAfterDays` days
   without activity (1 to 90, default 7, 0 turns it off): the runtime runs
   upstream's `ThreadSettlementService`, which sweeps each minute, after each
@@ -3261,7 +3293,7 @@ InboxItem {
 
 ### Automations
 
-Something that starts a thread by itself. The model merges T3 Code's
+Something that starts a thread, or runs a command, by itself. The model merges T3 Code's
 scheduled tasks, OpenCode's automations and Monocode's, which each have part
 of it. The `automations` extension builds it (`extensions/automations`).
 
@@ -3271,7 +3303,8 @@ Automation {
   triggers: Trigger[],   // each with an id and its kind's own fields
   prompt, projectId,
   machine,               // this machine; another one or "a new computer" is refused
-  modelSelection, accessMode,
+  modelSelection, accessMode,  // modelSelection and prompt only for a thread action
+  action,                // { kind: "thread" } (when absent) | { kind: "command", command, input, dataField? }
   workspace,             // worktree | folder
   threadMode,            // new | continue | fresh-context (refused)
   threadId,              // the thread continue sends to
@@ -3296,6 +3329,7 @@ AutomationRun {
   threadId, error, eventKey,
   depth,                 // 0 | 1, see Loops
   data,                  // what the trigger reported, cut at 16 KB
+  command, result,       // a command action's command and what it returned, cut at 16 KB
 }
 ```
 
@@ -3341,6 +3375,19 @@ AutomationRun {
   agent (`approvesShell`). Nothing about a run is special to
   orchestration. Same thread with fresh context is refused: `threads` has
   no way to start a new provider session in a thread yet.
+- **A command action** runs one command with a fixed input instead, through
+  `Calls` as `{ who: "automation" }` at the automation's access mode, never
+  raised (`extensions/automations/src/command.ts`), and ends succeeded with
+  what it returned or failed with the refusal or failure. Creating or
+  changing one checks that the command exists, is not `admin`, and needs no
+  more than that mode (`levelNeeded` in `packages/contracts/src/command.ts`);
+  a command whose access was raised later fails its run there, as the kernel
+  refuses it. The trigger's data reaches the command only in the input field
+  `dataField` names, which the input must not already have. An
+  `automations.*` or `threads.*` command is refused as an action: those start
+  runs and threads the depth rule would not see, and the thread action is how
+  an automation starts a thread. This is how an automation will start a
+  workflow.
 - **One run at a time** per automation. A trigger that fires while a run is
   active or waits for a slot is recorded as skipped, not stacked, and never
   shows as the last run. A `waiting` run frees its automation.
@@ -3352,7 +3399,9 @@ AutomationRun {
   slot is (a daily time three days missed still runs today's); otherwise
   one missed run is recorded. Either way the next time is counted from now,
   so an interval never fires in a burst to catch up.
-- **Restart and reload.** A run left `running` sends its message again by
+- **Restart and reload.** A command run left `running` is marked failed and
+  not run again by itself, since a command may not be safe to repeat; a
+  person runs it again by hand. A thread run left `running` sends its message again by
   the same message id, which `threads.send` answers as the first time
   without sending anything, and is waited on again, keeping its automation
   busy; a thread that is gone or a run that ended closes it with what
@@ -3388,7 +3437,10 @@ AutomationRun {
   leaves alone. A thread an agent made through `threads.create` fires
   nothing unless an ancestor is known: `threads` records only that an agent
   made it, not which thread's agent, so it cannot be told apart from an
-  automation's agent's.
+  automation's agent's. The same holds for a thread another extension's
+  automation or bot made (`createdBy` is `system`) unless this extension
+  recorded its depth, so a command action that starts threads elsewhere, a
+  workflow or a bot, cannot loop through `thread-finished`.
 - **Cost.** Nothing runs before the kernel is ready: the store is opened,
   runs are recovered and the timer armed after `Extensions.started`. One
   timer sleeps until the earliest run due, at most a day at a time, so an
@@ -3587,7 +3639,9 @@ code".
   there as an agent's call is. It gives none of the other capabilities: no
   secrets, no settings of other extensions, no credentials, devices or
   links of its own. Every command it runs logs the extension's id beside the
-  caller, and `automations` adds the automation's id.
+  caller, and `automations` adds the automation's id. The caller carries
+  that id as `extension`, which a command can trust: `threads.create` lets
+  an extension mark only its own runs' step threads with it.
 
 ### The catalog
 

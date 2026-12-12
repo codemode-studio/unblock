@@ -81,7 +81,7 @@ export const make = (
     kind: "thread-finished",
     title: "When a thread finishes",
     description:
-      "When a run of a thread in the project ends. A thread an automation's run started fires it once more at most, and one an agent started never does.",
+      "When a run of a thread in the project ends. A thread an automation's run started fires it once more at most, and one an agent or another extension started never does.",
   },
   implementation: {
     check: checked,
@@ -104,7 +104,7 @@ export const make = (
                 },
                 thread: thread.id,
                 ancestors: ancestorsOf(thread),
-                startedByAgent: thread.createdBy === "agent",
+                startedByAgent: thread.createdBy === "agent" || thread.createdBy === "system",
               });
             }
           });

@@ -65,6 +65,26 @@ export const ModelSelection = Schema.Struct({
 
 export const Workspace = Schema.Literals(["worktree", "folder"]);
 
+/**
+ * What a run does: start a thread with the prompt (the default), or run one
+ * command with a fixed input. `dataField` names the input field that gets what
+ * the trigger reported; without it the command never sees that data.
+ */
+export const Action = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("thread") }),
+  Schema.Struct({
+    kind: Schema.Literal("command"),
+    command: Schema.String.annotate({ description: "A command's id, such as git.fetch." }),
+    input: Schema.Record(Schema.String, Schema.Json),
+    dataField: Schema.optional(
+      Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(64)).annotate({
+        description: "The input field that gets what the trigger reported.",
+      }),
+    ),
+  }),
+]);
+export type Action = typeof Action.Type;
+
 /** `new`: a thread per run; `continue`: one thread, each run a new message in it. */
 export const ThreadMode = Schema.Literals(["new", "continue", "fresh-context"]);
 export type ThreadMode = typeof ThreadMode.Type;
@@ -115,6 +135,10 @@ export const Run = Schema.Struct({
   depth: Depth,
   /** What the trigger reported, given to the run's prompt as data. */
   data: Schema.optional(Schema.Json),
+  /** The command a command action ran, set as it starts. */
+  command: Schema.optional(Schema.String),
+  /** What that command returned, cut at 16 KB. */
+  result: Schema.optional(Schema.Json),
 });
 export type Run = typeof Run.Type;
 
@@ -143,8 +167,11 @@ export const Automation = Schema.Struct({
   prompt: Schema.String,
   projectId: Schema.String,
   machine: Schema.String,
-  modelSelection: ModelSelection,
+  /** A thread action's agent and model; a command action has none. */
+  modelSelection: Schema.optional(ModelSelection),
   accessMode: AccessMode,
+  /** Starting a thread when absent. */
+  action: Schema.optional(Action),
   workspace: Workspace,
   threadMode: ThreadMode,
   threadId: Schema.NullOr(Schema.String),

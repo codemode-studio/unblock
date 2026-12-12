@@ -1,5 +1,6 @@
 import {
   Calls,
+  Command,
   Extension,
   ExtensionPoint,
   Extensions,
@@ -12,6 +13,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
+import * as CommandAction from "./command.ts";
 import * as Commands from "./commands.ts";
 import * as Engine from "./Engine.ts";
 import * as Kinds from "./kinds.ts";
@@ -55,11 +57,17 @@ export default Extension.make({
     );
 
     const engine = yield* Deferred.make<Engine.Engine>();
-    yield* Commands.register({ engine, machine: machine.id, calls, kinds });
+    const commandAccess = (id: string) =>
+      ExtensionPoint.descriptors(Command.point).pipe(
+        Effect.map((all) => all.find((each) => each.descriptor.id === id)?.descriptor.access),
+        Effect.provideContext(context),
+      );
+    yield* Commands.register({ engine, machine: machine.id, calls, kinds, commandAccess });
     yield* Effect.gen(function* () {
       yield* started;
       const ready = yield* Engine.make({
         threads: Threads.make(calls),
+        commands: CommandAction.make(calls),
         kinds,
         maxRunning: Setting.get(MaxRunning).pipe(
           Effect.orElseSucceed(() => MaxRunning.default),

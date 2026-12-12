@@ -8,7 +8,11 @@ import * as Stream from "effect/Stream";
 import type { Commands } from "./Commands.ts";
 import type { Streams } from "./Streams.ts";
 
-const callerOf = (as: Sdk.As): Caller => ({ who: as.who, level: as.level });
+const callerOf = (as: Sdk.As, extension: ExtensionId): Caller => ({
+  who: as.who,
+  level: as.level,
+  extension,
+});
 
 const failed = (id: string) => (error: { readonly _tag: string; readonly message: string }) =>
   new Sdk.CallFailed({ id, error: error._tag, reason: error.message });
@@ -44,18 +48,18 @@ export const forExtension = (
         : Effect.gen(function* () {
             if (isAdmin(yield* commands.list, command)) return yield* adminRefused(command);
             return yield* commands
-              .invoke(command, input, callerOf(as))
+              .invoke(command, input, callerOf(as, extension.id))
               .pipe(Effect.mapError(failed(command)));
           }).pipe(Effect.annotateLogs(named)),
     watch: (stream, input, as) =>
       !allowed
         ? Stream.fail(notAllowed)
         : Stream.unwrap(
-            Effect.map(streams.listFor(callerOf(as)), (listed) =>
+            Effect.map(streams.listFor(callerOf(as, extension.id)), (listed) =>
               isAdmin(listed, stream)
                 ? Stream.fail(adminRefused(stream))
                 : streams
-                    .subscribe({ id: stream, input }, callerOf(as))
+                    .subscribe({ id: stream, input }, callerOf(as, extension.id))
                     .pipe(Stream.mapError(failed(stream))),
             ),
           ),

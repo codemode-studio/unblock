@@ -16,6 +16,7 @@ import {
   CommandNotAllowed,
   CommandNotExposed,
   CommandNotFound,
+  levelNeeded,
   LinkGone,
 } from "@unblock/contracts/command";
 import { Command, Registry } from "@unblock/sdk";
@@ -29,12 +30,7 @@ import { Devices } from "./Devices.ts";
 
 export { rank };
 
-export const needs: Record<CommandAccess, AccessLevel> = {
-  read: "read-only",
-  write: "auto-accept-edits",
-  destructive: "auto",
-  admin: "full-access",
-};
+export const needs = levelNeeded;
 
 const lower = (a: AccessLevel, b: AccessLevel) => (rank(a) < rank(b) ? a : b);
 
