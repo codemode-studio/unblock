@@ -145,7 +145,7 @@ Copy the artboard "Sidebar · one line" on the Components page, then mark the op
 - **Bots:** rows when expanded (a 22 avatar, the name, a status icon), a stack of avatars when collapsed. Always visible.
 - **Sections:** Active, Working, Snoozed, Settled, in that order, each with a count. Snoozed (moon) and Settled (check in a circle) collapse to one line at the bottom.
 - **A thread row** is one line, 32 high: a 14 project tile, the title, then at the right either the needs-you icon, a spinner with the run's time, or the thread's age. Grouped by project instead, a project header (tile, name, "+") lists rows that lead with the agent's icon, and there is no Working section.
-- **A project's tile** shows the first of these the project has: the icon its owner chose (a monogram of one or two letters on a color, or an emoji with no fill), the repository's favicon, a monogram of its name.
+- **A project's tile** shows the first of these the project has: the icon its owner picked in the icon picker (a monogram of one or two letters on a color, an emoji with no fill, or an icon in a color), the icon discovered in its repository, a monogram of its name.
 - **Needs you is an icon on the row.** It is never its own section.
 - **A thread group** is a faintly filled card in the list: a header (stack icon, name, its most urgent status, count, chevron) over one-line rows. Collapsed, it is the header alone. A thread stays in its group while it works.
 - **Hovering a row** opens a floating card: title, repository, machine, branch, worktree, model, then linked pull requests.
