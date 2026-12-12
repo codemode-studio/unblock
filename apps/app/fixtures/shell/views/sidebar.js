@@ -1,16 +1,4 @@
-const {
-  box,
-  col,
-  row,
-  label,
-  icon,
-  tile,
-  item,
-  badge,
-  disclosure,
-  radius,
-  slot,
-} = require("./view");
+const { box, col, label, icon, tile, item, badge, disclosure, radius, slot } = require("./view");
 
 const colors = ["accent", "warning", "info", "success", "danger", "textMuted"];
 const sections = ["pinned", "active", "working", "snoozed", "settled"];
@@ -90,7 +78,7 @@ function card(key, threads, selection, renderThread) {
         selected,
         () => expanded.set(key, !open),
         [
-          row({ w: 20, center: true }, [icon("group", "textMuted", 14)]),
+          icon("group", "textMuted", 14),
           label(title, "body", { grow: 1, color: "text", weight: 500, truncate: true }),
           status,
           label(String(threads.length), "meta"),
