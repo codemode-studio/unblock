@@ -514,7 +514,6 @@ function render(snapshot, layout, selection, select, sidebarHeight, reducedMotio
         shrink: false,
         align: "center",
         gap: 8,
-        pr: 6,
       },
       [
         box({ grow: 1 }),

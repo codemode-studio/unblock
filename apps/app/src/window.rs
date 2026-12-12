@@ -1013,6 +1013,17 @@ mod tests {
                         }
                     }
                 }
+                let right = |key: &str| {
+                    surfaces
+                        .iter()
+                        .find(|e| e.key.as_deref() == Some(key))
+                        .map(|e| e.rect[0] + e.rect[2])
+                };
+                prop_assert_eq!(
+                    right("new-thread"),
+                    right("sidebar-rows"),
+                    "{layout}: the titlebar's last button ends off the rows' edge"
+                );
                 let buttons: Vec<_> = surfaces.iter().filter(|e| e.role == "button").collect();
                 for a in &buttons {
                     for b in &buttons {
