@@ -1,6 +1,8 @@
 import type { Profile } from "./report.ts";
 
 export const LOOP_FILE_ENV = "UNBLOCK_BENCH_LOOP_FILE";
+/** Stops the loop sampler in a kernel, so the idle CPU window does not count its wakeups. */
+export const SAMPLER_STOP_SIGNAL = "SIGUSR2";
 
 export type Measured = Readonly<Record<string, number>>;
 

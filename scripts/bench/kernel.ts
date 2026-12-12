@@ -16,7 +16,14 @@ import * as Stream from "effect/Stream";
 import * as KernelClient from "../../packages/client/src/index.ts";
 import { GIT_ENV, TEST_HOME_ENV, writeGitConfig } from "../gitIsolation.ts";
 import { median, percentile } from "./report.ts";
-import { indexes, inSequence, LOOP_FILE_ENV, type Measured, type Sizes } from "./scenarios.ts";
+import {
+  indexes,
+  inSequence,
+  LOOP_FILE_ENV,
+  type Measured,
+  SAMPLER_STOP_SIGNAL,
+  type Sizes,
+} from "./scenarios.ts";
 
 interface Context {
   readonly checkout: string;
@@ -251,12 +258,25 @@ const textWrites = (target: Kernel, threadId: string) => {
  */
 const SETTLED_AFTER_START_MS = 45_000;
 
+/**
+ * The loop delay is read over one window with the loop sampler on; then the sampler is stopped,
+ * since its 10 ms timer is CPU the kernel would not spend, and the CPU is read over a second
+ * window: on Linux from every thread's run time in nanoseconds, so one 10 ms clock tick is not
+ * what a short window reads.
+ */
 async function idle(target: Kernel, seconds: number): Promise<Measured> {
-  const cpuSeconds = () => {
-    const stat = fs.readFileSync(`/proc/${target.pid}/stat`, "utf8");
-    const fields = stat.slice(stat.lastIndexOf(") ") + 2).split(" ");
-    return (Number(fields[11]) + Number(fields[12])) / 100;
-  };
+  const cpuSeconds = () =>
+    fs
+      .readdirSync(`/proc/${target.pid}/task`)
+      .reduce(
+        (sum, task) =>
+          sum +
+          Number(
+            fs.readFileSync(`/proc/${target.pid}/task/${task}/schedstat`, "utf8").split(" ")[0],
+          ) /
+            1e9,
+        0,
+      );
   const rssMB = () => {
     const status = fs.readFileSync(`/proc/${target.pid}/status`, "utf8");
     return Number(/VmRSS:\s+(\d+)/.exec(status)?.[1] ?? 0) / 1024;
@@ -280,34 +300,54 @@ async function idle(target: Kernel, seconds: number): Promise<Measured> {
     setTimeout(resolve, Math.max(1_000, SETTLED_AFTER_START_MS - sinceStart)),
   );
   const windowStart = Date.now();
+  await new Promise((resolve) => setTimeout(resolve, seconds * 1_000));
+  const windowEnd = Date.now();
+  const lines = () =>
+    fs.existsSync(target.loopFile)
+      ? fs.readFileSync(target.loopFile, "utf8").trim().split("\n")
+      : [];
+  const loop = lines().flatMap((line) => {
+    const parsed = Schema.decodeUnknownOption(
+      Schema.fromJsonString(Schema.Struct({ at: Schema.Number, p99Ms: Schema.Number })),
+    )(line);
+    return Option.isSome(parsed) &&
+      parsed.value.at - 1_000 >= windowStart &&
+      parsed.value.at <= windowEnd
+      ? [parsed.value.p99Ms]
+      : [];
+  });
+  if (fs.existsSync(target.loopFile)) await samplerStopped(target);
   const before = await sample();
   const startedAt = performance.now();
   await new Promise((resolve) => setTimeout(resolve, seconds * 1_000));
   const after = await sample();
   const wall = (performance.now() - startedAt) / 1_000;
-  const windowEnd = Date.now();
-  const loop = fs.existsSync(target.loopFile)
-    ? fs
-        .readFileSync(target.loopFile, "utf8")
-        .trim()
-        .split("\n")
-        .flatMap((line) => {
-          const parsed = Schema.decodeUnknownOption(
-            Schema.fromJsonString(Schema.Struct({ at: Schema.Number, p99Ms: Schema.Number })),
-          )(line);
-          return Option.isSome(parsed) &&
-            parsed.value.at - 1_000 >= windowStart &&
-            parsed.value.at <= windowEnd
-            ? [parsed.value.p99Ms]
-            : [];
-        })
-    : [];
   return {
     "idle.rssMB": after.rssMB,
     "idle.cpuPct": ((after.cpu - before.cpu) / wall) * 100,
     ...(loop.length > 0 ? { "idle.loopDelayP99Ms": Math.max(...loop) } : {}),
   };
 }
+
+/** Stops the kernel's loop sampler and resolves once it says it stopped. */
+const samplerStopped = (target: Kernel) =>
+  new Promise<void>((resolve, reject) => {
+    const stopped = () => fs.readFileSync(target.loopFile, "utf8").includes('"stoppedAt"');
+    const watcher = fs.watch(target.loopFile, () => {
+      if (stopped()) finish();
+    });
+    const timer = setTimeout(() => {
+      watcher.close();
+      reject(new Error("The kernel's loop sampler did not stop."));
+    }, 10_000);
+    const finish = () => {
+      watcher.close();
+      clearTimeout(timer);
+      resolve();
+    };
+    process.kill(target.pid, SAMPLER_STOP_SIGNAL);
+    if (stopped()) finish();
+  });
 
 const kernelEnv = (checkout: string, folder: string, home: string): Record<string, string> => {
   const fixtures = path.join(checkout, "apps", "cli", "test", "fixtures");

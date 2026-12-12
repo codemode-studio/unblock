@@ -1,7 +1,7 @@
 import * as fs from "node:fs";
 import { monitorEventLoopDelay } from "node:perf_hooks";
 
-import { LOOP_FILE_ENV } from "./scenarios.ts";
+import { LOOP_FILE_ENV, SAMPLER_STOP_SIGNAL } from "./scenarios.ts";
 
 const file = process.env[LOOP_FILE_ENV];
 const isKernel = process.argv.includes("serve") && !process.argv.includes("--detach");
@@ -23,4 +23,9 @@ if (file !== undefined && file !== "" && isKernel) {
     histogram.reset();
   }, 1_000);
   timer.unref();
+  process.once(SAMPLER_STOP_SIGNAL, () => {
+    clearInterval(timer);
+    histogram.disable();
+    fs.appendFileSync(file, `${JSON.stringify({ stoppedAt: Date.now() })}\n`);
+  });
 }

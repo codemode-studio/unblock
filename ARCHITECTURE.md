@@ -3400,9 +3400,13 @@ threads and one long one, the idle kernel's memory, CPU and event-loop delay
 heap about 30 and 39 seconds after any Node process starts, whatever it does,
 about 400 ms of CPU and a 15 to 25 ms pause; a window that met it read 12 to
 15% CPU and one that missed it 0.2% on the same commit, and memory 420 or
-620 MB. The event-loop delay counts only the seconds inside the window. Result
-files from before 2026-12-12 read these three idle metrics differently and do
-not compare with later ones),
+620 MB. The event-loop delay counts only the seconds inside its window; then
+the benchmark stops the loop sampler in the kernel (`SIGUSR2`), whose 10 ms
+timer costs about 0.1% of a core, and reads the CPU over a second window, on
+Linux from every thread's run time in nanoseconds rather than 10 ms clock
+ticks, one of which read 0.5% in a 2-second window. Result files from before
+2026-12-12 read these three idle metrics differently and do not compare with
+later ones),
 and `kernel.status` and `machines.call` between two kernels over the channel.
 
 Invariants we hold, each with the code that holds it:
