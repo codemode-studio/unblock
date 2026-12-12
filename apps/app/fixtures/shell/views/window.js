@@ -1,7 +1,7 @@
 const ui = require("./view");
 const { label, icon, button, radius, tile } = ui;
 const sidebarView = require("./sidebar");
-let snapshot;
+let snapshot = sidebarView.indexSidebar({ rows: [], projects: [], olderSettled: [] }, []);
 let selection;
 let showSidebar = true;
 let layout = "by-status";

@@ -60,15 +60,6 @@ function compare(a, b) {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
-function ordered(rows) {
-  return rows.toSorted(
-    (a, b) =>
-      compare(sections.indexOf(a.section), sections.indexOf(b.section)) ||
-      compare(a.orderKey, b.orderKey) ||
-      compare(a.threadId, b.threadId),
-  );
-}
-
 function buckets(entries, key) {
   const result = new Map();
   for (const entry of entries) {
@@ -252,19 +243,32 @@ function buildList(snapshot, layout, height) {
 }
 
 function indexSidebar(snapshot, providers) {
-  generation++;
-  const rows = ordered(snapshot.rows);
+  const bySection = buckets(snapshot.rows, (thread) => thread.section);
+  const threads = new Map();
+  const projectRows = new Map();
+  for (const section of sections) {
+    const rows = bySection.get(section);
+    if (!rows) continue;
+    rows.sort((a, b) => compare(a.orderKey, b.orderKey) || compare(a.threadId, b.threadId));
+    for (const thread of rows) {
+      threads.set(thread.threadId, thread);
+      if (section !== "active" && section !== "working") continue;
+      let project = projectRows.get(thread.projectId);
+      if (!project) {
+        project = [];
+        projectRows.set(thread.projectId, project);
+      }
+      project.push(thread);
+    }
+  }
   return {
     ...snapshot,
-    revision: generation,
+    revision: ++generation,
     drivers: new Map(providers.map((p) => [p.id, p.driver])),
-    threads: new Map(rows.map((t) => [t.threadId, t])),
+    threads,
     projectById: new Map(snapshot.projects.map((p) => [p.id, p])),
-    bySection: buckets(rows, (t) => t.section),
-    projectRows: buckets(
-      rows.filter((t) => t.section === "active" || t.section === "working"),
-      (t) => t.projectId,
-    ),
+    bySection,
+    projectRows,
   };
 }
 

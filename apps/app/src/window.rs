@@ -165,10 +165,9 @@ impl Window {
             theme,
             Some(slot),
         );
-        shell
-            .script
-            .call("initialize", data)
-            .expect("sidebar fixture");
+        if let Err(error) = shell.script.call("initialize", data) {
+            eprintln!("initialize: {}", error.message);
+        }
         Window {
             shell,
             rows,
@@ -461,6 +460,26 @@ mod tests {
             } else {
                 "threads"
             });
+            if ids.len() == 1 {
+                let mut broken = snapshot.clone();
+                broken["rows"] = serde_json::Value::Null;
+                let mut recovering = runtime(Window::new(broken));
+                prop_assert!(recovering.find("Inbox").is_some());
+                let rows = Data::from_json(&snapshot);
+                recovering.update(move |window, _| {
+                    window
+                        .shell
+                        .script
+                        .call(
+                            "initialize",
+                            [rows.clone(), Data::from_json(&serde_json::json!([]))],
+                        )
+                        .unwrap();
+                });
+                recovering.frame(0.016);
+                recovering.click("expand");
+                prop_assert!(recovering.find(&ids[0]).is_some());
+            }
             if ids.len() == 12 {
                 let mut long = snapshot.clone();
                 let rows = long["rows"].as_array_mut().unwrap();
