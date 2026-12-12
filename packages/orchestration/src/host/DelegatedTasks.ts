@@ -153,9 +153,7 @@ function delegatedTaskRun(
     : child.runs.find((run) => run.id === spawnTransfer.targetRunId);
 }
 
-const isTerminalTaskStatus = (
-  status: DelegatedTask["status"],
-): status is TerminalTaskStatus =>
+const isTerminalTaskStatus = (status: DelegatedTask["status"]): status is TerminalTaskStatus =>
   status === "completed" ||
   status === "failed" ||
   status === "cancelled" ||
