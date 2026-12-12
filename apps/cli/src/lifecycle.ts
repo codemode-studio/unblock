@@ -187,6 +187,8 @@ const ThreadPage = Schema.Struct({
   nextCursor: Schema.NullOr(Schema.String),
 });
 
+const StepCount = Schema.Struct({ total: Schema.Number });
+
 const IN_PROGRESS = new Set(["preparing", "queued", "starting", "running", "waiting"]);
 
 const ask = <A>(id: string, input: unknown, output: Schema.Codec<A, unknown>) =>
@@ -238,7 +240,8 @@ const threadsSummary = Effect.gen(function* () {
     }
     cursor = page.nextCursor ?? undefined;
   } while (cursor !== undefined);
-  return { runsInProgress: runs, waitingForInput };
+  const steps = yield* ask("threads.list", { owner: {}, limit: 1 }, StepCount);
+  return { runsInProgress: runs, waitingForInput, steps: steps.total };
 }).pipe(Effect.option, Effect.map(Option.getOrNull));
 
 const extensionsSummary = (all: ReadonlyArray<ExtensionStatus>) => ({

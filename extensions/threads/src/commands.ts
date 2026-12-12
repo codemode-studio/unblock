@@ -343,9 +343,12 @@ const List = Command.make("threads.list", {
     waitingForPerson: Schema.optional(Schema.Boolean),
     owner: Schema.optional(
       Schema.Struct({
-        extension: ThreadRead.ThreadOwner.fields.extension,
+        extension: Schema.optional(ThreadRead.ThreadOwner.fields.extension),
         reference: Schema.optional(ThreadRead.ThreadOwner.fields.reference),
-      }).annotate({ description: "Only steps of this extension's runs." }),
+      }).annotate({
+        description:
+          "Only steps of extensions' runs: of this extension's, or of every extension's when extension is left out.",
+      }),
     ),
   }),
   output: Schema.Struct({

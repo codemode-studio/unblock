@@ -1232,7 +1232,11 @@ Upstream's own tests for the ported files run beside it.
   thread with a pending approval or question, steps included, which is where
   a step's requests reach a person until the owning extension shows its
   runs. List rows and `threads.read` say `owner`. Reading, waiting, sending,
-  settling and deleting it are as for any thread.
+  settling and deleting it are as for any thread. Steps outlive the extension
+  that made them: `threads.list` with `owner {}` lists every step on the
+  machine and `owner { extension }` those of one extension, removed or not, and
+  a person deletes each with `threads.delete`; `un status --json` counts the
+  unsettled ones as `threads.steps`.
 - A thread also settles by itself after `threads.autoSettleAfterDays` days
   without activity (1 to 90, default 7, 0 turns it off): the runtime runs
   upstream's `ThreadSettlementService`, which sweeps each minute, after each

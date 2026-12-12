@@ -28,8 +28,11 @@ export const listThreadPage = Effect.fn("listThreadPage")(function* (input: {
   readonly settled: boolean;
   readonly after: ThreadListPosition | undefined;
   readonly limit: number;
-  /** Only the steps of this extension's runs, or of one run; without it, no run's steps. */
-  readonly owner?: { readonly extension: string; readonly reference?: string | undefined };
+  /** Only steps: of every run, of this extension's runs, or of one run; without it, no run's steps. */
+  readonly owner?: {
+    readonly extension?: string | undefined;
+    readonly reference?: string | undefined;
+  };
   /** Only threads with a request pending a person's answer, steps of any run included. */
   readonly waitingForPerson?: boolean;
 }) {
@@ -43,7 +46,11 @@ export const listThreadPage = Effect.fn("listThreadPage")(function* (input: {
       ? input.waitingForPerson === true
         ? sql``
         : sql` AND ${workflowStep} IS NOT 1`
-      : sql` AND ${sql.literal(field("$.workflowRun.workflow"))} = ${input.owner.extension}${
+      : sql` AND ${workflowStep} IS 1${
+          input.owner.extension === undefined
+            ? sql``
+            : sql` AND ${sql.literal(field("$.workflowRun.workflow"))} = ${input.owner.extension}`
+        }${
           input.owner.reference === undefined
             ? sql``
             : sql` AND ${sql.literal(field("$.workflowRun.runId"))} = ${input.owner.reference}`

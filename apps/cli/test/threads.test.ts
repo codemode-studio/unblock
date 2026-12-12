@@ -2678,6 +2678,7 @@ describe("a thread that is a step of another extension's run", () => {
           const snapshot = yield* sidebar.next;
           const unfiltered = yield* listedIds({});
           const byOwner = yield* listedIds({ owner: { extension: "scripted" } });
+          const everyStep = yield* listedIds({ owner: {} });
           const byRun = yield* listedIds({ owner: STEP });
           const otherRun = yield* listedIds({
             owner: { extension: "scripted", reference: "run-2/review" },
@@ -2709,6 +2710,7 @@ describe("a thread that is a step of another extension's run", () => {
             unfiltered: has(unfiltered),
             byOwner: byOwner.find((thread) => thread.threadId === threadId)?.owner,
             byRun: has(byRun),
+            everyStep: has(everyStep),
             otherRun: has(otherRun),
             waiting: has(waiting),
             read: stepRead.thread.owner,
@@ -2733,6 +2735,7 @@ describe("a thread that is a step of another extension's run", () => {
         unfiltered: false,
         byOwner: STEP,
         byRun: true,
+        everyStep: true,
         otherRun: false,
         waiting: true,
         read: STEP,
