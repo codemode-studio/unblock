@@ -143,6 +143,37 @@ const calling = (name: string, accessMode: "read-only" | "full-access") =>
     ),
   );
 
+const relay = Workflow.define(
+  "relay",
+  {
+    version: 1,
+    accessMode: "full-access",
+    payload: Schema.Struct({ counter: Schema.String, runId: Schema.String }),
+    returns: Schema.Number,
+  },
+  ({ counter, runId }) =>
+    Workflow.step(
+      "relay",
+      { returns: Schema.Number },
+      Effect.gen(function* () {
+        let sent = 0;
+        while (!NodeFS.existsSync(`${counter}.stop`)) {
+          yield* Effect.exit(
+            Workflow.call("scripted.call", {
+              command: "workflows.signal",
+              input: { runId, wait: "later", value: sent, id: `${counter}-${sent}` },
+              who: "bot",
+              level: "full-access",
+            }),
+          );
+          if (sent === 0) yield* count(counter, "relaying");
+          sent++;
+        }
+        return sent;
+      }),
+    ),
+);
+
 export default Extension.make({
   activate: Effect.all(
     [
@@ -153,6 +184,7 @@ export default Extension.make({
       typed,
       loop,
       high,
+      relay,
       calling("call-low", "read-only"),
       calling("call-high", "full-access"),
     ],

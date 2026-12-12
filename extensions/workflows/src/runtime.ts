@@ -23,10 +23,15 @@ import * as WorkflowStore from "@unblock/orchestration/workflows/WorkflowStore";
 import * as NodeSqliteClient from "@unblock/orchestration-shared/nodeSqliteClient";
 import type { Calls } from "@unblock/sdk";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
+import * as Latch from "effect/Latch";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
+import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Migrator from "effect/sql/Migrator";
@@ -95,6 +100,15 @@ export type Built =
   | { readonly descriptor: Workflow.Descriptor; readonly definition: Upstream.WorkflowDefinition }
   | { readonly descriptor: Workflow.Descriptor; readonly error: string };
 
+const DRAIN = Duration.seconds(5);
+const SHUTDOWN = Duration.seconds(15);
+
+export class EngineRestarted extends Schema.TaggedError<EngineRestarted>()("EngineRestarted", {}) {
+  override get message() {
+    return "The workflow engine restarted while this was going on. Try again.";
+  }
+}
+
 const describe = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /**
@@ -159,15 +173,18 @@ export const make = Effect.fnUntraced(function* (options: Options) {
       Layer.provide(NodeCrypto.layer),
     );
 
-  let active:
-    | { readonly scope: Scope.Closeable; readonly workflows: Workflows.Workflows["Service"] }
-    | undefined;
+  interface Active {
+    readonly scope: Scope.Closeable;
+    readonly workflows: Workflows.Workflows["Service"];
+    readonly closing: Deferred.Deferred<void>;
+  }
+  let active: Active | undefined;
   let inUse = 0;
+  const idle = yield* Latch.make(true);
   const transitions = yield* Semaphore.make(1);
 
   const registered = () => built.flatMap((each) => ("definition" in each ? [each.definition] : []));
 
-  /** Whether some run of a registered workflow can go on by itself. */
   const needsEngine = Effect.gen(function* () {
     const tags = new Set(registered().map(Upstream.engineTag));
     const resting = new Set(
@@ -186,22 +203,27 @@ export const make = Effect.fnUntraced(function* (options: Options) {
 
   const close = Effect.gen(function* () {
     if (active === undefined) return;
-    const closing = active.scope;
+    const closing = active;
     active = undefined;
-    yield* Scope.close(closing, Exit.void);
+    yield* idle.await.pipe(Effect.timeoutOption(DRAIN), Effect.asVoid);
+    yield* Deferred.succeed(closing.closing, undefined);
+    yield* Scope.close(closing.scope, Exit.void);
     yield* Effect.logDebug("Stopped the workflow engine");
   });
 
   const open = Effect.gen(function* () {
-    if (active !== undefined) return active.workflows;
+    if (active !== undefined) return active;
     const engineScope = yield* Scope.make();
     const context = yield* Effect.orDie(Layer.buildWithScope(engineOf(registered()), engineScope));
-    active = { scope: engineScope, workflows: Context.get(context, Workflows.Workflows) };
+    active = {
+      scope: engineScope,
+      workflows: Context.get(context, Workflows.Workflows),
+      closing: yield* Deferred.make<void>(),
+    };
     yield* Effect.logDebug("Started the workflow engine");
-    return active.workflows;
+    return active;
   });
 
-  /** Closes the engine once nothing is using it and no run needs it. */
   const settle = transitions.withPermit(
     Effect.gen(function* () {
       if (active === undefined || inUse > 0) return;
@@ -209,52 +231,77 @@ export const make = Effect.fnUntraced(function* (options: Options) {
     }),
   );
 
-  /** Runs `use` on the running engine, starting it first. */
-  const withEngine = <A, E>(
+  const leave = Effect.suspend(() => {
+    inUse--;
+    if (inUse === 0) idle.openUnsafe();
+    return Effect.asVoid(Effect.forkIn(settle, scope));
+  });
+
+  const using = <A, E>(
+    starting: boolean,
     use: (workflows: Workflows.Workflows["Service"]) => Effect.Effect<A, E>,
-  ) =>
-    Effect.acquireUseRelease(
-      transitions.withPermit(
-        Effect.tap(open, () =>
-          Effect.sync(() => {
-            inUse++;
-          }),
+    otherwise: Effect.Effect<A, E>,
+  ): Effect.Effect<A, E | EngineRestarted> =>
+    Effect.uninterruptibleMask((restore) => {
+      let counted = false;
+      const enter = transitions.withPermit(
+        Effect.gen(function* () {
+          const engine = starting ? yield* open : active;
+          if (engine === undefined) return undefined;
+          inUse++;
+          counted = true;
+          idle.closeUnsafe();
+          return engine;
+        }),
+      );
+      return restore(enter).pipe(
+        Effect.flatMap((engine) =>
+          engine === undefined
+            ? restore(otherwise)
+            : restore(
+                Effect.raceFirst(
+                  use(engine.workflows),
+                  Effect.andThen(
+                    Deferred.await(engine.closing),
+                    Effect.fail(new EngineRestarted()),
+                  ),
+                ),
+              ),
+        ),
+        Effect.ensuring(Effect.suspend(() => (counted ? leave : Effect.void))),
+      );
+    });
+
+  const withEngine = <A, E>(use: (workflows: Workflows.Workflows["Service"]) => Effect.Effect<A, E>) =>
+    using(true, use, Effect.die(new Error("The workflow engine did not start.")));
+
+  const reading = <A, E>(use: (workflows: Workflows.Workflows["Service"]) => Effect.Effect<A, E>) =>
+    using(
+      false,
+      use,
+      Effect.scoped(
+        Effect.flatMap(Effect.orDie(Layer.build(engineOf([]))), (context) =>
+          use(Context.get(context, Workflows.Workflows)),
         ),
       ),
-      use,
-      () =>
-        Effect.andThen(
-          Effect.sync(() => {
-            inUse--;
-          }),
-          settle,
-        ),
     );
 
-  /** Runs `use` on the running engine, or on one that only reads while none is. */
-  const reading = <A, E>(use: (workflows: Workflows.Workflows["Service"]) => Effect.Effect<A, E>) =>
-    Effect.suspend(() =>
-      active !== undefined
-        ? use(active.workflows)
-        : Effect.scoped(
-            Effect.flatMap(Effect.orDie(Layer.build(engineOf([]))), (context) =>
-              use(Context.get(context, Workflows.Workflows)),
-            ),
-          ),
-    );
-
-  /** Registers what the space extensions define now, restarting a running engine with it. */
   const define = (contributions: ReadonlyArray<Defined>) =>
     transitions.withPermit(
       Effect.gen(function* () {
         defined = contributions;
         built = defined.map(build);
-        if (active !== undefined) yield* close;
+        yield* close;
         if (yield* needsEngine) yield* open;
       }),
     );
 
-  yield* Effect.addFinalizer(() => transitions.withPermit(close));
+  yield* Effect.addFinalizer(() =>
+    Effect.forkDetach(transitions.withPermit(close)).pipe(
+      Effect.flatMap((closing) => Fiber.await(closing).pipe(Effect.timeoutOption(SHUTDOWN))),
+      Effect.asVoid,
+    ),
+  );
 
   yield* PubSub.subscribe(store.changes).pipe(
     Effect.flatMap((changes) =>

@@ -77,9 +77,11 @@ const stopKernel = async () => {
   const stopped = NodeChildProcess.spawnSync(process.execPath, [MAIN, "stop"], {
     env: { ...process.env, UNBLOCK_HOME: home, UNBLOCK_MACHINE: "" },
     encoding: "utf8",
+    timeout: 60_000,
   });
-  expect(stopped.status).toBe(0);
+  if (stopped.status !== 0) kernel.kill("SIGKILL");
   await exited;
+  expect(stopped.status, stopped.stderr).toBe(0);
 };
 
 const run = <A, E>(effect: Effect.Effect<A, E, KernelClient.KernelClient | Scope.Scope>) =>
@@ -223,6 +225,7 @@ describe("workflows", () => {
       ["flaky", "auto-accept-edits"],
       ["high", "full-access"],
       ["loop", "read-only"],
+      ["relay", "full-access"],
       ["steps", "auto-accept-edits"],
       ["typed", "auto-accept-edits"],
     ]);
@@ -463,6 +466,50 @@ describe("workflows", () => {
       expect(result.retired).toMatchObject({ status: "waiting", retired: true });
       expect(result.done.result).toBe("back then second");
       expect(countOf("unloaded")).toEqual(["first", "second"]);
+    },
+  );
+
+  it(
+    "restarts the engine under runs that call into it, and un stop returns while they do",
+    { timeout: 240_000 },
+    async () => {
+      const { target, relays } = await run(
+        Effect.gen(function* () {
+          const target = yield* start("steps", { counter: counted("relay-target") });
+          yield* untilRun(target, (each) => each.detail === "go");
+          const relaying = logged("scripted.call");
+          const relays = yield* Effect.all(
+            [0, 1, 2].map((index) =>
+              start("relay", { counter: counted(`relay-${index}`), runId: target }),
+            ),
+          );
+          yield* Effect.promise(() => relaying);
+          const parked = NodePath.join(home, "parked-relay");
+          NodeFS.renameSync(space("workflow-fixture"), parked);
+          yield* until((all) => !all.has("workflow-fixture"));
+          NodeFS.rmSync(parked, { recursive: true, force: true });
+          const again = logged("scripted.call");
+          install("workflow-fixture");
+          yield* ready;
+          yield* Effect.promise(() => again);
+          return { target, relays };
+        }),
+      );
+
+      await stopKernel();
+      await startKernel();
+      const ended = await run(
+        Effect.gen(function* () {
+          yield* ready;
+          for (const index of [0, 1, 2]) NodeFS.writeFileSync(`${counted(`relay-${index}`)}.stop`, "");
+          const done = yield* Effect.all(
+            relays.map((runId) => untilRun(runId, (each) => each.status === "completed")),
+          );
+          yield* invoke("workflows.cancel", { runId: target });
+          return done;
+        }),
+      );
+      expect(ended.map((each) => each.status)).toEqual(["completed", "completed", "completed"]);
     },
   );
 
