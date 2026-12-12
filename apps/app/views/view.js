@@ -6,9 +6,9 @@ const type = {
   card: { size: 14, lineHeight: 18, weight: 500, color: "text-strong" },
   control: { size: 13, lineHeight: 16, weight: 400, color: "text-weak" },
   reference: { size: 12, lineHeight: 16, weight: 400, mono: true, color: "text-weaker" },
-  body: { size: 14, lineHeight: 18, weight: 400, color: "text-weak" },
+  body: { size: 14, lineHeight: 22, weight: 400, color: "text-weak" },
   section: { size: 12, lineHeight: 16, weight: 500, color: "text-weaker" },
-  meta: { size: 11, lineHeight: 14, weight: 400, color: "text-weaker" },
+  meta: { size: 12, lineHeight: 16, weight: 400, color: "text-weaker" },
 };
 
 function label(content, style = "body", props = {}) {
@@ -21,26 +21,42 @@ function icon(name, color = "icon-base", size = 16) {
 
 function face(key, pin, corner, fill) {
   return [
-    fill ? ui.box({ pin, radius: corner, fill, shadow: "raised" }) : null,
+    fill
+      ? ui.motion(
+          {
+            key: "selection-" + key,
+            pin,
+            radius: corner,
+            fill,
+            shadow: "raised",
+            enter: "fade spring:0.12",
+            exit: "none",
+          },
+          [],
+        )
+      : null,
     ui.box({
       key: "highlight-" + key,
       pin,
       radius: corner,
       fill: "surface-hover",
       revealOnHover: true,
-      hoverTransition: "instant",
+      hoverTransition: 0.075,
     }),
   ];
 }
 
 function item(key, title, selected, onPress, children, options = {}) {
-  const { inset = 0, onHover, height = 32, top = 1, bottom = 1, gap = 10 } = options;
+  const { inset = 0, onHover, height = 32, top = 1, bottom = 1 } = options;
   return ui.row(
     {
       key,
       selected,
+      focusable: true,
+      press: "surface-press",
+      radius: radius.lg,
       hoverGroup: true,
-      hoverTransition: "instant",
+      hoverTransition: 0.075,
       label: title,
       role: "button",
       onPress,
@@ -53,7 +69,7 @@ function item(key, title, selected, onPress, children, options = {}) {
       pb: bottom,
       shrink: false,
       px: 10,
-      gap,
+      gap: 10,
       align: "center",
     },
     [
@@ -68,14 +84,20 @@ function item(key, title, selected, onPress, children, options = {}) {
   );
 }
 
-function button({ key, title, symbol, primary = false, selected = false, onPress, reduced }) {
+function action(onPress) {
+  return onPress
+    ? { onPress, focusable: true, hoverTransition: 0.1, pressScale: 0.97 }
+    : { disabled: true };
+}
+
+function button({ key, title, symbol, primary = false, selected = false, onPress }) {
   return ui.row(
     {
       key,
       role: "button",
       label: title,
       selected,
-      onPress,
+      ...action(onPress),
       center: true,
       ...(symbol ? { w: 28 } : { px: 12 }),
       shadow: "raised",
@@ -83,9 +105,7 @@ function button({ key, title, symbol, primary = false, selected = false, onPress
       radius: radius.lg,
       fill: primary ? "surface-inverse" : "surface-hover",
       hover: primary ? "surface-inverse-hover" : "surface-2",
-      ...(primary ? {} : { press: "surface-press" }),
-      hoverTransition: reduced ? "instant" : 0.1,
-      pressScale: reduced ? 1 : 0.97,
+      press: primary ? "surface-inverse-hover" : "surface-press",
     },
     [
       symbol
@@ -98,13 +118,13 @@ function button({ key, title, symbol, primary = false, selected = false, onPress
   );
 }
 
-function iconButton({ key, title, symbol, onPress, color = "icon-weak", size = 28 }) {
+function iconButton({ key, title, symbol, onPress, color = "icon-base", size = 28 }) {
   return ui.row(
     {
       key,
       role: "button",
       label: title,
-      onPress,
+      ...action(onPress),
       w: size,
       h: size,
       center: true,
@@ -112,7 +132,6 @@ function iconButton({ key, title, symbol, onPress, color = "icon-weak", size = 2
       radius: size < 28 ? radius.md : radius.lg,
       hover: "surface-hover",
       press: "surface-press",
-      hoverTransition: "instant",
     },
     [icon(symbol, color, size < 28 ? 14 : 16)],
   );
@@ -121,7 +140,7 @@ function iconButton({ key, title, symbol, onPress, color = "icon-weak", size = 2
 function disclosureEnd(count, open) {
   return ui.row({ align: "center", gap: 6, shrink: false }, [
     label(String(count), "meta"),
-    icon(open ? "down" : "right", "icon-weak", 10),
+    ui.motion({ w: 10, h: 10, rotate: open ? 90 : 0 }, [icon("right", "icon-weak", 10)]),
   ]);
 }
 
@@ -131,8 +150,12 @@ function disclosure(key, title, count, open, onPress, leading) {
     title,
     false,
     onPress,
-    [leading, label(title, "section", { grow: 1, truncate: true }), disclosureEnd(count, open)],
-    { height: 26, gap: 6 },
+    [
+      lead(leading),
+      label(title, "section", { grow: 1, truncate: true }),
+      disclosureEnd(count, open),
+    ],
+    { height: 26 },
   );
 }
 
@@ -150,8 +173,11 @@ function segments(options, value, onChange) {
           h: 28,
           px: 13,
           center: true,
+          focusable: true,
+          radius: radius.md,
+          press: "surface-press",
           hoverGroup: true,
-          hoverTransition: "instant",
+          hoverTransition: 0.075,
           onPress() {
             onChange(key);
           },
@@ -274,7 +300,8 @@ function tile(project, size = 20) {
             /\P{M}\p{M}*/u,
           )[0],
           {
-            ...(size <= 16 ? { size: 9, lineHeight: 12 } : { size: 10, lineHeight: 12 }),
+            size: 10,
+            lineHeight: 12,
             weight: 700,
             color: "avatar-text",
           },
@@ -318,6 +345,7 @@ module.exports = {
   radius,
   button,
   iconButton,
+  motion: ui.motion,
   row: ui.row,
   col: ui.col,
   box: ui.box,

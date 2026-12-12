@@ -8,8 +8,8 @@ let layout = "by-status";
 function sample(title, children) {
   return ui.col({ w: "full", gap: 12, shrink: false }, [label(title, "section"), ...children]);
 }
-function strip(children) {
-  return ui.row({ w: "full", align: "center", gap: 18 }, children);
+function strip(children, gap = 16) {
+  return ui.row({ w: "full", align: "center", gap }, children);
 }
 
 module.exports = {
@@ -22,17 +22,12 @@ module.exports = {
       showSidebar = !showSidebar;
     }
     const { sidebar, overlay } = showSidebar
-      ? sidebarView.render(
-          snapshot,
-          layout,
-          selection,
-          (id) => {
-            selection = id;
-          },
-          { ...chrome, onToggle: toggleSidebar, reducedMotion: view.reducedMotion },
-        )
+      ? sidebarView.render(snapshot, layout, selection, (id) => {
+          selection = id;
+        })
       : {};
     const project = current && snapshot.projects.find((p) => p.id === current.projectId);
+    const toggleLeft = chrome.titlebarInset ? chrome.titlebarInset + 8 : 14;
     const header = ui.row(
       {
         key: "page-header",
@@ -41,32 +36,24 @@ module.exports = {
         shrink: false,
         align: "center",
         gap: 8,
-        pl: showSidebar ? 20 : chrome.titlebarInset || 12,
+        pl: showSidebar ? 20 : toggleLeft + 28,
         pr: 12,
       },
       [
-        showSidebar
-          ? null
-          : ui.iconButton({
-              key: "toggle",
-              title: "Show sidebar",
-              symbol: "sidebar",
-              onPress: toggleSidebar,
-            }),
         current
           ? ui.slot({
               name: "thread.header",
               id: "header-" + current.threadId,
               input: { thread: current, project },
             })
-          : ui.row({ grow: 1, align: "center", gap: 8 }, [
+          : ui.row({ enter: "none", exit: "none", grow: 1, align: "center", gap: 8 }, [
               icon(selection.toLowerCase(), "icon-base"),
               label(selection, "card"),
             ]),
       ],
     );
     const gallery = ui.col(
-      { key: "gallery", w: "full", grow: 1, minH: 0, pad: 32, gap: 26, scrollY: true },
+      { key: "gallery", w: "full", grow: 1, minH: 0, pad: 32, gap: 24, scrollY: true },
       [
         strip([
           label("Sidebar components", "title", { grow: 1 }),
@@ -108,6 +95,7 @@ module.exports = {
                 label(name, "meta"),
               ]),
             ),
+            8,
           ),
         ]),
         sample("Icons", [
@@ -132,36 +120,39 @@ module.exports = {
         ]),
         sample("Thread states", [
           strip([
-            icon("attention", "status-warning", 13),
-            label("Needs you"),
-            icon("working", "text-interactive", 13),
-            label("Working"),
-            icon("snoozed"),
-            label("Snoozed"),
-            icon("settled"),
-            label("Settled"),
+            ui.row({ align: "center", gap: 8 }, [
+              icon("attention", "status-warning", 13),
+              label("Needs you"),
+            ]),
+            ui.row({ align: "center", gap: 8 }, [
+              icon("working", "text-interactive", 13),
+              label("Working"),
+            ]),
+            ui.row({ align: "center", gap: 8 }, [icon("snoozed"), label("Snoozed")]),
+            ui.row({ align: "center", gap: 8 }, [icon("settled"), label("Settled")]),
           ]),
         ]),
         sample("Buttons", [
-          strip([
-            button({
-              key: "expand",
-              title: "Expand all sections",
-              primary: true,
-              onPress() {
-                sidebarView.expandAll(true);
-              },
-              reduced: view.reducedMotion,
-            }),
-            button({
-              key: "collapse",
-              title: "Collapse all sections",
-              onPress() {
-                sidebarView.expandAll(false);
-              },
-              reduced: view.reducedMotion,
-            }),
-          ]),
+          strip(
+            [
+              button({
+                key: "expand",
+                title: "Expand all sections",
+                primary: true,
+                onPress() {
+                  sidebarView.expandAll(true);
+                },
+              }),
+              button({
+                key: "collapse",
+                title: "Collapse all sections",
+                onPress() {
+                  sidebarView.expandAll(false);
+                },
+              }),
+            ],
+            8,
+          ),
         ]),
         sample("Selection", [
           ui.row(
@@ -179,6 +170,8 @@ module.exports = {
               current ? ui.providerIcon(current, providers) : icon(selection.toLowerCase()),
               label(current ? current.title : selection, "body", {
                 key: "selected-" + selection,
+                enter: "none",
+                exit: "none",
                 color: "text-strong",
                 grow: 1,
                 truncate: true,
@@ -192,8 +185,9 @@ module.exports = {
       { w: "full", h: "full", fill: "bg-weak", py: 8, pr: 8, pl: showSidebar ? 0 : 8 },
       [
         sidebar,
-        ui.col(
+        ui.motion(
           {
+            moveFrame: true,
             key: "page",
             grow: 1,
             minW: 0,
@@ -204,6 +198,14 @@ module.exports = {
           },
           [header, ui.box({ w: "full", h: 1, shrink: false, fill: "border-weak" }), gallery],
         ),
+        ui.row({ pin: { left: toggleLeft, top: 18 } }, [
+          ui.iconButton({
+            key: "toggle",
+            title: showSidebar ? "Hide sidebar" : "Show sidebar",
+            symbol: "sidebar",
+            onPress: toggleSidebar,
+          }),
+        ]),
         overlay,
       ],
     );

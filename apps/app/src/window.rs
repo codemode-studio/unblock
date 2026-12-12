@@ -51,11 +51,11 @@ impl Window {
             };
             match args.string("name") {
                 Some("sidebar.thread-row") => {
-                    Ok(renderer.draw("render", key, &[input, providers.clone()]))
+                    Ok(renderer.slot("render", key, &[input, providers.clone()]))
                 }
-                Some("thread.header") => Ok(renderer.draw("header", key, &[input])),
+                Some("thread.header") => Ok(renderer.slot("header", key, &[input])),
                 Some("sidebar.thread-preview") => {
-                    Ok(renderer.draw("preview", key, &[input, machine.clone(), providers.clone()]))
+                    Ok(renderer.slot("preview", key, &[input, machine.clone(), providers.clone()]))
                 }
                 _ => Err("Unknown slot".into()),
             }
@@ -75,6 +75,11 @@ impl Window {
 }
 
 fn view(state: &Window, cx: &mut Cx<Window>) -> El {
+    cx.focus_ring(
+        1.5,
+        -1.,
+        rune::color::hex(&Theme::fixture().colors["border-focus"]).unwrap(),
+    );
     let reduced = cx.is_reduced_motion();
     let inset = cx.titlebar_inset();
     state.shell.script.set_reduced_motion(reduced);
@@ -116,7 +121,13 @@ pub fn spec() -> AppSpec<Window> {
     let fonts = &Theme::fixture().fonts;
     spec.families = (&fonts["sans"], &fonts["mono"]);
     spec.min_size = Some((820., 480.));
-    spec.poll = Some(|s, t, tx| s.shell.script.poll(t, tx) | s.rows.script.poll(t, tx));
+    spec.poll = Some(|s, t, tx| {
+        let changed = s.shell.script.poll(t, tx) | s.rows.script.poll(t, tx);
+        if changed {
+            tx.animated();
+        }
+        changed
+    });
     spec.setup = Some(|s, w| {
         s.shell.script.set_waker(w.clone());
         s.rows.script.set_waker(w);
@@ -375,26 +386,33 @@ mod tests {
                         );
                     }
                 }
-                let rows: Vec<_> = elements
-                    .iter()
-                    .filter(|e| {
-                        e.role == "button"
-                            && e.path.starts_with(&inside)
-                            && e.key
-                                .as_deref()
-                                .is_some_and(|k| k.starts_with("thread-") || k.contains("-group-"))
-                    })
-                    .collect();
-                if let Some(first) = rows
-                    .iter()
-                    .find(|e| e.key.as_deref().is_some_and(|k| k.starts_with("thread-")))
-                {
-                    let expected = icon_and_title(&elements, first);
-                    for row in &rows {
+                let mut previous = None;
+                for row in elements.iter().filter(|e| {
+                    e.role == "button" && e.path.starts_with(&inside) && e.rect[2] == 260.
+                }) {
+                    if row.path.contains("/projects/") {
+                        if let Some(end) = previous {
+                            prop_assert_eq!(end, row.rect[1], "gap before {}", row.path);
+                        }
+                        previous = Some(row.rect[1] + row.rect[3]);
+                    }
+                    let prefix = format!("{}/", row.path);
+                    let title = elements
+                        .iter()
+                        .find(|e| {
+                            e.path.starts_with(&prefix) && e.text == row.label && e.rect[2] > 22.
+                        })
+                        .unwrap();
+                    prop_assert_eq!(title.rect[0], left + 52., "title in {}", row.path);
+                    if row.key.as_deref().is_some_and(|k| {
+                        k.starts_with("thread-")
+                            || k.contains("-group-")
+                            || k.starts_with("project-")
+                    }) {
                         prop_assert_eq!(
                             icon_and_title(&elements, row),
-                            expected,
-                            "{layout} {} (icon center, title start)",
+                            (left + 31., left + 52.),
+                            "columns in {}",
                             row.path
                         );
                     }

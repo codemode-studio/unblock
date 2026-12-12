@@ -1,5 +1,6 @@
 const {
   anchored,
+  motion,
   box,
   button,
   iconButton,
@@ -96,14 +97,21 @@ function buckets(entries, key) {
 const cardStyle = {
   w: "full",
   shrink: false,
-  py: 2,
-  radius: radius.xl,
+  pb: 2,
+  radius: radius.panel,
   fill: "bg-base",
   border: "border-base",
   borderWidth: 0.5,
 };
 
-function card(key, threads, selection, renderThread, flat = false) {
+function reveal(key, children, gap = 0) {
+  return motion(
+    { key: "rows-" + key, w: "full", shrink: false, gap, enter: "fade spring:0.14", exit: "none" },
+    children,
+  );
+}
+
+function card(key, threads, selection, renderThread, flat, last) {
   const title = threads[0].group.name;
   const needsYou = threads.some((t) => t.needsYou);
   const working = threads.some((t) => t.working);
@@ -126,17 +134,20 @@ function card(key, threads, selection, renderThread, flat = false) {
       disclosureEnd(threads.length, open),
     ],
     flat
-      ? { inset: groupInset, top: 0, bottom: 0 }
+      ? { inset: groupInset, top: 0, bottom: !open && last ? 3 : 0 }
       : { inset: groupInset, top: 3, bottom: open ? 0 : 3 },
   );
   const members = open
-    ? threads.map((t, index) => renderThread(t, !flat && index === threads.length - 1))
-    : [];
-  if (flat) return [header, ...members];
-  return [col({ ...cardStyle, key: "card-" + key }, [header, ...members])];
+    ? reveal(
+        key,
+        threads.map((t, index) => renderThread(t, (!flat || last) && index === threads.length - 1)),
+      )
+    : null;
+  if (flat) return [header, members];
+  return [col({ ...cardStyle, pt: 2, key: "card-" + key }, [header, members])];
 }
 
-function render(snapshot, layout, selection, select, chrome) {
+function render(snapshot, layout, selection, select) {
   let overlay;
   const projects = new Map(snapshot.projects.map((project) => [project.id, project]));
   const rows = ordered(snapshot.rows);
@@ -152,13 +163,23 @@ function render(snapshot, layout, selection, select, chrome) {
       byProject,
     };
 
-    if (preview === t.threadId && hovered === preview) {
+    if (preview === t.threadId) {
       overlay = anchored({ anchor: t.threadId, side: "right", gap: 4 }, [
-        slot({
-          name: "sidebar.thread-preview",
-          id: "preview-" + t.threadId,
-          input,
-        }),
+        motion(
+          {
+            key: "thread-preview",
+            origin: { x: 0, y: 0.5 },
+            enter: "fade scale:0.98 spring:0.16",
+            exit: "fade scale:0.99 spring:0.11",
+          },
+          [
+            slot({
+              name: "sidebar.thread-preview",
+              id: "preview-" + t.threadId,
+              input,
+            }),
+          ],
+        ),
       ]);
     }
     return item(
@@ -180,11 +201,12 @@ function render(snapshot, layout, selection, select, chrome) {
   function list(entries, scope, inProject = false) {
     const groups = buckets(entries, (t) => (t.group ? "group-" + t.group.id : "row-" + t.threadId));
     const result = [];
+    let remaining = groups.size;
     groups.forEach((members, key) => {
+      const last = --remaining === 0 && inProject;
       if (members[0].group) {
-        const inside = (t, last) => thread(t, inProject ? false : last, true);
-        result.push(...card(scope + "-" + key, members, selection, inside, inProject));
-      } else result.push(thread(members[0], false, inProject));
+        result.push(...card(scope + "-" + key, members, selection, thread, inProject, last));
+      } else result.push(thread(members[0], last, inProject));
     });
     return result;
   }
@@ -200,7 +222,7 @@ function render(snapshot, layout, selection, select, chrome) {
       : working
         ? icon("working", "text-interactive", 11)
         : null;
-    const trailing = row({ w: 46, h: 22, shrink: false, align: "center", justify: "end" }, [
+    const trailing = row({ w: 44, h: 22, shrink: false, align: "center", justify: "end" }, [
       hideOnHover([
         row({ align: "center", gap: 6 }, [urgent, label(String(entries.length), "meta")]),
       ]),
@@ -209,7 +231,7 @@ function render(snapshot, layout, selection, select, chrome) {
           pin: { left: 0, right: 0, top: 0, bottom: 0 },
           align: "center",
           justify: "end",
-          gap: 2,
+          hoverTransition: 0.075,
           revealOnHover: true,
         },
         [
@@ -237,13 +259,11 @@ function render(snapshot, layout, selection, select, chrome) {
         }),
         trailing,
       ],
-      open ? { inset: groupInset, top: 3, bottom: 0 } : {},
+      open ? { inset: groupInset, top: 1, bottom: 0 } : {},
     );
-    if (!open) return head;
-    return col({ ...cardStyle, key: "card-" + key }, [
+    return col({ w: "full", shrink: false, ...(open ? cardStyle : {}), key: "card-" + key }, [
       head,
-      ...list(entries, key, true),
-      box({ h: 3, shrink: false }),
+      open ? reveal(key, list(entries, key, true)) : null,
     ]);
   }
 
@@ -252,7 +272,7 @@ function render(snapshot, layout, selection, select, chrome) {
     const open = isOpen(key, key !== "snoozed" && key !== "settled");
     return col({ key: "section-" + key, w: "full", gap: 2, shrink: false }, [
       disclosure(key, title, entries.length + extra, open, () => expanded.set(key, !open), leading),
-      ...(open ? list(entries, key) : []),
+      open ? reveal(key, list(entries, key), 2) : null,
     ]);
   }
 
@@ -276,7 +296,8 @@ function render(snapshot, layout, selection, select, chrome) {
     });
     main.push(
       col({ key: "projects", w: "full", gap: 2, shrink: false }, [
-        row({ w: "full", h: 26, shrink: false, align: "center", gap: 6, pl: 10, pr: 4 }, [
+        row({ w: "full", h: 26, shrink: false, align: "center", gap: 10, px: 10 }, [
+          lead(null),
           label("Projects", "section", { grow: 1 }),
           iconButton({ key: "add-project", title: "Add project", symbol: "plus", size: 22 }),
         ]),
@@ -293,17 +314,9 @@ function render(snapshot, layout, selection, select, chrome) {
         h: 48,
         shrink: false,
         align: "center",
-        gap: 8,
-        pl: chrome.titlebarInset > 0 ? chrome.titlebarInset - 2 : 4,
         pr: 6,
       },
       [
-        iconButton({
-          key: "toggle",
-          title: "Hide sidebar",
-          symbol: "sidebar",
-          onPress: chrome.onToggle,
-        }),
         box({ grow: 1 }),
         iconButton({ key: "search", title: "Search", symbol: "search" }),
         button({
@@ -311,7 +324,6 @@ function render(snapshot, layout, selection, select, chrome) {
           title: "New thread",
           symbol: "compose",
           primary: true,
-          reduced: chrome.reducedMotion,
         }),
       ],
     ),
@@ -356,7 +368,10 @@ function render(snapshot, layout, selection, select, chrome) {
       ]),
     ],
   );
-  const sidebar = col({ key: "sidebar", w: 280, h: "full", px: 10, pb: 2 }, [titlebar, body]);
+  const sidebar = motion(
+    { enter: "fade spring:0.18", exit: "none", key: "sidebar", w: 280, h: "full", px: 10, pb: 2 },
+    [titlebar, body],
+  );
   return { sidebar, overlay };
 }
 module.exports = { render, expandAll, dismissPreview };

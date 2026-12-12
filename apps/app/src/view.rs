@@ -1,11 +1,43 @@
 use crate::{icons, images, theme::Theme, window::Window};
-use rune::{Align, El, Shadow, Side, el};
+use rune::{Align, Anim, El, Shadow, Side, Spring, Transition, el};
 use rune_psychoscript::{Data, HostNode, Script, ScriptOptions, Sources};
 use std::{cell::RefCell, collections::HashMap, rc::Rc, time::Duration};
 
 pub struct View {
     pub script: Script,
-    drawings: RefCell<HashMap<String, El>>,
+    drawings: RefCell<HashMap<String, Drawing>>,
+}
+
+struct Drawing {
+    version: u64,
+    reduced: bool,
+    args: Vec<Data>,
+    node: El,
+}
+
+fn motion() -> HostNode {
+    HostNode::new("motion", |args| {
+        let children = std::mem::take(&mut args.children);
+        let move_frame = args.flag("moveFrame");
+        let child = if move_frame {
+            rune::col().children(children).instant_entrances()
+        } else {
+            rune::col().children(children.into_iter().map(El::instant_changes))
+        };
+        if args.reduced_motion() {
+            return Ok(child);
+        }
+        let child = child
+            .animated_changes()
+            .motion(Spring::new(0.16, 0.))
+            .transition(Transition::none());
+        Ok(if move_frame {
+            child
+        } else {
+            child.frame_motion(Anim::INSTANT)
+        })
+    })
+    .props(|p| p == "moveFrame")
 }
 
 fn anchored() -> HostNode {
@@ -98,6 +130,7 @@ impl View {
                 }
                 Some(layers)
             }))
+            .node(motion())
             .node(anchored())
             .node(window_drag())
             .node(image())
@@ -121,6 +154,18 @@ impl View {
         }
     }
 
+    pub fn slot(&self, entry: &str, key: &str, args: &[Data]) -> El {
+        let version = self.script.version();
+        if let Some(drawing) = self.drawings.borrow().get(key)
+            && drawing.version == version
+            && drawing.reduced == self.script.reduced_motion()
+            && drawing.args == args
+        {
+            return drawing.node.clone();
+        }
+        self.draw(entry, key, args)
+    }
+
     pub fn draw(&self, entry: &str, key: &str, args: &[Data]) -> El {
         let render = self.script.module().and_then(|module| {
             self.script
@@ -131,14 +176,24 @@ impl View {
             match self.script.try_render_fn::<Window>(true, &render, args) {
                 Ok(node) => {
                     let drawing = node.unwrap_or_else(el);
-                    self.drawings
-                        .borrow_mut()
-                        .insert(key.to_owned(), drawing.clone());
+                    self.drawings.borrow_mut().insert(
+                        key.to_owned(),
+                        Drawing {
+                            version: self.script.version(),
+                            reduced: self.script.reduced_motion(),
+                            args: args.to_vec(),
+                            node: drawing.clone(),
+                        },
+                    );
                     return drawing;
                 }
                 Err(err) => eprintln!("{key}: {}", err.message),
             }
         }
-        self.drawings.borrow().get(key).cloned().unwrap_or_else(el)
+        self.drawings
+            .borrow()
+            .get(key)
+            .map(|d| d.node.clone())
+            .unwrap_or_else(el)
     }
 }

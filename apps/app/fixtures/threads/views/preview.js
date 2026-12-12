@@ -22,11 +22,11 @@ module.exports = function preview(view, { thread, project }, machine, providers)
       pb: 12,
       gap: 12,
       fill: "surface-floating",
-      radius: radius.xl,
+      radius: radius.panel,
       shadow: "floating",
     },
     [
-      label(thread.title, "card", { w: "full" }),
+      label(thread.title, "card", { w: "full", truncate: true }),
       col({ w: "full", gap: 9 }, [
         detail(tile(project, 16), project.title),
         detail(icon("machines", "icon-weak"), machine.name),
