@@ -3567,17 +3567,61 @@ Waiting on a spike:
    waiting in the timeline (`TimelinePendingApprovalRow.tsx`). The spike also
    says where the composer's editor comes from.
 
-Waiting on the user, about kernel links:
+Waiting on the owner:
 
-1. **Where links may work.** `threads.linkFolders` is empty by default and set
-   per machine rather than per link. The recommendation is both: empty
-   means linking alone grants no place to work, and a per-link list waits
-   until two links on one machine need different folders.
-2. **Agents' shells reach the kernel's socket and home as the user.** Links
-   below full access are capped at `auto-accept-edits` and `un` in a thread's
-   shell acts as that thread, but neither isolates an agent. The
-   recommendation is to isolate the agent from the socket and the home
-   across all of a provider's tools, in a later slice.
+1. **A run against real GitHub, and one against a real ACP agent.** Nothing
+   has reached GitHub or started an ACP agent's own program. Each needs the
+   owner's word, and GitHub a repository he picks.
+2. **The root `LICENSE` and the trademark notice.** MIT is decided (see
+   Decisions); who holds the copyright is the owner's to write.
+3. **The repository's folder and the Paper file are still named ADE.**
+   Renaming the folder moves every session's and worktree's path, so it
+   waits for a moment when nothing runs there.
+
+Decided for the owner on 2026-12-12, at his request. Each follows a rule he
+already gave: nothing of his starts or is lost unasked, a wrong account is
+worse than a refusal, agents and people get the same commands, and the least
+that works is built first. Each is his to overturn:
+
+- **ACP agents stay off until listed in `agent-acp.enabled`.** Turning every
+  found agent on would start up to eleven of the user's programs at each
+  start to see which answer. One that is off is still listed, from a PATH
+  lookup alone.
+- **Reading a project needs only read access.** `projects.list`, `get`,
+  `listEntries`, `searchEntries` and `readFile` take the level `git.diff` and
+  `git.fileContents` take: whoever reads a diff already reads the file.
+  Writing a file keeps the level that starts a thread.
+- **A thread's agent is held to its own thread's folder for `git` too,** as
+  it already is for a project's files. It reads another thread's work with
+  `threads.diff`.
+- **`projects.remove` refuses while the project has threads, with no force.**
+  Deleting a thread removes its worktree and branch, so a force would discard
+  many threads' work in one call. The user settles or deletes the threads
+  first.
+- **A chosen login that its host's command has not signed in fails,** naming
+  what to run, and never falls back to another account.
+- **A host two extensions claim is served by neither,** until one is turned
+  off. Picking one silently would pick whose token is sent.
+- **Opening a pull request refuses when the repository's remotes disagree
+  with its identity,** rather than guessing which remote is the base.
+- **An agent working in the project folder itself opens a pull request from
+  whatever branch is checked out there,** as a person would.
+- **Nothing prunes a thread's events.** They are the conversation. Storage
+  cleanup comes with the upstream workers the host does not run yet, and
+  only for what a thread no longer shows.
+- **`threads.linkFolders` stays one list per machine,** empty by default, so
+  linking alone grants no place to work. A list per link waits until two
+  links on one machine need different folders.
+- **Agents' shells still reach the kernel's socket and the home as the
+  user.** Isolating an agent across all of a provider's tools is a slice of
+  its own, after the features T3 Code has are matched.
+- **The terminal's daemon is OpenCode's published `@opencode/pty` binary,** a
+  dependency per platform, not a Rust build in this repository: building it
+  needs Zig and fetches Ghostty's source.
+- **A thread's agent finds most tools by searching.** The tool list it is
+  given holds the thread commands and a search tool; the rest are found and
+  called through it, so an extension's commands cost an agent nothing until
+  it asks.
 
 Waiting on the user, about moving threads (each answered for now as
 recommended):
