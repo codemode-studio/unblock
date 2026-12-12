@@ -185,6 +185,11 @@
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
+      "upstream": "apps/server/src/codexModelOptions.ts",
+      "local": "src/codexModelOptions.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
       "upstream": "apps/server/src/git/GitWorkflowService.test.ts",
       "local": "src/git/GitWorkflowService.test.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
@@ -286,6 +291,22 @@
       "upstream": "apps/server/src/orchestration-v2/Adapters/ClaudeTaskOutputTail.ts",
       "local": "src/orchestration-v2/Adapters/ClaudeTaskOutputTail.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.test.ts",
+      "local": "src/orchestration-v2/Adapters/CodexAdapterV2.test.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282",
+      "patch": "This build's provider compatibility is a stand-in that refuses no version, so the test of a broken Codex version is dropped; and our orchestration instructions are one Unblock section, so the context test looks for it instead of upstream's delegate tool."
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.testkit.ts",
+      "local": "src/orchestration-v2/Adapters/CodexAdapterV2.testkit.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts",
+      "local": "src/orchestration-v2/Adapters/CodexAdapterV2.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
       "upstream": "apps/server/src/orchestration-v2/Adapters/ProviderTextDeltaCoalescer.ts",
@@ -1014,6 +1035,11 @@
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
+      "upstream": "apps/server/src/orchestration-v2/testkit/CodexReplayFixtures.integration.test.ts",
+      "local": "src/orchestration-v2/testkit/CodexReplayFixtures.integration.test.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
       "upstream": "apps/server/src/orchestration-v2/testkit/CommandOutputRecorder.ts",
       "local": "src/orchestration-v2/testkit/CommandOutputRecorder.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
@@ -1341,6 +1367,11 @@
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/codex_model_reroute/codex_transcript.ndjson",
+      "local": "src/orchestration-v2/testkit/fixtures/codex_model_reroute/codex_transcript.ndjson",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
       "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/codex_model_reroute/output.ts",
       "local": "src/orchestration-v2/testkit/fixtures/codex_model_reroute/output.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
@@ -1349,6 +1380,11 @@
       "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/command_output_streaming/claude_transcript.ndjson",
       "local": "src/orchestration-v2/testkit/fixtures/command_output_streaming/claude_transcript.ndjson",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/command_output_streaming/codex_transcript.ndjson",
+      "local": "src/orchestration-v2/testkit/fixtures/command_output_streaming/codex_transcript.ndjson",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
       "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/command_output_streaming/input.ts",
@@ -1491,6 +1527,11 @@
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/message_steering/codex_transcript.ndjson",
+      "local": "src/orchestration-v2/testkit/fixtures/message_steering/codex_transcript.ndjson",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
       "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/message_steering/cursor_output.ts",
       "local": "src/orchestration-v2/testkit/fixtures/message_steering/cursor_output.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
@@ -1529,6 +1570,11 @@
       "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/multi_turn/codex_output.ts",
       "local": "src/orchestration-v2/testkit/fixtures/multi_turn/codex_output.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/multi_turn/codex_transcript.ndjson",
+      "local": "src/orchestration-v2/testkit/fixtures/multi_turn/codex_transcript.ndjson",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
       "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/multi_turn/input.ts",
@@ -1791,6 +1837,11 @@
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/plan_questions/codex_transcript.ndjson",
+      "local": "src/orchestration-v2/testkit/fixtures/plan_questions/codex_transcript.ndjson",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
       "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/plan_questions/input.ts",
       "local": "src/orchestration-v2/testkit/fixtures/plan_questions/input.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
@@ -1806,6 +1857,11 @@
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/proposed_plan/codex_transcript.ndjson",
+      "local": "src/orchestration-v2/testkit/fixtures/proposed_plan/codex_transcript.ndjson",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
       "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/proposed_plan/cursor_output.ts",
       "local": "src/orchestration-v2/testkit/fixtures/proposed_plan/cursor_output.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
@@ -1814,6 +1870,11 @@
       "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/proposed_plan/input.ts",
       "local": "src/orchestration-v2/testkit/fixtures/proposed_plan/input.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/provider_thread_resume/codex_transcript.ndjson",
+      "local": "src/orchestration-v2/testkit/fixtures/provider_thread_resume/codex_transcript.ndjson",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
       "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/provider_thread_resume/input.ts",
@@ -1846,6 +1907,11 @@
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/queued_turn/codex_transcript.ndjson",
+      "local": "src/orchestration-v2/testkit/fixtures/queued_turn/codex_transcript.ndjson",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
       "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/queued_turn/input.ts",
       "local": "src/orchestration-v2/testkit/fixtures/queued_turn/input.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
@@ -1869,6 +1935,11 @@
       "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/simple/codex_output.ts",
       "local": "src/orchestration-v2/testkit/fixtures/simple/codex_output.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/simple/codex_transcript.ndjson",
+      "local": "src/orchestration-v2/testkit/fixtures/simple/codex_transcript.ndjson",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
       "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/simple/input.ts",
@@ -1916,6 +1987,11 @@
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/subagent/codex_transcript.ndjson",
+      "local": "src/orchestration-v2/testkit/fixtures/subagent/codex_transcript.ndjson",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
       "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/subagent/cursor_output.ts",
       "local": "src/orchestration-v2/testkit/fixtures/subagent/cursor_output.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
@@ -1936,6 +2012,11 @@
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/subagent_continue/codex_transcript.ndjson",
+      "local": "src/orchestration-v2/testkit/fixtures/subagent_continue/codex_transcript.ndjson",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
       "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/subagent_continue/input.ts",
       "local": "src/orchestration-v2/testkit/fixtures/subagent_continue/input.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
@@ -1944,6 +2025,11 @@
       "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/subagent_v2/codex_output.ts",
       "local": "src/orchestration-v2/testkit/fixtures/subagent_v2/codex_output.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/subagent_v2/codex_transcript.ndjson",
+      "local": "src/orchestration-v2/testkit/fixtures/subagent_v2/codex_transcript.ndjson",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
       "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/subagent_v2/input.ts",
@@ -1961,6 +2047,11 @@
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/subagent_v2_approval/codex_transcript.ndjson",
+      "local": "src/orchestration-v2/testkit/fixtures/subagent_v2_approval/codex_transcript.ndjson",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
       "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/subagent_v2_approval/input.ts",
       "local": "src/orchestration-v2/testkit/fixtures/subagent_v2_approval/input.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
@@ -1971,9 +2062,19 @@
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/subagent_v2_nested/codex_transcript.ndjson",
+      "local": "src/orchestration-v2/testkit/fixtures/subagent_v2_nested/codex_transcript.ndjson",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
       "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/subagent_v2_nested_approval/codex_output.ts",
       "local": "src/orchestration-v2/testkit/fixtures/subagent_v2_nested_approval/codex_output.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/subagent_v2_nested_approval/codex_transcript.ndjson",
+      "local": "src/orchestration-v2/testkit/fixtures/subagent_v2_nested_approval/codex_transcript.ndjson",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
       "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/subagent_v2_nested_approval/input.ts",
@@ -1996,6 +2097,11 @@
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/thread_rollback/codex_transcript.ndjson",
+      "local": "src/orchestration-v2/testkit/fixtures/thread_rollback/codex_transcript.ndjson",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
       "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/thread_rollback/input.ts",
       "local": "src/orchestration-v2/testkit/fixtures/thread_rollback/input.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
@@ -2009,6 +2115,11 @@
       "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/thread_rollback_after_restart/codex_output.ts",
       "local": "src/orchestration-v2/testkit/fixtures/thread_rollback_after_restart/codex_output.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/thread_rollback_after_restart/codex_transcript.ndjson",
+      "local": "src/orchestration-v2/testkit/fixtures/thread_rollback_after_restart/codex_transcript.ndjson",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
       "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/thread_rollback_after_restart/input.ts",
@@ -2031,6 +2142,11 @@
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/thread_rollback_to_stopped_turn/codex_transcript.ndjson",
+      "local": "src/orchestration-v2/testkit/fixtures/thread_rollback_to_stopped_turn/codex_transcript.ndjson",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
       "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/thread_rollback_to_stopped_turn/input.ts",
       "local": "src/orchestration-v2/testkit/fixtures/thread_rollback_to_stopped_turn/input.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
@@ -2039,6 +2155,11 @@
       "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/todo_list/codex_output.ts",
       "local": "src/orchestration-v2/testkit/fixtures/todo_list/codex_output.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/todo_list/codex_transcript.ndjson",
+      "local": "src/orchestration-v2/testkit/fixtures/todo_list/codex_transcript.ndjson",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
       "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/todo_list/cursor_output.ts",
@@ -2101,6 +2222,11 @@
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/tool_call_read_only_on_request/codex_transcript.ndjson",
+      "local": "src/orchestration-v2/testkit/fixtures/tool_call_read_only_on_request/codex_transcript.ndjson",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
       "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/tool_call_read_only_on_request/fx_output.ts",
       "local": "src/orchestration-v2/testkit/fixtures/tool_call_read_only_on_request/fx_output.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
@@ -2128,7 +2254,13 @@
     {
       "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/tool_call_restricted_granular/codex_output.ts",
       "local": "src/orchestration-v2/testkit/fixtures/tool_call_restricted_granular/codex_output.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169",
+      "patch": "The recording names upstream's checkout folder, which our renames do not reach in recorded data, so the prompt's path is matched with any folder there."
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/tool_call_restricted_granular/codex_transcript.ndjson",
+      "local": "src/orchestration-v2/testkit/fixtures/tool_call_restricted_granular/codex_transcript.ndjson",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
       "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/tool_call_restricted_granular/input.ts",
@@ -2151,6 +2283,11 @@
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/tool_call_workspace_never/codex_transcript.ndjson",
+      "local": "src/orchestration-v2/testkit/fixtures/tool_call_workspace_never/codex_transcript.ndjson",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
       "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/tool_call_workspace_never/input.ts",
       "local": "src/orchestration-v2/testkit/fixtures/tool_call_workspace_never/input.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
@@ -2169,6 +2306,11 @@
       "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/turn_interrupt/codex_output.ts",
       "local": "src/orchestration-v2/testkit/fixtures/turn_interrupt/codex_output.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/turn_interrupt/codex_transcript.ndjson",
+      "local": "src/orchestration-v2/testkit/fixtures/turn_interrupt/codex_transcript.ndjson",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
       "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/turn_interrupt/input.ts",
@@ -2194,6 +2336,11 @@
       "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/turn_interrupt_mid_tool/codex_output.ts",
       "local": "src/orchestration-v2/testkit/fixtures/turn_interrupt_mid_tool/codex_output.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/turn_interrupt_mid_tool/codex_transcript.ndjson",
+      "local": "src/orchestration-v2/testkit/fixtures/turn_interrupt_mid_tool/codex_transcript.ndjson",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
       "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/turn_interrupt_mid_tool/cursor_output.ts",
@@ -2259,6 +2406,11 @@
       "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/web_search/codex_output.ts",
       "local": "src/orchestration-v2/testkit/fixtures/web_search/codex_output.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/web_search/codex_transcript.ndjson",
+      "local": "src/orchestration-v2/testkit/fixtures/web_search/codex_transcript.ndjson",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
       "upstream": "apps/server/src/orchestration-v2/testkit/fixtures/web_search/input.ts",
@@ -3296,6 +3448,17 @@
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
+      "upstream": "apps/server/src/provider/CodexDeveloperInstructions.test.ts",
+      "local": "src/provider/CodexDeveloperInstructions.test.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "apps/server/src/provider/CodexDeveloperInstructions.ts",
+      "local": "src/provider/CodexDeveloperInstructions.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282",
+      "patch": "Our orchestration instructions are one section with no variant for agents without native subagents, so they take no argument."
+    },
+    {
       "upstream": "apps/server/src/provider/CodexManagedErrors.test.ts",
       "local": "src/provider/CodexManagedErrors.test.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
@@ -3314,6 +3477,36 @@
       "upstream": "apps/server/src/provider/CodexMcpElicitation.ts",
       "local": "src/provider/CodexMcpElicitation.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+    },
+    {
+      "upstream": "apps/server/src/provider/CodexProvider.test.ts",
+      "local": "src/provider/CodexProvider.test.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "apps/server/src/provider/CodexProvider.ts",
+      "local": "src/provider/CodexProvider.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "apps/server/src/provider/CodexThreadRevert.test.ts",
+      "local": "src/provider/CodexThreadRevert.test.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "apps/server/src/provider/CodexThreadRevert.ts",
+      "local": "src/provider/CodexThreadRevert.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "apps/server/src/provider/CodexToolPresentation.ts",
+      "local": "src/provider/CodexToolPresentation.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "apps/server/src/provider/CodexTurnTokenUsage.ts",
+      "local": "src/provider/CodexTurnTokenUsage.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
       "upstream": "apps/server/src/provider/DocumentText.ts",
@@ -3359,6 +3552,16 @@
     {
       "upstream": "apps/server/src/provider/Drivers/ClaudeSkills.ts",
       "local": "src/provider/Drivers/ClaudeSkills.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "apps/server/src/provider/Drivers/CodexHomeLayout.test.ts",
+      "local": "src/provider/Drivers/CodexHomeLayout.test.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "apps/server/src/provider/Drivers/CodexHomeLayout.ts",
+      "local": "src/provider/Drivers/CodexHomeLayout.ts",
       "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
@@ -3412,6 +3615,31 @@
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
+      "upstream": "apps/server/src/provider/codexLaunchArgs.test.ts",
+      "local": "src/provider/codexLaunchArgs.test.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "apps/server/src/provider/codexLaunchArgs.ts",
+      "local": "src/provider/codexLaunchArgs.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "apps/server/src/provider/codexModelCatalog.test.ts",
+      "local": "src/provider/codexModelCatalog.test.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "apps/server/src/provider/codexModelCatalog.ts",
+      "local": "src/provider/codexModelCatalog.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "apps/server/src/provider/codexUsageLimits.ts",
+      "local": "src/provider/codexUsageLimits.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
       "upstream": "apps/server/src/provider/model-manifest.json",
       "local": "src/provider/model-manifest.json",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
@@ -3430,6 +3658,11 @@
       "upstream": "apps/server/src/textGeneration/ClaudeTextGeneration.ts",
       "local": "src/textGeneration/ClaudeTextGeneration.ts",
       "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/textGeneration/CodexTextGeneration.ts",
+      "local": "src/textGeneration/CodexTextGeneration.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
       "upstream": "apps/server/src/vcs/CheckoutCloner.ts",
@@ -3638,11 +3871,6 @@
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
-      "upstream": "apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts",
-      "local": "src/orchestration-v2/Adapters/CodexAdapterV2.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
-    },
-    {
       "upstream": "apps/server/src/orchestration-v2/PullRequestSyncReactor.ts",
       "local": "src/orchestration-v2/PullRequestSyncReactor.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
@@ -3665,7 +3893,7 @@
     {
       "upstream": "apps/server/src/preview/PortScanner.ts",
       "local": "src/preview/PortScanner.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
       "upstream": "apps/server/src/process/SpawnWorker.ts",
@@ -3696,6 +3924,11 @@
       "upstream": "apps/server/src/project/ProjectSetupScriptRunner.ts",
       "local": "src/project/ProjectSetupScriptRunner.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+    },
+    {
+      "upstream": "apps/server/src/provider/CodexManagedRuntime.ts",
+      "local": "src/provider/CodexManagedRuntime.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
       "upstream": "apps/server/src/provider/ProviderAuthService.ts",

@@ -1,29 +1,12 @@
-// Stand-in for T3 Code's packages/effect-codex-app-server/src/schema.ts at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
-// Only the two MCP elicitation types the ported elicitation helper names; the generated Codex schema is not in this build.
+// Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/effect-codex-app-server/src/schema.ts
+// at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
+// Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/effect-codex-app-server/LICENSE-T3CODE.
 
-import type * as Schema from "effect/Schema";
+export * from "./_generated/schema.gen.ts";
+export * from "./_generated/meta.gen.ts";
+export * from "./_generated/namespaces.gen.ts";
 
-interface McpServerElicitationRequestBase {
-  readonly serverName: string;
-  readonly threadId: string;
-  readonly turnId?: string | null;
-  readonly _meta?: Schema.Json;
-  readonly message: string;
-}
-
-export type McpServerElicitationRequestParams =
-  | (McpServerElicitationRequestBase & {
-      readonly mode: "form" | "openai/form" | "openaiForm";
-      readonly requestedSchema: Schema.Json;
-    })
-  | (McpServerElicitationRequestBase & {
-      readonly elicitationId: string;
-      readonly mode: "url";
-      readonly url: string;
-    });
-
-export type McpServerElicitationRequestResponse = {
-  readonly _meta?: Schema.Json;
-  readonly action: "accept" | "decline" | "cancel";
-  readonly content?: Schema.Json;
-};
+// Mirrors codex_protocol::protocol::MAX_THREAD_GOAL_OBJECTIVE_CHARS, which the
+// generated schema does not carry. Codex counts Unicode scalar values (Rust
+// `chars()`), not UTF-16 code units.
+export const MAX_THREAD_GOAL_OBJECTIVE_CHARS = 4_000;
