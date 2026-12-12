@@ -48,6 +48,8 @@ export const dark = Schema.decodeUnknownSync(Theme)({
       "avatar-gray": "#5C5C5C",
       "avatar-text": "#FFFFFF",
       "avatar-ring": "#FFFFFF33",
+      "avatar-sheen": "#FFFFFF2E",
+      "avatar-shade": "#00000026",
       scrim: "#00000099",
     },
   },
