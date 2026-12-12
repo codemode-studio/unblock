@@ -298,7 +298,7 @@ export default Extension.make({
     yield* Pickers.register(drive, linkFolders).pipe(Effect.provideContext(services));
     yield* Queue.register(drive).pipe(Effect.provideContext(services));
     yield* Search.register(drive).pipe(Effect.provideContext(services));
-    const folders = yield* GitFolders.register(linkFolders).pipe(Effect.provideContext(services));
+    const folders = yield* GitFolders.register.pipe(Effect.provideContext(services));
     yield* Projects.register(folders).pipe(Effect.provideContext(services));
     yield* Handoff.register({
       drive,

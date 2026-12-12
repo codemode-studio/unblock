@@ -445,7 +445,7 @@ const linkAs = (name: string) =>
 
 describe("a project's files from a link below full access", () => {
   it(
-    "reads only in threads.linkFolders and in the threads that link started, and writes nowhere",
+    "reads only in the threads that link started, not in threads.linkFolders, and writes nowhere",
     SLOW,
     async () => {
       const listed = at("linked");
@@ -467,7 +467,7 @@ describe("a project's files from a link below full access", () => {
             accessMode: "auto-accept-edits",
           });
           return {
-            listedFolder: yield* call<Read>("projects.readFile", { cwd: repo, ...readme }),
+            listedFolder: yield* why(call("projects.readFile", { cwd: repo, ...readme })),
             ownThread: yield* call<Entries>("projects.searchEntries", {
               cwd: started.worktreePath,
               query: "readme",
@@ -484,7 +484,7 @@ describe("a project's files from a link below full access", () => {
           };
         }),
       );
-      expect(result.listedFolder.contents).toBe("# repo\n");
+      expect(result.listedFolder).toContain("monodrive's link reads files only");
       expect(result.ownThread.entries).toEqual([{ path: "README.md", kind: "file" }]);
       expect(result.otherProject).toContain("monodrive's link reads files only");
       expect(result.otherThread).toContain("monodrive's link reads files only");

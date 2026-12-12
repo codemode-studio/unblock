@@ -1489,8 +1489,8 @@ A project is a folder on a machine that threads work in. It follows T3 Code.
   binary file's size. They decide the folder by git's rule
   (`Folders.reachable`), held tighter where `threads` says: a thread's agent
   to its own thread's folder, work from a link below full access to the
-  folders of the threads it started, and for reading also
-  `threads.linkFolders`. They take the level starting a thread takes. The
+  folders of the threads it started, for reading as for writing, never the
+  rest of `threads.linkFolders`. They take the level starting a thread takes. The
   three reads are exposed to agents, so an agent on another machine reads
   what a thread did there through `machines.call`; writing is for people.
 

@@ -22,38 +22,35 @@ const isWithin = (folder: string, parent: string) =>
 
 /**
  * Tells `git` the projects' root folders and the threads' worktrees, and which threads run in a
- * checkout. A thread's agent is held to its own thread's folder; work from a link below full
- * access to the folders of the threads that link started, and for reading also to
- * threads.linkFolders.
+ * checkout. A thread's agent is held to its own thread's folder, and work from a link below full
+ * access to the folders of the threads that link started.
  */
-export const register = (linkFolders: Effect.Effect<ReadonlyArray<string>>) =>
-  Effect.gen(function* () {
-    const sql = yield* SqlClient.SqlClient;
-    const read = <A, E>(effect: Effect.Effect<ReadonlyArray<A>, E, SqlClient.SqlClient>) =>
-      effect.pipe(
-        Effect.provideService(SqlClient.SqlClient, sql),
-        Effect.orElseSucceed((): ReadonlyArray<A> => []),
-      );
-    const heldTo = (caller: Caller, use: Folders.Use) =>
-      Effect.gen(function* () {
-        if (caller.thread !== undefined) return yield* read(ThreadFolders.ofThread(caller.thread));
-        if (!fenced(caller)) return undefined;
-        const own = yield* read(ThreadFolders.ofLink(caller.origin.link));
-        return use === "write" ? own : [...own, ...(yield* linkFolders)];
-      });
-    const implementation: Folders.Implementation = {
-      folders: read(workingFolders),
-      running: (checkout) =>
-        Effect.map(read(runningThreads), (threads) =>
-          threads
-            .filter((thread) => isWithin(realPath(thread.folder), checkout))
-            .map((thread) => ({ thread: thread.threadId, title: thread.title })),
-        ),
-      heldTo,
-    };
-    yield* ExtensionPoint.contribute(Folders.point, {
-      descriptor: { title: "Threads" },
-      implementation,
-    });
-    return implementation;
+export const register = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const read = <A, E>(effect: Effect.Effect<ReadonlyArray<A>, E, SqlClient.SqlClient>) =>
+    effect.pipe(
+      Effect.provideService(SqlClient.SqlClient, sql),
+      Effect.orElseSucceed((): ReadonlyArray<A> => []),
+    );
+  const heldTo = (caller: Caller) =>
+    caller.thread !== undefined
+      ? read(ThreadFolders.ofThread(caller.thread))
+      : fenced(caller)
+        ? read(ThreadFolders.ofLink(caller.origin.link))
+        : Effect.undefined;
+  const implementation: Folders.Implementation = {
+    folders: read(workingFolders),
+    running: (checkout) =>
+      Effect.map(read(runningThreads), (threads) =>
+        threads
+          .filter((thread) => isWithin(realPath(thread.folder), checkout))
+          .map((thread) => ({ thread: thread.threadId, title: thread.title })),
+      ),
+    heldTo,
+  };
+  yield* ExtensionPoint.contribute(Folders.point, {
+    descriptor: { title: "Threads" },
+    implementation,
   });
+  return implementation;
+});

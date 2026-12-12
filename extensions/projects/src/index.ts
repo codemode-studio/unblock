@@ -240,7 +240,7 @@ const heldMessage = (caller: Caller, cwd: string, use: Folders.Use) =>
   caller.thread !== undefined
     ? `A thread's agent ${use === "read" ? "reads" : "changes"} files only in its own thread's folder, and ${cwd} is not in it.`
     : caller.origin !== undefined
-      ? `Work from ${caller.origin.label}'s link ${use === "read" ? "reads files only in the folders of the threads it started and in threads.linkFolders" : "changes files only in the folders of the threads it started"}, and ${cwd} is not one.`
+      ? `Work from ${caller.origin.label}'s link ${use === "read" ? "reads" : "changes"} files only in the folders of the threads it started, and ${cwd} is not one.`
       : `${cwd} is not a project folder or a thread's worktree. Add it with projects.add first.`;
 
 /** `cwd` as a real folder the caller may `use`, by the rule git commands follow. */
