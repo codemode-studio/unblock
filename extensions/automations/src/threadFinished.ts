@@ -2,7 +2,6 @@ import type { Calls } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
-import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
@@ -63,8 +62,17 @@ const checked = (trigger: Trigger.Trigger) =>
         new Trigger.Invalid({ message: "A thread-finished trigger names its projectId." }),
       );
 
+const FIRST_RETRY_MS = 1_000;
+const LAST_RETRY_MS = 300_000;
+
+/**
+ * `calls` subscribes to `threads.shell`; `shellListed` says, now and at each
+ * change, whether that stream is registered, so a follow that lost it waits
+ * for `threads` to come back instead of retrying on a timer.
+ */
 export const make = (
   calls: Calls.Calls["Service"],
+  shellListed: Stream.Stream<boolean>,
 ): {
   readonly descriptor: Trigger.Descriptor;
   readonly implementation: Trigger.Implementation;
@@ -80,7 +88,6 @@ export const make = (
     follow: (armed, fire) =>
       Effect.gen(function* () {
         const current = yield* Ref.make<ReadonlyArray<Trigger.Armed>>([]);
-        const threads = new Map<string, Shell>();
         const ended = (thread: Shell) =>
           Effect.gen(function* () {
             for (const each of yield* Ref.get(current)) {
@@ -101,40 +108,79 @@ export const make = (
               });
             }
           });
-        const seen = (thread: Shell) =>
-          Effect.suspend(() => {
-            const before = threads.get(thread.id);
-            threads.set(thread.id, thread);
-            return justEnded(before, thread) ? ended(thread) : Effect.void;
-          });
-        const shells = calls
-          .watch("threads.shell", {}, { who: "automation", level: "read-only" })
-          .pipe(
-            Stream.tap(({ item }) => {
-              const decoded = decodeItem(item);
-              if (Option.isNone(decoded)) return Effect.void;
-              const value = decoded.value;
-              switch (value.kind) {
-                case "snapshot":
-                  return Effect.sync(() => {
-                    threads.clear();
-                    for (const thread of value.snapshot.threads) threads.set(thread.id, thread);
-                  }).pipe(Effect.andThen(Effect.logDebug("Following threads for automations")));
-                case "thread.updated":
-                  return seen(value.thread);
-                case "thread.patched": {
-                  const before = threads.get(value.threadId);
-                  return before === undefined ? Effect.void : seen({ ...before, ...value.patch });
-                }
+
+        /** Follows the shell stream, reconnecting, for as long as an automation has one armed. */
+        const following = Effect.gen(function* () {
+          const threads = new Map<string, Shell>();
+          let primed = false;
+          let retryMs = FIRST_RETRY_MS;
+          const seen = (thread: Shell) =>
+            Effect.suspend(() => {
+              const before = threads.get(thread.id);
+              threads.set(thread.id, thread);
+              return justEnded(before, thread) ? ended(thread) : Effect.void;
+            });
+          const snapshot = (all: ReadonlyArray<Shell>) =>
+            Effect.gen(function* () {
+              if (primed) {
+                for (const thread of all) yield* seen(thread);
               }
-            }),
-            Stream.retry(Schedule.spaced("10 seconds")),
+              threads.clear();
+              for (const thread of all) threads.set(thread.id, thread);
+              primed = true;
+              retryMs = FIRST_RETRY_MS;
+              yield* Effect.logDebug("Following threads for automations");
+            });
+          const once = calls
+            .watch("threads.shell", {}, { who: "automation", level: "read-only" })
+            .pipe(
+              Stream.runForEach(({ item }) => {
+                const decoded = decodeItem(item);
+                if (Option.isNone(decoded)) return Effect.void;
+                const value = decoded.value;
+                switch (value.kind) {
+                  case "snapshot":
+                    return snapshot(value.snapshot.threads);
+                  case "thread.updated":
+                    return seen(value.thread);
+                  case "thread.patched": {
+                    const before = threads.get(value.threadId);
+                    return before === undefined ? Effect.void : seen({ ...before, ...value.patch });
+                  }
+                }
+              }),
+              Effect.catch((error) =>
+                Effect.logDebug("Lost threads.shell for automations", error.message),
+              ),
+            );
+          /** Waits until `threads.shell` is listed: at once while it is, after a backoff. */
+          const untilListed = Effect.gen(function* () {
+            const changes = yield* Stream.toPull(shellListed);
+            const [listedNow] = yield* changes;
+            if (listedNow === true) {
+              yield* Effect.sleep(retryMs);
+              retryMs = Math.min(retryMs * 2, LAST_RETRY_MS);
+              return;
+            }
+            while (true) {
+              const next = yield* changes;
+              if (next.includes(true)) return;
+            }
+          }).pipe(
+            Effect.scoped,
+            Effect.orElseSucceed(() => undefined),
           );
+          while (true) {
+            yield* once;
+            yield* untilListed;
+          }
+        });
+
         yield* armed.pipe(
           Stream.tap((list) => Ref.set(current, list)),
           Stream.map((list) => list.length > 0),
           Stream.changes,
-          Stream.switchMap((any) => (any ? shells : Stream.empty)),
+          Stream.switchMap((any) => (any ? Stream.fromEffect(following) : Stream.empty)),
           Stream.runDrain,
           Effect.forkScoped,
         );

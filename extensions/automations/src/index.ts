@@ -1,4 +1,12 @@
-import { Calls, Extension, ExtensionPoint, Extensions, Machine, Setting } from "@unblock/sdk";
+import {
+  Calls,
+  Extension,
+  ExtensionPoint,
+  Extensions,
+  Machine,
+  Setting,
+  Stream as SdkStream,
+} from "@unblock/sdk";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -34,7 +42,11 @@ export default Extension.make({
     const { started } = yield* Extensions.Extensions;
     const context = yield* Effect.context<Extension.Services>();
 
-    for (const kind of [Kinds.Schedule, ThreadFinished.make(calls), Kinds.Manual]) {
+    const shellListed = ExtensionPoint.watch(SdkStream.point).pipe(
+      Stream.map((all) => all.some((each) => each.descriptor.id === "threads.shell")),
+      Stream.provideContext(context),
+    );
+    for (const kind of [Kinds.Schedule, ThreadFinished.make(calls, shellListed), Kinds.Manual]) {
       yield* ExtensionPoint.contribute(Trigger.point, kind);
     }
     const kinds = ExtensionPoint.contributions(Trigger.point).pipe(
