@@ -90,6 +90,9 @@ interface Agent {
   readonly id: string;
   readonly name: string;
   readonly driver: string;
+  readonly capabilities: {
+    readonly turns: { readonly supportsSteeringByInterruptRestart: boolean };
+  };
   readonly available: boolean;
   readonly reason?: string;
   readonly installed?: boolean;
@@ -198,8 +201,14 @@ describe("ACP agents", () => {
   it("lists each known agent its program is found for as off, and starts none until it is on", () => {
     expect({
       listed: whileOff.listed.map((agent) => `${agent.id}: ${brief(agent)}`),
+      steersByRestart: Object.fromEntries(
+        whileOff.listed
+          .filter((agent) => ["copilot", "opencode"].includes(agent.id))
+          .map((agent) => [agent.id, agent.capabilities.turns.supportsSteeringByInterruptRestart]),
+      ),
       started: whileOff.started,
     }).toEqual({
+      steersByRestart: { copilot: false, opencode: true },
       listed: KNOWN.map(
         (id) =>
           `${id}: ${whileOff.listed.find((agent) => agent.id === id)?.name} is off. Add "${id}" to the agent-acp.enabled setting to turn it on.`,

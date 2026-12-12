@@ -10,13 +10,13 @@ import * as ProviderHostFromConfig from "@unblock/orchestration/host/ProviderHos
 import { makeAcpNativeLoggerFactory } from "@unblock/provider-acp/server/nativeLogging";
 import {
   ACP_REGISTRY_PROVIDER,
+  acpRegistryCapabilities,
   makeAcpRegistryAdapterV2,
 } from "@unblock/provider-acp-registry/server/adapter";
 import * as AcpRegistrySupport from "@unblock/provider-acp-registry/server/AcpRegistrySupport";
 import { buildCheckedAcpRegistrySnapshot } from "@unblock/provider-acp-registry/server/driver";
 import { probeAcpRegistryConfiguration } from "@unblock/provider-acp-registry/server/probe";
 import { AcpRegistrySettings } from "@unblock/provider-acp-registry/settings";
-import { AcpProviderCapabilitiesV2 } from "@unblock/provider-acp/server/adapter";
 import {
   FX_DRIVER_KIND,
   FxProviderCapabilitiesV2,
@@ -60,7 +60,7 @@ const kiroSettingsFor = (agent: Agent) =>
 const fxSettingsFor = (agent: Agent) =>
   Schema.decodeSync(FxSettings)({ enabled: true, binaryPath: agent.program });
 
-/** The driver and capabilities an agent runs with: its own when upstream gives it one. */
+/** The driver an agent runs with, its own when upstream gives it one, and what its adapter declares. */
 const driverOf = (agent: Agent) => {
   switch (agent.driver) {
     case "kiro":
@@ -70,7 +70,7 @@ const driverOf = (agent: Agent) => {
     default:
       return {
         driver: ACP_REGISTRY_PROVIDER,
-        capabilities: AcpProviderCapabilitiesV2,
+        capabilities: acpRegistryCapabilities(settingsFor(agent)),
       };
   }
 };
