@@ -12,7 +12,7 @@ import {
   ThreadEnvMode,
   TrimmedNonEmptyString,
 } from "@unblock/orchestration-contracts";
-import type { Caller } from "@unblock/contracts/caller";
+import { type Caller, fenced } from "@unblock/contracts/caller";
 import * as Folders from "@unblock/extension-git/Folders";
 import { Command, Extension, ExtensionPoint } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
@@ -243,10 +243,26 @@ const heldMessage = (caller: Caller, cwd: string, use: Folders.Use) =>
       ? `Work from ${caller.origin.label}'s link ${use === "read" ? "reads" : "changes"} files only in the folders of the threads it started, and ${cwd} is not one.`
       : `${cwd} is not a project folder or a thread's worktree. Add it with projects.add first.`;
 
+const readsGitFolders = (caller: Caller) => caller.thread === undefined && !fenced(caller);
+
+/** Refuses `path` inside a `.git` folder for writing, and for reading to those who may not. */
+const outsideGitFolder = (path: string, caller: Caller, use: Folders.Use) =>
+  Effect.gen(function* () {
+    if (use === "read" && readsGitFolders(caller)) return;
+    if (yield* Files.inGitFolder(path)) {
+      return yield* refuse(
+        use === "write"
+          ? `${path} is inside a repository's .git folder, which Unblock never changes.`
+          : `${path} is inside a repository's .git folder, which a thread's agent and a link below full access do not read.`,
+      );
+    }
+  });
+
 /** `cwd` as a real folder the caller may `use`, by the rule git commands follow. */
 const rootFor = (cwd: string, caller: Caller, use: Folders.Use) =>
   Effect.gen(function* () {
     const real = yield* realFolder(cwd);
+    yield* outsideGitFolder(real, caller, use);
     const reached = yield* Folders.reachable(caller, [(yield* store).folders], use);
     if (reached !== "any" && !reached.some((folder) => Folders.isWithin(real, folder))) {
       return yield* refuse(heldMessage(caller, cwd, use));
@@ -347,6 +363,7 @@ export default Extension.make({
       Effect.gen(function* () {
         const root = yield* rootFor(cwd, caller, "read");
         const folder = directoryPath === undefined ? root : yield* inside(root, directoryPath);
+        yield* outsideGitFolder(folder, caller, "read");
         return yield* Files.list(root, folder);
       }),
     );
@@ -362,6 +379,7 @@ export default Extension.make({
       Effect.gen(function* () {
         const root = yield* rootFor(cwd, caller, "read");
         const path = yield* inside(root, relativePath);
+        yield* outsideGitFolder(path, caller, "read");
         const read = yield* Files.read(path).pipe(Effect.mapError(explain));
         return { relativePath: relativeTo(root, path), ...read };
       }),
@@ -371,6 +389,7 @@ export default Extension.make({
       Effect.gen(function* () {
         const root = yield* rootFor(cwd, caller, "write");
         const path = yield* inside(root, relativePath);
+        yield* outsideGitFolder(path, caller, "write");
         yield* Files.write(path, contents).pipe(Effect.mapError(explain));
         return { relativePath: relativeTo(root, path) };
       }),

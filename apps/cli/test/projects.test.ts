@@ -456,6 +456,62 @@ describe("a project's files", () => {
   );
 });
 
+describe("a repository's .git folder", () => {
+  it(
+    "is written by no one, through a path or a symbolic link, and read by a person but not a thread's agent",
+    SLOW,
+    async () => {
+      const own = repository(at("unblock-git"));
+      const result = await kernel.run(
+        Effect.gen(function* () {
+          const thread = yield* invoke<{ threadId: string; worktreePath: string }>(
+            "threads.create",
+            { folder: own, modelSelection: scripted, accessMode: "full-access" },
+          );
+          const worktree = thread.worktreePath;
+          NodeFS.symlinkSync(NodePath.join(own, ".git", "config"), NodePath.join(own, "config"));
+          const agent = { who: "agent", level: "full-access", thread: thread.threadId } as const;
+          const write = (cwd: string, relativePath: string) =>
+            why(invoke("projects.writeFile", { cwd, relativePath, contents: "[core]\n" }));
+          return {
+            config: yield* write(own, ".git/config"),
+            hook: yield* write(own, ".git/hooks/pre-commit"),
+            fromInside: yield* write(NodePath.join(own, ".git"), "config"),
+            throughLink: yield* write(own, "config"),
+            worktreeFile: yield* write(worktree, ".git"),
+            personReads: yield* invoke<Read>("projects.readFile", {
+              cwd: own,
+              relativePath: ".git/HEAD",
+            }),
+            agentReads: yield* why(
+              invokeAs(agent, "projects.readFile", { cwd: worktree, relativePath: ".git" }),
+            ),
+            agentLists: yield* why(
+              invokeAs(agent, "projects.listEntries", { cwd: worktree, directoryPath: ".git" }),
+            ),
+          };
+        }),
+      );
+      for (const refusal of [
+        result.config,
+        result.hook,
+        result.fromInside,
+        result.throughLink,
+        result.worktreeFile,
+      ]) {
+        expect(refusal).toContain("inside a repository's .git");
+      }
+      expect(NodeFS.readFileSync(NodePath.join(own, ".git", "config"), "utf8")).not.toBe(
+        "[core]\n",
+      );
+      expect(NodeFS.existsSync(NodePath.join(own, ".git", "hooks", "pre-commit"))).toBe(false);
+      expect(result.personReads.contents).toMatch(/^ref: /);
+      expect(result.agentReads).toContain("inside a repository's .git");
+      expect(result.agentLists).toContain("inside a repository's .git");
+    },
+  );
+});
+
 /** A new key paired as a link below full access, through a link code redeemed over the channel. */
 const linkAs = (name: string) =>
   Effect.gen(function* () {

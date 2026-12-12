@@ -1490,7 +1490,10 @@ A project is a folder on a machine that threads work in. It follows T3 Code.
   (`Folders.reachable`), held tighter where `threads` says: a thread's agent
   to its own thread's folder, work from a link below full access to the
   folders of the threads it started, for reading as for writing, never the
-  rest of `threads.linkFolders`. They take the level starting a thread takes. The
+  rest of `threads.linkFolders`. Nothing is written inside a repository's
+  `.git` folder or to a worktree's `.git` file, by a path or through a
+  symbolic link, and those two callers do not read there either; a person
+  does. They take the level starting a thread takes. The
   three reads are exposed to agents, so an agent on another machine reads
   what a thread did there through `machines.call`; writing is for people.
 

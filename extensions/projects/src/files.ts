@@ -78,6 +78,23 @@ export const inside = (root: string, relativePath: string) =>
     return target;
   });
 
+/** Whether `path`, an absolute path that need not exist yet, lies in a `.git` folder or is a `.git` file, by its real path. */
+export const inGitFolder = (path: string) =>
+  Effect.promise(async () => {
+    let existing = path;
+    let rest: Array<string> = [];
+    for (;;) {
+      const real = await NodeFS.promises.realpath(existing).catch(() => null);
+      if (real !== null) {
+        return [...real.split(NodePath.sep), ...rest].includes(".git");
+      }
+      const parent = NodePath.dirname(existing);
+      if (parent === existing) return path.split(NodePath.sep).includes(".git");
+      rest = [NodePath.basename(existing), ...rest];
+      existing = parent;
+    }
+  });
+
 interface Index {
   readonly root: string;
   readonly builtAt: number;
