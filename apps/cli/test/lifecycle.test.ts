@@ -442,6 +442,25 @@ export default Extension.make({
     });
   });
 
+  it("refuses an empty UNBLOCK_HOME, which would make the current folder the home", () => {
+    const folder = NodeFS.mkdtempSync(NodePath.join(SCRATCH, "empty-home-"));
+    try {
+      const ran = NodeChildProcess.spawnSync(process.execPath, [MAIN, "status"], {
+        cwd: folder,
+        env: { ...process.env, UNBLOCK_HOME: "", NODE_COMPILE_CACHE: undefined },
+        encoding: "utf8",
+      });
+
+      expect({ code: ran.status, stderr: ran.stderr, left: NodeFS.readdirSync(folder) }).toEqual({
+        code: 1,
+        stderr: "UNBLOCK_HOME is set but empty. Give it a folder, or unset it to use ~/.un.\n",
+        left: [],
+      });
+    } finally {
+      NodeFS.rmSync(folder, { recursive: true, force: true });
+    }
+  });
+
   it("fails with the kernel's own startup error, and leaves nothing running", async () => {
     const home = newHome("broken");
     NodeFS.mkdirSync(NodePath.join(home, "identity"), { mode: 0o755 });
