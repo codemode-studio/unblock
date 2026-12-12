@@ -1,0 +1,177 @@
+import { CallerKind } from "@unblock/contracts/caller";
+import * as Schema from "effect/Schema";
+
+export const AutomationId = Schema.String.check(Schema.isPattern(/^automation-[a-z0-9-]+$/)).pipe(
+  Schema.brand("AutomationId"),
+);
+export type AutomationId = typeof AutomationId.Type;
+
+export const RunId = Schema.String.check(Schema.isPattern(/^run-[a-z0-9-]+$/)).pipe(
+  Schema.brand("AutomationRunId"),
+);
+export type RunId = typeof RunId.Type;
+
+export const TriggerId = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{1,64}$/));
+
+/** A trigger as it is kept: its kind's own fields beside its id and kind. */
+export const StoredTrigger = Schema.StructWithRest(
+  Schema.Struct({ id: TriggerId, kind: Schema.String }),
+  [Schema.Record(Schema.String, Schema.Json)],
+);
+export type StoredTrigger = typeof StoredTrigger.Type;
+
+/** What a caller sends. A kind's `check` decides which of these fields it takes. */
+export const TriggerInput = Schema.StructWithRest(
+  Schema.Struct({
+    id: Schema.optional(TriggerId),
+    kind: Schema.String.annotate({
+      description:
+        "schedule (one of everyMinutes, timeOfDay with weekdays, cron, once), thread-finished (projectId), manual, or <extension>.<name> for a kind another extension adds.",
+    }),
+    everyMinutes: Schema.optional(Schema.Int),
+    timeOfDay: Schema.optional(Schema.String.annotate({ description: "HH:MM, 24-hour." })),
+    weekdays: Schema.optional(
+      Schema.Array(Schema.Int).annotate({ description: "0 is Sunday; every day when left out." }),
+    ),
+    cron: Schema.optional(Schema.String.annotate({ description: "minute hour day month weekday" })),
+    once: Schema.optional(Schema.String.annotate({ description: "ISO time with an offset." })),
+    timezone: Schema.optional(
+      Schema.String.annotate({ description: "IANA zone; this machine's when left out." }),
+    ),
+    projectId: Schema.optional(Schema.String),
+  }),
+  [Schema.Record(Schema.String, Schema.Unknown)],
+);
+export type TriggerInput = typeof TriggerInput.Type;
+
+/** The levels a thread can work at: an automation's thread is never read only. */
+export const AccessMode = Schema.Literals([
+  "approval-required",
+  "auto-accept-edits",
+  "auto",
+  "full-access",
+]);
+export type AccessMode = typeof AccessMode.Type;
+
+export const ModelSelection = Schema.Struct({
+  instanceId: Schema.String.annotate({ description: "An agent's id from threads.providers." }),
+  model: Schema.String.annotate({ description: "One of its models' slug." }),
+  options: Schema.optional(
+    Schema.Array(
+      Schema.Struct({ id: Schema.String, value: Schema.Union([Schema.String, Schema.Boolean]) }),
+    ),
+  ),
+});
+
+export const Workspace = Schema.Literals(["worktree", "folder"]);
+
+/** `new`: a thread per run; `continue`: one thread, each run a new message in it. */
+export const ThreadMode = Schema.Literals(["new", "continue", "fresh-context"]);
+export type ThreadMode = typeof ThreadMode.Type;
+
+export const RunStatus = Schema.Literals([
+  "pending",
+  "running",
+  "succeeded",
+  "failed",
+  "waiting",
+  "missed",
+  "skipped",
+]);
+export type RunStatus = typeof RunStatus.Type;
+
+/**
+ * How far a run is from something outside automations: 0 when a schedule, a
+ * person or a thread no automation started fired it; 1 when the thread of a
+ * depth-0 run, or one descended from it, finished. Nothing a depth-1 run
+ * started fires anything.
+ */
+export const Depth = Schema.Literals([0, 1]);
+export type Depth = typeof Depth.Type;
+
+/** The depth of a thread a run made, kept after its automation and runs are gone. */
+export const ThreadDepth = Schema.Struct({
+  threadId: Schema.String,
+  depth: Depth,
+  recordedAt: Schema.Number,
+});
+export type ThreadDepth = typeof ThreadDepth.Type;
+
+const Millis = Schema.Number.annotate({ description: "Milliseconds since the epoch." });
+
+export const Run = Schema.Struct({
+  id: RunId,
+  automationId: AutomationId,
+  triggerId: Schema.String,
+  triggerKind: Schema.String,
+  status: RunStatus,
+  createdAt: Millis,
+  scheduledFor: Schema.NullOr(Millis),
+  startedAt: Schema.NullOr(Millis),
+  finishedAt: Schema.NullOr(Millis),
+  threadId: Schema.NullOr(Schema.String),
+  error: Schema.NullOr(Schema.String),
+  eventKey: Schema.NullOr(Schema.String),
+  depth: Depth,
+  /** What the trigger reported, given to the run's prompt as data. */
+  data: Schema.optional(Schema.Json),
+});
+export type Run = typeof Run.Type;
+
+export const RunSummary = Run.mapFields((fields) => ({
+  id: fields.id,
+  status: fields.status,
+  createdAt: fields.createdAt,
+  triggerId: fields.triggerId,
+  threadId: fields.threadId,
+  startedAt: fields.startedAt,
+  finishedAt: fields.finishedAt,
+  error: fields.error,
+}));
+export type RunSummary = typeof RunSummary.Type;
+
+export const CreatedBy = Schema.Struct({
+  who: CallerKind,
+  thread: Schema.optional(Schema.String),
+});
+
+export const Automation = Schema.Struct({
+  id: AutomationId,
+  name: Schema.String,
+  enabled: Schema.Boolean,
+  triggers: Schema.Array(StoredTrigger),
+  prompt: Schema.String,
+  projectId: Schema.String,
+  machine: Schema.String,
+  modelSelection: ModelSelection,
+  accessMode: AccessMode,
+  workspace: Workspace,
+  threadMode: ThreadMode,
+  threadId: Schema.NullOr(Schema.String),
+  missedGraceMinutes: Schema.Int,
+  createdBy: CreatedBy,
+  /** Who made the latest change, or created it when nobody has changed it since. */
+  updatedBy: CreatedBy,
+  createdAt: Millis,
+  updatedAt: Millis,
+  /** When each timed trigger is next due, by trigger id. */
+  nextRuns: Schema.Record(Schema.String, Millis),
+  nextRunAt: Schema.NullOr(Millis),
+  lastRun: Schema.NullOr(RunSummary),
+});
+export type Automation = typeof Automation.Type;
+
+export const summaryOf = (run: Run): RunSummary => ({
+  id: run.id,
+  status: run.status,
+  createdAt: run.createdAt,
+  triggerId: run.triggerId,
+  threadId: run.threadId,
+  startedAt: run.startedAt,
+  finishedAt: run.finishedAt,
+  error: run.error,
+});
+
+export const RUNS_KEPT = 100;
+export const THREAD_DEPTHS_KEPT = 1000;
+export const DEFAULT_GRACE_MINUTES = 10;

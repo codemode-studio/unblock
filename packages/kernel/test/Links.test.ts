@@ -163,7 +163,7 @@ const call = (command = "threads.list", input: unknown = {}, caller: Caller = ow
   Effect.flatMap(links, (service) => outcome(service.call("bot-box", { command, input, caller })));
 
 describe("calls to a linked machine", () => {
-  it("sends the caller's level, as an agent only when it is one, and maps each answer to whether it ran", async () => {
+  it("sends the caller's level, as an agent when an agent, an automation or a bot, and maps each answer to whether it ran", async () => {
     const dialer = new FakeDialer();
     const failures = {
       notFound: new CommandNotFound({ id: "threads.nope" }),
@@ -196,6 +196,9 @@ describe("calls to a linked machine", () => {
           { who: "agent", level: "auto", thread: "t1" },
         );
         const asPerson = yield* call("threads.list", {}, { level: "read-only" });
+        yield* call("threads.list", {}, { who: "automation", level: "full-access" });
+        yield* call("threads.list", {}, { who: "bot", level: "auto" });
+        yield* call("threads.list", {}, { who: "kernel", level: "full-access" });
         const each: Record<string, unknown> = {};
         for (const name of Object.keys(failures)) each[name] = yield* call(`x.${name}`);
         const hanging = yield* Effect.forkChild(call("threads.hang"));
@@ -244,14 +247,20 @@ describe("calls to a linked machine", () => {
           "bot-box didn't answer threads.hang within 330 seconds, and it may have run. Don't repeat it; check first.",
       },
     });
-    expect(dialer.invoked.slice(0, 2).map((each) => each.caller)).toEqual([
+    expect(dialer.invoked.slice(0, 5).map((each) => each.caller)).toEqual([
       { who: "agent", level: "auto" },
       { level: "read-only" },
+      { who: "agent", level: "full-access" },
+      { who: "agent", level: "auto" },
+      { level: "full-access" },
     ]);
     expect(dialer.dials.map(({ pin, open }) => [pin, open])).toEqual(
       dialer.dials.map(() => [{ _tag: "Key", id: BOT_BOX }, { _tag: "Connect" }]),
     );
     expect(dialer.invoked.map((each) => each.id)).toEqual([
+      "threads.list",
+      "threads.list",
+      "threads.list",
       "threads.list",
       "threads.list",
       ...Object.keys(failures).map((name) => `x.${name}`),

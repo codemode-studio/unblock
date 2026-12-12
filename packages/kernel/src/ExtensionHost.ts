@@ -6,6 +6,7 @@ import {
   type ExtensionStatus,
 } from "@unblock/contracts/extension";
 import {
+  Calls,
   Credentials,
   DataDirectory,
   type Extension,
@@ -33,6 +34,8 @@ import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
+import * as KernelCalls from "./Calls.ts";
+import { Commands } from "./Commands.ts";
 import { Credentials as KernelCredentials } from "./Credentials.ts";
 import { Devices } from "./Devices.ts";
 import { ExtensionLoadError, ExtensionLoader } from "./ExtensionLoader.ts";
@@ -40,6 +43,7 @@ import { Links } from "./Links.ts";
 import * as KernelRegistry from "./Registry.ts";
 import { Settings } from "./Settings.ts";
 import { memory, Store as KernelStore } from "./Store.ts";
+import { Streams } from "./Streams.ts";
 
 export interface ExtensionSourceDirectory {
   readonly source: ExtensionSource;
@@ -120,6 +124,8 @@ const make = Effect.gen(function* () {
   const credentials = yield* KernelCredentials;
   const devices = yield* Devices;
   const links = yield* Links;
+  const commands = yield* Commands;
+  const streams = yield* Streams;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const { sources, typechecker, dataDirectory, home } = yield* ExtensionHostConfig;
   const hostScope = yield* Effect.scope;
@@ -180,6 +186,7 @@ const make = Effect.gen(function* () {
       credentials: credentials.forExtension({ id, manifest }),
       machine: devices.forExtension({ id, manifest }),
       links: links.forExtension({ id, manifest }),
+      calls: KernelCalls.forExtension({ id, manifest }, commands, streams),
       data,
     };
   });
@@ -213,6 +220,7 @@ const make = Effect.gen(function* () {
         Effect.provideService(Credentials.Credentials, services.credentials),
         Effect.provideService(Machine.Machine, services.machine),
         Effect.provideService(Machine.Links, services.links),
+        Effect.provideService(Calls.Calls, services.calls),
         Effect.provideService(DataDirectory, { path: services.data }),
         Effect.provideService(KernelHome, { path: home }),
         Effect.provideService(Extensions.Extensions, whileActivating),
@@ -345,6 +353,7 @@ const make = Effect.gen(function* () {
           credentials: credentials.forTrial({ id, manifest }),
           machine: devices.forTrial({ id, manifest }),
           links: links.forTrial({ id, manifest }),
+          calls: KernelCalls.forTrial({ id }),
           data,
         };
         yield* withServices(id, manifest, services, extension.activate);

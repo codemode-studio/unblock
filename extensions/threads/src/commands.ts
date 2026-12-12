@@ -430,7 +430,7 @@ const Providers = Command.make("threads.providers", {
 const accountShownTo = (caller: Caller) =>
   linkConnection(caller)
     ? caller.level === "full-access"
-    : caller.who !== "agent" && caller.thread === undefined;
+    : (caller.who ?? "person") === "person" && caller.thread === undefined;
 
 const withoutEmail = (descriptor: Provider.Descriptor): Provider.Descriptor => {
   if (descriptor.auth?.email === undefined) return descriptor;

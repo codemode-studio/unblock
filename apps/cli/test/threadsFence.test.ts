@@ -390,12 +390,20 @@ describe("work from a link", () => {
   );
 
   it(
-    "shows an agent's account to a person and a full-access link, never to a link below it or a thread's agent",
+    "shows an agent's account to a person and a full-access link, never to a link below it, a thread's agent or an automation",
     SLOW,
     async () => {
       const result = await run(
         Effect.gen(function* () {
           const person = email(yield* invoke<Listed>("threads.providers", {}));
+          const client = yield* KernelClient.KernelClient;
+          const automation = email(
+            (yield* client["command.invoke"]({
+              id: "threads.providers",
+              input: {},
+              caller: { who: "automation", level: "full-access" },
+            })) as Listed,
+          );
           const full = yield* linkAs("account-full", "full-access");
           const below = yield* linkAs("account-below", "auto-accept-edits");
           const { threadId } = yield* invoke<{ threadId: string }>("threads.create", {
@@ -414,6 +422,7 @@ describe("work from a link", () => {
           yield* complete(turn.turn);
           return {
             person,
+            automation,
             full: email(yield* full.call<Listed>("threads.providers", {}, "full-access")),
             below: email(yield* below.call<Listed>("threads.providers", {})),
             agent: email(asAgent),
@@ -423,6 +432,7 @@ describe("work from a link", () => {
 
       expect(result).toEqual({
         person: "scripted@example.invalid",
+        automation: "hidden",
         full: "scripted@example.invalid",
         below: "hidden",
         agent: "hidden",

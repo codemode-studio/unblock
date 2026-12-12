@@ -41,7 +41,8 @@ export * as Streams from "./Streams.ts";
  * are dialed, and the process it runs in.
  */
 export const layer = Layer.mergeAll(Rpc.layer, Http.layer, Remote.layer).pipe(
-  Layer.provideMerge(Layer.mergeAll(Commands.layer, Streams.layer, ExtensionHost.layer)),
+  Layer.provideMerge(ExtensionHost.layer),
+  Layer.provideMerge(Layer.mergeAll(Commands.layer, Streams.layer)),
   Layer.provideMerge(
     Layer.mergeAll(Store.layer, Settings.layer, Credentials.layer, Devices.layer, Links.layer),
   ),

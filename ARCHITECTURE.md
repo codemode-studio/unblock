@@ -140,8 +140,11 @@ The folder name is the extension's id. `extension.json` is data so the host
 can list, validate and, later, ask for permissions without running code. An
 icon and an SDK range join it when something enforces them. `capabilities`
 lists what an extension may do beyond the defaults: `secrets` (read its own
-secrets), `settings` (reach other extensions' settings) and `credentials`
-(issue bearer tokens that call the kernel as a caller it names).
+secrets), `settings` (reach other extensions' settings), `credentials`
+(issue bearer tokens that call the kernel as a caller it names), `devices`
+and `links` (see Machines), and `commands` (run other extensions' commands
+and subscribe to their streams through the SDK's `Calls`, as an automation or
+a bot at a level it names; see Trust for what that reaches).
 
 Rules:
 
@@ -349,10 +352,11 @@ export const PullRequestOpened = Event.make("github.pull_request.opened", {
   least once: each subscriber keeps the last sequence it handled, so a restart
   resumes where it stopped, and handlers must tolerate a repeat. Other events
   live in memory only.
-- **Scheduler.** Timers are rows, so they survive a restart. The kernel checks
-  what is due every few seconds, runs one timer per owner at a time, and hands
-  a late timer to its owner with how late it is; the owner's policy decides
-  whether to run it.
+- **Scheduler.** Not built in the kernel. `automations` keeps its own: when
+  each trigger is next due is stored with the automation, one timer sleeps
+  until the earliest, and a late one is handed to the automation's grace
+  policy (see Automations). The kernel's scheduler is built when a second
+  extension needs timers.
 
 ### Settings and secrets
 
@@ -3189,56 +3193,138 @@ InboxItem {
 
 ### Automations
 
-Something that starts a thread by itself. The model merges T3 Code's scheduled
-tasks, OpenCode's automations and Monocode's, which each have part of it.
+Something that starts a thread by itself. The model merges T3 Code's
+scheduled tasks, OpenCode's automations and Monocode's, which each have part
+of it. The `automations` extension builds it (`extensions/automations`).
 
 ```ts
 Automation {
   id, name, enabled,
-  triggers: Trigger[],
+  triggers: Trigger[],   // each with an id and its kind's own fields
   prompt, projectId,
-  machine,               // a machine, or "a new computer"
-  model, accessMode,
-  workspace,             // worktree | project folder
-  threadMode,            // new each run | continue one thread | same thread, fresh context
-  missedGraceMinutes,
-  createdBy,             // user | agent | bot
-  nextRunAt, lastRun,
+  machine,               // this machine; another one or "a new computer" is refused
+  modelSelection, accessMode,
+  workspace,             // worktree | folder
+  threadMode,            // new | continue | fresh-context (refused)
+  threadId,              // the thread continue sends to
+  missedGraceMinutes,    // 10 by default, as upstream
+  createdBy, updatedBy,  // { who: person | agent | bot | …, thread }
+  nextRuns, nextRunAt, lastRun,
 }
 
 Trigger =
-  | { kind: "schedule", every } | { kind: "schedule", timeOfDay, weekdays, timezone }
-  | { kind: "schedule", cron, timezone } | { kind: "schedule", once }
-  | { kind: "event", event, filters }        // from the bus: a pull request labeled, an issue assigned
+  | { kind: "schedule", everyMinutes }
+  | { kind: "schedule", timeOfDay, weekdays, timezone }
+  | { kind: "schedule", cron, timezone }
+  | { kind: "schedule", once }               // an ISO time with an offset
   | { kind: "thread-finished", projectId }
-  | { kind: "webhook", secret, filters }     // needs a public route to this machine
-  | { kind: "manual" }                       // `un run`, a button, another agent
+  | { kind: "manual" }                       // automations.run: the app, `un run`, an agent
+  | { kind: "<extension>.<name>", … }        // a kind a space extension adds
 
 AutomationRun {
-  id, automationId, triggerId,
-  scheduledFor, startedAt, finishedAt,
-  status,                // pending | running | succeeded | failed | missed | skipped
+  id, automationId, triggerId, triggerKind,
+  createdAt, scheduledFor, startedAt, finishedAt,
+  status,                // pending | running | succeeded | failed | waiting | missed | skipped
   threadId, error, eventKey,
+  depth,                 // 0 | 1, see Loops
+  data,                  // what the trigger reported, cut at 16 KB
 }
 ```
 
-- **Triggers** contribute to `automations/trigger`, so an extension can add a
-  kind.
-- **A run starts the same way a person's message does**, through the thread
-  commands. Nothing about a run is special to orchestration.
+- **Commands.** `automations.list`, `get`, `create`, `update`,
+  `setEnabled`, `remove`, `run` (run now), `runs` (history, latest first)
+  and `triggers` (the kinds), and the `automations.all` stream: every
+  automation with its next and last run, a snapshot and then each change,
+  for a view or a phone. All but `setEnabled` (which `update` covers) and
+  `triggers` (whose kinds `create`'s trigger field names) are exposed to
+  agents, found through the tool search. `remove` is too, as upstream's
+  `delete_scheduled_task` is, at the `auto` level.
+- **Triggers** contribute to `automations/trigger`, which the extension
+  defines and offers as `@unblock/extension-automations/Trigger`. A kind
+  `check`s a trigger as it is saved; a timed kind says when it is next due
+  (`nextAfter`); a kind that fires on events `follow`s its armed triggers
+  and fires them. The built-in three are contributions like any other. A
+  kind another extension adds is named `<its id>.<name>`; one that is not
+  is ignored. `schedule` uses upstream's `Schedule.ts` (ported to
+  `packages/orchestration/src/scheduledTasks/`) for intervals, times of day
+  and once, and its own five-field cron in a time zone; both run a wall
+  time the clocks repeat once and one they skip once. `thread-finished`
+  subscribes to `threads.shell` only while an automation has one armed, and
+  fires when a run of a thread in its project ends, including one that
+  ended while the stream reconnected (each snapshot after the first is
+  compared with what was known). When the stream is lost it waits for
+  `threads.shell` to be registered again, watching the stream point, and
+  retries on a backoff only while it still is. A schedule that can never
+  run (a `once` in the past, a cron with no next time, a time zone that
+  does not exist) is refused when it is saved. `event` and `webhook` are
+  not built: they need the code hosts' bus events and a public route.
+- **A run starts the same way a person's message does:** `projects.get`,
+  `threads.create` (unless `continue` has a thread that still exists) and
+  `threads.send`, then `threads.wait` until that run ends; completed is
+  succeeded, anything else failed, and a run whose thread waits for a
+  person's approval or answer ends `waiting`. In `continue` mode a message
+  sent while the thread works queues, and `threads.send` answers with the
+  queued message's own run, which is the one waited on. The message id is
+  `automation.<run id>`. The calls go through the SDK's `Calls`, each
+  logged with the extension's and the automation's id,
+  as `{ who: "automation" }` at the automation's access mode, or
+  `auto-accept-edits` when it is below that, the least that starts a
+  thread. Below `auto` the thread's repository hooks stay off, as for any
+  agent (`approvesShell`). Nothing about a run is special to
+  orchestration. Same thread with fresh context is refused: `threads` has
+  no way to start a new provider session in a thread yet.
 - **One run at a time** per automation. A trigger that fires while a run is
-  active is recorded as skipped, not stacked.
-- **Missed runs.** A run that came due while the machine was off runs once if
-  it is still inside the grace period, and is recorded as missed otherwise. An
-  interval never fires in a burst to catch up.
-- **Restart.** A run left running when the kernel stopped is marked failed, and
-  a pending one is started.
+  active or waits for a slot is recorded as skipped, not stacked, and never
+  shows as the last run. A `waiting` run frees its automation.
+- **Bounds.** At most `automations.maxRunning` runs (4 by default) are in
+  flight across every automation; the others wait as pending and start in
+  the order they came due. There are at most 100 automations.
+- **Missed runs.** A trigger that came due while the machine was off or
+  asleep runs once if that is within `missedGraceMinutes`, or if a later
+  slot is (a daily time three days missed still runs today's); otherwise
+  one missed run is recorded. Either way the next time is counted from now,
+  so an interval never fires in a burst to catch up.
+- **Restart and reload.** A run left `running` sends its message again by
+  the same message id, which `threads.send` answers as the first time
+  without sending anything, and is waited on again, keeping its automation
+  busy; a thread that is gone or a run that ended closes it with what
+  happened (after a kernel restart, the thread's run ended `cancelled`). A
+  run stopped before its thread was made is closed as such, and pending
+  runs wait for a slot again. Unloading the extension is the same: its
+  timer and follows stop with its Scope, its data stays, and loading it
+  again resumes.
 - **History** is kept, a hundred runs per automation, each with the trigger
-  that fired and the thread it made. Neither T3 Code nor OpenCode keeps one.
-- **An agent may create an automation**, but never with more access than the
-  agent itself has, and the user sees who created it.
-- **Outside input is untrusted.** A webhook body or an event's text reaches the
-  prompt marked as data, with credentials stripped.
+  that fired and the thread it made. Removing an automation removes its
+  runs and keeps their threads.
+- **Who may.** Creating, changing, turning on or off, running and removing
+  each need the automation's access mode or more, for every caller: no one
+  gives an automation more access than they have, or changes one that has
+  more, and an agent never raises one. `createdBy` records who made it and
+  `updatedBy` who changed it last. Only a person runs one that is turned
+  off. Work from a link is fenced out: no command here accepts links. The
+  prompt is readable by anyone who may read automations, agents included,
+  so it is no place for a secret.
+- **Outside input is untrusted.** A firing carries what its trigger
+  reported as `data`, kept on the run cut at 16 KB with a marker; the
+  prompt gets it below the automation's own text, inside a
+  `<trigger-data>` block (the kind's name escaped in its attribute) with a
+  line saying it is data and not instructions, cut at 16 KB again and every
+  `<` in it escaped so it cannot close the block. A kind strips credentials
+  before it fires.
+- **Loops.** A firing names the thread it is about, its ancestors (a fork's
+  or subagent's `lineage`) and whether an agent made it. A run fired by a
+  schedule, by hand or by a thread no automation made is depth 0; a thread
+  of a depth-0 run, or a descendant of one, fires depth-1 runs; nothing a
+  depth-1 run made fires anything. Each run's thread and depth is kept in
+  its own collection (the last thousand), which removing an automation
+  leaves alone. A thread an agent made through `threads.create` fires
+  nothing unless an ancestor is known: `threads` records only that an agent
+  made it, not which thread's agent, so it cannot be told apart from an
+  automation's agent's.
+- **Cost.** Nothing runs before the kernel is ready: the store is opened,
+  runs are recovered and the timer armed after `Extensions.started`. One
+  timer sleeps until the earliest run due, at most a day at a time, so an
+  idle kernel with a hundred automations does nothing between runs.
 
 ### Bots
 
@@ -3416,6 +3502,24 @@ code".
   is the boundary; the audit is advice the user reads before approving.
 - **Views are sandboxed for everyone.** They can only draw, read streams and
   settings, and run commands as the user.
+- **The `commands` capability** lets an extension run other extensions'
+  commands and subscribe to their streams as `{ who: "automation" }` or
+  `{ who: "bot" }` at any level up to full access, through the SDK's
+  `Calls`. Such a caller goes through the access check and every exposure
+  check a client's call does except the agent one: it reaches the commands
+  exposed only to the palette and the CLI (`projects.get`, `threads.get`),
+  and never a link-only one. It never reaches a command or stream whose
+  access is `admin`, whatever level it names: pairing and narrowing devices,
+  linking and unlinking machines, setting and resetting settings, and
+  creating, committing or undoing extensions stay a person's. It is never a
+  person: what only a person does refuses it (stopping the kernel, marking a
+  thread read, choosing any folder, seeing which account an agent is signed
+  in with), Git runs no repository hook for it below `auto`, and on another
+  machine through `machines.call` it is an agent, held by the link's fence
+  there as an agent's call is. It gives none of the other capabilities: no
+  secrets, no settings of other extensions, no credentials, devices or
+  links of its own. Every command it runs logs the extension's id beside the
+  caller, and `automations` adds the automation's id.
 
 ### The catalog
 
@@ -3673,8 +3777,9 @@ unblock/
 │   ├── github/           the first code host
 │   ├── browser/          browse for agents; the integrated browser's panel
 │   ├── terminal/         each thread's shells, in OpenCode's pty daemon
+│   ├── automations/      triggers, timers and runs that start threads by themselves
 │   ├── spaces/           people, invitations, roles, presence, the audit view
-│   └── …                 connections, issues, inbox, automations, bots, computer, ssh, railway
+│   └── …                 connections, issues, inbox, bots, computer, ssh, railway
 ├── crates/               Rust: the client's feature and shared crates, those copied from opencode-rune, the desktop helper
 ├── docs/
 ├── assets/               provider and brand icons
@@ -3754,7 +3859,12 @@ not do before.
    Proof: a second person joins a space from their own device, writes into a
    running thread, and the transcript and the agent both know who wrote what.
 9. **Inbox, automations, bots.** The inbox over the code hosts and trackers,
-   then the scheduler and triggers, then bots.
+   then the scheduler and triggers, then bots. Automations are built with
+   schedules, finished threads and manual runs, proven on `TestClock` in
+   `extensions/automations/test` and against a real kernel with the scripted
+   agent in `apps/cli/test/automations.test.ts`; event and webhook triggers,
+   another machine and fresh context are not. The inbox and bots are not
+   built.
 10. **Importing.** T3 Code first, then the other apps. It can start as soon as
     threads exist, and has to be ready before anyone is asked to switch.
 11. **Sharing extensions.** The sandbox, the audit, the catalog. Proof: an
@@ -3865,6 +3975,32 @@ that works is built first. Each is his to overturn:
 - **A secret value becomes `[secret]` in every event of every agent's
   session,** not only its own thread's, so one thread's token never shows in
   another's history either.
+- **Agents may delete an automation,** as upstream lets them delete a
+  scheduled task, but only one at or below their own level, and deleting
+  takes the `auto` level, as other deleting commands do.
+- **A person may run a turned-off automation by hand,** to try it before
+  turning it on; an agent, an automation or a bot may not.
+- **Automations chain one step deep.** A run fired by a schedule, by hand
+  or by a thread no automation made is depth 0; its thread, and a fork or
+  subagent of it, fires one depth-1 run; nothing a depth-1 run made fires
+  anything. So "review after the nightly build" works and no loop runs
+  past one step. A thread an agent made through `threads.create` never
+  fires `thread-finished`, since `threads` does not record which thread's
+  agent made it and it may be an automation's.
+- **At most 4 automation runs go at once** (`automations.maxRunning`), the
+  rest waiting as pending in the order they came due, **and at most 100
+  automations exist,** so a flood of schedules or a machine back from a
+  long sleep cannot start more threads and worktrees than that.
+- **A run whose thread waits for a person ends `waiting`,** shows as the
+  last run and frees its automation, rather than holding it until someone
+  answers.
+- **An extension's `commands` capability never reaches an admin command,**
+  whatever level it names: pairing, linking, settings and extension
+  changes stay a person's.
+- **An automation's run starts its thread as a caller at
+  `auto-accept-edits` or its access mode, whichever is higher,** since
+  starting a thread takes write access; the thread itself works at the
+  automation's access mode.
 - **Reads on a pull request's cadence stop at 20 a minute per account;**
   reads that follow a run's end or an action here do not count, so a thread
   sees its own pull request change at once.
