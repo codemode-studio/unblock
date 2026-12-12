@@ -110,13 +110,12 @@ export const choose = Effect.fnUntraced(function* (
     token: provider.implementation.token(host, login),
   });
   if (wanted !== undefined) return commandAccount(wanted);
-  const signedIn = yield* provider.implementation.signedIn(host).pipe(Effect.mapError(unavailable));
-  const active = signedIn.find((account) => account.active) ?? signedIn[0];
-  if (active === undefined) {
+  const active = yield* provider.implementation.active(host).pipe(Effect.mapError(unavailable));
+  if (active === null) {
     const command = provider.descriptor.command;
     return yield* new Command.Failure({
       reason: `No account is signed in on ${host}.${command === undefined ? "" : ` Run \`${command} auth login --hostname ${host}\` in a terminal,`} or save a token in source-control.token.`,
     });
   }
-  return commandAccount(active.login);
+  return commandAccount(active);
 });

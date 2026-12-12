@@ -14,6 +14,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
@@ -74,6 +75,7 @@ const AccountsOf = Command.make("source-control.accounts", {
         active: Schema.Boolean,
       }),
     ),
+    unavailable: Schema.optional(Schema.String),
     chosen: Schema.NullOr(
       Schema.Struct({
         login: Schema.String,
@@ -504,9 +506,7 @@ export default Extension.make({
         const found = folder === undefined ? undefined : yield* identityOf(folder, caller);
         const host = found?.host ?? named ?? "github.com";
         const provider = yield* providerFor(found?.info?.kind, host);
-        const signedIn = yield* provider.implementation
-          .signedIn(host)
-          .pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<Provider.SignedIn>));
+        const signedIn = yield* provider.implementation.signedIn(host).pipe(Effect.result);
         const saved = yield* withSettings(Setting.get(Accounts.SavedToken)).pipe(
           Effect.orElseSucceed(() => Accounts.SavedToken.default),
         );
@@ -517,7 +517,7 @@ export default Extension.make({
           host,
           ...(found === undefined ? {} : { repository: found.identity.canonicalKey }),
           accounts: [
-            ...signedIn.map((account) => ({
+            ...(Result.isSuccess(signedIn) ? signedIn.success : []).map((account) => ({
               login: account.login,
               source: "command" as const,
               active: account.active,
@@ -526,6 +526,7 @@ export default Extension.make({
               ? [{ login: saved.login, source: "saved" as const, active: false }]
               : []),
           ],
+          ...(Result.isFailure(signedIn) ? { unavailable: signedIn.failure.reason } : {}),
           chosen: Option.match(chosen, {
             onNone: () => null,
             onSome: ({ login, source, by }) => ({ login, source, by }),

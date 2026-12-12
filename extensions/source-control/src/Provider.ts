@@ -50,8 +50,10 @@ export interface Connection {
 }
 
 export interface Implementation {
-  /** The accounts the host's command is signed in to on `host`. Runs only the command's read of its sign-ins. */
+  /** The accounts the host's command is signed in to on `host`, checked with the host, so it may reach the network. */
   readonly signedIn: (host: string) => Effect.Effect<ReadonlyArray<SignedIn>, Unavailable>;
+  /** The login the host's command uses on `host` when none is named, read without a request; null when it has none. */
+  readonly active: (host: string) => Effect.Effect<string | null, Unavailable>;
   /** The token of `login` on `host`, asked of the host's command by name. */
   readonly token: (
     host: string,

@@ -32,6 +32,11 @@ const WORK = "gho_workTokenThatMustNeverLeak0002";
 const SAVED = "ghp_savedTokenThatMustNeverLeak0003";
 const ROTATED = "ghp_rotatedTokenThatMustNeverLeak0004";
 
+const SIGNED_IN = [
+  { login: "donnes-personal", token: PERSONAL, active: true },
+  { login: "donnes-work", token: WORK },
+];
+
 const children: Array<NodeChildProcess.ChildProcess> = [];
 const homes: Array<string> = [];
 let github: Awaited<ReturnType<typeof makeFakeGitHub>>;
@@ -113,10 +118,7 @@ const startKernel = async (name: string) => {
   const home = NodeFS.mkdtempSync(NodePath.join(SCRATCH, `source-control-${name}-`));
   homes.push(home);
   install(home, "git-folders");
-  signInGh(home, [
-    { login: "donnes-personal", token: PERSONAL, active: true },
-    { login: "donnes-work", token: WORK },
-  ]);
+  signInGh(home, SIGNED_IN);
   const ssh = NodePath.join(home, "fake-ssh");
   NodeFS.mkdirSync(ssh);
   NodeFS.writeFileSync(
@@ -243,6 +245,7 @@ describe("source control", () => {
     });
     const work = await checkout(kernel, "donnes-personal", "monodrive", "parallel-sync");
     const from = github.requests.length;
+    const calls = ghCalls(kernel.home).length;
 
     const read = (await kernel.run(invoke("source-control.read", { folder: work }))) as {
       number: number;
@@ -272,13 +275,24 @@ describe("source control", () => {
     )) as ReadonlyArray<{ name: string; log: string | null }>;
     expect(logs).toMatchObject([{ name: "test", log: "step 1\nboom" }]);
     expect(tokensSeen(from)).toEqual(new Set([PERSONAL]));
-    expect(
-      ghCalls(kernel.home).every(
-        (call) =>
-          call === "auth status --json hosts" ||
-          /^auth token --hostname github\.com --user donnes-(personal|work)$/.test(call),
-      ),
-    ).toBe(true);
+    expect(new Set(ghCalls(kernel.home).slice(calls))).toEqual(
+      new Set([
+        "config get user --host github.com",
+        "auth token --hostname github.com --user donnes-personal",
+      ]),
+    );
+  });
+
+  it("says when gh cannot check its accounts, and still acts as the one it has active", async () => {
+    const work = await checkout(kernel, "donnes-personal", "fsearch");
+    signInGh(kernel.home, SIGNED_IN, { unreachable: true });
+    const accounts = await kernel.run(invoke("source-control.accounts", { folder: work }));
+    signInGh(kernel.home, SIGNED_IN);
+    expect(accounts).toMatchObject({
+      accounts: [],
+      unavailable: expect.stringContaining("github.com may be unreachable"),
+      chosen: { login: "donnes-personal", source: "command", by: "command" },
+    });
   });
 
   it("reads a repository whose origin goes through an ssh alias for github.com", async () => {

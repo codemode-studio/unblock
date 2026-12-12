@@ -24,6 +24,10 @@ case "$#:$1 $2 $3 $4" in
     fi
     cat "$state/status.json"
     ;;
+  "5:config get user --host")
+    valid "$5" || refuse "$@"
+    if [ -f "$state/users/$5" ]; then cat "$state/users/$5"; fi
+    ;;
   "6:auth token --hostname "*)
     [ "$5" = "--user" ] && valid "$4" && valid "$6" || refuse "$@"
     if [ ! -f "$state/tokens/$4/$6" ]; then

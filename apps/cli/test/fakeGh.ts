@@ -17,7 +17,10 @@ process.env.FAKE_GH_LOG = log;
 const nothingForbidden = () => {
   const refused = NodeFS.existsSync(forbidden) ? NodeFS.readFileSync(forbidden, "utf8") : "";
   NodeFS.rmSync(forbidden, { force: true });
-  expect(refused, "something ran gh with a call other than reading accounts or a token").toBe("");
+  expect(
+    refused,
+    "something ran gh with a call other than reading accounts, the active login or a token",
+  ).toBe("");
 };
 
 afterEach(nothingForbidden);
@@ -41,24 +44,32 @@ const stateOf = (home: string) => NodePath.join(home, "fake-gh");
 /**
  * Signs the fake `gh` of the kernel on `home` in to `accounts` on `host`, as
  * `gh auth status --json hosts` reports them, each with the token
- * `gh auth token --hostname <host> --user <login>` hands over.
+ * `gh auth token --hostname <host> --user <login>` hands over, and the active
+ * one as `gh config get user --host <host>` names it. With `unreachable`,
+ * `gh auth status` says each check timed out, as when GitHub cannot be reached.
  */
 export const signInGh = (
   home: string,
   accounts: ReadonlyArray<FakeAccount>,
-  host = "github.com",
+  { host = "github.com", unreachable = false } = {},
 ) => {
   const state = stateOf(home);
   NodeFS.mkdirSync(NodePath.join(state, "tokens", host), { recursive: true });
+  NodeFS.mkdirSync(NodePath.join(state, "users"), { recursive: true });
   for (const account of accounts) {
     NodeFS.writeFileSync(NodePath.join(state, "tokens", host, account.login), `${account.token}\n`);
   }
+  const active = accounts.find((account) => account.active === true);
+  if (active === undefined) NodeFS.rmSync(NodePath.join(state, "users", host), { force: true });
+  else NodeFS.writeFileSync(NodePath.join(state, "users", host), `${active.login}\n`);
   NodeFS.writeFileSync(
     NodePath.join(state, "status.json"),
     JSON.stringify({
       hosts: {
         [host]: accounts.map((account) => ({
-          state: "success",
+          ...(unreachable
+            ? { state: "timeout", error: "timeout trying to check the token" }
+            : { state: "success" }),
           active: account.active === true,
           host,
           login: account.login,

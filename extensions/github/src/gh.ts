@@ -54,6 +54,7 @@ const Status = Schema.fromJsonString(
       Schema.Array(
         Schema.Struct({
           state: Schema.String,
+          error: Schema.optional(Schema.String),
           active: Schema.Boolean,
           host: Schema.String,
           login: Schema.String,
@@ -63,15 +64,36 @@ const Status = Schema.fromJsonString(
   }),
 );
 
-/** The accounts gh is signed in to on `host`, from `gh auth status --json hosts`. */
+/**
+ * The accounts gh is signed in to on `host`, from `gh auth status --json hosts`,
+ * which checks each one with GitHub.
+ */
 export const signedIn = (host: string) =>
   Effect.gen(function* () {
     const result = yield* run(["auth", "status", "--json", "hosts"]);
     if (result.missing) return yield* notInstalled;
     const status = yield* Schema.decodeEffect(Status)(result.stdout).pipe(Effect.option);
-    return (Option.isSome(status) ? (status.value.hosts[host] ?? []) : [])
-      .filter((account) => account.state === "success" && LOGIN.test(account.login))
-      .map((account) => ({ login: account.login, active: account.active }));
+    const accounts = (Option.isSome(status) ? (status.value.hosts[host] ?? []) : []).filter(
+      (account) => LOGIN.test(account.login),
+    );
+    const checked = accounts.filter((account) => account.state === "success");
+    const failed = accounts.find((account) => account.state !== "success");
+    if (checked.length === 0 && failed !== undefined) {
+      return yield* new Provider.Unavailable({
+        reason: `gh could not check its accounts on ${host}${failed.error === undefined ? "" : ` (${failed.error.trim()})`}. ${host} may be unreachable: try again, or run \`gh auth status\` in a terminal.`,
+      });
+    }
+    return checked.map((account) => ({ login: account.login, active: account.active }));
+  });
+
+/** The login gh uses on `host` when none is named, from its config, without a request. */
+export const active = (host: string) =>
+  Effect.gen(function* () {
+    if (!HOST.test(host)) return null;
+    const result = yield* run(["config", "get", "user", "--host", host]);
+    if (result.missing) return yield* notInstalled;
+    const login = result.stdout.trim();
+    return result.code === 0 && LOGIN.test(login) ? login : null;
   });
 
 /** The token of `login` on `host`, asked of gh by name so its active account never matters. */

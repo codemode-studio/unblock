@@ -24,6 +24,7 @@ export default Extension.make({
       descriptor: { kind: "github", title: "GitHub", hosts: ["github.com"], command: "gh" },
       implementation: {
         signedIn: Gh.signedIn,
+        active: Gh.active,
         token: Gh.token,
         connect: (account) =>
           Effect.gen(function* () {
