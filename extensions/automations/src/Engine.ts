@@ -16,6 +16,7 @@ import {
   Run,
   RunId,
   RUNS_KEPT,
+  StoredTrigger,
   summaryOf,
   THREAD_DEPTHS_KEPT,
   ThreadDepth,
@@ -134,6 +135,8 @@ const promptFor = (automation: Automation, run: Run) =>
     : `${automation.prompt}\n\n${DATA_NOTE}\n<trigger-data kind="${attribute(run.triggerKind)}">\n${within(JSON.stringify(run.data, null, 2)).replaceAll("<", "\\u003c")}\n</trigger-data>`;
 
 const failedWith = (error: string) => ({ status: "failed" as const, error });
+
+const decodeTrigger = Schema.decodeUnknownEffect(StoredTrigger);
 
 const newRunId = () => RunId.make(`run-${crypto.randomUUID()}`);
 
@@ -569,7 +572,11 @@ export const make = Effect.fnUntraced(function* (options: {
         let id = input.id;
         while (id === undefined || (input.id === undefined && ids.has(id))) id = `t${counter++}`;
         ids.add(id);
-        const trigger = { ...input, id } as Trigger.Trigger;
+        const trigger = yield* decodeTrigger({ ...input, id }).pipe(
+          Effect.mapError(
+            () => new Refused({ message: `Trigger ${id}'s fields must be plain JSON values.` }),
+          ),
+        );
         const before = existing.find((each) => each.id === id);
         if (
           before !== undefined &&

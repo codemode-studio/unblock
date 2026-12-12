@@ -7,7 +7,7 @@ import { RunFailed, type Started, type Threads } from "./Engine.ts";
 import type { AccessMode, Automation, Run } from "./model.ts";
 
 /** Threads are started by a caller with write access, at the automation's level when it is higher. */
-export const runLevel = (mode: AccessMode): AccessMode =>
+const runLevel = (mode: AccessMode): AccessMode =>
   rank(mode) >= rank("auto-accept-edits") ? mode : "auto-accept-edits";
 
 const Project = Schema.Struct({ project: Schema.Struct({ workspaceRoot: Schema.String }) });
