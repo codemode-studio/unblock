@@ -1139,11 +1139,11 @@ export default Extension.make({
     );
     const mergesBefore = github.merges.length;
     const merged = await kernel.run(
-      invoke(
-        "source-control.merge",
-        { ...target, expectedHeadSha: pull.headSha, method: "squash" },
-        { ...agent, level: "auto" },
-      ),
+      invoke("source-control.merge", {
+        ...target,
+        expectedHeadSha: pull.headSha,
+        method: "squash",
+      }),
     );
     await kernel.run(
       invoke("source-control.chooseAccount", { host: "github.com", login: null, folder: work }),
@@ -1155,6 +1155,71 @@ export default Extension.make({
     expect(merged).toEqual({ number: pull.number, state: "merged" });
     expect(github.merges.slice(mergesBefore)).toEqual([
       { number: pull.number, method: "SQUASH", by: "donnes-work" },
+    ]);
+  });
+
+  it("lets a thread's agent act on pull requests only in its own thread's folder", async () => {
+    const repository = github.repository("donnes-personal", "unblock-held");
+    const work = await checkout(kernel, "donnes-personal", "unblock-held");
+    const other = await checkout(kernel, "donnes-personal", "configs-held");
+    const pull = github.pull(repository, {
+      title: "Hold agents",
+      head: "hold",
+      author: "donnes-personal",
+      checks: [{ name: "test", status: "COMPLETED", conclusion: "FAILURE", job: 72 }],
+    });
+    const actions = (folder: string) =>
+      [
+        ["source-control.respond", { folder, number: pull.number, body: "Held." }],
+        ["source-control.rerunChecks", { folder, number: pull.number }],
+        ["source-control.merge", { folder, number: pull.number, expectedHeadSha: pull.headSha }],
+      ] as const;
+    const seen = await kernel.run(
+      Effect.gen(function* () {
+        yield* invoke("settings.set", {
+          id: "git-folders.folders",
+          value: [
+            { path: work, kind: "project" },
+            { path: other, kind: "project" },
+          ],
+        });
+        const worktreeOf = (threadId: string) =>
+          Effect.map(
+            invoke("threads.read", { threadId }),
+            (read) => (read as { thread: { worktreePath: string } }).thread.worktreePath,
+          );
+        const create = Effect.map(
+          invoke("threads.create", {
+            folder: work,
+            modelSelection: { instanceId: "scripted", model: "scripted-model" },
+            accessMode: "auto",
+          }),
+          (created) => (created as { threadId: string }).threadId,
+        );
+        const own = yield* create;
+        const neighbour = yield* create;
+        const agent = { who: "agent", thread: own, level: "auto" } as const;
+        const refusedIn = (folder: string) =>
+          Effect.forEach(actions(folder), ([id, input]) => refusal(id, input, agent));
+        const neighbours = yield* refusedIn(yield* worktreeOf(neighbour));
+        const project = yield* refusedIn(other);
+        const ownFolder = yield* worktreeOf(own);
+        const reached = yield* Effect.forEach(actions(ownFolder), ([id, input]) =>
+          invoke(id, input, agent),
+        );
+        return { neighbours, project, reached };
+      }),
+    );
+
+    for (const reason of [...seen.neighbours, ...seen.project]) {
+      expect(reason).toContain("runs Git only in its own thread's folder");
+    }
+    expect(seen.neighbours).toHaveLength(3);
+    expect(seen.project).toHaveLength(3);
+    expect(seen.reached).toEqual([
+      { replied: true, resolved: null },
+      [{ name: "test", rerun: true, detail: null }],
+      { number: pull.number, state: "merged" },
     ]);
   });
 
