@@ -760,7 +760,17 @@ mod tests {
                             e.path.starts_with(&prefix) && e.text == row.label && e.rect[2] > 22.
                         })
                         .unwrap();
-                    prop_assert_eq!(title.rect[0], left + 52., "title in {}", row.path);
+                    let section = row.key.as_deref().is_some_and(|k| SECTIONS.contains(&k));
+                    let first = elements
+                        .iter()
+                        .filter(|e| e.path.starts_with(&prefix) && e.rect[2] > 0.)
+                        .map(|e| e.rect[0])
+                        .fold(f32::INFINITY, f32::min);
+                    if section {
+                        prop_assert_eq!(first, left + 20., "section start in {}", row.path);
+                    } else {
+                        prop_assert_eq!(title.rect[0], left + 52., "title in {}", row.path);
+                    }
                     if row.key.as_deref().is_some_and(|k| {
                         k.starts_with("thread-")
                             || k.contains("-group-")

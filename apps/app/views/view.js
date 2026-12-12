@@ -75,12 +75,7 @@ function item(key, title, selected, onPress, children, options = {}) {
       align: "center",
     },
     [
-      ...face(
-        key,
-        { left: inset, right: inset, top, bottom },
-        inset ? radius.md : radius.lg,
-        selected && "surface-1",
-      ),
+      ...face(key, { left: inset, right: inset, top, bottom }, radius.lg, selected && "surface-1"),
       ...children,
     ],
   );
@@ -150,17 +145,21 @@ function disclosureEnd(count, open) {
 }
 
 function disclosure(key, title, count, open, leading) {
-  return item(
-    key,
-    title,
-    false,
-    undefined,
-    [
-      lead(leading),
-      label(title, "section", { grow: 1, truncate: true }),
-      disclosureEnd(count, open),
-    ],
-    { height: 26 },
+  return ui.row(
+    {
+      key,
+      focusable: true,
+      role: "button",
+      label: title,
+      radius: radius.lg,
+      w: "full",
+      h: 26,
+      shrink: false,
+      px: 10,
+      gap: 6,
+      align: "center",
+    },
+    [leading, label(title, "section", { grow: 1, truncate: true }), disclosureEnd(count, open)],
   );
 }
 

@@ -123,8 +123,7 @@ function rowList(model, drawRow, switching, expanding) {
         const leading = key === "snoozed" || key === "settled" ? icon(key, "icon-weak", 13) : null;
         const heading =
           key === "projects"
-            ? row({ w: "full", h: 26, shrink: false, align: "center", gap: 10, px: 10 }, [
-                lead(null),
+            ? row({ w: "full", h: 26, shrink: false, align: "center", gap: 6, px: 10 }, [
                 label("Projects", "section", { grow: 1 }),
                 iconButton({ key: "add-project", title: "Add project", symbol: "plus", size: 22 }),
               ])
@@ -265,9 +264,9 @@ function buildList(snapshot, layout, height) {
     const last = entry.card && entry.card !== entries[i + 1]?.card;
     entry.first = first;
     entry.last = last;
-    entry.edge = inProject ? 3 : 1;
-    entry.top = entry.project || first ? entry.edge + 2 : entry.card ? 0 : 1;
-    entry.bottom = last ? entry.edge + 2 : entry.card ? 0 : 1;
+    entry.edge = 3;
+    entry.top = first ? entry.edge + groupInset : entry.card ? 0 : 1;
+    entry.bottom = last ? entry.edge + groupInset : entry.card ? 0 : 1;
     total += entry.section ? 27 + entry.gap : 32 + entry.top + entry.bottom;
     versions.push(
       entry.cap * 256 +
@@ -492,6 +491,7 @@ function render(snapshot, layout, selection, select, sidebarHeight, reducedMotio
         h: 48,
         shrink: false,
         align: "center",
+        gap: 8,
         pr: 6,
       },
       [
