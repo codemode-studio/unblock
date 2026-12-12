@@ -1,4 +1,5 @@
 import type { Caller } from "@unblock/contracts/caller";
+import type { CommandAccess } from "@unblock/contracts/command";
 import type { ExtensionId, ExtensionManifest } from "@unblock/contracts/extension";
 import { Calls as Sdk } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
@@ -12,7 +13,22 @@ const callerOf = (as: Sdk.As): Caller => ({ who: as.who, level: as.level });
 const failed = (id: string) => (error: { readonly _tag: string; readonly message: string }) =>
   new Sdk.CallFailed({ id, error: error._tag, reason: error.message });
 
-/** The SDK service one extension gets: it calls only with the `commands` capability. */
+const adminRefused = (id: string) =>
+  new Sdk.CallFailed({
+    id,
+    error: "CommandNotAllowed",
+    reason: `${id} is an admin command: only a person runs it, never a caller an extension names.`,
+  });
+
+const isAdmin = <D extends { readonly id: string; readonly access: CommandAccess }>(
+  all: ReadonlyArray<D>,
+  id: string,
+) => all.find((descriptor) => descriptor.id === id)?.access === "admin";
+
+/**
+ * The SDK service one extension gets: it calls only with the `commands`
+ * capability, never an admin command or stream.
+ */
 export const forExtension = (
   extension: { readonly id: ExtensionId; readonly manifest: ExtensionManifest },
   commands: Commands["Service"],
@@ -22,15 +38,26 @@ export const forExtension = (
   const notAllowed = new Sdk.CallsNotAllowed({ id: extension.id });
   return {
     run: (command, input, as) =>
-      allowed
-        ? commands.invoke(command, input, callerOf(as)).pipe(Effect.mapError(failed(command)))
-        : Effect.fail(notAllowed),
+      !allowed
+        ? Effect.fail(notAllowed)
+        : Effect.gen(function* () {
+            if (isAdmin(yield* commands.list, command)) return yield* adminRefused(command);
+            return yield* commands
+              .invoke(command, input, callerOf(as))
+              .pipe(Effect.mapError(failed(command)));
+          }),
     watch: (stream, input, as) =>
-      allowed
-        ? streams
-            .subscribe({ id: stream, input }, callerOf(as))
-            .pipe(Stream.mapError(failed(stream)))
-        : Stream.fail(notAllowed),
+      !allowed
+        ? Stream.fail(notAllowed)
+        : Stream.unwrap(
+            Effect.map(streams.listFor(callerOf(as)), (listed) =>
+              isAdmin(listed, stream)
+                ? Stream.fail(adminRefused(stream))
+                : streams
+                    .subscribe({ id: stream, input }, callerOf(as))
+                    .pipe(Stream.mapError(failed(stream))),
+            ),
+          ),
   };
 };
 

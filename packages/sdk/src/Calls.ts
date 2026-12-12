@@ -7,7 +7,7 @@ import type * as Stream from "effect/Stream";
 
 /** Who an extension acts as when it runs a command: never a person, a device or a link. */
 export interface As {
-  readonly who: "extension" | "automation" | "bot";
+  readonly who: "automation" | "bot";
   readonly level: AccessLevel;
 }
 
@@ -31,9 +31,10 @@ export class CallFailed extends Schema.TaggedError<CallFailed>()("CallFailed", {
 }
 
 /**
- * Runs any extension's commands and subscribes to its streams as a caller this
- * extension names, through the same checks a client's call goes through.
- * Needs the `commands` capability.
+ * Runs other extensions' commands and subscribes to their streams as a caller
+ * this extension names, through the checks a client's call goes through. It
+ * never reaches an admin command or stream, nor a link-only one, and the
+ * caller is never a person. Needs the `commands` capability.
  */
 export class Calls extends Context.Service<
   Calls,

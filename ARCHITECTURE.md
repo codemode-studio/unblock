@@ -142,10 +142,9 @@ icon and an SDK range join it when something enforces them. `capabilities`
 lists what an extension may do beyond the defaults: `secrets` (read its own
 secrets), `settings` (reach other extensions' settings), `credentials`
 (issue bearer tokens that call the kernel as a caller it names), `devices`
-and `links` (see Machines), and `commands` (run any extension's commands and
-subscribe to its streams through the SDK's `Calls`, as an extension, an
-automation or a bot at a level it names, through the same access, exposure
-and fence checks as a client; never as a person, a device or a link).
+and `links` (see Machines), and `commands` (run other extensions' commands
+and subscribe to their streams through the SDK's `Calls`, as an automation or
+a bot at a level it names; see Trust for what that reaches).
 
 Rules:
 
@@ -3454,6 +3453,23 @@ code".
   is the boundary; the audit is advice the user reads before approving.
 - **Views are sandboxed for everyone.** They can only draw, read streams and
   settings, and run commands as the user.
+- **The `commands` capability** lets an extension run other extensions'
+  commands and subscribe to their streams as `{ who: "automation" }` or
+  `{ who: "bot" }` at any level up to full access, through the SDK's
+  `Calls`. Such a caller goes through the access check and every exposure
+  check a client's call does except the agent one: it reaches the commands
+  exposed only to the palette and the CLI (`projects.get`, `threads.get`),
+  and never a link-only one. It never reaches a command or stream whose
+  access is `admin`, whatever level it names: pairing and narrowing devices,
+  linking and unlinking machines, setting and resetting settings, and
+  creating, committing or undoing extensions stay a person's. It is never a
+  person: what only a person does refuses it (stopping the kernel, marking a
+  thread read, choosing any folder, seeing which account an agent is signed
+  in with), Git runs no repository hook for it below `auto`, and on another
+  machine through `machines.call` it is an agent, held by the link's fence
+  there as an agent's call is. It gives none of the other capabilities: no
+  secrets, no settings of other extensions, no credentials, devices or
+  links of its own.
 
 ### The catalog
 

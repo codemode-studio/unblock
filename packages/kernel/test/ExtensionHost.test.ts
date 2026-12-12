@@ -2,7 +2,7 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 
-import type { Caller } from "@unblock/contracts/caller";
+import { AccessLevel, type Caller } from "@unblock/contracts/caller";
 import { ExtensionId, type ExtensionStatus } from "@unblock/contracts/extension";
 import { MachineId } from "@unblock/contracts/machine";
 import { KernelRpcs, serialization } from "@unblock/contracts/rpc";
@@ -93,8 +93,9 @@ let holding: Deferred.Deferred<void> | undefined;
  * activations in the store, declares and reads a setting named after the load,
  * and answers the count), "slow" (see `holding`) and "tries-itself" (tries its
  * own activation while activating, and answers how that went). "relays:<id>"
- * runs `<id>.say` as an automation at read only and answers its output or the
- * failure's tag.
+ * runs `<id>.say` as an automation at read only, or at the level after an `@`,
+ * and answers its output or the failure's tag. "admin" answers its `say`,
+ * which needs full access.
  */
 const loader = Layer.succeed(ExtensionLoader.ExtensionLoader, {
   load: ({ root, attempt }) =>
@@ -107,9 +108,12 @@ const loader = Layer.succeed(ExtensionLoader.ExtensionLoader, {
         title: "Say",
         input: Schema.Struct({}),
         output: Schema.String,
-        access: "read",
+        access: behavior === "admin" ? "admin" : "read",
         expose: ["cli"],
       });
+      if (behavior === "admin") {
+        return Extension.make({ activate: Command.handle(say, () => Effect.succeed("ran")) });
+      }
       if (behavior === "refuses") return Extension.make({ activate: Effect.fail("It refused.") });
       if (behavior === "caller") {
         return Extension.make({
@@ -117,17 +121,24 @@ const loader = Layer.succeed(ExtensionLoader.ExtensionLoader, {
         });
       }
       if (behavior.startsWith("relays:")) {
-        const target = `${behavior.slice("relays:".length)}.say`;
+        const [named = "", level = "read-only"] = behavior.slice("relays:".length).split("@");
+        const target = `${named}.say`;
         return Extension.make({
           activate: Effect.gen(function* () {
             const calls = yield* Calls.Calls;
             yield* Command.handle(say, () =>
-              calls.run(target, {}, { who: "automation", level: "read-only" }).pipe(
-                Effect.map(String),
-                Effect.catch((failure) =>
-                  Effect.succeed(failure._tag === "CallFailed" ? failure.error : failure._tag),
+              calls
+                .run(
+                  target,
+                  {},
+                  { who: "automation", level: Schema.decodeUnknownSync(AccessLevel)(level) },
+                )
+                .pipe(
+                  Effect.map(String),
+                  Effect.catch((failure) =>
+                    Effect.succeed(failure._tag === "CallFailed" ? failure.error : failure._tag),
+                  ),
                 ),
-              ),
             );
           }),
         });
@@ -449,21 +460,31 @@ describe("ExtensionHost", () => {
     expect(result).toEqual({ before: "hello", after: "CommandNotFound", commands: [] });
   });
 
-  it("runs another extension's command as the caller an extension names, only with the commands capability", async () => {
+  it("runs another extension's command as the caller an extension names, only with the commands capability and never an admin one", async () => {
     setup();
     write(space(), "target", "caller");
     write(space(), "relay", "relays:target", ["commands"]);
     write(space(), "unallowed", "relays:target");
     write(space(), "missing", "relays:nowhere", ["commands"]);
+    write(space(), "pairing", "admin");
+    write(space(), "escalates", "relays:pairing@full-access", ["commands"]);
 
     const result = await run(
-      Effect.all({ relay: say("relay"), unallowed: say("unallowed"), missing: say("missing") }),
+      Effect.all({
+        relay: say("relay"),
+        unallowed: say("unallowed"),
+        missing: say("missing"),
+        admin: say("escalates"),
+        byPerson: say("pairing"),
+      }),
     );
 
     expect(result).toEqual({
       relay: JSON.stringify({ who: "automation", level: "read-only" }),
       unallowed: "CallsNotAllowed",
       missing: "CommandNotFound",
+      admin: "CommandNotAllowed",
+      byPerson: "ran",
     });
   });
 

@@ -18,7 +18,7 @@ export const ExtensionManifest = Schema.Struct({
    * `devices` lets it pair, list and forget the devices that reach this machine,
    * and listen for them; `links` lets it link this machine to others and call them;
    * `commands` lets it run other extensions' commands and subscribe to their
-   * streams as an extension, an automation or a bot.
+   * streams as an automation or a bot, never an admin one.
    */
   capabilities: Schema.optional(
     Schema.Array(

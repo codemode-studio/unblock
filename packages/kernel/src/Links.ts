@@ -118,10 +118,15 @@ const inputSize = (input: unknown) => {
 const allows = (extension: ExtensionIdentity) =>
   extension.manifest.capabilities?.includes("links") === true;
 
-/** What a caller here is, said to the other machine, which holds it to the link's level there. */
+const HELD_AS_AGENTS = new Set<Caller["who"]>(["agent", "automation", "bot"]);
+
+/**
+ * What a caller here is, said to the other machine, which holds it to the
+ * link's level there: an agent, an automation or a bot is an agent there.
+ */
 const sentAs = (caller: Caller): Caller => ({
   level: caller.level,
-  ...(caller.who === "agent" ? { who: "agent" } : {}),
+  ...(HELD_AS_AGENTS.has(caller.who) ? { who: "agent" } : {}),
 });
 
 const expired = (link: Link, now: number) =>
