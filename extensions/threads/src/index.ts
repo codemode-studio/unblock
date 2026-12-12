@@ -33,6 +33,7 @@ import * as EffectStream from "effect/Stream";
 import { register } from "./commands.ts";
 import * as Clone from "./clone.ts";
 import * as Composer from "./composer.ts";
+import * as GitFolders from "./gitFolders.ts";
 import * as Handoff from "./handoff.ts";
 import * as Lifecycle from "./lifecycle.ts";
 import * as Pickers from "./pickers.ts";
@@ -292,6 +293,7 @@ export default Extension.make({
     yield* Pickers.register(drive, linkFolders).pipe(Effect.provideContext(services));
     yield* Queue.register(drive).pipe(Effect.provideContext(services));
     yield* Search.register(drive).pipe(Effect.provideContext(services));
+    yield* GitFolders.register.pipe(Effect.provideContext(services));
     yield* Handoff.register({
       drive,
       agents,

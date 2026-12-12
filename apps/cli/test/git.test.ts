@@ -60,11 +60,11 @@ const install = (home: string, fixture: string, id = fixture) => {
   );
 };
 
-const startKernel = async (name: string) => {
+const startKernel = async (name: string, fixture = "git-folders") => {
   NodeFS.mkdirSync(SCRATCH, { recursive: true });
   const home = NodeFS.mkdtempSync(NodePath.join(SCRATCH, `git-${name}-`));
   homes.push(home);
-  install(home, "git-folders");
+  install(home, fixture);
   const kernel = NodeChildProcess.spawn(process.execPath, [MAIN, "serve"], {
     env: { ...process.env, UNBLOCK_HOME: home },
     stdio: ["ignore", "pipe", "inherit"],
@@ -91,7 +91,7 @@ const startKernel = async (name: string) => {
   /** Runs `effect` on a connection of its own, which interrupting the fiber closes. */
   const fork = <A, E>(effect: Effect.Effect<A, E, KernelClient.KernelClient | Scope.Scope>) =>
     Effect.runFork(connected(effect));
-  await run(until((all) => active(all, "git") && active(all, "git-folders")));
+  await run(until((all) => active(all, "git") && active(all, fixture)));
   await run(invoke("settings.set", { id: "git.fetchInterval", value: 86_400 }));
   return { home, pid: kernel.pid!, run, fork };
 };
@@ -718,6 +718,97 @@ describe("git", () => {
   });
 });
 
+describe("git in threads' folders", () => {
+  const scripted = { instanceId: "scripted", model: "scripted-model" };
+  interface Created {
+    readonly threadId: string;
+    readonly worktreePath: string | null;
+  }
+  const createThread = (folder: string, workspace?: object) =>
+    Effect.map(
+      invoke("threads.create", {
+        folder,
+        modelSelection: scripted,
+        accessMode: "full-access",
+        ...(workspace === undefined ? {} : { workspace }),
+      }),
+      (created) => created as Created,
+    );
+
+  it("lets a thread's agent work in its worktree, and keeps a switch from under a running thread", async () => {
+    const kernel = await startKernel("threads", "scripted");
+    const { root, work } = repositories(kernel.home);
+    const other = NodePath.join(root, "other");
+    git(root, "init", "-b", "main", other);
+    NodeFS.writeFileSync(NodePath.join(other, "a.txt"), "a\n");
+    git(other, "add", "a.txt");
+    git(other, "commit", "-m", "First");
+    git(work, "branch", "ranking");
+    git(work, "branch", "index");
+
+    const result = await kernel.run(
+      Effect.gen(function* () {
+        yield* until((all) => active(all, "threads"));
+        const own = yield* createThread(work);
+        const worktree = own.worktreePath ?? "";
+        NodeFS.writeFileSync(NodePath.join(worktree, "index.ts"), "export const search = 1;\n");
+        const agent: Caller = { ...AGENT, thread: own.threadId };
+        const status = (yield* invoke("git.refresh", { folder: worktree }, agent)) as {
+          readonly hasWorkingTreeChanges: boolean;
+        };
+        const belowAuto = yield* refusal(
+          "git.commit",
+          { folder: worktree, message: "Add search" },
+          agent,
+        );
+        yield* invoke(
+          "git.commit",
+          { folder: worktree, message: "Add search" },
+          { ...agent, level: "auto" },
+        );
+        const committed = git(worktree, "log", "-1", "--format=%s");
+        const outside = yield* refusal(
+          "git.refresh",
+          { folder: other },
+          { ...agent, level: "auto" },
+        );
+
+        const inFolder = yield* createThread(work, { type: "folder" });
+        yield* invoke("threads.send", {
+          threadId: inFolder.threadId,
+          text: "Index the home folder",
+        });
+        const turn = (yield* invoke("scripted.next-turn", {})) as { readonly turn: number };
+        const busy = yield* refusal("git.switch", { folder: work, name: "index" });
+        const inWorktree = (yield* invoke("git.switch", {
+          folder: worktree,
+          name: "ranking",
+        })) as { readonly refName: string };
+        yield* invoke("scripted.complete", { turn: turn.turn });
+        yield* invoke("threads.wait", { threadId: inFolder.threadId, timeoutSeconds: 60 });
+        const switched = (yield* invoke("git.switch", { folder: work, name: "index" })) as {
+          readonly refName: string;
+        };
+        return { status, belowAuto, committed, outside, busy, inWorktree, switched };
+      }),
+    );
+
+    expect(result.status.hasWorkingTreeChanges).toBe(true);
+    expect(result.belowAuto).toContain(
+      "Committing runs this repository's hooks, which are shell commands, and this thread asks a person to approve those.",
+    );
+    expect(result.committed).toBe("Add search");
+    expect(result.outside).toContain(
+      `${other} is not a project folder or a thread's worktree, so Git commands cannot run there.`,
+    );
+    expect(result.busy).toContain(
+      `" is running in ${work}, so switching branches there would change its files under it.`,
+    );
+    expect(result.inWorktree.refName).toBe("ranking");
+    expect(result.switched.refName).toBe("index");
+  });
+});
+
 describe("git unloading", () => {
   it("leaves no command, stream or watcher behind once it is replaced", async () => {
     const kernel = await startKernel("unload");
@@ -748,12 +839,18 @@ describe("git unloading", () => {
         const commands = (yield* client["command.list"]()).filter(({ id }) =>
           id.startsWith("git."),
         );
-        return { watchingWhileOpen, commands };
+        const threads = yield* invoke("threads.create", {
+          folder: work,
+          modelSelection: { instanceId: "claudeAgent", model: "claude-sonnet-4-6" },
+          accessMode: "full-access",
+        });
+        return { watchingWhileOpen, commands, threads };
       }),
     );
 
     expect(result.watchingWhileOpen).toBe(true);
     expect(result.commands).toEqual([]);
+    expect(result.threads).toMatchObject({ threadId: expect.any(String) });
     if (process.platform === "linux") {
       expect([...watchedInodes(kernel.pid)].filter((inode) => inodes.has(inode))).toEqual([]);
     }

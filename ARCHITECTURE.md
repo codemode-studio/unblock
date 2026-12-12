@@ -1478,7 +1478,9 @@ to run them in its shell; its fetch and branch creation run with hooks off, as
 the background fetch does. A push, pull or fetch is stopped after fifteen
 minutes; Git runs without a controlling terminal, so it never prompts. The
 `git.status` stream adds a `watch` item when the files are watched only partly
-or not at all. `threads` does not contribute to the point yet. No `git` command
+or not at all. `threads` contributes every project's root folder and every
+thread's worktree, and the threads with a run in progress in a checkout, from
+two narrow queries over its projections that decode no thread. No `git` command
 or stream accepts a link below full access; a full-access link's agent reaches
 them as any full-access agent does, in listed folders.
 
