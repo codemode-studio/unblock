@@ -10,53 +10,62 @@ pub struct Window {
 }
 
 fn init() -> Window {
-    let theme = Theme::fixture();
-    let rows = Rc::new(View::load(
-        "threads",
-        Sources::single(include_str!("../fixtures/threads/views/row.js")).with(
-            "preview.js",
-            include_str!("../fixtures/threads/views/preview.js"),
-        ),
-        theme,
-        None,
-    ));
-    let [sidebar, machine, providers] = [
-        include_str!("../fixtures/threads.sidebar.json"),
-        include_str!("../fixtures/machines.status.json"),
-        include_str!("../fixtures/threads.providers.json"),
-    ]
-    .map(|json| Data::from_json(&serde_json::from_str(json).expect("fixture snapshot")));
-    let data = [sidebar, providers.clone()];
-    let renderer = rows.clone();
-    let slot = HostNode::new("slot", move |args| {
-        let key = args
-            .string("id")
-            .filter(|id| !id.is_empty())
-            .ok_or("Missing slot id")?;
-        let Some(input @ Data::Map(_)) = args.data("input") else {
-            return Err("Expected a slot input object".into());
-        };
-        match args.string("name") {
-            Some("sidebar.thread-row") => {
-                Ok(renderer.draw("render", key, &[input, providers.clone()]))
+    Window::new(
+        serde_json::from_str(include_str!("../fixtures/threads.sidebar.json"))
+            .expect("threads.sidebar"),
+    )
+}
+
+impl Window {
+    fn new(sidebar: serde_json::Value) -> Self {
+        let theme = Theme::fixture();
+        let rows = Rc::new(View::load(
+            "threads",
+            Sources::single(include_str!("../fixtures/threads/views/row.js")).with(
+                "preview.js",
+                include_str!("../fixtures/threads/views/preview.js"),
+            ),
+            theme,
+            None,
+        ));
+        let [machine, providers] = [
+            include_str!("../fixtures/machines.status.json"),
+            include_str!("../fixtures/threads.providers.json"),
+        ]
+        .map(|json| Data::from_json(&serde_json::from_str(json).expect("fixture snapshot")));
+        let sidebar = Data::from_json(&sidebar);
+        let data = [sidebar, providers.clone()];
+        let renderer = rows.clone();
+        let slot = HostNode::new("slot", move |args| {
+            let key = args
+                .string("id")
+                .filter(|id| !id.is_empty())
+                .ok_or("Missing slot id")?;
+            let Some(input @ Data::Map(_)) = args.data("input") else {
+                return Err("Expected a slot input object".into());
+            };
+            match args.string("name") {
+                Some("sidebar.thread-row") => {
+                    Ok(renderer.draw("render", key, &[input, providers.clone()]))
+                }
+                Some("sidebar.thread-preview") => {
+                    Ok(renderer.draw("preview", key, &[input, machine.clone(), providers.clone()]))
+                }
+                _ => Err("Unknown slot".into()),
             }
-            Some("sidebar.thread-preview") => {
-                Ok(renderer.draw("preview", key, &[input, machine.clone(), providers.clone()]))
-            }
-            _ => Err("Unknown slot".into()),
-        }
-    })
-    .props(|p| matches!(p, "name" | "id" | "input"));
-    let shell = View::load(
-        "shell",
-        Sources::single(include_str!("../fixtures/shell/views/window.js")).with(
-            "sidebar.js",
-            include_str!("../fixtures/shell/views/sidebar.js"),
-        ),
-        theme,
-        Some(slot),
-    );
-    Window { shell, rows, data }
+        })
+        .props(|p| matches!(p, "name" | "id" | "input"));
+        let shell = View::load(
+            "shell",
+            Sources::single(include_str!("../fixtures/shell/views/window.js")).with(
+                "sidebar.js",
+                include_str!("../fixtures/shell/views/sidebar.js"),
+            ),
+            theme,
+            Some(slot),
+        );
+        Window { shell, rows, data }
+    }
 }
 
 fn view(state: &Window, cx: &mut Cx<Window>) -> El {
@@ -98,10 +107,15 @@ pub fn spec() -> AppSpec<Window> {
 mod tests {
     use super::*;
     use rune::{Env, Runtime};
+    use tear_pbt::prelude::*;
 
     fn gallery() -> Runtime<Window> {
+        runtime(init())
+    }
+
+    fn runtime(window: Window) -> Runtime<Window> {
         let spec = spec();
-        let mut rt = Runtime::new((spec.init)(), spec.view, spec.size, Env::new(true, 1.));
+        let mut rt = Runtime::new(window, spec.view, spec.size, Env::new(true, 1.));
         rt.poll = spec.poll;
         rt.frame(0.);
         rt
@@ -147,43 +161,170 @@ mod tests {
         assert!(rt.find("thread-018").is_some());
     }
 
-    #[test]
-    fn sidebar_groups_and_threads_share_icon_and_title_columns() {
-        let mut rt = gallery();
-        for layout in ["by-status", "by-project"] {
-            rt.click(layout);
-            let elements = rt.elements();
-            let columns = |row: &rune::ElementInfo| {
-                let prefix = format!("{}/", row.path);
-                let mut children = elements.iter().filter(|e| e.path.starts_with(&prefix));
-                let icon_or_tile = children
-                    .find(|e| e.role == "icon" || (e.fill.a > 0. && e.rect[2] == e.rect[3]))
-                    .unwrap();
-                let title = children.find(|e| e.text == row.label).unwrap();
-                (
-                    icon_or_tile.rect[0] + icon_or_tile.rect[2] / 2.,
-                    title.rect[0],
-                )
-            };
-            let reference = elements
+    fn icon_and_title(elements: &[rune::ElementInfo], row: &rune::ElementInfo) -> (f32, f32) {
+        let prefix = format!("{}/", row.path);
+        let mut children = elements.iter().filter(|e| e.path.starts_with(&prefix));
+        let icon_or_tile = children
+            .find(|e| e.role == "icon" || (e.fill.a > 0. && e.rect[2] == e.rect[3]))
+            .unwrap();
+        let inside_tile = format!("{}/", icon_or_tile.path);
+        let title = children
+            .find(|e| e.text == row.label && !e.path.starts_with(&inside_tile))
+            .unwrap();
+        (
+            icon_or_tile.rect[0] + icon_or_tile.rect[2] / 2.,
+            title.rect[0],
+        )
+    }
+
+    const PROJECTS: [&str; 6] = [
+        "unblock",
+        "monodrive",
+        "vorea",
+        "fsearch",
+        "bot-box",
+        "configs",
+    ];
+    const SECTIONS: [&str; 5] = ["pinned", "active", "working", "snoozed", "settled"];
+    const NEEDS_YOU: [&str; 5] = ["approval", "input", "request", "failed", "limited"];
+    const GROUPS: [(&str, &str); 2] = [("rune-client", "Rune client"), ("release", "Release prep")];
+    const TIMES: [&str; 5] = [
+        "2026-12-11T14:58:00.000Z",
+        "2026-12-11T14:48:00.000Z",
+        "2026-12-11T13:00:00.000Z",
+        "2026-12-10T15:00:00.000Z",
+        "2026-12-01T09:30:00.000Z",
+    ];
+
+    fn title() -> Gen<String> {
+        r#gen::frequency([
+            (
+                3,
+                r#gen::constant_from(["Name the app", "Port the file manager to Linux", "x"])
+                    .map(String::from),
+            ),
+            (2, r#gen::alphanumeric().min_len(1).max_len(120)),
+            (1, r#gen::string_of(r#gen::char_range('ぁ'..='ゖ'), 1..=40)),
+        ])
+    }
+
+    fn sidebar_snapshot() -> Gen<serde_json::Value> {
+        let row = r#gen::tuple((
+            r#gen::usize_range(0..=5),
+            r#gen::usize_range(0..=4),
+            r#gen::option(r#gen::usize_range(0..=1)),
+            r#gen::option(r#gen::usize_range(0..=4)),
+            r#gen::bool(),
+            title(),
+            r#gen::u8_range(0..=9),
+            r#gen::usize_range(0..=4),
+        ));
+        r#gen::vec(row, 0..=12).map(|rows| {
+            let rows: Vec<_> = rows
+                .into_iter()
+                .enumerate()
+                .map(|(i, (project, section, group, needs_you, working, title, order, time))| {
+                    let working = working || SECTIONS[section] == "working";
+                    serde_json::json!({
+                        "threadId": format!("thread-{i:03}"),
+                        "projectId": format!("project-{}", PROJECTS[project]),
+                        "title": title,
+                        "section": SECTIONS[section],
+                        "orderKey": format!("a{order}"),
+                        "needsYou": needs_you.map(|n| NEEDS_YOU[n]),
+                        "unread": false,
+                        "woke": false,
+                        "working": working,
+                        "workingSince": working.then_some(TIMES[time]),
+                        "updatedAt": TIMES[time],
+                        "wakesAt": null,
+                        "settledAt": (SECTIONS[section] == "settled").then_some(TIMES[time]),
+                        "branch": null,
+                        "worktreePath": null,
+                        "modelSelection": { "instanceId": "claudeAgent", "model": "claude-opus-5-5" },
+                        "providerInstanceId": "claudeAgent",
+                        "runtimeMode": "auto-accept-edits",
+                        "group": group.map(|g| serde_json::json!({ "id": GROUPS[g].0, "name": GROUPS[g].1 })),
+                    })
+                })
+                .collect();
+            let projects: Vec<_> = PROJECTS
                 .iter()
-                .find(|e| e.key.as_deref() == Some("thread-001"))
-                .unwrap();
-            let expected = columns(reference);
-            for row in elements.iter().filter(|e| {
-                e.role == "button"
-                    && e.key
-                        .as_deref()
-                        .is_some_and(|k| k.starts_with("thread-") || k.contains("-group-"))
-            }) {
-                assert_eq!(
-                    columns(row),
-                    expected,
-                    "{layout} {} (icon center, title start)",
-                    row.path
-                );
+                .map(|name| {
+                    serde_json::json!({
+                        "id": format!("project-{name}"),
+                        "title": name,
+                        "workspaceRoot": format!("/home/donnes/Work/donnes/{name}"),
+                        "faviconPath": null,
+                        "projectIcon": null,
+                    })
+                })
+                .collect();
+            serde_json::json!({ "kind": "snapshot", "rows": rows, "projects": projects, "olderSettled": [] })
+        })
+    }
+
+    #[tear_pbt::test]
+    fn every_thread_shows_once_inside_the_sidebar_on_shared_columns() {
+        property(sidebar_snapshot(), |cx, snapshot| {
+            let ids: Vec<String> = snapshot["rows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|row| row["threadId"].as_str().unwrap().to_owned())
+                .collect();
+            cx.collect(if ids.is_empty() {
+                "no threads"
+            } else {
+                "threads"
+            });
+            let mut rt = runtime(Window::new(snapshot));
+            rt.click("expand");
+            for layout in ["by-status", "by-project"] {
+                rt.click(layout);
+                let elements = rt.elements();
+                let key = |e: &rune::ElementInfo, k: &str| e.key.as_deref() == Some(k);
+                let sidebar = elements.iter().find(|e| key(e, "sidebar")).unwrap();
+                let (left, right) = (sidebar.rect[0], sidebar.rect[0] + sidebar.rect[2]);
+                for id in &ids {
+                    let shown = elements.iter().filter(|e| key(e, id)).count();
+                    prop_assert_eq!(shown, 1, "{layout}: {id} shown {shown} times");
+                }
+                let inside = format!("{}/", sidebar.path);
+                for e in elements.iter().filter(|e| e.path.starts_with(&inside)) {
+                    prop_assert!(
+                        e.rect[0] >= left && e.rect[0] + e.rect[2] <= right,
+                        "{layout}: {} spans {:?}, outside {left}..{right}",
+                        e.path,
+                        e.rect
+                    );
+                }
+                let rows: Vec<_> = elements
+                    .iter()
+                    .filter(|e| {
+                        e.role == "button"
+                            && e.key
+                                .as_deref()
+                                .is_some_and(|k| k.starts_with("thread-") || k.contains("-group-"))
+                    })
+                    .collect();
+                if let Some(first) = rows
+                    .iter()
+                    .find(|e| e.key.as_deref().is_some_and(|k| k.starts_with("thread-")))
+                {
+                    let expected = icon_and_title(&elements, first);
+                    for row in &rows {
+                        prop_assert_eq!(
+                            icon_and_title(&elements, row),
+                            expected,
+                            "{layout} {} (icon center, title start)",
+                            row.path
+                        );
+                    }
+                }
             }
-        }
+        })
+        .check();
     }
 
     #[test]
