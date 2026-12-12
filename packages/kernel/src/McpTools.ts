@@ -17,6 +17,14 @@ export const server = {
   protocols: [McpProtocol.v2025_11_25, McpProtocol.v2025_06_18, McpProtocol.v2025_03_26],
 } as const;
 
+/** The header a client sends to be listed a few tools and search for the rest. */
+export const EXPOSURE_HEADER = "un-tool-exposure";
+
+export const asksShortList = (value: string | undefined) => {
+  const mode = value?.trim();
+  return mode === "deferred" || mode === "deferred-proxy";
+};
+
 export const SEARCH = "searchTools";
 export const CALL = "callTool";
 
@@ -78,10 +86,45 @@ const CallInput = Schema.Struct({
   arguments: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
 });
 
+const STOP_WORDS: ReadonlySet<string> = new Set([
+  "and",
+  "all",
+  "any",
+  "are",
+  "for",
+  "from",
+  "how",
+  "into",
+  "its",
+  "new",
+  "one",
+  "some",
+  "that",
+  "the",
+  "this",
+  "tool",
+  "use",
+  "what",
+  "with",
+  "you",
+  "your",
+]);
+
+const MAX_ECHO = 200;
+
+const stem = (word: string) => (word.length > 3 && word.endsWith("s") ? word.slice(0, -1) : word);
+
+const wordsOf = (value: string) =>
+  value
+    .split(/(?<=[a-z0-9])(?=[A-Z])|[^A-Za-z0-9]+/)
+    .filter((word) => word.length > 0)
+    .map((word) => stem(word.toLowerCase()));
+
 interface Indexed {
   readonly name: string;
   readonly id: string;
   readonly words: ReadonlySet<string>;
+  readonly textWords: ReadonlySet<string>;
   readonly text: string;
 }
 
@@ -90,27 +133,24 @@ const indexed = new WeakMap<CommandEntry, Indexed>();
 const entryOf = (command: CommandEntry) => {
   const known = indexed.get(command);
   if (known !== undefined) return known;
+  const described = `${command.title} ${command.description ?? ""}`;
   const entry: Indexed = {
     name: toolName(command.id).toLowerCase(),
     id: command.id.toLowerCase(),
-    words: new Set(
-      command.id
-        .split(".")
-        .flatMap((part) => part.split(/(?=[A-Z])|-/))
-        .map((word) => word.toLowerCase()),
-    ),
-    text: `${command.title} ${command.description ?? ""}`.toLowerCase(),
+    words: new Set(wordsOf(command.id)),
+    textWords: new Set(wordsOf(described)),
+    text: described.toLowerCase(),
   };
   indexed.set(command, entry);
   return entry;
 };
 
-const scoreOf = (entry: Indexed, query: string, terms: ReadonlyArray<string>) => {
-  if (query === entry.name || query === entry.id) return 1_000;
+const scoreOf = (entry: Indexed, terms: ReadonlyArray<string>) => {
   let total = 0;
   for (const term of terms) {
     if (entry.words.has(term)) total += 10;
     else if (entry.name.includes(term)) total += 4;
+    if (entry.textWords.has(term)) total += 2;
     else if (entry.text.includes(term)) total += 1;
   }
   return total;
@@ -119,41 +159,68 @@ const scoreOf = (entry: Indexed, query: string, terms: ReadonlyArray<string>) =>
 const encoder = new TextEncoder();
 const bytesOf = (value: unknown) => encoder.encode(JSON.stringify(value)).length;
 
-/**
- * The commands in `reachable` that match `query`, best first, with what each
- * needs when it is above `level`: at most `MAX_RESULTS`, and past the first,
- * only while the page stays within `MAX_RESULT_BYTES`, a schema left out
- * before a tool is.
- */
+const noMatch = (query: string) =>
+  `No tool matches "${query}". Search by what the tool does, such as {"query":"list threads"}, or by its exact name.`;
+
+const NO_SCHEMA = `Search a tool's exact name for the input schema left out here.`;
+
 const search = (reachable: ReadonlyArray<CommandEntry>, rawQuery: string, level: AccessLevel) => {
   const query = rawQuery.trim().toLowerCase().slice(0, MAX_QUERY);
-  const terms = query.split(/[^a-z0-9]+/).filter((term) => term.length > 0);
-  const found = forAgents(reachable)
-    .filter((command) => isToolInput(command.input))
-    .map((command) => ({ command, score: scoreOf(entryOf(command), query, terms) }))
-    .filter((match) => match.score > 0)
-    .toSorted((a, b) => b.score - a.score || a.command.id.localeCompare(b.command.id))
-    .slice(0, MAX_RESULTS);
+  const candidates = forAgents(reachable).filter((command) => isToolInput(command.input));
+  const exact = candidates.find((command) => {
+    const entry = entryOf(command);
+    return query === entry.name || query === entry.id;
+  });
+  const terms = query
+    .split(/[^a-z0-9]+/)
+    .filter((term) => term.length >= 3 && !STOP_WORDS.has(term))
+    .map(stem);
+  const found =
+    exact !== undefined
+      ? [exact]
+      : candidates
+          .map((command) => ({
+            command,
+            score: scoreOf(entryOf(command), terms),
+            above: rank(level) < rank(levelFor[command.access]),
+          }))
+          .filter((match) => match.score > 0)
+          .toSorted(
+            (a, b) =>
+              Number(a.above) - Number(b.above) ||
+              b.score - a.score ||
+              Number(b.command.listedToAgents === true) -
+                Number(a.command.listedToAgents === true) ||
+              a.command.id.localeCompare(b.command.id),
+          )
+          .slice(0, MAX_RESULTS)
+          .map((match) => match.command);
+  if (found.length === 0) return noMatch(query);
   const tools: Array<object> = [];
-  for (const { command } of found) {
+  for (const command of found) {
     const needs = levelFor[command.access];
     const compact = {
       name: toolName(command.id),
       description: command.description ?? command.title,
       ...(rank(level) < rank(needs) ? { needs } : {}),
     };
-    const whole = { ...compact, inputSchema: command.input };
-    if (tools.length === 0) {
-      tools.push(whole);
+    const next = [{ ...compact, inputSchema: command.input }, compact].find(
+      (tool) => bytesOf({ tools: [...tools, tool], note: NO_SCHEMA }) <= MAX_RESULT_BYTES,
+    );
+    if (next !== undefined) {
+      tools.push(next);
       continue;
     }
-    const next = [whole, compact].find(
-      (tool) => bytesOf({ tools: [...tools, tool] }) <= MAX_RESULT_BYTES,
-    );
-    if (next === undefined) break;
-    tools.push(next);
+    if (tools.length === 0) {
+      tools.push({
+        ...compact,
+        description: `${compact.description.slice(0, 200)} (Truncated: exceeds response budget.)`,
+      });
+    }
+    break;
   }
-  return { tools };
+  const partial = exact === undefined && tools.some((tool) => !("inputSchema" in tool));
+  return JSON.stringify(partial ? { tools, note: NO_SCHEMA } : { tools });
 };
 
 const decodeSearch = Schema.decodeUnknownEffect(SearchInput);
@@ -161,16 +228,18 @@ const decodeCall = Schema.decodeUnknownEffect(CallInput);
 
 /**
  * The commands exposed to agents as MCP tools, named by their id with each `.`
- * as `_`. The list holds the commands marked `listedToAgents` that this
- * request may reach, `searchTools` and `callTool`; the rest are found with
- * `searchTools`. A call to any command exposed to agents, by its name or
- * through `callTool`, goes to `invoke`, which decides. A failed call answers
- * its one-line message as an error result.
+ * as `_`. A request that asks for the short list (`short`) is listed the
+ * commands marked `listedToAgents` it may reach, `searchTools` and
+ * `callTool`, and finds the rest with `searchTools`; any other is listed every
+ * command it may reach. A call to any command exposed to agents, by its name
+ * or through `callTool`, goes to `invoke`, which decides. A failed call
+ * answers its one-line message as an error result.
  */
 export const tools = <R>(kernel: {
   readonly list: Effect.Effect<ReadonlyArray<CommandEntry>, Failure>;
   readonly listed: Effect.Effect<ReadonlyArray<CommandEntry>, Failure, R>;
   readonly level: Effect.Effect<AccessLevel, never, R>;
+  readonly short: Effect.Effect<boolean, never, R>;
   readonly invoke: (id: string, input: unknown) => Effect.Effect<unknown, Failure, R>;
 }) => {
   const find = (name: string) =>
@@ -189,7 +258,9 @@ export const tools = <R>(kernel: {
       Effect.flatMap(({ name, arguments: args }) =>
         Effect.flatMap(find(name.replaceAll(".", "_")), (command) =>
           command === undefined
-            ? Effect.fail({ message: `No tool named ${name}. Find one with ${SEARCH}.` })
+            ? Effect.fail({
+                message: `No tool named ${name.slice(0, MAX_ECHO)}. Find one with ${SEARCH}.`,
+              })
             : run(command.id, args ?? {}),
         ),
       ),
@@ -199,17 +270,21 @@ export const tools = <R>(kernel: {
       Effect.mapError(() => ({ message: `${SEARCH} takes a query.` })),
       Effect.flatMap(({ query }) =>
         Effect.all([kernel.listed, kernel.level]).pipe(
-          Effect.map(([reachable, level]) => text(JSON.stringify(search(reachable, query, level)))),
+          Effect.map(([reachable, level]) => text(search(reachable, query, level))),
         ),
       ),
     );
   return McpServer.toolSource({
-    list: Effect.map(kernel.listed, forAgents).pipe(
-      Effect.map((commands) => [
-        ...commands.filter((command) => command.listedToAgents === true).flatMap(toTool),
-        searchTool,
-        callTool,
-      ]),
+    list: Effect.all([Effect.map(kernel.listed, forAgents), kernel.short]).pipe(
+      Effect.map(([commands, short]) =>
+        short
+          ? [
+              ...commands.filter((command) => command.listedToAgents === true).flatMap(toTool),
+              searchTool,
+              callTool,
+            ]
+          : commands.flatMap(toTool),
+      ),
       Effect.mapError((error) => new McpSchema.InternalError({ message: error.message })),
     ),
     call: (name, input) =>

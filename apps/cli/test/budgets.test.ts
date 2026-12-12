@@ -49,8 +49,9 @@ const CEILINGS = {
   "threads.history page": { bytes: 145_200 },
   "big tool output in the lists": { bytes: 0 },
   "big tool output on the thread": { items: 24, bytes: 31_150 },
-  "agent's MCP tools": { bytes: 6_250, tools: 6 },
-  "agent's tool search page": { bytes: 5_390, tools: 8 },
+  "agent's MCP tools": { bytes: 44_700, tools: 86 },
+  "agent's short MCP tools": { bytes: 6_250, tools: 6 },
+  "agent's tool search page": { bytes: 7_820, tools: 8 },
   "kernel.hello": { bytes: 184 },
   "command.list": { bytes: 36_600 },
   "command.list with input schemas": { bytes: 69_500 },
@@ -89,7 +90,10 @@ const violations = (scenario: Scenario, observed: Measured) => {
     const value = observed[metric];
     const limit = ceiling[metric];
     if (value === undefined || limit === undefined || value <= limit) return [];
-    const advice = scenario === "agent's MCP tools" ? RAISE_ON_PURPOSE : "";
+    const advice =
+      scenario === "agent's MCP tools" || scenario === "agent's short MCP tools"
+        ? RAISE_ON_PURPOSE
+        : "";
     return [`${scenario}: ${metric} ${value} exceeded ceiling ${limit}${advice}`];
   });
 };
@@ -311,10 +315,16 @@ const messageOf = async (response: Response) => {
     : body;
 };
 
-const toolsOf = async (url: string, authorization: string) => {
+const SHORT_LIST = { "un-tool-exposure": "deferred-proxy" };
+
+const toolsOf = async (
+  url: string,
+  authorization: string,
+  headers: Record<string, string> = {},
+) => {
   const initialized = await post(
     url,
-    { authorization },
+    { ...headers, authorization },
     {
       jsonrpc: "2.0",
       id: 0,
@@ -328,6 +338,7 @@ const toolsOf = async (url: string, authorization: string) => {
   );
   await messageOf(initialized);
   const session = {
+    ...headers,
     authorization,
     "mcp-session-id": initialized.headers.get("mcp-session-id") ?? "",
     "mcp-protocol-version": "2025-06-18",
@@ -538,18 +549,21 @@ describe("what the kernel sends stays within its budget", () => {
         const threadId = yield* createIn("mcp", "Tools");
         const thread = yield* followThread(threadId);
         let tools: ReadonlyArray<unknown> = [];
+        let short: ReadonlyArray<unknown> = [];
         let page: { readonly tools: ReadonlyArray<unknown> } = { tools: [] };
         yield* turnOn(thread, threadId, (next) =>
           Effect.promise(async () => {
             if (next.mcp === undefined) throw new Error("The scripted turn got no MCP endpoint.");
             tools = await toolsOf(next.mcp.url, next.mcp.authorization);
-            const agent = await connect(next.mcp.url, next.mcp.authorization);
+            short = await toolsOf(next.mcp.url, next.mcp.authorization, SHORT_LIST);
+            const agent = await connect(next.mcp.url, next.mcp.authorization, SHORT_LIST);
             const found = await agent.call("searchTools", { query: "thread" });
             page = JSON.parse(found.text) as typeof page;
           }),
         );
         return [
           ...violations("agent's MCP tools", { bytes: bytesOf(tools), tools: tools.length }),
+          ...violations("agent's short MCP tools", { bytes: bytesOf(short), tools: short.length }),
           ...violations("agent's tool search page", {
             bytes: bytesOf(page),
             tools: page.tools.length,

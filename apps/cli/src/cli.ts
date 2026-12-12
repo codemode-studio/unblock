@@ -273,12 +273,18 @@ const mcpCommand = Command.make("mcp", {
     Flag.withDescription("The access level every tool call is made with."),
     Flag.withDefault("read-only"),
   ),
+  tools: Flag.Literals("tools", ["all", "search"]).pipe(
+    Flag.withDescription(
+      "List every tool, or only a few and searchTools and callTool to find and run the rest.",
+    ),
+    Flag.withDefault("all"),
+  ),
   machine: machineFlag,
 }).pipe(
   Command.withDescription("Serve the kernel's commands to an agent as MCP tools over stdio."),
-  Command.withHandler(({ level, machine }) =>
+  Command.withHandler(({ level, tools, machine }) =>
     Effect.promise(() => import("./mcp.ts")).pipe(
-      Effect.flatMap(({ mcp }) => mcp(level)),
+      Effect.flatMap(({ mcp }) => mcp(level, tools === "search")),
       withKernel(machine),
       Effect.provideService(Logger.LogToStderr, true),
     ),

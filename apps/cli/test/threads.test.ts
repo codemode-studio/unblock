@@ -1358,7 +1358,49 @@ describe("the threads extension", () => {
           sent: sent.isError,
           author: { createdBy: written?.createdBy, creationSource: written?.creationSource },
         }).toEqual({
-          tools: ["threads_create", "threads_read", "threads_send", "threads_wait"],
+          tools: [
+            "threads_branches",
+            "threads_browse",
+            "threads_cancelQueued",
+            "threads_clone",
+            "threads_cloneCancel",
+            "threads_create",
+            "threads_delete",
+            "threads_diff",
+            "threads_editQueued",
+            "threads_find",
+            "threads_handoff",
+            "threads_handoffCancel",
+            "threads_handoffOptions",
+            "threads_history",
+            "threads_interrupt",
+            "threads_list",
+            "threads_moveQueued",
+            "threads_olderSettled",
+            "threads_pin",
+            "threads_providers",
+            "threads_queue",
+            "threads_read",
+            "threads_removeWorktree",
+            "threads_rename",
+            "threads_reorder",
+            "threads_respond",
+            "threads_rollback",
+            "threads_search",
+            "threads_send",
+            "threads_setAccessMode",
+            "threads_setAutoSettle",
+            "threads_setModel",
+            "threads_settle",
+            "threads_snooze",
+            "threads_startQueued",
+            "threads_steerQueued",
+            "threads_unpin",
+            "threads_unsettle",
+            "threads_unsnooze",
+            "threads_wait",
+            "threads_worktrees",
+          ],
           choices: {
             create: {
               required: ["instanceId", "model"],
@@ -1621,7 +1663,15 @@ describe("the threads extension", () => {
 
       const agent = await connect(own.mcp.url, own.mcp.authorization);
       const tools = await agent.tools();
-      const found = await agent.found("threads_list");
+      const searching = await connect(own.mcp.url, own.mcp.authorization, {
+        "un-tool-exposure": "deferred-proxy",
+      });
+      const shortTools = await searching.tools();
+      const found = await searching.found("list threads");
+      const listedViaCall = await searching.call("callTool", {
+        name: "threads_list",
+        arguments: { limit: 100 },
+      });
       const listed = JSON.parse((await agent.call("threads_list", { limit: 100 })).text) as {
         threads: ReadonlyArray<{ threadId: string }>;
       };
@@ -1685,8 +1735,13 @@ describe("the threads extension", () => {
         "html_render",
       ];
       expect({
-        tools: tools.toSorted(),
-        found: found[0],
+        tools: {
+          threads: tools.filter((name) => name.startsWith("threads_")).length,
+          search: tools.filter((name) => name === "searchTools" || name === "callTool"),
+        },
+        shortTools: shortTools.toSorted(),
+        found: found.slice(0, 1),
+        listedViaCall: listedViaCall.text.includes(own.threadId),
         listed: [own, other, reading].every((turn) =>
           listed.threads.some((thread) => thread.threadId === turn.threadId),
         ),
@@ -1702,7 +1757,8 @@ describe("the threads extension", () => {
         search: own.instructions.includes("`searchTools`"),
         unserved: unserved.filter((name) => own.instructions.includes(name)),
       }).toEqual({
-        tools: [
+        tools: { threads: 41, search: [] },
+        shortTools: [
           "callTool",
           "searchTools",
           "threads_create",
@@ -1710,7 +1766,8 @@ describe("the threads extension", () => {
           "threads_send",
           "threads_wait",
         ],
-        found: "threads_list",
+        found: ["threads_list"],
+        listedViaCall: true,
         listed: true,
         read: { threadId: own.threadId, title: "Own thread" },
         sent: { delivery: "queued", isNext: true },
@@ -1736,7 +1793,7 @@ describe("the threads extension", () => {
           },
         },
         names: true,
-        search: true,
+        search: false,
         unserved: [],
       });
     },

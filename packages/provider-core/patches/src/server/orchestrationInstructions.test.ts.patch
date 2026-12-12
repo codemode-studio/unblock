@@ -1,15 +1,13 @@
 --- a/src/server/orchestrationInstructions.test.ts
 +++ b/src/server/orchestrationInstructions.test.ts
-@@ -121,12 +121,5 @@ describe("Unblock device instructions", () => {
-       "Again.",
-     );
-     assert.notInclude(unblockAcpPromptWithInstructions({ prompt: "Hi.", state }), "## Unblock devices");
--    const withProxy = unblockAcpPromptWithInstructions({
--      prompt: "Render a chart.",
--      state: { ...state, toolExposure: "deferred-proxy" },
--    });
+@@ -125,8 +125,7 @@ describe("Unblock device instructions", () => {
+       prompt: "Render a chart.",
+       state: { ...state, toolExposure: "deferred-proxy" },
+     });
 -    assert.include(withProxy, "including `delegate_task`");
 -    assert.include(withProxy, "tool_call({ name, arguments })");
 -    assert.notInclude(unblockAcpPromptWithInstructions({ prompt: "Hi.", state }), "tool_call(");
++    assert.include(withProxy, "callTool({ name, arguments })");
++    assert.notInclude(unblockAcpPromptWithInstructions({ prompt: "Hi.", state }), "callTool(");
    });
  });

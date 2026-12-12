@@ -459,7 +459,7 @@ interface McpReply {
   readonly error?: { readonly message: string };
 }
 
-/** Opens an MCP session as the bearer of `token`, finds its echo tools with searchTools and calls `tool`. */
+/** Opens an MCP session as the bearer of `token`, lists its tools and calls `tool`. */
 const mcpSession = async (url: string, token: string, tool = "echo_read") => {
   let nextId = 0;
   let headers: Record<string, string> = { authorization: `Bearer ${token}` };
@@ -493,10 +493,7 @@ const mcpSession = async (url: string, token: string, tool = "echo_read") => {
     "mcp-session-id": initialized.session ?? "",
     "mcp-protocol-version": "2025-06-18",
   };
-  const found = (await send("tools/call", { name: "searchTools", arguments: { query: "echo" } }))
-    .reply?.result?.content?.[0]?.text;
-  const tools =
-    (JSON.parse(found ?? "{}") as { tools?: ReadonlyArray<{ name: string }> }).tools ?? [];
+  const tools = (await send("tools/list")).reply?.result?.tools ?? [];
   const reply = (await send("tools/call", { name: tool, arguments: {} })).reply;
   const called = reply?.result;
   return {

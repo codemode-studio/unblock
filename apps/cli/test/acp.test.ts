@@ -14,7 +14,7 @@ import * as Stream from "effect/Stream";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 
 import { socketPaths } from "../src/paths.ts";
-import { acpCalls, breakAcp, signOutAcp } from "./fakeAcp.ts";
+import { acpCalls, acpInstructions, breakAcp, signOutAcp } from "./fakeAcp.ts";
 import "./fakeClaude.ts";
 import "./fakeCodex.ts";
 import "./fakeTailscale.ts";
@@ -327,6 +327,19 @@ describe("ACP agents", () => {
 
           yield* send(threadId, "list your tools");
           const toolsListed = (yield* wait(threadId)).status;
+          const instructions = acpInstructions();
+          const client = yield* KernelClient.KernelClient;
+          const served = new Set([
+            "searchTools",
+            "callTool",
+            ...(yield* client["command.list"]())
+              .filter((command) => command.expose.includes("agent"))
+              .map((command) => command.id.replaceAll(".", "_")),
+          ]);
+          const named = [
+            ...instructions.matchAll(/acp-mcp-call ([A-Za-z_]+)/g),
+            ...instructions.matchAll(/`([a-z]+(?:_[A-Za-z]+)+|[a-z]+[A-Z][A-Za-z]*)[`(]/g),
+          ].map((match) => match[1] ?? "");
 
           yield* send(threadId, "hang until stopped");
           yield* shows(threadId, "Working on it");
@@ -335,6 +348,8 @@ describe("ACP agents", () => {
           return {
             answered,
             listed: toolsListed,
+            proxyNote: instructions.includes("`searchTools`"),
+            unserved: [...new Set(named)].filter((name) => !served.has(name)),
             asked: asked.pendingRequestIds.length,
             approved,
             interrupted,
@@ -347,13 +362,15 @@ describe("ACP agents", () => {
       expect(result).toEqual({
         answered: "completed",
         listed: "completed",
+        proxyNote: true,
+        unserved: [],
         asked: 1,
         approved: "completed",
         interrupted: "interrupted",
         answers: [
           "Fake ACP opencode answered.",
           "Wrote fake.txt.",
-          "I can find and read threads.",
+          "I found threads_list and listed threads.",
           "Working on it",
         ],
         permission: ["permission allowed"],

@@ -17,8 +17,11 @@ const reachable = <A, E extends { readonly _tag: string; readonly message: strin
     error._tag === "RpcClientError" ? new KernelNotRunning() : error,
   );
 
-/** Serves the kernel's agent commands as MCP tools on stdin and stdout, each call made at `level`. */
-export const mcp = Effect.fnUntraced(function* (level: AccessLevel) {
+/**
+ * Serves the kernel's agent commands as MCP tools on stdin and stdout, each
+ * call made at `level`: every tool listed, or with `short` only a few and a search.
+ */
+export const mcp = Effect.fnUntraced(function* (level: AccessLevel, short: boolean) {
   const kernel = yield* KernelClient.KernelClient;
   const caller: Caller = { who: "agent", level };
 
@@ -45,6 +48,7 @@ export const mcp = Effect.fnUntraced(function* (level: AccessLevel) {
         list: reachable(kernel["command.list"]()),
         listed,
         level: Effect.succeed(level),
+        short: Effect.succeed(short),
         invoke: (id, input) => reachable(kernel["command.invoke"]({ id, input, caller })),
       }),
     }),

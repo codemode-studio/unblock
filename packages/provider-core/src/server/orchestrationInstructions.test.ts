@@ -121,5 +121,11 @@ describe("Unblock device instructions", () => {
       "Again.",
     );
     assert.notInclude(unblockAcpPromptWithInstructions({ prompt: "Hi.", state }), "## Unblock devices");
+    const withProxy = unblockAcpPromptWithInstructions({
+      prompt: "Render a chart.",
+      state: { ...state, toolExposure: "deferred-proxy" },
+    });
+    assert.include(withProxy, "callTool({ name, arguments })");
+    assert.notInclude(unblockAcpPromptWithInstructions({ prompt: "Hi.", state }), "callTool(");
   });
 });
