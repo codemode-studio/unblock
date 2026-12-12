@@ -568,7 +568,8 @@
     {
       "upstream": "apps/server/src/orchestration-v2/Orchestrator.control-reads.test.ts",
       "local": "src/orchestration-v2/Orchestrator.control-reads.test.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169",
+      "patch": "statement.stat needs Node 26.8; count SQLite VM steps only where it exists, so the file passes on the Node 22.20 floor we keep for the post-quantum TLS"
     },
     {
       "upstream": "apps/server/src/orchestration-v2/Orchestrator.receipt-race.test.ts",
@@ -629,7 +630,8 @@
     {
       "upstream": "apps/server/src/orchestration-v2/ProjectionStore.test.ts",
       "local": "src/orchestration-v2/ProjectionStore.test.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282",
+      "patch": "statement.stat needs Node 26.8; count SQLite VM steps only where it exists, so the file passes on the Node 22.20 floor we keep for the post-quantum TLS"
     },
     {
       "upstream": "apps/server/src/orchestration-v2/ProjectionStore.ts",
