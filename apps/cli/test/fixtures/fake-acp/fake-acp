@@ -155,6 +155,7 @@ const prompt = async (id, { sessionId, prompt: blocks }) => {
     sessionUpdate: "agent_message_chunk",
     content: { type: "text", text: `${name} answered.` },
   });
+  update(sessionId, { sessionUpdate: "usage_update", used: 1234, size: 200000 });
   send({ id, result: { stopReason: "end_turn" } });
 };
 
