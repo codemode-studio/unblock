@@ -31,14 +31,17 @@ const expanded = new Map();
 let expandDefault;
 
 let generation = 0;
+let opening;
 
 function toggle(key, open) {
+  opening = open ? undefined : key;
   expanded.set(key, !open);
   generation++;
 }
 
 function expandAll(open) {
   generation++;
+  opening = undefined;
   expanded.clear();
   expandDefault = open;
 }
@@ -93,7 +96,8 @@ function cardEnd(edge) {
   ]);
 }
 
-function rowList(model, drawRow) {
+function rowList(model, drawRow, switching, expanding) {
+  const enter = switching || expanding ? "fade spring:0.1" : "none";
   const { entries, versions } = model;
   return virtualList({
     key: "sidebar-rows",
@@ -106,9 +110,13 @@ function rowList(model, drawRow) {
     rowVersions: versions,
     renderRow(index) {
       const entry = entries[index];
-      const end = cardEnd(entry.cap);
+      const order = switching ? 0 : entry.order;
       if (entry.spacer)
-        return fold({ order: entry.order, fill: "bg-weak", h: entry.spacer, w: "full" }, [end]);
+        return fold(
+          { order, fill: switching ? undefined : "bg-weak", h: entry.spacer, w: "full" },
+          [],
+        );
+      const end = cardEnd(entry.cap);
       if (entry.section) {
         const { key, count, open, gap } = entry;
         const leading = key === "snoozed" || key === "settled" ? icon(key, "icon-weak", 13) : null;
@@ -131,9 +139,9 @@ function rowList(model, drawRow) {
           {
             focusReturn: "sidebar-rows",
             fill: "bg-weak",
-            order: entry.order,
+            order,
             keepOnScreen: key === "projects" ? undefined : key,
-            enter: "fade spring:0.1",
+            enter,
             exit: "none",
             w: "full",
             pt: gap,
@@ -167,9 +175,9 @@ function rowList(model, drawRow) {
         {
           focusReturn: "sidebar-rows",
           fill: "bg-weak",
-          order: entry.order,
+          order,
           keepOnScreen: entry.members ? entry.key : undefined,
-          enter: "fade spring:0.1",
+          enter,
           exit: "none",
           w: "full",
           pt: top,
@@ -245,10 +253,13 @@ function buildList(snapshot, layout, height) {
   for (let i = 0; i < entries.length; i++) {
     const entry = entries[i];
     const previous = entries[i - 1];
-    entry.cap = previous?.last ? previous.edge : 0;
+    entry.cap =
+      previous?.last && previous.card === opening && snapshot.list?.layout === layout
+        ? previous.edge
+        : 0;
     if (entry.spacer) {
       entry.rowKey = "spacer";
-      versions.push(entry.cap);
+      versions.push(0);
       total += entry.spacer;
       continue;
     }
@@ -276,7 +287,7 @@ function buildList(snapshot, layout, height) {
   }
   if (height > total) {
     entries[bottom].spacer += height - total;
-    versions[bottom] += entries[bottom].spacer * 4;
+    versions[bottom] = entries[bottom].spacer;
   }
   return { layout, revision: snapshot.revision, height, generation, entries, positions, versions };
 }
@@ -341,6 +352,7 @@ function render(view, snapshot, layout, selection, select, sidebarHeight) {
     const projects = snapshot.projectById;
     let model = snapshot.list;
     const switching = model && model.layout !== layout;
+    const previousCount = model?.entries.length;
     if (
       !model ||
       model.generation !== generation ||
@@ -477,7 +489,9 @@ function render(view, snapshot, layout, selection, select, sidebarHeight) {
             ),
           ),
         ]),
-        virtualRows({ switching, navigate: "adjacentRow" }, [rowList(model, drawRow)]),
+        virtualRows({ switching, navigate: "adjacentRow" }, [
+          rowList(model, drawRow, switching, model.entries.length > previousCount),
+        ]),
       ],
     );
   });

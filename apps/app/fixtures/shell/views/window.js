@@ -4,6 +4,7 @@ const sidebarView = require("./sidebar");
 let snapshot = sidebarView.indexSidebar({ rows: [], projects: [], olderSettled: [] }, []);
 let selection;
 let showSidebar = true;
+let closing;
 let layout = "by-status";
 
 function sample(title, children) {
@@ -34,6 +35,13 @@ module.exports = {
     const current = snapshot.threads.get(selection);
     function toggleSidebar() {
       showSidebar = !showSidebar;
+      clearTimeout(closing);
+      closing =
+        !showSidebar && view.reducedMotion
+          ? setTimeout(() => {
+              closing = undefined;
+            }, 150)
+          : undefined;
     }
     const sidebar = showSidebar
       ? sidebarView.render(
@@ -57,7 +65,7 @@ module.exports = {
         shrink: false,
         align: "center",
         gap: 8,
-        pl: showSidebar ? 20 : toggleLeft + 28,
+        pl: showSidebar || closing ? 20 : toggleLeft + 28,
         pr: 12,
       },
       [
@@ -209,12 +217,11 @@ module.exports = {
       ui.motion(
         {
           key: "sidebar-clip",
-          w: showSidebar ? 280 : 8,
+          w: showSidebar || closing ? 280 : 8,
           h: "full",
           shrink: false,
           moveFrame: true,
-          clip: !view.reducedMotion,
-          raise: view.reducedMotion,
+          clip: true,
         },
         [sidebar],
       ),

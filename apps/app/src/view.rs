@@ -31,7 +31,7 @@ fn virtual_rows() -> HostNode {
         let [list]: [El; 1] = std::mem::take(&mut args.children)
             .try_into()
             .map_err(|_| "Expected one virtual list")?;
-        let mut list = list.virtual_overscan(0.75, 0.35);
+        let mut list = list.virtual_overscan(0.35, 0.15);
         if let Some(query) = args.string("navigate").map(str::to_owned) {
             list = list
                 .role("list")
@@ -51,6 +51,8 @@ fn virtual_rows() -> HostNode {
                 .instant_changes()
                 .child_exit(Transition::opacity())
                 .child_exit_motion(Spring::new(0.09, 0.))
+        } else if args.reduced_motion() {
+            list.instant_changes()
         } else {
             list.child_exit(Transition::opacity())
                 .child_exit_motion(Spring::new(0.15, 0.))
@@ -67,7 +69,10 @@ fn virtual_rows() -> HostNode {
 fn fold() -> HostNode {
     HostNode::new("fold", |args| {
         let mut children = std::mem::take(&mut args.children);
-        let order = args.number("order").unwrap_or_default() as i16;
+        let order = args
+            .number("order")
+            .unwrap_or_default()
+            .clamp(i16::MIN as f64, i16::MAX as f64) as i16;
         if children.is_empty() {
             return Ok(rune::col().paint_order(order).arrives_whole());
         }

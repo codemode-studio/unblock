@@ -557,6 +557,8 @@ mod tests {
                 prop_assert_eq!(list.presented_focus_key(), Some("active"));
             }
             let mut rt = runtime(Window::new(snapshot));
+            rt.set_viewport((spec().size.0, 700. + ids.len() as f32 * 80.), 1.);
+            rt.frame(0.);
             if ids.is_empty() {
                 rt.frame(1.);
                 prop_assert!(!rt.frame(0.016), "empty sidebar kept animating");
