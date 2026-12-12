@@ -19,6 +19,7 @@ import * as KnownMachines from "../src/knownMachines.ts";
 import { socketPaths } from "../src/paths.ts";
 import * as Remote from "../src/remote.ts";
 import "./fakeClaude.ts";
+import "./fakeCodex.ts";
 import "./fakeTailscale.ts";
 
 const REPO = NodeURL.fileURLToPath(new URL("../../../", import.meta.url));

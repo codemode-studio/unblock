@@ -27,6 +27,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 
 import { socketPaths } from "../src/paths.ts";
 import "./fakeClaude.ts";
+import "./fakeCodex.ts";
 import "./fakeTailscale.ts";
 import { connect, post } from "./httpMcp.ts";
 
@@ -706,6 +707,9 @@ describe("an extension's data, streams and settings", () => {
         "agent-claude.home",
         "agent-claude.launchArguments",
         "agent-claude.program",
+        "agent-codex.home",
+        "agent-codex.launchArguments",
+        "agent-codex.program",
         "git.fetchInterval",
         "machines.listen",
         "machines.name",
@@ -804,6 +808,9 @@ describe("an extension's data, streams and settings", () => {
       "agent-claude.home",
       "agent-claude.launchArguments",
       "agent-claude.program",
+      "agent-codex.home",
+      "agent-codex.launchArguments",
+      "agent-codex.program",
       "git.fetchInterval",
       "machines.listen",
       "machines.name",

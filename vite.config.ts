@@ -96,6 +96,13 @@ export default defineConfig({
         },
       },
       {
+        files: PORTED.filter((file) => file.startsWith("packages/effect-codex-app-server/")),
+        rules: {
+          "eslint/no-shadow": "off",
+          "unicorn/consistent-function-scoping": "off",
+        },
+      },
+      {
         files: ["packages/provider-core/src/**"],
         rules: {
           "eslint/no-shadow": "off",
