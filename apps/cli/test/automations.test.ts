@@ -8,6 +8,7 @@ import * as KernelClient from "@unblock/client";
 import type { ExtensionStatus } from "@unblock/contracts/extension";
 import * as NodeSocket from "@effect/platform-node/NodeSocket";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import type * as Scope from "effect/Scope";
@@ -111,6 +112,8 @@ interface Run {
   readonly error: string | null;
   readonly data?: { readonly threadId?: string };
   readonly depth: number;
+  readonly command?: string;
+  readonly result?: unknown;
 }
 
 interface Automation {
@@ -193,6 +196,39 @@ const personThread = (project: string, text: string) =>
     return threadId;
   });
 
+const echoAction = (dataField?: string) => ({
+  kind: "command",
+  command: "scripted.echo",
+  input: { say: "hello" },
+  ...(dataField === undefined ? {} : { dataField }),
+});
+
+const createFailed = (reason: string) => `automations.create failed: ${reason}`;
+const startsWork = (command: string) =>
+  createFailed(
+    `An automation cannot run ${command}: automations and threads commands start work that the rules on runs and loops would not see. Use the thread action to start a thread.`,
+  );
+
+/** A space extension whose one command needs `access`. */
+const writeRaised = (access: string, version: string) => {
+  NodeFS.mkdirSync(NodePath.join(space("raised"), "src"), { recursive: true });
+  NodeFS.writeFileSync(
+    NodePath.join(space("raised"), "src", "index.ts"),
+    [
+      'import { Command, Extension } from "@unblock/sdk";',
+      'import * as Effect from "effect/Effect";',
+      'import * as Schema from "effect/Schema";',
+      `const Ping = Command.make("raised.ping", { title: "Ping", access: "${access}", expose: ["cli"], input: Schema.Struct({}), output: Schema.Struct({ pong: Schema.Boolean }) });`,
+      "export default Extension.make({ activate: Command.handle(Ping, () => Effect.succeed({ pong: true })) });",
+    ].join("\n"),
+  );
+  NodeFS.writeFileSync(
+    NodePath.join(space("raised"), "extension.json"),
+    JSON.stringify({ name: "Raised", version }),
+  );
+};
+const raisedLoaded = (version: string) =>
+  until((all) => all.get("raised")?.state === "active" && all.get("raised")?.version === version);
 describe("automations", () => {
   beforeAll(async () => {
     const scratch = NodePath.join(REPO, ".scratch", "tmp");
@@ -353,6 +389,172 @@ describe("automations", () => {
       ]);
       expect(result.runs.map((each) => each.about)).not.toContain(result.byAgent);
       expect(result.elsewhere).toBe(0);
+    },
+  );
+
+  it(
+    "runs a command instead of a thread, by hand and when a thread finishes, at the automation's access mode",
+    SLOW,
+    async () => {
+      const result = await run(
+        Effect.gen(function* () {
+          const commandAutomation = (fields: object) =>
+            invoke<{ automation: Automation }>("automations.create", {
+              name: "Echo",
+              triggers: [{ kind: "manual" }],
+              projectId,
+              accessMode: "approval-required",
+              ...fields,
+            });
+          const refused = (action: object, accessMode = "approval-required") =>
+            why(commandAutomation({ action, accessMode }));
+          const { automation: byHand } = yield* commandAutomation({ action: echoAction() });
+          yield* invoke("automations.run", { automationId: byHand.id });
+          yield* untilAutomation(byHand.id, (each) => each.lastRun?.status === "succeeded");
+          const [handRun] = yield* runsOf(byHand.id);
+
+          const following = logged("Following threads for automations");
+          const { automations: before } = yield* invoke<{
+            automations: ReadonlyArray<{ triggers: ReadonlyArray<{ kind: string }> }>;
+          }>("automations.list", {});
+          const { automation: afterThreads } = yield* commandAutomation({
+            name: "Echo after threads",
+            triggers: [{ kind: "thread-finished", projectId }],
+            action: echoAction("event"),
+          });
+          if (!before.some((each) => each.triggers.some((t) => t.kind === "thread-finished"))) {
+            yield* Effect.promise(() => following);
+          }
+          const finished = yield* personThread(projectId, "Tidy the README.");
+          const firstFired = yield* untilAutomation(
+            afterThreads.id,
+            (each) => each.lastRun?.status === "succeeded",
+          );
+          const { project: shell } = yield* invoke<{ project: { workspaceRoot: string } }>(
+            "projects.get",
+            { projectId },
+          );
+          const { threadId: byBot } = yield* invoke<{ threadId: string }>("scripted.call", {
+            command: "threads.create",
+            input: {
+              folder: shell.workspaceRoot,
+              modelSelection: scripted,
+              accessMode: "auto-accept-edits",
+              workspace: { type: "folder" },
+            },
+            who: "bot",
+            level: "auto-accept-edits",
+          });
+          yield* invoke("threads.send", { threadId: byBot, text: "A bot's errand." });
+          yield* complete((yield* nextTurn).turn);
+          yield* invoke("threads.wait", { threadId: byBot, timeoutSeconds: 60 });
+          const second = yield* personThread(projectId, "Tidy the changelog.");
+          yield* untilAutomation(
+            afterThreads.id,
+            (each) =>
+              each.lastRun?.status === "succeeded" && each.lastRun.id !== firstFired?.lastRun?.id,
+          );
+          const afterRuns = yield* runsOf(afterThreads.id);
+          yield* invoke("automations.remove", { automationId: afterThreads.id });
+
+          return {
+            hand: {
+              status: handRun?.status,
+              command: handRun?.command,
+              result: handRun?.result,
+              threadId: handRun?.threadId,
+            },
+            afterThreads: afterRuns.map((each) => ({
+              about: (each.result as { event?: { threadId?: string } } | undefined)?.event
+                ?.threadId,
+              depth: each.depth,
+              threadId: each.threadId,
+            })),
+            finished,
+            second,
+            admin: yield* refused({ kind: "command", command: "extensions.create", input: {} }),
+            tooLow: yield* refused({ kind: "command", command: "projects.add", input: {} }),
+            loops: yield* refused({ kind: "command", command: "automations.run", input: {} }),
+            threads: yield* refused({ kind: "command", command: "threads.send", input: {} }),
+            missing: yield* refused({ kind: "command", command: "scripted.nothing", input: {} }),
+            noPrompt: yield* why(commandAutomation({})),
+            above: yield* why(
+              invokeAs(
+                { who: "agent", level: "auto-accept-edits", thread: "thread-parent" },
+                "automations.create",
+                {
+                  name: "Echo",
+                  triggers: [{ kind: "manual" }],
+                  projectId,
+                  accessMode: "auto",
+                  action: echoAction(),
+                },
+              ),
+            ),
+          };
+        }),
+      );
+
+      expect(result.hand).toEqual({
+        status: "succeeded",
+        command: "scripted.echo",
+        result: { say: "hello" },
+        threadId: null,
+      });
+      expect(result.afterThreads).toEqual([
+        { about: result.finished, depth: 0, threadId: null },
+        { about: result.second, depth: 0, threadId: null },
+      ]);
+      expect(result).toMatchObject({
+        admin: createFailed(
+          "extensions.create is an admin command: only a person runs it, never an automation.",
+        ),
+        tooLow: createFailed(
+          "projects.add needs the auto-accept-edits level, and this automation works at approval-required.",
+        ),
+        loops: startsWork("automations.run"),
+        threads: startsWork("threads.send"),
+        missing: createFailed("There is no command scripted.nothing. command.list lists them."),
+        noPrompt: createFailed(
+          "An automation that starts a thread needs a prompt and a modelSelection.",
+        ),
+        above: createFailed(
+          "This automation works at auto, which needs that level; this caller has auto-accept-edits.",
+        ),
+      });
+    },
+  );
+
+  it(
+    "fails a command run whose command now needs more than the automation's access mode",
+    SLOW,
+    async () => {
+      const result = await run(
+        Effect.gen(function* () {
+          const first = yield* Effect.forkScoped(raisedLoaded("1.0.0"));
+          writeRaised("read", "1.0.0");
+          yield* Fiber.join(first);
+          const { automation: ping } = yield* invoke<{ automation: Automation }>(
+            "automations.create",
+            {
+              name: "Ping",
+              triggers: [{ kind: "manual" }],
+              projectId,
+              accessMode: "approval-required",
+              action: { kind: "command", command: "raised.ping", input: {} },
+            },
+          );
+          const second = yield* Effect.forkScoped(raisedLoaded("2.0.0"));
+          writeRaised("destructive", "2.0.0");
+          yield* Fiber.join(second);
+          yield* invoke("automations.run", { automationId: ping.id });
+          const done = yield* untilAutomation(ping.id, (each) => each.lastRun?.status === "failed");
+          return done?.lastRun?.error;
+        }),
+      );
+
+      expect(result).toContain("raised.ping");
+      expect(result).toContain("auto");
     },
   );
 

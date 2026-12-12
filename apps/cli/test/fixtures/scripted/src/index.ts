@@ -175,6 +175,7 @@ export default Extension.make({
           })
           .pipe(Effect.as({})),
     );
+    yield* Command.handle(command("echo", Schema.Unknown, Schema.Unknown), Effect.succeed);
     const calls = yield* Calls.Calls;
     yield* Command.handle(
       command(
