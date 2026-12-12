@@ -986,6 +986,11 @@ Upstream's own tests for the ported files run beside it.
   the packages its types name (`@unblock/orchestration-contracts`,
   `@unblock/provider-core`, `@unblock/orchestration`), so an agent in a space folder
   contributes as `agent-claude` does.
+- An extension reads the implementations of its own contributions and of
+  every contribution to a point it defines. The extension that defines a
+  point may also `ExtensionPoint.offer` a contribution on it, which every
+  extension may call and no other extension can make: how `git` gives
+  `source-control` its folder rule on `git/checkouts` without importing it.
 - `extensions/threads` runs the orchestrator in its own data folder and
   defines `threads/provider`. Its commands are `threads.create`, `send`,
   `interrupt`, `respond`, `list`, `olderSettled`, `read`, `get`, `history`,
@@ -1623,6 +1628,35 @@ the same way through `issues/tracker`: GitHub issues, then Linear and Jira.
   request, create one, answer a review, merge, read failing check logs, re-run
   checks, and the same for issues.
 
+The first slice is built. `packages/source-control-github` ports upstream's
+GitHub pull request and source control providers and the REST and GraphQL
+clients under them; its GitHub App sign-in is a stand-in that never signs in.
+`source-control` serves `source-control.list`, `read` (state, checks,
+reviews, review threads), `find` (a branch's pull request), `create`,
+`checkLogs` and `refresh`, and the `source-control.pullRequest` stream, which
+reads one pull request on upstream's cadence (each minute while it changed in
+the last half hour, every five minutes when quiet, every fifteen once closed,
+never once merged or closed a day ago, backing off a minute and doubling after
+a failure; a read that dies counts as one) only while someone follows it, and
+`refresh` reads again only when the latest read began ten seconds ago or more.
+A connection is built per account on first use, each in its own scope, and is
+closed when the saved token changes or its provider's extension goes, which
+also ends that provider's followed pull requests with an unavailable item. A
+host two extensions claim is served by neither. The host and the provider come
+from the repository identity, so a remote through an ssh alias
+(`github.com-personal`) is github.com. Reading takes what reading the
+repository's folder takes in `git`, which offers its rule on `git/checkouts`;
+`create` opens a pull request only in the repository the identity names and
+refuses when gh's remote order would pick another; it takes `auto`, and an agent opens a pull request only from its own thread's
+branch, checked out where its thread runs; nothing accepts a link below full
+access. Agents get `read`, `find`, `create` and `checkLogs`. `github` sends
+`github.com`'s API requests to the `github.apiUrl` setting (https, or http
+only on loopback), which tests point at a fake; every Node process a test
+starts refuses `fetch` beyond loopback. Answering reviews, merging, re-running checks, checking a pull
+request out and the issues layer are not built, nor is the thread's link to
+its pull request: the orchestrator's pull request service and settle rule
+still read stand-ins that find none.
+
 ### Accounts
 
 A user often has several accounts on one host: personal and work. T3 Code lets
@@ -1630,7 +1664,8 @@ them pick one account per host for the whole server. We go further, because
 spaces exist to keep those apart.
 
 - **An account** is a host and a login. It is found from the host's command
-  (`gh auth status` lists every account signed in) or saved as a token. An
+  (`gh auth status` lists every account signed in, checking each with the
+  host) or saved as a token. An
   account may also name the config folder its login lives in (`GH_CONFIG_DIR`),
   for users who keep separate `gh` setups side by side.
 - **Each space picks its account per host.** Personal uses one GitHub login,
@@ -1638,7 +1673,9 @@ spaces exist to keep those apart.
 - **A project can override it,** for the one repository that belongs to a
   third account.
 - **The order is** the project's choice, then the space's, then whatever the
-  host's command has active.
+  host's command has active (`gh config get user --host <host>`, which makes
+  no request). A saved token acts for the login it was saved for when that
+  login is chosen, or when the host's command has no account.
 - **Nothing global is switched.** The token is asked for by name
   (`gh auth token --user <login>`), per request. Unblock never runs
   `gh auth switch`, so other terminals and tools keep the account they had.
@@ -1648,6 +1685,21 @@ spaces exist to keep those apart.
   started the kernel does not override a choice.
 - **Git identity is separate.** The commit author and SSH key come from the
   user's git config, which already knows how to pick them by folder.
+
+Built so far, without spaces: `source-control.accounts` (a setting, host to
+login) stands in for the space's choice, `source-control.projectAccounts`
+(repository identity to login) is the project's, and `source-control.token`
+holds one saved token, a secret, with its host and login.
+`source-control.chooseAccount` (full access) sets either choice and the
+`source-control.accounts` command lists them, with `chosen.by` saying which
+rule chose (`project`, `host`, `command` or `saved`) and `unavailable` when
+`gh` could not check its accounts. A token from `gh` is held in memory for
+five minutes and never stored; a saved token is read from the setting each
+time it is needed; `gh` runs without the kernel's
+`GH_*` variables, so a token in the kernel's shell is never used. When
+`connections` exists it takes over the accounts and the saved token, and
+`source-control` asks it for an account's token by name. The agent does not
+get the account's token yet.
 
 ## Machines
 
@@ -3395,7 +3447,12 @@ not do before.
 5. **Code hosts.** Accounts per space and project, the `source-control`
    point, GitHub pull requests, checks and issues. Proof: an agent in a Work
    thread opens a pull request with the Work account while a Personal thread
-   uses the other, and neither changed what `gh` has active.
+   uses the other, and neither changed what `gh` has active. The first slice
+   is built: accounts per host and per repository, the point, `github`, and
+   reading, finding, opening and following pull requests and reading check
+   logs, proven by `apps/cli/test/sourceControl.test.ts` against a fake `gh`
+   and a fake GitHub API. The agent's own environment, issues, merging and
+   reviews are not built.
 6. **Views.** A minimal Rune client with the client kernel and the guardrails,
    the copied shared crates, the contract and its generator, the view host,
    themes drawn, the layout setting, the shell and thread views. Proof: an

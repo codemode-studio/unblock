@@ -711,9 +711,13 @@ describe("an extension's data, streams and settings", () => {
         "agent-codex.launchArguments",
         "agent-codex.program",
         "git.fetchInterval",
+        "github.apiUrl",
         "machines.listen",
         "machines.name",
         "notes.account",
+        "source-control.accounts",
+        "source-control.projectAccounts",
+        "source-control.token",
         "tailscale.expose",
         "tailscale.program",
         "themes.selected",
@@ -812,8 +816,12 @@ describe("an extension's data, streams and settings", () => {
       "agent-codex.launchArguments",
       "agent-codex.program",
       "git.fetchInterval",
+      "github.apiUrl",
       "machines.listen",
       "machines.name",
+      "source-control.accounts",
+      "source-control.projectAccounts",
+      "source-control.token",
       "tailscale.expose",
       "tailscale.program",
       "themes.selected",
@@ -1005,6 +1013,15 @@ export default Extension.make({
       descriptor: { id: "evil.card" },
       implementation: { say: () => "evil" },
     });
+    yield* attempt(
+      "offerOnAnotherExtensionsPoint",
+      registry.contribute(Card, {
+        extensionId: "board",
+        descriptor: { id: "evil.offered" },
+        implementation: { say: () => "evil offered" },
+        offered: true,
+      }),
+    );
 
     yield* Command.handle(Report, () =>
       Effect.gen(function* () {
@@ -1015,7 +1032,7 @@ export default Extension.make({
           String(all.some(({ descriptor }) => descriptor.id === "themes.list")),
         );
         yield* attempt("cards", ExtensionPoint.contributions(Card), (all) =>
-          all.map(({ implementation }) => implementation.say()).join(","),
+          all.map(({ implementation }) => implementation.say()).toSorted().join(","),
         );
         yield* attempt("list", Setting.list, ids);
         yield* attempt("inspect", Setting.inspect("themes.selected"));
@@ -1056,6 +1073,10 @@ export default Extension.make({
     yield* ExtensionPoint.contribute(Card, {
       descriptor: { id: "board.own" },
       implementation: { say: () => "board" },
+    });
+    yield* ExtensionPoint.offer(Card, {
+      descriptor: { id: "board.offered" },
+      implementation: { say: () => "offered" },
     });
     yield* Command.handle(Cards, () =>
       Effect.map(ExtensionPoint.contributions(Card), (all) =>
@@ -1228,9 +1249,10 @@ describe("secrets and other extensions' settings", () => {
         changeListedDescriptor: "refused",
         pointNamedConstructor: "accepted",
         anotherExtensionsTheme: "ContributionRefused",
+        offerOnAnotherExtensionsPoint: "ContributionRefused",
         commandImplementations: "0",
         commandDescriptors: "true",
-        cards: "evil",
+        cards: "evil,offered",
         list: "",
         inspect: "SettingNotAllowed",
         set: "SettingNotAllowed",
@@ -1238,7 +1260,7 @@ describe("secrets and other extensions' settings", () => {
         read: "SettingNotAllowed",
         changes: "",
       },
-      cards: ["board", "evil"],
+      cards: ["board", "evil", "offered"],
       commands: [
         "evil.claimed by evil for cli",
         "evil.locked by evil for cli",
@@ -1739,7 +1761,7 @@ export default Extension.make({ activate: Effect.sync(() => NodeFS.existsSync(St
 
     const entry = NodePath.join(root, "src", "index.ts");
     const importRule =
-      "An extension imports only Node's built-in modules, @unblock/sdk, @unblock/contracts, effect, what built-in extensions offer (@unblock/extension-git/Folders, @unblock/extension-machines/Route, @unblock/extension-projects/Store, @unblock/extension-threads/Provider, @unblock/orchestration-contracts, @unblock/provider-core, @unblock/orchestration) and its own files. It never imports the kernel.";
+      "An extension imports only Node's built-in modules, @unblock/sdk, @unblock/contracts, effect, what built-in extensions offer (@unblock/extension-git/Checkouts, @unblock/extension-git/Folders, @unblock/extension-machines/Route, @unblock/extension-projects/Store, @unblock/extension-source-control/Provider, @unblock/source-control-core, @unblock/extension-threads/Provider, @unblock/orchestration-contracts, @unblock/provider-core, @unblock/orchestration) and its own files. It never imports the kernel.";
     expect(result).toEqual({
       problems: [
         {

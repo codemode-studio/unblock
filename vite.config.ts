@@ -120,8 +120,16 @@ export default defineConfig({
         },
       },
       {
-        files: PORTED.filter((file) => file.startsWith("packages/source-control-core/")),
+        files: PORTED.filter(
+          (file) =>
+            file.startsWith("packages/source-control-core/") ||
+            file.startsWith("packages/source-control-github/"),
+        ),
         rules: {
+          "eslint/no-shadow": "off",
+          "eslint/no-underscore-dangle": "off",
+          "oxc/no-map-spread": "off",
+          "typescript/no-explicit-any": "off",
           "unicorn/consistent-function-scoping": "off",
         },
       },
@@ -163,6 +171,10 @@ export default defineConfig({
       ...GIT_ENV,
       ...COMPILE_CACHE_ENV,
     },
+    setupFiles: [
+      path.join(import.meta.dirname, "apps/cli/test/fakeGh.ts"),
+      path.join(import.meta.dirname, "apps/cli/test/loopbackOnly.ts"),
+    ],
     include: ["**/*.{test,spec,story}.?(c|m)[jt]s?(x)"],
     exclude: ["**/node_modules/**", "**/dist/**", "refs/**", ".claude/**", ".scratch/**"],
     retry: 0,

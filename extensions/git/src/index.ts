@@ -17,7 +17,15 @@ import {
   VcsStatusStreamEvent,
   VcsSwitchRefResult,
 } from "@unblock/orchestration-contracts";
-import { Command, DataDirectory, Extension, Setting, Stream } from "@unblock/sdk";
+import {
+  Command,
+  DataDirectory,
+  Extension,
+  ExtensionPoint,
+  Registry,
+  Setting,
+  Stream,
+} from "@unblock/sdk";
 import type { Caller } from "@unblock/contracts/caller";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -27,6 +35,7 @@ import * as EffectStream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import * as Access from "./access.ts";
+import * as Checkouts from "./Checkouts.ts";
 import * as Watch from "./watch.ts";
 
 const FetchInterval = Setting.make("git.fetchInterval", {
@@ -231,6 +240,22 @@ export default Extension.make({
         return { ...services, watches };
       }).pipe(Effect.orDie, Scope.provide(outer), Effect.uninterruptible),
     );
+
+    const registry = yield* Registry;
+    yield* ExtensionPoint.offer(Checkouts.point, {
+      descriptor: { title: "Git" },
+      implementation: {
+        repository: (folder, caller) =>
+          Effect.flatMap(git, ({ driver }) => Access.repository(driver, folder, caller)).pipe(
+            Effect.provideService(Registry, registry),
+          ),
+        running: (root) =>
+          Access.runningIn(root).pipe(
+            Effect.map((work) => work.map((each) => each.thread)),
+            Effect.provideService(Registry, registry),
+          ),
+      },
+    });
 
     const upstreamOf = (root: string) =>
       Effect.flatMap(git, ({ driver }) =>
