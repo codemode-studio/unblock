@@ -29,6 +29,7 @@ import { socketPaths } from "../src/paths.ts";
 import { dial } from "./channelClient.ts";
 import { forwarding, terminating } from "./relay.ts";
 import "./fakeClaude.ts";
+import "./fakeCodex.ts";
 import "./fakeTailscale.ts";
 
 const REPO = NodeURL.fileURLToPath(new URL("../../../", import.meta.url));

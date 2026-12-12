@@ -22,6 +22,7 @@ import * as Identity from "../src/identity.ts";
 import { socketPaths } from "../src/paths.ts";
 import * as Remote from "../src/remote.ts";
 import "./fakeClaude.ts";
+import "./fakeCodex.ts";
 import "./fakeTailscale.ts";
 import { connect } from "./httpMcp.ts";
 

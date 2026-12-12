@@ -23,6 +23,7 @@ import * as Identity from "../src/identity.ts";
 import { socketPaths } from "../src/paths.ts";
 import { dial } from "./channelClient.ts";
 import "./fakeClaude.ts";
+import "./fakeCodex.ts";
 import { tailnetOf } from "./fakeTailscale.ts";
 
 const REPO = NodeURL.fileURLToPath(new URL("../../../", import.meta.url));

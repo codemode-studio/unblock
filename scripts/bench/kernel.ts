@@ -313,11 +313,14 @@ const kernelEnv = (checkout: string, folder: string, home: string): Record<strin
     UNBLOCK_HOME: home,
     PATH: [
       path.join(fixtures, "fake-claude"),
+      path.join(fixtures, "fake-codex"),
       path.join(fixtures, "fake-tailscale"),
       process.env.PATH ?? "",
     ].join(path.delimiter),
     FAKE_CLAUDE_STATE: path.join(folder, "fake-claude"),
     CLAUDE_CONFIG_DIR: path.join(folder, "claude"),
+    FAKE_CODEX_STATE: path.join(folder, "fake-codex"),
+    CODEX_HOME: path.join(folder, "codex"),
   };
 };
 

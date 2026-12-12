@@ -1,0 +1,87 @@
+#!/usr/bin/env node
+import * as fs from "node:fs";
+import * as path from "node:path";
+
+const state = process.env.FAKE_CODEX_STATE ?? "";
+const flag = (name) => state !== "" && fs.existsSync(path.join(state, name));
+const args = process.argv.slice(2);
+
+if (flag("broken")) {
+  process.stderr.write("codex is broken\n");
+  process.exit(1);
+}
+
+const VERSION = "0.200.0";
+
+if (args[0] === "--version") {
+  process.stdout.write(`codex-cli ${VERSION}\n`);
+  process.exit(0);
+}
+
+if (args[0] === "mcp") {
+  process.stdout.write("[]\n");
+  process.exit(0);
+}
+
+if (args[0] === "exec") {
+  const output = args[args.indexOf("--output-last-message") + 1];
+  process.stdin.resume();
+  process.stdin.on("end", () => {
+    fs.writeFileSync(output, JSON.stringify({ title: "Fake Codex title" }));
+    process.exit(0);
+  });
+} else if (args[0] === "app-server") {
+  const model = {
+    id: "gpt-6-luna",
+    model: "gpt-6-luna",
+    displayName: "GPT-6 Luna",
+    description: "The fake codex's only model.",
+    hidden: false,
+    isDefault: true,
+    defaultReasoningEffort: "medium",
+    supportedReasoningEfforts: [
+      { reasoningEffort: "low", description: "Low" },
+      { reasoningEffort: "medium", description: "Medium" },
+    ],
+  };
+  const results = {
+    initialize: () => ({
+      userAgent: `codex_cli_rs/${VERSION} (Linux; x86_64) unknown`,
+      codexHome: process.env.CODEX_HOME ?? path.join(process.env.HOME ?? "/", ".codex"),
+      platformFamily: "unix",
+      platformOs: "linux",
+    }),
+    "account/read": () =>
+      flag("signed-out")
+        ? { account: null, requiresOpenaiAuth: true }
+        : { account: { type: "apiKey" }, requiresOpenaiAuth: true },
+    "model/list": () => ({ data: [model], nextCursor: null }),
+    "skills/list": () => ({ data: [] }),
+    "config/read": () => ({ config: {}, origins: {} }),
+  };
+  let buffered = "";
+  process.stdin.setEncoding("utf8");
+  process.stdin.on("data", (chunk) => {
+    buffered += chunk;
+    let end;
+    while ((end = buffered.indexOf("\n")) !== -1) {
+      const line = buffered.slice(0, end).trim();
+      buffered = buffered.slice(end + 1);
+      if (line === "") continue;
+      const message = JSON.parse(line);
+      if (message.id === undefined) continue;
+      const answer = results[message.method];
+      process.stdout.write(
+        `${JSON.stringify(
+          answer === undefined
+            ? { id: message.id, error: { code: -32601, message: `fake codex: ${message.method}` } }
+            : { id: message.id, result: answer() },
+        )}\n`,
+      );
+    }
+  });
+  process.stdin.on("end", () => process.exit(0));
+} else {
+  process.stderr.write(`fake codex: ${args.join(" ")}\n`);
+  process.exit(2);
+}

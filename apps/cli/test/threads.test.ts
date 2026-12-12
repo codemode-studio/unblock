@@ -22,6 +22,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 
 import { socketPaths } from "../src/paths.ts";
 import { breakClaude, holdClaude, lastPrint } from "./fakeClaude.ts";
+import { breakCodex, signOutCodex } from "./fakeCodex.ts";
 import "./fakeTailscale.ts";
 import { connect } from "./httpMcp.ts";
 
@@ -1878,7 +1879,7 @@ describe("the threads extension", () => {
           return {
             failure: failure.item.event?.payload.failure?.message,
             refused: refused._tag === "CommandFailed" ? refused.reason : refused._tag,
-            providers: providers.map((provider) => provider.id),
+            providers: providers.map((provider) => provider.id).toSorted(),
             again: again.text,
           };
         }),
@@ -1889,7 +1890,7 @@ describe("the threads extension", () => {
           "Scripted agent stopped: the extension scripted that provides it was turned off or removed. Turn it on again, or send the message to another agent.",
         refused:
           "No agent named scripted is available. Turn on the extension that provides it, or choose an agent from threads.providers.",
-        providers: ["claudeAgent"],
+        providers: ["claudeAgent", "codex"],
         again: `${SERVER_FAILURE_INTERRUPT_NOTE}\n\nUser message:\nBack again?`,
       });
     },
@@ -2091,6 +2092,90 @@ describe("the threads extension", () => {
 
     expect(result).toEqual({ checking: "Checking whether Claude Code can run.", checked: true });
   });
+
+  it(
+    "offers Codex with the models its program lists, says what to do when it is missing, signed out or broken, and leaves nothing once the extension is off",
+    SLOW,
+    async () => {
+      interface Agent {
+        readonly id: string;
+        readonly available: boolean;
+        readonly reason?: string;
+        readonly models?: ReadonlyArray<{ readonly slug: string }>;
+        readonly capabilities?: { readonly turns: { readonly supportsInterrupt: boolean } };
+        readonly textGeneration?: boolean;
+      }
+      const codex = Effect.map(invoke<ReadonlyArray<Agent>>("threads.providers", {}), (all) =>
+        all.find((agent) => agent.id === "codex"),
+      );
+      const brief = (agent: Agent | undefined) =>
+        agent === undefined ? "none" : agent.available ? "available" : agent.reason;
+      const refreshed = Effect.map(invoke<Agent>("agent-codex.refresh", {}), brief);
+      const override = NodePath.join(extensions(), "agent-codex");
+      const result = await run(
+        Effect.gen(function* () {
+          yield* until((all) => all.get("agent-codex")?.state === "active");
+          yield* invoke("agent-codex.refresh", {});
+          const loaded = yield* codex;
+
+          yield* invoke("settings.set", { id: "agent-codex.program", value: "/nowhere/codex" });
+          const missing = yield* refreshed;
+          yield* invoke("settings.set", { id: "agent-codex.program", value: "codex" });
+          signOutCodex(true);
+          const signedOut = yield* refreshed;
+          signOutCodex(false);
+          breakCodex(true);
+          const broken = yield* refreshed;
+          breakCodex(false);
+          const mended = yield* refreshed;
+
+          NodeFS.symlinkSync(CLAUDE_OFF, override, "dir");
+          yield* until((all) => all.get("agent-codex")?.source === "space");
+          const off = brief(yield* codex);
+          const refusedRefresh = (yield* Effect.flip(invoke("agent-codex.refresh", {})))._tag;
+          NodeFS.rmSync(override);
+          yield* until(
+            (all) =>
+              all.get("agent-codex")?.source === "builtin" &&
+              all.get("agent-codex")?.state === "active",
+          );
+          return {
+            loaded: {
+              listed: brief(loaded),
+              models: loaded?.models?.map((model) => model.slug),
+              interrupts: loaded?.capabilities?.turns.supportsInterrupt,
+              textGeneration: loaded?.textGeneration,
+            },
+            missing,
+            signedOut,
+            broken: broken?.startsWith("Codex app-server provider probe failed:"),
+            mended,
+            off,
+            refusedRefresh,
+            on: yield* refreshed,
+          };
+        }),
+      );
+
+      expect(result).toEqual({
+        loaded: {
+          listed: "available",
+          models: ["gpt-6-luna"],
+          interrupts: true,
+          textGeneration: true,
+        },
+        missing:
+          "/nowhere/codex was not found. Set agent-codex.program to the codex program, or clear it to use the one on PATH.",
+        signedOut:
+          "Codex is not signed in. Run `codex login` in a terminal, then agent-codex.refresh.",
+        broken: true,
+        mended: "available",
+        off: "none",
+        refusedRefresh: "CommandNotFound",
+        on: "available",
+      });
+    },
+  );
 });
 
 /** Runs git in a scratch repository the way the user would, with the tests' isolated Git setup. */

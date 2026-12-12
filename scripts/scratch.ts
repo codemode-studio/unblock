@@ -25,7 +25,7 @@ const USAGE = `Usage: vp run scratch <command>
   list                                              the scratch homes and whether a kernel runs on each
   git <name> -- <git arguments>                     run git in that scratch repository, isolated as tests are
 The name is "default" when left out. Each --remote makes Git in that kernel and in scratch git fetch <url> from the bare repository.
-A kernel clones into .scratch/tmp/<name>/clones. The fake tailscale is always first on PATH; --fake-agents puts the fake claude there too.`;
+A kernel clones into .scratch/tmp/<name>/clones. The fake tailscale is always first on PATH; --fake-agents puts the fake claude and the fake codex there too.`;
 
 class ScratchError extends Error {}
 
@@ -163,13 +163,17 @@ const up = (
   if (repo !== null) makeRepo(repo);
 
   const fakes = [
-    ...(options.fakeAgents ? [path.join(FIXTURES, "fake-claude")] : []),
+    ...(options.fakeAgents
+      ? [path.join(FIXTURES, "fake-claude"), path.join(FIXTURES, "fake-codex")]
+      : []),
     path.join(FIXTURES, "fake-tailscale"),
   ];
   const agentEnv: Record<string, string> = options.fakeAgents
     ? {
         FAKE_CLAUDE_STATE: path.join(folder, "fake-claude"),
         CLAUDE_CONFIG_DIR: path.join(folder, "claude"),
+        FAKE_CODEX_STATE: path.join(folder, "fake-codex"),
+        CODEX_HOME: path.join(folder, "codex"),
       }
     : {};
   const env = {

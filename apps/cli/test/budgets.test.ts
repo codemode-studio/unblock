@@ -20,6 +20,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 
 import { socketPaths } from "../src/paths.ts";
 import "./fakeClaude.ts";
+import "./fakeCodex.ts";
 import "./fakeTailscale.ts";
 import { post } from "./httpMcp.ts";
 
@@ -48,7 +49,7 @@ const CEILINGS = {
   "threads.history page": { bytes: 165_000 },
   "big tool output in the lists": { bytes: 120 },
   "big tool output on the thread": { items: 28, bytes: 36_000 },
-  "agent's MCP tools": { bytes: 32_400, tools: 56 },
+  "agent's MCP tools": { bytes: 32_400, tools: 57 },
   "kernel.hello": { bytes: 300 },
   "command.list": { bytes: 25_800 },
   "command.list with input schemas": { bytes: 44_700 },

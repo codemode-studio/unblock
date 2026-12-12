@@ -1191,6 +1191,14 @@ Upstream's own tests for the ported files run beside it.
   never reads its credential files, and lists the bundled models that fit
   the installed version. A thread is a normal Claude Code session: the
   user's login, settings and project instructions load.
+- `extensions/agent-codex` contributes Codex the same way, through the
+  ported `CodexAdapterV2` over the ported `effect-codex-app-server` client.
+  Its status asks `codex app-server` itself, as upstream's probe does:
+  whether it runs, whether an account is signed in, and the models it lists,
+  with the bundled manifest's Codex models when it cannot be asked. It writes
+  text with upstream's `CodexTextGeneration` (`codex exec`). Managed ChatGPT
+  accounts, sign-in started from Unblock, installing Codex and usage limits
+  are not ported.
 
 **Proven live** with the owner's own Claude Code, through the `un` command
 only: a reply streamed, a steer and a queued message, an interrupt, an
@@ -1209,7 +1217,8 @@ replay too: 39 of 40 cases pass.
   copy-on-write worktree cache.
 - An agent whose extension loads after `threads` misses the recovery of
   runs interrupted by a restart.
-- `agent-codex` and `agent-acp`.
+- `agent-acp`, and a live Codex turn: Codex runs only against recorded
+  transcripts and a fake `codex` so far.
 
 ### What a client sees
 
@@ -2239,7 +2248,7 @@ under `threads.linkFolders`, and:
   from B's remotes with B's credentials;
 - it changes no file an agent on B declares as its configuration
   (`configPaths` in the `threads/provider` descriptor; `agent-claude`
-  declares `.claude/` and `.mcp.json`) and no relative `core.hooksPath`,
+  declares `.claude/` and `.mcp.json`, `agent-codex` `.codex/`) and no relative `core.hooksPath`,
   checked on the tree and on the files as checked out; a refused import
   releases the thread on A with B's line. An agent's extension that declares
   no `configPaths` has nothing protected here, so every agent extension
