@@ -1,6 +1,5 @@
 // Stand-in for T3 Code's apps/server/src/persistence/Sqlite.ts at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
-// Opens the SQLite client with upstream's pragmas and migrations, and our own indexes, without server
-// ownership or the V1 import.
+// Opens the SQLite client with upstream's pragmas and migrations, without server ownership or the V1 import.
 
 import * as NodeSqliteClient from "@unblock/orchestration-shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
@@ -9,7 +8,6 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { ensureThreadListIndex } from "../host/threadListIndex.ts";
 import { runMigrations } from "./Migrations.ts";
 
 const WAL_SIZE_LIMIT_BYTES = 128 * 1024 * 1024;
@@ -29,7 +27,6 @@ const layerSetup = Layer.effectDiscard(
     yield* sql`PRAGMA temp_store = MEMORY;`;
     yield* sql.unsafe(`PRAGMA journal_size_limit = ${WAL_SIZE_LIMIT_BYTES};`);
     yield* runMigrations();
-    yield* ensureThreadListIndex;
     const statTables = yield* sql`SELECT 1 FROM sqlite_schema WHERE name = 'sqlite_stat1'`;
     if (statTables.length > 0) {
       yield* sql`DELETE FROM sqlite_stat1;`;
