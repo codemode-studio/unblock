@@ -122,6 +122,32 @@ const until = (predicate: (extensions: ReadonlyMap<string, ExtensionStatus>) => 
     );
   });
 
+/** A space extension `id` defining `body`, its manifest at `version` written last. */
+const writeDefinition = (id: string, version: string, body: string) => {
+  NodeFS.mkdirSync(NodePath.join(space(id), "src"), { recursive: true });
+  NodeFS.writeFileSync(
+    NodePath.join(space(id), "src", "index.ts"),
+    [
+      'import * as Workflow from "@unblock/extension-workflows/Workflow";',
+      'import { Extension } from "@unblock/sdk";',
+      'import * as Effect from "effect/Effect";',
+      'import * as Schema from "effect/Schema";',
+      `export default Extension.make({ activate: ${body} });`,
+    ].join("\n"),
+  );
+  NodeFS.writeFileSync(
+    NodePath.join(space(id), "extension.json"),
+    JSON.stringify({ name: id, version }),
+  );
+};
+
+const drifting = (name: string, step: string, returns: string, value: string) =>
+  `Workflow.define("${name}", { version: 1, accessMode: "auto-accept-edits", payload: Schema.Struct({}), returns: Schema.String }, () => Effect.gen(function* () {
+    yield* Workflow.step("${step}", { returns: ${returns} }, Effect.succeed(${value}));
+    yield* Workflow.wait("go", { returns: Schema.String });
+    return yield* Workflow.step("after", { returns: Schema.String }, Effect.succeed("done"));
+  }))`;
+
 const READY = ["threads", "projects", "scripted", "automations", "workflows", "workflow-fixture"];
 const ready = until((all) => READY.every((id) => all.get(id)?.state === "active"));
 
@@ -132,6 +158,7 @@ interface Automation {
 
 interface WorkflowRun {
   readonly runId: string;
+  readonly endedAt: string | null;
   readonly workflow: string;
   readonly title: string;
   readonly status: string;
@@ -248,7 +275,9 @@ describe("workflows", () => {
       ["naps", "auto-accept-edits"],
       ["relay", "full-access"],
       ["steps", "auto-accept-edits"],
+      ["throws", "auto-accept-edits"],
       ["typed", "auto-accept-edits"],
+      ["wrong", "auto-accept-edits"],
     ]);
     expect(log.some((line) => line.includes("workflow engine"))).toBe(false);
   });
@@ -317,6 +346,94 @@ describe("workflows", () => {
       expect(result.answered.result).toBe("yes");
       expect(result.whileSleeping).toBe("idle");
       expect(result.woke.result).toBe("woke");
+    },
+  );
+
+  it(
+    "keeps a question across un stop, and ends a run whose body breaks or returns the wrong shape",
+    SLOW,
+    async () => {
+      const asked = await run(
+        Effect.gen(function* () {
+          const runId = yield* start("asks", { counter: counted("asked-across") });
+          yield* untilRun(runId, (each) => each.detail === "approve");
+          const broke = yield* start("throws", {});
+          const wrongShape = yield* start("wrong", {});
+          return {
+            runId,
+            broke: yield* untilRun(
+              broke,
+              (each) => each.status !== "running" && each.status !== "waiting",
+            ),
+            wrongShape: yield* untilRun(
+              wrongShape,
+              (each) => each.status !== "running" && each.status !== "waiting",
+            ),
+          };
+        }),
+      );
+      await stopKernel();
+      await startKernel();
+      const result = await run(
+        Effect.gen(function* () {
+          yield* ready;
+          const { questions } = yield* get(asked.runId);
+          yield* invoke("workflows.answer", { runId: asked.runId, name: "approve", choice: "yes" });
+          return {
+            questions,
+            done: yield* untilRun(asked.runId, (each) => each.status === "completed"),
+          };
+        }),
+      );
+      expect(result.questions.map((question) => question.name)).toEqual(["approve"]);
+      expect(result.done.result).toBe("yes");
+    },
+  );
+
+  it(
+    "refuses a definition with a bad name, and goes on with a run whose definition changed without a version",
+    SLOW,
+    async () => {
+      const result = await run(
+        Effect.gen(function* () {
+          writeDefinition(
+            "badly",
+            "0.1.0",
+            `Workflow.define("bad name!", { version: 1, accessMode: "read-only", payload: Schema.Struct({}) }, () => Effect.void)`,
+          );
+          const badly = yield* until((all) => all.get("badly")?.state === "failed");
+          const both = (version: string, renamed: string, returns: string, value: string) =>
+            writeDefinition(
+              "drift",
+              version,
+              `Effect.all([${drifting("drift", renamed, returns, value)}, ${drifting("reshaped", "first", returns, value)}], { discard: true })`,
+            );
+          both("0.1.0", "first", "Schema.String", '"one"');
+          yield* until((all) => all.get("drift")?.version === "0.1.0");
+          const renamedRun = yield* start("drift", {});
+          const reshapedRun = yield* start("reshaped", {});
+          yield* untilRun(renamedRun, (each) => each.detail === "go");
+          yield* untilRun(reshapedRun, (each) => each.detail === "go");
+          both("0.2.0", "renamed", "Schema.Number", "1");
+          yield* until((all) => all.get("drift")?.version === "0.2.0");
+          const ended = (runId: string) =>
+            untilRun(runId, (each) => each.status !== "waiting" && each.status !== "running");
+          yield* invoke("workflows.signal", { runId: renamedRun, wait: "go", value: "go" });
+          yield* invoke("workflows.signal", { runId: reshapedRun, wait: "go", value: "go" });
+          const renamed = yield* ended(renamedRun);
+          const reshaped = yield* ended(reshapedRun);
+          const steps = (yield* get(renamedRun)).steps.map((step) => step.name);
+          for (const each of [renamed, reshaped]) {
+            if (each.endedAt === null) yield* invoke("workflows.cancel", { runId: each.runId });
+          }
+          NodeFS.rmSync(space("badly"), { recursive: true, force: true });
+          NodeFS.rmSync(space("drift"), { recursive: true, force: true });
+          return { renamed, reshaped, steps };
+        }),
+      );
+      expect(result.renamed.status).toBe("completed");
+      expect(result.steps).toEqual(["first", "go", "renamed", "after"]);
+      expect(result.reshaped.status).toBe("paused");
     },
   );
 

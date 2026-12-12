@@ -103,6 +103,27 @@ const echo = Workflow.define(
     }),
 );
 
+const throws = Workflow.define(
+  "throws",
+  { version: 1, accessMode: "auto-accept-edits", payload: Schema.Struct({}) },
+  () =>
+    Effect.gen(function* () {
+      yield* Workflow.step("fine", { returns: Schema.Null }, Effect.succeed(null));
+      throw new Error("the body broke");
+    }),
+);
+
+const wrong = Workflow.define(
+  "wrong",
+  {
+    version: 1,
+    accessMode: "auto-accept-edits",
+    payload: Schema.Struct({}),
+    returns: Schema.Number,
+  },
+  () => Effect.succeed("not a number" as unknown as number),
+);
+
 const asksLater = Workflow.define(
   "asks-later",
   { version: 1, accessMode: "auto-accept-edits", payload: Counted, returns: Schema.String },
@@ -226,6 +247,8 @@ export default Extension.make({
       flaky,
       asks,
       asksLater,
+      throws,
+      wrong,
       echo,
       naps,
       agent,
