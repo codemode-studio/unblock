@@ -100,7 +100,7 @@ const SetEnabled = Command.make("automations.setEnabled", {
 const Remove = Command.make("automations.remove", {
   title: "Delete an automation",
   description: "Deletes it and its history. The threads its runs made stay.",
-  access: "write",
+  access: "destructive",
   expose: ["palette", "cli", "agent"],
   input: Id,
   output: Schema.Struct({ removed: Schema.Boolean }),

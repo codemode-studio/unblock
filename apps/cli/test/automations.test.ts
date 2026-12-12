@@ -346,7 +346,10 @@ describe("automations", () => {
           invokeAs(agent, "automations.update", { automationId: person.id, prompt: "Other." }),
         );
         const removed = yield* why(
-          invokeAs(agent, "automations.remove", { automationId: person.id }),
+          invokeAs({ ...agent, level: "auto" }, "automations.remove", { automationId: person.id }),
+        );
+        const removedOwn = yield* why(
+          invokeAs(agent, "automations.remove", { automationId: own.id }),
         );
         const elsewhere = yield* why(
           automation({ name: "Somewhere else", machine: "new-computer" }),
@@ -361,6 +364,7 @@ describe("automations", () => {
           raised,
           changed,
           removed,
+          removedOwn,
           elsewhere,
           createdBy: listed.automations.find((each) => each.id === own.id)?.createdBy,
         };
@@ -372,6 +376,7 @@ describe("automations", () => {
     expect(result.raised).toContain("this caller has auto-accept-edits");
     expect(result.changed).toContain("works at full-access");
     expect(result.removed).toContain("works at full-access");
+    expect(result.removedOwn).toContain("needs the auto level");
     expect(result.elsewhere).toContain("not built yet");
     expect(result.createdBy).toEqual({ who: "agent", thread: "thread-parent" });
   });
