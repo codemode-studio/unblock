@@ -40,7 +40,7 @@ import * as Schema from "effect/Schema";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientError from "effect/http/HttpClientError";
 
-import type { Agent } from "./agents.ts";
+import type { Agent, Chosen } from "./agents.ts";
 
 export const instanceIdOf = (agent: Agent) => ProviderInstanceId.make(agent.id);
 
@@ -147,8 +147,19 @@ const check = Effect.fn("agent-acp.probe")(function* (agent: Agent, cwd: string)
   });
 });
 
+/** A known agent that is off, listed from its program on PATH alone. */
+export const offDescriptor = (agent: Chosen): Provider.Descriptor => ({
+  id: instanceIdOf(agent),
+  name: agent.name,
+  ...driverOf(agent),
+  available: false,
+  reason: `${agent.name} is off. Add "${agent.id}" to the agent-acp.enabled setting to turn it on.`,
+  installed: true,
+  models: [],
+});
+
 export const descriptorFor = (
-  agent: Agent & { readonly known: boolean },
+  agent: Chosen,
   provider: ServerProvider | undefined,
 ): Provider.Descriptor => {
   const reason =

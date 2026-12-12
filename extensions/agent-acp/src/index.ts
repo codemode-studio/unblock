@@ -7,13 +7,20 @@ import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
-import { type Agent, chosen, Custom, KNOWN, locate } from "./agents.ts";
+import { type Chosen, chosen, Custom, KNOWN, locate } from "./agents.ts";
 
 const Programs = Setting.make("agent-acp.programs", {
   title: "ACP agent programs",
   description: `Each known agent's program path, by its id (${KNOWN.map((agent) => agent.id).join(", ")}), when it is not on PATH.`,
   schema: Schema.Record(Schema.String, Schema.String),
   default: {},
+});
+
+const Enabled = Setting.make("agent-acp.enabled", {
+  title: "ACP agents turned on",
+  description: `The known agents Unblock may start, by id (${KNOWN.map((agent) => agent.id).join(", ")}). Unblock starts no agent's program until it is on; your own agents in agent-acp.agents are always on.`,
+  schema: Schema.Array(Schema.String),
+  default: [],
 });
 
 const Agents = Setting.make("agent-acp.agents", {
@@ -27,7 +34,7 @@ const Agents = Setting.make("agent-acp.agents", {
 const Refresh = Command.make("agent-acp.refresh", {
   title: "Check ACP agents again",
   description:
-    "Looks for each ACP agent's program and sign-in again, and offers those that can run to threads.",
+    "Looks for each ACP agent's program again, checks the sign-in of those turned on, and offers those that can run to threads.",
   access: "read",
   expose: ["palette", "cli", "agent"],
   input: Schema.Struct({}),
@@ -39,6 +46,7 @@ const loadAcp = () => import("./acp.ts");
 export default Extension.make({
   activate: Effect.gen(function* () {
     yield* Setting.declare(Programs);
+    yield* Setting.declare(Enabled);
     yield* Setting.declare(Agents);
 
     const context = yield* Effect.context<Extension.Services>();
@@ -47,7 +55,7 @@ export default Extension.make({
     const lock = yield* Semaphore.make(1);
     const offered = new Map<string, { readonly key: string; readonly scope: Scope.Closeable }>();
 
-    const offer = (agent: Agent, descriptor: Provider.Descriptor) =>
+    const offer = (agent: Chosen, descriptor: Provider.Descriptor) =>
       Effect.gen(function* () {
         const key = JSON.stringify({ agent, descriptor });
         const current = offered.get(agent.id);
@@ -74,7 +82,11 @@ export default Extension.make({
 
     const refresh = Effect.gen(function* () {
       const programs = yield* Setting.get(Programs);
-      const agents = chosen(programs, yield* Setting.get(Agents)).filter(
+      const agents = chosen(
+        programs,
+        yield* Setting.get(Enabled),
+        yield* Setting.get(Agents),
+      ).filter(
         (agent) => !agent.known || programs[agent.id] || locate(agent.program) !== undefined,
       );
       for (const id of offered.keys()) {
@@ -85,16 +97,18 @@ export default Extension.make({
       return yield* Effect.forEach(
         agents,
         (agent) =>
-          acp.probe(agent, folder).pipe(
-            Effect.map((provider) => acp.descriptorFor(agent, provider)),
-            Effect.catchCause(() =>
-              Effect.succeed({
-                ...acp.descriptorFor(agent, undefined),
-                reason: `${agent.name} could not be checked.`,
-              }),
-            ),
-            Effect.flatMap((descriptor) => offer(agent, descriptor)),
-          ),
+          (agent.on
+            ? acp.probe(agent, folder).pipe(
+                Effect.map((provider) => acp.descriptorFor(agent, provider)),
+                Effect.catchCause(() =>
+                  Effect.succeed({
+                    ...acp.descriptorFor(agent, undefined),
+                    reason: `${agent.name} could not be checked.`,
+                  }),
+                ),
+              )
+            : Effect.succeed(acp.offDescriptor(agent))
+          ).pipe(Effect.flatMap((descriptor) => offer(agent, descriptor))),
         { concurrency: 4 },
       );
     }).pipe(Semaphore.withPermit(lock), Effect.provideContext(context));

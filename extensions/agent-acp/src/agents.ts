@@ -13,15 +13,24 @@ export interface Agent {
   readonly driver?: "kiro" | "fx";
 }
 
-/** ACP agents Unblock offers when their program is found. */
+/**
+ * ACP agents Unblock lists when their program is found and runs once they are turned on. Each
+ * one's arguments are the ACP registry's (cdn.agentclientprotocol.com/registry/v1), or for Kiro
+ * and fx upstream's own driver's.
+ */
 export const KNOWN: ReadonlyArray<Agent> = [
-  { id: "gemini", name: "Gemini CLI", program: "gemini", arguments: ["--experimental-acp"] },
+  { id: "gemini", name: "Gemini CLI", program: "gemini", arguments: ["--acp"] },
   { id: "claude-acp", name: "Claude Agent (ACP)", program: "claude-agent-acp", arguments: [] },
   { id: "copilot", name: "GitHub Copilot CLI", program: "copilot", arguments: ["--acp"] },
   { id: "opencode", name: "OpenCode", program: "opencode", arguments: ["acp"] },
   { id: "goose", name: "Goose", program: "goose", arguments: ["acp"] },
-  { id: "qwen", name: "Qwen Code", program: "qwen", arguments: ["--experimental-acp"] },
-  { id: "kimi", name: "Kimi CLI", program: "kimi", arguments: ["--acp"] },
+  {
+    id: "qwen",
+    name: "Qwen Code",
+    program: "qwen",
+    arguments: ["--acp", "--experimental-skills"],
+  },
+  { id: "kimi", name: "Kimi CLI", program: "kimi", arguments: ["acp"] },
   { id: "mistral-vibe", name: "Mistral Vibe", program: "vibe-acp", arguments: [] },
   { id: "auggie", name: "Auggie", program: "auggie", arguments: ["--acp"] },
   {
@@ -45,22 +54,40 @@ export const Custom = Schema.Array(
   }),
 );
 
-/** A known agent with its program setting applied, and the user's own agents, which win on the same id. */
+export interface Chosen extends Agent {
+  readonly known: boolean;
+  /** Whether its program may be started: a known agent once it is turned on, the user's own always. */
+  readonly on: boolean;
+}
+
+/**
+ * The known agents with their program setting applied and whether each is on, and the user's own
+ * agents, which win on the same id.
+ */
 export const chosen = (
   programs: Readonly<Record<string, string>>,
+  enabled: ReadonlyArray<string>,
   custom: typeof Custom.Type,
-): ReadonlyArray<Agent & { readonly known: boolean }> => {
+): ReadonlyArray<Chosen> => {
   const own = custom.map((agent) => ({
     id: agent.id,
     name: agent.name,
     program: agent.program,
     arguments: agent.arguments ?? [],
     known: false,
+    on: true,
   }));
   const known = KNOWN.flatMap((agent) =>
     own.some((mine) => mine.id === agent.id)
       ? []
-      : [{ ...agent, program: programs[agent.id] || agent.program, known: true }],
+      : [
+          {
+            ...agent,
+            program: programs[agent.id] || agent.program,
+            known: true,
+            on: enabled.includes(agent.id),
+          },
+        ],
   );
   return [...known, ...own];
 };

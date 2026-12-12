@@ -24,8 +24,23 @@ const MAIN = NodePath.join(REPO, "apps/cli/src/main.ts");
 const OFF = NodeURL.fileURLToPath(new URL("./fixtures/agent-claude-off", import.meta.url));
 const SLOW = { timeout: 60_000 };
 
+const KNOWN = [
+  "gemini",
+  "claude-acp",
+  "copilot",
+  "opencode",
+  "goose",
+  "qwen",
+  "kimi",
+  "mistral-vibe",
+  "auggie",
+  "kiro",
+  "fx",
+];
+
 let home: string;
 let kernel: NodeChildProcess.ChildProcess;
+let whileOff: { readonly listed: ReadonlyArray<Agent>; readonly started: ReadonlyArray<string> };
 const extensions = () => NodePath.join(home, "spaces", "default", "extensions");
 const folder = () => NodePath.join(home, "project");
 
@@ -73,6 +88,7 @@ const invoke = <A>(id: string, input: object) =>
 
 interface Agent {
   readonly id: string;
+  readonly name: string;
   readonly driver: string;
   readonly available: boolean;
   readonly reason?: string;
@@ -107,11 +123,11 @@ const answers = (threadId: string) =>
       read.items.filter((item) => item.type === "assistant_message").map((item) => item.text),
   );
 
-const thread = (instanceId: string) =>
+const thread = (instanceId: string, model = "fake-swift") =>
   Effect.map(
     invoke<{ threadId: string }>("threads.create", {
       folder: folder(),
-      modelSelection: { instanceId, model: "fake-swift" },
+      modelSelection: { instanceId, model },
       accessMode: "approval-required",
     }),
     ({ threadId }) => threadId,
@@ -132,9 +148,9 @@ const shows = (threadId: string, text: string) =>
     );
   });
 
-const helloOn = (id: string) =>
+const helloOn = (id: string, model?: string) =>
   Effect.gen(function* () {
-    const threadId = yield* thread(id);
+    const threadId = yield* thread(id, model);
     yield* send(threadId, "hello");
     return { status: (yield* wait(threadId)).status, answers: yield* answers(threadId) };
   });
@@ -160,6 +176,15 @@ beforeAll(async () => {
     kernel.once("exit", (code) => reject(new Error(`The kernel exited with code ${code}.`)));
   });
   await run(until((all) => all.get("agent-acp")?.state === "active"));
+  whileOff = await run(
+    Effect.gen(function* () {
+      const listed = yield* refresh;
+      return { listed, started: acpCalls() };
+    }),
+  );
+  await run(
+    Effect.andThen(invoke("settings.set", { id: "agent-acp.enabled", value: KNOWN }), refresh),
+  );
 });
 
 afterAll(async () => {
@@ -170,6 +195,19 @@ afterAll(async () => {
 });
 
 describe("ACP agents", () => {
+  it("lists each known agent its program is found for as off, and starts none until it is on", () => {
+    expect({
+      listed: whileOff.listed.map((agent) => `${agent.id}: ${brief(agent)}`),
+      started: whileOff.started,
+    }).toEqual({
+      listed: KNOWN.map(
+        (id) =>
+          `${id}: ${whileOff.listed.find((agent) => agent.id === id)?.name} is off. Add "${id}" to the agent-acp.enabled setting to turn it on.`,
+      ),
+      started: [],
+    });
+  });
+
   it(
     "offers each known agent its program is found for, with the models it lists, and says what to do when one is missing, signed out or broken",
     SLOW,
@@ -226,19 +264,7 @@ describe("ACP agents", () => {
       );
 
       expect(result).toEqual({
-        offered: [
-          "gemini",
-          "claude-acp",
-          "copilot",
-          "opencode",
-          "goose",
-          "qwen",
-          "kimi",
-          "mistral-vibe",
-          "auggie",
-          "kiro",
-          "fx",
-        ],
+        offered: KNOWN,
         drivers: ["acpRegistry", "kiro", "fx"],
         gemini: {
           listed: "available",
@@ -255,7 +281,7 @@ describe("ACP agents", () => {
           "Gemini CLI is not signed in. Sign in with `gemini` in a terminal, then agent-acp.refresh.",
         broken: expect.any(String),
         mended: "available",
-        started: "gemini --experimental-acp",
+        started: "gemini --acp",
       });
     },
   );
