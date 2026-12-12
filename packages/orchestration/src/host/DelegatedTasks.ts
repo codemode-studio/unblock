@@ -21,6 +21,7 @@ import {
   type RuntimeMode,
   type ThreadId,
 } from "@unblock/orchestration-contracts";
+import { derive } from "@unblock/provider-core/server/IdAllocator";
 import {
   delegatedTaskProgress,
   delegatedTaskReportRuns,
@@ -574,7 +575,9 @@ export const make = Effect.gen(function* () {
         const result = yield* alone(
           request.parentThreadId,
           Effect.gen(function* () {
-            const running = yield* runningTasks(request.parentThreadId);
+            const running = (yield* threads.hasReceipt(commandId))
+              ? 0
+              : yield* runningTasks(request.parentThreadId);
             if (running >= MAX_RUNNING_TASKS) {
               return yield* fail(
                 `This thread already has ${running} tasks running, the most it may. Wait for one to end, or cancel one with threads.taskCancel.`,
@@ -638,6 +641,25 @@ export const make = Effect.gen(function* () {
       }),
     );
   });
+
+  /** Whether a task was already requested with this key, so a retry needs no checks again. */
+  const requested = (parentThreadId: ThreadId, requestKey: string) =>
+    threads.hasReceipt(commandIdFor(parentThreadId, requestKey, "delegate"));
+
+  /** The task a request with this key started, read or waited for as a first call would be. */
+  const replay = (input: {
+    readonly parentThreadId: ThreadId;
+    readonly requestKey: string;
+    readonly mode: "async" | "wait";
+    readonly timeoutMs?: number | undefined;
+  }) => {
+    const taskId = derive.delegatedTaskNode({
+      commandId: commandIdFor(input.parentThreadId, input.requestKey, "delegate"),
+    });
+    return input.mode === "wait"
+      ? awaitTask(input.parentThreadId, taskId, input.requestKey, input.timeoutMs)
+      : read(input.parentThreadId, taskId);
+  };
 
   /** Makes the child's worktree, then starts its run there, or fails the run with why. */
   const prepareChild = (
@@ -846,7 +868,7 @@ export const make = Effect.gen(function* () {
       Effect.mapError(unreadable(parentThreadId)),
     );
 
-  return { delegate, read, cancel, tasksOf };
+  return { delegate, requested, replay, read, cancel, tasksOf };
 });
 
 export type DelegatedTasks = Effect.Success<typeof make>;

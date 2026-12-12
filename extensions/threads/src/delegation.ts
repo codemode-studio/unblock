@@ -165,6 +165,17 @@ export const register = Effect.fnUntraced(function* (drive: Drive) {
   yield* Command.handle(Delegate, (input, caller) =>
     Effect.gen(function* () {
       const parentThreadId = yield* parentOf(caller, "delegates a task");
+      const requestKey = input.requestId ?? newId("request");
+      if (input.requestId !== undefined && (yield* tasks.requested(parentThreadId, requestKey))) {
+        return yield* tasks
+          .replay({
+            parentThreadId,
+            requestKey,
+            mode: input.mode ?? "async",
+            timeoutMs: input.timeoutSeconds === undefined ? undefined : input.timeoutSeconds * 1000,
+          })
+          .pipe(Effect.mapError(explain));
+      }
       const parent = yield* threadRecord(parentThreadId);
       const depth = yield* depthOf(parent, (threadId) =>
         threadRecord(threadId).pipe(
@@ -259,7 +270,7 @@ export const register = Effect.fnUntraced(function* (drive: Drive) {
       return yield* tasks
         .delegate({
           parentThreadId,
-          requestKey: input.requestId ?? newId("request"),
+          requestKey,
           task: taskPrompt({
             task: input.task,
             ...(input.role === undefined ? {} : { role: input.role }),
