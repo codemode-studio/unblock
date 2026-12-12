@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/mcpApps/McpAppModelContext.test.ts
-// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
 import { ThreadId, TurnItemId } from "@unblock/orchestration-contracts";
@@ -64,6 +64,28 @@ layer("McpAppModelContext", (it) => {
 
       yield* set(threadId, "item-kept", "");
       assert.deepEqual(yield* texts(threadId), []);
+    }),
+  );
+
+  it.effect("sends a provider each note under a key free of the server's free-text name", () =>
+    Effect.gen(function* () {
+      yield* runMigrations();
+      const store = yield* McpAppModelContext.McpAppModelContext;
+      const itemId = "turn-item:provider:codex:native-item:call-1";
+      yield* insertAppItem(itemId, "run-key", "completed");
+      yield* store.set({
+        threadId,
+        itemId: TurnItemId.make(itemId),
+        server: "my tools>",
+        tool: "list",
+        text: "2 overdue",
+      });
+
+      const sent = yield* McpAppModelContext.forProvider(store, threadId);
+      assert.deepEqual(
+        sent.map(({ key, text }) => ({ key, text })),
+        [{ key: "mcp_app_turn-item_provider_codex_native-item_call-1", text: "2 overdue" }],
+      );
     }),
   );
 });

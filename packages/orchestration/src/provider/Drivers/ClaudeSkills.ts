@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/provider/Drivers/ClaudeSkills.ts
-// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
 import type { ClaudeSettings, ServerProviderSkill } from "@unblock/orchestration-contracts";
@@ -18,6 +18,7 @@ import { expandHomePath } from "@unblock/provider-core/server/pathExpansion";
 
 import { claudeAccountConfigPath, readClaudeOauthAccount } from "../claudeResetCredits.ts";
 import { parseGitfileTarget } from "../../project/worktreeContainer.ts";
+import { quoteColonPlainScalars } from "./skillFrontmatter.ts";
 
 type ClaudeSkillScope = "user" | "project";
 
@@ -75,17 +76,7 @@ function parseSkillFrontmatter(contents: string): SkillFrontmatter {
   try {
     parsed = parseYamlDocument(frontmatter);
   } catch {
-    // Repair Claude's accepted ': ' scalars without disturbing comments or YAML structure.
-    const repaired = frontmatter.replace(
-      /^([\w-]+:[ \t]*)([^\r\n]*)/gm,
-      (line, prefix: string, value: string) => {
-        const scalar = value.split(/[ \t]+#/)[0] ?? "";
-        if (!/:[ \t]/.test(scalar) || /^(?:["'[\]{}|>&*!#%@`]|[-?:](?:[ \t]|$))/.test(scalar)) {
-          return line;
-        }
-        return `${prefix}${JSON.stringify(scalar)}${value.slice(scalar.length)}`;
-      },
-    );
+    const repaired = quoteColonPlainScalars(frontmatter);
     try {
       parsed = parseYamlDocument(repaired);
     } catch {

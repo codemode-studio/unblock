@@ -164,20 +164,12 @@ export interface OrchestrationRuntimeOptions<E> {
   /** Emits when the settings may have changed, so what reads them can act without a restart. */
   readonly settingsChanged?: Stream.Stream<void>;
   /** Built once while the runtime starts: how each provider session gets its MCP credential. */
-  readonly mcp?: Effect.Effect<
+  readonly mcp: Effect.Effect<
     McpSessionRegistry.McpCredentials,
     never,
     ProjectionStore.ProjectionStoreV2
   >;
 }
-
-const noMcpServer: McpSessionRegistry.McpCredentials = {
-  issue: () => Effect.die(new Error("This runtime gives agents no MCP server.")),
-  resolve: () => Effect.undefined,
-  revokeProviderSession: () => Effect.void,
-  revokeThread: () => Effect.void,
-  revokeAll: Effect.void,
-};
 
 const noLegacyThreads = LegacyV1ThreadImporter.LegacyV1ThreadImporter.of({
   pendingThreadCount: Effect.succeed(0),
@@ -558,9 +550,7 @@ export const layer = <E>(options: OrchestrationRuntimeOptions<E>) => {
   const layerCommandOutputHub = CommandOutputHub.layer.pipe(
     Layer.provide(Layer.merge(layerEventSink, ProjectionStore.layer)),
   );
-  const layerProviderSessionManager = ProviderSessionManager.layerWithOptions({
-    configureMcp: options.mcp !== undefined,
-  }).pipe(
+  const layerProviderSessionManager = ProviderSessionManager.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
         layerCommandOutputHub,
@@ -572,9 +562,7 @@ export const layer = <E>(options: OrchestrationRuntimeOptions<E>) => {
         ProviderInstallationGate.layer,
         ThreadCommandExecutor.layer,
         McpProviderSessions.layer,
-        McpSessionRegistry.layer(options.mcp ?? Effect.succeed(noMcpServer)).pipe(
-          Layer.provide(ProjectionStore.layer),
-        ),
+        McpSessionRegistry.layer(options.mcp).pipe(Layer.provide(ProjectionStore.layer)),
       ),
     ),
   );

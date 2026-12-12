@@ -135,7 +135,7 @@
     {
       "upstream": "apps/server/src/checkpointing/CheckpointDiffQuery.ts",
       "local": "src/checkpointing/CheckpointDiffQuery.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
       "upstream": "apps/server/src/checkpointing/CheckpointStore.test.ts",
@@ -157,12 +157,12 @@
     {
       "upstream": "apps/server/src/checkpointing/Diffs.ts",
       "local": "src/checkpointing/Diffs.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
       "upstream": "apps/server/src/checkpointing/Errors.ts",
       "local": "src/checkpointing/Errors.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
       "upstream": "apps/server/src/claude-history-worker.ts",
@@ -223,17 +223,17 @@
     {
       "upstream": "apps/server/src/mcp/resolveAgentTools.test.ts",
       "local": "src/mcp/resolveAgentTools.test.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
       "upstream": "apps/server/src/mcp/resolveAgentTools.ts",
       "local": "src/mcp/resolveAgentTools.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
       "upstream": "apps/server/src/mcpApps/McpAppModelContext.test.ts",
       "local": "src/mcpApps/McpAppModelContext.test.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
       "upstream": "apps/server/src/mcpApps/McpAppModelContext.ts",
@@ -340,7 +340,7 @@
     {
       "upstream": "apps/server/src/orchestration-v2/CheckpointRestoreSafety.ts",
       "local": "src/orchestration-v2/CheckpointRestoreSafety.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
       "upstream": "apps/server/src/orchestration-v2/CheckpointRollbackService.test.ts",
@@ -379,7 +379,7 @@
     {
       "upstream": "apps/server/src/orchestration-v2/CommandOutputHub.ts",
       "local": "src/orchestration-v2/CommandOutputHub.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
       "upstream": "apps/server/src/orchestration-v2/CommandPolicy.ts",
@@ -430,7 +430,7 @@
     {
       "upstream": "apps/server/src/orchestration-v2/EffectOutbox.ts",
       "local": "src/orchestration-v2/EffectOutbox.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
       "upstream": "apps/server/src/orchestration-v2/EffectWorker.test.ts",
@@ -440,17 +440,17 @@
     {
       "upstream": "apps/server/src/orchestration-v2/EffectWorker.ts",
       "local": "src/orchestration-v2/EffectWorker.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
       "upstream": "apps/server/src/orchestration-v2/EventSink.test.ts",
       "local": "src/orchestration-v2/EventSink.test.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
       "upstream": "apps/server/src/orchestration-v2/EventSink.ts",
       "local": "src/orchestration-v2/EventSink.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
       "upstream": "apps/server/src/orchestration-v2/EventStore.ts",
@@ -465,7 +465,7 @@
     {
       "upstream": "apps/server/src/orchestration-v2/GuestShareDecider.ts",
       "local": "src/orchestration-v2/GuestShareDecider.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
       "upstream": "apps/server/src/orchestration-v2/LiveStreamBudget.test.ts",
@@ -583,7 +583,7 @@
     {
       "upstream": "apps/server/src/orchestration-v2/ProviderContinuationService.ts",
       "local": "src/orchestration-v2/ProviderContinuationService.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
       "upstream": "apps/server/src/orchestration-v2/ProviderEventIngestor.test.ts",
@@ -593,7 +593,7 @@
     {
       "upstream": "apps/server/src/orchestration-v2/ProviderEventIngestor.ts",
       "local": "src/orchestration-v2/ProviderEventIngestor.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
       "upstream": "apps/server/src/orchestration-v2/ProviderRuntimeRecoveryService.test.ts",
@@ -603,13 +603,12 @@
     {
       "upstream": "apps/server/src/orchestration-v2/ProviderRuntimeRecoveryService.ts",
       "local": "src/orchestration-v2/ProviderRuntimeRecoveryService.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
       "upstream": "apps/server/src/orchestration-v2/ProviderSessionManager.ts",
       "local": "src/orchestration-v2/ProviderSessionManager.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169",
-      "patch": "Reads linked environments as off, their old default: the settings at ecc3ba72 no longer carry the flag, and this file moves to ecc3ba72, where the read is gone, in the next slice."
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
       "upstream": "apps/server/src/orchestration-v2/ProviderSessionTransitionPolicy.test.ts",
@@ -634,12 +633,12 @@
     {
       "upstream": "apps/server/src/orchestration-v2/ProviderTurnControlService.test.ts",
       "local": "src/orchestration-v2/ProviderTurnControlService.test.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
       "upstream": "apps/server/src/orchestration-v2/ProviderTurnControlService.ts",
       "local": "src/orchestration-v2/ProviderTurnControlService.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
       "upstream": "apps/server/src/orchestration-v2/ProviderTurnStartService.test.ts",
@@ -654,7 +653,7 @@
     {
       "upstream": "apps/server/src/orchestration-v2/ProviderTurnStartService.ts",
       "local": "src/orchestration-v2/ProviderTurnStartService.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
       "upstream": "apps/server/src/orchestration-v2/QueuedRunOrder.test.ts",
@@ -787,7 +786,7 @@
     {
       "upstream": "apps/server/src/orchestration-v2/SubagentProjection.test.ts",
       "local": "src/orchestration-v2/SubagentProjection.test.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
       "upstream": "apps/server/src/orchestration-v2/ThreadCommandExecutor.ts",
@@ -1043,7 +1042,8 @@
     {
       "upstream": "apps/server/src/orchestration-v2/testkit/ProviderReplayHarness.ts",
       "local": "src/orchestration-v2/testkit/ProviderReplayHarness.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169",
+      "patch": "Builds the session manager without the configureMcp option ProviderSessionManager dropped at ecc3ba72, and, as upstream's harness at ecc3ba72 does, hands no provider session an MCP server, because the replays were recorded without one; this file moves to ecc3ba72 with the Story tests."
     },
     {
       "upstream": "apps/server/src/orchestration-v2/testkit/ReplayRuntimeInstructions.ts",
@@ -3258,7 +3258,7 @@
     {
       "upstream": "apps/server/src/project/WorktreeSetupTracker.ts",
       "local": "src/project/WorktreeSetupTracker.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
       "upstream": "apps/server/src/project/gitCloneProgress.ts",
@@ -3359,7 +3359,12 @@
     {
       "upstream": "apps/server/src/provider/Drivers/ClaudeSkills.ts",
       "local": "src/provider/Drivers/ClaudeSkills.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "apps/server/src/provider/Drivers/skillFrontmatter.ts",
+      "local": "src/provider/Drivers/skillFrontmatter.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
       "upstream": "apps/server/src/provider/Errors.ts",
@@ -3494,6 +3499,16 @@
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
+      "upstream": "apps/server/src/vcs/binaryFormatDiff.test.ts",
+      "local": "src/vcs/binaryFormatDiff.test.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "apps/server/src/vcs/binaryFormatDiff.ts",
+      "local": "src/vcs/binaryFormatDiff.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
       "upstream": "apps/server/src/vcs/checkpointCaptureIndex.ts",
       "local": "src/vcs/checkpointCaptureIndex.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
@@ -3537,7 +3552,7 @@
     {
       "upstream": "apps/server/src/vcs/worktreeCheckoutCache.ts",
       "local": "src/vcs/worktreeCheckoutCache.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
       "upstream": "apps/server/src/vcs/worktreeContentsWorker.ts",
@@ -3568,7 +3583,7 @@
     {
       "upstream": "apps/server/src/workspace/workspaceLease.ts",
       "local": "src/workspace/workspaceLease.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
       "upstream": "apps/server/src/worktreesDirectory.ts",

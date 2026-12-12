@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/orchestration-v2/GuestShareDecider.ts
-// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
 import {
@@ -132,7 +132,13 @@ export function decideGuestShareCommand(input: {
     case "thread.guest-share.close":
       return share === null ? Result.succeed(thread) : withShare(null);
     case "thread.guest-share.redeem": {
-      if (share === null || share.id !== command.shareId || isExpired(share, now)) {
+      if (
+        thread.archivedAt !== null ||
+        thread.deletedAt !== null ||
+        share === null ||
+        share.id !== command.shareId ||
+        isExpired(share, now)
+      ) {
         return Result.fail(GUEST_FAILURE.inactive);
       }
       if (share.guestName !== null) return Result.fail(GUEST_FAILURE.used);
@@ -140,6 +146,8 @@ export function decideGuestShareCommand(input: {
     }
     case "thread.guest-message.submit": {
       if (
+        thread.archivedAt !== null ||
+        thread.deletedAt !== null ||
         share === null ||
         share.id !== command.shareId ||
         share.guestName === null ||

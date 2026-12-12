@@ -42,6 +42,7 @@ import { threadStreamEventItem } from "../orchestration-v2/WireProjection.ts";
 import * as AssistantTextHub from "./AssistantTextHub.ts";
 import * as OrchestrationRuntime from "./OrchestrationRuntime.ts";
 import * as ScriptedProvider from "./testing/ScriptedProvider.ts";
+import { unservedMcp } from "./testing/unservedMcp.ts";
 import * as ThreadWorkspaces from "./ThreadWorkspaces.ts";
 
 const SCRATCH = NodeURL.fileURLToPath(new URL("../../../../.scratch/tmp/", import.meta.url));
@@ -153,24 +154,7 @@ const withRuntime = <A, E>(
       ...(options.settingsChanged === undefined
         ? {}
         : { settingsChanged: options.settingsChanged }),
-      mcp: Effect.succeed({
-        issue: (request) =>
-          Effect.succeed({
-            config: {
-              environmentId,
-              threadId: request.threadId,
-              providerSessionId: `mcp:${request.threadId}`,
-              providerInstanceId: request.providerInstanceId,
-              endpoint: "http://127.0.0.1/mcp",
-              authorizationHeader: `Bearer mcp:${request.threadId}`,
-              browserToolsAvailable: false,
-            },
-          }),
-        resolve: () => Effect.undefined,
-        revokeProviderSession: () => Effect.void,
-        revokeThread: () => Effect.void,
-        revokeAll: Effect.void,
-      }),
+      mcp: unservedMcp(environmentId),
     });
     return yield* Effect.gen(function* () {
       const thread = yield* threadStream;

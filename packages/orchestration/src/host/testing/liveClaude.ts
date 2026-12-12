@@ -25,6 +25,7 @@ import * as Stream from "effect/Stream";
 import * as ClaudeAdapterV2 from "../../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
 import * as Orchestrator from "../../orchestration-v2/Orchestrator.ts";
 import * as OrchestrationRuntime from "../OrchestrationRuntime.ts";
+import { unservedMcp } from "./unservedMcp.ts";
 
 const SCRATCH = NodeURL.fileURLToPath(new URL("../../../../../.scratch/tmp/", import.meta.url));
 const runDir = NodeFS.mkdtempSync(NodePath.join(SCRATCH, "live-claude-"));
@@ -83,12 +84,14 @@ const adapters = ClaudeAdapterV2.createClaudeAdapterV2(
   Effect.provide(ClaudeAdapterV2.layerQueryRunner),
 );
 
+const environmentId = EnvironmentId.make("environment:live-claude");
 const runtime = OrchestrationRuntime.layer({
   baseDir: stateDir,
   cwd: workDir,
-  environmentId: EnvironmentId.make("environment:live-claude"),
+  environmentId,
   adapters,
   settings: Effect.succeed(DEFAULT_SERVER_SETTINGS),
+  mcp: unservedMcp(environmentId),
 });
 
 const program = Effect.gen(function* () {

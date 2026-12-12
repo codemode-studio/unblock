@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/vcs/worktreeCheckoutCache.ts
-// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
 // @effect-diagnostics nodeBuiltinImport:off - Git index stat data needs bigint lstat, which FileSystem lacks.
@@ -289,6 +289,7 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
       try: async () => {
         const stats: Array<IndexEntryStat | undefined> = [];
         for (let start = 0; start < paths.length; start += STAT_BATCH) {
+          // @effect-diagnostics-next-line promiseAllInEffect:off - one stat per tracked file; a fiber each is too slow here
           const batch = await Promise.all(
             paths.slice(start, start + STAT_BATCH).map((entryPath) =>
               NodeFSP.lstat(`${root}/${entryPath}`, { bigint: true }).then(
@@ -341,6 +342,7 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
   ) {
     return yield* Effect.tryPromise({
       try: () =>
+        // @effect-diagnostics-next-line promiseAllInEffect:off - one stat per tracked file; a fiber each is too slow here
         Promise.all(
           directories.map((directory) =>
             NodeFSP.lstat(directory === "" ? root : `${root}/${directory}`, { bigint: true }).then(
@@ -376,6 +378,7 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
     const root = path.join(entryDirectory, "files");
     yield* Effect.tryPromise({
       try: () =>
+        // @effect-diagnostics-next-line promiseAllInEffect:off - one stat per tracked file; a fiber each is too slow here
         Promise.all(
           list.map((directory) =>
             NodeFSP.utimes(directory === "" ? root : `${root}/${directory}`, 1_000_000, 1_000_000),

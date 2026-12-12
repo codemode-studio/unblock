@@ -27,6 +27,7 @@ import * as HandoffGit from "../peer/handoff/HandoffGit.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as OrchestrationRuntime from "./OrchestrationRuntime.ts";
 import * as ScriptedProvider from "./testing/ScriptedProvider.ts";
+import { unservedMcp } from "./testing/unservedMcp.ts";
 import * as ThreadArrivals from "./ThreadArrivals.ts";
 import * as ThreadWorkspaces from "./ThreadWorkspaces.ts";
 
@@ -431,6 +432,7 @@ const withArrivals = <A, E>(
           return [];
         }),
         settings: Effect.succeed(DEFAULT_SERVER_SETTINGS),
+        mcp: unservedMcp(EnvironmentId.make("environment:box")),
       });
       const context = yield* Layer.build(layer);
       return yield* Effect.gen(function* () {
