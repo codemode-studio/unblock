@@ -1,5 +1,14 @@
 --- a/src/workflows/Workflows.test.ts
 +++ b/src/workflows/Workflows.test.ts
+@@ -2198,7 +2198,7 @@ it.effect("an agent step in a linked environment keeps its thread there", () =>
+         yield* workflows.signal(
+           { runId: run.runId, wait: "merge" },
+           { choice: "Merge" },
+-          { id: "m1" },
++          { id: "m1", answeredBy: "person" },
+         );
+ 
+         // The step that continues the thread names no environment: the thread carries it.
 @@ -2831,7 +2831,7 @@ it.effect("does not run an issue trigger again after its skipped run is pruned",
        );
      }).pipe(

@@ -4256,7 +4256,7 @@
       "upstream": "apps/server/src/workflows/Workflows.test.ts",
       "local": "src/workflows/Workflows.test.ts",
       "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282",
-      "patch": "The server settings stand-in offers layerTest as a function of the module, not a static of the service. The kept-signal case checks that a nameless kept signal no longer answers a question: the question stays open and a person's answer ends the run."
+      "patch": "The server settings stand-in offers layerTest as a function of the module, not a static of the service. The kept-signal case checks that a nameless kept signal no longer answers a question: the question stays open and a person's answer ends the run. The linked-environment case's early answer to its question names its sender, since only a named sender's kept signal answers a question."
     },
     {
       "upstream": "apps/server/src/workflows/Workflows.ts",

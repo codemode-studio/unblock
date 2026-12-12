@@ -2198,7 +2198,7 @@ it.effect("an agent step in a linked environment keeps its thread there", () =>
         yield* workflows.signal(
           { runId: run.runId, wait: "merge" },
           { choice: "Merge" },
-          { id: "m1" },
+          { id: "m1", answeredBy: "person" },
         );
 
         // The step that continues the thread names no environment: the thread carries it.
