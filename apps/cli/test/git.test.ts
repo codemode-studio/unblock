@@ -148,7 +148,8 @@ interface RemoteStatus {
 type StatusEvent =
   | { readonly _tag: "snapshot"; readonly local: LocalStatus; readonly remote: RemoteStatus | null }
   | { readonly _tag: "localUpdated"; readonly local: LocalStatus }
-  | { readonly _tag: "remoteUpdated"; readonly remote: RemoteStatus | null };
+  | { readonly _tag: "remoteUpdated"; readonly remote: RemoteStatus | null }
+  | { readonly _tag: "watch"; readonly coverage: "full" | "partial" | "none" };
 interface Status {
   readonly local: LocalStatus;
   readonly remote: RemoteStatus | null;
@@ -595,6 +596,31 @@ describe("git", () => {
       expect(line.trim().split(" ")[1]).not.toBe(session);
     }
     expect(switched).toEqual({ refName: "main" });
+  });
+
+  it("says when a checkout with too many folders is watched only partly", async () => {
+    const { work } = repositories(kernel.home);
+    for (let index = 0; index <= 5_000; index++) {
+      const folder = NodePath.join(work, `cache-${index}`);
+      NodeFS.mkdirSync(folder);
+      NodeFS.writeFileSync(NodePath.join(folder, "entry"), "");
+    }
+    const items = await kernel.run(
+      Effect.gen(function* () {
+        const client = yield* KernelClient.KernelClient;
+        return yield* client["stream.subscribe"]({
+          id: "git.status",
+          input: { folder: work },
+        }).pipe(
+          Stream.take(2),
+          Stream.map(({ item }) => item as StatusEvent),
+          Stream.runCollect,
+        );
+      }),
+    );
+
+    expect([...items].map((item) => item._tag)).toEqual(["watch", "snapshot"]);
+    expect(items[0]).toEqual({ _tag: "watch", coverage: "partial" });
   });
 
   it("keeps every git command and stream from a link below full access", async () => {

@@ -1444,8 +1444,9 @@ checkout. An agent below `auto`, whose shell commands a person approves, is
 refused commit, pull and switch, which run the repository's hooks, and is told
 to run them in its shell; its fetch and branch creation run with hooks off, as
 the background fetch does. A push, pull or fetch is stopped after fifteen
-minutes; Git runs without a controlling terminal, so it never prompts.
-`threads` does not contribute to the point yet. No `git` command
+minutes; Git runs without a controlling terminal, so it never prompts. The
+`git.status` stream adds a `watch` item when the files are watched only partly
+or not at all. `threads` does not contribute to the point yet. No `git` command
 or stream accepts a link below full access; a full-access link's agent reaches
 them as any full-access agent does, in listed folders.
 
@@ -1470,8 +1471,9 @@ them as any full-access agent does, in listed folders.
   trigger it.
 - **Status** comes from watching the repository while someone follows it,
   its `.git` folder (HEAD, the index, refs) and every folder Git tracks or
-  would add, and from a background fetch every thirty seconds, slower while
-  nothing changes (`git.fetchInterval`, 0 turns it off), so the app shows
+  would add, refreshed once the files have been quiet for 200 ms or every
+  3 seconds while they never are, and from a background fetch every thirty
+  seconds, slower while nothing changes (`git.fetchInterval`, 0 turns it off), so the app shows
   branch, changes and ahead or behind without polling the files.
 - **Checkpoints** are commits on hidden refs, taken at each turn, so a turn's
   edits can be reviewed or undone without touching the user's branch or stash.

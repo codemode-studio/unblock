@@ -29,6 +29,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as EffectStream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import * as Access from "./access.ts";
 import * as Runtime from "./runtime.ts";
@@ -54,12 +55,14 @@ const CommitAndPush = Schema.Struct({
 
 const expose = ["palette", "cli", "agent"] as const;
 
+const Watched = Schema.TaggedStruct("watch", { coverage: Watch.Coverage });
+
 const Status = Stream.make("git.status", {
   title: "A repository's status",
   description:
-    "The branch, its upstream and how far ahead and behind it is, and the changed files of the repository a folder is in: a snapshot, then each change, as files are edited, staged, committed or switched and after each background fetch. omitFiles leaves out the file list and keeps its counts.",
+    "The branch, its upstream and how far ahead and behind it is, and the changed files of the repository a folder is in: a snapshot, then each change, as files are edited, staged, committed or switched and after each background fetch. A watch item says when the files are watched only partly or not at all, so the status may be out of date until git.refresh, and again when that changes. omitFiles leaves out the file list and keeps its counts.",
   input: Schema.Struct({ folder: Folder, omitFiles: Schema.optional(Schema.Boolean) }),
-  item: VcsStatusStreamEvent,
+  item: Schema.Union([VcsStatusStreamEvent, Watched]),
   access: "read",
 });
 
@@ -251,12 +254,25 @@ export default Extension.make({
         Effect.gen(function* () {
           const found = yield* Access.checkout(driver, folder, caller);
           const cwd = found.root ?? found.folder;
-          yield* watches.retain(cwd);
-          return broadcaster.streamStatus({
-            cwd,
-            includeRemote: true,
-            ...(omitFiles === true ? { omitWorkingTreeFiles: true } : {}),
-          });
+          const coverage = yield* watches.retain(cwd);
+          const now = yield* SubscriptionRef.get(coverage);
+          const later = SubscriptionRef.changes(coverage).pipe(
+            EffectStream.changes,
+            EffectStream.drop(1),
+          );
+          return EffectStream.concat(
+            now === "full" ? EffectStream.empty : EffectStream.make(now),
+            later,
+          ).pipe(
+            EffectStream.map((covered) => ({ _tag: "watch" as const, coverage: covered })),
+            EffectStream.merge(
+              broadcaster.streamStatus({
+                cwd,
+                includeRemote: true,
+                ...(omitFiles === true ? { omitWorkingTreeFiles: true } : {}),
+              }),
+            ),
+          );
         }),
       ).pipe(
         EffectStream.mapError((error) =>

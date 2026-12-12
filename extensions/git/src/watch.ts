@@ -2,14 +2,18 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
 import type * as GitVcsDriver from "@unblock/orchestration/vcs/GitVcsDriver";
+import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
+import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
-import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 
-const SETTLE = Duration.millis(100);
+const QUIET = Duration.millis(200);
+const LONGEST_WAIT = Duration.seconds(3);
 const MAX_DIRECTORIES = 5_000;
 const STATE_IN_GIT_DIRECTORY = new Set([
   "HEAD",
@@ -23,6 +27,12 @@ const STATE_IN_GIT_DIRECTORY = new Set([
   "rebase-merge",
   "rebase-apply",
 ]);
+
+/** How much of a checkout is watched: all of it, only part, or none, so its status may be out of date. */
+export const Coverage = Schema.Literals(["full", "partial", "none"]);
+export type Coverage = typeof Coverage.Type;
+
+const LIMITS = new Set(["ENOSPC", "EMFILE", "ENFILE"]);
 
 interface Layout {
   readonly root: string;
@@ -56,12 +66,14 @@ const subdirectories = (directory: string, limit: number): Array<string> => {
 /**
  * Keeps one checkout's status current without polling its files: watches the
  * folders Git tracks or would add, the checkout's Git folder and its refs, and
- * calls `changed` once the files settle after a change.
+ * calls `changed` once the files have been quiet for `QUIET`, or every
+ * `LONGEST_WAIT` while they never are. `coverage` says how much is watched.
  */
 export const watchCheckout = (
   driver: GitVcsDriver.GitVcsDriver["Service"],
   cwd: string,
   changed: Effect.Effect<void>,
+  coverage: SubscriptionRef.SubscriptionRef<Coverage>,
 ) => {
   const git = (args: ReadonlyArray<string>) =>
     driver
@@ -103,15 +115,26 @@ export const watchCheckout = (
             directories.add(NodePath.join(root, current));
             current = NodePath.dirname(current);
           }
-          if (directories.size > MAX_DIRECTORIES) return new Set([root]);
+          if (directories.size > MAX_DIRECTORIES)
+            return { directories: new Set([root]), all: false };
         }
-        return directories;
+        return { directories, all: true };
       },
     );
 
   return Effect.gen(function* () {
     const events = yield* Queue.unbounded<Event>();
     const watchers = new Map<string, NodeFS.FSWatcher>();
+    const limited = new Set<string>();
+    let warned = false;
+    const warnOnce = (reason: string) =>
+      Effect.suspend(() => {
+        if (warned) return Effect.void;
+        warned = true;
+        return Effect.logWarning(
+          `Git status for ${cwd} is no longer watched in full: ${reason}. It may be out of date until it is refreshed.`,
+        );
+      });
     const watch = (directory: string, kind: "working" | "git" | "refs") => {
       if (watchers.has(directory)) return;
       try {
@@ -127,8 +150,10 @@ export const watchCheckout = (
           watchers.delete(directory);
         });
         watchers.set(directory, watcher);
-      } catch {
-        return;
+      } catch (error) {
+        if (error instanceof Error && "code" in error && typeof error.code === "string") {
+          if (LIMITS.has(error.code)) limited.add(error.code);
+        }
       }
     };
     const closeAll = Effect.sync(() => {
@@ -139,15 +164,18 @@ export const watchCheckout = (
 
     const rescan = Effect.gen(function* () {
       const layout = yield* readLayout;
-      if (layout === null) return yield* closeAll;
-      const wanted = new Map<string, "working" | "git" | "refs">();
-      for (const directory of yield* workingDirectories(layout.root)) {
-        wanted.set(directory, "working");
+      if (layout === null) {
+        yield* closeAll;
+        return yield* SubscriptionRef.set(coverage, "full");
       }
+      const wanted = new Map<string, "working" | "git" | "refs">();
+      const working = yield* workingDirectories(layout.root);
+      for (const directory of working.directories) wanted.set(directory, "working");
       for (const directory of layout.gitDirectories) wanted.set(directory, "git");
       for (const directory of subdirectories(layout.refsDirectory, MAX_DIRECTORIES)) {
         wanted.set(directory, "refs");
       }
+      limited.clear();
       yield* Effect.sync(() => {
         for (const [directory, watcher] of watchers) {
           if (wanted.has(directory)) continue;
@@ -156,30 +184,61 @@ export const watchCheckout = (
         }
         for (const [directory, kind] of wanted) watch(directory, kind);
       });
+      if (!working.all) {
+        yield* warnOnce(`it has more than ${MAX_DIRECTORIES} folders, so only its top folder is`);
+      }
+      if (limited.size > 0) {
+        yield* warnOnce(
+          `the system's limit on watched files was reached (${[...limited].join(", ")})`,
+        );
+      }
+      yield* SubscriptionRef.set(
+        coverage,
+        watchers.size === 0 ? "none" : working.all && limited.size === 0 ? "full" : "partial",
+      );
+    });
+
+    const settled = Effect.gen(function* () {
+      let rescans = (yield* Queue.take(events)).rescan;
+      const until = (yield* Clock.currentTimeMillis) + Duration.toMillis(LONGEST_WAIT);
+      while (true) {
+        const left = until - (yield* Clock.currentTimeMillis);
+        if (left <= 0) return rescans;
+        const next = yield* Queue.take(events).pipe(
+          Effect.timeoutOption(Math.min(left, Duration.toMillis(QUIET))),
+        );
+        if (Option.isNone(next)) return rescans;
+        rescans ||= next.value.rescan;
+      }
     });
 
     yield* rescan;
-    yield* Stream.fromQueue(events).pipe(
-      Stream.groupedWithin(Number.MAX_SAFE_INTEGER, SETTLE),
-      Stream.mapEffect(
-        (batch) =>
-          Effect.andThen(batch.some((event) => event.rescan) ? rescan : Effect.void, changed),
-        { concurrency: 1 },
-      ),
-      Stream.runDrain,
+    yield* settled.pipe(
+      Effect.flatMap((rescans) => Effect.andThen(rescans ? rescan : Effect.void, changed)),
+      Effect.forever,
       Effect.forkScoped,
     );
   });
 };
 
-/** One watch per folder, however many subscribers want it, closed when the last leaves. */
+/**
+ * One watch per checkout, however many subscribers want it, closed when the
+ * last leaves. `retain` gives how much of it is watched.
+ */
 export const makeWatches = (
   driver: GitVcsDriver.GitVcsDriver["Service"],
   changed: (cwd: string) => Effect.Effect<void>,
 ) =>
   Effect.gen(function* () {
     const parent = yield* Effect.scope;
-    const active = new Map<string, { users: number; scope: Scope.Closeable }>();
+    const active = new Map<
+      string,
+      {
+        users: number;
+        scope: Scope.Closeable;
+        coverage: SubscriptionRef.SubscriptionRef<Coverage>;
+      }
+    >();
     const release = (cwd: string) =>
       Effect.suspend(() => {
         const entry = active.get(cwd);
@@ -190,19 +249,19 @@ export const makeWatches = (
         return Scope.close(entry.scope, Exit.void);
       });
     const acquire = (cwd: string) =>
-      Effect.suspend(() => {
+      Effect.gen(function* () {
+        const coverage = yield* SubscriptionRef.make<Coverage>("full");
         const entry = active.get(cwd);
         if (entry !== undefined) {
           entry.users += 1;
-          return Effect.void;
+          return entry.coverage;
         }
         const scope = Scope.forkUnsafe(parent);
-        active.set(cwd, { users: 1, scope });
-        return watchCheckout(driver, cwd, changed(cwd)).pipe(
+        active.set(cwd, { users: 1, scope, coverage });
+        yield* watchCheckout(driver, cwd, changed(cwd), coverage).pipe(
           Effect.provideService(Scope.Scope, scope),
-          Effect.forkIn(scope),
-          Effect.asVoid,
         );
+        return coverage;
       });
     return {
       retain: (cwd: string) => Effect.acquireRelease(acquire(cwd), () => release(cwd)),
