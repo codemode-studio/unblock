@@ -18,31 +18,15 @@ const realPath = (folder: string) =>
     catch: () => new Command.Failure({ reason: `There is no folder at ${folder}.` }),
   });
 
-const isWithin = (folder: string, parent: string) =>
-  folder === parent ||
-  folder.startsWith(parent.endsWith(NodePath.sep) ? parent : parent + NodePath.sep);
+const { isWithin } = Folders;
 
-/** A person here or on one of their own devices at full access, as at a terminal. */
-const choosesAnyFolder = (caller: Caller) =>
-  (caller.who ?? "person") === "person" &&
-  caller.origin === undefined &&
-  caller.level === "full-access";
-
-const knownFolders = Effect.gen(function* () {
-  const contributions = yield* ExtensionPoint.contributions(Folders.point);
-  const listed = yield* Effect.forEach(
-    contributions,
-    (contribution) => contribution.implementation.folders,
-    { concurrency: "unbounded" },
+const reachable = (caller: Caller) =>
+  Effect.flatMap(ExtensionPoint.contributions(Folders.point), (contributions) =>
+    Folders.reachable(
+      caller,
+      contributions.map((contribution) => contribution.implementation),
+    ),
   );
-  return listed.flat().flatMap((folder) => {
-    try {
-      return [NodeFS.realpathSync(folder.path)];
-    } catch {
-      return [];
-    }
-  });
-});
 
 const absolute = (folder: string) =>
   NodePath.isAbsolute(folder)
@@ -63,9 +47,8 @@ const outsideListed = (folder: string) =>
  */
 export const allowed = Effect.fnUntraced(function* (folder: string, caller: Caller) {
   const real = yield* absolute(folder);
-  if (choosesAnyFolder(caller)) return real;
-  const known = yield* knownFolders;
-  if (known.some((parent) => isWithin(real, parent))) return real;
+  const known = yield* reachable(caller);
+  if (known === "any" || known.some((parent) => isWithin(real, parent))) return real;
   return yield* outsideListed(folder);
 });
 
@@ -110,8 +93,9 @@ export const checkout = Effect.fnUntraced(function* (
 ) {
   const real = yield* absolute(folder);
   const found = yield* repositoryAt(driver, real);
-  if (choosesAnyFolder(caller)) return { folder: real, root: found?.root ?? null };
-  const known = yield* knownFolders;
+  const reached = yield* reachable(caller);
+  if (reached === "any") return { folder: real, root: found?.root ?? null };
+  const known = reached;
   const listed = known
     .filter((parent) => isWithin(real, parent))
     .toSorted((a, b) => b.length - a.length)[0];

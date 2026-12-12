@@ -12,6 +12,7 @@
   "dependencies": {
     "@unblock/contracts": "workspace:*",
     "@unblock/extension-git": "workspace:*",
+    "@unblock/extension-projects": "workspace:*",
     "@unblock/orchestration": "workspace:*",
     "@unblock/orchestration-client-runtime": "workspace:*",
     "@unblock/orchestration-contracts": "workspace:*",

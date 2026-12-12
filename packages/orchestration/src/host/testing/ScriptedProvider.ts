@@ -24,6 +24,9 @@ import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 
+import { resolveAttachmentPath } from "../../attachmentStore.ts";
+import * as ServerConfig from "../../config.ts";
+
 type TurnInput = ProviderAdapter.ProviderAdapterV2TurnInput;
 type AdapterEvent = ProviderAdapter.ProviderAdapterV2Event;
 type ItemBaseField =
@@ -54,6 +57,8 @@ export interface ScriptedTurn {
   readonly cwd: string | null;
   /** The thread's MCP session when the turn started, as a real agent is given it. */
   readonly mcp: McpProviderSessionConfig | undefined;
+  /** Where the message's attachments are stored, as a real adapter finds them; null for one it cannot. */
+  readonly attachmentPaths: ReadonlyArray<string | null>;
   /** The instructions a real agent would be given beside its prompt. */
   readonly instructions: string;
   /** Whether the agent would be asked to suggest the next prompt once the turn completes. */
@@ -93,7 +98,7 @@ export interface ScriptedProvider {
   readonly adapter: Effect.Effect<
     ProviderAdapter.ProviderAdapterV2["Service"],
     never,
-    McpProviderSessions.McpProviderSessions
+    McpProviderSessions.McpProviderSessions | ServerConfig.ServerConfig
   >;
   readonly turns: Queue.Dequeue<ScriptedTurn>;
   /** Wakes the thread as a background task that finished would, with `text` as the message. */
@@ -120,6 +125,7 @@ export const make = Effect.fn("ScriptedProvider.make")(function* (options: {
   const openSession =
     (
       mcpSessions: McpProviderSessions.McpProviderSessions["Service"],
+      attachmentsDir: string,
     ): ProviderAdapter.ProviderAdapterV2["Service"]["openSession"] =>
     (input) =>
       Effect.gen(function* () {
@@ -241,6 +247,9 @@ export const make = Effect.fn("ScriptedProvider.make")(function* (options: {
             input: turn,
             cwd: turn.runtimePolicy.cwd,
             mcp,
+            attachmentPaths: turn.message.attachments.map((attachment) =>
+              resolveAttachmentPath({ attachmentsDir, attachment }),
+            ),
             instructions: [
               buildRuntimeInstructions({ harness: "Scripted agent", pullRequestLinking: false }),
               unblockOrchestrationSystemPrompt(mcp !== undefined, false, false)?.trim() ?? "",
@@ -458,13 +467,14 @@ export const make = Effect.fn("ScriptedProvider.make")(function* (options: {
   return {
     adapter: Effect.gen(function* () {
       const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+      const { attachmentsDir } = yield* ServerConfig.ServerConfig;
       continuations = yield* ProviderContinuationRequests.ProviderContinuationRequests;
       return {
         instanceId,
         driver,
         getCapabilities: () => Effect.succeed(capabilities),
         planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
-        openSession: openSession(mcpSessions),
+        openSession: openSession(mcpSessions, attachmentsDir),
       };
     }),
     turns,

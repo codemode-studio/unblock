@@ -1,0 +1,609 @@
+import * as NodeChildProcess from "node:child_process";
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
+
+import * as KernelClient from "@unblock/client";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
+
+import * as Identity from "../src/identity.ts";
+import * as Remote from "../src/remote.ts";
+import { gitIn, invoke, invokeAs, repository, scripted, start, why } from "./scriptedKernel.ts";
+
+const SLOW = { timeout: 120_000 };
+
+interface Project {
+  readonly id: string;
+  readonly title: string;
+  readonly workspaceRoot: string;
+  readonly pinnedAt?: string | null;
+  readonly archivedAt?: string | null;
+  readonly defaultThreadEnvMode?: string | null;
+}
+
+let kernel: Awaited<ReturnType<typeof start>>;
+const at = (...parts: Array<string>) => NodePath.join(kernel.home, ...parts);
+
+beforeAll(async () => {
+  kernel = await start("projects-");
+});
+
+afterAll(async () => {
+  await kernel.stop();
+});
+
+const list = (archived?: boolean) =>
+  Effect.map(
+    invoke<{ projects: ReadonlyArray<Project> }>(
+      "projects.list",
+      archived === undefined ? {} : { archived },
+    ),
+    ({ projects }) => projects,
+  );
+
+describe("projects", () => {
+  it(
+    "adds a folder once, shares it with threads started there, and changes, pins, archives and removes it",
+    SLOW,
+    async () => {
+      const result = await kernel.run(
+        Effect.gen(function* () {
+          const folder = repository(at("monodrive"));
+          NodeFS.mkdirSync(at("vorea"));
+          const added = yield* invoke<{ project: Project }>("projects.add", {
+            folder: `${folder}/../monodrive`,
+            title: "Monodrive",
+          });
+          const again = yield* invoke<{ project: Project }>("projects.add", { folder });
+          const other = yield* invoke<{ project: Project }>("projects.add", {
+            folder: at("vorea"),
+          });
+          const thread = yield* invoke<{ threadId: string }>("threads.create", {
+            folder,
+            modelSelection: scripted,
+            accessMode: "full-access",
+            workspace: { type: "folder" },
+          });
+          const read = yield* invoke<{ projection: { thread: { projectId: string } } }>(
+            "threads.get",
+            {
+              threadId: thread.threadId,
+            },
+          );
+          const pinned = yield* invoke<{ project: Project }>("projects.update", {
+            projectId: other.project.id,
+            pinned: true,
+            defaultThreadEnvMode: "worktree",
+          });
+          const ordered = yield* list();
+          yield* invoke("projects.update", { projectId: other.project.id, archived: true });
+          const withoutArchived = yield* list();
+          const archived = yield* list(true);
+          const keptWhileThreads = yield* why(
+            invoke("projects.remove", { projectId: added.project.id }),
+          );
+          yield* invoke("threads.delete", { threadId: thread.threadId });
+          const removed = yield* invoke<{ removed: boolean }>("projects.remove", {
+            projectId: added.project.id,
+          });
+          return {
+            folder,
+            added,
+            again,
+            other,
+            projectOfThread: read.projection.thread.projectId,
+            pinned,
+            ordered,
+            withoutArchived,
+            archived,
+            keptWhileThreads,
+            removed,
+            afterRemoval: yield* list(),
+            notAFolder: yield* why(invoke("projects.add", { folder: at("nowhere") })),
+            relative: yield* why(invoke("projects.add", { folder: "monodrive" })),
+          };
+        }),
+      );
+      expect(result.added.project).toMatchObject({
+        title: "Monodrive",
+        workspaceRoot: NodeFS.realpathSync(result.folder),
+      });
+      expect(result.again.project.id).toBe(result.added.project.id);
+      expect(result.projectOfThread).toBe(result.added.project.id);
+      expect(result.pinned.project).toMatchObject({
+        pinnedAt: expect.any(String),
+        defaultThreadEnvMode: "worktree",
+      });
+      expect(result.ordered.map((project) => project.id)).toEqual([
+        result.other.project.id,
+        result.added.project.id,
+      ]);
+      expect(result.withoutArchived.map((project) => project.id)).toEqual([
+        result.added.project.id,
+      ]);
+      expect(result.archived.map((project) => project.id)).toEqual([result.other.project.id]);
+      expect(result.keptWhileThreads).toContain("threads.delete");
+      expect(NodeFS.existsSync(result.folder)).toBe(true);
+      expect(result.removed.removed).toBe(true);
+      expect(result.afterRemoval).toEqual([]);
+      expect(result.notAFolder).toContain("There is no folder");
+      expect(result.relative).toContain("absolute path");
+    },
+  );
+
+  it("creates a folder with a repository, and refuses a folder that has files", SLOW, async () => {
+    const result = await kernel.run(
+      Effect.gen(function* () {
+        const created = yield* invoke<{ project: Project; commitError?: string }>(
+          "projects.create",
+          { folder: at("fsearch"), title: "fsearch" },
+        );
+        NodeFS.mkdirSync(at("configs"));
+        NodeFS.writeFileSync(at("configs", "keep.txt"), "mine\n");
+        return {
+          created,
+          notEmpty: yield* why(invoke("projects.create", { folder: at("configs") })),
+        };
+      }),
+    );
+    expect(result.created.commitError).toBeUndefined();
+    expect(result.created.project.workspaceRoot).toBe(NodeFS.realpathSync(at("fsearch")));
+    expect(gitIn(at("fsearch"), "log", "--format=%s")).toBe("Initial commit");
+    expect(result.notEmpty).toContain("not empty");
+    expect(NodeFS.readdirSync(at("configs"))).toEqual(["keep.txt"]);
+  });
+
+  it(
+    "shows a project's repository identity, the repositories one folder down and its project file",
+    SLOW,
+    async () => {
+      const root = repository(at("unblock"), {
+        ".un/project.json": JSON.stringify({
+          scripts: [
+            { name: "Install", command: "vp i", runOnWorktreeCreate: true },
+            { name: "Clean", command: "rm -rf dist", runOnSettle: true },
+            { name: "Lint", command: "vp check" },
+          ],
+          ignoreRepositories: ["vendor-big"],
+        }),
+      });
+      gitIn(root, "remote", "add", "origin", "https://git.example.invalid/donnes/unblock.git");
+      repository(NodePath.join(root, "bot-box"));
+      repository(NodePath.join(root, "vendor-big"));
+      NodeFS.mkdirSync(NodePath.join(root, "docs"));
+      const result = await kernel.run(
+        Effect.gen(function* () {
+          const { project } = yield* invoke<{ project: Project }>("projects.add", {
+            folder: root,
+          });
+          return yield* invoke<{
+            repository: { canonicalKey: string } | null;
+            repositories: ReadonlyArray<{ name: string; path: string }>;
+            projectFile: unknown;
+          }>("projects.get", { projectId: project.id });
+        }),
+      );
+      expect(result.repository?.canonicalKey).toContain("donnes/unblock");
+      expect(result.repositories).toEqual([
+        { name: "bot-box", path: NodePath.join(NodeFS.realpathSync(root), "bot-box") },
+      ]);
+      expect(result.projectFile).toEqual({
+        path: NodePath.join(NodeFS.realpathSync(root), ".un", "project.json"),
+        setup: [{ name: "Install", command: "vp i" }],
+        settle: [{ name: "Clean", command: "rm -rf dist" }],
+        ignoreRepositories: ["vendor-big"],
+      });
+    },
+  );
+
+  it(
+    "refuses a project file that is not a regular file or is too big, and a pipe as a file, without waiting on them",
+    { timeout: 30_000 },
+    async () => {
+      const fifo = repository(at("monodrive-fifo"));
+      NodeFS.mkdirSync(NodePath.join(fifo, ".un"));
+      NodeChildProcess.execFileSync("mkfifo", [NodePath.join(fifo, ".un", "project.json")]);
+      const linked = repository(at("monodrive-link"));
+      NodeFS.mkdirSync(NodePath.join(linked, ".un"));
+      NodeFS.symlinkSync("/dev/zero", NodePath.join(linked, ".un", "project.json"));
+      const big = repository(at("monodrive-big"));
+      NodeFS.mkdirSync(NodePath.join(big, ".un"));
+      NodeFS.writeFileSync(
+        NodePath.join(big, ".un", "project.json"),
+        JSON.stringify({ scripts: [], padding: "x".repeat(256 * 1024) }),
+      );
+      NodeChildProcess.execFileSync("mkfifo", [NodePath.join(big, "pipe")]);
+      const result = await kernel.run(
+        Effect.gen(function* () {
+          const errors = yield* Effect.forEach([fifo, linked, big], (folder) =>
+            Effect.gen(function* () {
+              const { project } = yield* invoke<{ project: Project }>("projects.add", { folder });
+              const got = yield* invoke<{ projectFile: { error?: string } | null }>(
+                "projects.get",
+                { projectId: project.id },
+              );
+              return got.projectFile?.error;
+            }),
+          );
+          const pipe = yield* why(invoke("projects.readFile", { cwd: big, relativePath: "pipe" }));
+          return { errors, pipe };
+        }),
+      );
+      expect(result.pipe).toContain("is not a file");
+      expect(result.errors).toEqual([
+        "It is not a regular file.",
+        "It is not a regular file.",
+        "It is larger than 256 KiB.",
+      ]);
+    },
+  );
+});
+
+interface Entries {
+  readonly entries: ReadonlyArray<{ path: string; kind: string; ignored?: boolean }>;
+  readonly truncated: boolean;
+}
+
+interface Read {
+  readonly relativePath: string;
+  readonly byteLength: number;
+  readonly binary: boolean;
+  readonly truncated: boolean;
+  readonly contents?: string;
+}
+
+describe("a project's files", () => {
+  it(
+    "lists, searches, reads and writes them, leaving out what Git ignores from search",
+    SLOW,
+    async () => {
+      const root = repository(at("bot-box"), {
+        ".gitignore": "dist/\n",
+        "src/main.ts": "export const main = 1;\n",
+        "src/telegram/bot.ts": "export const bot = 2;\n",
+        "README.md": "# bot-box\n",
+      });
+      NodeFS.mkdirSync(NodePath.join(root, "dist"));
+      NodeFS.writeFileSync(NodePath.join(root, "dist", "bot.js"), "built\n");
+      NodeFS.writeFileSync(NodePath.join(root, "logo.png"), Buffer.from([0x89, 0x50, 0x00, 0x01]));
+      NodeFS.writeFileSync(NodePath.join(root, "big.txt"), "a".repeat(1024 * 1024 + 10));
+      const result = await kernel.run(
+        Effect.gen(function* () {
+          yield* invoke("projects.add", { folder: root });
+          return {
+            top: yield* invoke<Entries>("projects.listEntries", { cwd: root }),
+            inner: yield* invoke<Entries>("projects.listEntries", {
+              cwd: root,
+              directoryPath: "src",
+            }),
+            found: yield* invoke<Entries>("projects.searchEntries", { cwd: root, query: "bot" }),
+            folders: yield* invoke<Entries>("projects.searchEntries", {
+              cwd: root,
+              query: "tel",
+              kind: "directory",
+            }),
+            capped: yield* invoke<Entries>("projects.searchEntries", {
+              cwd: root,
+              query: "",
+              limit: 2,
+            }),
+            text: yield* invoke<Read>("projects.readFile", {
+              cwd: root,
+              relativePath: "src/main.ts",
+            }),
+            binary: yield* invoke<Read>("projects.readFile", {
+              cwd: root,
+              relativePath: "logo.png",
+            }),
+            big: yield* invoke<Read>("projects.readFile", { cwd: root, relativePath: "big.txt" }),
+            missing: yield* why(
+              invoke("projects.readFile", { cwd: root, relativePath: "nothing.ts" }),
+            ),
+            written: yield* invoke<{ relativePath: string }>("projects.writeFile", {
+              cwd: root,
+              relativePath: "src/new/notes.md",
+              contents: "# notes\n",
+            }),
+          };
+        }),
+      );
+      expect(result.top.entries.slice(0, 2)).toEqual([
+        { path: "dist", kind: "directory", ignored: true },
+        { path: "src", kind: "directory" },
+      ]);
+      expect(result.top.entries.map((entry) => entry.path)).not.toContain(".git");
+      expect(result.inner.entries).toEqual([
+        { path: "src/telegram", kind: "directory" },
+        { path: "src/main.ts", kind: "file" },
+      ]);
+      expect(result.found.entries[0]).toEqual({ path: "src/telegram/bot.ts", kind: "file" });
+      expect(result.found.entries.map((entry) => entry.path)).not.toContain("dist/bot.js");
+      expect(result.folders.entries).toEqual([{ path: "src/telegram", kind: "directory" }]);
+      expect(result.capped).toMatchObject({ truncated: true });
+      expect(result.capped.entries).toHaveLength(2);
+      expect(result.text).toEqual({
+        relativePath: "src/main.ts",
+        byteLength: 23,
+        binary: false,
+        truncated: false,
+        contents: "export const main = 1;\n",
+      });
+      expect(result.binary).toEqual({
+        relativePath: "logo.png",
+        byteLength: 4,
+        binary: true,
+        truncated: false,
+      });
+      expect(result.big).toMatchObject({ byteLength: 1024 * 1024 + 10, truncated: true });
+      expect(result.big.contents).toHaveLength(1024 * 1024);
+      expect(result.missing).toContain("There is no file");
+      expect(result.written.relativePath).toBe("src/new/notes.md");
+      expect(NodeFS.readFileSync(NodePath.join(root, "src/new/notes.md"), "utf8")).toBe(
+        "# notes\n",
+      );
+    },
+  );
+
+  it("stops walking a folder outside a repository after 10,000 folders", SLOW, async () => {
+    const root = at("configs-wide");
+    for (let index = 0; index <= 10_000; index += 1) {
+      NodeFS.mkdirSync(NodePath.join(root, `folder-${index}`), { recursive: true });
+    }
+    NodeFS.writeFileSync(NodePath.join(root, "notes.md"), "# notes\n");
+    const found = await kernel.run(
+      Effect.gen(function* () {
+        yield* invoke("projects.add", { folder: root });
+        return yield* invoke<Entries>("projects.searchEntries", { cwd: root, query: "notes" });
+      }),
+    );
+    expect(found).toEqual({ entries: [{ path: "notes.md", kind: "file" }], truncated: true });
+  });
+
+  it("keeps every path inside its folder, through .. or a symbolic link", SLOW, async () => {
+    const root = repository(at("vorea-escape"), { "inside.txt": "in\n" });
+    const outside = at("outside");
+    NodeFS.mkdirSync(outside);
+    NodeFS.writeFileSync(NodePath.join(outside, "secret.txt"), "secret\n");
+    NodeFS.symlinkSync(outside, NodePath.join(root, "away"));
+    NodeFS.symlinkSync(NodePath.join(outside, "secret.txt"), NodePath.join(root, "secret.txt"));
+    NodeFS.symlinkSync(NodePath.join(outside, "planted.txt"), NodePath.join(root, "dangling.txt"));
+    NodeFS.symlinkSync(NodePath.join(root, "inside.txt"), NodePath.join(root, "alias.txt"));
+    const result = await kernel.run(
+      Effect.gen(function* () {
+        yield* invoke("projects.add", { folder: root });
+        const read = (relativePath: string) =>
+          why(invoke("projects.readFile", { cwd: root, relativePath }));
+        const write = (relativePath: string) =>
+          why(invoke("projects.writeFile", { cwd: root, relativePath, contents: "x" }));
+        return {
+          readUp: yield* read("../outside/secret.txt"),
+          readAbsolute: yield* read(NodePath.join(outside, "secret.txt")),
+          readThroughFolder: yield* read("away/secret.txt"),
+          readThroughFile: yield* read("secret.txt"),
+          listThroughFolder: yield* why(
+            invoke("projects.listEntries", { cwd: root, directoryPath: "away" }),
+          ),
+          writeUp: yield* write("../outside/planted.txt"),
+          writeThroughFolder: yield* write("away/planted.txt"),
+          writeThroughDangling: yield* write("dangling.txt"),
+          alias: yield* invoke<Read>("projects.readFile", { cwd: root, relativePath: "alias.txt" }),
+        };
+      }),
+    );
+    for (const refusal of [
+      result.readUp,
+      result.readThroughFolder,
+      result.readThroughFile,
+      result.listThroughFolder,
+      result.writeUp,
+      result.writeThroughFolder,
+      result.writeThroughDangling,
+    ]) {
+      expect(refusal).toContain("leads outside");
+    }
+    expect(result.readAbsolute).toContain("relative to");
+    expect(NodeFS.readdirSync(outside)).toEqual(["secret.txt"]);
+    expect(result.alias.contents).toBe("in\n");
+  });
+
+  it(
+    "lets a person below full access reach only projects and worktrees, and an agent read only its own thread's folder",
+    SLOW,
+    async () => {
+      const own = repository(at("configs-own"));
+      const other = repository(at("configs-other"));
+      NodeFS.mkdirSync(at("loose"));
+      const result = await kernel.run(
+        Effect.gen(function* () {
+          const thread = yield* invoke<{ threadId: string; worktreePath: string | null }>(
+            "threads.create",
+            { folder: own, modelSelection: scripted, accessMode: "auto-accept-edits" },
+          );
+          yield* invoke("projects.add", { folder: other });
+          const person = { who: "person", level: "auto-accept-edits" } as const;
+          const agent = {
+            who: "agent",
+            level: "auto-accept-edits",
+            thread: thread.threadId,
+          } as const;
+          const readme = { relativePath: "README.md" };
+          return {
+            worktree: thread.worktreePath!,
+            personInProject: yield* invokeAs<Read>(person, "projects.readFile", {
+              cwd: other,
+              ...readme,
+            }),
+            personLoose: yield* why(invokeAs(person, "projects.listEntries", { cwd: at("loose") })),
+            agentOwn: yield* invokeAs<Read>(agent, "projects.readFile", {
+              cwd: thread.worktreePath!,
+              ...readme,
+            }),
+            agentWrites: yield* why(
+              invokeAs(agent, "projects.writeFile", {
+                cwd: thread.worktreePath!,
+                relativePath: "notes.md",
+                contents: "mine\n",
+              }),
+            ),
+            agentOther: yield* why(invokeAs(agent, "projects.readFile", { cwd: other, ...readme })),
+            agentProjectFolder: yield* why(
+              invokeAs(agent, "projects.searchEntries", { cwd: own, query: "read" }),
+            ),
+            readOnly: yield* why(
+              invokeAs({ who: "person", level: "read-only" }, "projects.readFile", {
+                cwd: other,
+                ...readme,
+              }),
+            ),
+          };
+        }),
+      );
+      expect(result.personInProject.contents).toBe("# repo\n");
+      expect(result.personLoose).toContain("not a project folder");
+      expect(result.agentOwn.contents).toBe("# repo\n");
+      expect(result.agentWrites).toContain("not available to agents");
+      expect(NodeFS.existsSync(NodePath.join(result.worktree, "notes.md"))).toBe(false);
+      expect(result.agentOther).toContain("its own thread's folder");
+      expect(result.agentProjectFolder).toContain("its own thread's folder");
+      expect(result.readOnly).toContain("needs the auto-accept-edits level");
+    },
+  );
+});
+
+const writeConfig = (cwd: string, relativePath: string) =>
+  why(invoke("projects.writeFile", { cwd, relativePath, contents: "[core]\n" }));
+
+describe("a repository's .git folder", () => {
+  it(
+    "is written by no one, through a path or a symbolic link, and read by a person but not a thread's agent",
+    SLOW,
+    async () => {
+      const own = repository(at("unblock-git"));
+      const result = await kernel.run(
+        Effect.gen(function* () {
+          const thread = yield* invoke<{ threadId: string; worktreePath: string }>(
+            "threads.create",
+            { folder: own, modelSelection: scripted, accessMode: "full-access" },
+          );
+          const worktree = thread.worktreePath;
+          NodeFS.symlinkSync(NodePath.join(own, ".git", "config"), NodePath.join(own, "config"));
+          const agent = { who: "agent", level: "full-access", thread: thread.threadId } as const;
+          return {
+            config: yield* writeConfig(own, ".git/config"),
+            hook: yield* writeConfig(own, ".git/hooks/pre-commit"),
+            fromInside: yield* writeConfig(NodePath.join(own, ".git"), "config"),
+            throughLink: yield* writeConfig(own, "config"),
+            worktreeFile: yield* writeConfig(worktree, ".git"),
+            personReads: yield* invoke<Read>("projects.readFile", {
+              cwd: own,
+              relativePath: ".git/HEAD",
+            }),
+            agentReads: yield* why(
+              invokeAs(agent, "projects.readFile", { cwd: worktree, relativePath: ".git" }),
+            ),
+            agentLists: yield* why(
+              invokeAs(agent, "projects.listEntries", { cwd: worktree, directoryPath: ".git" }),
+            ),
+          };
+        }),
+      );
+      for (const refusal of [
+        result.config,
+        result.hook,
+        result.fromInside,
+        result.throughLink,
+        result.worktreeFile,
+      ]) {
+        expect(refusal).toContain("inside a repository's .git");
+      }
+      expect(NodeFS.readFileSync(NodePath.join(own, ".git", "config"), "utf8")).not.toBe(
+        "[core]\n",
+      );
+      expect(NodeFS.existsSync(NodePath.join(own, ".git", "hooks", "pre-commit"))).toBe(false);
+      expect(result.personReads.contents).toMatch(/^ref: /);
+      expect(result.agentReads).toContain("inside a repository's .git");
+      expect(result.agentLists).toContain("inside a repository's .git");
+    },
+  );
+});
+
+/** A new key paired as a link below full access, through a link code redeemed over the channel. */
+const linkAs = (name: string) =>
+  Effect.gen(function* () {
+    yield* invoke("settings.set", {
+      id: "machines.listen",
+      value: { enabled: true, host: "127.0.0.1", port: 0 },
+    });
+    const { listen } = yield* invoke<{ listen: { url?: string } }>("machines.status", {});
+    const { code } = yield* invoke<{ code: string }>("machines.pair", {
+      kind: "link",
+      level: "auto-accept-edits",
+    });
+    const key = yield* Effect.orDie(Identity.load(at("links", `${name}.key`)));
+    const linked = yield* Effect.orDie(
+      Remote.connect({
+        url: listen.url ?? "",
+        key,
+        pin: { _tag: "Code", fingerprint: code.split("-")[1] ?? "" },
+        open: { _tag: "Redeem", code, name },
+      }),
+    );
+    const client = Context.get(linked.client, KernelClient.KernelClient);
+    return <A>(id: string, input: object) =>
+      // The command's output Schema decided this shape on the kernel's side.
+      client["command.invoke"]({ id, input }) as Effect.Effect<
+        A,
+        Effect.Error<ReturnType<(typeof client)["command.invoke"]>>
+      >;
+  });
+
+describe("a project's files from a link below full access", () => {
+  it(
+    "reads only in the threads that link started, not in threads.linkFolders, and writes nowhere",
+    SLOW,
+    async () => {
+      const listed = at("linked");
+      const repo = repository(NodePath.join(listed, "monodrive"));
+      const elsewhere = repository(at("fsearch-own"));
+      const readme = { relativePath: "README.md" };
+      const result = await kernel.run(
+        Effect.gen(function* () {
+          yield* invoke("settings.set", { id: "threads.linkFolders", value: [listed] });
+          const local = yield* invoke<{ worktreePath: string }>("threads.create", {
+            folder: elsewhere,
+            modelSelection: scripted,
+            accessMode: "auto-accept-edits",
+          });
+          const call = yield* linkAs("monodrive");
+          const started = yield* call<{ worktreePath: string }>("threads.create", {
+            folder: repo,
+            modelSelection: scripted,
+            accessMode: "auto-accept-edits",
+          });
+          return {
+            listedFolder: yield* why(call("projects.readFile", { cwd: repo, ...readme })),
+            ownThread: yield* call<Entries>("projects.searchEntries", {
+              cwd: started.worktreePath,
+              query: "readme",
+            }),
+            otherProject: yield* why(call("projects.readFile", { cwd: elsewhere, ...readme })),
+            otherThread: yield* why(call("projects.listEntries", { cwd: local.worktreePath })),
+            writes: yield* why(
+              call("projects.writeFile", {
+                cwd: started.worktreePath,
+                relativePath: "x.md",
+                contents: "x",
+              }),
+            ),
+          };
+        }),
+      );
+      expect(result.listedFolder).toContain("monodrive's link reads files only");
+      expect(result.ownThread.entries).toEqual([{ path: "README.md", kind: "file" }]);
+      expect(result.otherProject).toContain("monodrive's link reads files only");
+      expect(result.otherThread).toContain("monodrive's link reads files only");
+      expect(result.writes).toContain("projects.writeFile is not available");
+    },
+  );
+});

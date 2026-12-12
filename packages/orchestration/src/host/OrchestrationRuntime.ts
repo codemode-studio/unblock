@@ -96,6 +96,7 @@ import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
+import * as AttachmentCleanup from "./attachmentCleanup.ts";
 import * as AssistantTextHub from "./AssistantTextHub.ts";
 import * as RepositoryClones from "./RepositoryClones.ts";
 import * as ThreadWorkspaces from "./ThreadWorkspaces.ts";
@@ -682,6 +683,7 @@ export const layer = <E>(options: OrchestrationRuntimeOptions<E>) => {
       EffectWorker.layerExecutor.pipe(
         Layer.provide(
           Layer.mergeAll(
+            AttachmentCleanup.layer,
             layerRunFinalizationService,
             layerCheckpointRollbackService,
             layerProviderSessionManager,
