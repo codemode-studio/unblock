@@ -127,6 +127,7 @@ export const register = Effect.fnUntraced(function* ({
   dispatch,
   failure,
   checkModel,
+  underLinkCaps,
 }: Drive) {
   const threads = yield* ThreadManagementService.ThreadManagementService;
 
@@ -259,6 +260,9 @@ export const register = Effect.fnUntraced(function* ({
         doing: "starting its queue",
         notByOwnAgent: "start or resume the queue of",
       });
+      if (caller.origin !== undefined) {
+        yield* underLinkCaps(caller.origin, { except: threadId, starting: false });
+      }
       return yield* dispatch(
         input.runId === undefined
           ? { type: "queue.resume", commandId: commandId(), threadId }
