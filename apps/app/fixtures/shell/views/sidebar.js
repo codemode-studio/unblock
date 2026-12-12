@@ -177,7 +177,11 @@ function rowList(model, drawRow, switching, expanding) {
           pt: top,
           pb: bottom,
         },
-        [end, background, drawRow(entry, { top, bottom, inset: card ? groupInset : 0 })],
+        [
+          end,
+          background,
+          drawRow(entry, { top, bottom, inset: card || entry.project ? groupInset : 0 }),
+        ],
       );
     },
   };
@@ -265,8 +269,9 @@ function buildList(snapshot, layout, height) {
     entry.first = first;
     entry.last = last;
     entry.edge = 3;
-    entry.top = first ? entry.edge + groupInset : entry.card ? 0 : 1;
-    entry.bottom = last ? entry.edge + groupInset : entry.card ? 0 : 1;
+    const closedProject = entry.project && !entry.card;
+    entry.top = first || closedProject ? entry.edge + groupInset : entry.card ? 0 : 1;
+    entry.bottom = last || closedProject ? entry.edge + groupInset : entry.card ? 0 : 1;
     total += entry.section ? 27 + entry.gap : 32 + entry.top + entry.bottom;
     versions.push(
       entry.cap * 256 +
@@ -402,7 +407,7 @@ function render(snapshot, layout, selection, select, sidebarHeight, reducedMotio
         options,
       );
     }
-    const trailing = row({ w: 44, h: 22, shrink: false, align: "center", justify: "end" }, [
+    const trailing = row({ w: 48, h: 22, shrink: false, align: "center", justify: "end" }, [
       hideOnHover([
         row({ align: "center", gap: 6 }, [urgent, label(String(members.length), "meta")]),
       ]),
@@ -411,6 +416,7 @@ function render(snapshot, layout, selection, select, sidebarHeight, reducedMotio
           pin: { left: 0, right: 0, top: 0, bottom: 0 },
           align: "center",
           justify: "end",
+          gap: 4,
           hoverTransition: 0.075,
           revealOnHover: true,
         },

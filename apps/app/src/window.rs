@@ -906,4 +906,123 @@ mod tests {
         assert!(rt.find("content-thread-002").is_some());
         assert!(rt.find("selected-thread-002").is_some());
     }
+
+    fn sidebar_surfaces(rt: &Runtime<Window>) -> Vec<rune::ElementInfo> {
+        let elements = rt.elements();
+        let list = elements
+            .iter()
+            .find(|e| e.key.as_deref() == Some("sidebar"))
+            .map(|e| format!("{}/", e.path))
+            .unwrap();
+        elements
+            .into_iter()
+            .filter(|e| e.path.starts_with(&list) && !e.exiting)
+            .collect()
+    }
+
+    fn face<'a>(surfaces: &'a [rune::ElementInfo], key: &str) -> Option<&'a rune::ElementInfo> {
+        let key = format!("highlight-{key}");
+        surfaces.iter().find(|e| e.key.as_deref() == Some(&key))
+    }
+
+    #[tear_pbt::test]
+    fn sidebar_surfaces_nest_and_keep_their_shape() {
+        property(sidebar_snapshot(), |_, snapshot| {
+            let threads = snapshot["rows"].as_array().unwrap().len();
+            let mut rt = runtime(Window::new(snapshot));
+            rt.set_viewport((spec().size.0, 700. + threads as f32 * 80.), 1.);
+            rt.frame(0.);
+            rt.click("expand");
+            rt.frame(0.5);
+            for layout in ["by-status", "by-project"] {
+                rt.click(layout);
+                rt.frame(0.5);
+                let surfaces = sidebar_surfaces(&rt);
+                let cards: Vec<_> = surfaces
+                    .iter()
+                    .filter(|e| e.radius == 12. && e.path.contains("/sidebar-rows/"))
+                    .collect();
+                let faces = surfaces.iter().filter(|e| {
+                    e.key
+                        .as_deref()
+                        .is_some_and(|k| k.starts_with("highlight-") || k.starts_with("selection-"))
+                });
+                for f in faces {
+                    let [x, y, w, h] = f.rect;
+                    for c in &cards {
+                        let [cx, cy, cw, ch] = c.rect;
+                        if x < cx || x + w > cx + cw || y < cy || y + h > cy + ch {
+                            continue;
+                        }
+                        let side = x - cx;
+                        for (edge, at) in [("top", y - cy), ("bottom", cy + ch - y - h)] {
+                            if at < c.radius {
+                                prop_assert_eq!(
+                                    at,
+                                    side,
+                                    "{layout}: {} inset unevenly at its {edge}",
+                                    f.path
+                                );
+                                prop_assert_eq!(
+                                    f.radius,
+                                    c.radius - side,
+                                    "{layout}: {} corner",
+                                    f.path
+                                );
+                            }
+                        }
+                    }
+                }
+                let buttons: Vec<_> = surfaces.iter().filter(|e| e.role == "button").collect();
+                for a in &buttons {
+                    for b in &buttons {
+                        let [ax, ay, aw, ah] = a.rect;
+                        let [bx, by, _, bh] = b.rect;
+                        let beside = bx >= ax + aw && ay < by + bh && by < ay + ah;
+                        if beside {
+                            prop_assert!(
+                                bx - (ax + aw) >= 4.,
+                                "{layout}: {} touches {}",
+                                a.path,
+                                b.path
+                            );
+                        }
+                    }
+                }
+                let headers: Vec<String> = surfaces
+                    .iter()
+                    .filter_map(|e| e.key.clone())
+                    .filter(|k| {
+                        (layout == "by-project"
+                            && k.starts_with("project-")
+                            && !k.contains("-row-"))
+                            || k.contains("-group-")
+                    })
+                    .filter(|k| face(&surfaces, k).is_some())
+                    .collect();
+                for header in headers {
+                    let pinned_to_bottom = ["working-", "snoozed-", "settled-"]
+                        .iter()
+                        .any(|shelf| header.starts_with(shelf));
+                    let shape = |surfaces: &[rune::ElementInfo]| {
+                        face(surfaces, &header).map(|f| {
+                            let [x, y, w, h] = f.rect;
+                            ([x, if pinned_to_bottom { 0. } else { y }, w, h], f.radius)
+                        })
+                    };
+                    let before = shape(&surfaces);
+                    for _ in 0..2 {
+                        rt.click(&header);
+                        rt.frame(0.5);
+                        prop_assert_eq!(
+                            shape(&sidebar_surfaces(&rt)),
+                            before,
+                            "{layout}: toggling {header} moved or reshaped it"
+                        );
+                    }
+                }
+            }
+        })
+        .check();
+    }
 }
