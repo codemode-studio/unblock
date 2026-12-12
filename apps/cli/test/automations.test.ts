@@ -330,6 +330,7 @@ describe("automations", () => {
           yield* nextRunSucceeds;
           yield* nextRunSucceeds;
           const runs = yield* runsOf(watcher.id);
+          yield* invoke("automations.remove", { automationId: watcher.id });
           return {
             fired: fired.text,
             first,
