@@ -4256,7 +4256,7 @@
       "upstream": "apps/server/src/workflows/Workflows.test.ts",
       "local": "src/workflows/Workflows.test.ts",
       "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282",
-      "patch": "The server settings stand-in offers layerTest as a function of the module, not a static of the service. The kept-signal case checks that a nameless kept signal no longer answers a question: the question stays open and a person's answer ends the run. The linked-environment case's early answer to its question names its sender, since only a named sender's kept signal answers a question."
+      "patch": "The server settings stand-in offers layerTest as a function of the module, not a static of the service. The kept-signal case checks that a nameless kept signal no longer answers a question: the question stays open and a person's answer ends the run. The linked-environment case's early answer to its question names its sender, since only a named sender's kept signal answers a question. Five cases for features not built here are removed (the watcher's single-run update, an item's runs past the newest 500, pools letting runs in, a hook's rate, an issue trigger after pruning), about 70 seconds of every check. The harness's database uses WAL, as the extension's does, which takes the file from about 120 seconds to 34 without changing what a case proves."
     },
     {
       "upstream": "apps/server/src/workflows/Workflows.ts",
