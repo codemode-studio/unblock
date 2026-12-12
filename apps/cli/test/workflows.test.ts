@@ -514,7 +514,7 @@ describe("workflows", () => {
   );
 
   it(
-    "refuses a caller below a workflow's access mode, and holds its steps' commands to it",
+    "refuses a caller below a workflow's access mode, holds its steps' commands to it, and refuses them workflows.*",
     SLOW,
     async () => {
       const result = await run(
@@ -539,15 +539,26 @@ describe("workflows", () => {
             command: "settings.set",
             input: { id: "workflows.maxSteps", value: 1 },
           });
+          const itself = yield* start("call-high", {
+            command: "workflows.start",
+            input: { workflow: "call-high", input: { command: "projects.list", input: {} } },
+          });
+          const itselfPaused = yield* untilRun(itself, (each) => each.status === "paused");
+          yield* invoke("workflows.cancel", { runId: itself });
+          const started = yield* invoke<{ runs: ReadonlyArray<unknown> }>("workflows.runs", {
+            workflow: "call-high",
+          });
           const lowPaused = yield* untilRun(low, (each) => each.status === "paused");
           const adminPaused = yield* untilRun(admin, (each) => each.status === "paused");
           yield* invoke("workflows.cancel", { runId: low });
           yield* invoke("workflows.cancel", { runId: admin });
-          return { above, readOnly, lowPaused, adminPaused };
+          return { above, readOnly, lowPaused, adminPaused, itselfPaused, started };
         }),
       );
       expect(result.lowPaused.detail).toContain("needs the auto-accept-edits level");
       expect(result.adminPaused.detail).toContain("admin");
+      expect(result.itselfPaused.detail).toContain("no workflows.* command is open to a run");
+      expect(result.started.runs).toHaveLength(2);
       expect(result.above).toContain("full-access");
       expect(result.readOnly).toContain("needs the auto-accept-edits level");
       expect(countOf("refused")).toEqual([]);

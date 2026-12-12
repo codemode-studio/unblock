@@ -159,6 +159,20 @@ const refuse = (reason: string) => Effect.fail(new Command.Failure({ reason }));
 const explain = (error: { readonly message: string }) =>
   new Command.Failure({ reason: error.message });
 
+const fromARun = (caller: Caller) => caller.extension === "workflows";
+
+const handle = <Input, Output, R>(
+  command: Command.Command<Input, Output>,
+  handler: (input: Input, caller: Caller) => Effect.Effect<Output, Command.Failure, R>,
+) =>
+  Command.handle(command, (input: Input, caller) =>
+    fromARun(caller)
+      ? refuse(
+          `A workflow's step cannot run ${command.id}: no workflows.* command is open to a run. To wake a waiting run, a step uses Workflow.signal.`,
+        )
+      : handler(input, caller),
+  );
+
 const isPerson = (caller: Caller) =>
   (caller.who ?? "person") === "person" && caller.thread === undefined;
 
@@ -247,7 +261,7 @@ export const register = Effect.fnUntraced(function* (options: Options) {
       return runtime;
     });
 
-  yield* Command.handle(List, () =>
+  yield* handle(List, () =>
     Effect.gen(function* () {
       const defined = yield* options.definitions;
       const runtime = options.loaded();
@@ -264,7 +278,7 @@ export const register = Effect.fnUntraced(function* (options: Options) {
     }),
   );
 
-  yield* Command.handle(Start, (input, caller) =>
+  yield* handle(Start, (input, caller) =>
     Effect.gen(function* () {
       const defined = (yield* options.definitions).filter(
         (each) =>
@@ -297,7 +311,7 @@ export const register = Effect.fnUntraced(function* (options: Options) {
     }),
   );
 
-  yield* Command.handle(Get, ({ runId }) =>
+  yield* handle(Get, ({ runId }) =>
     Effect.gen(function* () {
       const defined = yield* options.definitions;
       if (options.loaded() === undefined && !(yield* options.anyRuns)) {
@@ -317,7 +331,7 @@ export const register = Effect.fnUntraced(function* (options: Options) {
     }),
   );
 
-  yield* Command.handle(Runs, ({ workflow, status, limit }) =>
+  yield* handle(Runs, ({ workflow, status, limit }) =>
     Effect.gen(function* () {
       const defined = yield* options.definitions;
       if (options.loaded() === undefined && !(yield* options.anyRuns)) return { runs: [] };
@@ -339,7 +353,7 @@ export const register = Effect.fnUntraced(function* (options: Options) {
     }),
   );
 
-  yield* Command.handle(Signal, (input, caller) =>
+  yield* handle(Signal, (input, caller) =>
     Effect.gen(function* () {
       const runtime = yield* options.runtime;
       let address:
@@ -377,7 +391,7 @@ export const register = Effect.fnUntraced(function* (options: Options) {
     }),
   );
 
-  yield* Command.handle(Resume, ({ runId }, caller) =>
+  yield* handle(Resume, ({ runId }, caller) =>
     Effect.gen(function* () {
       const runtime = yield* allowed(caller, runId, "Resuming");
       yield* runtime
@@ -387,7 +401,7 @@ export const register = Effect.fnUntraced(function* (options: Options) {
     }),
   );
 
-  yield* Command.handle(Cancel, ({ runId, reason }, caller) =>
+  yield* handle(Cancel, ({ runId, reason }, caller) =>
     Effect.gen(function* () {
       const runtime = yield* allowed(caller, runId, "Cancelling");
       yield* runtime
@@ -397,7 +411,7 @@ export const register = Effect.fnUntraced(function* (options: Options) {
     }),
   );
 
-  yield* Command.handle(Answer, ({ runId, name, choice, reason }, caller) =>
+  yield* handle(Answer, ({ runId, name, choice, reason }, caller) =>
     Effect.gen(function* () {
       if (!isPerson(caller)) {
         return yield* refuse("Only a person answers a workflow's question, as an approval is.");
