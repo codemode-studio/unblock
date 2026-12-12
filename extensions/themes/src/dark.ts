@@ -15,6 +15,7 @@ export const dark = Schema.decodeUnknownSync(Theme)({
       "surface-hover": "#FFFFFF0F",
       "surface-press": "#FFFFFF1A",
       "surface-inverse": "#DBDBDB",
+      "surface-inverse-hover": "#A6A6A6",
       "surface-floating": "#1C1C1C",
       "text-strong": "#FAFAFA",
       "text-weak": "#AEAEAE",

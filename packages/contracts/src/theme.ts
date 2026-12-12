@@ -1,6 +1,7 @@
 // The color token names and their meanings come from opencode-rune's view contract 1.19,
 // crates/opencode-plugin-spec/src/generated/tokens.rs, under the MIT License:
-// Copyright (c) 2026 Anomaly. `surface-floating`, `text-on-inverse` and `scrim` are Unblock's.
+// Copyright (c) 2026 Anomaly. `surface-floating`, `surface-inverse-hover`, `text-on-inverse` and
+// `scrim` are Unblock's.
 
 import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";
@@ -41,6 +42,8 @@ export const ThemeColors = Schema.Struct({
   "surface-selected": color,
   /** A high-contrast inverse fill, such as the primary button's. */
   "surface-inverse": color,
+  /** A `surface-inverse` fill under the pointer. */
+  "surface-inverse-hover": color,
   /** The fill of a menu, a popover or a hover card. */
   "surface-floating": color,
   /** Headings and the most important text. */
@@ -157,6 +160,7 @@ export const themeFallbacks: Partial<Record<ThemeToken, ThemeToken>> = {
   "icon-base": "text-weak",
   "icon-weak": "text-weaker",
   "icon-on-accent": "text-on-accent",
+  "surface-inverse-hover": "surface-inverse",
   "accent-hover": "accent",
   "accent-subtle": "surface-selected",
   "status-danger-strong": "status-danger",
