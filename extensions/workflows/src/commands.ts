@@ -322,6 +322,7 @@ export const register = Effect.fnUntraced(function* (options: Options) {
       yield* within(caller, newest.descriptor.accessMode, `Workflow ${input.workflow}`);
       yield* tooLarge("The run's input", input.input ?? {});
       const runtime = yield* options.runtime;
+      const key = input.key ?? crypto.randomUUID();
       return yield* starting.withPermit(
         Effect.gen(function* () {
           const most = yield* options.maxRunning;
@@ -331,19 +332,28 @@ export const register = Effect.fnUntraced(function* (options: Options) {
               `${running} workflow runs are going on, the most workflows.maxRunning allows. Wait for one to end, or cancel one.`,
             );
           }
-          const started = yield* runtime
-            .withEngine((workflows) =>
-              workflows.start(input.workflow, input.input ?? {}, {
-                idempotencyKey: input.key ?? crypto.randomUUID(),
-                version: newest.descriptor.version,
-              }),
-            )
-            .pipe(Effect.mapError(explain));
-          yield* runtime.startedBy(started.runId, {
+          yield* runtime.startedBy(input.workflow, key, {
             who: caller.who ?? "person",
             ...(caller.thread === undefined ? {} : { thread: caller.thread }),
           });
-          return started;
+          return yield* runtime
+            .withEngine(
+              (workflows) =>
+                workflows.start(input.workflow, input.input ?? {}, {
+                  idempotencyKey: key,
+                  version: newest.descriptor.version,
+                }),
+              { name: input.workflow, version: newest.descriptor.version },
+            )
+            .pipe(
+              Effect.mapError((error) =>
+                error._tag === "EngineRestarted"
+                  ? new Command.Failure({
+                      reason: `The workflow engine restarted while this run started. Start it again with key "${key}": that key names this run, so it is not started twice.`,
+                    })
+                  : explain(error),
+              ),
+            );
         }),
       );
     }),
@@ -356,9 +366,8 @@ export const register = Effect.fnUntraced(function* (options: Options) {
         return yield* refuse(`There is no workflow run ${runId}.`);
       }
       const runtime = yield* options.runtime;
-      const found = yield* runtime
-        .reading((workflows) => workflows.get(runId))
-        .pipe(Effect.mapError(explain));
+      const found = yield* runtime.reads.get(runId);
+      if (found === undefined) return yield* refuse(`There is no workflow run ${runId}.`);
       const steps = found.steps.slice(-STEPS_LISTED).map(cutStep);
       return {
         run: present(found.run, defined),
@@ -375,15 +384,7 @@ export const register = Effect.fnUntraced(function* (options: Options) {
       const defined = yield* options.definitions;
       if (options.loaded() === undefined && !(yield* options.anyRuns)) return { runs: [] };
       const runtime = yield* options.runtime;
-      const runs = yield* runtime
-        .reading((workflows) =>
-          workflows.list({
-            ...(status === undefined ? {} : { status }),
-            ...(workflow === undefined ? {} : { workflow }),
-            limit: limit ?? RUNS_DEFAULT,
-          }),
-        )
-        .pipe(Effect.mapError(explain));
+      const runs = yield* runtime.reads.list({ workflow, status, limit: limit ?? RUNS_DEFAULT });
       return { runs: runs.map((run) => present(run, defined, LISTED_CHARS)) };
     }),
   );
@@ -472,29 +473,26 @@ export const register = Effect.fnUntraced(function* (options: Options) {
     EffectStream.unwrap(
       Effect.gen(function* () {
         const changes = yield* PubSub.subscribe(runtime.store.changes);
-        const workflows = yield* runtime.reader;
         const defined = yield* options.definitions;
         const snapshot: typeof Item.Type = {
           _tag: "snapshot",
-          runs: (yield* Effect.orDie(workflows.list({ limit: 50 }))).map((run) =>
+          runs: (yield* runtime.reads.list({ limit: 50 })).map((run) =>
             present(run, defined, LISTED_CHARS),
           ),
-          questions: (yield* Effect.orDie(workflows.questions)).map((question) =>
+          questions: (yield* runtime.reads.questions).map((question) =>
             cutQuestion(question, LISTED_CHARS),
           ),
         };
         const updates = EffectStream.fromSubscription(changes).pipe(
           EffectStream.mapEffect((runId) =>
             Effect.gen(function* () {
-              const found = yield* Effect.option(workflows.get(runId));
-              if (found._tag === "None") return [];
+              const found = yield* runtime.reads.get(runId);
+              if (found === undefined) return [];
               return [
                 {
                   _tag: "run" as const,
-                  run: present(found.value.run, yield* options.definitions, LISTED_CHARS),
-                  questions: found.value.questions.map((question) =>
-                    cutQuestion(question, LISTED_CHARS),
-                  ),
+                  run: present(found.run, yield* options.definitions, LISTED_CHARS),
+                  questions: found.questions.map((question) => cutQuestion(question, LISTED_CHARS)),
                 },
               ];
             }),

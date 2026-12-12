@@ -5,6 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import { Calls, DataDirectory, Extension, ExtensionPoint, Extensions, Setting } from "@unblock/sdk";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as References from "effect/References";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
@@ -65,6 +66,7 @@ export default Extension.make({
     const scope = yield* Effect.scope;
     const context = yield* Effect.context<Extension.Services>();
     const file = NodePath.join(dataDirectory, "workflows.sqlite");
+    const annotations = yield* References.CurrentLogAnnotations;
 
     const settingOf = (setting: typeof MaxRunning) =>
       Setting.get(setting).pipe(
@@ -85,8 +87,12 @@ export default Extension.make({
           : Effect.gen(function* () {
               const module = yield* Effect.promise(() => import("./runtime.ts"));
               const made = yield* module
-                .make({ dataDirectory, calls, maxSteps: settingOf(MaxSteps) })
-                .pipe(Effect.orDie, Effect.provideService(Scope.Scope, scope));
+                .make({ dataDirectory, calls, maxSteps: settingOf(MaxSteps), annotations })
+                .pipe(
+                  Effect.orDie,
+                  Effect.provideService(Scope.Scope, scope),
+                  Effect.provideService(References.CurrentLogAnnotations, annotations),
+                );
               yield* made.define(yield* definitions);
               runtime = made;
               yield* Deferred.succeed(loaded, made);

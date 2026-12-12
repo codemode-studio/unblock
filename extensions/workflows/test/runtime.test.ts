@@ -130,4 +130,26 @@ describe("the workflow runtime", () => {
     );
     expect(result).toEqual({ resting: false, late: false, due: true });
   });
+
+  it("refuses a start on an engine built without its workflow, to be tried again", async () => {
+    const folder = scratchFolder();
+    const result = await Effect.runPromise(
+      Effect.gen(function* () {
+        const runtime = yield* Runtime.make({
+          dataDirectory: folder,
+          calls: noCalls,
+          maxSteps: Effect.succeed(200),
+        });
+        yield* runtime.define([]);
+        const started = yield* Effect.flip(
+          runtime.withEngine((workflows) => workflows.start("naps", {}, { idempotencyKey: "k" }), {
+            name: "naps",
+            version: 1,
+          }),
+        );
+        return { started: started._tag, runs: yield* runtime.reads.list({ limit: 10 }) };
+      }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
+    );
+    expect(result).toEqual({ started: "EngineRestarted", runs: [] });
+  });
 });

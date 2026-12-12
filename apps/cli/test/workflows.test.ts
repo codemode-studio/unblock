@@ -376,7 +376,9 @@ describe("workflows", () => {
           const asked = yield* start("asks", { counter: counted("closed") });
           yield* engineStops(closedForQuestion);
           const whileAsking = yield* engine;
+          const reopened = logged("Started the workflow engine");
           yield* invoke("workflows.answer", { runId: asked, name: "approve", choice: "yes" });
+          const reopenedLine = yield* Effect.promise(() => reopened);
           const answered = yield* untilRun(asked, (each) => each.status === "completed");
 
           const closedForSleep = logged("Stopped the workflow engine");
@@ -384,9 +386,10 @@ describe("workflows", () => {
           yield* engineStops(closedForSleep);
           const whileSleeping = yield* engine;
           const woke = yield* untilRun(napping, (each) => each.status === "completed");
-          return { whileAsking, answered, whileSleeping, woke };
+          return { whileAsking, reopenedLine, answered, whileSleeping, woke };
         }),
       );
+      expect(result.reopenedLine).not.toMatch(/command=|caller=/);
       expect(result.whileAsking).toBe("idle");
       expect(result.answered.result).toBe("yes");
       expect(result.whileSleeping).toBe("idle");

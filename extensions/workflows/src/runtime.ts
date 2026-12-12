@@ -32,6 +32,7 @@ import * as Fiber from "effect/Fiber";
 import * as Latch from "effect/Latch";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
+import * as References from "effect/References";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
@@ -40,6 +41,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
 import * as Agents from "./agents.ts";
+import * as Reads from "./reads.ts";
 import * as Workflow from "./Workflow.ts";
 
 export interface Defined {
@@ -71,6 +73,20 @@ const migrations = Migrator.fromRecord({
     `,
   ),
   "902_UnblockAgentStepRestarts": Agents.restartMigration,
+  "903_UnblockStartKeys": Effect.flatMap(SqlClient.SqlClient, (sql) =>
+    Effect.andThen(
+      sql`DROP TABLE workflow_run_starters`,
+      sql`
+        CREATE TABLE workflow_start_keys (
+          workflow TEXT NOT NULL,
+          key TEXT NOT NULL,
+          who TEXT NOT NULL,
+          thread TEXT,
+          PRIMARY KEY (workflow, key)
+        )
+      `,
+    ),
+  ),
 });
 
 const primitivesOf = (
@@ -105,6 +121,8 @@ export interface Options {
   readonly dataDirectory: string;
   readonly calls: Calls.Calls["Service"];
   readonly maxSteps: Effect.Effect<number>;
+  /** What the engine's own log lines carry: the extension's, never the command's that opened it. */
+  readonly annotations?: Readonly<Record<string, unknown>>;
 }
 
 export type Built =
@@ -133,6 +151,8 @@ const describe = (error: unknown) => (error instanceof Error ? error.message : S
 
 export const make = Effect.fnUntraced(function* (options: Options) {
   const scope = yield* Effect.scope;
+  const own = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    Effect.provideService(effect, References.CurrentLogAnnotations, options.annotations ?? {});
   const database = NodeSqliteClient.layer({
     filename: NodePath.join(options.dataDirectory, "workflows.sqlite"),
   });
@@ -191,6 +211,7 @@ export const make = Effect.fnUntraced(function* (options: Options) {
 
   interface Active {
     readonly scope: Scope.Closeable;
+    readonly tags: ReadonlySet<string>;
     readonly workflows: Workflows.Workflows["Service"];
     readonly closing: Deferred.Deferred<void>;
   }
@@ -201,10 +222,23 @@ export const make = Effect.fnUntraced(function* (options: Options) {
 
   const registered = () => built.flatMap((each) => ("definition" in each ? [each.definition] : []));
 
+  const resumesAt = (row: {
+    readonly engine_tag: string;
+    readonly status: string;
+    readonly pauses: number | bigint;
+    readonly held: number | bigint;
+    readonly updated_at: string;
+  }) => {
+    if (row.status !== "paused" || Number(row.held) === 1) return undefined;
+    const definition = registered().find((each) => Upstream.engineTag(each) === row.engine_tag);
+    const rest = definition?.resumeAfter[Number(row.pauses) - 1];
+    if (rest === undefined) return undefined;
+    const at = Date.parse(row.updated_at) + Duration.toMillis(Duration.fromInputUnsafe(rest));
+    return Number.isNaN(at) ? undefined : at;
+  };
+
   const needed = Effect.gen(function* () {
-    const byTag = new Map(
-      registered().map((definition) => [Upstream.engineTag(definition), definition]),
-    );
+    const tags = new Set(registered().map(Upstream.engineTag));
     const rows = yield* sql<{
       readonly engine_tag: string;
       readonly status: string;
@@ -239,13 +273,10 @@ export const make = Effect.fnUntraced(function* (options: Options) {
       return false;
     };
     for (const row of rows) {
-      const definition = byTag.get(row.engine_tag);
-      if (definition === undefined) continue;
+      if (!tags.has(row.engine_tag)) continue;
       if (row.status === "paused") {
-        const rest = definition.resumeAfter[Number(row.pauses) - 1];
-        if (Number(row.held) === 1 || rest === undefined) continue;
-        const at = Date.parse(row.updated_at) + Duration.toMillis(Duration.fromInputUnsafe(rest));
-        if (due(at)) return { now: true } as const;
+        const at = resumesAt(row);
+        if (at !== undefined && due(at)) return { now: true } as const;
         continue;
       }
       if (row.status !== "waiting") return { now: true } as const;
@@ -258,28 +289,39 @@ export const make = Effect.fnUntraced(function* (options: Options) {
     return { now: false, next } as const;
   });
 
-  const close = Effect.gen(function* () {
-    if (active === undefined) return;
-    const closing = active;
-    active = undefined;
-    yield* idle.await.pipe(Effect.timeoutOption(DRAIN), Effect.asVoid);
-    yield* Deferred.succeed(closing.closing, undefined);
-    yield* Scope.close(closing.scope, Exit.void);
-    yield* Effect.logDebug("Stopped the workflow engine");
-  });
+  const close = own(
+    Effect.gen(function* () {
+      if (active === undefined) return;
+      const closing = active;
+      active = undefined;
+      yield* idle.await.pipe(Effect.timeoutOption(DRAIN), Effect.asVoid);
+      yield* Deferred.succeed(closing.closing, undefined);
+      yield* Scope.close(closing.scope, Exit.void);
+      yield* Effect.logDebug("Stopped the workflow engine");
+    }),
+  );
 
-  const open = Effect.gen(function* () {
-    if (active !== undefined) return active;
-    const engineScope = yield* Scope.make();
-    const context = yield* Effect.orDie(Layer.buildWithScope(engineOf(registered()), engineScope));
-    active = {
-      scope: engineScope,
-      workflows: Context.get(context, Workflows.Workflows),
-      closing: yield* Deferred.make<void>(),
-    };
-    yield* Effect.logDebug("Started the workflow engine");
-    return active;
-  });
+  const open = own(
+    Effect.uninterruptible(
+      Effect.gen(function* () {
+        if (active !== undefined) return active;
+        const definitions = registered();
+        const engineScope = yield* Scope.make();
+        const context = yield* Layer.buildWithScope(engineOf(definitions), engineScope).pipe(
+          Effect.onError(() => Scope.close(engineScope, Exit.void)),
+          Effect.orDie,
+        );
+        active = {
+          scope: engineScope,
+          tags: new Set(definitions.map(Upstream.engineTag)),
+          workflows: Context.get(context, Workflows.Workflows),
+          closing: yield* Deferred.make<void>(),
+        };
+        yield* Effect.logDebug("Started the workflow engine");
+        return active;
+      }),
+    ),
+  );
 
   let timer: Fiber.Fiber<void> | undefined;
   let stopping = false;
@@ -302,12 +344,14 @@ export const make = Effect.fnUntraced(function* (options: Options) {
     return Effect.gen(function* () {
       const replaced = timer;
       const fiber = yield* Effect.forkIn(
-        Effect.sleep(Duration.millis(millis)).pipe(
-          Effect.andThen(
-            Effect.suspend(() => {
-              if (timer === fiber) timer = undefined;
-              return transitions.withPermit(decide);
-            }),
+        own(
+          Effect.sleep(Duration.millis(millis)).pipe(
+            Effect.andThen(
+              Effect.suspend(() => {
+                if (timer === fiber) timer = undefined;
+                return transitions.withPermit(decide);
+              }),
+            ),
           ),
         ),
         scope,
@@ -329,13 +373,18 @@ export const make = Effect.fnUntraced(function* (options: Options) {
     starting: boolean,
     use: (workflows: Workflows.Workflows["Service"]) => Effect.Effect<A, E>,
     otherwise: Effect.Effect<A, E>,
+    expects?: string,
   ): Effect.Effect<A, E | EngineRestarted> =>
     Effect.uninterruptibleMask((restore) => {
       let counted = false;
       const enter = transitions.withPermit(
         Effect.gen(function* () {
+          if (starting && stopping) return yield* new EngineRestarted();
           const engine = starting ? yield* open : active;
           if (engine === undefined) return undefined;
+          if (expects !== undefined && !engine.tags.has(expects)) {
+            return yield* new EngineRestarted();
+          }
           inUse++;
           counted = true;
           idle.closeUnsafe();
@@ -360,19 +409,16 @@ export const make = Effect.fnUntraced(function* (options: Options) {
       );
     });
 
+  /** Runs `use` on the engine, opening it; `expects` names a workflow it must have been built with. */
   const withEngine = <A, E>(
     use: (workflows: Workflows.Workflows["Service"]) => Effect.Effect<A, E>,
-  ) => using(true, use, Effect.die(new Error("The workflow engine did not start.")));
-
-  const reading = <A, E>(use: (workflows: Workflows.Workflows["Service"]) => Effect.Effect<A, E>) =>
+    expects?: { readonly name: string; readonly version: number },
+  ) =>
     using(
-      false,
+      true,
       use,
-      Effect.scoped(
-        Effect.flatMap(Effect.orDie(Layer.build(engineOf([]))), (context) =>
-          use(Context.get(context, Workflows.Workflows)),
-        ),
-      ),
+      Effect.die(new Error("The workflow engine did not start.")),
+      expects === undefined ? undefined : Upstream.engineTag(expects),
     );
 
   const define = (contributions: ReadonlyArray<Defined>) =>
@@ -425,13 +471,18 @@ export const make = Effect.fnUntraced(function* (options: Options) {
             SELECT workflow, idempotency_key FROM workflow_runs WHERE ${sql.in("run_id", ids)}
             ON CONFLICT DO NOTHING
           `;
+          yield* sql`
+            DELETE FROM workflow_start_keys
+            WHERE workflow = ${workflow} AND key IN (
+              SELECT idempotency_key FROM workflow_runs WHERE ${sql.in("run_id", ids)}
+            )
+          `;
           for (const table of [
             "workflow_steps",
             "workflow_waits",
             "workflow_marks",
             "workflow_run_references",
             "workflow_agent_turns",
-            "workflow_run_starters",
             "workflow_runs",
           ]) {
             yield* sql`DELETE FROM ${sql(table)} WHERE ${sql.in("run_id", ids)}`;
@@ -449,6 +500,7 @@ export const make = Effect.fnUntraced(function* (options: Options) {
         Stream.runForEach((runId) => Effect.andThen(settle, prune(runId))),
       ),
     ),
+    own,
     Effect.forkScoped,
   );
 
@@ -457,21 +509,21 @@ export const make = Effect.fnUntraced(function* (options: Options) {
     define,
     built: () => built,
     withEngine,
-    reading,
-    reader: Effect.map(Effect.orDie(Layer.build(engineOf([]))), (context) =>
-      Context.get(context, Workflows.Workflows),
-    ),
+    reads: Reads.make(store, resumesAt),
     running: () => active !== undefined,
-    startedBy: (runId: string, starter: Starter) =>
+    /** Keeps who starts `workflow` under `key`, before the run exists: the first starter stays. */
+    startedBy: (workflow: string, key: string, starter: Starter) =>
       sql`
-        INSERT INTO workflow_run_starters (run_id, who, thread)
-        VALUES (${runId}, ${starter.who}, ${starter.thread ?? null})
-        ON CONFLICT (run_id) DO NOTHING
+        INSERT INTO workflow_start_keys (workflow, key, who, thread)
+        VALUES (${workflow}, ${key}, ${starter.who}, ${starter.thread ?? null})
+        ON CONFLICT (workflow, key) DO NOTHING
       `.pipe(Effect.orDie, Effect.asVoid),
     starterOf: (runId: string) =>
       Effect.map(
         sql<{ readonly who: string; readonly thread: string | null }>`
-          SELECT who, thread FROM workflow_run_starters WHERE run_id = ${runId}
+          SELECT k.who, k.thread FROM workflow_runs r
+          JOIN workflow_start_keys k ON k.workflow = r.workflow AND k.key = r.idempotency_key
+          WHERE r.run_id = ${runId}
         `,
         (rows): Starter | null => {
           const row = rows[0];
