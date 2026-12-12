@@ -451,6 +451,7 @@ export const makeFakeGitHub = async () => {
       viewerPermission: "WRITE",
     },
     headRef: { id: `REF_${pull.head}` },
+    repository: { nameWithOwner: `${repository.owner}/${repository.name}` },
     baseRef: { compare: { behindBy: 0 } },
     author: user(pull.author),
     autoMergeRequest: null,
@@ -532,8 +533,33 @@ export const makeFakeGitHub = async () => {
     ),
   });
 
+  const search = (viewer: string, { q, first }: Node) => {
+    const terms = String(q ?? "").split(/\s+/);
+    const [owner, name] = (terms.find((term) => term.startsWith("repo:")) ?? "repo:")
+      .slice(5)
+      .split("/");
+    const repository = repositoryOf(owner, name);
+    const states = terms.flatMap((term) =>
+      term === "is:open"
+        ? ["OPEN"]
+        : term === "is:closed"
+          ? ["CLOSED", "MERGED"]
+          : term === "is:merged"
+            ? ["MERGED"]
+            : [],
+    );
+    const pulls = (repository?.pulls ?? [])
+      .filter((pull) => states.length === 0 || states.includes(pull.state))
+      .toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt) || b.number - a.number)
+      .slice(0, typeof first === "number" ? first : 100);
+    return connection(
+      repository === undefined ? [] : pulls.map((pull) => pullNode(repository, pull, viewer)),
+    );
+  };
+
   const root = (viewer: string) => ({
     viewer: user(viewer),
+    search: (args: Node) => search(viewer, args),
     rateLimit: { remaining: 4_999, limit: 5_000, resetAt: "2099-01-01T00:00:00Z", cost: 1 },
     repository: ({ owner, name }: Node) => {
       const repository = repositoryOf(owner, name);

@@ -25,7 +25,7 @@ export const Entry = Schema.Struct({
   url: Schema.String,
   state: PullRequestState,
   isDraft: Schema.Boolean,
-  author: Schema.NullOr(Schema.String),
+  author: Schema.NullOr(PullRequestActor),
   headBranch: Schema.String,
   baseBranch: Schema.String,
   updatedAt: Schema.String,
@@ -37,7 +37,6 @@ export type Entry = typeof Entry.Type;
 /** A pull request with its checks, reviews and review threads. */
 export const Detail = Schema.Struct({
   ...Entry.fields,
-  author: Schema.NullOr(PullRequestActor),
   body: Schema.String,
   headSha: Schema.optional(Schema.NullOr(Schema.String)),
   mergeability: PullRequestMergeability,
@@ -52,7 +51,7 @@ export const Detail = Schema.Struct({
   checks: Schema.Array(PullRequestCheck),
   reviews: Schema.Array(PullRequestComment),
   reviewThreads: Schema.Array(PullRequestReviewThread),
-  comments: Schema.Int,
+  commentCount: Schema.Int,
 });
 export type Detail = typeof Detail.Type;
 
@@ -62,7 +61,7 @@ export const entryOf = (pullRequest: ProviderChangeRequest): Entry => ({
   url: pullRequest.url,
   state: pullRequest.state,
   isDraft: pullRequest.isDraft,
-  author: pullRequest.author?.login ?? null,
+  author: pullRequest.author,
   headBranch: pullRequest.headBranch,
   baseBranch: pullRequest.baseBranch,
   updatedAt: pullRequest.updatedAt,
@@ -77,7 +76,6 @@ export const detailOf = (
   activity: ProviderChangeRequestActivity,
 ): Detail => ({
   ...entryOf(detail),
-  author: detail.author,
   body: detail.body,
   ...(detail.headSha === undefined ? {} : { headSha: detail.headSha }),
   mergeability: detail.mergeability,
@@ -99,5 +97,5 @@ export const detailOf = (
   })),
   reviews: activity.comments.filter((comment) => comment.kind === "review"),
   reviewThreads: activity.reviewThreads,
-  comments: activity.commentCount,
+  commentCount: activity.commentCount,
 });

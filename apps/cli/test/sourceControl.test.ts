@@ -274,6 +274,11 @@ describe("source control", () => {
       invoke("source-control.checkLogs", { folder: work, number: pull.number }),
     )) as ReadonlyArray<{ name: string; log: string | null }>;
     expect(logs).toMatchObject([{ name: "test", log: "step 1\nboom" }]);
+    const listed = await kernel.run(invoke("source-control.list", { folder: work }));
+    expect(listed).toMatchObject({
+      pullRequests: [{ number: pull.number, author: { login: "donnes-personal" } }],
+    });
+    expect(read).toMatchObject({ author: { login: "donnes-personal" }, commentCount: 2 });
     expect(tokensSeen(from)).toEqual(new Set([PERSONAL]));
     expect(new Set(ghCalls(kernel.home).slice(calls))).toEqual(
       new Set([
