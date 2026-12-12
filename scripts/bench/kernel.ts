@@ -196,9 +196,7 @@ const PACED_PARAGRAPHS = 12;
 const PACED_INTERVAL_MS = 450;
 const PACED_PARAGRAPH_CHARS = 8_000;
 
-const fileSize = (file: string) => (fs.existsSync(file) ? fs.statSync(file).size : 0);
-
-/** The threads database's size and the assistant text events stored for one thread. */
+/** The threads database's pages, WAL included, and the assistant text events stored for one thread. */
 const textWrites = (target: Kernel, threadId: string) => {
   const database = path.join(
     target.home,
@@ -222,8 +220,10 @@ const textWrites = (target: Kernel, threadId: string) => {
                  AND json_extract(payload_json, '$.type') IN ('assistant_message', 'reasoning')))`,
         )
         .get(threadId);
+      const pages = db.prepare("PRAGMA page_count").get();
+      const pageSize = db.prepare("PRAGMA page_size").get();
       return {
-        dbBytes: fileSize(database) + fileSize(`${database}-wal`),
+        dbBytes: Number(pages?.page_count ?? 0) * Number(pageSize?.page_size ?? 0),
         eventRows: Number(row?.rows ?? 0),
         eventBytes: Number(row?.bytes ?? 0),
       };
