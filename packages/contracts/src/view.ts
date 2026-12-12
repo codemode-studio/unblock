@@ -58,9 +58,9 @@ export type ViewMotion = typeof ViewMotion.Type;
  * A scrolling area whose last child is a virtual list keyed `list`, with any children before it
  * scrolling above the list. It builds only the rows near the viewport, glides the rows after
  * one that grows or shrinks on a short spring, fades out rows that leave, and keeps the rows
- * after a large insertion in place while they are revealed. When rows leave under the scroll
- * offset, it clamps the scroll at once and crossfades instead of jumping. A view makes one with
- * the kit's `virtualRows(props, list, before)`, which sets `list`. `switching` says the list
+ * after a large insertion in place while they are revealed. It keeps its scroll offset while it
+ * is hidden. A view makes one with the kit's `virtualRows(props, list, before)`, which sets
+ * `list`. `switching` says the list
  * now shows another arrangement of the same rows, which crossfade in place. With `navigate`,
  * the list is one Tab stop: Up and Down ask the view's export of that name for the key of the
  * row after or before the last focused one, given its key and 1 or -1, and focus it.
@@ -88,15 +88,15 @@ export const ViewFold = Schema.Struct({
 });
 export type ViewFold = typeof ViewFold.Type;
 
-/** Marks its single child as the top of a scrolling area: when it moves, a hover intent waits again. */
+/** Marks its single child as the top of a scrolling area: when it moves, the hovered id clears. */
 export const ViewScrollOrigin = Schema.Struct({});
 export type ViewScrollOrigin = typeof ViewScrollOrigin.Type;
 
 /**
  * Makes `id` the hovered one once the pointer has rested on its single child for `openDelay`
  * milliseconds, and clears it `closeDelay` milliseconds after the pointer leaves. While one is
- * shown, moving to another shows it at once, and a scroll hides it until the pointer rests
- * again, as it does after any press in the window. The view's `overlay` export draws the hovered
+ * shown, moving to another shows it at once. A scroll or any press in the window hides it, and
+ * it opens again only once the pointer moves and rests. The view's `overlay` export draws the hovered
  * id, so hovering never runs the view's `render`. `pressOnDown` presses on pointer down.
  */
 export const ViewHoverIntent = Schema.Struct({
