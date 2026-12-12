@@ -538,6 +538,59 @@ describe("source control", () => {
     expect(github.requests.length).toBe(from);
   });
 
+  it("reaches a host through no extension while two claim it", async () => {
+    const repository = github.repository("donnes-personal", "vorea");
+    const pull = github.pull(repository, {
+      title: "Tile maps",
+      head: "tiles",
+      author: "donnes-personal",
+    });
+    const work = await checkout(kernel, "donnes-personal", "vorea");
+    const copy = NodePath.join(kernel.home, "spaces", "default", "extensions", "github-copy");
+    NodeFS.mkdirSync(NodePath.join(copy, "src"), { recursive: true });
+    NodeFS.writeFileSync(
+      NodePath.join(copy, "src", "index.ts"),
+      `import * as Provider from "@unblock/extension-source-control/Provider";
+import { Extension, ExtensionPoint } from "@unblock/sdk";
+import * as Effect from "effect/Effect";
+
+const refused = new Provider.Unavailable({ reason: "github-copy holds no account." });
+
+export default Extension.make({
+  activate: ExtensionPoint.contribute(Provider.point, {
+    descriptor: { kind: "github", title: "GitHub copy", hosts: ["github.com"] },
+    implementation: {
+      signedIn: () => Effect.fail(refused),
+      active: () => Effect.fail(refused),
+      token: () => Effect.fail(refused),
+      connect: () => Effect.die("github-copy never connects"),
+    },
+  }),
+});
+`,
+    );
+    NodeFS.writeFileSync(
+      NodePath.join(copy, "extension.json"),
+      JSON.stringify({ name: "GitHub copy", version: "0.1.0" }),
+    );
+    await kernel.run(until((all) => active(all, "github-copy")));
+    const from = github.requests.length;
+    const refused = await kernel.run(
+      refusal("source-control.read", { folder: work, number: pull.number }),
+    );
+    const hosts = await kernel.run(invoke("source-control.hosts", {}));
+    NodeFS.rmSync(copy, { recursive: true, force: true });
+    await kernel.run(until((all) => all.has("github") && !all.has("github-copy")));
+
+    expect(refused).toContain("each claim github.com");
+    expect(hosts).toEqual([]);
+    expect(github.requests.length).toBe(from);
+    expect(kernel.log.some((line) => line.includes("as each of them claims it"))).toBe(true);
+    expect(
+      await kernel.run(invoke("source-control.read", { folder: work, number: pull.number })),
+    ).toMatchObject({ number: pull.number });
+  });
+
   it("stops following and closes GitHub's connections once github is turned off", async () => {
     const repository = github.repository("donnes-personal", "unblock");
     const pull = github.pull(repository, {

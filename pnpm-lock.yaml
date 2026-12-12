@@ -484,9 +484,6 @@ importers:
       '@unblock/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
-      '@unblock/extension-source-control':
-        specifier: workspace:*
-        version: link:../source-control
       '@unblock/orchestration':
         specifier: workspace:*
         version: link:../../packages/orchestration
@@ -596,6 +593,9 @@ importers:
       '@unblock/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
+      '@unblock/extension-git':
+        specifier: workspace:*
+        version: link:../git
       '@unblock/orchestration':
         specifier: workspace:*
         version: link:../../packages/orchestration

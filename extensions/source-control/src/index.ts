@@ -8,6 +8,7 @@ import { sourceControlDefinitions } from "@unblock/orchestration/sourceControl/s
 import type { ProviderCheckReference } from "@unblock/source-control-core/server/PullRequestProvider";
 import * as SourceControlHost from "@unblock/source-control-core/server/SourceControlHost";
 import type { SourceControlProviderContext } from "@unblock/source-control-core/server/SourceControlProvider";
+import * as Checkouts from "@unblock/extension-git/Checkouts";
 import { parseGitRemoteHost } from "@unblock/source-control-core/shared/definition";
 import { Command, DataDirectory, Extension, ExtensionPoint, Setting, Stream } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
@@ -22,7 +23,6 @@ import * as EffectStream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import * as Accounts from "./accounts.ts";
-import * as Checkouts from "./Checkouts.ts";
 import * as Provider from "./Provider.ts";
 import * as Schedule from "./schedule.ts";
 import { Detail, detailOf, Entry, entryOf } from "./schemas.ts";
@@ -216,6 +216,30 @@ const turnedOff = (provider: Provided) =>
     reason: `The ${provider.extensionId} extension that reaches ${provider.descriptor.hosts.join(", ")} was turned off or reloaded. Try again once it is on.`,
   });
 
+/**
+ * The providers that serve their hosts. A host two extensions claim is served
+ * by neither, whichever loaded first, so the account chosen for it never goes
+ * to an extension the user did not mean to give it to.
+ */
+const serving = (providers: ReadonlyArray<Provided>) => {
+  const claims = new Map<string, Array<Provided>>();
+  for (const provider of providers) {
+    for (const host of provider.descriptor.hosts) {
+      claims.set(host, [...(claims.get(host) ?? []), provider]);
+    }
+  }
+  const contested = [...claims].filter(([, claimants]) => claimants.length > 1);
+  return {
+    accepted: providers.filter((provider) =>
+      contested.every(([, claimants]) => !claimants.includes(provider)),
+    ),
+    contested: contested.map(([host, claimants]) => ({
+      host,
+      extensions: claimants.map((each) => each.extensionId),
+    })),
+  };
+};
+
 interface Following {
   readonly implementation: Provider.Implementation;
   readonly latest: SubscriptionRef.SubscriptionRef<Option.Option<Followed>>;
@@ -278,7 +302,9 @@ export default Extension.make({
         1,
       )(
         Effect.gen(function* () {
-          const providers = yield* ExtensionPoint.contributions(Provider.point);
+          const { accepted: providers } = serving(
+            yield* ExtensionPoint.contributions(Provider.point),
+          );
           if (!providers.some((each) => each.implementation === provider.implementation)) {
             return yield* turnedOff(provider);
           }
@@ -323,13 +349,23 @@ export default Extension.make({
       );
 
     yield* ExtensionPoint.watch(Provider.point).pipe(
-      EffectStream.runForEach((providers) => {
+      EffectStream.runForEach((all) => {
+        const { accepted: providers, contested } = serving(all);
         const gone = (implementation: Provider.Implementation) =>
           !providers.some((each) => each.implementation === implementation);
-        return Semaphore.withPermits(
-          opening,
-          1,
-        )(close((each) => !gone(each.implementation))).pipe(Effect.andThen(stopFollowing(gone)));
+        return Effect.forEach(
+          contested,
+          ({ host, extensions }) =>
+            Effect.logWarning(
+              `source-control reaches ${host} through none of the extensions ${extensions.join(", ")}, as each of them claims it. Turn all but one of them off.`,
+            ),
+          { discard: true },
+        ).pipe(
+          Effect.andThen(
+            Semaphore.withPermits(opening, 1)(close((each) => !gone(each.implementation))),
+          ),
+          Effect.andThen(stopFollowing(gone)),
+        );
       }),
       Effect.forkIn(scope),
     );
@@ -344,7 +380,15 @@ export default Extension.make({
     );
 
     const providerFor = Effect.fnUntraced(function* (kind: string | undefined, host: string) {
-      const providers = yield* ExtensionPoint.contributions(Provider.point);
+      const { accepted: providers, contested } = serving(
+        yield* ExtensionPoint.contributions(Provider.point),
+      );
+      const claimed = contested.find((each) => each.host === host);
+      if (claimed !== undefined) {
+        return yield* new Command.Failure({
+          reason: `The extensions ${claimed.extensions.join(", ")} each claim ${host}, so Unblock reaches it through none of them. Turn all but one of them off.`,
+        });
+      }
       const found = providers.find(
         (provider) =>
           (kind === undefined || provider.descriptor.kind === kind) &&
@@ -496,8 +540,8 @@ export default Extension.make({
       );
 
     yield* Command.handle(Hosts, () =>
-      ExtensionPoint.descriptors(Provider.point).pipe(
-        Effect.map((all) => all.map((each) => each.descriptor)),
+      ExtensionPoint.contributions(Provider.point).pipe(
+        Effect.map((all) => serving(all).accepted.map((each) => each.descriptor)),
       ),
     );
 

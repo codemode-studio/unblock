@@ -21,7 +21,6 @@ import * as GitWorkflowService from "@unblock/orchestration/git/GitWorkflowServi
 import * as GitVcsDriver from "@unblock/orchestration/vcs/GitVcsDriver";
 import * as VcsProvisioningService from "@unblock/orchestration/vcs/VcsProvisioningService";
 import * as VcsStatusBroadcaster from "@unblock/orchestration/vcs/VcsStatusBroadcaster";
-import * as Checkouts from "@unblock/extension-source-control/Checkouts";
 import {
   Command,
   DataDirectory,
@@ -41,6 +40,7 @@ import * as EffectStream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import * as Access from "./access.ts";
+import * as Checkouts from "./Checkouts.ts";
 import * as Runtime from "./runtime.ts";
 import * as Watch from "./watch.ts";
 
@@ -245,7 +245,7 @@ export default Extension.make({
     );
 
     const registry = yield* Registry;
-    yield* ExtensionPoint.contribute(Checkouts.point, {
+    yield* ExtensionPoint.offer(Checkouts.point, {
       descriptor: { title: "Git" },
       implementation: {
         repository: (folder, caller) =>

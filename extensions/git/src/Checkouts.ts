@@ -4,7 +4,7 @@ import { ExtensionPoint } from "@unblock/sdk";
 import type * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
-/** The extension that decides which folders a caller may run Git in. */
+/** Git's rule for which repositories a caller may name, which git offers and no other extension can supply. */
 export const Descriptor = Schema.Struct({ title: Schema.String });
 export type Descriptor = typeof Descriptor.Type;
 
@@ -21,4 +21,4 @@ export interface Implementation {
   readonly running: (root: string) => Effect.Effect<ReadonlyArray<string>>;
 }
 
-export const point = ExtensionPoint.make<Descriptor, Implementation>("source-control/checkouts");
+export const point = ExtensionPoint.make<Descriptor, Implementation>("git/checkouts");
