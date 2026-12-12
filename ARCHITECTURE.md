@@ -296,6 +296,9 @@ yield * Command.handle(Greet, ({ name }, caller) => Effect.succeed({ message: `H
   bad tool. `expose` may also name `link`: such a command is reached by a
   linked machine's connection (see Kernel links), and with `link` alone by
   no other agent; the same input and id rules apply.
+- A command that says `acceptsAutomations` is one an automation's command
+  action may run (see Automations); every other command is refused to one.
+  `command.list` shows the flag.
 - A command that says `listedToAgents` is one a thread's agent needs in
   nearly every thread (`threads.create`, `read`, `send` and `wait`). A client
   that asks for the short tool list is listed only those, and `searchTools`
@@ -989,7 +992,9 @@ URL on every machine.
   ported sorters, so an upstream change to either shows.
 - **The database is upstream's.** All its migrations are ported unchanged
   with its migration runner and its SQLite client, so the ported queries find
-  every index they name and a new upstream migration ports one to one. The
+  every index they name and a new upstream migration ports one to one. Our
+  own queries may add an index of their own, named `unblock_…` and made with
+  `IF NOT EXISTS` after the migrations, never a numbered migration. The
   orchestration database is its own file, apart from the kernel's store.
 - These packages may import Node, as upstream's do. They are not the kernel.
 
@@ -1104,16 +1109,26 @@ Upstream's own tests for the ported files run beside it.
   agent at any level can answer, and takes the value for its running run, or
   the run an earlier turn still owes, through upstream's `submitRunOutput`; a
   value that does not fit is refused with what did not fit. It is found by
-  the tool search, not listed up front. `threads.read`'s recent runs and
-  `threads.wait` carry the value as `output`, and `owesOutput` while a run
-  asked for one has none: a run that ended so ended without it, and `next`
-  says a later turn can still submit it. `threads.create` takes no first
+  the tool search, not listed up front. A result is at most 32,000
+  characters, the schema's own cap: a larger one is refused with that limit
+  and the advice to write a file and return its path. `threads.read`'s recent
+  runs and `threads.wait` carry the value as `output`, and `owesOutput` while a
+  run asked for one has none: a run that ended so ended without it, and `next`
+  says a later turn can still submit it. `threads.read` always keeps the
+  newest run, leaving its `output` out with a note naming `threads.wait` when
+  it does not fit. The schema itself reaches no client: `threads.read`,
+  `threads.wait` and `threads.list` never carry it, and `threads.thread` and
+  `threads.get` send it as `{}`, the flag upstream's clients read, since the
+  ported `OrchestrationV2Run` has no other field to say a run asked. `threads.create` takes no first
   message, so the schema goes on the send.
 - What an agent reads is sized for its context, as upstream's MCP tools are:
   `threads.list` pages compact rows (ten by default), most recently updated
   first and then by id as SQLite compares text; the order, the `settled`,
-  `owner` and `waitingForPerson` filters and the cursor run in SQL over the
-  active shell index of migration 98
+  `owner` and `waitingForPerson` filters and the cursor run in SQL over our
+  one index of the orchestration database (`unblock_projection_threads_list_idx`,
+  made after upstream's migrations by the `Sqlite.ts` stand-in, never a
+  numbered migration, so upstream's keep porting one to one), which covers
+  the settled and step fields the default page and its count read
   (`packages/orchestration/src/host/threadListPage.ts`), and only the
   page's threads are decoded, so a page costs the same at 30 threads as at
   3,000. `threads.read` gives
@@ -3385,16 +3400,23 @@ AutomationRun {
 - **A command action** runs one command with a fixed input instead, through
   `Calls` as `{ who: "automation" }` at the automation's access mode, never
   raised (`extensions/automations/src/command.ts`), and ends succeeded with
-  what it returned or failed with the refusal or failure. Creating or
-  changing one checks that the command exists, is not `admin`, and needs no
-  more than that mode (`levelNeeded` in `packages/contracts/src/command.ts`);
-  a command whose access was raised later fails its run there, as the kernel
-  refuses it. The trigger's data reaches the command only in the input field
-  `dataField` names, which the input must not already have. An
-  `automations.*` or `threads.*` command is refused as an action: those start
-  runs and threads the depth rule would not see, and the thread action is how
-  an automation starts a thread. This is how an automation will start a
-  workflow.
+  what it returned or failed with the refusal or failure. It is deny by
+  default, as links are: an action may name only a command that declares
+  `acceptsAutomations` (`git.fetch`, `git.refresh`, `source-control.refresh`,
+  `projects.list` so far), one whose unattended, repeated run is the point
+  and is safe, never one that starts threads, pairs, links, calls another
+  machine, types into a terminal, merges or deletes. Creating or changing
+  one, and each run, checks that the command exists (a stream's id is told
+  it is a stream), is not `admin`, accepts automations, needs no more than
+  that mode (`levelNeeded` in `packages/contracts/src/command.ts`) and, when
+  an agent creates or changes the automation, or made or last changed it, is
+  exposed to agents, so an agent's automation runs only what that agent could
+  call itself. Its `input` is at most 16 KB of JSON, since every reader of the
+  automation gets it. The trigger's data reaches the command only in the
+  input field `dataField` names, which the input must not already have and
+  which cannot be a name `Object.prototype` holds. The thread action is how an
+  automation starts a thread. This is how an automation will start a
+  workflow, whose start command will declare `acceptsAutomations`.
 - **One run at a time** per automation. A trigger that fires while a run is
   active or waits for a slot is recorded as skipped, not stacked, and never
   shows as the last run. A `waiting` run frees its automation.
@@ -4148,6 +4170,13 @@ that works is built first. Each is his to overturn:
   engine. Automations stay the one scheduler and the one cap on work a
   machine starts by itself: an automation starts a workflow. The engine
   loads only when a workflow is defined or a run is unfinished.
+- **A run's result is at most 32,000 characters, and a larger result is a
+  file** whose path the result gives. It travels in `threads.wait` and
+  `threads.read` into callers' contexts, so it gets the schema's own cap.
+- **An automation's command action runs only commands that declare they
+  accept automations** (`acceptsAutomations`). A list of refused prefixes
+  missed `machines.call` and every command that calls others; marking what is
+  safe to run unattended fails closed.
 
 Waiting on the user, about moving threads (each answered for now as
 recommended):
