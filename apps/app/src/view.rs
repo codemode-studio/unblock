@@ -46,6 +46,7 @@ struct Frame {
 struct ListState {
     scroll: Rc<Cell<(f32, f32)>>,
     epoch: u64,
+    last_fold: Option<f64>,
     clamp: bool,
     count: usize,
     key: JsFn,
@@ -131,7 +132,7 @@ impl Motion {
         });
     }
 
-    fn prepare(&self, ctx: &mut HostCtx<'_>, list: Val, instant: bool) -> Result<Val, Val> {
+    fn prepare(&self, ctx: &mut HostCtx<'_>, list: Val, switching: bool) -> Result<Val, Val> {
         let Some(id) = ctx.obj_get_str(list, "key").and_then(|k| ctx.as_str(k)) else {
             return Ok(Val::UNDEFINED);
         };
@@ -159,19 +160,29 @@ impl Motion {
             .map(|old| (old.scroll.clone(), old.epoch))
             .unwrap_or_default();
         let (offset, max) = scroll.get();
-        let clamp = !instant
+        let clamp = !switching
             && previous.as_ref().is_some_and(|old| {
                 let mounted = old.count - old.reveal.map_or(0, |gap| gap.skip);
                 count < mounted
                     && offset > 0.5
                     && max - offset < (mounted - count) as f32 * estimate
             });
-        let (scroll, epoch) = if clamp {
+        let mut last_fold = previous.as_ref().and_then(|old| old.last_fold);
+        let interrupted = !self.reduced.get()
+            && last_fold
+                .is_some_and(|start| self.now.get() - start < f64::from(FOLD_SPRING.duration))
+            && (switching || (max == 0. && previous.as_ref().is_some_and(|old| old.count < count)));
+        if switching || interrupted {
+            last_fold = None;
+        } else if previous.as_ref().is_some_and(|old| old.count != count) {
+            last_fold = Some(self.now.get());
+        }
+        let (scroll, epoch) = if clamp || interrupted {
             (Rc::default(), epoch.wrapping_add(1))
         } else {
             (scroll, epoch)
         };
-        if !instant
+        if !switching
             && !self.reduced.get()
             && let Some(old) = previous
         {
@@ -194,6 +205,7 @@ impl Motion {
                 scroll,
                 epoch,
                 clamp,
+                last_fold,
                 count,
                 key,
                 reveal,
