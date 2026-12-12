@@ -9,23 +9,45 @@ import * as Schema from "effect/Schema";
 
 import { homeFolder } from "./home.ts";
 
+/** The longest path a Unix socket may have, in bytes: 104 on macOS and 108 on Linux, with the NUL. */
+const SOCKET_PATH_MOST = process.platform === "darwin" ? 103 : 107;
+
+const fits = (path: string) => Buffer.byteLength(path) <= SOCKET_PATH_MOST;
+
 /**
- * Linux limits a socket's path to 107 bytes, so the socket lives in the
- * user's runtime folder under a hash of the home's real path: short wherever
- * the home is, and one per home however it is reached.
+ * The socket lives in the user's runtime folder under a hash of the home's
+ * real path: short wherever the home is, and one per home however it is
+ * reached. Without XDG_RUNTIME_DIR it goes in the temporary folder, or in
+ * /tmp when that folder's path is too long for a socket.
  */
 export const socketPaths = (home: string) => {
-  const runDirectory = NodePath.join(
-    process.env.XDG_RUNTIME_DIR ?? NodeOS.tmpdir(),
-    `un-${NodeOS.userInfo().uid}`,
-  );
   let realHome = NodePath.resolve(home);
   try {
     realHome = NodeFS.realpathSync(home);
   } catch {}
   const hash = NodeCrypto.createHash("sha256").update(realHome).digest("hex").slice(0, 16);
-  return { runDirectory, socket: NodePath.join(runDirectory, `${hash}.sock`) };
+  const under = (base: string) => {
+    const runDirectory = NodePath.join(base, `un-${NodeOS.userInfo().uid}`);
+    return { runDirectory, socket: NodePath.join(runDirectory, `${hash}.sock`) };
+  };
+  const runtime = process.env.XDG_RUNTIME_DIR;
+  if (runtime !== undefined && runtime !== "") return under(runtime);
+  const temporary = under(NodeOS.tmpdir());
+  return fits(temporary.socket) ? temporary : under("/tmp");
 };
+
+export class SocketPathTooLong extends Schema.TaggedError<SocketPathTooLong>()(
+  "SocketPathTooLong",
+  { socket: Schema.String },
+) {
+  override get message() {
+    return `The kernel's socket would be ${this.socket}, ${Buffer.byteLength(this.socket)} bytes, over the ${SOCKET_PATH_MOST} this system allows. Set XDG_RUNTIME_DIR to a shorter folder.`;
+  }
+}
+
+/** Fails when `socket` is too long for this system to open. */
+export const socketFits = (socket: string) =>
+  fits(socket) ? Effect.void : Effect.fail(new SocketPathTooLong({ socket }));
 
 /** Where this kernel keeps its state, in the home `homeFolder` names. */
 export const resolvePaths = () => {

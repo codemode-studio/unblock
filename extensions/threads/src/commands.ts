@@ -2,7 +2,13 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
-import { type Caller, fenced, type LinkOrigin, rank } from "@unblock/contracts/caller";
+import {
+  approvesShell,
+  type Caller,
+  fenced,
+  type LinkOrigin,
+  rank,
+} from "@unblock/contracts/caller";
 import {
   ChatAttachmentId,
   clampedPositiveInt,
@@ -41,6 +47,7 @@ import * as ThreadManagementService from "@unblock/orchestration/orchestration-v
 import { THREAD_HISTORY_SNAPSHOT_ROW_LIMIT } from "@unblock/orchestration/orchestration-v2/threadHistoryPaging";
 import { buildBoundedThreadStreamSnapshot } from "@unblock/orchestration/orchestration-v2/ThreadStream";
 import { userFacingDispatchErrorMessage } from "@unblock/orchestration/orchestration-v2/UserFacingErrors";
+import * as GitVcsDriver from "@unblock/orchestration/vcs/GitVcsDriver";
 import { Command } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -79,6 +86,14 @@ const RuntimeRequestRespond = fieldsOf(
   (member): member is MemberOf<"runtime-request.respond"> =>
     member.fields.type.literal === "runtime-request.respond",
 );
+
+/** Runs `effect` with the repository's hooks off for work whose shell commands a person approves. */
+const withoutHooksFor =
+  (caller: Caller) =>
+  <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    approvesShell(caller)
+      ? Effect.provideService(effect, GitVcsDriver.RepositoryHooks, { _tag: "none" })
+      : effect;
 
 export const AgentModelSelection = Schema.Struct({
   instanceId: Schema.String.annotate({ description: "An agent's `id` from threads.providers." }),
@@ -779,7 +794,7 @@ export const register = Effect.fnUntraced(function* (
         agentFolder: prepared.agentFolder,
         submodules: prepared.submodules,
       };
-    }).pipe(Effect.scoped),
+    }).pipe(Effect.scoped, withoutHooksFor(caller)),
   );
 
   yield* Command.handle(Send, (input, caller) =>

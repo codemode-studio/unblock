@@ -14,6 +14,7 @@ import {
 } from "@unblock/orchestration-contracts";
 import * as IdAllocator from "@unblock/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@unblock/provider-core/server/McpProviderSessions";
+import * as ProviderContinuationRequests from "@unblock/provider-core/server/ProviderContinuationRequests";
 import type { McpProviderSessionConfig } from "@unblock/provider-core/server/mcpSession";
 import { unblockOrchestrationSystemPrompt } from "@unblock/provider-core/server/orchestrationInstructions";
 import * as ProviderAdapter from "@unblock/provider-core/server/ProviderAdapter";
@@ -100,6 +101,8 @@ export interface ScriptedProvider {
     McpProviderSessions.McpProviderSessions | ServerConfig.ServerConfig
   >;
   readonly turns: Queue.Dequeue<ScriptedTurn>;
+  /** Wakes the thread as a background task that finished would, with `text` as the message. */
+  readonly wake: (threadId: ThreadId, text: string) => Effect.Effect<void>;
   readonly steers: Queue.Dequeue<ProviderAdapter.ProviderAdapterV2SteerInput>;
   readonly responses: Queue.Dequeue<ProviderAdapter.ProviderAdapterV2RuntimeRequestResponseInput>;
 }
@@ -115,6 +118,9 @@ export const make = Effect.fn("ScriptedProvider.make")(function* (options: {
   const responses =
     yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2RuntimeRequestResponseInput>();
   const nativeRef = (nativeId: string) => ({ driver, nativeId, strength: "strong" as const });
+  let continuations:
+    | Effect.Success<typeof ProviderContinuationRequests.ProviderContinuationRequests>
+    | undefined;
 
   const openSession =
     (
@@ -392,7 +398,7 @@ export const make = Effect.fn("ScriptedProvider.make")(function* (options: {
         };
 
         const providerThreadFor = (threadId: ThreadId): OrchestrationV2ProviderThread => ({
-          id: ProviderThreadId.make(`provider-thread:${threadId}`),
+          id: providerThreadIdOf(threadId),
           driver,
           providerInstanceId: instanceId,
           providerSessionId: input.providerSessionId,
@@ -462,6 +468,7 @@ export const make = Effect.fn("ScriptedProvider.make")(function* (options: {
     adapter: Effect.gen(function* () {
       const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
       const { attachmentsDir } = yield* ServerConfig.ServerConfig;
+      continuations = yield* ProviderContinuationRequests.ProviderContinuationRequests;
       return {
         instanceId,
         driver,
@@ -471,10 +478,25 @@ export const make = Effect.fn("ScriptedProvider.make")(function* (options: {
       };
     }),
     turns,
+    wake: (threadId, text) =>
+      Effect.suspend(() =>
+        continuations === undefined
+          ? Effect.die("The scripted provider's adapter was not built.")
+          : continuations.offer({
+              threadId,
+              providerThreadId: providerThreadIdOf(threadId),
+              driver,
+              detail: text,
+              delivery: "message_text",
+            }),
+      ),
     steers,
     responses,
   } satisfies ScriptedProvider;
 });
+
+const providerThreadIdOf = (threadId: ThreadId) =>
+  ProviderThreadId.make(`provider-thread:${threadId}`);
 
 const providerTurnIdOf = (turn: TurnInput) =>
   ProviderTurnId.make(`provider-turn:${turn.attemptId}`);

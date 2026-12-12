@@ -52,6 +52,16 @@ export type Caller = typeof Caller.Type;
 export const fenced = (caller: Caller): caller is Caller & { readonly origin: LinkOrigin } =>
   caller.origin !== undefined && caller.level !== "full-access";
 
+/**
+ * Work a person approves each shell command of: an agent's, a bot's or an
+ * automation's below `auto`, or anything from a link below full access. Git
+ * starts none of a repository's hooks for it, since they are shell commands.
+ */
+export const approvesShell = (caller: Caller) =>
+  fenced(caller) ||
+  (["agent", "bot", "automation"].includes(caller.who ?? "person") &&
+    rank(caller.level) < rank("auto"));
+
 /** A person at this machine itself, at full access: no device, no link, no agent. */
 export const localPerson = (caller: Caller) =>
   (caller.who ?? "person") === "person" &&

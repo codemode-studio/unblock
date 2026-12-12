@@ -29,6 +29,12 @@ export class Extensions extends Context.Service<
      * settings they can read but not change. It fails when an activation
      * calls it, and when activating takes longer than 10 seconds.
      */
+    /**
+     * Succeeds once the kernel has loaded the extensions it started with, and
+     * at once after that. Work the kernel need not wait for, such as checking
+     * for an agent's program, waits for it so the kernel answers sooner.
+     */
+    readonly started: Effect.Effect<void>;
     readonly tryActivate: (id: string) => Effect.Effect<void, ActivationFailed>;
     /** Runs the TypeScript compiler with the SDK resolvable from every extension folder. */
     readonly typechecker: { readonly command: string; readonly args: ReadonlyArray<string> };
