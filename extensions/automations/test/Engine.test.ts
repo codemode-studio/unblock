@@ -117,13 +117,14 @@ const settings = (overrides: Partial<Engine.Settings> = {}): Engine.Settings => 
 });
 
 /** An engine over `storage`, started; closing `scope` stops it as unloading or a stopped kernel does. */
-const engineOn = (storage: Store.Storage["Service"], threads: Engine.Threads) =>
+const engineOn = (storage: Store.Storage["Service"], threads: Engine.Threads, maxRunning = 4) =>
   Effect.gen(function* () {
     const scope = yield* Scope.make();
     const engine = yield* Engine.make({
       threads,
       kinds: Effect.succeed(kinds),
       kindChanges: Stream.never,
+      maxRunning: Effect.succeed(maxRunning),
     }).pipe(Effect.provideService(Store.Storage, storage), Scope.provide(scope));
     yield* engine.start;
     yield* settle;
@@ -382,6 +383,99 @@ describe("automations", () => {
         { status: "succeeded", threadId: "thread-2" },
       ],
     });
+  });
+
+  it("runs at most the set number at once, and starts the rest in the order they came due", async () => {
+    const result = await test(
+      Effect.gen(function* () {
+        const fake = yield* fakeThreads();
+        const { engine } = yield* engineOn(memoryStorage(), fake.threads, 2);
+        const names = ["first", "second", "third", "fourth"];
+        const created: Array<Automation> = [];
+        for (const name of names) {
+          created.push(
+            yield* engine.create(settings({ name, triggers: [{ kind: "manual" }] }), {
+              who: "person",
+            }),
+          );
+        }
+        const statuses: Array<string> = [];
+        for (const automation of created) {
+          yield* TestClock.adjust(1);
+          statuses.push((yield* engine.runNow(automation.id)).status);
+        }
+        yield* Queue.take(fake.started);
+        yield* Queue.take(fake.started);
+        yield* settle;
+        const atFirst = fake.count();
+        const again = (yield* engine.runNow(created[3]!.id)).status;
+        yield* fake.end("thread-2");
+        const order = [(yield* Queue.take(fake.started)).run.automationId];
+        yield* fake.end("thread-1");
+        order.push((yield* Queue.take(fake.started)).run.automationId);
+        return {
+          statuses,
+          atFirst,
+          again,
+          order: order.map((id) => created.findIndex((each) => each.id === id)),
+          starts: fake.count(),
+        };
+      }),
+    );
+
+    expect(result).toEqual({
+      statuses: ["pending", "pending", "pending", "pending"],
+      atFirst: 2,
+      again: "skipped",
+      order: [2, 3],
+      starts: 4,
+    });
+  });
+
+  it("starts no more than the set number when many come due at once after a sleep", async () => {
+    const result = await test(
+      Effect.gen(function* () {
+        const storage = memoryStorage();
+        const fake = yield* fakeThreads();
+        const first = yield* engineOn(storage, fake.threads, 2);
+        for (let index = 0; index < 5; index++) {
+          yield* first.engine.create(settings({ name: `Every hour ${index}` }), { who: "person" });
+        }
+        yield* first.stop;
+        yield* TestClock.adjust(HOUR + MINUTE);
+        const { engine } = yield* engineOn(storage, fake.threads, 2);
+        const all = yield* engine.list;
+        const pending = yield* Effect.forEach(all, (each) => engine.runs(each.id, 1));
+        return {
+          starts: fake.count(),
+          statuses: pending.map(([run]) => run?.status).toSorted(),
+        };
+      }),
+    );
+
+    expect(result).toEqual({
+      starts: 2,
+      statuses: ["pending", "pending", "pending", "running", "running"],
+    });
+  });
+
+  it("refuses an automation past the hundredth", async () => {
+    const result = await test(
+      Effect.gen(function* () {
+        const fake = yield* fakeThreads(true);
+        const { engine } = yield* engineOn(memoryStorage(), fake.threads);
+        for (let index = 0; index < Engine.MAX_AUTOMATIONS; index++) {
+          yield* engine.create(settings({ triggers: [{ kind: "manual" }] }), { who: "person" });
+        }
+        const refused = yield* Effect.flip(
+          engine.create(settings({ triggers: [{ kind: "manual" }] }), { who: "person" }),
+        );
+        return { refused: refused.message, listed: (yield* engine.list).length };
+      }),
+    );
+
+    expect(result.refused).toContain("already 100 automations");
+    expect(result.listed).toBe(100);
   });
 
   it("keeps the latest hundred runs of an automation", async () => {

@@ -1,6 +1,7 @@
-import { Calls, Extension, ExtensionPoint, Extensions, Machine } from "@unblock/sdk";
+import { Calls, Extension, ExtensionPoint, Extensions, Machine, Setting } from "@unblock/sdk";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import * as Commands from "./commands.ts";
@@ -17,8 +18,17 @@ const named = (kinds: ReadonlyArray<Engine.Kind>) =>
       kind.extensionId === "automations" || kind.descriptor.kind.startsWith(`${kind.extensionId}.`),
   );
 
+const MaxRunning = Setting.make("automations.maxRunning", {
+  title: "Runs at once",
+  description:
+    "How many automation runs may be in flight at once across every automation. The rest wait as pending, in the order they came due.",
+  schema: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 64 })),
+  default: 4,
+});
+
 export default Extension.make({
   activate: Effect.gen(function* () {
+    yield* Setting.declare(MaxRunning);
     const calls = yield* Calls.Calls;
     const machine = yield* Machine.Machine;
     const { started } = yield* Extensions.Extensions;
@@ -39,6 +49,10 @@ export default Extension.make({
       const ready = yield* Engine.make({
         threads: Threads.make(calls),
         kinds,
+        maxRunning: Setting.get(MaxRunning).pipe(
+          Effect.orElseSucceed(() => MaxRunning.default),
+          Effect.provideContext(context),
+        ),
         kindChanges: ExtensionPoint.watch(Trigger.point).pipe(
           Stream.map(named),
           Stream.provideContext(context),

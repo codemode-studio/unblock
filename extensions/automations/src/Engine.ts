@@ -96,6 +96,7 @@ const STOPPED = "It stopped before its thread was made.";
 const MISSED =
   "It came due while this machine was off or asleep, longer ago than its grace period.";
 const BUSY = "Its previous run was still going.";
+export const MAX_AUTOMATIONS = 100;
 
 const sameTrigger = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -116,6 +117,8 @@ export const make = Effect.fnUntraced(function* (options: {
   readonly threads: Threads;
   readonly kinds: Effect.Effect<ReadonlyArray<Kind>>;
   readonly kindChanges: Stream.Stream<ReadonlyArray<Kind>>;
+  /** How many runs may be in flight at once across every automation; the rest wait as pending. */
+  readonly maxRunning: Effect.Effect<number>;
 }) {
   const automations = yield* Store.collection(Automations);
   const runs = yield* Store.collection(Runs);
@@ -123,6 +126,7 @@ export const make = Effect.fnUntraced(function* (options: {
   const lock = yield* Semaphore.make(1);
   const cache = new Map<string, Automation>();
   const active = new Map<string, Fiber.Fiber<void>>();
+  const waiting: Array<Run> = [];
   const armed = yield* SubscriptionRef.make<ReadonlyArray<Trigger.Armed>>([]);
   let timer: Fiber.Fiber<void> | undefined;
 
@@ -295,14 +299,28 @@ export const make = Effect.fnUntraced(function* (options: {
     Effect.gen(function* () {
       const fiber = yield* execute(run.id).pipe(
         Effect.ensuring(
-          Effect.sync(() => {
+          Effect.suspend(() => {
             if (active.get(run.automationId) === fiber) active.delete(run.automationId);
+            return Effect.forkIn(lock.withPermit(drain), scope);
           }),
         ),
         Effect.forkIn(scope),
       );
       active.set(run.automationId, fiber);
     });
+
+  /** Starts the runs that wait for a slot, oldest first, while fewer than the most run. Holds the lock. */
+  const drain: Effect.Effect<void> = Effect.gen(function* () {
+    const most = yield* options.maxRunning;
+    while (active.size < most) {
+      const next = waiting.shift();
+      if (next === undefined) return;
+      if (cache.has(next.automationId)) yield* launch(next);
+    }
+  });
+
+  const busy = (automationId: string) =>
+    active.has(automationId) || waiting.some((run) => run.automationId === automationId);
 
   const startedByAutomation = (threadId: string) =>
     Effect.map(Effect.orDie(runs.query({ threadId })), (found) => found.length > 0);
@@ -319,24 +337,27 @@ export const make = Effect.fnUntraced(function* (options: {
   ) =>
     Effect.gen(function* () {
       const now = yield* Clock.currentTimeMillis;
-      const busy = active.has(automation.id);
+      const skipped = busy(automation.id);
       const run: Run = {
         id: newRunId(),
         automationId: automation.id,
         triggerId: trigger.id,
         triggerKind: trigger.kind,
-        status: busy ? "skipped" : "pending",
+        status: skipped ? "skipped" : "pending",
         createdAt: now,
         scheduledFor: firing.scheduledFor ?? null,
         startedAt: null,
-        finishedAt: busy ? now : null,
+        finishedAt: skipped ? now : null,
         threadId: null,
-        error: busy ? BUSY : null,
+        error: skipped ? BUSY : null,
         eventKey: firing.eventKey ?? null,
         ...(firing.data === undefined ? {} : { data: firing.data }),
       };
       yield* record(run);
-      if (!busy) yield* launch(run);
+      if (!skipped) {
+        waiting.push(run);
+        yield* drain;
+      }
       return run;
     });
 
@@ -404,15 +425,17 @@ export const make = Effect.fnUntraced(function* (options: {
           yield* launch(run);
         }
       }
-      for (const run of yield* Effect.orDie(runs.query({ status: "pending" }))) {
+      const pending = yield* Effect.orDie(runs.query({ status: "pending" }));
+      for (const run of pending.toSorted((a, b) => a.createdAt - b.createdAt)) {
         if (!cache.has(run.automationId)) {
           yield* Effect.orDie(runs.delete(run.id));
-        } else if (!active.has(run.automationId)) {
-          yield* launch(run);
+        } else if (!busy(run.automationId)) {
+          waiting.push(run);
         } else {
           yield* record({ ...run, status: "skipped", finishedAt: now, error: BUSY });
         }
       }
+      yield* drain;
       yield* dueNow;
       yield* arm;
     }),
@@ -526,6 +549,11 @@ export const make = Effect.fnUntraced(function* (options: {
     create: (settings: Settings, createdBy: typeof CreatedBy.Type) =>
       changed(
         Effect.gen(function* () {
+          if (cache.size >= MAX_AUTOMATIONS) {
+            return yield* new Refused({
+              message: `There are already ${MAX_AUTOMATIONS} automations, the most this machine keeps. Remove one first.`,
+            });
+          }
           const now = yield* Clock.currentTimeMillis;
           const draft: Automation = {
             ...settings,
