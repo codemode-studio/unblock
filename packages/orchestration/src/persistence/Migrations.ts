@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/persistence/Migrations.ts
-// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
 import * as Migrator from "effect/sql/Migrator";
@@ -148,6 +148,8 @@ import Migration0130 from "./Migrations/130_CleanMessageSearchIndex.ts";
 import Migration0131 from "./Migrations/131_WorkflowRunResultPreviews.ts";
 import Migration0132 from "./Migrations/132_DropCommandReceiptSequenceIndex.ts";
 import Migration0133 from "./Migrations/133_StripStoredToolOutputImageBytes.ts";
+import Migration0134 from "./Migrations/134_RefreshLinkLabelSearchText.ts";
+import Migration0135 from "./Migrations/135_ScheduledTaskGateScript.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001],
@@ -284,6 +286,8 @@ const migrationEntries = [
   [131, "WorkflowRunResultPreviews", Migration0131],
   [132, "DropCommandReceiptSequenceIndex", Migration0132],
   [133, "StripStoredToolOutputImageBytes", Migration0133],
+  [134, "RefreshLinkLabelSearchText", Migration0134],
+  [135, "ScheduledTaskGateScript", Migration0135],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);

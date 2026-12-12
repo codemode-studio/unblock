@@ -962,7 +962,7 @@
     {
       "upstream": "apps/server/src/orchestration-v2/messageSearchIndex.ts",
       "local": "src/orchestration-v2/messageSearchIndex.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
       "upstream": "apps/server/src/orchestration-v2/modelSwitch.test.ts",
@@ -2381,7 +2381,7 @@
     {
       "upstream": "apps/server/src/persistence/Migrations.ts",
       "local": "src/persistence/Migrations.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
       "upstream": "apps/server/src/persistence/Migrations/001_OrchestrationEvents.ts",
@@ -3109,6 +3109,21 @@
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
+      "upstream": "apps/server/src/persistence/Migrations/134_RefreshLinkLabelSearchText.test.ts",
+      "local": "src/persistence/Migrations/134_RefreshLinkLabelSearchText.test.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "apps/server/src/persistence/Migrations/134_RefreshLinkLabelSearchText.ts",
+      "local": "src/persistence/Migrations/134_RefreshLinkLabelSearchText.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "apps/server/src/persistence/Migrations/135_ScheduledTaskGateScript.ts",
+      "local": "src/persistence/Migrations/135_ScheduledTaskGateScript.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
       "upstream": "apps/server/src/persistence/Migrations/OrchestrationV2/ApplicationEventSequenceIndexes.ts",
       "local": "src/persistence/Migrations/OrchestrationV2/ApplicationEventSequenceIndexes.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
@@ -3186,12 +3201,12 @@
     {
       "upstream": "apps/server/src/persistence/OrchestrationEventStore.ts",
       "local": "src/persistence/OrchestrationEventStore.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
       "upstream": "apps/server/src/persistence/reconcileV2PreviewMigration.test.ts",
       "local": "src/persistence/reconcileV2PreviewMigration.test.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
       "upstream": "apps/server/src/persistence/reconcileV2PreviewMigration.ts",
