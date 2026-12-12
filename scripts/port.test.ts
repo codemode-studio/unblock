@@ -295,6 +295,99 @@ describe("port", () => {
     expect(port("verify").code).toBe(0);
   });
 
+  it("adds a file at a given commit, and skips one upstream deleted when updating", () => {
+    const pinned = gitIn(upstream, "rev-parse", "HEAD");
+    commitUpstream({ "packages/contracts/src/c.ts": "export const c = 2;\n" });
+    expect(
+      port(
+        "add",
+        "packages/contracts/src/c.ts",
+        "--to",
+        "packages/demo/src/contract",
+        "--at",
+        pinned,
+      ).code,
+    ).toBe(0);
+    expect(local("packages/demo/src/contract/c.ts")).toContain(`at commit ${pinned}.`);
+    expect(local("packages/demo/src/contract/c.ts")).toContain("export const c = 1;");
+    port(
+      "add",
+      "packages/contracts/src/b.ts",
+      "--to",
+      "packages/demo/src/contract",
+      "--at",
+      pinned,
+    );
+
+    fs.rmSync(path.join(upstream, "packages/contracts/src/c.ts"));
+    const next = commitUpstream({ "packages/contracts/src/b.ts": "export const b = 2;\n" });
+    const result = port(
+      "update",
+      "packages/demo/src/contract/c.ts",
+      "packages/demo/src/contract/b.ts",
+      "--to",
+      next,
+    );
+    expect(result.code).toBe(0);
+    expect(result.out).toContain(
+      `skipped packages/demo/src/contract/c.ts: packages/contracts/src/c.ts was deleted upstream by ${next.slice(0, 7)}`,
+    );
+    expect(local("packages/demo/src/contract/b.ts")).toContain("export const b = 2;");
+    expect(local("packages/demo/src/contract/c.ts")).toContain(`at commit ${pinned}.`);
+    expect(port("verify").code).toBe(0);
+  });
+
+  it("moves a reviewed stand-in's commit, and removes files with their patches and barrel lines", () => {
+    port(
+      "add",
+      "packages/contracts/src/a.ts",
+      "packages/contracts/src/c.ts",
+      "packages/contracts/src/index.ts",
+      "--to",
+      "packages/demo/src/contract",
+    );
+    fs.writeFileSync(
+      path.join(repo, "packages/demo/src/contract/a.ts"),
+      local("packages/demo/src/contract/a.ts").replace("a2 = 2", "a2 = 200"),
+    );
+    port("patch", "packages/demo/src/contract/a.ts", "--reason", "Local value.");
+    const manifest = JSON.parse(local("packages/demo/port.json"));
+    manifest.standins = [
+      {
+        upstream: "packages/shared/src/x.ts",
+        local: "src/shared/x.ts",
+        commit: gitIn(upstream, "rev-parse", "HEAD"),
+      },
+    ];
+    write(path.join(repo, "packages/demo/port.json"), JSON.stringify(manifest));
+    write(path.join(repo, "packages/demo/src/shared/x.ts"), "export const x = 1;\n");
+
+    const next = commitUpstream({ "packages/shared/src/x.ts": "export const x = 2;\n" });
+    expect(port("update", "packages/demo/src/shared/x.ts", "--to", next).code).toBe(0);
+    expect(local("packages/demo/src/shared/x.ts")).toBe("export const x = 1;\n");
+    expect(port("status", "--against", next).out).not.toContain("x.ts");
+
+    const removed = port(
+      "remove",
+      "packages/demo/src/contract/a.ts",
+      "packages/demo/src/shared/x.ts",
+    );
+    expect(removed.code).toBe(0);
+    expect(local("packages/demo/src/contract/index.ts")).not.toContain("./a.ts");
+    for (const gone of [
+      "src/contract/a.ts",
+      "patches/src/contract/a.ts.patch",
+      "src/shared/x.ts",
+    ]) {
+      expect(fs.existsSync(path.join(repo, "packages/demo", gone)), gone).toBe(false);
+    }
+    expect(JSON.parse(local("packages/demo/port.json"))).toMatchObject({
+      files: [{ local: "src/contract/c.ts" }, { local: "src/contract/index.ts" }],
+      standins: [],
+    });
+    expect(port("verify").code).toBe(0);
+  });
+
   it("fails verify when the upstream clone is absent, unless told to skip", () => {
     port("add", "packages/contracts/src/a.ts", "--to", "packages/demo/src/contract");
     fs.rmSync(upstream, { recursive: true });

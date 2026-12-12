@@ -32,10 +32,14 @@ interface Loaded {
 class PortError extends Error {}
 
 const USAGE = `Usage: vp run port <command>
-  add <upstream path>... [--to <local dir>]   copy, transform and record files (data files are copied unchanged)
+  add <upstream path>... [--to <local dir>] [--at <commit>]
+                                              copy, transform and record files at <commit> (default: the clone's HEAD;
+                                              data files are copied unchanged)
   verify                                      check every ported file against upstream, and that stand-ins exist
   status --against <commit>                   list ported files and stand-in sources that changed upstream since their commit
-  update <file>... --to <commit>              re-copy files at a newer commit and re-apply their patches
+  update <file>... --to <commit>              re-copy files at a newer commit and re-apply their patches; for a
+                                              stand-in, only record that it was reviewed against <commit>
+  remove <file>...                            delete ported files or stand-ins with their entries and patches
   patch <file> --reason <text>                record the file's difference from upstream as its patch
 Options: --clone <path> (or PORT_CLONE) points at the upstream clone. Without either, verify looks
 in the main checkout too and fails when there is none, unless --skip-missing-clone
@@ -50,6 +54,7 @@ const { values: flags, positionals } = parseArgs({
   allowPositionals: true,
   options: {
     to: { type: "string" },
+    at: { type: "string" },
     clone: { type: "string" },
     against: { type: "string" },
     reason: { type: "string" },
@@ -228,8 +233,11 @@ const build = (l: Loaded, e: Entry, commit: string) => {
 const findEntry = (loaded: Loaded[], arg: string) => {
   const local = rel(path.resolve(root, arg));
   for (const l of loaded) {
-    const e = l.manifest.files.find((f) => rel(localPath(l, f)) === local || f.upstream === arg);
-    if (e !== undefined) return { l, e };
+    const matches = (f: Entry) => rel(localPath(l, f)) === local || f.upstream === arg;
+    const e = l.manifest.files.find(matches);
+    if (e !== undefined) return { l, e, standin: false };
+    const s: Entry | undefined = l.manifest.standins?.find(matches);
+    if (s !== undefined) return { l, e: s, standin: true };
   }
   throw new PortError(`${arg} is not in any ${MANIFEST}.`);
 };
@@ -273,7 +281,7 @@ const add = (paths: string[]) => {
     const e = {
       upstream: upstreamPath,
       local: local.split(path.sep).join("/"),
-      commit: resolveCommit(cloneOf(l.manifest), "HEAD"),
+      commit: resolveCommit(cloneOf(l.manifest), flags.at ?? "HEAD"),
     };
     l.manifest.files.push(e);
     added.push({ l, e });
@@ -389,14 +397,32 @@ const status = (against: string | undefined) => {
     console.log(`No ported file or stand-in source changed upstream up to ${against}.`);
 };
 
+const existsAt = (clone: string, commit: string, upstreamPath: string) =>
+  spawnSync("git", ["-C", clone, "cat-file", "-e", `${commit}:${upstreamPath}`]).status === 0;
+
+const deletedBy = (clone: string, commit: string, upstreamPath: string) =>
+  git(clone, ["log", "-1", "--format=%h", "--diff-filter=D", commit, "--", upstreamPath]).trim();
+
 const update = (files: string[], to: string | undefined) => {
   if (files.length === 0 || to === undefined) throw new PortError(USAGE);
   const loaded = loadManifests();
   const failures: string[] = [];
   const writes: { l: Loaded; e: Entry; commit: string; text: string }[] = [];
+  const reviewed: { l: Loaded; e: Entry; commit: string }[] = [];
   for (const arg of files) {
-    const { l, e } = findEntry(loaded, arg);
-    const commit = resolveCommit(cloneOf(l.manifest), to);
+    const { l, e, standin } = findEntry(loaded, arg);
+    const clone = cloneOf(l.manifest);
+    const commit = resolveCommit(clone, to);
+    if (!existsAt(clone, commit, e.upstream)) {
+      console.log(
+        `skipped ${rel(localPath(l, e))}: ${e.upstream} was deleted upstream by ${deletedBy(clone, commit, e.upstream)}. Use remove, or keep it at ${e.commit.slice(0, 12)}.`,
+      );
+      continue;
+    }
+    if (standin) {
+      reviewed.push({ l, e, commit });
+      continue;
+    }
     try {
       writes.push({ l, e, commit, text: build(l, e, commit) });
     } catch (error) {
@@ -410,21 +436,55 @@ const update = (files: string[], to: string | undefined) => {
     if (local !== e.local) {
       const moved = { ...e, local };
       fs.rmSync(localPath(l, e), { force: true });
-      if (e.patch !== undefined) fs.renameSync(patchPath(l, e), patchPath(l, moved));
+      if (e.patch !== undefined) {
+        fs.mkdirSync(path.dirname(patchPath(l, moved)), { recursive: true });
+        fs.renameSync(patchPath(l, e), patchPath(l, moved));
+      }
       e.local = local;
     }
+    fs.mkdirSync(path.dirname(localPath(l, e)), { recursive: true });
     fs.writeFileSync(localPath(l, e), text);
     e.commit = commit;
     console.log(`updated ${rel(localPath(l, e))} to ${commit}`);
   }
-  for (const l of new Set(writes.map((w) => w.l))) saveManifest(l);
+  for (const { l, e, commit } of reviewed) {
+    e.commit = commit;
+    console.log(`recorded stand-in ${rel(localPath(l, e))} as reviewed against ${commit}`);
+  }
+  for (const l of new Set([...writes, ...reviewed].map((w) => w.l))) saveManifest(l);
+};
+
+const remove = (files: string[]) => {
+  if (files.length === 0) throw new PortError(USAGE);
+  const loaded = loadManifests();
+  const removed = files.map((arg) => findEntry(loaded, arg));
+  for (const { l, e, standin } of removed) {
+    if (standin) l.manifest.standins = (l.manifest.standins ?? []).filter((s) => s !== e);
+    else l.manifest.files = l.manifest.files.filter((f) => f !== e);
+  }
+  const touched = new Set(removed.map((r) => r.l));
+  const barrels = [...touched].flatMap((l) =>
+    l.manifest.files.filter(isBarrel).map((e) => ({ l, e, text: build(l, e, e.commit) })),
+  );
+  for (const { l, e } of removed) {
+    fs.rmSync(localPath(l, e), { force: true });
+    if (e.patch !== undefined) fs.rmSync(patchPath(l, e), { force: true });
+    console.log(`removed ${rel(localPath(l, e))}`);
+  }
+  for (const { l, e, text } of barrels) {
+    if (read(localPath(l, e)) === text) continue;
+    fs.writeFileSync(localPath(l, e), text);
+    console.log(`regenerated ${rel(localPath(l, e))}`);
+  }
+  for (const l of touched) saveManifest(l);
 };
 
 const recordPatch = (files: string[], reason: string | undefined) => {
   const [arg] = files;
   if (arg === undefined || files.length > 1) throw new PortError(USAGE);
   const loaded = loadManifests();
-  const { l, e } = findEntry(loaded, arg);
+  const { l, e, standin } = findEntry(loaded, arg);
+  if (standin) throw new PortError(`${arg} is a stand-in, written by hand; it has no patch.`);
   const { patch: _previous, ...plain } = e;
   const base = build(l, plain, e.commit);
   const current = read(localPath(l, e));
@@ -472,6 +532,8 @@ const main = () => {
       return status(flags.against);
     case "update":
       return update(args, flags.to);
+    case "remove":
+      return remove(args);
     case "patch":
       return recordPatch(args, flags.reason);
     default:
