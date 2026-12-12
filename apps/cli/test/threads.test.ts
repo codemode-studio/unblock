@@ -2644,6 +2644,20 @@ describe("a thread that is a step of another extension's run", () => {
           const otherExtension = yield* refusalOf(
             createAs("automation", { extension: "workflows", reference: "run-1/review" }),
           );
+          const ghost = yield* refusalOf(
+            Effect.flatMap(KernelClient.KernelClient, (client) =>
+              client["command.invoke"]({
+                id: "threads.create",
+                input: {
+                  folder: folder(),
+                  modelSelection: { instanceId: "scripted", model: "scripted-model" },
+                  accessMode: "auto-accept-edits",
+                  owner: { extension: "ghost", reference: "run-1" },
+                },
+                caller: { who: "bot", level: "full-access", extension: "ghost" },
+              }),
+            ),
+          );
           yield* send(threadId, "Review the change");
           const turn = yield* nextTurn;
           if (turn.mcp === undefined) throw new Error("No MCP session.");
@@ -2688,6 +2702,7 @@ describe("a thread that is a step of another extension's run", () => {
           return {
             person,
             otherExtension,
+            ghost,
             byAgent: byAgent.text,
             waitedFor: waited.pendingRequestIds.length,
             inSidebar: (snapshot.item.rows ?? []).some((row) => row.threadId === threadId),
@@ -2709,6 +2724,8 @@ describe("a thread that is a step of another extension's run", () => {
           "Only an extension running commands as an automation or a bot makes a thread a step of its run; a person, an agent or a linked machine starts a thread of its own.",
         otherExtension:
           "threads.create failed: Extension scripted can make a thread a step only of its own runs: owner.extension must be scripted, not workflows.",
+        ghost:
+          "Only an extension running commands as an automation or a bot makes a thread a step of its run; a person, an agent or a linked machine starts a thread of its own.",
         byAgent:
           "threads.create failed: Only an extension running commands as an automation or a bot makes a thread a step of its run; a person, an agent or a linked machine starts a thread of its own.",
         waitedFor: 1,

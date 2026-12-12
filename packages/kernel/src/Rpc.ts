@@ -44,7 +44,12 @@ const narrowed = (ceiling: Caller, sent: Caller | undefined): Caller => {
   if (sent === undefined) return ceiling;
   const level = rank(sent.level) < rank(ceiling.level) ? sent.level : ceiling.level;
   if (ceiling === localUser) {
-    const { device: _device, sentForAgent: _sentForAgent, ...claimed } = sent;
+    const {
+      device: _device,
+      sentForAgent: _sentForAgent,
+      extension: _extension,
+      ...claimed
+    } = sent;
     return { ...claimed, level };
   }
   const asAgent = ceiling.who === "person" && sent.who === "agent";

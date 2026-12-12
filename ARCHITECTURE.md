@@ -1220,8 +1220,11 @@ Upstream's own tests for the ported files run beside it.
   `workflow`, the reference as `runId` and `step`), which also sets
   `lineage.workflowStep`. Only an extension running commands through `Calls`
   as an automation or a bot sets it, and only with its own id: `Calls` stamps
-  the caller with the calling extension (`Caller.extension`, set only by the
-  kernel; the local person at full access can claim any caller, as always).
+  the caller with the calling extension (`Caller.extension`, which only
+  `Calls` and a credential an extension issued carry: the kernel drops it from
+  the caller a client sends, even the local user's, and `Calls` refuses at run
+  time any caller kind but automation or bot, which a JavaScript extension
+  could otherwise name).
   A person, an agent or a link is refused. Such a thread has no row in
   `threads.sidebar` (upstream's list rules hide it) and is left out of
   `threads.list` unless the caller names `owner` (an extension, and a
