@@ -593,16 +593,17 @@ describe("automations", () => {
           { who: "person" },
         );
         yield* engine.runNow(automation.id);
-        yield* Queue.take(fake.started);
+        const { run } = yield* Queue.take(fake.started);
         yield* settle;
         yield* TestClock.adjust(1);
-        const firing = yield* Effect.forkChild(
-          engine.fire({ automationId: automation.id, triggerId: "after", thread: "thread-1" }),
-        );
+        yield* engine.fire({
+          automationId: automation.id,
+          triggerId: "after",
+          thread: "thread-1",
+          data: { runId: run.id },
+        });
         yield* settle;
         yield* fake.end("thread-1");
-        yield* Fiber.join(firing);
-        yield* settle;
         return (yield* engine.runs(automation.id, 10))
           .toReversed()
           .map((run) => ({ status: run.status, depth: run.depth }));
@@ -613,6 +614,68 @@ describe("automations", () => {
       { status: "succeeded", depth: 0 },
       { status: "running", depth: 1 },
     ]);
+  });
+
+  it("fires another automation's trigger during a long run, and a person's turn on a run's thread starts no run", async () => {
+    const result = await test(
+      Effect.gen(function* () {
+        const fake = yield* fakeThreads();
+        const { engine } = yield* engineOn(memoryStorage(), fake.threads);
+        const long = yield* engine.create(
+          settings({ threadMode: "continue", triggers: [{ kind: "manual", id: "after" }] }),
+          { who: "person" },
+        );
+        const other = yield* engine.create(
+          settings({ name: "Other", triggers: [{ kind: "manual", id: "other" }] }),
+          { who: "person" },
+        );
+        yield* engine.runNow(long.id);
+        const { run } = yield* Queue.take(fake.started);
+        yield* settle;
+        yield* TestClock.adjust(1);
+        const personTurn = yield* Effect.forkChild(
+          engine.fire({
+            automationId: long.id,
+            triggerId: "after",
+            thread: "thread-1",
+            data: { runId: "a-person's-turn" },
+          }),
+        );
+        const ownTurn = yield* Effect.forkChild(
+          engine.fire({
+            automationId: long.id,
+            triggerId: "after",
+            thread: "thread-1",
+            data: { runId: run.id },
+          }),
+        );
+        yield* settle;
+        const returned = [personTurn.pollUnsafe(), ownTurn.pollUnsafe()].map(
+          (exit) => exit !== undefined,
+        );
+        yield* engine.fire({ automationId: other.id, triggerId: "other" });
+        const fired = yield* Queue.take(fake.started);
+        yield* fake.end("thread-1");
+        yield* settle;
+        return {
+          returned,
+          fired: fired.run.automationId === other.id,
+          long: (yield* engine.runs(long.id, 10))
+            .toReversed()
+            .map((each) => ({ status: each.status, depth: each.depth })),
+        };
+      }),
+    );
+
+    expect(result).toEqual({
+      returned: [true, true],
+      fired: true,
+      long: [
+        { status: "succeeded", depth: 0 },
+        { status: "skipped", depth: 1 },
+        { status: "running", depth: 1 },
+      ],
+    });
   });
 
   it("keeps the latest hundred runs of an automation", async () => {
