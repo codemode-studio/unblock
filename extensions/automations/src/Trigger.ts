@@ -1,0 +1,71 @@
+import { ExtensionPoint } from "@unblock/sdk";
+import type * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import type * as Scope from "effect/Scope";
+import type * as Stream from "effect/Stream";
+
+/** A trigger as an automation keeps it: its id, its kind, and the kind's own fields. */
+export interface Trigger {
+  readonly id: string;
+  readonly kind: string;
+  readonly [field: string]: Schema.Json;
+}
+
+/**
+ * A kind of trigger. A kind another extension adds is named after it, such as
+ * `github.labeled`; the built-in ones are `schedule`, `thread-finished` and `manual`.
+ */
+export const Descriptor = Schema.Struct({
+  kind: Schema.String,
+  title: Schema.String,
+  description: Schema.String,
+});
+export type Descriptor = typeof Descriptor.Type;
+
+export class Invalid extends Schema.TaggedError<Invalid>()("TriggerInvalid", {
+  message: Schema.String,
+}) {}
+
+/** A trigger of an enabled automation, as a kind that follows events sees it. */
+export interface Armed {
+  readonly automationId: string;
+  readonly projectId: string;
+  readonly trigger: Trigger;
+}
+
+/** One firing of a trigger. */
+export interface Firing {
+  readonly automationId: string;
+  readonly triggerId: string;
+  /** Names the event, so the run's history says which one it was. */
+  readonly eventKey?: string | undefined;
+  /**
+   * What the trigger reports, such as a webhook's body. The run's prompt
+   * carries it as data under the automation's own text, marked as not
+   * instructions; a kind strips credentials from it before it fires.
+   */
+  readonly data?: Schema.Json | undefined;
+  /** The thread whose event this is. A thread an automation started fires nothing. */
+  readonly thread?: string | undefined;
+}
+
+export interface Implementation {
+  /** Checks a trigger of this kind as it is saved, and gives it back as it is kept. */
+  readonly check: (trigger: Trigger) => Effect.Effect<Trigger, Invalid>;
+  /**
+   * For a kind that comes due at times: when `trigger` is next due after
+   * `after`, in milliseconds since the epoch, or null when never again.
+   */
+  readonly nextAfter?: (trigger: Trigger, after: number) => Effect.Effect<number | null>;
+  /**
+   * For a kind that fires when something happens: follows the armed triggers
+   * of this kind, the current list first and then each change, and fires
+   * them until the scope closes.
+   */
+  readonly follow?: (
+    armed: Stream.Stream<ReadonlyArray<Armed>>,
+    fire: (firing: Firing) => Effect.Effect<void>,
+  ) => Effect.Effect<void, never, Scope.Scope>;
+}
+
+export const point = ExtensionPoint.make<Descriptor, Implementation>("automations/trigger");

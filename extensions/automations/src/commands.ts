@@ -1,0 +1,326 @@
+import { type Caller, rank } from "@unblock/contracts/caller";
+import { type Calls, Collection, Command, Store, Stream } from "@unblock/sdk";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import * as EffectStream from "effect/Stream";
+
+import * as Engine from "./Engine.ts";
+import {
+  AccessMode,
+  Automation,
+  AutomationId,
+  DEFAULT_GRACE_MINUTES,
+  ModelSelection,
+  Run,
+  ThreadMode,
+  TriggerInput,
+  Workspace,
+} from "./model.ts";
+import * as Trigger from "./Trigger.ts";
+
+const Id = Schema.Struct({ automationId: AutomationId });
+const One = Schema.Struct({ automation: Automation });
+
+const Name = Schema.String.check(
+  Schema.isTrimmed(),
+  Schema.isMinLength(1),
+  Schema.isMaxLength(200),
+);
+const Grace = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 10_080 })).annotate({
+  description: `How late a missed run may still start. Default ${DEFAULT_GRACE_MINUTES}.`,
+});
+const Machine = Schema.String.annotate({
+  description: "Leave out: this machine, the only one for now.",
+});
+
+const settingsFields = {
+  name: Name,
+  triggers: Schema.Array(TriggerInput).check(Schema.isMinLength(1)),
+  prompt: Schema.NonEmptyString,
+  projectId: Schema.String,
+  modelSelection: ModelSelection,
+  accessMode: AccessMode,
+  workspace: Workspace,
+  threadMode: ThreadMode.annotate({
+    description: "new: a thread per run (default); continue: one thread for every run.",
+  }),
+  missedGraceMinutes: Grace,
+  enabled: Schema.Boolean,
+  machine: Machine,
+};
+
+const Create = Command.make("automations.create", {
+  title: "Create an automation",
+  description:
+    "Starts threads by itself in a project with a prompt, agent and access mode, when one of its triggers fires.",
+  access: "write",
+  expose: ["palette", "cli", "agent"],
+  input: Schema.Struct({
+    ...settingsFields,
+    workspace: Schema.optional(settingsFields.workspace),
+    threadMode: Schema.optional(settingsFields.threadMode),
+    missedGraceMinutes: Schema.optional(Grace),
+    enabled: Schema.optional(Schema.Boolean),
+    machine: Schema.optional(Machine),
+  }),
+  output: One,
+});
+
+const Update = Command.make("automations.update", {
+  title: "Change an automation",
+  description: "Changes what is given and keeps the rest.",
+  access: "write",
+  expose: ["palette", "cli", "agent"],
+  input: Schema.Struct({
+    automationId: AutomationId,
+    name: Schema.optionalKey(Name),
+    triggers: Schema.optionalKey(settingsFields.triggers),
+    prompt: Schema.optionalKey(settingsFields.prompt),
+    projectId: Schema.optionalKey(settingsFields.projectId),
+    modelSelection: Schema.optionalKey(ModelSelection),
+    accessMode: Schema.optionalKey(settingsFields.accessMode),
+    workspace: Schema.optionalKey(settingsFields.workspace),
+    threadMode: Schema.optionalKey(settingsFields.threadMode),
+    missedGraceMinutes: Schema.optionalKey(Grace),
+    enabled: Schema.optionalKey(Schema.Boolean),
+  }),
+  output: One,
+});
+
+const SetEnabled = Command.make("automations.setEnabled", {
+  title: "Turn an automation on or off",
+  description: "An automation that is off never runs.",
+  access: "write",
+  expose: ["palette", "cli", "agent"],
+  input: Schema.Struct({ automationId: AutomationId, enabled: Schema.Boolean }),
+  output: One,
+});
+
+const Remove = Command.make("automations.remove", {
+  title: "Delete an automation",
+  description: "Deletes it and its history. The threads its runs made stay.",
+  access: "write",
+  expose: ["palette", "cli", "agent"],
+  input: Id,
+  output: Schema.Struct({ removed: Schema.Boolean }),
+});
+
+const List = Command.make("automations.list", {
+  title: "List automations",
+  description: "Every automation, with who created it, its next run and last run.",
+  access: "read",
+  expose: ["palette", "cli", "agent"],
+  input: Schema.Struct({}),
+  output: Schema.Struct({ automations: Schema.Array(Automation) }),
+});
+
+const Get = Command.make("automations.get", {
+  title: "Show an automation",
+  description: "One automation.",
+  access: "read",
+  expose: ["palette", "cli", "agent"],
+  input: Id,
+  output: One,
+});
+
+const RunNow = Command.make("automations.run", {
+  title: "Run an automation now",
+  description: "Starts a run, or records it skipped while one is still going.",
+  access: "write",
+  expose: ["palette", "cli", "agent"],
+  input: Id,
+  output: Schema.Struct({ run: Run }),
+});
+
+const Runs = Command.make("automations.runs", {
+  title: "An automation's runs",
+  description: "Latest first, each with its trigger, status and thread. The last 100 are kept.",
+  access: "read",
+  expose: ["palette", "cli", "agent"],
+  input: Schema.Struct({
+    automationId: AutomationId,
+    limit: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 }))),
+  }),
+  output: Schema.Struct({ runs: Schema.Array(Run) }),
+});
+
+const Triggers = Command.make("automations.triggers", {
+  title: "List trigger kinds",
+  description: "The kinds of trigger an automation can have.",
+  access: "read",
+  expose: ["palette", "cli", "agent"],
+  input: Schema.Struct({}),
+  output: Schema.Struct({ kinds: Schema.Array(Trigger.Descriptor) }),
+});
+
+const All = Stream.make("automations.all", {
+  title: "Automations",
+  description: "Every automation, with its next run and last run: a snapshot, then each change.",
+  input: Schema.Struct({}),
+  item: Collection.Change(Automation),
+  access: "read",
+});
+
+const refuse = (reason: string) => Effect.fail(new Command.Failure({ reason }));
+const explain = (error: { readonly message: string }) =>
+  new Command.Failure({ reason: error.message });
+
+/** Nobody gives an automation more access than they have, nor changes one that has more. */
+const within = (caller: Caller, mode: AccessMode, doing: string) =>
+  rank(caller.level) >= rank(mode)
+    ? Effect.void
+    : refuse(`${doing} works at ${mode}, which needs that level; this caller has ${caller.level}.`);
+
+const freshContext = (mode: ThreadMode | undefined) =>
+  mode === "fresh-context"
+    ? refuse(
+        "threads cannot start a fresh context in the same thread yet. Use new for a thread per run, or continue for one conversation.",
+      )
+    : Effect.void;
+
+export const register = Effect.fnUntraced(function* (options: {
+  readonly engine: Deferred.Deferred<Engine.Engine>;
+  readonly machine: string;
+  readonly calls: Calls.Calls["Service"];
+  readonly kinds: Effect.Effect<ReadonlyArray<Engine.Kind>>;
+}) {
+  const engine = Deferred.await(options.engine);
+
+  const onThisMachine = (machine: string | undefined) =>
+    machine === undefined || machine === options.machine
+      ? Effect.void
+      : refuse(
+          `An automation runs only on this machine (${options.machine}) for now. Running on ${machine === "new-computer" ? "a new computer" : machine} is not built yet.`,
+        );
+
+  const projectExists = (projectId: string | undefined) =>
+    projectId === undefined
+      ? Effect.void
+      : options.calls
+          .run("projects.get", { projectId }, { who: "automation", level: "read-only" })
+          .pipe(
+            Effect.asVoid,
+            Effect.catchTag("CallFailed", (failed) =>
+              refuse(
+                failed.error === "CommandFailed"
+                  ? `There is no project ${projectId}. projects.list lists them.`
+                  : failed.reason,
+              ),
+            ),
+            Effect.catchTag("CallsNotAllowed", explain),
+          );
+
+  const existing = (caller: Caller, automationId: AutomationId, doing: string) =>
+    Effect.gen(function* () {
+      const automation = yield* Effect.mapError((yield* engine).get(automationId), explain);
+      yield* within(caller, automation.accessMode, `${doing} ${automation.name}, which`);
+      return automation;
+    });
+
+  yield* Command.handle(Create, (input, caller) =>
+    Effect.gen(function* () {
+      yield* within(caller, input.accessMode, "This automation");
+      yield* onThisMachine(input.machine);
+      yield* freshContext(input.threadMode);
+      yield* projectExists(input.projectId);
+      const automation = yield* (yield* engine)
+        .create(
+          {
+            name: input.name,
+            enabled: input.enabled ?? true,
+            triggers: input.triggers,
+            prompt: input.prompt,
+            projectId: input.projectId,
+            machine: options.machine,
+            modelSelection: input.modelSelection,
+            accessMode: input.accessMode,
+            workspace: input.workspace ?? "worktree",
+            threadMode: input.threadMode ?? "new",
+            missedGraceMinutes: input.missedGraceMinutes ?? DEFAULT_GRACE_MINUTES,
+          },
+          {
+            who: caller.who ?? "person",
+            ...(caller.thread === undefined ? {} : { thread: caller.thread }),
+          },
+        )
+        .pipe(Effect.mapError(explain));
+      return { automation };
+    }),
+  );
+
+  yield* Command.handle(Update, ({ automationId, ...change }, caller) =>
+    Effect.gen(function* () {
+      yield* existing(caller, automationId, "Changing");
+      if (change.accessMode !== undefined) yield* within(caller, change.accessMode, "The change");
+      yield* freshContext(change.threadMode);
+      yield* projectExists(change.projectId);
+      const automation = yield* (yield* engine)
+        .update(automationId, change)
+        .pipe(Effect.mapError(explain));
+      return { automation };
+    }),
+  );
+
+  yield* Command.handle(SetEnabled, ({ automationId, enabled }, caller) =>
+    Effect.gen(function* () {
+      yield* existing(caller, automationId, enabled ? "Turning on" : "Turning off");
+      const automation = yield* (yield* engine)
+        .update(automationId, { enabled })
+        .pipe(Effect.mapError(explain));
+      return { automation };
+    }),
+  );
+
+  yield* Command.handle(Remove, ({ automationId }, caller) =>
+    Effect.gen(function* () {
+      yield* existing(caller, automationId, "Deleting");
+      yield* (yield* engine).remove(automationId).pipe(Effect.mapError(explain));
+      return { removed: true };
+    }),
+  );
+
+  yield* Command.handle(List, () =>
+    Effect.map(
+      Effect.flatMap(engine, (ready) => ready.list),
+      (automations) => ({ automations }),
+    ),
+  );
+
+  yield* Command.handle(Get, ({ automationId }) =>
+    Effect.flatMap(engine, (ready) => ready.get(automationId)).pipe(
+      Effect.map((automation) => ({ automation })),
+      Effect.mapError(explain),
+    ),
+  );
+
+  yield* Command.handle(RunNow, ({ automationId }, caller) =>
+    Effect.gen(function* () {
+      yield* existing(caller, automationId, "Running");
+      const run = yield* (yield* engine).runNow(automationId).pipe(Effect.mapError(explain));
+      return { run };
+    }),
+  );
+
+  yield* Command.handle(Runs, ({ automationId, limit }) =>
+    Effect.gen(function* () {
+      const ready = yield* engine;
+      yield* Effect.mapError(ready.get(automationId), explain);
+      return { runs: yield* ready.runs(automationId, limit ?? 20) };
+    }),
+  );
+
+  yield* Command.handle(Triggers, () =>
+    Effect.map(options.kinds, (kinds) => ({ kinds: kinds.map((kind) => kind.descriptor) })),
+  );
+
+  yield* Stream.handle(All, (_input, { after }) =>
+    EffectStream.unwrap(
+      Effect.gen(function* () {
+        yield* engine;
+        const stored = yield* Store.collection(Engine.Automations);
+        return stored.watch(after === undefined ? {} : { after });
+      }),
+    ),
+  );
+});
