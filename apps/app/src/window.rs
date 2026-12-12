@@ -1024,6 +1024,11 @@ mod tests {
                     right("sidebar-rows"),
                     "{layout}: the titlebar's last button ends off the rows' edge"
                 );
+                prop_assert_eq!(
+                    right("inbox-count"),
+                    right("sidebar-rows"),
+                    "{layout}: the Inbox count ends off the rows' edge"
+                );
                 let buttons: Vec<_> = surfaces.iter().filter(|e| e.role == "button").collect();
                 for a in &buttons {
                     for b in &buttons {

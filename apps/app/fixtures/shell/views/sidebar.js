@@ -496,7 +496,7 @@ function render(snapshot, layout, selection, select, sidebarHeight, reducedMotio
                   grow: 1,
                   color: selection === name ? "text-strong" : "text-weak",
                 }),
-                name === "Inbox" ? badge(3) : null,
+                name === "Inbox" ? row({ key: "inbox-count", mr: -10 }, [badge(3)]) : null,
               ],
               { height: 30, top: 0 },
             ),
