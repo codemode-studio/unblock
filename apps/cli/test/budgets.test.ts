@@ -54,6 +54,7 @@ const CEILINGS = {
   "command.list with input schemas": { bytes: 48_400 },
   "threads.search of a common word": { bytes: 9_000 },
   "threads.queue of long messages": { bytes: 45_000 },
+  "threads.queue of one long message": { bytes: 16_500 },
 } satisfies Record<string, Measured>;
 
 type Scenario = keyof typeof CEILINGS;
@@ -454,11 +455,18 @@ describe("what the kernel sends stays within its budget", () => {
           );
         }
         const queued = yield* invokeRaw("threads.queue", { threadId });
+        const { runId } = yield* invoke(
+          "threads.send",
+          { threadId, text: "x".repeat(20_000), mode: "queue" },
+          Sent,
+        );
+        const one = yield* invokeRaw("threads.queue", { threadId, runId });
         yield* invoke("threads.interrupt", { threadId, holdQueue: true }, Schema.Unknown);
         yield* invoke("threads.wait", { threadId, timeoutSeconds: 60 }, Schema.Unknown);
         return [
           ...violations("threads.search of a common word", { bytes: bytesOf(found) }),
           ...violations("threads.queue of long messages", { bytes: bytesOf(queued) }),
+          ...violations("threads.queue of one long message", { bytes: bytesOf(one) }),
         ];
       }),
     );

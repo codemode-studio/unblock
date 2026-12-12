@@ -651,7 +651,7 @@ export const runOnKernel = async (context: Context) => {
                       bytes[key] = bytesOf(done.value);
                     }),
                   ),
-                  Effect.ignore,
+                  Effect.catchTag("CommandNotFound", () => Effect.void),
                 );
               for (let n = 0; n < sizes.fleetReads; n++) {
                 const snapshot = yield* elapsed(

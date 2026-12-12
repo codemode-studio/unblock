@@ -30,6 +30,7 @@ import {
 } from "./commands.ts";
 
 const LIST_TEXT_MAX_CHARS = 2_000;
+const READ_TEXT_MAX_CHARS = 16_000;
 const DEFAULT_LIMIT = 20;
 
 const QueuedMessage = Schema.Struct({
@@ -45,7 +46,7 @@ const QueuedMessage = Schema.Struct({
 
 const Queue = Command.make("threads.queue", {
   title: "Read a thread's queue",
-  description: `The messages waiting for the running run to end, in the order they will be sent, and whether the queue is paused (after a stop that held it, or a failure); threads.startQueued resumes it. Texts are cut at ${LIST_TEXT_MAX_CHARS} characters unless runId names one message. Page with cursor. Omit threadId for this thread.`,
+  description: `The messages waiting for the running run to end, in the order they will be sent, and whether the queue is paused (after a stop that held it, or a failure); threads.startQueued resumes it. Texts are cut at ${LIST_TEXT_MAX_CHARS} characters, or at ${READ_TEXT_MAX_CHARS} when runId names one message. Page with cursor. Omit threadId for this thread.`,
   access: "read",
   expose: ["palette", "cli", "agent"],
   acceptsLinks: true,
@@ -195,7 +196,7 @@ export const register = Effect.fnUntraced(function* ({
             `Thread ${threadId} has no queued message ${input.runId}; threads.queue lists them.`,
           );
         }
-        return { threadId, paused, messages: [entry(run, Infinity)], nextCursor: null };
+        return { threadId, paused, messages: [entry(run, READ_TEXT_MAX_CHARS)], nextCursor: null };
       }
       const from = input.cursor ?? 0;
       const to = from + (input.limit ?? DEFAULT_LIMIT);

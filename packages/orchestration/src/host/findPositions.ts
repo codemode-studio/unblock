@@ -62,7 +62,7 @@ export const findPositions = Effect.fn("findPositions")(function* (input: {
         snapshotSequence: input.snapshotSequence,
         sourceThreadId: found.sourceThreadId,
         sourceItemId: found.sourceItemId,
-        position: found.position,
+        position: found.item.ordinal,
         inclusive: true,
       }),
     });
