@@ -64,11 +64,19 @@ export const connect = async (url: string, authorization: string) => {
       nextId,
     );
   };
+  const call = async (name: string, input: object, extra: object = {}) => {
+    const reply = await request("tools/call", { name, arguments: input, ...extra });
+    return { text: reply.result?.content?.[0]?.text ?? "", isError: reply.result?.isError };
+  };
   return {
     tools: async () => ((await request("tools/list")).result?.tools ?? []).map((tool) => tool.name),
-    call: async (name: string, input: object, extra: object = {}) => {
-      const reply = await request("tools/call", { name, arguments: input, ...extra });
-      return { text: reply.result?.content?.[0]?.text ?? "", isError: reply.result?.isError };
+    call,
+    found: async (query: string) => {
+      const { text, isError } = await call("searchTools", { query });
+      if (isError === true) throw new Error(text);
+      return (JSON.parse(text) as { tools: ReadonlyArray<{ name: string }> }).tools.map(
+        (tool) => tool.name,
+      );
     },
   };
 };

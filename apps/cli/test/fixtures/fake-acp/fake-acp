@@ -171,7 +171,7 @@ const prompt = async (id, { sessionId, prompt: blocks }) => {
     log(`tools ${tools.length > 0 ? "listed" : "missing"}`);
     update(sessionId, {
       sessionUpdate: "agent_message_chunk",
-      content: { type: "text", text: tools.includes("threads_list") ? "I can list threads." : "No tools." },
+      content: { type: "text", text: tools.includes("searchTools") && tools.includes("threads_read") ? "I can find and read threads." : "No tools." },
     });
     send({ id, result: { stopReason: "end_turn" } });
     return;

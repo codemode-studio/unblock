@@ -8,7 +8,7 @@ import type { McpToolExposureMode } from "./mcpSession.ts";
 export const unblockOrchestrationSections = (): ReadonlyArray<string> => [
   `## Unblock
 
-You are working in a thread of Unblock, an app for working with coding agents. The \`un\` MCP server in this session is this thread's connection to the app: its tools are the app's commands, and each call acts as this thread's agent, within what the thread's access mode allows. A refused call says why. Ordinary coding tasks need none of them.`,
+You are working in a thread of Unblock, an app for working with coding agents. The \`un\` MCP server in this session is this thread's connection to the app: its tools are the app's commands, and each call acts as this thread's agent, within what the thread's access mode allows. Find the commands it doesn't list with \`searchTools\` and run them with \`callTool\`. A refused call says why. Ordinary coding tasks need none of them.`,
 ];
 
 export const UNBLOCK_ORCHESTRATION_INSTRUCTIONS = `
@@ -41,9 +41,6 @@ export const UNBLOCK_DEVICE_TOOL_INSTRUCTIONS = deviceToolInstructions("");
 export const UNBLOCK_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH = deviceToolInstructions(
   ` Load them with ToolSearch \`select:${UNBLOCK_DEVICE_TOOLS.map((tool) => `mcp__un__${tool}`).join(",")}\`.`,
 );
-
-const UNBLOCK_ACP_DEFERRED_PROXY_INSTRUCTIONS =
-  "Deferred Unblock tools: only core orchestration tools, `tool_search`, and `tool_call` are declared directly. For any Unblock tool not declared directly (including `delegate_task` if omitted, or optional tools like `preview_*`, `device_*`, `html_preview`, `html_render`, `un_thread_*`, `un_project_*`, `un_worktree_*`, pull requests, `schedule_task`, `request_secret`, etc.), call `tool_search` to get its schema and `tool_call({ name, arguments })` to run it.";
 
 // ACP only: some ACP agents accept the injected MCP server but never expose
 // its tools, so they need the terminal transport other harnesses never use.
@@ -91,9 +88,6 @@ export function unblockAcpPromptWithInstructions(input: {
           ...(input.state.hasBrowserTools ? [UNBLOCK_BROWSER_TOOL_INSTRUCTIONS.trim()] : []),
           ...(input.state.hasDeviceTools ? [UNBLOCK_DEVICE_TOOL_INSTRUCTIONS] : []),
           UNBLOCK_ORCHESTRATION_INSTRUCTIONS.trim(),
-          ...(input.state.toolExposure === "deferred-proxy"
-            ? [UNBLOCK_ACP_DEFERRED_PROXY_INSTRUCTIONS]
-            : []),
           UNBLOCK_ACP_MCP_FALLBACK_INSTRUCTIONS,
         ]
       : []),

@@ -121,12 +121,5 @@ describe("Unblock device instructions", () => {
       "Again.",
     );
     assert.notInclude(unblockAcpPromptWithInstructions({ prompt: "Hi.", state }), "## Unblock devices");
-    const withProxy = unblockAcpPromptWithInstructions({
-      prompt: "Render a chart.",
-      state: { ...state, toolExposure: "deferred-proxy" },
-    });
-    assert.include(withProxy, "including `delegate_task`");
-    assert.include(withProxy, "tool_call({ name, arguments })");
-    assert.notInclude(unblockAcpPromptWithInstructions({ prompt: "Hi.", state }), "tool_call(");
   });
 });

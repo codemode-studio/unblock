@@ -1139,7 +1139,8 @@ describe("work from a link", () => {
           const agent = yield* Effect.promise(() =>
             connect(turn.mcp?.url ?? "", turn.mcp?.authorization ?? ""),
           );
-          const tools = yield* Effect.promise(() => agent.tools());
+          const threadsFound = yield* Effect.promise(() => agent.found("threads_list"));
+          const machinesFound = yield* Effect.promise(() => agent.found("machines"));
           const call = (name: string, input: object) =>
             Effect.promise(() => agent.call(name, input));
           const status = yield* call("machines_status", {});
@@ -1170,8 +1171,8 @@ describe("work from a link", () => {
             person,
             started,
             tools: {
-              threads: tools.includes("threads_list"),
-              machines: tools.filter((name) => name.startsWith("machines_")),
+              threads: threadsFound.includes("threads_list"),
+              machines: machinesFound.filter((name) => name.startsWith("machines_")),
             },
             status,
             read: readThread(read),
@@ -1222,7 +1223,10 @@ describe("work from a link", () => {
             }),
           );
           const before = yield* create;
-          const tools = yield* Effect.promise(() => agent.tools());
+          const found = yield* Effect.forEach(
+            ["threads_respond", "threads_rollback", "threads_delete"],
+            (name) => Effect.promise(() => agent.found(name)),
+          );
           const atAuto = yield* Effect.promise(() =>
             agent.call("threads_create", {
               folder: NodePath.join(home, "missing"),
@@ -1245,9 +1249,11 @@ describe("work from a link", () => {
           yield* complete(turn.turn);
           return {
             before,
-            destructiveTools: tools.filter((name) =>
-              ["threads_respond", "threads_rollback", "threads_delete"].includes(name),
-            ),
+            destructiveTools: found
+              .flat()
+              .filter((name) =>
+                ["threads_respond", "threads_rollback", "threads_delete"].includes(name),
+              ),
             atAuto,
             respond,
             narrowed,

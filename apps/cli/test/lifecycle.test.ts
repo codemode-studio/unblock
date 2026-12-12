@@ -633,7 +633,13 @@ export default Extension.make({
       }).pipe(Effect.scoped),
     );
     const mcp = await overMcp(a, async (request) => {
-      const listed = (await request("tools/list")) as { tools: ReadonlyArray<{ name: string }> };
+      const found = (await request("tools/call", {
+        name: "searchTools",
+        arguments: { query: "kernel_stop" },
+      })) as { content: ReadonlyArray<{ text: string }> };
+      const listed = JSON.parse(found.content[0]?.text ?? "") as {
+        tools: ReadonlyArray<{ name: string }>;
+      };
       const called = (await request("tools/call", { name: "kernel_stop", arguments: {} })) as
         | { isError?: boolean }
         | undefined;

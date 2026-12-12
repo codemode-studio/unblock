@@ -766,7 +766,10 @@ describe("links between kernels", () => {
       );
 
       const here = await agentOn(a, "full-access");
-      const tools = await here.agent.tools();
+      const found = [
+        ...(await here.agent.found("machines_link")),
+        ...(await here.agent.found("machines_unlink")),
+      ];
       const agentLinkCode = await here.agent.call("machines_pair", {
         kind: "link",
         level: "read-only",
@@ -807,7 +810,7 @@ describe("links between kernels", () => {
         intoConnect: [intoConnect.code, intoConnect.stderr],
         intoLink: [intoLink.code, intoLink.stderr],
         kinds,
-        tools: tools.filter((name) => name === "machines_link" || name === "machines_unlink"),
+        tools: found.filter((name) => name === "machines_link" || name === "machines_unlink"),
         agentLinkCode,
         paired: paired.code,
         agentDevice: agentDevice.stderr,

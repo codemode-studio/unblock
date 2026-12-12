@@ -353,7 +353,7 @@ describe("ACP agents", () => {
         answers: [
           "Fake ACP opencode answered.",
           "Wrote fake.txt.",
-          "I can list threads.",
+          "I can find and read threads.",
           "Working on it",
         ],
         permission: ["permission allowed"],

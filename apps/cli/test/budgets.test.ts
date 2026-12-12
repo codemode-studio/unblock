@@ -22,7 +22,7 @@ import { socketPaths } from "../src/paths.ts";
 import "./fakeClaude.ts";
 import "./fakeCodex.ts";
 import "./fakeTailscale.ts";
-import { post } from "./httpMcp.ts";
+import { connect, post } from "./httpMcp.ts";
 
 interface Measured {
   readonly bytes?: number;
@@ -49,9 +49,10 @@ const CEILINGS = {
   "threads.history page": { bytes: 145_200 },
   "big tool output in the lists": { bytes: 0 },
   "big tool output on the thread": { items: 24, bytes: 31_150 },
-  "agent's MCP tools": { bytes: 44_700, tools: 86 },
+  "agent's MCP tools": { bytes: 6_250, tools: 6 },
+  "agent's tool search page": { bytes: 5_390, tools: 8 },
   "kernel.hello": { bytes: 184 },
-  "command.list": { bytes: 36_500 },
+  "command.list": { bytes: 36_600 },
   "command.list with input schemas": { bytes: 69_500 },
   "threads.search of a common word": { bytes: 8_750 },
   "threads.queue of long messages": { bytes: 45_000 },
@@ -537,13 +538,23 @@ describe("what the kernel sends stays within its budget", () => {
         const threadId = yield* createIn("mcp", "Tools");
         const thread = yield* followThread(threadId);
         let tools: ReadonlyArray<unknown> = [];
+        let page: { readonly tools: ReadonlyArray<unknown> } = { tools: [] };
         yield* turnOn(thread, threadId, (next) =>
           Effect.promise(async () => {
             if (next.mcp === undefined) throw new Error("The scripted turn got no MCP endpoint.");
             tools = await toolsOf(next.mcp.url, next.mcp.authorization);
+            const agent = await connect(next.mcp.url, next.mcp.authorization);
+            const found = await agent.call("searchTools", { query: "thread" });
+            page = JSON.parse(found.text) as typeof page;
           }),
         );
-        return violations("agent's MCP tools", { bytes: bytesOf(tools), tools: tools.length });
+        return [
+          ...violations("agent's MCP tools", { bytes: bytesOf(tools), tools: tools.length }),
+          ...violations("agent's tool search page", {
+            bytes: bytesOf(page),
+            tools: page.tools.length,
+          }),
+        ];
       }),
     );
     expect(result).toEqual([]);

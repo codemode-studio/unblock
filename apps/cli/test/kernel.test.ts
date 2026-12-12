@@ -239,6 +239,7 @@ export default Extension.make({
             output: Schema.String,
             access,
             expose: ["cli", "agent"],
+            listedToAgents: access === "read",
           }),
           () => Effect.succeed(access),
         ),
@@ -1305,6 +1306,18 @@ describe("un mcp", () => {
       });
       const admin = await mcp.request("tools/call", { name: "access_admin", arguments: {} });
       const hidden = await mcp.request("tools/call", { name: "access_hidden", arguments: {} });
+      const viaCall = async (name: string) =>
+        (await mcp.request("tools/call", { name: "callTool", arguments: { name, arguments: {} } }))
+          .result;
+      const search = async (query: string) =>
+        JSON.parse(
+          (await mcp.request("tools/call", { name: "searchTools", arguments: { query } })).result
+            ?.content?.[0]?.text ?? "{}",
+        ) as { tools: ReadonlyArray<{ name: string; needs?: string; inputSchema?: unknown }> };
+      const found = await search("access");
+      const foundHidden = await search("access_hidden");
+      const adminViaCall = await viaCall("access_admin");
+      const hiddenViaCall = await viaCall("access_hidden");
 
       const toolsOnceChanged = (): Promise<Array<string>> =>
         mcp
@@ -1324,6 +1337,7 @@ const Ping = Command.make("extra.ping", {
   output: Schema.String,
   access: "read",
   expose: ["agent"],
+  listedToAgents: true,
 });
 
 export default Extension.make({ activate: Command.handle(Ping, () => Effect.succeed("pong")) });
@@ -1351,20 +1365,23 @@ export default Extension.make({ activate: Command.handle(Ping, () => Effect.succ
         })(),
         unknownTheme: unknownTheme.result,
         admin: admin.result,
+        unlisted: ["access_write", "themes_list"].filter((name) => listed.includes(name)),
         hiddenListed: listed.includes("access_hidden"),
         hidden: { result: hidden.result, error: hidden.error },
+        found: found.tools.slice(0, 4).map(({ name, needs, inputSchema }) => ({
+          name,
+          needs,
+          schema: inputSchema !== undefined,
+        })),
+        foundHidden: foundHidden.tools.map(({ name }) => name).includes("access_hidden"),
+        adminViaCall,
+        hiddenViaCall,
         added: afterChange.filter((name) => !listed.includes(name)),
       }).toEqual({
         server: "un",
         listChanged: true,
-        listed: expect.arrayContaining([
-          "access_admin",
-          "access_destructive",
-          "access_read",
-          "access_write",
-          "themes_list",
-          "themes_resolve",
-        ]),
+        listed: expect.arrayContaining(["access_read", "callTool", "searchTools"]),
+        unlisted: [],
         themes: ["themes.dark"],
         resolved: { appearance: "light", tokens: ThemeToken.literals.length, textMuted: "#AEAEAE" },
         unknownTheme: {
@@ -1387,6 +1404,28 @@ export default Extension.make({ activate: Command.handle(Ping, () => Effect.succ
         },
         hiddenListed: false,
         hidden: { result: undefined, error: expect.anything() },
+        found: [
+          { name: "access_admin", needs: "full-access", schema: true },
+          { name: "access_destructive", needs: "auto", schema: true },
+          { name: "access_read", needs: undefined, schema: true },
+          { name: "access_write", needs: "auto-accept-edits", schema: true },
+        ],
+        foundHidden: false,
+        adminViaCall: {
+          content: [
+            {
+              type: "text",
+              text: "access.admin needs the full-access level; this caller has read-only.",
+            },
+          ],
+          isError: true,
+        },
+        hiddenViaCall: {
+          content: [
+            { type: "text", text: "No tool named access_hidden. Find one with searchTools." },
+          ],
+          isError: true,
+        },
         added: ["extra_ping"],
       });
     } finally {
@@ -1487,6 +1526,9 @@ describe("MCP over HTTP", () => {
     const tools = await agent.tools();
     const read = await agent.call("access_read", {});
     const write = await agent.call("access_write", {});
+    const writeViaCall = await agent.call("callTool", { name: "access_write", arguments: {} });
+    const hiddenFound = await agent.found("access hidden");
+    const hiddenViaCall = await agent.call("callTool", { name: "access_hidden" });
     const raised = await agent.call(
       "access_write",
       { caller: { who: "person", level: "full-access" } },
@@ -1521,16 +1563,28 @@ describe("MCP over HTTP", () => {
       tools: tools.filter((name) => name.startsWith("access_")).toSorted(),
       read,
       write,
+      writeViaCall,
+      hiddenFound: hiddenFound.includes("access_hidden"),
+      hiddenViaCall,
       raised,
       refusedWithout: refusedWithout._tag === "CommandFailed" ? refusedWithout.reason : "",
       before,
       revoked,
     }).toEqual({
       url: "127.0.0.1",
-      tools: ["access_admin", "access_destructive", "access_read", "access_write"],
+      tools: ["access_read"],
       read: { text: '"read"', isError: false },
       write: {
         text: "access.write needs the auto-accept-edits level; this caller has read-only.",
+        isError: true,
+      },
+      writeViaCall: {
+        text: "access.write needs the auto-accept-edits level; this caller has read-only.",
+        isError: true,
+      },
+      hiddenFound: false,
+      hiddenViaCall: {
+        text: "No tool named access_hidden. Find one with searchTools.",
         isError: true,
       },
       raised: {
@@ -1567,8 +1621,12 @@ const agent = async (level: string) => {
       if (isError === true) throw new Error(`${name}: ${text}`);
       return JSON.parse(text) as A;
     },
-    tools: async () =>
-      ((await mcp.request("tools/list")).result?.tools ?? []).map((tool) => tool.name),
+    found: async (query: string) =>
+      (
+        JSON.parse((await call("searchTools", { query })).text) as {
+          tools: ReadonlyArray<{ name: string }>;
+        }
+      ).tools.map((tool) => tool.name),
   };
 };
 
@@ -1649,7 +1707,7 @@ describe("the extensions extension", () => {
       const recorded = await weather.use<{ diff: string }>("extensions_diff", {
         change: change.id,
       });
-      const toolsWhileLive = await weather.tools();
+      const toolsWhileLive = await weather.found("weather forecast");
       const forecast = await weather.use("weather_forecast", { city: "Lisbon" });
 
       const cards = await run(
@@ -1679,7 +1737,9 @@ describe("the extensions extension", () => {
         toolWhileLive: toolsWhileLive.includes("weather_forecast"),
         cards,
         undone: undone.id,
-        toolsAfterUndo: (await weather.tools()).filter((name) => name.startsWith("weather_")),
+        toolsAfterUndo: (await weather.found("weather forecast")).filter((name) =>
+          name.startsWith("weather_"),
+        ),
         listedAfterUndo: listed.some(({ id }) => id === "weather"),
         folderAfterUndo: NodeFS.existsSync(created.path),
         log: gitLog(),

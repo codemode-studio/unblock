@@ -392,7 +392,9 @@ describe("receiving a moved thread", () => {
           const agent = yield* Effect.promise(() =>
             connect(turn.mcp?.url ?? "", turn.mcp?.authorization ?? ""),
           );
-          const tools = yield* Effect.promise(() => agent.tools());
+          const found = yield* Effect.forEach(receiving, (id) =>
+            Effect.promise(() => agent.found(id.replace(".", "_"))),
+          );
           const chunk = yield* Effect.promise(() =>
             agent.call("threads_uploadChunk", {
               uploadId: begun.uploadId,
@@ -405,7 +407,7 @@ describe("receiving a moved thread", () => {
             local,
             relayed,
             lower,
-            offered: tools.filter((name) => receiving.includes(name.replace("_", "."))),
+            offered: found.flat().filter((name) => receiving.includes(name.replace("_", "."))),
             chunk: chunk.isError === true || chunk.text === "",
             untouched: (yield* link.call<State>("threads.uploadBegin", begin)).missing,
           };
@@ -654,7 +656,7 @@ describe("receiving a moved thread", () => {
           const agent = yield* Effect.promise(() =>
             connect(turn.mcp?.url ?? "", turn.mcp?.authorization ?? ""),
           );
-          const tools = yield* Effect.promise(() => agent.tools());
+          const found = yield* Effect.promise(() => agent.found("threads_adopt"));
           yield* complete(turn.turn);
           const { threadId: local } = yield* invoke<{ threadId: string }>("threads.create", {
             folder: listed,
@@ -663,7 +665,7 @@ describe("receiving a moved thread", () => {
           });
           return {
             fromLink: yield* why(link.call("threads.adopt", { threadId: imported.threadId })),
-            offered: tools.includes("threads_adopt"),
+            offered: found.includes("threads_adopt"),
             notMoved: yield* why(invoke("threads.adopt", { threadId: local })),
             adopted: yield* invoke("threads.adopt", { threadId: imported.threadId }),
             twice: yield* invoke("threads.adopt", { threadId: imported.threadId }),
