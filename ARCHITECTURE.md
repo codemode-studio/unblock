@@ -964,9 +964,9 @@ upstream's `runtimeLayer.ts`. At shutdown it prepares the continuation of
 runs in flight, as upstream's startup module does, and it prunes the outbox.
 It runs upstream's continuation worker over one queue it gives the adapters
 and the orchestrator, so a background task or a delegated task that ends
-wakes its thread with a run. Upstream's production layer also runs
-`WorktreeBranchSync`, `UsageLimitRecoveryWorker`, scheduled tasks, workflows,
-guest shares and resource cleanup; none of them is ported.
+wakes its thread with a run. Upstream's production layer also runs guest
+shares and the workers listed under **Not there yet**; none of them is
+ported.
 
 **What is proven.** A test drives the ported orchestrator on a freshly
 migrated database with a scripted provider: a message starts a run that
@@ -1235,8 +1235,7 @@ Upstream's own tests for the ported files run beside it.
   whether it runs, whether an account is signed in, and the models it lists,
   with the bundled manifest's Codex models when it cannot be asked. It writes
   text with upstream's `CodexTextGeneration` (`codex exec`). Managed ChatGPT
-  accounts, sign-in started from Unblock and installing Codex are not
-  ported. The adapter, the probe and the text writer load from
+  accounts are not ported. The adapter, the probe and the text writer load from
   `src/runtime.ts` the first time one is needed, so the kernel starts
   without them, and each agent extension waits for the SDK's
   `Extensions.started` before its first probe.
@@ -1280,23 +1279,40 @@ session resumed with its context, and a thread's agent called `threads_list`
 on the kernel's MCP server and found its own thread. Upstream's recorded Claude transcripts
 replay too: 39 of 40 cases pass.
 
-**Not there yet in step 3:**
+**Not there yet:**
 
 - A thread's agent calls our commands, but the upstream tools its
   instructions used to name (delegation, schedules, pull-request links, the
   preview browser) are not served.
-- Git status, pull requests, setup scripts, generated branch names, task
-  folders, a sweeper that removes unused worktrees on its own, and the
-  copy-on-write worktree cache.
+- Setup scripts, generated branch names, task folders, a sweeper that removes
+  unused worktrees on its own, and the copy-on-write worktree cache.
 - An agent whose extension loads after `threads` misses the recovery of
   runs interrupted by a restart.
-- A live Codex turn and a live ACP agent: Codex runs only against recorded
-  transcripts and a fake `codex`, ACP agents against recorded transcripts
-  and a fake ACP agent.
-- Agents upstream drives without ACP: Antigravity (its own ACP dialect,
-  sign-in and usage reader), Cursor (the Cursor Agent SDK in a worker),
-  OpenCode's server protocol (OpenCode runs here over ACP instead), Pi (its
-  RPC mode) and Muse (its SDK).
+- Upstream workers the host does not run: `WorktreeBranchSync`,
+  `UsageLimitRecoveryWorker`, scheduled tasks, workflows and
+  `ResourceCleanupService`.
+- Most of Codex live, and any ACP agent live. On 2026-12-12 one live Codex
+  turn ran through `un` on the owner's own Codex sign-in, in a scratch
+  repository: a thread created at `approval-required`, one message, a
+  streamed one-word answer, and the run completed in about 3.5 seconds.
+  Codex's tool calls, approvals, interrupts and resume have run only against
+  recorded transcripts and the fake `codex`, and ACP agents only against
+  recorded transcripts and a fake ACP agent.
+- Antigravity, Cursor, Pi and Muse have no extension, and OpenCode runs over
+  ACP rather than its own server protocol.
+- Sign-in started from Unblock, and installing an agent: each agent says
+  whether its program is installed and signed in and what to do, and the
+  user does it.
+- Attachments: a moved thread names them in the history it sends but leaves
+  their bytes behind, so the other machine's agent cannot open them, and a
+  document (docx, xlsx) reaches the agent without the extracted text
+  upstream writes beside it.
+- A thread's agent does not get the chosen code-host account's token.
+- A thread is not tied to its pull request: the orchestrator's pull request
+  service and settle rule read stand-ins that find none, so a thread does
+  not settle when its pull request merges.
+- Merging a pull request, answering its review threads, re-running its
+  checks and checking it out, and issues.
 
 ### What a client sees
 
@@ -1413,10 +1429,7 @@ from the first:
   `attachmentFinish` (images to 10 MiB, other files to 50 MiB, as upstream
   caps them), and `threads.send` takes their ids; it accepts only the
   sender's own finished uploads, claims them for the thread in its data
-  folder, and they are removed with the thread. Not built yet: a document
-  (docx, xlsx) reaches the agent without the extracted text upstream writes
-  beside it, and a move names the attachments in the history it sends but
-  leaves their bytes here, so the other machine's agent cannot open them.
+  folder, and they are removed with the thread.
   The command is acknowledged once the intent is stored, and
   a resend with the same id is answered from its receipt.
 - With no run active, it starts one. With a run active, it steers the agent if
@@ -1694,10 +1707,7 @@ branch, checked out where its thread runs; nothing accepts a link below full
 access. Agents get `read`, `find`, `create` and `checkLogs`. `github` sends
 `github.com`'s API requests to the `github.apiUrl` setting (https, or http
 only on loopback), which tests point at a fake; every Node process a test
-starts refuses `fetch` beyond loopback. Answering reviews, merging, re-running checks, checking a pull
-request out and the issues layer are not built, nor is the thread's link to
-its pull request: the orchestrator's pull request service and settle rule
-still read stand-ins that find none.
+starts refuses `fetch` beyond loopback.
 
 ### Accounts
 
@@ -1740,8 +1750,7 @@ five minutes and never stored; a saved token is read from the setting each
 time it is needed; `gh` runs without the kernel's
 `GH_*` variables, so a token in the kernel's shell is never used. When
 `connections` exists it takes over the accounts and the saved token, and
-`source-control` asks it for an account's token by name. The agent does not
-get the account's token yet.
+`source-control` asks it for an account's token by name.
 
 ## Machines
 
@@ -3336,12 +3345,15 @@ is printed as information), `kernel.status` on one connection and on a new one e
 in a folder and in a worktree, scripted turns, a burst of 2,000 text deltas
 watched on `threads.thread` and `threads.sidebar` and a paced answer of 12
 paragraphs of 8,000 characters 450 ms apart, each with what it wrote (the
-threads database and its WAL, and the assistant text events' rows and bytes,
+threads database's pages, its WAL's included, and the assistant text events' rows and bytes,
 printed as information except the paced answer's rows and bytes, which are
 gated), the first sidebar snapshot and a
 resume from it,
 `threads.list`, `threads.read` and a history page over a fleet of settled
-threads and one long one, the idle kernel's memory, CPU and event-loop delay,
+threads and one long one, the idle kernel's memory, CPU and event-loop delay
+(its window opens about 30 seconds into the kernel's life in the full profile,
+where V8's first collection after startup sometimes lands, so it reads 0% or
+about 8% CPU on the same commit),
 and `kernel.status` and `machines.call` between two kernels over the channel.
 
 Invariants we hold, each with the code that holds it:
