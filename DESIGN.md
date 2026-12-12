@@ -101,7 +101,7 @@ Inter for everything. IBM Plex Mono only for a reference, a branch, a path, a co
 | Meta                   | 12 / 16      | 400                       | `text-weak`                                                       |
 | References, code       | 12 / 16 mono | 400                       | `text-weak`                                                       |
 
-- These are the only sizes, plus 11 / 14 for a count inside a tab. Nothing is smaller than 11, except the letter on a tile, which is part of the mark and not text to read: 8 / 10 at 700 on a 14 project tile, 10 / 12 at 600 on a 22 bot avatar.
+- These are the only sizes, plus 11 / 14 for a count inside a tab. Nothing is smaller than 11, except the letter on a tile, which is part of the mark and not text to read: 10 / 12 at 700 on a project tile, 10 / 12 at 600 on a bot avatar.
 - Everything is sentence case, section labels included. No all-caps labels.
 - A title that does not fit is cut with an ellipsis on one line. It never wraps a row to two lines and never shrinks.
 
@@ -144,10 +144,13 @@ Copy the artboard "Sidebar · one line" on the Components page, then mark the op
 - **Navigation:** Inbox, Automations, Machines, each 30 high, with a count badge when it has one.
 - **Bots:** rows when expanded (a 22 avatar, the name, a status icon), a stack of avatars when collapsed. Always visible.
 - **Sections:** Active, Working, Snoozed, Settled, in that order, each with a count. Snoozed (moon) and Settled (check in a circle) collapse to one line at the bottom.
-- **A thread row** is one line, 32 high: a 14 project tile, the title, then at the right either the needs-you icon, a spinner with the run's time, or the thread's age. Grouped by project instead, a project header (tile, name, "+") lists rows that lead with the agent's icon, and there is no Working section.
-- **A project's tile** shows the first of these the project has: the icon its owner picked in the icon picker (a monogram on a color, an emoji with no fill, or an icon in a color), the icon discovered in its repository, a monogram of its name. A tile shows one glyph: the first of the monogram, whether picked or from the name. The tile is 14 square with radius 4.
+- **Every row leads with a 22-wide slot**, then a gap of 10, so titles share one line down the sidebar. A 16 navigation icon, a 20 project tile, a 22 bot avatar and a 14 agent icon each sit centered in it.
+- **How threads are grouped is a setting:** by status or by project.
+- **Grouped by status,** a thread row is one line, 32 high: its project's tile at 20, the title, then at the right either the needs-you icon, a spinner with the run's time, or the thread's age. The same tile repeating down the list is intended.
+- **Grouped by project,** each project is a row, 32 high: its tile at 22, its name, then at the right its most urgent status and how many threads it has. A project on another machine adds that machine's name after its own in `text-weaker`, and the machine icon at the right. Under the pointer the right side becomes "+" and "⋯". An open project is a faintly filled card holding its row and its threads, each thread leading with the agent's icon. Several projects can be open, and there is no Working section.
+- **A project's tile** shows the first of these the project has: the icon its owner picked in the icon picker (a monogram on a color, an emoji with no fill, or an icon in a color), the icon discovered in its repository, a monogram of its name. A tile shows one glyph: the first of the monogram, whether picked or from the name. The tile has radius 6 and a half-pixel inner ring, and an image fills it.
 - **Needs you is an icon on the row.** It is never its own section.
-- **A thread group** is a faintly filled card in the list: a header (stack icon, name, its most urgent status, count, chevron) over one-line rows. Collapsed, it is the header alone. A thread stays in its group while it works.
+- **A thread group** is a faintly filled card in the list: a header (stack icon, name, its most urgent status, count, chevron) over one-line rows. Collapsed, it is the header alone. A thread stays in its group while it works. Inside an open project it is its header row over its rows, with no card of its own.
 - **Hovering a row** opens a floating card: title, repository, machine, branch, worktree, model, then linked pull requests.
 - **Footer:** the spaces' avatars at the left (avatars only, even with one space; a space that needs you carries a dot), then Usage; Update at the far right. Settings lives in the spaces menu.
 
@@ -205,6 +208,7 @@ Each was tried and rejected. When a design reaches for one, rework the part so i
 - A thread row of two or three lines.
 - A "Needs you" or "Recent" section in the sidebar.
 - A search input, a machine list, a settings gear or dividers in the sidebar.
+- A rail of project icons beside the thread list.
 - A bare pencil as the new-thread icon.
 - The space switcher in the titlebar, or a space's name beside its avatar.
 - Thread groups drawn as a tree or as lineage.
