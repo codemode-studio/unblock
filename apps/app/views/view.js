@@ -98,23 +98,23 @@ function button({ key, title, symbol, primary = false, selected = false, onPress
   );
 }
 
-function iconButton({ key, title, symbol, onPress }) {
+function iconButton({ key, title, symbol, onPress, color = "icon-weak", size = 28 }) {
   return ui.row(
     {
       key,
       role: "button",
       label: title,
       onPress,
-      w: 28,
-      h: 28,
+      w: size,
+      h: size,
       center: true,
       shrink: false,
-      radius: radius.lg,
+      radius: size < 28 ? radius.md : radius.lg,
       hover: "surface-hover",
       press: "surface-press",
       hoverTransition: "instant",
     },
-    [icon(symbol, "icon-weak")],
+    [icon(symbol, color, size < 28 ? 14 : 16)],
   );
 }
 

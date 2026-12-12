@@ -21,10 +21,15 @@ impl Window {
         let theme = Theme::fixture();
         let rows = Rc::new(View::load(
             "threads",
-            Sources::single(include_str!("../fixtures/threads/views/row.js")).with(
-                "preview.js",
-                include_str!("../fixtures/threads/views/preview.js"),
-            ),
+            Sources::single(include_str!("../fixtures/threads/views/row.js"))
+                .with(
+                    "preview.js",
+                    include_str!("../fixtures/threads/views/preview.js"),
+                )
+                .with(
+                    "header.js",
+                    include_str!("../fixtures/threads/views/header.js"),
+                ),
             theme,
             None,
         ));
@@ -48,6 +53,7 @@ impl Window {
                 Some("sidebar.thread-row") => {
                     Ok(renderer.draw("render", key, &[input, providers.clone()]))
                 }
+                Some("thread.header") => Ok(renderer.draw("header", key, &[input])),
                 Some("sidebar.thread-preview") => {
                     Ok(renderer.draw("preview", key, &[input, machine.clone(), providers.clone()]))
                 }
@@ -334,6 +340,19 @@ mod tests {
                         e.rect
                     );
                 }
+                let page = elements.iter().find(|e| key(e, "page")).unwrap();
+                let header = elements.iter().find(|e| key(e, "page-header")).unwrap();
+                let in_header = format!("{}/", header.path);
+                for e in elements.iter().filter(|e| e.path.starts_with(&in_header)) {
+                    prop_assert!(
+                        e.rect[0] >= page.rect[0]
+                            && e.rect[0] + e.rect[2] <= page.rect[0] + page.rect[2],
+                        "{layout}: {} spans {:?}, outside the page {:?}",
+                        e.path,
+                        e.rect,
+                        page.rect
+                    );
+                }
                 let tiles = elements.iter().filter(|e| {
                     e.path.starts_with(&inside)
                         && e.role != "icon"
@@ -360,6 +379,7 @@ mod tests {
                     .iter()
                     .filter(|e| {
                         e.role == "button"
+                            && e.path.starts_with(&inside)
                             && e.key
                                 .as_deref()
                                 .is_some_and(|k| k.starts_with("thread-") || k.contains("-group-"))
