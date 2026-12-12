@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/vcs/GitVcsDriver.ts
-// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
 import * as NodeBuffer from "node:buffer";
@@ -2756,33 +2756,34 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
 
     listAuthoredPaths: Effect.fn("GitVcsDriver.checkpoints.listAuthoredPaths")(function* (input) {
       const operation = "GitVcsDriver.checkpoints.listAuthoredPaths";
-      const { turnStart, to, capturedAt, startHead, endHead } =
-        input.range === undefined
-          ? yield* Effect.gen(function* () {
-              const turnStart = yield* resolveTurnStart(input);
-              const heads = yield* execute({
-                operation,
-                cwd: input.cwd,
-                args: [
-                  "log",
-                  "--no-walk=unsorted",
-                  "--format=%ct %P",
-                  `${turnStart}^{commit}`,
-                  `${input.toCheckpointRef}^{commit}`,
-                ],
-              });
-              const [fromLine = "", toLine = ""] = heads.stdout.trimEnd().split("\n");
-              const [capturedAt = "", startHead = ""] = fromLine.split(" ");
-              const [, endHead = ""] = toLine.split(" ");
-              return { turnStart, to: input.toCheckpointRef, capturedAt, startHead, endHead };
-            })
-          : {
-              turnStart: input.range.from,
-              to: input.range.to,
-              capturedAt: input.range.fromCapturedAt,
-              startHead: input.range.startHead,
-              endHead: input.range.endHead,
-            };
+      let range;
+      if (input.range === undefined) {
+        const turnStart = yield* resolveTurnStart(input);
+        const heads = yield* execute({
+          operation,
+          cwd: input.cwd,
+          args: [
+            "log",
+            "--no-walk=unsorted",
+            "--format=%ct %P",
+            `${turnStart}^{commit}`,
+            `${input.toCheckpointRef}^{commit}`,
+          ],
+        });
+        const [fromLine = "", toLine = ""] = heads.stdout.trimEnd().split("\n");
+        const [capturedAt = "", startHead = ""] = fromLine.split(" ");
+        const [, endHead = ""] = toLine.split(" ");
+        range = { turnStart, to: input.toCheckpointRef, capturedAt, startHead, endHead };
+      } else {
+        range = {
+          turnStart: input.range.from,
+          to: input.range.to,
+          capturedAt: input.range.fromCapturedAt,
+          startHead: input.range.startHead,
+          endHead: input.range.endHead,
+        };
+      }
+      const { turnStart, to, capturedAt, startHead, endHead } = range;
       if (startHead === "" || endHead === "" || startHead === endHead) {
         return null;
       }

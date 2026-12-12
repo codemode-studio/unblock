@@ -31,7 +31,7 @@
                  // What this process knew of the folder no longer holds.
                  repositoryStates.delete(target.scope.id);
                  const restored = yield* checkpointStore.restoreCheckpoint({
-@@ -949,6 +959,26 @@ export const layer: Layer.Layer<
+@@ -949,6 +959,29 @@ export const layer: Layer.Layer<
              ).pipe(Effect.catch((cause) => Effect.flip(failed(target, cause)))),
            { discard: true },
          ).pipe(
@@ -39,19 +39,22 @@
 +            Effect.forEach(
 +              snapshots,
 +              (snapshot) =>
-+                Effect.gen(function* () {
-+                  const beforeRollback = beforeRollbackRefs.get(snapshot.checkpointRef);
-+                  if (beforeRollback === undefined) return;
-+                  yield* checkpointStore.deleteCheckpointRefs({
-+                    cwd: snapshot.cwd,
-+                    checkpointRefs: [beforeRollback],
-+                  });
-+                  yield* checkpointStore.copyCheckpointRef({
-+                    cwd: snapshot.cwd,
-+                    fromCheckpointRef: snapshot.checkpointRef,
-+                    toCheckpointRef: beforeRollback,
-+                  });
-+                }).pipe(Effect.ignore({ log: true })),
++                withWorkspaceLock(
++                  snapshot.cwd,
++                  Effect.gen(function* () {
++                    const beforeRollback = beforeRollbackRefs.get(snapshot.checkpointRef);
++                    if (beforeRollback === undefined) return;
++                    yield* checkpointStore.deleteCheckpointRefs({
++                      cwd: snapshot.cwd,
++                      checkpointRefs: [beforeRollback],
++                    });
++                    yield* checkpointStore.copyCheckpointRef({
++                      cwd: snapshot.cwd,
++                      fromCheckpointRef: snapshot.checkpointRef,
++                      toCheckpointRef: beforeRollback,
++                    });
++                  }),
++                ).pipe(Effect.ignore({ log: true })),
 +              { discard: true },
 +            ),
 +          ),
