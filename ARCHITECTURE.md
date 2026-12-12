@@ -1516,8 +1516,9 @@ them as any full-access agent does, in listed folders.
   its `.git` folder (HEAD, the index, refs) and every folder Git tracks or
   would add, refreshed once the files have been quiet for 200 ms or every
   3 seconds while they never are, and from a background fetch every thirty
-  seconds, slower while nothing changes (`git.fetchInterval`, 0 turns it off), so the app shows
-  branch, changes and ahead or behind without polling the files.
+  seconds, slower while nothing changes (`git.fetchInterval`, 0 turns it
+  off), so the app shows branch, changes and ahead or behind without polling
+  the files.
 - **Checkpoints** are commits on hidden refs, taken at each turn, so a turn's
   edits can be reviewed or undone without touching the user's branch or stash.
   A checkpoint holds every file of the worktree that Git does not ignore,
@@ -2304,8 +2305,8 @@ under `threads.linkFolders`, and:
   from B's remotes with B's credentials;
 - it changes no file an agent on B declares as its configuration
   (`configPaths` in the `threads/provider` descriptor; `agent-claude`
-  declares `.claude/` and `.mcp.json`, `agent-codex` `.codex/`) and no relative `core.hooksPath`,
-  checked on the tree and on the files as checked out; a refused import
+  declares `.claude/` and `.mcp.json`, `agent-codex` `.codex/`) and no
+  relative `core.hooksPath`, checked on the tree and on the files as checked out; a refused import
   releases the thread on A with B's line. An agent's extension that declares
   no `configPaths` has nothing protected here, so every agent extension
   must declare the files that configure it;
