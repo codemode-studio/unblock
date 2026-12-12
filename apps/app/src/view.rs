@@ -31,7 +31,8 @@ fn virtual_rows() -> HostNode {
         let [list]: [El; 1] = std::mem::take(&mut args.children)
             .try_into()
             .map_err(|_| "Expected one virtual list")?;
-        let mut list = list.virtual_overscan(0.35, 0.15);
+        let overscan = if args.flag("revealing") { 1.15 } else { 0.35 };
+        let mut list = list.virtual_overscan(overscan, 0.15);
         if let Some(query) = args.string("navigate").map(str::to_owned) {
             list = list
                 .role("list")
@@ -63,7 +64,7 @@ fn virtual_rows() -> HostNode {
                 })
         })
     })
-    .props(|p| matches!(p, "navigate" | "switching"))
+    .props(|p| matches!(p, "navigate" | "switching" | "revealing"))
 }
 
 fn fold() -> HostNode {
