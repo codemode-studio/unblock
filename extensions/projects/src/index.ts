@@ -12,10 +12,13 @@ import {
   ThreadEnvMode,
   TrimmedNonEmptyString,
 } from "@unblock/orchestration-contracts";
+import type { Caller } from "@unblock/contracts/caller";
+import * as Folders from "@unblock/extension-git/Folders";
 import { Command, Extension, ExtensionPoint } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
+import * as Files from "./files.ts";
 import * as ProjectFile from "./projectFile.ts";
 import * as Store from "./Store.ts";
 
@@ -27,7 +30,6 @@ const List = Command.make("projects.list", {
     "The projects threads work in, pinned ones first; archived ones only with archived. threads.shell streams them and each change.",
   access: "read",
   expose: ["palette", "cli"],
-  acceptsLinks: true,
   input: Schema.Struct({ archived: Schema.optional(Schema.Boolean) }),
   output: Schema.Struct({ projects: Schema.Array(OrchestrationProjectShell) }),
 });
@@ -97,6 +99,67 @@ const Remove = Command.make("projects.remove", {
   expose: ["palette", "cli"],
   input: Schema.Struct({ projectId: ProjectId }),
   output: Schema.Struct({ removed: Schema.Boolean }),
+});
+
+const Cwd = TrimmedNonEmptyString.annotate({
+  description:
+    "A project's folder or a thread's worktree, or a folder inside one, as an absolute path.",
+});
+const RelativePath = Schema.NonEmptyString.check(Schema.isMaxLength(4096)).annotate({
+  description: "A path relative to cwd.",
+});
+const Entries = Schema.Struct({ entries: Schema.Array(Files.Entry), truncated: Schema.Boolean });
+
+const ListEntries = Command.make("projects.listEntries", {
+  title: "List a folder's files",
+  description: `The files and folders in cwd, or in directoryPath inside it, folders first, up to ${Files.LIST_MAX_ENTRIES}, each marked ignored when Git ignores it.`,
+  access: "write",
+  expose: ["palette", "cli", "agent"],
+  acceptsLinks: true,
+  input: Schema.Struct({ cwd: Cwd, directoryPath: Schema.optional(RelativePath) }),
+  output: Entries,
+});
+
+const SearchEntries = Command.make("projects.searchEntries", {
+  title: "Find files",
+  description: `The files and folders in cwd whose path best matches query, best first, at most limit (default 50, up to ${Files.SEARCH_MAX_LIMIT}). Files Git ignores are left out, and the first ${Files.INDEX_MAX_ENTRIES} entries are searched.`,
+  access: "write",
+  expose: ["palette", "cli", "agent"],
+  acceptsLinks: true,
+  input: Schema.Struct({
+    cwd: Cwd,
+    query: Schema.String.check(Schema.isMaxLength(256)),
+    limit: Schema.optional(
+      Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: Files.SEARCH_MAX_LIMIT })),
+    ),
+    kind: Schema.optional(Files.EntryKind),
+  }),
+  output: Entries,
+});
+
+const ReadFile = Command.make("projects.readFile", {
+  title: "Read a file",
+  description: `A file's text, its first ${Files.READ_MAX_BYTES / 1024 / 1024} MiB with truncated when it is longer; a binary file gives only its size, with binary true.`,
+  access: "write",
+  expose: ["palette", "cli", "agent"],
+  acceptsLinks: true,
+  input: Schema.Struct({ cwd: Cwd, relativePath: RelativePath }),
+  output: Schema.Struct({
+    relativePath: Schema.String,
+    byteLength: Schema.Number,
+    binary: Schema.Boolean,
+    truncated: Schema.Boolean,
+    contents: Schema.optional(Schema.String),
+  }),
+});
+
+const WriteFile = Command.make("projects.writeFile", {
+  title: "Write a file",
+  description: "Replaces a file's text, or makes the file and the folders on the way.",
+  access: "write",
+  expose: ["palette", "cli"],
+  input: Schema.Struct({ cwd: Cwd, relativePath: RelativePath, contents: Schema.String }),
+  output: Schema.Struct({ relativePath: Schema.String }),
 });
 
 const refuse = (reason: string) => Effect.fail(new Command.Failure({ reason }));
@@ -172,6 +235,30 @@ const newFolder = (folder: string) =>
     );
     return made === "made" || made === "empty" ? target : yield* refuse(made);
   });
+
+const heldMessage = (caller: Caller, cwd: string, use: Folders.Use) =>
+  caller.thread !== undefined
+    ? `A thread's agent ${use === "read" ? "reads" : "changes"} files only in its own thread's folder, and ${cwd} is not in it.`
+    : caller.origin !== undefined
+      ? `Work from ${caller.origin.label}'s link ${use === "read" ? "reads files only in the folders of the threads it started and in threads.linkFolders" : "changes files only in the folders of the threads it started"}, and ${cwd} is not one.`
+      : `${cwd} is not a project folder or a thread's worktree. Add it with projects.add first.`;
+
+/** `cwd` as a real folder the caller may `use`, by the rule git commands follow. */
+const rootFor = (cwd: string, caller: Caller, use: Folders.Use) =>
+  Effect.gen(function* () {
+    const real = yield* realFolder(cwd);
+    const reached = yield* Folders.reachable(caller, [(yield* store).folders], use);
+    if (reached !== "any" && !reached.some((folder) => Folders.isWithin(real, folder))) {
+      return yield* refuse(heldMessage(caller, cwd, use));
+    }
+    return real;
+  });
+
+const inside = (root: string, relativePath: string) =>
+  Files.inside(root, relativePath).pipe(Effect.mapError(explain));
+
+const relativeTo = (root: string, path: string) =>
+  NodePath.relative(root, path).split(NodePath.sep).join("/");
 
 const named = (projectId: ProjectId, title: string | undefined) =>
   title === undefined
@@ -254,6 +341,38 @@ export default Extension.make({
         yield* shellOf(projectId);
         yield* (yield* store).remove(projectId).pipe(Effect.mapError(explain));
         return { removed: true };
+      }),
+    );
+    yield* Command.handle(ListEntries, ({ cwd, directoryPath }, caller) =>
+      Effect.gen(function* () {
+        const root = yield* rootFor(cwd, caller, "read");
+        const folder = directoryPath === undefined ? root : yield* inside(root, directoryPath);
+        return yield* Files.list(root, folder);
+      }),
+    );
+
+    yield* Command.handle(SearchEntries, ({ cwd, query, limit = 50, kind }, caller) =>
+      Effect.gen(function* () {
+        const root = yield* rootFor(cwd, caller, "read");
+        return yield* Files.search({ root, query, limit, kind });
+      }),
+    );
+
+    yield* Command.handle(ReadFile, ({ cwd, relativePath }, caller) =>
+      Effect.gen(function* () {
+        const root = yield* rootFor(cwd, caller, "read");
+        const path = yield* inside(root, relativePath);
+        const read = yield* Files.read(path).pipe(Effect.mapError(explain));
+        return { relativePath: relativeTo(root, path), ...read };
+      }),
+    );
+
+    yield* Command.handle(WriteFile, ({ cwd, relativePath, contents }, caller) =>
+      Effect.gen(function* () {
+        const root = yield* rootFor(cwd, caller, "write");
+        const path = yield* inside(root, relativePath);
+        yield* Files.write(path, contents).pipe(Effect.mapError(explain));
+        return { relativePath: relativeTo(root, path) };
       }),
     );
   }),

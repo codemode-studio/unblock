@@ -1,3 +1,4 @@
+import type * as Folders from "@unblock/extension-git/Folders";
 import * as Store from "@unblock/extension-projects/Store";
 import * as ProjectRecords from "@unblock/orchestration/host/ProjectRecords";
 import * as ThreadWorkspaces from "@unblock/orchestration/host/ThreadWorkspaces";
@@ -13,7 +14,7 @@ const refused = (error: { readonly message: string }) =>
   new Store.Refused({ message: error.message });
 
 /** Keeps the projects' records for the `projects` extension, in the orchestrator threads run on. */
-export const register = Effect.gen(function* () {
+export const register = Effect.fnUntraced(function* (folders: Folders.Keeper) {
   const context = yield* Effect.context<
     | ProjectStore.ProjectStoreV2
     | ThreadWorkspaces.ThreadWorkspaces
@@ -44,6 +45,7 @@ export const register = Effect.gen(function* () {
           Effect.provideContext(context),
         ),
       identity: (folder) => identities.resolve(folder),
+      folders,
     },
   });
 });

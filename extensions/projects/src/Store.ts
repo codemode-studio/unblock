@@ -7,6 +7,7 @@ import type {
   RepositoryIdentity,
   ThreadEnvMode,
 } from "@unblock/orchestration-contracts";
+import type * as Folders from "@unblock/extension-git/Folders";
 import { ExtensionPoint } from "@unblock/sdk";
 import type * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -42,6 +43,8 @@ export interface Implementation {
   readonly remove: (projectId: ProjectId) => Effect.Effect<void, Refused>;
   /** The repository identity of `folder`, as another machine would recognise it; null outside one. */
   readonly identity: (folder: string) => Effect.Effect<RepositoryIdentity | null>;
+  /** The projects' folders and the threads' worktrees, and who is held to fewer, as git is told. */
+  readonly folders: Folders.Keeper;
 }
 
 export const point = ExtensionPoint.make<Descriptor, Implementation>("projects/store");
