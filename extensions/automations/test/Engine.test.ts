@@ -54,7 +54,7 @@ const kinds: ReadonlyArray<Engine.Kind> = [
 const fakeThreads = (finishAtOnce = false) =>
   Effect.gen(function* () {
     const started = yield* Queue.unbounded<{ readonly run: Run; readonly text: string }>();
-    const pending = new Map<string, Deferred.Deferred<void, Engine.RunFailed>>();
+    const pending = new Map<string, Deferred.Deferred<"succeeded" | "waiting", Engine.RunFailed>>();
     const gone = new Set<string>();
     const resumed: Array<string> = [];
     let count = 0;
@@ -78,21 +78,19 @@ const fakeThreads = (finishAtOnce = false) =>
         }),
       finish: (_automation, { threadId }) =>
         Effect.gen(function* () {
-          if (finishAtOnce) return;
-          const done = yield* Deferred.make<void, Engine.RunFailed>();
+          if (finishAtOnce) return "succeeded" as const;
+          const done = yield* Deferred.make<"succeeded" | "waiting", Engine.RunFailed>();
           pending.set(threadId, done);
-          yield* Deferred.await(done);
+          return yield* Deferred.await(done);
         }),
     };
-    const end = (threadId: string, failure?: string) =>
+    /** Ends `threadId`'s run: succeeded, waiting for a person, or failed with a message. */
+    const end = (threadId: string, how: "succeeded" | "waiting" = "succeeded") =>
       Effect.gen(function* () {
         yield* settle;
         const done = pending.get(threadId);
         if (done === undefined) return yield* Effect.die(`${threadId} is not running`);
-        yield* Deferred.done(
-          done,
-          failure === undefined ? Exit.void : Exit.fail(new Engine.RunFailed({ message: failure })),
-        );
+        yield* Deferred.done(done, Exit.succeed(how));
         yield* settle;
       });
     return { threads, started, end, gone, resumed, count: () => count };
@@ -322,6 +320,7 @@ describe("automations", () => {
         });
         const { engine } = yield* engineOn(storage, fake.threads);
         const restarted = yield* Queue.take(fake.started);
+        yield* TestClock.adjust(1);
         const whileRunning = (yield* engine.runNow(inFlight.id)).status;
         const [still] = yield* engine.runs(inFlight.id, 1);
         yield* fake.end("thread-1");
@@ -353,6 +352,36 @@ describe("automations", () => {
     expect(result.starts).toBe(3);
     expect(result.restarted).toBe("run-left-pending");
     expect(result.waiting).toEqual({ who: "agent", thread: "thread-parent" });
+  });
+
+  it("ends a run that waits for a person as waiting, shows it, and frees the automation", async () => {
+    const result = await test(
+      Effect.gen(function* () {
+        const fake = yield* fakeThreads();
+        const { engine } = yield* engineOn(memoryStorage(), fake.threads);
+        const automation = yield* engine.create(settings({ triggers: [{ kind: "manual" }] }), {
+          who: "person",
+        });
+        yield* engine.runNow(automation.id);
+        yield* Queue.take(fake.started);
+        yield* fake.end("thread-1", "waiting");
+        const last = (yield* engine.get(automation.id)).lastRun?.status;
+        yield* TestClock.adjust(1);
+        const next = yield* engine.runNow(automation.id);
+        yield* Queue.take(fake.started);
+        yield* fake.end("thread-2");
+        return { last, next: next.status, runs: yield* runsOf(engine, automation) };
+      }),
+    );
+
+    expect(result).toEqual({
+      last: "waiting",
+      next: "pending",
+      runs: [
+        { status: "waiting", threadId: "thread-1" },
+        { status: "succeeded", threadId: "thread-2" },
+      ],
+    });
   });
 
   it("keeps the latest hundred runs of an automation", async () => {

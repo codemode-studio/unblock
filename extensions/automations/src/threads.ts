@@ -4,7 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import { RunFailed, type Started, type Threads } from "./Engine.ts";
-import type { AccessMode, Automation } from "./model.ts";
+import type { AccessMode, Automation, Run } from "./model.ts";
 
 /** Threads are started by a caller with write access, at the automation's level when it is higher. */
 export const runLevel = (mode: AccessMode): AccessMode =>
@@ -17,6 +17,7 @@ const Waited = Schema.Struct({
   status: Schema.String,
   timedOut: Schema.Boolean,
   runId: Schema.NullOr(Schema.String),
+  pendingRequestIds: Schema.Array(Schema.String),
   sequence: Schema.Number,
 });
 
@@ -131,9 +132,10 @@ export const make = (calls: Calls.Calls["Service"]): Threads => {
           );
           after = waited.sequence;
           if (waited.timedOut) continue;
-          const status =
-            waited.runId === started.runId ? waited.status : yield* statusOf(automation, started);
-          if (status !== null && (yield* ended(status))) return;
+          const ours = waited.runId === started.runId;
+          if (ours && waited.pendingRequestIds.length > 0) return "waiting" as const;
+          const status = ours ? waited.status : yield* statusOf(automation, started);
+          if (status !== null && (yield* ended(status))) return "succeeded" as const;
         }
       }),
   };

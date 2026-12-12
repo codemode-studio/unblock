@@ -74,6 +74,7 @@ export const RunStatus = Schema.Literals([
   "running",
   "succeeded",
   "failed",
+  "waiting",
   "missed",
   "skipped",
 ]);

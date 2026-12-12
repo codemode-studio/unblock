@@ -64,8 +64,14 @@ export interface Threads {
     run: Run & { readonly threadId: string },
     text: string,
   ) => Effect.Effect<Started, RunFailed>;
-  /** Returns once the run that `start` began has ended, failing when it did not succeed. */
-  readonly finish: (automation: Automation, started: Started) => Effect.Effect<void, RunFailed>;
+  /**
+   * Returns once the run that `start` began has ended, or waits for a person's
+   * answer or approval, failing when it ended without succeeding.
+   */
+  readonly finish: (
+    automation: Automation,
+    started: Started,
+  ) => Effect.Effect<"succeeded" | "waiting", RunFailed>;
 }
 
 export type Kind = ExtensionPoint.Contribution<Trigger.Descriptor, Trigger.Implementation>;
@@ -101,6 +107,8 @@ export const promptFor = (automation: Automation, run: Run) =>
   run.data === undefined
     ? automation.prompt
     : `${automation.prompt}\n\n${DATA_NOTE}\n<trigger-data kind="${run.triggerKind}">\n${JSON.stringify(run.data, null, 2).replaceAll("<", "\\u003c")}\n</trigger-data>`;
+
+const failedWith = (error: string) => ({ status: "failed" as const, error });
 
 const newRunId = () => RunId.make(`run-${crypto.randomUUID()}`);
 
@@ -218,14 +226,17 @@ export const make = Effect.fnUntraced(function* (options: {
       yield* trim(run.automationId);
     });
 
-  const finishRun = (runId: RunId, outcome: { readonly error: string | null }) =>
+  const finishRun = (
+    runId: RunId,
+    outcome: { readonly status: "succeeded" | "waiting" | "failed"; readonly error: string | null },
+  ) =>
     lock.withPermit(
       Effect.gen(function* () {
         const current = yield* Effect.orDie(runs.get(runId));
         if (current._tag === "None") return;
         yield* record({
           ...current.value,
-          status: outcome.error === null ? "succeeded" : "failed",
+          status: outcome.status,
           finishedAt: yield* Clock.currentTimeMillis,
           error: outcome.error,
         });
@@ -270,13 +281,13 @@ export const make = Effect.fnUntraced(function* (options: {
         run.threadId === null
           ? options.threads.start(automation, run, text, (threadId) => setThread(runId, threadId))
           : options.threads.resume(automation, { ...run, threadId: run.threadId }, text);
-      const error = yield* begin.pipe(
+      const outcome = yield* begin.pipe(
         Effect.flatMap((begun) => options.threads.finish(automation, begun)),
-        Effect.as(null),
-        Effect.catch((failure) => Effect.succeed(failure.message)),
-        Effect.catchDefect((defect) => Effect.succeed(`It crashed: ${String(defect)}`)),
+        Effect.map((status) => ({ status, error: null })),
+        Effect.catch((failure) => Effect.succeed(failedWith(failure.message))),
+        Effect.catchDefect((defect) => Effect.succeed(failedWith(`It crashed: ${String(defect)}`))),
       );
-      yield* finishRun(runId, { error });
+      yield* finishRun(runId, outcome);
     });
 
   /** Starts `run`'s work. Holds the lock, so the work begins only once the caller lets go. */

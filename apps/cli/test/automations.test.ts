@@ -395,6 +395,48 @@ describe("automations", () => {
     expect(result.listedRewrite).toEqual({ who: "agent", thread: "thread-parent" });
   });
 
+  it(
+    "ends a run whose thread asks a person as waiting, and runs again on the next firing",
+    SLOW,
+    async () => {
+      const result = await run(
+        Effect.gen(function* () {
+          const { automation: created } = yield* automation({
+            name: "Asks first",
+            accessMode: "approval-required",
+          });
+          yield* invoke("automations.run", { automationId: created.id });
+          const asking = yield* nextTurn;
+          yield* invoke("scripted.approval", { turn: asking.turn, nativeId: "approve-rm" });
+          const waiting = yield* untilAutomation(
+            created.id,
+            (each) => each.lastRun?.status === "waiting",
+          );
+          const { run: again } = yield* invoke<{ run: Run }>("automations.run", {
+            automationId: created.id,
+          });
+          yield* complete((yield* nextTurn).turn);
+          yield* untilAutomation(
+            created.id,
+            (each) => each.lastRun?.id === again.id && each.lastRun.status === "succeeded",
+          );
+          yield* complete(asking.turn);
+          return {
+            waiting: waiting?.lastRun?.threadId !== null,
+            again: again.status,
+            runs: (yield* runsOf(created.id)).map((each) => each.status),
+          };
+        }),
+      );
+
+      expect(result).toEqual({
+        waiting: true,
+        again: "pending",
+        runs: ["waiting", "succeeded"],
+      });
+    },
+  );
+
   it("lets a person try an automation that is off, and not an agent", SLOW, async () => {
     const result = await run(
       Effect.gen(function* () {
