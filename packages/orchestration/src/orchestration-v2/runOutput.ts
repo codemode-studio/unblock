@@ -13,24 +13,34 @@ import * as SchemaRepresentation from "effect/SchemaRepresentation";
 type OutputSchema = Readonly<Record<string, Schema.Json>>;
 
 // A schema built from JSON Schema needs no services, which its `Schema.Top` type cannot say.
+// It is run once, since a `$ref` cycle compiles and then overflows the stack on every value.
 const compile = (schema: OutputSchema) =>
-  Result.try(
-    () =>
-      SchemaRepresentation.fromJsonSchemaDocument(
-        JsonSchema.fromSchemaDraft2020_12(schema),
-      ) as Schema.Codec<unknown>,
-  );
+  Result.try(() => {
+    const compiled = SchemaRepresentation.fromJsonSchemaDocument(
+      JsonSchema.fromSchemaDraft2020_12(schema),
+    ) as Schema.Codec<unknown>;
+    Schema.decodeUnknownExit(compiled)(null);
+    return compiled;
+  });
+
+const PATTERNS_REFUSED = "Patterns may block validation";
+
+const unusable = (cause: unknown) =>
+  cause instanceof Error && cause.message.startsWith(PATTERNS_REFUSED)
+    ? "The output schema is not usable: `pattern` is not supported, since a pattern can make checking a result hang."
+    : "The output schema is not a usable JSON Schema.";
 
 // The schema travels with the run to every client, and into the prompt of every turn that owes it.
 const MAX_SCHEMA_CHARS = 32_000;
 
 /** Why a declared output schema cannot be used, or null when it can. */
-const outputSchemaProblem = (schema: OutputSchema): string | null =>
-  JSON.stringify(schema).length > MAX_SCHEMA_CHARS
-    ? `The output schema is larger than ${MAX_SCHEMA_CHARS} characters.`
-    : Result.isFailure(compile(schema))
-      ? "The output schema is not a usable JSON Schema."
-      : null;
+const outputSchemaProblem = (schema: OutputSchema): string | null => {
+  if (JSON.stringify(schema).length > MAX_SCHEMA_CHARS) {
+    return `The output schema is larger than ${MAX_SCHEMA_CHARS} characters.`;
+  }
+  const compiled = compile(schema);
+  return Result.isFailure(compiled) ? unusable(compiled.failure) : null;
+};
 
 /** Whether a message is a command its provider runs itself, which takes no appended instructions. */
 export const isProviderCommand = (message: {
@@ -87,15 +97,23 @@ export const checkOutput = Effect.fn("runOutput.checkOutput")(function* (
   }
   const compiled = compile(schema);
   if (Result.isFailure(compiled)) {
-    return Result.fail<OutputRejection>({
-      problem: "The output schema is not a usable JSON Schema.",
-    });
+    return Result.fail<OutputRejection>({ problem: unusable(compiled.failure) });
   }
   const outputSchema = compiled.success;
-  const decoded = yield* Schema.decodeEffect(outputSchema)(parsed.success, {
-    errors: "all",
-    onExcessProperty: "error",
-  }).pipe(Effect.result);
+  const decoded = yield* Effect.suspend(() =>
+    Schema.decodeEffect(outputSchema)(parsed.success, {
+      errors: "all",
+      onExcessProperty: "error",
+    }),
+  ).pipe(
+    Effect.result,
+    Effect.catchDefect(() => Effect.succeed(undefined)),
+  );
+  if (decoded === undefined) {
+    return Result.fail<OutputRejection>({
+      problem: "The output schema could not check this result: it refers back to itself without end.",
+    });
+  }
   return Result.isFailure(decoded)
     ? Result.fail<OutputRejection>({
         problem: "The result does not match the schema.",
