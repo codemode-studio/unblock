@@ -4078,6 +4078,15 @@ that works is built first. Each is his to overturn:
 - **Reads on a pull request's cadence stop at 20 a minute per account;**
   reads that follow a run's end or an action here do not count, so a thread
   sees its own pull request change at once.
+- **A workflow is the user's own extension, and one built-in extension runs
+  them.** T3 Code keeps workflow files in a folder of their own, loaded by a
+  second loader with its own schedules and triggers. Here the extension host
+  already reloads a folder, keeps its last good version and records each
+  change as a commit, so a workflow is a space extension that defines itself
+  on a point of the `workflows` extension, which holds upstream's durable
+  engine. Automations stay the one scheduler and the one cap on work a
+  machine starts by itself: an automation starts a workflow. The engine
+  loads only when a workflow is defined or a run is unfinished.
 
 Waiting on the user, about moving threads (each answered for now as
 recommended):
