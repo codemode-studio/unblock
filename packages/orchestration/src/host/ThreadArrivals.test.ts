@@ -20,6 +20,8 @@ import * as Layer from "effect/Layer";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as TestClock from "effect/testing/TestClock";
 
+import { resolveAttachmentPath } from "../attachmentStore.ts";
+import * as ServerConfig from "../config.ts";
 import { CodexProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/CodexAdapterV2.ts";
 import * as ThreadImportService from "../orchestration-v2/ThreadImportService.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
@@ -299,7 +301,10 @@ it.effect("limits what waits per link, in all and by the space free", () =>
       const bigLinks = ["a", "b", "c", "d", "e", "f", "g", "h"].map((name) => `ed25519:${name}`);
       for (const link of bigLinks) yield* begin(link, 50 * MiB);
       const inAllBytes = yield* refusal(begin("ed25519:i", 50 * MiB));
-      for (const link of bigLinks.slice(0, 2)) yield* begin(link, 1);
+      const filled = ThreadArrivals.UPLOADS_PER_LINK + 2 + bigLinks.length;
+      for (const link of bigLinks.slice(0, ThreadArrivals.UPLOADS_IN_ALL - filled)) {
+        yield* begin(link, 1);
+      }
       const inAllCount = yield* refusal(begin("ed25519:i", 1));
       yield* uploads.cancel({ link: "ed25519:counted", handoffId: "none" });
       const counted = NodeFS.readdirSync(NodePath.join(folder, "uploads")).length;
@@ -326,7 +331,10 @@ it.effect("limits what waits per link, in all and by the space free", () =>
           sha256: sha256(Buffer.from("x")),
         }),
       );
-      assert.include(perLinkCount, "This link already has 4 uploads");
+      assert.include(
+        perLinkCount,
+        `This link already has ${ThreadArrivals.UPLOADS_PER_LINK} uploads`,
+      );
       assert.include(perLinkBytes, "This link already has 2 uploads");
       assert.include(inAllBytes, "as many uploads as it holds at once");
       assert.include(inAllCount, "as many uploads as it holds at once");
@@ -412,6 +420,7 @@ const withArrivals = <A, E>(
     | ThreadManagementService.ThreadManagementService
     | ThreadWorkspaces.ThreadWorkspaces
     | ChildProcessSpawner.ChildProcessSpawner
+    | ServerConfig.ServerConfig
   >,
 ) =>
   Effect.scoped(
@@ -468,7 +477,12 @@ const history = Buffer.from(
 const sent = (
   arrivals: ThreadArrivals.ThreadArrivals,
   laptop: string,
-  options: { readonly branch: string; readonly link?: string },
+  options: {
+    readonly branch: string;
+    readonly link?: string;
+    /** The conversation, and its attachments' bytes one after another, sent in place of `history`. */
+    readonly attached?: { readonly history: Buffer; readonly bytes: Buffer };
+  },
 ) =>
   Effect.gen(function* () {
     const git = yield* HandoffGit.HandoffGit;
@@ -486,7 +500,17 @@ const sent = (
       "bundle",
       NodeFS.readFileSync(packed.bundlePath),
     );
-    const conversation = yield* sendAll(arrivals.uploads, link, move, "history", history);
+    const conversation = yield* sendAll(
+      arrivals.uploads,
+      link,
+      move,
+      "history",
+      options.attached?.history ?? history,
+    );
+    const attachments =
+      options.attached === undefined
+        ? undefined
+        : yield* sendAll(arrivals.uploads, link, move, "attachments", options.attached.bytes);
     return {
       move,
       request: {
@@ -502,6 +526,7 @@ const sent = (
           snapshot: packed.snapshot,
         },
         history: { uploadId: conversation },
+        ...(attachments === undefined ? {} : { attachments: { uploadId: attachments } }),
       },
     };
   });
@@ -560,6 +585,98 @@ it.live(
         assert.strictEqual(shell?.branch, "un/1a2b3c4d");
         assert.isNotNull(bare.runId);
         assert.isTrue(opening.at(-1)?.startsWith("This thread moved here from fsearch."));
+      }),
+    ),
+);
+
+const picture = Buffer.from("not really a png, but bytes all the same");
+const notes = Buffer.from("search ranks by name first\n");
+const attached = {
+  history: Buffer.from(
+    JSON.stringify([
+      {
+        role: "user",
+        text: "Here is what it looks like.",
+        createdAt: "2026-12-01T10:00:00.000Z",
+        attachments: [
+          {
+            type: "image",
+            id: "thread-on-fsearch-00000000-0000-4000-8000-000000000001",
+            name: "screen.png",
+            mimeType: "image/png",
+            sizeBytes: picture.length,
+          },
+          {
+            type: "file",
+            id: "thread-on-fsearch-00000000-0000-4000-8000-000000000002-md",
+            name: "notes.md",
+            mimeType: "text/markdown",
+            sizeBytes: notes.length,
+          },
+        ],
+      },
+      { role: "assistant", text: "Looking.", createdAt: "2026-12-01T10:00:01.000Z" },
+    ]),
+  ),
+  bytes: Buffer.concat([picture, notes]),
+};
+
+it.live(
+  "keeps the attachments sent as the arrived thread's, where its history and continuation point, and none of a refused import",
+  () =>
+    withArrivals(({ arrivals, laptop, box }) =>
+      Effect.gen(function* () {
+        const threads = yield* ThreadManagementService.ThreadManagementService;
+        const { attachmentsDir } = yield* ServerConfig.ServerConfig;
+        const arrival = (request: ThreadArrivals.Arrival["request"], folder = box) => ({
+          link: LINK,
+          label: "fsearch",
+          level: "auto-accept-edits" as const,
+          fenced: true,
+          request,
+          admit: Effect.succeed(admitted(folder)),
+        });
+        const kept = () =>
+          NodeFS.existsSync(attachmentsDir) ? NodeFS.readdirSync(attachmentsDir) : [];
+
+        const plain = NodePath.join(laptop, "..", "plain");
+        NodeFS.mkdirSync(plain);
+        const failing = yield* sent(arrivals, laptop, { branch: "un/0a1b2c3d", attached });
+        const failed = yield* refusal(arrivals.importThread(arrival(failing.request, plain)));
+        const afterFailure = kept();
+        yield* arrivals.uploads.cancel({ link: LINK, handoffId: failing.move });
+
+        const short = yield* sent(arrivals, laptop, {
+          branch: "un/4e5f6a7b",
+          attached: { ...attached, bytes: picture },
+        });
+        const mismatched = yield* refusal(arrivals.importThread(arrival(short.request)));
+        yield* arrivals.uploads.cancel({ link: LINK, handoffId: short.move });
+
+        const { request } = yield* sent(arrivals, laptop, { branch: "un/8c9d0e1f", attached });
+        const imported = yield* arrivals.importThread(arrival(request));
+        const { messages } = yield* threads.getThreadRecords(imported.threadId, ["messages"]);
+        const first = messages.find((message) => message.text === "Here is what it looks like.");
+        const continuation = messages.at(-1);
+        const bytesOf = (attachment: (typeof messages)[number]["attachments"][number]) =>
+          NodeFS.readFileSync(resolveAttachmentPath({ attachmentsDir, attachment }) ?? "");
+
+        assert.include(failed, "no longer in a Git repository");
+        assert.deepStrictEqual(afterFailure, []);
+        assert.strictEqual(
+          mismatched,
+          "The attachments sent are not the ones the conversation names.",
+        );
+        assert.deepStrictEqual(
+          first?.attachments.map((attachment) => attachment.name),
+          ["screen.png", "notes.md"],
+        );
+        assert.isFalse(
+          first?.attachments.some((attachment) => attachment.id.startsWith("thread-on-fsearch")),
+        );
+        assert.deepStrictEqual(first?.attachments.map(bytesOf), [picture, notes]);
+        assert.deepStrictEqual(continuation?.attachments, first?.attachments);
+        assert.lengthOf(kept(), 2);
       }),
     ),
 );

@@ -40,6 +40,11 @@ export default Extension.make({
               .filter(({ folder }) => within(folder, checkout))
               .map(({ thread, title }) => ({ thread, title })),
           ),
+        heldTo: (caller) =>
+          Effect.map(read(Running), (work) => {
+            const own = work.filter(({ thread }) => thread === caller.thread);
+            return own.length === 0 ? undefined : own.map(({ folder }) => folder);
+          }),
       },
     });
   }),

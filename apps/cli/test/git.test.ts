@@ -11,6 +11,7 @@ import * as NodeSocket from "@effect/platform-node/NodeSocket";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -26,7 +27,7 @@ const MAIN = NodePath.join(REPO, "apps/cli/src/main.ts");
 const SCRATCH = NodePath.join(REPO, ".scratch", "tmp");
 const FIXTURES = NodeURL.fileURLToPath(new URL("./fixtures/", import.meta.url));
 
-const AGENT: Caller = { who: "agent", level: "auto-accept-edits", thread: "thread-1" };
+const AGENT: Caller = { who: "agent", level: "auto-accept-edits" };
 const AUTO_AGENT: Caller = { ...AGENT, level: "auto" };
 
 const children: Array<NodeChildProcess.ChildProcess> = [];
@@ -184,6 +185,21 @@ const watchStatus = (folder: string) =>
         return current;
       });
     return { reaches };
+  });
+
+/** The tag of the first item `git.status` sends `caller` for `folder`. */
+const firstStatusItem = (folder: string, caller: Caller) =>
+  Effect.gen(function* () {
+    const client = yield* KernelClient.KernelClient;
+    const first = yield* client["stream.subscribe"]({
+      id: "git.status",
+      input: { folder },
+      caller,
+    }).pipe(Stream.runHead);
+    return Option.match(first, {
+      onNone: () => "none",
+      onSome: ({ item }) => (item as StatusEvent)._tag,
+    });
   });
 
 const changed = (status: Status, path: string) =>
@@ -737,7 +753,7 @@ describe("git in threads' folders", () => {
       (created) => created as Created,
     );
 
-  it("lets a thread's agent work in its worktree, and keeps a switch from under a running thread", async () => {
+  it("lets a thread's agent work in its worktree and nowhere else, and keeps a switch from under a running thread", async () => {
     const kernel = await startKernel("threads", "scripted");
     const { root, work } = repositories(kernel.home);
     const other = NodePath.join(root, "other");
@@ -774,6 +790,26 @@ describe("git in threads' folders", () => {
           { folder: other },
           { ...agent, level: "auto" },
         );
+        const second = (yield* createThread(work)).worktreePath ?? "";
+        const reader: Caller = { ...agent, level: "read-only" };
+        const held = {
+          otherWorktree: yield* refusal("git.refresh", { folder: second }, reader),
+          project: yield* refusal("git.refresh", { folder: work }, reader),
+          streamOwn: yield* firstStatusItem(worktree, reader),
+          streamProject: yield* Effect.flip(firstStatusItem(work, reader)),
+          person: (yield* invoke(
+            "git.refresh",
+            { folder: second },
+            { who: "person", level: "read-only" },
+          )) as { readonly hasWorkingTreeChanges: boolean },
+        };
+        install(kernel.home, "git-folders");
+        yield* until((all) => active(all, "git-folders"));
+        yield* invoke("settings.set", {
+          id: "git-folders.folders",
+          value: [{ path: other, kind: "project" }],
+        });
+        const widened = yield* refusal("git.refresh", { folder: other }, reader);
 
         const inFolder = yield* createThread(work, { type: "folder" });
         yield* invoke("threads.send", {
@@ -791,7 +827,17 @@ describe("git in threads' folders", () => {
         const switched = (yield* invoke("git.switch", { folder: work, name: "index" })) as {
           readonly refName: string;
         };
-        return { status, belowAuto, committed, outside, busy, inWorktree, switched };
+        return {
+          status,
+          belowAuto,
+          committed,
+          outside,
+          held,
+          widened,
+          busy,
+          inWorktree,
+          switched,
+        };
       }),
     );
 
@@ -803,6 +849,12 @@ describe("git in threads' folders", () => {
     expect(result.outside).toContain(
       `${other} is not a project folder or a thread's worktree, so Git commands cannot run there.`,
     );
+    expect(result.held.otherWorktree).toContain("its own thread's folder");
+    expect(result.held.project).toContain("its own thread's folder");
+    expect(result.held.streamOwn).toBe("snapshot");
+    expect(result.held.streamProject.message).toContain("its own thread's folder");
+    expect(result.held.person.hasWorkingTreeChanges).toBe(false);
+    expect(result.widened).toContain("its own thread's folder");
     expect(result.busy).toContain(
       `" is running in ${work}, so switching branches there would change its files under it.`,
     );

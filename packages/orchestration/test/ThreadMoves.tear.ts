@@ -29,6 +29,7 @@ import * as ThreadMoves from "../src/host/ThreadMoves.ts";
 const MACHINES = ["ed25519:bot-box", "ed25519:vorea"] as const;
 const NAMES = ["bot-box", "vorea"] as const;
 const THREADS = [ThreadId.make("thread:search"), ThreadId.make("thread:sync")] as const;
+const ATTACHED_BYTES = 99;
 const MODES = ["answer", "refuse", "lose", "notSent", "hang", "failAfter"] as const;
 type Mode = (typeof MODES)[number];
 const FORCED = "Cancelled without word from";
@@ -199,16 +200,19 @@ class There {
             return { threadId: existing.threadId, created: false, runId: null };
           }
           if (this.cancelled.has(key)) throw new Error("This move was cancelled.");
-          for (const uploadId of [input.bundle.uploadId, input.history.uploadId]) {
+          const used = [
+            input.bundle.uploadId,
+            input.history.uploadId,
+            ...(input.attachments === undefined ? [] : [input.attachments.uploadId]),
+          ];
+          for (const uploadId of used) {
             if (this.uploads.get(uploadId)?.finished !== true) {
               throw new Error(`There is no upload ${uploadId}. Begin it again.`);
             }
           }
           const threadId = ThreadId.make(`thread:import:${this.name}-${this.next++}`);
           this.imports.set(key, { source: input.source.threadId, threadId });
-          for (const uploadId of [input.bundle.uploadId, input.history.uploadId]) {
-            this.uploads.delete(uploadId);
-          }
+          for (const uploadId of used) this.uploads.delete(uploadId);
           return { threadId, created: true, runId: null };
         }, true),
       importCancel: (_, input) =>
@@ -305,6 +309,7 @@ class MovesApp {
       Effect.succeed({
         messages: [{ role: "user", text: "Faster.", createdAt: "2026-12-01T10:00:00.000Z" }],
         cut: false,
+        files: [{ path: "screen.png", size: ATTACHED_BYTES }],
       }),
     pack: ({ handoffId }) =>
       Effect.sync(() => {
@@ -333,6 +338,11 @@ class MovesApp {
       }),
     write: (handoffId, file, bytes) =>
       Effect.sync(() => void this.outbox.get(handoffId)?.files.set(file, bytes)),
+    gather: (handoffId, file) =>
+      Effect.sync(
+        () =>
+          void this.outbox.get(handoffId)?.files.set(file, new Uint8Array(ATTACHED_BYTES).fill(7)),
+      ),
     digest: (handoffId, file) =>
       Effect.sync(() => {
         const bytes = this.outbox.get(handoffId)?.files.get(file) ?? new Uint8Array();

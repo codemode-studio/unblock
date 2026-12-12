@@ -24,6 +24,7 @@ import {
   TrimmedNonEmptyString,
   type WorktreeSubmodules,
 } from "@unblock/orchestration-contracts";
+import * as ServerConfig from "@unblock/orchestration/config";
 import * as ThreadArrivals from "@unblock/orchestration/host/ThreadArrivals";
 import * as ThreadMoves from "@unblock/orchestration/host/ThreadMoves";
 import * as ThreadWorkspaces from "@unblock/orchestration/host/ThreadWorkspaces";
@@ -48,7 +49,7 @@ export const HandoffId = hex(32);
 export const UploadId = hex(32);
 export const Sha256 = hex(64);
 const CommitSha = Schema.String.check(Schema.isPattern(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/));
-const UploadKind = Schema.Literals(["bundle", "history"]);
+const UploadKind = Schema.Literals(["bundle", "history", "attachments"]);
 export const CHUNK_BYTES = ThreadArrivals.CHUNK_BYTES;
 const MAX_CHUNKS = Math.ceil((50 * 1024 * 1024) / CHUNK_BYTES);
 const CHUNK_CHARACTERS = Math.ceil(CHUNK_BYTES / 3) * 4;
@@ -123,6 +124,7 @@ export const ImportInput = Schema.Struct({
     snapshot: CommitSha,
   }),
   history: Schema.Struct({ uploadId: UploadId }),
+  attachments: Schema.optional(Schema.Struct({ uploadId: UploadId })),
 });
 
 export const ImportOutput = Schema.Struct({
@@ -150,7 +152,7 @@ const ImportTargets = Command.make("threads.importTargets", {
 
 const UploadBeginCommand = Command.make("threads.uploadBegin", {
   title: "Begin an upload",
-  description: `Begins, or resumes, the upload of a move's bundle or conversation in chunks of ${CHUNK_BYTES} bytes, and says which chunks are missing.`,
+  description: `Begins, or resumes, the upload of a move's bundle, conversation or attachments in chunks of ${CHUNK_BYTES} bytes, and says which chunks are missing.`,
   ...linkOnly,
   input: UploadBegin,
   output: UploadState,
@@ -373,6 +375,7 @@ export const moves = Effect.fnUntraced(function* (options: {
       git: yield* HandoffGit.HandoffGit,
       identities: yield* RepositoryIdentityResolver.RepositoryIdentityResolver,
       runner: yield* ProcessRunner.make(),
+      attachmentsDir: (yield* ServerConfig.ServerConfig).attachmentsDir,
     }),
     destination: destinationOver(links),
     outbox: ThreadMoves.diskOutbox(NodePath.join(options.folder, "handoff", "outgoing")),

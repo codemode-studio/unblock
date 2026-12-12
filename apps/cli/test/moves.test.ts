@@ -177,6 +177,25 @@ interface Read {
   };
 }
 
+/** Resolves once `folder` holds no attachment but pending uploads, as the folder reports changes. */
+const gone = (folder: string) =>
+  new Promise<void>((resolve, reject) => {
+    const left = () => NodeFS.readdirSync(folder).some((name) => !name.startsWith("pending-"));
+    const done = () => {
+      watcher.close();
+      clearTimeout(timer);
+      resolve();
+    };
+    const watcher = NodeFS.watch(folder, () => {
+      if (!left()) done();
+    });
+    const timer = setTimeout(() => {
+      watcher.close();
+      reject(new Error(`Attachments stayed in ${folder}.`));
+    }, 60_000);
+    if (!left()) done();
+  });
+
 /** What a checkout holds that a move carries: commits, staged and unstaged changes, untracked files. */
 const stateOf = (worktree: string) => ({
   status: gitIn(worktree, "status", "--porcelain"),
@@ -333,10 +352,11 @@ describe("moving a thread to a linked machine", () => {
     },
   );
   it(
-    "names a message's attachments in the history it sends, and leaves their files here",
+    "moves a message's attachments, which the agent there reads, and deleting the thread there removes them",
     SLOW,
     async () => {
       const bytes = Buffer.from("Cache the index.\n");
+      const sha256 = NodeCrypto.createHash("sha256").update(bytes).digest("hex");
       const sent = await fsearch.run(
         Effect.gen(function* () {
           const made = yield* invoke<{ threadId: string }>("threads.create", {
@@ -348,7 +368,7 @@ describe("moving a thread to a linked machine", () => {
             name: "plan.md",
             mimeType: "text/markdown",
             size: bytes.length,
-            sha256: NodeCrypto.createHash("sha256").update(bytes).digest("hex"),
+            sha256,
           });
           yield* invoke("threads.attachmentChunk", {
             attachmentId: begun.attachmentId,
@@ -364,22 +384,68 @@ describe("moving a thread to a linked machine", () => {
           const { turn } = yield* invoke<{ turn: number }>("scripted.next-turn");
           yield* invoke("scripted.complete", { turn });
           yield* invoke("threads.wait", { threadId: made.threadId, timeoutSeconds: 60 });
-          return yield* invoke<{ handoff: { threadId: string }; done: boolean }>(
+          const options = yield* invoke<{
+            options: ReadonlyArray<{ sends: string; stays: string }>;
+          }>("threads.handoffOptions", { threadId: made.threadId, machine: "bot-box" });
+          const moved = yield* invoke<{ handoff: { threadId: string }; done: boolean }>(
             "threads.handoff",
             { threadId: made.threadId, machine: "bot-box", timeoutSeconds: 120 },
           );
+          return { options, moved };
         }),
       );
-      expect(sent.done).toBe(true);
+      const arrived = sent.moved.handoff.threadId;
+      const attachments = NodePath.join(
+        botBox.home,
+        "spaces",
+        "default",
+        "data",
+        "threads",
+        "userdata",
+        "attachments",
+      );
+      const kept = () =>
+        NodeFS.existsSync(attachments)
+          ? NodeFS.readdirSync(attachments).filter((name) => !name.startsWith("pending-"))
+          : [];
+      const there = await botBox.run(
+        Effect.gen(function* () {
+          const { thread } = yield* invoke<{ thread: { latestRunId: string | null } }>(
+            "threads.read",
+            { threadId: arrived },
+          );
+          for (;;) {
+            const turn = yield* invoke<{
+              turn: number;
+              runId: string;
+              attachments: ReadonlyArray<{ name: string; sha256: string | null }>;
+            }>("scripted.next-turn");
+            yield* invoke("scripted.complete", { turn: turn.turn });
+            if (turn.runId === thread.latestRunId) return turn;
+          }
+        }),
+      );
+      const stored = kept();
       const history = await botBox.run(
         invoke<{ items: ReadonlyArray<{ text: string | null }> }>("threads.read", {
-          threadId: sent.handoff.threadId,
+          threadId: arrived,
           afterPosition: -1,
         }),
       );
-      expect(history.items.map((item) => item.text)).toContain(
-        "Follow the plan.\n\n[Attached on the machine this thread moved from, and not moved with it: plan.md]",
+      await botBox.run(
+        Effect.gen(function* () {
+          yield* invoke("threads.wait", { threadId: arrived, timeoutSeconds: 60 });
+          yield* invoke("threads.delete", { threadId: arrived });
+        }),
       );
+
+      expect(sent.moved.done).toBe(true);
+      expect(sent.options.options[0]?.sends).toContain("with 1 attachment of 1 KiB");
+      expect(sent.options.options[0]?.stays).not.toContain("attachments");
+      expect(there.attachments).toEqual([{ ...there.attachments[0], name: "plan.md", sha256 }]);
+      expect(history.items.map((item) => item.text)).toContain("Follow the plan.");
+      expect(stored).toHaveLength(1);
+      await gone(attachments);
     },
   );
 });

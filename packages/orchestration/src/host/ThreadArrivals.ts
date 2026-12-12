@@ -3,7 +3,10 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
 import {
+  type ChatAttachment,
+  ChatAttachmentId,
   EnvironmentId,
+  getProviderAttachmentLimitError,
   type ModelSelection,
   OrchestratorMcpImportedMessage,
   type OrchestratorMcpThreadImportInput,
@@ -24,6 +27,11 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
+import {
+  createDeterministicAttachmentId,
+  parseAttachmentFileExtension,
+  resolveAttachmentPath,
+} from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ThreadImportService from "../orchestration-v2/ThreadImportService.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
@@ -33,8 +41,8 @@ import * as ThreadWorkspaces from "./ThreadWorkspaces.ts";
 
 export const CHUNK_BYTES = 160 * 1024;
 export const MAX_HISTORY_BYTES = 4 * 1024 * 1024;
-export const UPLOADS_PER_LINK = 4;
-export const UPLOADS_IN_ALL = 16;
+export const UPLOADS_PER_LINK = 6;
+export const UPLOADS_IN_ALL = 24;
 export const BYTES_PER_LINK = 110 * 1024 * 1024;
 export const BYTES_IN_ALL = 512 * 1024 * 1024;
 export const FREE_SPACE_FLOOR = 1024 * 1024 * 1024;
@@ -43,7 +51,7 @@ export const TOMBSTONE_KEPT_MS = 30 * 24 * 60 * 60 * 1000;
 const SWEEP_EVERY = "1 minute";
 const HISTORY_MESSAGES_MAX = 2_000;
 
-export type UploadKind = "bundle" | "history";
+export type UploadKind = "bundle" | "history" | "attachments";
 
 /** What an arrival refuses, said for the machine that sent it. */
 export class ArrivalRefused extends Schema.TaggedError<ArrivalRefused>()("ArrivalRefused", {
@@ -60,7 +68,7 @@ const Meta = Schema.Struct({
   version: Schema.Literal(1),
   link: Schema.String,
   handoffId: Schema.String,
-  kind: Schema.Literals(["bundle", "history"]),
+  kind: Schema.Literals(["bundle", "history", "attachments"]),
   size: Schema.Int,
   sha256: Schema.String,
   received: Schema.Array(Schema.Int),
@@ -117,6 +125,17 @@ const statfsFree = (folder: string) =>
     const stats = NodeFS.statfsSync(folder);
     return stats.bavail * stats.bsize;
   });
+
+/** The newest attachments of `messages` one turn can carry, for the continuation to give its agent. */
+const newestSendable = (messages: ReadonlyArray<OrchestratorMcpImportedMessage>) => {
+  const chosen: Array<ChatAttachment> = [];
+  for (const attachment of messages.flatMap((message) => message.attachments ?? []).toReversed()) {
+    if (getProviderAttachmentLimitError([attachment, ...chosen]) === undefined) {
+      chosen.unshift(attachment);
+    }
+  }
+  return chosen;
+};
 
 /** The thread an import of `threadId` over the link `link` gets here: ThreadImportService's formula. */
 export const importedThreadId = (link: string, threadId: string, handoffId: string) =>
@@ -225,9 +244,9 @@ export const makeUploads = Effect.fnUntraced(function* (options: UploadsOptions)
             `A conversation sent here may be at most ${MAX_HISTORY_BYTES / 1024 / 1024} MiB.`,
           );
         }
-        if (input.kind === "bundle" && input.size > HandoffGit.MAX_HANDOFF_BUNDLE_BYTES) {
+        if (input.kind !== "history" && input.size > HandoffGit.MAX_HANDOFF_BUNDLE_BYTES) {
           return yield* refuse(
-            `The work sent here may be at most ${HandoffGit.MAX_HANDOFF_BUNDLE_BYTES / 1024 / 1024} MiB.`,
+            `The work and the attachments sent here may be at most ${HandoffGit.MAX_HANDOFF_BUNDLE_BYTES / 1024 / 1024} MiB.`,
           );
         }
         yield* sweep;
@@ -460,6 +479,7 @@ export interface Arrival {
       readonly snapshot: string;
     };
     readonly history: { readonly uploadId: string };
+    readonly attachments?: { readonly uploadId: string } | undefined;
   };
   /** Checked only for an import that has not happened yet. */
   readonly admit: Effect.Effect<Admitted, ArrivalRefused>;
@@ -503,7 +523,7 @@ export const make = Effect.fnUntraced(function* (options: UploadsOptions) {
   const git = yield* HandoffGit.HandoffGit;
   const identities = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
   const workspaces = yield* ThreadWorkspaces.ThreadWorkspaces;
-  const { worktreesDir } = yield* ServerConfig.ServerConfig;
+  const { worktreesDir, attachmentsDir } = yield* ServerConfig.ServerConfig;
   const freeBytes = options.freeBytes ?? statfsFree;
   const cancelled = NodePath.join(options.folder, "cancelled");
   NodeFS.mkdirSync(cancelled, { recursive: true });
@@ -634,10 +654,103 @@ export const make = Effect.fnUntraced(function* (options: UploadsOptions) {
 
   const spend = (arrival: Arrival) =>
     Effect.forEach(
-      [arrival.request.bundle.uploadId, arrival.request.history.uploadId],
+      [
+        arrival.request.bundle.uploadId,
+        arrival.request.history.uploadId,
+        ...(arrival.request.attachments === undefined
+          ? []
+          : [arrival.request.attachments.uploadId]),
+      ],
       uploads.remove,
       { discard: true },
     );
+
+  /**
+   * Keeps the attachments sent, one after another in the history's order, as this thread's
+   * own, and gives the history with their ids here. Removes what it kept when `use` fails.
+   */
+  const withAttachments = <A, E, R>(
+    arrival: Arrival,
+    threadId: ThreadId,
+    history: ReadonlyArray<OrchestratorMcpImportedMessage>,
+    bundlePath: string,
+    use: (
+      messages: ReadonlyArray<OrchestratorMcpImportedMessage>,
+      attachments: ReadonlyArray<ChatAttachment>,
+    ) => Effect.Effect<A, E, R>,
+  ) =>
+    Effect.gen(function* () {
+      const { request } = arrival;
+      const named = history.flatMap((message) => message.attachments ?? []);
+      if (named.length === 0 && request.attachments === undefined) return yield* use(history, []);
+      if (request.attachments === undefined) {
+        return yield* refuse("The conversation names attachments that were not sent.");
+      }
+      const sentPath = yield* uploads.take({
+        link: arrival.link,
+        uploadId: request.attachments.uploadId,
+        handoffId: request.source.handoffId,
+        kind: "attachments",
+      });
+      const [sent, bundle] = yield* io(
+        () => Promise.all([NodeFS.promises.readFile(sentPath), NodeFS.promises.stat(bundlePath)]),
+        "This machine could not read the attachments sent.",
+      );
+      const namedBytes = named.reduce((sum, attachment) => sum + attachment.sizeBytes, 0);
+      if (named.length === 0 || namedBytes !== sent.length) {
+        return yield* refuse("The attachments sent are not the ones the conversation names.");
+      }
+      if (bundle.size + sent.length > HandoffGit.MAX_HANDOFF_BUNDLE_BYTES) {
+        return yield* refuse(
+          `The work and the attachments sent here may be at most ${HandoffGit.MAX_HANDOFF_BUNDLE_BYTES / 1024 / 1024} MiB together.`,
+        );
+      }
+      const kept: Array<string> = [];
+      const forget = Effect.promise(() =>
+        Promise.all(kept.map((path) => NodeFS.promises.rm(path, { force: true }))),
+      );
+      let offset = 0;
+      let index = 0;
+      const messages: Array<OrchestratorMcpImportedMessage> = [];
+      for (const message of history) {
+        if (message.attachments === undefined) {
+          messages.push(message);
+          continue;
+        }
+        const here: Array<ChatAttachment> = [];
+        for (const attachment of message.attachments) {
+          const extension = parseAttachmentFileExtension(attachment.id);
+          const base = createDeterministicAttachmentId(
+            threadId,
+            `${request.source.handoffId}:${index++}`,
+          );
+          const id = base === null ? null : `${base}${extension === null ? "" : `-${extension}`}`;
+          const moved = { ...attachment, id: ChatAttachmentId.make(id ?? "") };
+          const path =
+            id === null ? null : resolveAttachmentPath({ attachmentsDir, attachment: moved });
+          if (path === null) {
+            yield* forget;
+            return yield* refuse(`The attachment ${attachment.name} can't be kept here.`);
+          }
+          const bytes = sent.subarray(offset, offset + attachment.sizeBytes);
+          offset += attachment.sizeBytes;
+          yield* io(async () => {
+            await NodeFS.promises.mkdir(NodePath.dirname(path), { recursive: true });
+            await NodeFS.promises.writeFile(path, bytes);
+          }, "This machine could not keep the attachments sent.").pipe(
+            Effect.tapError(() => forget),
+          );
+          kept.push(path);
+          here.push(moved);
+        }
+        messages.push({ ...message, attachments: here });
+      }
+      return yield* use(messages, newestSendable(messages)).pipe(
+        Effect.onError(() =>
+          Effect.flatMap(existing(threadId), (landed) => (landed === null ? forget : Effect.void)),
+        ),
+      );
+    });
 
   const importThread = (arrival: Arrival) =>
     Effect.gen(function* () {
@@ -688,7 +801,7 @@ export const make = Effect.fnUntraced(function* (options: UploadsOptions) {
             handoffId: request.source.handoffId,
             kind: "history",
           });
-          const messages = yield* io(
+          const history = yield* io(
             () => NodeFS.promises.readFile(historyPath, "utf8"),
             "The conversation sent was not valid.",
           ).pipe(
@@ -706,25 +819,33 @@ export const make = Effect.fnUntraced(function* (options: UploadsOptions) {
           const { projectId } = yield* workspaces
             .prepare({ folder: admitted.folder, workspace: { type: "folder" } })
             .pipe(Effect.mapError(toRefusal));
-          const result = yield* imports
-            .importThread({
-              ...(request.group === undefined ? {} : { group: request.group }),
-              source,
-              projectId,
-              title: request.title,
-              modelSelection: admitted.modelSelection,
-              runtimeMode: admitted.runtimeMode,
-              interactionMode: request.interactionMode ?? "default",
-              linkOrigin: {
-                sessionId: TrimmedNonEmptyString.make(arrival.link),
-                label: arrival.label,
-                access: arrival.level,
-              },
-              messages,
-              continuationPrompt,
-              workspace: workspaceFor(arrival, admitted, bundlePath),
-            })
-            .pipe(Effect.mapError(toRefusal));
+          const result = yield* withAttachments(
+            arrival,
+            threadId,
+            history,
+            bundlePath,
+            (messages, attachments) =>
+              imports
+                .importThread({
+                  ...(request.group === undefined ? {} : { group: request.group }),
+                  source,
+                  projectId,
+                  title: request.title,
+                  modelSelection: admitted.modelSelection,
+                  runtimeMode: admitted.runtimeMode,
+                  interactionMode: request.interactionMode ?? "default",
+                  linkOrigin: {
+                    sessionId: TrimmedNonEmptyString.make(arrival.link),
+                    label: arrival.label,
+                    access: arrival.level,
+                  },
+                  messages,
+                  continuationPrompt,
+                  ...(attachments.length === 0 ? {} : { continuationAttachments: attachments }),
+                  workspace: workspaceFor(arrival, admitted, bundlePath),
+                })
+                .pipe(Effect.mapError(toRefusal)),
+          );
           yield* spend(arrival);
           return answered(result);
         }).pipe(Effect.scoped),

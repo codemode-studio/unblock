@@ -130,6 +130,7 @@ export const serve = (options: { readonly version: string; readonly level: Level
           ],
           typechecker: NodeExtensionLoader.typechecker(),
           dataDirectory: paths.spaceData,
+          home: paths.home,
         }),
       ),
       Layer.provide(NodeExtensionLoader.layer(paths.builtinExtensions)),

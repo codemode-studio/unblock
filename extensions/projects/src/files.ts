@@ -93,6 +93,17 @@ const realOrNearest = async (path: string): Promise<string> => {
     : NodePath.join(await realOrNearest(parent), NodePath.basename(path));
 };
 
+/** Whether `path`, which need not exist yet, is `folder`, a real path, or inside it. */
+export const isIn = (path: string, folder: string) =>
+  Effect.promise(async () => isWithin(await realOrNearest(path), folder));
+
+/** `folder` relative to `root` as an entry's path, when it is inside `root`. */
+export const entryPathOf = (root: string, folder: string) =>
+  isWithin(folder, root) ? toEntryPath(NodePath.relative(root, folder)) : undefined;
+
+const isUnder = (path: string, hidden: string | undefined) =>
+  hidden !== undefined && (hidden === "" || path === hidden || path.startsWith(`${hidden}/`));
+
 /** Whether `path`, which need not exist yet, is in a `.git` folder or is a `.git` file. */
 export const inGitFolder = (path: string) =>
   Effect.promise(async () => (await realOrNearest(path)).split(NodePath.sep).includes(".git"));
@@ -223,6 +234,7 @@ const ranked = (built: Built, input: SearchInput) => {
   let matched = 0;
   for (const entry of built.entries) {
     if (input.kind !== undefined && entry.kind !== input.kind) continue;
+    if (isUnder(entry.path, input.hidden)) continue;
     const score = scoreOf(entry, query);
     if (score === null) continue;
     matched += 1;
@@ -239,6 +251,8 @@ export interface SearchInput {
   readonly query: string;
   readonly limit: number;
   readonly kind?: EntryKind | undefined;
+  /** An entry path left out with everything inside it. */
+  readonly hidden?: string | undefined;
 }
 
 /**
@@ -298,13 +312,20 @@ const ignoredOf = (root: string, paths: ReadonlyArray<string>) =>
     child.stdin.end(paths.map((path) => `${path}\0`).join(""));
   });
 
-/** The entries of one folder inside `root`, folders first, each marked when Git ignores it. */
-export const list = (root: string, folder: string) =>
+/**
+ * The entries of one folder inside `root`, folders first, each marked when Git ignores it,
+ * leaving out the entry path `hidden`.
+ */
+export const list = (root: string, folder: string, hidden?: string) =>
   Effect.promise(async () => {
     const children = (
       await NodeFS.promises.readdir(folder, { withFileTypes: true }).catch(() => [])
     )
-      .filter((child) => child.name !== ".git")
+      .filter(
+        (child) =>
+          child.name !== ".git" &&
+          !isUnder(toEntryPath(NodePath.relative(root, NodePath.join(folder, child.name))), hidden),
+      )
       .toSorted(
         (a, b) => Number(b.isDirectory()) - Number(a.isDirectory()) || a.name.localeCompare(b.name),
       );

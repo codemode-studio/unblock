@@ -11,6 +11,7 @@ import {
   type Extension,
   ExtensionContext,
   Extensions,
+  KernelHome,
   Machine,
   Registry,
   Setting,
@@ -52,6 +53,8 @@ export class ExtensionHostConfig extends Context.Service<
     readonly sources: ReadonlyArray<ExtensionSourceDirectory>;
     /** Where each extension's `DataDirectory` is made, in a folder named after its id. */
     readonly dataDirectory: string;
+    /** The kernel's home, given to extensions as `KernelHome`. */
+    readonly home: string;
     /** How `Extensions.typechecker` runs the TypeScript compiler. */
     readonly typechecker: { readonly command: string; readonly args: ReadonlyArray<string> };
   }
@@ -118,7 +121,7 @@ const make = Effect.gen(function* () {
   const devices = yield* Devices;
   const links = yield* Links;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  const { sources, typechecker, dataDirectory } = yield* ExtensionHostConfig;
+  const { sources, typechecker, dataDirectory, home } = yield* ExtensionHostConfig;
   const hostScope = yield* Effect.scope;
 
   const loaded = new Map<ExtensionId, Loaded>();
@@ -211,6 +214,7 @@ const make = Effect.gen(function* () {
         Effect.provideService(Machine.Machine, services.machine),
         Effect.provideService(Machine.Links, services.links),
         Effect.provideService(DataDirectory, { path: services.data }),
+        Effect.provideService(KernelHome, { path: home }),
         Effect.provideService(Extensions.Extensions, whileActivating),
         Effect.provideService(FileSystem.FileSystem, fs),
         Effect.provideService(Path.Path, path),

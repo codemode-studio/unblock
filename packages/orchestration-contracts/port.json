@@ -330,7 +330,7 @@
       "upstream": "packages/contracts/src/orchestratorMcp.ts",
       "local": "src/orchestratorMcp.ts",
       "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282",
-      "patch": "Unblock's agents reach threads through the threads_* commands, so the refusal of a send into a run that waits on a question names threads_read and threads_respond instead of upstream's pending-request tool."
+      "patch": "Unblock's agents reach threads through the threads_* commands, so the refusal of a send into a run that waits on a question names threads_read and threads_respond instead of upstream's pending-request tool. A moved thread carries its messages' attachments, so an imported message may name them."
     },
     {
       "upstream": "packages/contracts/src/preview.ts",
