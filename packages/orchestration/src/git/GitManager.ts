@@ -1,4 +1,4 @@
-// Stand-in for T3 Code's apps/server/src/git/GitManager.ts at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// Stand-in for T3 Code's apps/server/src/git/GitManager.ts at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
 // Worktrees only: creation in the worktrees folder the settings name, without the copy-on-write cache or a
 // code host to tell the base branch to. Submodules follow the settings' worktreeSubmodules alone, never a
 // project's unblock.json, and stay empty when it is unset. Status, commits, pushes and pull requests are not in this build:

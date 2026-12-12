@@ -1,4 +1,4 @@
-// Stand-in for T3 Code's apps/server/src/serverSettings.ts at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// Stand-in for T3 Code's apps/server/src/serverSettings.ts at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
 // A host passes the settings and says when they change; tests pass overrides to layerTest, which never change.
 
 import {
@@ -7,6 +7,7 @@ import {
   type ServerSettings,
   type ServerSettingsError,
 } from "@unblock/orchestration-contracts";
+import { isAgentMcpServerOff } from "@unblock/orchestration-shared/agentTools";
 import { type DeepPartial, deepMerge } from "@unblock/orchestration-shared/Struct";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -43,6 +44,9 @@ export const mcpSignInNoticeDismissed = (
   Option.isNone(settings)
     ? Effect.succeed(false)
     : settings.value.getSettings.pipe(
-        Effect.map((current) => current.dismissedMcpSignIns.includes(server)),
+        Effect.map(
+          (current) =>
+            current.dismissedMcpSignIns.includes(server) || isAgentMcpServerOff(current, server),
+        ),
         Effect.orElseSucceed(() => false),
       );

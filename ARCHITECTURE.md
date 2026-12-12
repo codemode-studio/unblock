@@ -874,12 +874,24 @@ name: the header, the license, upstream links and package names in
   difference, and on a missing clone unless told to skip. It is part of
   `vp run check`.
 - `port status --against <commit>` lists what changed upstream since each
-  file was copied, and `port update` carries a change over. This is the loop
-  a bot runs.
+  file was copied, and `port update` carries a change over.
 - A difference from upstream is a recorded patch with a one-line reason,
   which the tool re-applies when a file is updated. An agent carrying an
   upstream change over reads both and reconciles them where the patch no
   longer applies.
+
+**Catching up is routine.** Every ported file and stand-in is pinned to one
+upstream commit, now `ecc3ba72`, so `port status` is one diff per package.
+A catch-up fetches the clone, then moves one package at a time: first the
+unpatched files, then each patched file alone, reading upstream's diff and
+our patch side by side, since a patch that still applies can still collide
+in meaning; a patch that no longer applies is re-applied by hand and
+re-recorded with its old reason. Files upstream deleted are removed with
+`port remove`, and the tests that replace them are ported with `add --at`.
+Each stand-in's upstream diff is read for what our code relies on before
+`update` moves its commit, until `status` lists nothing. `vp run check`
+passes after each step, and a step that moves a hot path is benchmarked
+against the commit before it.
 
 **Our packages mirror upstream's**, and depend on each other one way only:
 

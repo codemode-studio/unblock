@@ -1,4 +1,4 @@
-// Stand-in for T3 Code's apps/server/src/policy/ManagedPolicy.ts at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// Stand-in for T3 Code's apps/server/src/policy/ManagedPolicy.ts at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
 // Managed policies are not in this build: no document yields no summary, and a document is refused.
 
 import type { ManagedPolicyDocument, ManagedPolicySummary } from "@unblock/orchestration-contracts";

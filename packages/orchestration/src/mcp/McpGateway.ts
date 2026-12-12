@@ -1,4 +1,4 @@
-// Stand-in for T3 Code's apps/server/src/mcp/McpGateway.ts at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// Stand-in for T3 Code's apps/server/src/mcp/McpGateway.ts at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
 // No upstream MCP server is proxied in this build: a session keeps the tools it was given.
 
 import type { ProviderInstanceId, ThreadId } from "@unblock/orchestration-contracts";
