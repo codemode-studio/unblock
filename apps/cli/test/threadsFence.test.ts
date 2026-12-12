@@ -105,6 +105,7 @@ const nextTurn = invoke<{
   turn: number;
   runId: string;
   accessMode: string;
+  environment: Record<string, string>;
   mcp?: { url: string; authorization: string };
 }>("scripted.next-turn");
 const complete = (turn: number) => invoke("scripted.complete", { turn });
@@ -1166,6 +1167,10 @@ describe("work from a link", () => {
             above,
             status: delegated.status,
             childAccess: childTurn.accessMode,
+            childAccount: {
+              GH_TOKEN: childTurn.environment.GH_TOKEN,
+              GITHUB_TOKEN: childTurn.environment.GITHUB_TOKEN,
+            },
             child: yield* originOf(delegated.childThreadId),
             unlisted,
             repo,
@@ -1180,6 +1185,7 @@ describe("work from a link", () => {
         },
         status: "completed",
         childAccess: "auto-accept-edits",
+        childAccount: { GH_TOKEN: "", GITHUB_TOKEN: "" },
         child: { sessionId: result.link, label: "fsearch-delegating", access: "auto-accept-edits" },
         unlisted: {
           text: `threads.delegate failed: ${refusedHere(result.repo)}`,
