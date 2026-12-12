@@ -77,28 +77,40 @@ function buckets(entries, key) {
   return result;
 }
 
-function rowList(key, entries, byProject, selection, renderRow) {
+function rowList(model, drawRow) {
+  const { entries, versions } = model;
   return virtualList({
-    key: "rows-" + key,
+    key: "sidebar-rows",
     scrollY: false,
     shrink: false,
     count: entries.length,
     estimatedRowHeight: 34,
-    version: [byProject, generation],
-    rowKey: (index) => "entry-" + entries[index].key,
-    rowVersions: entries.map((entry) =>
-      entry.members
-        ? !entry.open && entry.members.some((t) => t.threadId === selection)
-        : entry.key === selection,
-    ),
+    version: [model.layout, model.revision],
+    rowKey: (index) => entries[index].rowKey,
+    rowVersions: versions,
     renderRow(index) {
       const entry = entries[index];
-      const { card } = entry;
-      const first = card && card !== entries[index - 1]?.card;
-      const last = card && card !== entries[index + 1]?.card;
-      const edge = key === "projects" ? 3 : 1;
-      const top = entry.project || first ? edge + 2 : card ? 0 : 1;
-      const bottom = last ? edge + 2 : card ? 0 : 1;
+      if (entry.section) {
+        const { key, count, open, gap } = entry;
+        const leading = key === "snoozed" || key === "settled" ? icon(key, "icon-weak", 13) : null;
+        const heading =
+          key === "projects"
+            ? row({ w: "full", h: 26, shrink: false, align: "center", gap: 10, px: 10 }, [
+                lead(null),
+                label("Projects", "section", { grow: 1 }),
+                iconButton({ key: "add-project", title: "Add project", symbol: "plus", size: 22 }),
+              ])
+            : disclosure(
+                key,
+                key[0].toUpperCase() + key.slice(1),
+                count,
+                open,
+                () => toggle(key, open),
+                leading,
+              );
+        return col({ w: "full", pt: gap, pb: 1 }, [heading]);
+      }
+      const { card, first, last, edge, top, bottom } = entry;
       const background = card
         ? box(
             {
@@ -124,7 +136,7 @@ function rowList(key, entries, byProject, selection, renderRow) {
         : null;
       return col({ w: "full", pt: top, pb: bottom }, [
         background,
-        renderRow(entry, { top, bottom, inset: card ? groupInset : 0 }),
+        drawRow(entry, { top, bottom, inset: card ? groupInset : 0 }),
       ]);
     },
   });
@@ -137,23 +149,85 @@ function header(key, members, project) {
 }
 
 function appendThreads(result, entries, scope, projectCard) {
-  const groups = buckets(entries, (t) => (t.group ? "group-" + t.group.id : "row-" + t.threadId));
-  groups.forEach((members, key) => {
-    let card = projectCard;
-    if (members[0].group) {
-      const group = header(scope + "-" + key, members);
-      card ??= group.key;
-      result.push({ ...group, card });
-      if (!group.open) return;
+  const groups = buckets(
+    entries.filter((t) => t.group),
+    (t) => t.group.id,
+  );
+  for (const thread of entries) {
+    if (!thread.group) {
+      result.push({ key: thread.threadId, thread, card: projectCard });
+      continue;
     }
-    for (const thread of members) result.push({ key: thread.threadId, thread, card });
-  });
+    const members = groups.get(thread.group.id);
+    if (members[0] !== thread) continue;
+    const group = header(scope + "-group-" + thread.group.id, members);
+    const card = projectCard ?? group.key;
+    result.push({ ...group, card });
+    if (group.open) {
+      for (const member of members) result.push({ key: member.threadId, thread: member, card });
+    }
+  }
+}
+
+function buildList(snapshot, layout, height) {
+  const entries = [];
+
+  function shelf(key, gap) {
+    const rows = snapshot.bySection.get(key) ?? [];
+    const extra = key === "settled" ? snapshot.olderSettled.reduce((n, p) => n + p.count, 0) : 0;
+    if (!rows.length && !extra) return;
+    const open = isOpen(key, key !== "snoozed" && key !== "settled");
+    entries.push({ key, section: true, open, count: rows.length + extra, gap });
+    if (open) appendThreads(entries, rows, key);
+  }
+  shelf("pinned", 0);
+  if (layout === "by-project") {
+    entries.push({ key: "projects", section: true, gap: entries.length ? 12 : 0 });
+    snapshot.projectRows.forEach((rows, id) => {
+      const project = header(id, rows, snapshot.projectById.get(id));
+      entries.push({ ...project, card: project.open ? id : null });
+      if (project.open) appendThreads(entries, rows, id, id);
+    });
+  } else shelf("active", entries.length ? 12 : 0);
+  const bottom = entries.length;
+  if (layout !== "by-project") shelf("working", 24);
+  shelf("snoozed", entries.length === bottom ? 24 : 0);
+  shelf("settled", entries.length === bottom ? 24 : 0);
+  const positions = new Map();
+  const versions = [];
+  let total = 0;
+  let inProject = false;
+  for (let i = 0; i < entries.length; i++) {
+    const entry = entries[i];
+    if (entry.section) inProject = entry.key === "projects";
+
+    entry.rowKey = (inProject ? "project-row-" : "entry-") + entry.key;
+    const first = entry.card && entry.card !== entries[i - 1]?.card;
+    const last = entry.card && entry.card !== entries[i + 1]?.card;
+    entry.first = first;
+    entry.last = last;
+    entry.edge = inProject ? 3 : 1;
+    entry.top = entry.project || first ? entry.edge + 2 : entry.card ? 0 : 1;
+    entry.bottom = last ? entry.edge + 2 : entry.card ? 0 : 1;
+    total += entry.section ? 27 + entry.gap : 32 + entry.top + entry.bottom;
+    versions.push((entry.open ? 2 : 0) + (first ? 4 : 0) + (last ? 8 : 0) + (entry.gap ?? 0) * 16);
+    if (entry.thread) positions.set(entry.key, i);
+    else if (entry.members && !entry.open)
+      for (const t of entry.members) positions.set(t.threadId, i);
+  }
+  if (entries[bottom] && height > total) {
+    entries[bottom].gap += height - total;
+    versions[bottom] += (height - total) * 16;
+  }
+  return { layout, revision: snapshot.revision, height, generation, entries, positions, versions };
 }
 
 function indexSidebar(snapshot, providers) {
+  generation++;
   const rows = ordered(snapshot.rows);
   return {
     ...snapshot,
+    revision: generation,
     drivers: new Map(providers.map((p) => [p.id, p.driver])),
     threads: new Map(rows.map((t) => [t.threadId, t])),
     projectById: new Map(snapshot.projects.map((p) => [p.id, p])),
@@ -188,9 +262,25 @@ function overlay(snapshot, id) {
   ]);
 }
 
-function render(view, snapshot, layout, selection, select) {
-  const body = view.Memo("sidebar-body", [layout, selection, generation], () => {
-    const { projectById: projects, bySection, projectRows } = snapshot;
+function render(view, snapshot, layout, selection, select, sidebarHeight) {
+  const navigationHeight = 3 * 30 + 2;
+  const height = Math.floor(sidebarHeight - 48 - navigationHeight - 12 * 2 - 2);
+  const body = view.Memo("sidebar-body", [layout, selection, generation, height], () => {
+    const projects = snapshot.projectById;
+    let model = snapshot.list;
+    if (
+      !model ||
+      model.generation !== generation ||
+      model.layout !== layout ||
+      model.height !== height
+    ) {
+      model = snapshot.list = buildList(snapshot, layout, height);
+    }
+    const previous = model.positions.get(model.selection);
+    const next = model.positions.get(selection);
+    if (previous !== undefined) model.versions[previous] &= ~1;
+    if (next !== undefined) model.versions[next] |= 1;
+    model.selection = selection;
     const byProject = layout === "by-project";
 
     function drawRow(entry, options) {
@@ -282,50 +372,6 @@ function render(view, snapshot, layout, selection, select) {
       );
     }
 
-    function section(key, entries, title, leading, extra = 0) {
-      if (!entries.length && !extra) return null;
-      const open = isOpen(key, key !== "snoozed" && key !== "settled");
-      const items = [];
-      if (open) appendThreads(items, entries, key);
-      return col(
-        { key: "section-" + key, mb: items.length ? -1 : 0, w: "full", gap: 1, shrink: false },
-        [
-          disclosure(key, title, entries.length + extra, open, () => toggle(key, open), leading),
-          items.length ? rowList(key, items, byProject, selection, drawRow) : null,
-        ],
-      );
-    }
-
-    function shelf(key) {
-      const extra = key === "settled" ? snapshot.olderSettled.reduce((n, p) => n + p.count, 0) : 0;
-      return section(
-        key,
-        bySection.get(key) || [],
-        key[0].toUpperCase() + key.slice(1),
-        key === "snoozed" || key === "settled" ? icon(key, "icon-weak", 13) : null,
-        extra,
-      );
-    }
-    const main = [];
-    if (byProject) {
-      const projectList = [];
-      projectRows.forEach((entries, id) => {
-        const project = header(id, entries, projects.get(id));
-        projectList.push({ ...project, card: project.open ? id : null });
-        if (project.open) appendThreads(projectList, entries, id, id);
-      });
-      main.push(
-        col({ key: "projects", w: "full", gap: 1, shrink: false }, [
-          row({ w: "full", h: 26, shrink: false, align: "center", gap: 10, px: 10 }, [
-            lead(null),
-            label("Projects", "section", { grow: 1 }),
-            iconButton({ key: "add-project", title: "Add project", symbol: "plus", size: 22 }),
-          ]),
-          rowList("projects", projectList, byProject, selection, drawRow),
-        ]),
-      );
-    } else main.push(shelf("active"));
-
     return col(
       {
         w: "full",
@@ -358,14 +404,7 @@ function render(view, snapshot, layout, selection, select) {
             ),
           ),
         ]),
-        shelf("pinned"),
-        ...main,
-        box({ grow: 1 }),
-        col({ w: "full", shrink: false, gap: 2 }, [
-          !byProject && shelf("working"),
-          shelf("snoozed"),
-          shelf("settled"),
-        ]),
+        motion({ virtualRows: true }, [rowList(model, drawRow)]),
       ],
     );
   });

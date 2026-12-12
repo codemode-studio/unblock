@@ -149,6 +149,7 @@ fn view(state: &Window, cx: &mut Cx<Window>) -> El {
     );
     let reduced = cx.is_reduced_motion();
     let inset = cx.titlebar_inset();
+    let height = cx.window_size().1;
     state.shell.script.set_reduced_motion(reduced);
     state.rows.script.set_reduced_motion(reduced);
     state.rows.begin_frame();
@@ -159,9 +160,11 @@ fn view(state: &Window, cx: &mut Cx<Window>) -> El {
             state.rows.script.version(),
             reduced,
             inset.to_bits(),
+            height.to_bits(),
         ),
         || {
-            let chrome = Data::from_json(&serde_json::json!({ "titlebarInset": inset }));
+            let chrome =
+                Data::from_json(&serde_json::json!({ "titlebarInset": inset, "height": height }));
             state
                 .shell
                 .draw("render", "window", &[chrome])
@@ -522,11 +525,13 @@ mod tests {
                 for row in elements.iter().filter(|e| {
                     e.role == "button" && e.path.starts_with(&inside) && e.rect[2] == 260.
                 }) {
-                    if row.path.contains("/projects/") {
+                    if row.path.contains("/project-row-") {
                         if let Some(end) = previous {
                             prop_assert_eq!(end, row.rect[1], "gap before {}", row.path);
                         }
                         previous = Some(row.rect[1] + row.rect[3]);
+                    } else {
+                        previous = None;
                     }
                     let prefix = format!("{}/", row.path);
                     let title = elements

@@ -27,9 +27,16 @@ module.exports = {
       showSidebar = !showSidebar;
     }
     const sidebar = showSidebar
-      ? sidebarView.render(view, snapshot, layout, selection, (id) => {
-          selection = id;
-        })
+      ? sidebarView.render(
+          view,
+          snapshot,
+          layout,
+          selection,
+          (id) => {
+            selection = id;
+          },
+          chrome.height - 16,
+        )
       : null;
     const project = current && snapshot.projectById.get(current.projectId);
     const toggleLeft = chrome.titlebarInset ? chrome.titlebarInset + 8 : 14;

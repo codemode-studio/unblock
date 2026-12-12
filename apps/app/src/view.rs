@@ -4,7 +4,8 @@ use rune_psychoscript::{Data, HostNode, Script, ScriptOptions, Sources};
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
-    rc::{Rc, Weak},
+    rc::Rc,
+    sync::{Arc, Weak},
     time::Duration,
 };
 
@@ -16,7 +17,7 @@ pub struct View {
 
 struct Drawing {
     last_used: u64,
-    visible: Weak<Cell<bool>>,
+    mounted: Weak<()>,
     version: u64,
     reduced: bool,
     args: Vec<Data>,
@@ -26,6 +27,12 @@ struct Drawing {
 fn motion() -> HostNode {
     HostNode::new("motion", |args| {
         let children = std::mem::take(&mut args.children);
+        if args.flag("virtualRows") {
+            let [list]: [El; 1] = children
+                .try_into()
+                .map_err(|_| "Expected one virtual list")?;
+            return Ok(list.virtual_overscan(0.75, 0.35));
+        }
         let hold = args.flag("holdWidth");
         let move_frame = args.flag("moveFrame") || hold;
         let child = if move_frame {
@@ -53,7 +60,12 @@ fn motion() -> HostNode {
             child.frame_motion(Anim::INSTANT)
         })
     })
-    .props(|p| matches!(p, "moveFrame" | "holdWidth" | "instantEntrances"))
+    .props(|p| {
+        matches!(
+            p,
+            "moveFrame" | "holdWidth" | "instantEntrances" | "virtualRows"
+        )
+    })
 }
 
 fn hover_intent() -> HostNode {
@@ -212,9 +224,9 @@ impl View {
         let current = rune::runtime_commit_generation();
         let previous = self.generation.replace(current);
         if current != previous {
-            self.drawings.borrow_mut().retain(|_, d| {
-                d.last_used == previous || d.visible.upgrade().is_some_and(|v| v.get())
-            });
+            self.drawings
+                .borrow_mut()
+                .retain(|_, d| d.last_used == previous || d.mounted.strong_count() > 0);
         }
     }
 
@@ -232,12 +244,9 @@ impl View {
         let Some(drawing) = drawings.get_mut(key) else {
             return node;
         };
-        let visible = drawing.visible.upgrade().unwrap_or_default();
-        drawing.visible = Rc::downgrade(&visible);
-        node.on_visible_any(move |shown, tx| {
-            visible.set(shown);
-            tx.live_only();
-        })
+        let mounted = drawing.mounted.upgrade().unwrap_or_default();
+        drawing.mounted = Arc::downgrade(&mounted);
+        node.data(mounted)
     }
 
     pub fn draw(&self, entry: &str, key: &str, args: &[Data]) -> El {
@@ -254,7 +263,7 @@ impl View {
                         key.to_owned(),
                         Drawing {
                             last_used: self.generation.get(),
-                            visible: Weak::new(),
+                            mounted: Weak::new(),
                             version: self.script.version(),
                             reduced: self.script.reduced_motion(),
                             args: args.to_vec(),
