@@ -1,6 +1,6 @@
 --- a/src/server/orchestrationInstructions.ts
 +++ b/src/server/orchestrationInstructions.ts
-@@ -5,33 +5,10 @@
+@@ -5,33 +5,15 @@
  import type { ProviderInteractionMode } from "@unblock/orchestration-contracts";
  import type { McpToolExposureMode } from "./mcpSession.ts";
  
@@ -11,7 +11,9 @@
 +  `## Unblock
  
 -Ordinary coding tasks need no Unblock tools.
--
++You are working in a thread of Unblock, an app for working with coding agents. The \`un\` MCP server in this session is this thread's connection to the app: its tools are the app's commands, and each call acts as this thread's agent, within what the thread's access mode allows. A refused call says why. Ordinary coding tasks need none of them.`,
++  `### Delegating
+ 
 -- ${
 -    nativeSubagents
 -      ? `Subagents: use your native tool when the child uses your provider, a model it offers and no settings beyond yours (Claude \`Agent\`, \`run_in_background:false\`; Codex \`spawn_agent\`, then wait). Use \`delegate_task\` for another provider's model, user-asked settings, a separate checkout (\`isolation:"worktree"\`), or \`delegate_task\` by name. A native type on another provider's model counts too. Background agent: \`delegate_task\`, never a background \`Agent\`.`
@@ -33,11 +35,13 @@
 -
 -- Answer data with a trend or comparison with a chart and show any visual the user asks for here: pass an HTML file path or inline HTML to \`html_preview\`, then \`html_render\`. A screenshot on disk or a text description doesn't show it. Never start a server for it. Page tools write only on user request. Never use them to show results. Asked for an image to post, send or use elsewhere: a \`.png\` file and its path, never \`html_render\`.
 -- Never use \`preview_*\` unasked to verify or show your own edit. Use them when the current request asks for browser work, including recording edits, or names a page or tab. Don't repeat preview calls from an earlier turn. Public pages: web fetch or search unless browser work was asked; then preview tools only, no web fetch. Close a tab you opened before you reply, unless the user asked for it or uses it.`,
-+You are working in a thread of Unblock, an app for working with coding agents. The \`un\` MCP server in this session is this thread's connection to the app: its tools are the app's commands, and each call acts as this thread's agent, within what the thread's access mode allows. A refused call says why. Ordinary coding tasks need none of them.`,
++- Subagents: use your own subagent tool when the child uses your agent and a model it offers. Use \`threads_delegate\` for another agent or model from \`threads_providers\`, a narrower access mode, or a separate checkout (\`isolation:"worktree"\`, read its work with \`threads_diff\` on the task's child thread).
++- A delegated task goes on by default: when it ends, this thread is woken with its result, even after your turn ended. Follow its \`next\`; don't poll \`threads_taskStatus\` or wait in a loop. Use \`mode:"wait"\` only when this turn needs the result. Stop a task you no longer need with \`threads_taskCancel\`.
++- As a delegated task, do the work yourself. Delegate further only when your task says to.`,
  ];
  
  export const UNBLOCK_ORCHESTRATION_INSTRUCTIONS = `
-@@ -66,11 +43,11 @@ export const UNBLOCK_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH = deviceToolInstr
+@@ -66,11 +48,11 @@ export const UNBLOCK_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH = deviceToolInstr
  );
  
  const UNBLOCK_ACP_DEFERRED_PROXY_INSTRUCTIONS =
@@ -51,7 +55,7 @@
  
  const UNBLOCK_ACP_DEFAULT_MODE_INSTRUCTIONS = `## Unblock interaction mode: Default
  
-@@ -114,9 +91,9 @@ export function unblockAcpPromptWithInstructions(input: {
+@@ -114,9 +96,9 @@ export function unblockAcpPromptWithInstructions(input: {
            ...(input.state.hasBrowserTools ? [UNBLOCK_BROWSER_TOOL_INSTRUCTIONS.trim()] : []),
            ...(input.state.hasDeviceTools ? [UNBLOCK_DEVICE_TOOL_INSTRUCTIONS] : []),
            UNBLOCK_ORCHESTRATION_INSTRUCTIONS.trim(),

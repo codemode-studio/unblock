@@ -251,6 +251,11 @@
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
+      "upstream": "apps/server/src/mcp/delegatedTaskModes.ts",
+      "local": "src/mcp/delegatedTaskModes.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
       "upstream": "apps/server/src/mcp/mcpEnvironmentReferences.ts",
       "local": "src/mcp/mcpEnvironmentReferences.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
@@ -342,7 +347,7 @@
       "upstream": "apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.test.ts",
       "local": "src/orchestration-v2/Adapters/CodexAdapterV2.test.ts",
       "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282",
-      "patch": "This build's provider compatibility is a stand-in that refuses no version, so the test of a broken Codex version is dropped; and our orchestration instructions are one Unblock section, so the context test looks for it instead of upstream's delegate tool. The MCP launch test gives the session agent device variables and expects them in the thread's shell policy."
+      "patch": "This build's provider compatibility is a stand-in that refuses no version, so the test of a broken Codex version is dropped; and our orchestration instructions are one Unblock section, so the context test looks for it instead of upstream's delegate tool. The MCP launch test gives the session agent device variables and expects them in the thread's shell policy, and expects the direct-only tools threads_wait and threads_delegate named in the un-direct-tools header."
     },
     {
       "upstream": "apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.testkit.ts",
@@ -353,7 +358,7 @@
       "upstream": "apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts",
       "local": "src/orchestration-v2/Adapters/CodexAdapterV2.ts",
       "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282",
-      "patch": "Each thread's shell policy sets the session's agent device variables (agentDeviceVariables) beside UNBLOCK_THREAD_ID, so Codex's shell acts as its thread; upstream applies them only for Claude."
+      "patch": "Each thread's shell policy sets the session's agent device variables (agentDeviceVariables) beside UNBLOCK_THREAD_ID, so Codex's shell acts as its thread; upstream applies them only for Claude. The direct-only registration's un-direct-tools header names its tools, comma-separated, so the kernel lists only those without knowing the client is Codex; upstream sends 1."
     },
     {
       "upstream": "apps/server/src/orchestration-v2/Adapters/KiroAdapterV2.test.ts",
@@ -491,7 +496,8 @@
     {
       "upstream": "apps/server/src/orchestration-v2/DelegatedTaskQuestionReactor.ts",
       "local": "src/orchestration-v2/DelegatedTaskQuestionReactor.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169",
+      "patch": "The wake for a task's question names threads_read and threads_respond, the tools this build serves for upstream's un_pending_request."
     },
     {
       "upstream": "apps/server/src/orchestration-v2/DispatchModeLimit.test.ts",
@@ -573,7 +579,7 @@
       "upstream": "apps/server/src/orchestration-v2/Orchestrator.ts",
       "local": "src/orchestration-v2/Orchestrator.ts",
       "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282",
-      "patch": "Titles a feedback request as a report: Unblock has no team inbox it goes to. Closers that end streaming assistant text without the provider (Stop's settlement of messages and text turn items, native subagents' runless turns) close each item through Unblock's AssistantTextHub (src/host/) when the host provides one: the closing record takes the latest delivered text, since that text is stored only at checkpoints, and the hub takes no more text for the item, so nothing is shown that the closed item lacks. The provider handoff's item read takes the latest delivered text too."
+      "patch": "Titles a feedback request as a report: Unblock has no team inbox it goes to. Closers that end streaming assistant text without the provider (Stop's settlement of messages and text turn items, native subagents' runless turns) close each item through Unblock's AssistantTextHub (src/host/) when the host provides one: the closing record takes the latest delivered text, since that text is stored only at checkpoints, and the hub takes no more text for the item, so nothing is shown that the closed item lacks. The provider handoff's item read takes the latest delivered text too. A delegated task's wake without its result names threads_taskStatus, the tool this build serves for upstream's task_status."
     },
     {
       "upstream": "apps/server/src/orchestration-v2/PendingSettleScripts.test.ts",
@@ -655,12 +661,14 @@
     {
       "upstream": "apps/server/src/orchestration-v2/ProviderContinuationService.test.ts",
       "local": "src/orchestration-v2/ProviderContinuationService.test.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169",
+      "patch": "Checks the wake names threads_taskStatus, the tool this build serves for upstream's task_status."
     },
     {
       "upstream": "apps/server/src/orchestration-v2/ProviderContinuationService.ts",
       "local": "src/orchestration-v2/ProviderContinuationService.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282",
+      "patch": "A delegated task's wake names threads_taskStatus, the tool this build serves for upstream's task_status."
     },
     {
       "upstream": "apps/server/src/orchestration-v2/ProviderEventIngestor.ts",
@@ -741,7 +749,8 @@
     {
       "upstream": "apps/server/src/orchestration-v2/RestartBackgroundNote.ts",
       "local": "src/orchestration-v2/RestartBackgroundNote.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169",
+      "patch": "The note on tasks a Stop ended names threads_taskStatus, the tool this build serves for upstream's task_status."
     },
     {
       "upstream": "apps/server/src/orchestration-v2/RestartContinuation.ts",

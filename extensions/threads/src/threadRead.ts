@@ -7,12 +7,14 @@ import {
   idleCompactionOf,
   IsoDateTime,
   latestProviderTurnForAttempt,
+  NodeId,
   NonNegativeInt,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2ProjectedTurnItem,
   type OrchestrationV2ProviderTurn,
   type OrchestrationV2Run,
   OrchestrationV2ShellThreadStatus,
+  OrchestrationV2Subagent,
   type OrchestrationV2ThreadShell,
   type OrchestrationV2TurnItem,
   OrchestratorMcpThreadRun,
@@ -146,6 +148,16 @@ export const ThreadListItem = Schema.Struct({
 });
 export type ThreadListItem = typeof ThreadListItem.Type;
 
+export const THREAD_TASKS_SHOWN = 10;
+
+export const ThreadTask = Schema.Struct({
+  taskId: NodeId,
+  childThreadId: ThreadId,
+  title: Schema.NullOr(Schema.String),
+  status: OrchestrationV2Subagent.fields.status,
+});
+export type ThreadTask = typeof ThreadTask.Type;
+
 export const ThreadDetail = Schema.Struct({
   ...ThreadListItem.fields,
   agentFolder: Schema.String.annotate({
@@ -163,6 +175,15 @@ export const ThreadDetail = Schema.Struct({
       description: "Approvals and questions the thread waits on; answer them with threads.respond.",
     }),
   ),
+  parentThreadId: Schema.optional(
+    ThreadId.annotate({ description: "The thread that delegated this one as a task." }),
+  ),
+  tasks: Schema.optional(
+    Schema.Array(ThreadTask).annotate({
+      description: `The tasks this thread delegated, last changed first, at most ${THREAD_TASKS_SHOWN}; threads.taskStatus reads one.`,
+    }),
+  ),
+  taskCount: Schema.optional(NonNegativeInt),
 });
 export type ThreadDetail = typeof ThreadDetail.Type;
 
@@ -236,6 +257,7 @@ export const threadDetail = (input: {
   readonly agentFolder: string;
   readonly runCount: number;
   readonly pendingRequestIds: ReadonlyArray<RuntimeRequestId>;
+  readonly tasks?: { readonly shown: ReadonlyArray<ThreadTask>; readonly total: number };
 }): ThreadDetail => ({
   ...listItem(input.shell),
   agentFolder: input.agentFolder,
@@ -243,6 +265,13 @@ export const threadDetail = (input: {
   activeRunId: input.shell.activeRunId,
   runCount: input.runCount,
   ...(input.pendingRequestIds.length === 0 ? {} : { pendingRequestIds: input.pendingRequestIds }),
+  ...(input.shell.lineage.relationshipToParent === "subagent" &&
+  input.shell.lineage.parentThreadId !== null
+    ? { parentThreadId: input.shell.lineage.parentThreadId }
+    : {}),
+  ...(input.tasks === undefined || input.tasks.total === 0
+    ? {}
+    : { tasks: input.tasks.shown, taskCount: input.tasks.total }),
 });
 
 export const threadRun = (

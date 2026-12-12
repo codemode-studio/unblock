@@ -709,6 +709,11 @@ export class KernelRpcs extends RpcGroup.make(
   activity and keep their per-tool permission rules. Both stay callable by
   name for every client. The kernel reads only the header, never which
   agent sent it.
+- **A client can name the tools it is listed.** A request that sends
+  `un-direct-tools` with tool names separated by commas is listed only those
+  it may reach. Codex's second, direct-only registration sends
+  `threads_wait,threads_delegate`, so its code mode runs those blocking
+  calls as plain tool calls; its main registration disables the two.
 - `searchTools` takes a query and ranks the commands exposed to agents that
   this caller may reach (the same exposure and link fence as a call). Terms
   under 3 characters and common stop words are ignored, and words are
@@ -822,7 +827,9 @@ export class KernelRpcs extends RpcGroup.make(
   A command that takes a thread id decides whether a thread's agent may name
   another thread: `threads.read`, `threads.history`, `threads.list`,
   `threads.diff` and `threads.wait` read any thread, while `threads.send`, `interrupt` and
-  `respond` take only the caller's own. `threads.wait` is the one that refuses
+  `respond` take only the caller's own and the tasks it delegated (see
+  Delegating), and every other command that changes a thread only the
+  caller's own. `threads.wait` is the one that refuses
   the caller's own thread, which would never end while its agent waits. A thread's agent leaves `threadId` out to mean its own
   thread; any other caller has to pass it.
 - **No caller hands an agent more access than it has.** For every caller,
@@ -896,7 +903,7 @@ about 128,000 lines without tests: `Orchestrator.ts` 19,000 in one function,
 the Claude adapter 17,000, `ProjectionStore.ts` 12,000. Its big files hold
 every feature interleaved, so none can be cut down without editing it in
 dozens of places. They are ported whole, and what we have not built (forks,
-delegation, pull requests) is simply not exposed as commands. The Git driver
+workflows, delegating to another machine) is simply not exposed as commands. The Git driver
 is ported the same way: status, review diffs, commit and push sit in its files
 unreachable from any command. So is upstream's archive: `thread.archive`,
 `thread.unarchive`, `archivedAt`, the `archive` shell location and the
@@ -1050,7 +1057,8 @@ Upstream's own tests for the ported files run beside it.
   `rollback`, `settle`, `unsettle`, `setAutoSettle`, `pin`, `unpin`, `reorder`,
   `snooze`, `unsnooze`, `rename`, `visit`, `markUnread`, `delete`, `worktrees`,
   `removeWorktree`, `attachmentBegin`, `attachmentChunk`, `attachmentFinish`,
-  `handoffOptions`, `handoff`, `handoffCancel` and `adopt`,
+  `handoffOptions`, `handoff`, `handoffCancel`, `adopt`, `delegate`,
+  `taskStatus` and `taskCancel`,
   and the link-only `importTargets`, `uploadBegin`, `uploadChunk`,
   `uploadFinish`, `uploadCancel`, `import` and `importCancel` (see Continuing
   on another machine); its streams are `threads.shell` and
@@ -1081,8 +1089,11 @@ Upstream's own tests for the ported files run beside it.
   call next. It reads the thread's shell, and waits on the orchestrator's
   stored events for runs, requests and deletion, re-reading the shell on each;
   it never polls, and a caller that goes away (Ctrl-C on `un run`) interrupts
-  it. Upstream's options to also wait for delegated work or a run's output are
-  left out until delegation exists here.
+  it. With `untilDelegatedWorkSettled`, once the run ended it also waits,
+  through upstream's `waitForThread`, for the tasks the thread delegated and
+  the runs their results wake, and answers `resultRun`, the run with the
+  thread's final answer. Upstream's option to wait for a run's output is left
+  out, as runs here are never sent an output schema.
 - What an agent reads is sized for its context, as upstream's MCP tools are:
   `threads.list` pages compact rows (ten by default), most recently updated
   first and then by id as SQLite compares text; the order, the `settled`
@@ -1326,11 +1337,60 @@ session resumed with its context, and a thread's agent called `threads_list`
 on the kernel's MCP server and found its own thread. Upstream's recorded Claude transcripts
 replay too: 39 of 40 cases pass.
 
+**Delegating.** A thread's agent starts a subagent on a task with
+`threads.delegate`, as upstream's `delegate_task` does: from its turn in
+progress, on any agent and model `threads.providers` lists (its own by
+default), in its folder or (`isolation: "worktree"`) a worktree of its own
+made from its commit, which the parent reads with `threads.diff`. Mode
+`async`, the default, goes on, and the task's end wakes the parent with its
+result, starting a run when its run already ended, through the ported
+orchestrator's completion delivery and upstream's continuation worker; mode
+`wait` answers the result in the same call within 45 seconds, and a wait that
+ends without it makes the task wake the parent instead. `threads.taskStatus`
+reads a task and `threads.taskCancel` stops it and its own tasks and takes its
+queued messages away; a task that already ended keeps its result and stops
+reporting back. `packages/orchestration/src/host/DelegatedTasks.ts` follows
+upstream's `OrchestratorMcpService` for these, and the commands are
+`extensions/threads/src/delegation.ts`. The rules:
+
+- A child never runs above its parent's access mode or the caller's level
+  (upstream's `delegatedTaskModes.ts`, ported), and an agent's own session
+  mode is picked only at full access. Lowering a thread's access mode lowers
+  every task below it that runs above the new mode, in the same command;
+  raising it raises none. Upstream does not cascade.
+- Work a link started stays inside the link's fence: the task inherits the
+  parent's `linkOrigin`, so it is that link's thread, counts against its caps,
+  and a worktree of its own is made only for a repository inside
+  `threads.linkFolders`.
+- A thread two tasks below the thread that started the work cannot delegate,
+  and a thread has at most eight tasks running, counted and requested under a
+  lock per parent so calls that arrive together cannot pass it. Upstream has
+  neither limit; its instructions only tell a child to delegate when its task
+  says to, which ours say too. A retry with the same `requestId` answers the
+  task the first call started, without the checks, as upstream's does.
+- A task's ids keep one length at any depth: its command ids carry a hash of
+  its parent's thread id, not the id itself.
+- A parent's agent may send to and interrupt its own tasks and answer their
+  questions, never their approvals, as upstream's thread tools let it; it
+  reads any thread. Another thread's agent reaches none of them, and only the
+  thread that delegated a task reads or cancels it.
+- Stopping a thread with `threads.interrupt` stops its tasks, as upstream's
+  Stop does, and deleting it deletes them and theirs, removing the worktrees
+  each had of its own with the same loss checks as its own; one refusal names
+  every one with unsaved work.
+- A task's question wakes its parent through upstream's
+  `DelegatedTaskQuestionReactor`, which the runtime runs, unless the parent is
+  waiting on it in mode `wait`, which the question ends.
+
+Upstream's remote delegation to a linked environment, workflows, spawn
+groups, task analytics and `orchestrator_capabilities` are not ported:
+`threads.providers` lists what a delegating agent chooses from.
+
 **Not there yet:**
 
 - A thread's agent calls our commands, but the upstream tools its
-  instructions used to name (delegation, schedules, pull-request links, the
-  preview browser) are not served.
+  instructions used to name (schedules, pull-request links, the preview
+  browser) are not served.
 - Setup scripts, generated branch names, task folders, a sweeper that removes
   unused worktrees on its own, and the copy-on-write worktree cache.
 - An agent whose extension loads after `threads` misses the recovery of
@@ -1372,7 +1432,10 @@ from the first:
   changes section moves in one item. A row carries its section, an
   `orderKey` its section sorts by (then `threadId`), whether it needs the
   user and why, unread, woke, working with `workingSince`, `updatedAt`,
-  `wakesAt`, `settledAt` and the facts a hover card shows. The kernel keeps
+  `wakesAt`, `settledAt` and the facts a hover card shows. A delegated task
+  has no row of its own; an approval it, or a task below it, waits on makes
+  its parents' rows need the user, while its questions are its parent
+  agent's to answer, as upstream's thread list rolls them up. The kernel keeps
   one timer, on its clock, for the next snooze to end; ages and elapsed times
   are the client's to compute from `updatedAt` and `workingSince`. Every
   caller, a link's included, sees the same rows. The sidebar's sequences are
@@ -3110,6 +3173,11 @@ T3 Code unless noted.
   their state and opens one beside its parent.
 - A side chat asks the thread's model a question in a tab of its own, with the
   thread's context but without adding to it.
+- What exists so far: a delegated task is a subagent thread, hidden from the
+  sidebar's rows as upstream hides it, whose approvals and user-only questions
+  show on its parents' rows (`needsYou`); `threads.read` of a parent lists its
+  tasks and their state (`tasks`, `taskCount`), and of a task its
+  `parentThreadId`. Side chats are not built.
 
 **Device**
 
@@ -4001,6 +4069,12 @@ that works is built first. Each is his to overturn:
   `auto-accept-edits` or its access mode, whichever is higher,** since
   starting a thread takes write access; the thread itself works at the
   automation's access mode.
+- **A thread delegates at most two levels deep and runs at most eight tasks
+  at once.** Both limits are ours; upstream has neither.
+- **Lowering a thread's access mode lowers its tasks',** because a task
+  never runs above its parent; upstream leaves them as they were.
+- **`threads.delegate` is in the short tool list** (`listedToAgents`), so
+  an agent that freezes its tools per turn can delegate without searching.
 - **Reads on a pull request's cadence stop at 20 a minute per account;**
   reads that follow a run's end or an action here do not count, so a thread
   sees its own pull request change at once.

@@ -245,7 +245,7 @@ describe("ProviderContinuationService", () => {
           "node-provider-continuation-first",
           "node-provider-continuation-second",
         ]);
-        assert.include(command.text, "task_status");
+        assert.include(command.text, "threads_taskStatus");
       }).pipe(
         Effect.provide(
           layerTest({

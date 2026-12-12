@@ -67,10 +67,8 @@ export const connect = async (
   let nextId = 0;
   const request = async (method: string, params: object = {}) => {
     nextId += 1;
-    return replyTo(
-      await post(url, session, { jsonrpc: "2.0", id: nextId, method, params }),
-      nextId,
-    );
+    const id = nextId;
+    return replyTo(await post(url, session, { jsonrpc: "2.0", id, method, params }), id);
   };
   const call = async (name: string, input: object, extra: object = {}) => {
     const reply = await request("tools/call", { name, arguments: input, ...extra });

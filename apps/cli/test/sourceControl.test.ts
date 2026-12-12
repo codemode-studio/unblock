@@ -9,6 +9,7 @@ import type { Caller } from "@unblock/contracts/caller";
 import type { ExtensionStatus } from "@unblock/contracts/extension";
 import * as NodeSocket from "@effect/platform-node/NodeSocket";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import type * as Scope from "effect/Scope";
@@ -20,6 +21,7 @@ import "./fakeClaude.ts";
 import "./fakeCodex.ts";
 import { ghCalls, signInGh, slowGhTokens } from "./fakeGh.ts";
 import { makeFakeGitHub } from "./fakeGitHub.ts";
+import { connect } from "./httpMcp.ts";
 import "./fakeTailscale.ts";
 
 const REPO = NodeURL.fileURLToPath(new URL("../../../", import.meta.url));
@@ -963,6 +965,44 @@ export default Extension.make({
     expect(configDir).toContain("signed-out");
     expect(login.status).not.toBe(0);
     expect(NodeFS.readdirSync(configDir)).toEqual([]);
+  });
+
+  it("gives a task's agent the account its parent's agent acts as", async () => {
+    const work = await checkout(kernel, "donnes-personal", "bot-box-tasks");
+    const key = "github.com/donnes-personal/bot-box-tasks";
+    interface Turn {
+      readonly turn: number;
+      readonly environment: Record<string, string>;
+      readonly mcp?: { readonly url: string; readonly authorization: string };
+    }
+    const seen = await kernel.run(
+      Effect.gen(function* () {
+        yield* chooseAccounts({}, { [key]: "donnes-work" });
+        const { threadId } = (yield* invoke("threads.create", {
+          folder: work,
+          modelSelection: { instanceId: "scripted", model: "scripted-model" },
+          accessMode: "full-access",
+        })) as { threadId: string };
+        yield* invoke("threads.send", { threadId, text: "Split the release." });
+        const parent = (yield* invoke("scripted.next-turn", {})) as Turn;
+        const agent = yield* Effect.promise(() =>
+          connect(parent.mcp?.url ?? "", parent.mcp?.authorization ?? ""),
+        );
+        const delegated = yield* Effect.forkScoped(
+          Effect.promise(() =>
+            agent.call("threads_delegate", { task: "Push the docs.", mode: "wait" }),
+          ),
+        );
+        const child = (yield* invoke("scripted.next-turn", {})) as Turn;
+        yield* invoke("scripted.complete", { turn: child.turn });
+        yield* Fiber.join(delegated);
+        yield* invoke("scripted.complete", { turn: parent.turn });
+        yield* invoke("threads.wait", { threadId, timeoutSeconds: 60 });
+        return { parent: parent.environment.GH_TOKEN, child: child.environment.GH_TOKEN };
+      }).pipe(Effect.scoped, Effect.ensuring(Effect.orDie(chooseAccounts({}, {})))),
+    );
+
+    expect(seen).toEqual({ parent: WORK, child: WORK });
   });
 
   it("gives a thread's agent the account as it is when each of its sessions starts", async () => {

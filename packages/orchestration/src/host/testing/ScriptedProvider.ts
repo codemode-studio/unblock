@@ -83,7 +83,11 @@ export interface ScriptedTurn {
     readonly completed: boolean;
     readonly body: ItemBody;
   }) => Effect.Effect<void>;
-  readonly requestApproval: (nativeRequestId: string) => Effect.Effect<RuntimeRequestId>;
+  /** An approval, or with `question` a question for the user. */
+  readonly requestApproval: (
+    nativeRequestId: string,
+    question?: string,
+  ) => Effect.Effect<RuntimeRequestId>;
   readonly complete: Effect.Effect<void>;
   /** From now on an interrupt returns without ending the turn, as when its terminal is lost. */
   readonly ignoreInterrupts: Effect.Effect<void>;
@@ -307,7 +311,7 @@ export const make = Effect.fn("ScriptedProvider.make")(function* (options: {
                 yield* node(base, "tool_call");
                 yield* item({ ...base, title, ...body });
               }),
-            requestApproval: (nativeRequestId) =>
+            requestApproval: (nativeRequestId, question) =>
               Effect.gen(function* () {
                 const now = yield* DateTime.now;
                 const requestId = RuntimeRequestId.make(`runtime-request:${nativeRequestId}`);
@@ -321,7 +325,7 @@ export const make = Effect.fn("ScriptedProvider.make")(function* (options: {
                     nodeId,
                     providerTurnId,
                     nativeRequestRef: nativeRef(nativeRequestId),
-                    kind: "command",
+                    kind: question === undefined ? "command" : "user_input",
                     status: "pending",
                     responseCapability: {
                       type: "live",
@@ -340,7 +344,7 @@ export const make = Effect.fn("ScriptedProvider.make")(function* (options: {
                     runId: turn.runId,
                     parentNodeId: turn.rootNodeId,
                     rootNodeId: turn.rootNodeId,
-                    kind: "approval_request",
+                    kind: question === undefined ? "approval_request" : "user_input_request",
                     status: "waiting",
                     countsForRun: false,
                     providerThreadId: turn.providerThread.id,
@@ -368,9 +372,13 @@ export const make = Effect.fn("ScriptedProvider.make")(function* (options: {
                   startedAt: now,
                   completedAt: null,
                   updatedAt: now,
-                  type: "approval_request",
-                  requestId,
-                  requestKind: "command",
+                  ...(question === undefined
+                    ? { type: "approval_request", requestId, requestKind: "command" }
+                    : {
+                        type: "user_input_request",
+                        requestId,
+                        questions: [{ id: "question", header: "Question", question, options: [] }],
+                      }),
                 });
                 return requestId;
               }),

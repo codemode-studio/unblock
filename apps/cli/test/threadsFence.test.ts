@@ -104,6 +104,8 @@ const scripted = { instanceId: "scripted", model: "scripted-model" };
 const nextTurn = invoke<{
   turn: number;
   runId: string;
+  accessMode: string;
+  environment: Record<string, string>;
   mcp?: { url: string; authorization: string };
 }>("scripted.next-turn");
 const complete = (turn: number) => invoke("scripted.complete", { turn });
@@ -1121,6 +1123,84 @@ describe("work from a link", () => {
         seen: result.all,
         all: expect.arrayContaining([result.own, result.olderPerson]),
         counted: true,
+      });
+    },
+  );
+
+  it(
+    "lets the agent of a thread a link started delegate only inside the link's fence, and makes its task that link's thread",
+    SLOW,
+    async () => {
+      const repo = repository("delegating");
+      const result = await run(
+        Effect.gen(function* () {
+          yield* allowRepos;
+          const link = yield* linkAs("fsearch-delegating", "auto-accept-edits");
+          const { threadId: started } = yield* link.call<{ threadId: string }>("threads.create", {
+            folder: repo,
+            modelSelection: scripted,
+            accessMode: "auto-accept-edits",
+          });
+          yield* link.call("threads.send", { threadId: started, text: "Split the work" });
+          const turn = yield* nextTurn;
+          const session = () =>
+            Effect.promise(() => connect(turn.mcp?.url ?? "", turn.mcp?.authorization ?? ""));
+          const agent = yield* session();
+          const call = (name: string, input: object) =>
+            Effect.promise(() => agent.call(name, input));
+          const above = yield* call("threads_delegate", {
+            task: "Deploy it",
+            accessMode: "full-access",
+          });
+          const waiting = yield* Effect.forkScoped(
+            Effect.flatMap(session(), (other) =>
+              Effect.promise(() =>
+                other.call("threads_delegate", { task: "Read the code", mode: "wait" }),
+              ),
+            ),
+          );
+          const childTurn = yield* nextTurn;
+          yield* invoke("scripted.complete", { turn: childTurn.turn });
+          const delegated = JSON.parse((yield* Fiber.join(waiting)).text) as {
+            childThreadId: string;
+            status: string;
+          };
+          yield* invoke("settings.set", { id: "threads.linkFolders", value: [] });
+          const unlisted = yield* call("threads_delegate", {
+            task: "Try it elsewhere",
+            isolation: "worktree",
+          });
+          yield* allowRepos;
+          yield* complete(turn.turn);
+          return {
+            link: link.id,
+            above,
+            status: delegated.status,
+            childAccess: childTurn.accessMode,
+            childAccount: {
+              GH_TOKEN: childTurn.environment.GH_TOKEN,
+              GITHUB_TOKEN: childTurn.environment.GITHUB_TOKEN,
+            },
+            child: yield* originOf(delegated.childThreadId),
+            unlisted,
+            repo,
+          };
+        }),
+      );
+      expect(result).toEqual({
+        ...result,
+        above: {
+          text: "threads.delegate failed: Child runtime mode full-access is broader than parent mode auto-accept-edits.",
+          isError: true,
+        },
+        status: "completed",
+        childAccess: "auto-accept-edits",
+        childAccount: { GH_TOKEN: "", GITHUB_TOKEN: "" },
+        child: { sessionId: result.link, label: "fsearch-delegating", access: "auto-accept-edits" },
+        unlisted: {
+          text: `threads.delegate failed: ${refusedHere(result.repo)}`,
+          isError: true,
+        },
       });
     },
   );

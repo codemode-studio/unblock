@@ -993,6 +993,9 @@ importers:
       '@unblock/orchestration-shared':
         specifier: workspace:*
         version: link:../orchestration-shared
+      '@unblock/provider-acp':
+        specifier: workspace:*
+        version: link:../provider-acp
       '@unblock/provider-core':
         specifier: workspace:*
         version: link:../provider-core
@@ -1021,9 +1024,6 @@ importers:
       '@types/node':
         specifier: 'catalog:'
         version: 24.12.4
-      '@unblock/provider-acp':
-        specifier: workspace:*
-        version: link:../provider-acp
       '@unblock/provider-acp-registry':
         specifier: workspace:*
         version: link:../provider-acp-registry

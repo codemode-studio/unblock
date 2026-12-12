@@ -26,6 +26,17 @@ export const asksShortList = (value: string | undefined) => {
   return mode === "deferred" || mode === "deferred-proxy";
 };
 
+/** The header a client sends, with tool names separated by commas, to be listed only those. */
+export const NAMED_TOOLS_HEADER = "un-direct-tools";
+
+export const namedTools = (value: string | undefined) => {
+  const names = (value ?? "")
+    .split(",")
+    .map((name) => name.trim())
+    .filter((name) => name !== "");
+  return names.length === 0 ? undefined : new Set(names);
+};
+
 export const SEARCH = "searchTools";
 export const CALL = "callTool";
 
@@ -236,8 +247,8 @@ const decodeCall = Schema.decodeUnknownEffect(CallInput);
  * The commands exposed to agents as MCP tools, named by their id with each `.`
  * as `_`. A request that asks for the short list (`short`) is listed the
  * commands marked `listedToAgents` it may reach, `searchTools` and
- * `callTool`, and finds the rest with `searchTools`; any other is listed every
- * command it may reach. A call to any command exposed to agents, by its name
+ * `callTool`, and finds the rest with `searchTools`; one that names tools (`named`) is listed
+ * only those it may reach; any other is listed every command it may reach. A call to any command exposed to agents, by its name
  * or through `callTool`, goes to `invoke`, which decides. A failed call
  * answers its one-line message as an error result.
  */
@@ -246,6 +257,7 @@ export const tools = <R>(kernel: {
   readonly listed: Effect.Effect<ReadonlyArray<CommandEntry>, Failure, R>;
   readonly level: Effect.Effect<AccessLevel, never, R>;
   readonly short: Effect.Effect<boolean, never, R>;
+  readonly named?: Effect.Effect<ReadonlySet<string> | undefined, never, R>;
   readonly invoke: (id: string, input: unknown) => Effect.Effect<unknown, Failure, R>;
 }) => {
   const find = (name: string) =>
@@ -281,15 +293,21 @@ export const tools = <R>(kernel: {
       ),
     );
   return McpServer.toolSource({
-    list: Effect.all([Effect.map(kernel.listed, forAgents), kernel.short]).pipe(
-      Effect.map(([commands, short]) =>
-        short
-          ? [
-              ...commands.filter((command) => command.listedToAgents === true).flatMap(toTool),
-              searchTool,
-              callTool,
-            ]
-          : commands.flatMap(toTool),
+    list: Effect.all([
+      Effect.map(kernel.listed, forAgents),
+      kernel.short,
+      kernel.named ?? Effect.succeed(undefined),
+    ]).pipe(
+      Effect.map(([commands, short, named]) =>
+        named !== undefined
+          ? commands.filter((command) => named.has(Command.toolName(command.id))).flatMap(toTool)
+          : short
+            ? [
+                ...commands.filter((command) => command.listedToAgents === true).flatMap(toTool),
+                searchTool,
+                callTool,
+              ]
+            : commands.flatMap(toTool),
       ),
       Effect.mapError((error) => new McpSchema.InternalError({ message: error.message })),
     ),

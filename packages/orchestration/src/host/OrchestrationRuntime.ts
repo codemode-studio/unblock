@@ -49,6 +49,7 @@ import * as CommandPolicy from "../orchestration-v2/CommandPolicy.ts";
 import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
 import * as ContextHandoffService from "../orchestration-v2/ContextHandoffService.ts";
 import * as EffectOutbox from "../orchestration-v2/EffectOutbox.ts";
+import * as DelegatedTaskQuestionReactor from "../orchestration-v2/DelegatedTaskQuestionReactor.ts";
 import * as EffectWorker from "../orchestration-v2/EffectWorker.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as EventStore from "../orchestration-v2/EventStore.ts";
@@ -796,6 +797,15 @@ export const layer = <E>(options: OrchestrationRuntimeOptions<E>) => {
       ),
     ),
   );
+  const layerDelegatedTaskQuestions = Layer.effectDiscard(
+    Effect.gen(function* () {
+      const reactor = yield* DelegatedTaskQuestionReactor.DelegatedTaskQuestionReactor;
+      yield* reactor.start();
+    }),
+  ).pipe(
+    Layer.provide(DelegatedTaskQuestionReactor.layer),
+    Layer.provide(Layer.merge(layerOrchestrator, ProjectionStore.layer)),
+  );
   const layerServices = Layer.mergeAll(
     AssistantTextHub.layer,
     layerThreadWorkspaces,
@@ -815,6 +825,7 @@ export const layer = <E>(options: OrchestrationRuntimeOptions<E>) => {
     layerThreadSettlement,
     layerThreadPullRequests,
     layerContinuationWorker,
+    layerDelegatedTaskQuestions,
   );
   const layerStarted = Layer.effectDiscard(
     Effect.gen(function* () {

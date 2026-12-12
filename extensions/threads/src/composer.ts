@@ -121,7 +121,7 @@ const switchesModeInSession = (agents: ReadonlyArray<Provider.Descriptor>, insta
   );
 
 export const register = Effect.fnUntraced(function* (
-  { mayDrive, dispatch, failure, checkModel }: Drive,
+  { mayDrive, dispatch, failure, checkModel, tasksBelow, threadRecord }: Drive,
   agents: Effect.Effect<ReadonlyArray<Provider.Descriptor>>,
 ) {
   const threads = yield* ThreadManagementService.ThreadManagementService;
@@ -174,6 +174,18 @@ export const register = Effect.fnUntraced(function* (
         threadId,
         runtimeMode: accessMode,
       });
+      if (rank(accessMode) < rank(thread.runtimeMode)) {
+        for (const taskId of yield* tasksBelow(threadId)) {
+          const task = yield* threadRecord(taskId);
+          if (task.deletedAt !== null || rank(task.runtimeMode) <= rank(accessMode)) continue;
+          yield* dispatch({
+            type: "thread.runtime-mode.set",
+            commandId: CommandId.make(newId("command")),
+            threadId: taskId,
+            runtimeMode: accessMode,
+          });
+        }
+      }
       return { sequence, newSession };
     }),
   );

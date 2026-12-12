@@ -282,7 +282,7 @@
       "upstream": "packages/provider-core/src/server/mcpSession.ts",
       "local": "src/server/mcpSession.ts",
       "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282",
-      "patch": "Adds agentDeviceVariables, the session's agent device variables without its PATH shims, for adapters that hand an agent's processes an environment to merge. Adds readOnlyTools, the tools of Unblock's MCP server a read-only caller may run, which the host gives each session."
+      "patch": "Adds agentDeviceVariables, the session's agent device variables without its PATH shims, for adapters that hand an agent's processes an environment to merge. Adds readOnlyTools, the tools of Unblock's MCP server a read-only caller may run, which the host gives each session. Codex's direct-only tools are threads_wait and threads_delegate, the names of Unblock's blocking wait and delegate tools; upstream's names do not exist here."
     },
     {
       "upstream": "packages/provider-core/src/server/mcpToolPresentation.test.ts",
@@ -319,7 +319,7 @@
       "upstream": "packages/provider-core/src/server/orchestrationInstructions.ts",
       "local": "src/server/orchestrationInstructions.ts",
       "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282",
-      "patch": "Replaces upstream's orchestration guidance with a short note on what Unblock serves: it names tools (delegate_task, schedule_task, un_thread_read, request_secret, linked environments) this build does not serve. The deferred-tools note names searchTools and callTool, our names for upstream's tool_search and tool_call, and goes to every session that asked for the short list, as the kernel gives both modes the same list. The ACP fallback finds a tool with acp-mcp-call searchTools and runs it by name, in place of orchestrator_capabilities and delegate_task, which this build does not serve."
+      "patch": "Replaces upstream's orchestration guidance with a short note on what Unblock serves: it names tools (schedule_task, un_thread_read, request_secret, linked environments) this build does not serve, and its delegation section names upstream's delegate_task, task_status, task_cancel and orchestrator_capabilities, for which this build serves threads_delegate, threads_taskStatus, threads_taskCancel and threads_providers, so a section on delegating names those. The deferred-tools note names searchTools and callTool, our names for upstream's tool_search and tool_call, and goes to every session that asked for the short list, as the kernel gives both modes the same list. The ACP fallback finds a tool with acp-mcp-call searchTools and runs it by name, in place of orchestrator_capabilities and delegate_task, which this build does not serve."
     },
     {
       "upstream": "packages/provider-core/src/server/pathExpansion.ts",

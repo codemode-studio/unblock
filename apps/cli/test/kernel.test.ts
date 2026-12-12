@@ -1422,6 +1422,7 @@ export default Extension.make({ activate: Command.handle(Ping, () => Effect.succ
           "callTool",
           "searchTools",
           "threads_create",
+          "threads_delegate",
           "threads_read",
           "threads_send",
           "threads_wait",
@@ -1574,6 +1575,9 @@ describe("MCP over HTTP", () => {
     const shortTools = await (
       await connect(url, bearer, { "un-tool-exposure": "deferred-proxy" })
     ).tools();
+    const namedTools = await (
+      await connect(url, bearer, { "un-direct-tools": "threads_wait, access_read" })
+    ).tools();
     const read = await agent.call("access_read", {});
     const write = await agent.call("access_write", {});
     const writeViaCall = await agent.call("callTool", { name: "access_write", arguments: {} });
@@ -1612,6 +1616,7 @@ describe("MCP over HTTP", () => {
       url: new URL(url).hostname,
       tools: tools.filter((name) => name.startsWith("access_") || name.endsWith("Tool")).toSorted(),
       shortTools: shortTools.toSorted(),
+      namedTools: namedTools.toSorted(),
       read,
       write,
       writeViaCall,
@@ -1629,10 +1634,12 @@ describe("MCP over HTTP", () => {
         "callTool",
         "searchTools",
         "threads_create",
+        "threads_delegate",
         "threads_read",
         "threads_send",
         "threads_wait",
       ],
+      namedTools: ["access_read", "threads_wait"],
       read: { text: '"read"', isError: false },
       write: {
         text: "access.write needs the auto-accept-edits level; this caller has read-only.",
