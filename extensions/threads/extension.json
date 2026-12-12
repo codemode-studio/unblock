@@ -5,6 +5,7 @@
   "capabilities": ["credentials", "links"],
   "offers": [
     "@unblock/extension-threads/Provider",
+    "@unblock/extension-threads/Workspaces",
     "@unblock/orchestration-contracts",
     "@unblock/provider-core",
     "@unblock/orchestration"

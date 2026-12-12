@@ -2890,25 +2890,72 @@ terminal (opencode-rune's `crates/terminal`) and the program that owns the
 shells (OpenCode's `opencode-pty`, a small Rust daemon). The rules around them
 are T3 Code's.
 
-- **Shells live in the daemon,** which the `terminal` extension starts beside
-  the kernel. Closing the app only detaches from a shell. When the kernel
-  restarts or updates, it hands the daemon to its successor, so shells survive
-  that too.
-- **A terminal belongs to a thread** and starts in the thread's worktree.
+- **Shells live in the daemon,** OpenCode's published `@opencode/pty` binary,
+  which the `terminal` extension starts on the first terminal, never on the
+  path to ready, and owns over one connection. Its runtime folder is under
+  the extension's data folder, with a fresh name each start, and its socket
+  folder beside the kernel's own socket, so it never meets OpenCode's
+  daemons; one it did not start is never adopted. The extension checks the
+  socket's path fits before it starts the daemon (it names
+  `XDG_RUNTIME_DIR` when it does not), waits on the daemon's registration
+  file, keeps the daemon's own error output in the kernel's debug log, and
+  removes the runtime folder of a start that failed. Closing the app only
+  detaches from a shell. Unloading the extension or stopping the kernel stops
+  the daemon by the protocol's `shutdown`, and its shells with it; a crashed
+  kernel's daemon stops when it loses its owner. Handing the daemon to the
+  next kernel, so shells survive a restart or an update, is not built: the
+  daemon offers a handoff ticket, and there is no kernel restart to use it.
+- **A terminal belongs to a thread** and starts in the thread's worktree, or
+  its project's folder when it has none, which `threads` offers on
+  `threads/workspaces`. The shell is the `terminal.shell` setting, else
+  `$SHELL`, else `/bin/sh`. Its environment is the kernel's without
+  Unblock's variables (but `UNBLOCK_HOME`), the multiplexer and port
+  variables T3 Code leaves out and `VITE_*`, with `OPENCODE_PTY_SOCKET_DIR`
+  as the kernel had it or unset (the daemon's own value never reaches it, so
+  an OpenCode started there keeps its sockets apart), plus the daemon's
+  `TERM` and T3 Code's `TERM_PROGRAM` and fish settings. Only a shell its
+  thread's agent opened gets the thread's credential, so `un` there acts as
+  that agent; the credential is refused once that shell has exited. A
+  deleted thread's terminals are not closed yet: `threads` offers no way to
+  learn that a thread was deleted or its worktree removed, and the terminal
+  would need one (a stream or an event on `threads/workspaces`).
 - **Attaching** gets a redraw of the screen, made by the same emulator on the
-  daemon's side, then live output from a byte offset. A short gap is replayed
-  from a 2 MiB buffer; a longer one gets a fresh redraw.
+  daemon's side, then live output from a byte offset: the `terminal.output`
+  stream, whose sequence is the offset and whose bytes are base64. A
+  subscriber that resumes inside the daemon's 2 MiB replay buffer gets only
+  the gap; one further behind, as the daemon reports when it attaches, gets
+  a fresh redraw. The daemon drops a watcher
+  that stays too slow, which ends the stream, and resuming catches up.
 - **Several people or devices can watch one terminal.** One of them controls
   it: types and sets the size. The others observe, and anyone allowed can take
-  over.
-- **Watching and typing are separate permissions.** Typing is the same right as
-  running code on the machine.
+  over with `terminal.control`, naming the watcher by the attachment its
+  snapshot gave. The kernel makes every attachment id and binds it to the
+  caller that subscribed, with whether it may type: only that caller may
+  resume as it, take control with it, write or resize as it. A write without
+  one takes control for that write and hands it back.
+- **Watching and typing are separate permissions.** Watching and reading are
+  `read`; opening, typing, resizing, taking control, running and closing are
+  the same right as running code on the machine, the `auto` level at which an
+  agent's shell commands run without approval. A thread's agent reaches only
+  its own thread's terminals, and no command accepts links yet.
 - **Project scripts run in a visible terminal**: the setup script of a new
   worktree, and scripts that run when a thread settles. The kernel knows a
-  script finished by a marker it prints with the exit code.
-- **Agents can use what the user sees.** Two commands, so two tools: read the
-  last rows of a thread's terminal, and run a command in one. Neither reference
-  gives agents both.
+  script finished by a marker it prints with the exit code. Not built; the
+  marker exists for `terminal.run`.
+- **Agents can use what the user sees.** Two commands, so two tools:
+  `terminal.read` gives the last rows of a thread's terminal, and
+  `terminal.run` types a command into one, the last that runs or a new one,
+  between two invisible OSC marks its shell prints, the second with the exit
+  status, and returns the status and the last 16 KiB of output, or what came
+  by its timeout while the command keeps running. A thread's agent that names
+  no terminal gets the last one it opened itself, or a new one, never a
+  person's, which it reaches only by naming it. A run holds control of the
+  terminal while it waits; a person who takes control ends it with
+  `controlTaken`. It refuses a terminal whose foreground program is not the
+  shell, and waits for one it opened to show its prompt first. The command's
+  own text could read the marks' nonce from the shell's history and forge its
+  exit status; only the caller's own command can, so the marks stay. Neither
+  reference gives agents both.
 - **An agent's own shell calls are not terminals.** Their output is a separate,
   bounded stream that the transcript shows, as in T3 Code.
 - **Find, links, the paste check and shell marks** are in the app and need
@@ -3536,7 +3583,7 @@ unblock/
 │   ├── source-control/   the code host point, pull requests, accounts
 │   ├── github/           the first code host
 │   ├── browser/          browse for agents; the integrated browser's panel
-│   ├── terminal/         shell sessions that outlive the app
+│   ├── terminal/         each thread's shells, in OpenCode's pty daemon
 │   ├── spaces/           people, invitations, roles, presence, the audit view
 │   └── …                 connections, issues, inbox, automations, bots, computer, ssh, railway
 ├── crates/               Rust: the client's feature and shared crates, those copied from opencode-rune, the desktop helper
@@ -3607,7 +3654,10 @@ not do before.
    without a new build of the app.
 7. **The app.** The timeline, after its spike. Desktop first, with the
    terminal and the integrated browser; then the web build served by the
-   kernel; then the phone app.
+   kernel; then the phone app. The terminal's kernel half is built: the
+   `terminal` extension, its commands and stream over OpenCode's daemon,
+   proven by `apps/cli/test/terminal.test.ts` against a real kernel and the
+   real daemon; its view is not.
 8. **People.** Invitations, roles, authorship on every command, presence.
    Proof: a second person joins a space from their own device, writes into a
    running thread, and the transcript and the agent both know who wrote what.
@@ -3713,8 +3763,8 @@ that works is built first. Each is his to overturn:
   user.** Isolating an agent across all of a provider's tools is a slice of
   its own, after the features T3 Code has are matched.
 - **The terminal's daemon is OpenCode's published `@opencode/pty` binary,** a
-  dependency per platform, not a Rust build in this repository: building it
-  needs Zig and fetches Ghostty's source.
+  dependency per platform (0.6.0, protocol 9), not a Rust build in this
+  repository: building it needs Zig and fetches Ghostty's source.
 
 Waiting on the user, about moving threads (each answered for now as
 recommended):

@@ -10,6 +10,7 @@ catalog:
   "@effect/platform-node": 4.2.1
   "@effect/sql-sqlite-node": 4.2.1
   "@effect/vitest": 4.2.1
+  "@opencode/pty": 0.6.0
   "@types/hast": 3.0.5
   "@types/mdast": 4.0.4
   "@types/node": 24.12.4

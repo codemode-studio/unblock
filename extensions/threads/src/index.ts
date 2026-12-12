@@ -3,17 +3,14 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
 import { THREAD_CREDENTIAL_ENV, THREAD_SOCKET_ENV } from "@unblock/contracts/kernel";
-import { DeviceId } from "@unblock/contracts/machine";
 import {
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
-  type OrchestrationV2LinkOrigin,
   OrchestrationV2ShellStreamItem,
   OrchestrationV2ThreadStreamItem,
   ResponseStreamingMode,
   ServerSettingsError,
   SidebarAutoSettleAfterDays,
-  type ThreadId,
   WorktreeSubmodules,
 } from "@unblock/orchestration-contracts";
 import * as AttachmentUploads from "@unblock/orchestration/host/AttachmentUploads";
@@ -46,6 +43,7 @@ import * as Search from "./search.ts";
 import * as ShellStream from "./shellStream.ts";
 import * as Sidebar from "./sidebar.ts";
 import * as ThreadStream from "./threadStream.ts";
+import { agentCaller, register as offerWorkspaces } from "./workspaceOffer.ts";
 
 const ResponseStreaming = Setting.make("threads.responseStreaming", {
   title: "How an agent's answer streams in",
@@ -154,23 +152,7 @@ const mcpCredentials = (
       string,
       { readonly scope: McpThreadInvocationScope; readonly revoke: Effect.Effect<void> }
     >();
-    const decodeDevice = Schema.decodeUnknownEffect(DeviceId);
-    const originOf = (linkOrigin: OrchestrationV2LinkOrigin | undefined) =>
-      linkOrigin === undefined || linkOrigin.adopted === true
-        ? Effect.succeed({})
-        : Effect.map(decodeDevice(linkOrigin.sessionId), (link) => ({
-            origin: { link, label: linkOrigin.label },
-          }));
-    const callerOf = (threadId: ThreadId) =>
-      Effect.flatMap(projections.getThread(threadId), (thread) =>
-        Effect.map(originOf(thread.linkOrigin), (origin) => ({
-          who: "agent" as const,
-          thread: threadId,
-          machine,
-          level: thread.runtimeMode,
-          ...origin,
-        })),
-      );
+    const callerOf = agentCaller(projections, machine);
     const revokeWhere = (matches: (scope: McpThreadInvocationScope) => boolean) =>
       Effect.forEach(
         [...issued].filter(([, entry]) => matches(entry.scope)),
@@ -299,6 +281,7 @@ export default Extension.make({
     yield* Queue.register(drive).pipe(Effect.provideContext(services));
     yield* Search.register(drive).pipe(Effect.provideContext(services));
     const folders = yield* GitFolders.register.pipe(Effect.provideContext(services));
+    yield* offerWorkspaces(machine).pipe(Effect.provideContext(services));
     yield* Projects.register(folders).pipe(Effect.provideContext(services));
     yield* Handoff.register({
       drive,

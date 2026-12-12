@@ -1,0 +1,777 @@
+import * as NodeCrypto from "node:crypto";
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+
+import { type Caller, rank } from "@unblock/contracts/caller";
+import { THREAD_CREDENTIAL_ENV, THREAD_SOCKET_ENV } from "@unblock/contracts/kernel";
+import * as Workspaces from "@unblock/extension-threads/Workspaces";
+import { Command, Credentials, ExtensionPoint, Registry } from "@unblock/sdk";
+import * as Duration from "effect/Duration";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
+
+import * as Daemon from "./daemon.ts";
+import * as Run from "./run.ts";
+
+export const Cols = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 1000 }));
+export const Rows = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 500 }));
+export const TerminalId = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1));
+export const AttachmentId = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_.:-]{1,128}$/));
+
+export const Terminal = Schema.Struct({
+  threadId: Schema.String,
+  terminalId: Schema.Int,
+  cwd: Schema.String,
+  status: Schema.Literals(["running", "exited", "failed"]),
+  pid: Schema.NullOr(Schema.Int),
+  exitCode: Schema.NullOr(Schema.Int),
+  title: Schema.String,
+  foregroundProcess: Schema.NullOr(Schema.String),
+  cols: Schema.Int,
+  rows: Schema.Int,
+  openedBy: Schema.Literals(["person", "agent"]),
+});
+export type Terminal = typeof Terminal.Type;
+
+export const Item = Schema.Union([
+  Schema.Struct({
+    type: Schema.Literal("snapshot"),
+    terminal: Terminal,
+    attachmentId: Schema.String,
+    screen: Schema.String,
+  }),
+  Schema.Struct({ type: Schema.Literal("output"), data: Schema.String }),
+  Schema.Struct({
+    type: Schema.Literal("resized"),
+    cols: Schema.Int,
+    rows: Schema.Int,
+    screen: Schema.String,
+  }),
+  Schema.Struct({ type: Schema.Literal("controller"), attachmentId: Schema.NullOr(Schema.String) }),
+  Schema.Struct({ type: Schema.Literal("title"), title: Schema.String }),
+  Schema.Struct({ type: Schema.Literal("exited"), exitCode: Schema.NullOr(Schema.Int) }),
+]);
+export type Item = typeof Item.Type;
+
+const DEFAULT_COLS = 120;
+const DEFAULT_ROWS = 30;
+export const WRITE_MOST = 65_536;
+
+const BLOCKED = new Set([
+  "PORT",
+  "ELECTRON_RENDERER_PORT",
+  "ELECTRON_RUN_AS_NODE",
+  "TMUX",
+  "TMUX_PANE",
+  "STY",
+  "WINDOW",
+  "ZELLIJ",
+  "ZELLIJ_SESSION_NAME",
+  "ZELLIJ_PANE_ID",
+]);
+
+const inherited = (env: NodeJS.ProcessEnv) =>
+  Object.fromEntries(
+    Object.entries(env).flatMap(([key, value]) => {
+      const name = key.toUpperCase();
+      if (value === undefined || BLOCKED.has(name) || name.startsWith("VITE_")) return [];
+      if (name.startsWith("UNBLOCK_") && name !== "UNBLOCK_HOME") return [];
+      return [[key, value]];
+    }),
+  );
+
+const shellEnvironment = (env: Record<string, string>) => {
+  const features = env.fish_features;
+  return {
+    TERM_PROGRAM: "unblock",
+    fish_features: features?.includes("query-term")
+      ? features
+      : features
+        ? `${features},no-query-term`
+        : "no-query-term",
+    ...(process.platform === "darwin" && !env.LC_ALL && !env.LC_CTYPE && !env.LANG
+      ? { LC_CTYPE: "en_US.UTF-8" }
+      : {}),
+  };
+};
+
+const SOCKET_PATH_MOST = process.platform === "darwin" ? 103 : 107;
+const SOCKET_DIR_ENV = "OPENCODE_PTY_SOCKET_DIR";
+
+const socketFolder = Effect.suspend(() => {
+  const uid = NodeOS.userInfo().uid;
+  const under = (base: string) => NodePath.join(base, `un-${uid}`);
+  const socketIn = (base: string) =>
+    NodePath.join(under(base), `opencode-pty-${uid}`, `${"0".repeat(32)}.sock`);
+  const fits = (base: string) => Buffer.byteLength(socketIn(base)) <= SOCKET_PATH_MOST;
+  const runtime = process.env.XDG_RUNTIME_DIR;
+  const base =
+    runtime !== undefined && runtime !== ""
+      ? runtime
+      : fits(NodeOS.tmpdir())
+        ? NodeOS.tmpdir()
+        : "/tmp";
+  if (fits(base)) return Effect.succeed(under(base));
+  const socket = socketIn(base);
+  return Effect.fail(
+    new Daemon.DaemonError({
+      kind: "spawn",
+      message: `its socket would be ${socket}, ${Buffer.byteLength(socket)} bytes, over the ${SOCKET_PATH_MOST} this system allows. Set XDG_RUNTIME_DIR to a shorter folder.`,
+    }),
+  );
+});
+
+const binary = async () => {
+  const where = `${process.platform} on ${process.arch}`;
+  const loaded = await import("@opencode/pty").catch((error: unknown) => {
+    const missing =
+      error instanceof Error ? /@opencode\/pty-[\w-]+/.exec(error.message)?.[0] : undefined;
+    throw new Error(
+      `${missing ?? "the package"} with its program for ${where} is not installed. Install Unblock's dependencies again.`,
+    );
+  });
+  if (loaded.binaryPath === undefined) {
+    throw new Error(`there is no terminal program for ${where}.`);
+  }
+  return loaded.binaryPath;
+};
+
+const launch = (shell: string) => {
+  const own = process.env[SOCKET_DIR_ENV];
+  return own === undefined
+    ? { program: "/usr/bin/env", args: ["-u", SOCKET_DIR_ENV, shell], env: {} }
+    : { program: shell, args: [], env: { [SOCKET_DIR_ENV]: own } };
+};
+
+const shellOf = (process: Daemon.ProcessInfo) => NodePath.basename(process.command.at(-1) ?? "");
+
+const fail = (reason: string) => Effect.fail(new Command.Failure({ reason }));
+
+const explain = (error: Daemon.DaemonError) =>
+  new Command.Failure({
+    reason:
+      error.kind === "spawn"
+        ? `The terminal daemon could not start: ${error.message}`
+        : error.kind === "connect"
+          ? `The terminal daemon could not be reached: ${error.message}`
+          : `The terminal daemon refused: ${error.message}`,
+  });
+
+const ownerOf = (caller: Caller) =>
+  JSON.stringify([
+    caller.who ?? "person",
+    caller.thread ?? null,
+    caller.device ?? null,
+    caller.origin?.link ?? null,
+    caller.space ?? null,
+    rank(caller.level) >= rank("auto"),
+  ]);
+
+const ownAgent = (caller: Caller, threadId: string) =>
+  caller.who === "agent" && caller.thread === threadId;
+
+const reach = (caller: Caller, threadId: string) =>
+  caller.thread !== undefined && caller.thread !== threadId
+    ? fail(
+        `Thread ${caller.thread}'s agent can reach only its own thread's terminals, not thread ${threadId}'s.`,
+      )
+    : Effect.void;
+
+const replayed = (attached: Daemon.Attached) =>
+  attached.replay_base64 === ""
+    ? Stream.empty
+    : Stream.make({
+        sequence: attached.end_offset,
+        item: { type: "output" as const, data: attached.replay_base64 },
+      });
+
+interface Opened {
+  readonly openedBy: "person" | "agent";
+  readonly scope: Scope.Closeable;
+}
+
+interface Attachment {
+  readonly terminalId: number;
+  readonly owner: string;
+}
+
+type Ran =
+  | { readonly kind: "finished"; readonly result: Run.Finished }
+  | { readonly kind: "taken" };
+
+export const make = (options: { readonly data: string; readonly shell: Effect.Effect<string> }) =>
+  Effect.gen(function* () {
+    const credentials = yield* Credentials.Credentials;
+    const registry = yield* Registry;
+    const env = inherited(process.env);
+    const daemon = yield* Daemon.make({
+      binary,
+      runtimeRoot: NodePath.join(options.data, "daemon"),
+      socketDir: socketFolder,
+      env,
+    });
+    const opened = new Map<number, Opened>();
+    const attachments = new Map<string, Attachment>();
+    yield* Effect.addFinalizer(() =>
+      Effect.forEach(opened.values(), (terminal) => Scope.close(terminal.scope, Exit.void), {
+        discard: true,
+      }),
+    );
+
+    const workspace = (threadId: string) =>
+      Effect.gen(function* () {
+        const [offer] = yield* ExtensionPoint.contributions(Workspaces.point);
+        const found =
+          offer === undefined ? undefined : yield* offer.implementation.thread(threadId);
+        if (found === undefined) {
+          return yield* fail(
+            offer === undefined
+              ? "Threads is turned off, so no thread has a terminal."
+              : `There is no thread ${threadId}.`,
+          );
+        }
+        return found;
+      }).pipe(Effect.provideService(Registry, registry));
+
+    const toTerminal = (process: Daemon.ProcessInfo): Terminal => ({
+      threadId: process.group_id,
+      terminalId: process.id,
+      cwd: process.cwd,
+      status: process.lifecycle.status,
+      pid: process.pid,
+      exitCode: process.lifecycle.status === "exited" ? process.lifecycle.exit_code : null,
+      title: process.pty?.title ?? "",
+      foregroundProcess: process.pty?.foreground_process ?? null,
+      cols: process.pty?.cols ?? DEFAULT_COLS,
+      rows: process.pty?.rows ?? DEFAULT_ROWS,
+      openedBy: opened.get(process.id)?.openedBy ?? "person",
+    });
+
+    const settle = (processes: ReadonlyArray<Daemon.ProcessInfo>) =>
+      Effect.forEach(
+        processes,
+        (process) => {
+          const terminal = opened.get(process.id);
+          return terminal === undefined || process.lifecycle.status === "running"
+            ? Effect.void
+            : Scope.close(terminal.scope, Exit.void);
+        },
+        { discard: true },
+      );
+
+    const find = (threadId: string, terminalId: number) =>
+      Effect.gen(function* () {
+        const response = yield* daemon.requestIfRunning({ op: "get", id: terminalId }).pipe(
+          Effect.catchIf(
+            (error) => error.kind === "request",
+            () => Effect.undefined,
+          ),
+          Effect.mapError(explain),
+        );
+        if (
+          response === undefined ||
+          response.type !== "process" ||
+          response.process.mode !== "pty" ||
+          response.process.group_id !== threadId
+        ) {
+          return yield* fail(`Thread ${threadId} has no terminal ${terminalId}.`);
+        }
+        yield* settle([response.process]);
+        return response.process;
+      });
+
+    const list = (threadId: string, caller: Caller) =>
+      Effect.gen(function* () {
+        yield* reach(caller, threadId);
+        const response = yield* daemon
+          .requestIfRunning({ op: "list", mode: "pty" })
+          .pipe(Effect.mapError(explain));
+        if (response === undefined || response.type !== "processes") return [];
+        yield* settle(response.processes);
+        return response.processes
+          .filter((process) => process.group_id === threadId)
+          .map(toTerminal);
+      });
+
+    const open = (
+      input: { threadId: string; cols?: number | undefined; rows?: number | undefined },
+      caller: Caller,
+    ) =>
+      Effect.gen(function* () {
+        yield* reach(caller, input.threadId);
+        const { folder } = yield* workspace(input.threadId);
+        if (!NodeFS.statSync(folder, { throwIfNoEntry: false })?.isDirectory()) {
+          return yield* fail(`Thread ${input.threadId}'s folder ${folder} is gone.`);
+        }
+        const byAgent = caller.who === "agent" && caller.thread === input.threadId;
+        const scope = yield* Scope.make();
+        const issuedFor: { terminalId?: number } = {};
+        const credential = byAgent
+          ? yield* credentials
+              .issue(
+                Effect.gen(function* () {
+                  if (issuedFor.terminalId !== undefined) {
+                    const process = yield* find(input.threadId, issuedFor.terminalId);
+                    if (process.lifecycle.status !== "running") {
+                      return yield* fail(`Terminal ${issuedFor.terminalId}'s shell has exited.`);
+                    }
+                  }
+                  return (yield* workspace(input.threadId)).agent;
+                }),
+              )
+              .pipe(Scope.provide(scope), Effect.orDie)
+          : undefined;
+        const shell = yield* options.shell;
+        const command = launch(shell);
+        const created = yield* daemon
+          .request(
+            {
+              op: "create_pty",
+              program: command.program,
+              args: command.args,
+              cwd: folder,
+              env: {
+                ...shellEnvironment(env),
+                ...command.env,
+                ...(credential === undefined
+                  ? {}
+                  : {
+                      [THREAD_CREDENTIAL_ENV]: credential.token,
+                      [THREAD_SOCKET_ENV]: credential.socket,
+                    }),
+              },
+              group_id: input.threadId,
+              title: NodePath.basename(shell),
+              cols: input.cols ?? DEFAULT_COLS,
+              rows: input.rows ?? DEFAULT_ROWS,
+            },
+            true,
+          )
+          .pipe(
+            Effect.mapError(explain),
+            Effect.onError(() => Scope.close(scope, Exit.void)),
+          );
+        if (created.type !== "created") {
+          yield* Scope.close(scope, Exit.void);
+          return yield* fail(`The terminal daemon answered ${created.type}.`);
+        }
+        const terminalId = created.process.id;
+        issuedFor.terminalId = terminalId;
+        opened.set(terminalId, { openedBy: byAgent ? "agent" : "person", scope });
+        return toTerminal(created.process);
+      });
+
+    const ok = (value: object) =>
+      daemon.request(value).pipe(
+        Effect.mapError(explain),
+        Effect.flatMap((response) =>
+          response.type === "ok"
+            ? Effect.void
+            : fail(`The terminal daemon answered ${response.type}.`),
+        ),
+      );
+
+    const close = (input: { threadId: string; terminalId: number }, caller: Caller) =>
+      Effect.gen(function* () {
+        yield* reach(caller, input.threadId);
+        yield* find(input.threadId, input.terminalId);
+        yield* ok({ op: "terminate", id: input.terminalId });
+        const terminal = opened.get(input.terminalId);
+        opened.delete(input.terminalId);
+        for (const [id, attachment] of attachments) {
+          if (attachment.terminalId === input.terminalId) attachments.delete(id);
+        }
+        if (terminal !== undefined) yield* Scope.close(terminal.scope, Exit.void);
+      });
+
+    const yours = (caller: Caller, terminalId: number, attachmentId: string) => {
+      const attachment = attachments.get(attachmentId);
+      return attachment !== undefined &&
+        attachment.terminalId === terminalId &&
+        attachment.owner === ownerOf(caller)
+        ? Effect.void
+        : fail(
+            `${attachmentId} is not a watcher terminal.output gave you on terminal ${terminalId}. Watch it without an attachmentId to get one.`,
+          );
+    };
+
+    const write = (
+      input: {
+        threadId: string;
+        terminalId: number;
+        data: string;
+        attachmentId?: string | undefined;
+      },
+      caller: Caller,
+    ) =>
+      Effect.gen(function* () {
+        yield* reach(caller, input.threadId);
+        const process = yield* find(input.threadId, input.terminalId);
+        const data = Buffer.from(input.data).toString("base64");
+        if (input.attachmentId !== undefined) {
+          yield* yours(caller, input.terminalId, input.attachmentId);
+          return yield* daemon
+            .request({
+              op: "write",
+              id: input.terminalId,
+              attachment_id: input.attachmentId,
+              data_base64: data,
+            })
+            .pipe(
+              Effect.mapError((error) =>
+                error.message.includes("is not the terminal controller")
+                  ? new Command.Failure({
+                      reason: `${input.attachmentId} does not control terminal ${input.terminalId}. Take control with terminal.control first.`,
+                    })
+                  : explain(error),
+              ),
+              Effect.asVoid,
+            );
+        }
+        const controlled = yield* daemon
+          .request({ op: "write", id: input.terminalId, attachment_id: null, data_base64: data })
+          .pipe(
+            Effect.as(false),
+            Effect.catchIf(
+              (error) => error.message.includes("requires the active controller"),
+              () => Effect.succeed(true),
+            ),
+            Effect.mapError(explain),
+          );
+        if (!controlled) return;
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const attachmentId = `write-${NodeCrypto.randomUUID()}`;
+            yield* daemon
+              .subscribe(input.terminalId, {
+                offset: process.output_tail,
+                attachmentId,
+                role: "observer",
+              })
+              .pipe(Effect.mapError(explain));
+            yield* ok({
+              op: "input",
+              id: input.terminalId,
+              attachment_id: attachmentId,
+              cols: process.pty?.cols ?? DEFAULT_COLS,
+              rows: process.pty?.rows ?? DEFAULT_ROWS,
+              data_base64: data,
+            });
+          }),
+        );
+      });
+
+    const resize = (
+      input: {
+        threadId: string;
+        terminalId: number;
+        cols: number;
+        rows: number;
+        attachmentId?: string | undefined;
+      },
+      caller: Caller,
+    ) =>
+      Effect.gen(function* () {
+        yield* reach(caller, input.threadId);
+        yield* find(input.threadId, input.terminalId);
+        if (input.attachmentId !== undefined) {
+          yield* yours(caller, input.terminalId, input.attachmentId);
+        }
+        yield* ok({
+          op: "resize",
+          id: input.terminalId,
+          attachment_id: input.attachmentId ?? null,
+          cols: input.cols,
+          rows: input.rows,
+        });
+      });
+
+    const control = (
+      input: {
+        threadId: string;
+        terminalId: number;
+        attachmentId: string;
+        cols: number;
+        rows: number;
+      },
+      caller: Caller,
+    ) =>
+      Effect.gen(function* () {
+        yield* reach(caller, input.threadId);
+        yield* find(input.threadId, input.terminalId);
+        yield* yours(caller, input.terminalId, input.attachmentId);
+        yield* ok({
+          op: "control",
+          id: input.terminalId,
+          attachment_id: input.attachmentId,
+          cols: input.cols,
+          rows: input.rows,
+        });
+      });
+
+    const chosen = (threadId: string, terminalId: number | undefined, caller: Caller) =>
+      terminalId !== undefined
+        ? Effect.map(find(threadId, terminalId), toTerminal)
+        : Effect.map(list(threadId, caller), (terminals) =>
+            terminals.findLast((terminal) => terminal.status === "running"),
+          );
+
+    const read = (
+      input: { threadId: string; terminalId?: number | undefined; rows?: number | undefined },
+      caller: Caller,
+    ) =>
+      Effect.gen(function* () {
+        yield* reach(caller, input.threadId);
+        const terminal = yield* chosen(input.threadId, input.terminalId, caller);
+        if (terminal === undefined) {
+          return yield* fail(`Thread ${input.threadId} has no terminal open.`);
+        }
+        const height = terminal.rows;
+        const want = input.rows ?? height;
+        const response = yield* daemon
+          .request({ op: "read_rows", id: terminal.terminalId, rows: want + height })
+          .pipe(Effect.mapError(explain));
+        if (response.type !== "rows") {
+          return yield* fail(`The terminal daemon answered ${response.type}.`);
+        }
+        const below = Math.max(0, (response.process.pty?.rows ?? height) - 1 - response.cursor_y);
+        const kept = response.lines.length - below;
+        const lines = response.lines.slice(kept).every((line) => line === "")
+          ? response.lines.slice(0, kept)
+          : response.lines;
+        return {
+          terminal: toTerminal(response.process),
+          text: lines.slice(-want).join("\n"),
+          cursor: { x: response.cursor_x, y: response.cursor_y },
+        };
+      });
+
+    const run = (
+      input: {
+        threadId: string;
+        terminalId?: number | undefined;
+        command: string;
+        timeoutSeconds?: number | undefined;
+      },
+      caller: Caller,
+    ) =>
+      Effect.gen(function* () {
+        yield* reach(caller, input.threadId);
+        const found =
+          input.terminalId !== undefined
+            ? toTerminal(yield* find(input.threadId, input.terminalId))
+            : (yield* list(input.threadId, caller)).findLast(
+                (terminal) =>
+                  terminal.status === "running" &&
+                  (!ownAgent(caller, input.threadId) || terminal.openedBy === "agent"),
+              );
+        const terminal = found ?? (yield* open({ threadId: input.threadId }, caller));
+        const openedHere = found === undefined;
+        if (terminal.status !== "running") {
+          return yield* fail(`Terminal ${terminal.terminalId}'s shell has exited.`);
+        }
+        const process = yield* find(input.threadId, terminal.terminalId);
+        const shell = shellOf(process);
+        const nonce = NodeCrypto.randomBytes(8).toString("hex");
+        const attachmentId = `run-${nonce}`;
+        const follow = Run.follower(nonce);
+        const decoder = new TextDecoder();
+        const seconds = input.timeoutSeconds ?? 30;
+        let typed = false;
+        const ran = yield* Effect.scoped(
+          Effect.gen(function* () {
+            const { attached, events } = yield* daemon
+              .subscribe(terminal.terminalId, {
+                offset: openedHere ? process.output_head : process.output_tail,
+                attachmentId,
+                role: "observer",
+              })
+              .pipe(Effect.mapError(explain));
+            let foreground = attached.process.pty?.foreground_process ?? null;
+            let printed = attached.replay_base64 !== "";
+            let held = false;
+            const ready = () => !openedHere || (foreground === shell && printed);
+            const type = Effect.gen(function* () {
+              if (foreground && foreground !== shell) {
+                return yield* fail(
+                  `Terminal ${terminal.terminalId} is running ${foreground}. Wait for it to end, or read it with terminal.read.`,
+                );
+              }
+              yield* ok({
+                op: "input",
+                id: terminal.terminalId,
+                attachment_id: attachmentId,
+                cols: terminal.cols,
+                rows: terminal.rows,
+                data_base64: Buffer.from(Run.commandLine(shell, nonce, input.command)).toString(
+                  "base64",
+                ),
+              });
+              typed = true;
+            });
+            if (ready()) yield* type;
+            const step = (
+              event: Daemon.StreamEvent,
+            ): Effect.Effect<Ran | undefined, Command.Failure> => {
+              switch (event.type) {
+                case "output": {
+                  printed = true;
+                  const result = follow.push(decoder.decode(event.data, { stream: true }));
+                  if (result !== undefined) return Effect.succeed({ kind: "finished", result });
+                  break;
+                }
+                case "foreground_process_changed":
+                  foreground = event.process;
+                  break;
+                case "controller_changed":
+                  if (event.attachmentId === attachmentId) held = true;
+                  else if (held) return Effect.succeed({ kind: "taken" });
+                  break;
+                case "exited":
+                  return fail(`Terminal ${terminal.terminalId}'s shell exited during the command.`);
+              }
+              return typed || !ready() ? Effect.undefined : Effect.as(type, undefined);
+            };
+            return yield* events.pipe(
+              Stream.mapError(explain),
+              Stream.mapEffect(step),
+              Stream.filter((outcome) => outcome !== undefined),
+              Stream.runHead,
+            );
+          }),
+        ).pipe(Effect.timeoutOption(Duration.seconds(seconds)));
+        if (ran._tag === "None" && !typed) {
+          return yield* fail(
+            `Terminal ${terminal.terminalId}'s shell was not ready for a command within ${seconds} seconds.`,
+          );
+        }
+        if (ran._tag === "Some" && ran.value._tag === "None") {
+          return yield* fail(
+            `Stopped following terminal ${terminal.terminalId}'s output before the command ended. Read it with terminal.read.`,
+          );
+        }
+        const outcome = ran._tag === "Some" ? Option.getOrUndefined(ran.value) : undefined;
+        const base = { terminalId: terminal.terminalId, controlTaken: false, timedOut: false };
+        if (outcome?.kind === "finished") return { ...base, ...outcome.result };
+        return {
+          ...base,
+          exitCode: null,
+          timedOut: outcome === undefined,
+          controlTaken: outcome?.kind === "taken",
+          ...follow.sofar(),
+        };
+      });
+
+    const watch = (
+      input: { threadId: string; terminalId: number; attachmentId?: string | undefined },
+      after: number | undefined,
+      caller: Caller,
+    ): Stream.Stream<{ sequence: number; item: Item }, Command.Failure> =>
+      Stream.unwrap(
+        Effect.gen(function* () {
+          yield* reach(caller, input.threadId);
+          const current = yield* find(input.threadId, input.terminalId);
+          if (input.attachmentId !== undefined) {
+            yield* yours(caller, input.terminalId, input.attachmentId);
+          }
+          const attachmentId = input.attachmentId ?? `watch-${NodeCrypto.randomUUID()}`;
+          attachments.set(attachmentId, { terminalId: input.terminalId, owner: ownerOf(caller) });
+          const attach = (offset: number) =>
+            daemon
+              .subscribe(input.terminalId, { offset, attachmentId, role: "observer" })
+              .pipe(Effect.mapError(explain));
+          const live = (
+            start: number,
+            events: Stream.Stream<Daemon.StreamEvent, Daemon.DaemonError>,
+          ) => {
+            let offset = start;
+            return events.pipe(
+              Stream.mapError(explain),
+              Stream.map((event): { sequence: number; item: Item } | undefined => {
+                switch (event.type) {
+                  case "output":
+                    offset = event.end;
+                    return {
+                      sequence: offset,
+                      item: { type: "output", data: Buffer.from(event.data).toString("base64") },
+                    };
+                  case "resized":
+                    return {
+                      sequence: offset,
+                      item: {
+                        type: "resized",
+                        cols: event.cols,
+                        rows: event.rows,
+                        screen: Buffer.from(event.checkpoint).toString("base64"),
+                      },
+                    };
+                  case "controller_changed":
+                    return {
+                      sequence: offset,
+                      item: { type: "controller", attachmentId: event.attachmentId },
+                    };
+                  case "title_changed":
+                    return { sequence: offset, item: { type: "title", title: event.title } };
+                  case "exited":
+                    return { sequence: offset, item: { type: "exited", exitCode: event.exitCode } };
+                  case "foreground_process_changed":
+                    return undefined;
+                }
+              }),
+              Stream.filter((item) => item !== undefined),
+            );
+          };
+          if (after !== undefined && after >= 0 && after <= current.output_tail) {
+            const scope = yield* Scope.make();
+            const resumed = yield* attach(after).pipe(
+              Scope.provide(scope),
+              Effect.onError(() => Scope.close(scope, Exit.void)),
+            );
+            if (!resumed.attached.truncated) {
+              yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void));
+              return Stream.concat(
+                replayed(resumed.attached),
+                live(resumed.attached.end_offset, resumed.events),
+              );
+            }
+            yield* Scope.close(scope, Exit.void);
+          }
+          const snapshot = yield* daemon
+            .request({ op: "snapshot", id: input.terminalId })
+            .pipe(Effect.mapError(explain));
+          if (snapshot.type !== "snapshot") {
+            return yield* fail(`The terminal daemon answered ${snapshot.type}.`);
+          }
+          const { attached, events } = yield* attach(snapshot.process.output_tail);
+          return Stream.make({
+            sequence: snapshot.process.output_tail,
+            item: {
+              type: "snapshot" as const,
+              terminal: toTerminal(snapshot.process),
+              attachmentId,
+              screen: snapshot.checkpoint_base64,
+            },
+          }).pipe(
+            Stream.concat(replayed(attached)),
+            Stream.concat(live(attached.end_offset, events)),
+          );
+        }),
+      );
+
+    return {
+      list,
+      open,
+      close,
+      write,
+      resize,
+      control,
+      read,
+      run,
+      watch,
+    };
+  });

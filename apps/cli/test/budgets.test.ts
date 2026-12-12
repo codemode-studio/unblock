@@ -49,15 +49,17 @@ const CEILINGS = {
   "threads.history page": { bytes: 145_200 },
   "big tool output in the lists": { bytes: 0 },
   "big tool output on the thread": { items: 24, bytes: 31_150 },
-  "agent's MCP tools": { bytes: 44_700, tools: 86 },
+  "agent's MCP tools": { bytes: 45_600, tools: 88 },
   "agent's short MCP tools": { bytes: 6_250, tools: 6 },
   "agent's tool search page": { bytes: 7_910, tools: 8 },
   "kernel.hello": { bytes: 184 },
-  "command.list": { bytes: 36_600 },
-  "command.list with input schemas": { bytes: 69_500 },
+  "command.list": { bytes: 38_700 },
+  "command.list with input schemas": { bytes: 73_500 },
   "threads.search of a common word": { bytes: 8_750 },
   "threads.queue of long messages": { bytes: 45_000 },
   "threads.queue of one long message": { bytes: 16_500 },
+  "terminal.output snapshot": { bytes: 600 },
+  "terminal.output of 30 KB": { bytes: 41_500 },
 } satisfies Record<string, Measured>;
 
 type Scenario = keyof typeof CEILINGS;
@@ -294,8 +296,8 @@ const activeExtensions = Effect.gen(function* () {
         return next;
       },
     ),
-    Stream.filter(
-      (states) => states.get("threads") === "active" && states.get("scripted") === "active",
+    Stream.filter((states) =>
+      ["threads", "scripted", "terminal"].every((id) => states.get(id) === "active"),
     ),
     Stream.runHead,
   );
@@ -568,6 +570,51 @@ describe("what the kernel sends stays within its budget", () => {
             bytes: bytesOf(page),
             tools: page.tools.length,
           }),
+        ];
+      }),
+    );
+    expect(result).toEqual([]);
+  });
+
+  it("sends a terminal's redraw and its output within a bound", SLOW, async () => {
+    const result = await run(
+      Effect.gen(function* () {
+        yield* invokeRaw("settings.set", { id: "terminal.shell", value: "/bin/sh" });
+        const threadId = yield* createIn("terminal", "Terminal");
+        const { terminalId } = yield* invoke(
+          "terminal.open",
+          { threadId, cols: 120, rows: 30 },
+          Schema.Struct({ terminalId: Schema.Number }),
+        );
+        const client = yield* KernelClient.KernelClient;
+        const items = yield* Queue.unbounded<StreamItem>();
+        yield* client["stream.subscribe"]({
+          id: "terminal.output",
+          input: { threadId, terminalId },
+        }).pipe(
+          Stream.runForEach((item) => Queue.offer(items, item)),
+          Effect.forkScoped,
+        );
+        const snapshot = bytesOf((yield* Queue.take(items)).item);
+        yield* invokeRaw("terminal.run", {
+          threadId,
+          terminalId,
+          command: "head -c 30000 /dev/zero | tr '\\0' a; printf 'zz-%s\\n' end",
+        });
+        let output = 0;
+        let text = "";
+        while (!text.includes("zz-end")) {
+          const { item } = yield* Queue.take(items);
+          const data = Schema.decodeUnknownOption(Schema.Struct({ data: Schema.String }))(item);
+          if (Option.isSome(data)) {
+            output += bytesOf(item);
+            text += Buffer.from(data.value.data, "base64").toString();
+          }
+        }
+        yield* invokeRaw("terminal.close", { threadId, terminalId });
+        return [
+          ...violations("terminal.output snapshot", { bytes: snapshot }),
+          ...violations("terminal.output of 30 KB", { bytes: output }),
         ];
       }),
     );
