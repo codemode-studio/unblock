@@ -1,0 +1,5 @@
+{
+  "name": "Git, turned off",
+  "version": "0.1.0",
+  "description": "Takes the place of the built-in git and contributes nothing."
+}

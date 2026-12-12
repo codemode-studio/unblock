@@ -706,6 +706,7 @@ describe("an extension's data, streams and settings", () => {
         "agent-claude.home",
         "agent-claude.launchArguments",
         "agent-claude.program",
+        "git.fetchInterval",
         "machines.listen",
         "machines.name",
         "notes.account",
@@ -803,6 +804,7 @@ describe("an extension's data, streams and settings", () => {
       "agent-claude.home",
       "agent-claude.launchArguments",
       "agent-claude.program",
+      "git.fetchInterval",
       "machines.listen",
       "machines.name",
       "tailscale.expose",
@@ -1730,7 +1732,7 @@ export default Extension.make({ activate: Effect.sync(() => NodeFS.existsSync(St
 
     const entry = NodePath.join(root, "src", "index.ts");
     const importRule =
-      "An extension imports only Node's built-in modules, @unblock/sdk, @unblock/contracts, effect, what built-in extensions offer (@unblock/extension-machines/Route, @unblock/extension-threads/Provider, @unblock/orchestration-contracts, @unblock/provider-core, @unblock/orchestration) and its own files. It never imports the kernel.";
+      "An extension imports only Node's built-in modules, @unblock/sdk, @unblock/contracts, effect, what built-in extensions offer (@unblock/extension-git/Folders, @unblock/extension-machines/Route, @unblock/extension-threads/Provider, @unblock/orchestration-contracts, @unblock/provider-core, @unblock/orchestration) and its own files. It never imports the kernel.";
     expect(result).toEqual({
       problems: [
         {
