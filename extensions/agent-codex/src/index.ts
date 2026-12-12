@@ -1,6 +1,6 @@
 import * as Provider from "@unblock/extension-threads/Provider";
 import type { CodexSettings } from "@unblock/orchestration-contracts";
-import { Command, Extension, ExtensionPoint, Setting } from "@unblock/sdk";
+import { Command, Extension, ExtensionPoint, Extensions, Setting } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
@@ -100,7 +100,8 @@ export default Extension.make({
       }),
       yield* chosen,
     );
-    yield* refresh.pipe(Effect.ignore, Effect.forkScoped);
+    const { started } = yield* Extensions.Extensions;
+    yield* Effect.andThen(started, refresh).pipe(Effect.ignore, Effect.forkScoped);
     yield* Command.handle(Refresh, () =>
       refresh.pipe(Effect.mapError((cause) => new Command.Failure({ reason: cause.message }))),
     );

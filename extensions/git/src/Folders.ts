@@ -1,5 +1,9 @@
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
+
+import type { Caller } from "@unblock/contracts/caller";
 import { ExtensionPoint } from "@unblock/sdk";
-import type * as Effect from "effect/Effect";
+import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 /** An extension that keeps working folders, such as projects and threads' worktrees. */
@@ -20,11 +24,65 @@ export const Work = Schema.Struct({
 });
 export type Work = typeof Work.Type;
 
+/** Reading a folder's files, or changing them. */
+export type Use = "read" | "write";
+
 export interface Implementation {
   /** The folders this extension keeps, as absolute paths. */
   readonly folders: Effect.Effect<ReadonlyArray<Folder>>;
   /** The work running now in `checkout`, a repository's top folder, or in a folder inside it. */
   readonly running: (checkout: string) => Effect.Effect<ReadonlyArray<Work>>;
+  /**
+   * The absolute paths `caller` is held to for `use`, when it is held to fewer
+   * than `folders`, such as a thread's agent to its own thread's folders;
+   * undefined when it is not.
+   */
+  readonly heldTo?: (caller: Caller, use: Use) => Effect.Effect<ReadonlyArray<string> | undefined>;
 }
 
 export const point = ExtensionPoint.make<Descriptor, Implementation>("git/folders");
+
+export const isWithin = (folder: string, parent: string) =>
+  folder === parent ||
+  folder.startsWith(parent.endsWith(NodePath.sep) ? parent : parent + NodePath.sep);
+
+/** A person here or on one of their own devices at full access, as at a terminal. */
+export const choosesAnyFolder = (caller: Caller) =>
+  (caller.who ?? "person") === "person" &&
+  caller.origin === undefined &&
+  caller.level === "full-access";
+
+const realPaths = (folders: ReadonlyArray<string>) =>
+  folders.flatMap((folder) => {
+    try {
+      return [NodeFS.realpathSync(folder)];
+    } catch {
+      return [];
+    }
+  });
+
+/** What an extension that keeps working folders says about them, for the rule below. */
+export type Keeper = Pick<Implementation, "folders" | "heldTo">;
+
+/**
+ * The real paths of the folders `caller` may work in, or "any" for a person
+ * at full access: those `keepers` keep, and with `use`, only those each holds
+ * the caller to. Git and the projects' files both decide by it.
+ */
+export const reachable = (caller: Caller, keepers: ReadonlyArray<Keeper>, use?: Use) =>
+  Effect.gen(function* () {
+    if (choosesAnyFolder(caller)) return "any" as const;
+    const listed = yield* Effect.forEach(
+      keepers,
+      (keeper) =>
+        Effect.gen(function* () {
+          const held =
+            use === undefined || keeper.heldTo === undefined
+              ? undefined
+              : yield* keeper.heldTo(caller, use);
+          return held ?? (yield* keeper.folders).map((folder) => folder.path);
+        }),
+      { concurrency: "unbounded" },
+    );
+    return realPaths(listed.flat());
+  });

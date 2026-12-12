@@ -1,5 +1,12 @@
 import * as Provider from "@unblock/extension-threads/Provider";
-import { Command, DataDirectory, Extension, ExtensionPoint, Setting } from "@unblock/sdk";
+import {
+  Command,
+  DataDirectory,
+  Extension,
+  ExtensionPoint,
+  Extensions,
+  Setting,
+} from "@unblock/sdk";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
@@ -115,7 +122,8 @@ export default Extension.make({
       );
     }).pipe(Semaphore.withPermit(lock), Effect.provideContext(context));
 
-    yield* refresh.pipe(Effect.ignore, Effect.forkScoped);
+    const { started } = yield* Extensions.Extensions;
+    yield* Effect.andThen(started, refresh).pipe(Effect.ignore, Effect.forkScoped);
     yield* Command.handle(Refresh, () =>
       refresh.pipe(Effect.mapError((cause) => new Command.Failure({ reason: cause.message }))),
     );

@@ -9,7 +9,7 @@ import * as Schema from "effect/Schema";
 
 import * as Identity from "./identity.ts";
 import * as KnownMachines from "./knownMachines.ts";
-import { resolvePaths, runDirectoryExists } from "./paths.ts";
+import { resolvePaths, runDirectoryExists, socketFits } from "./paths.ts";
 import { printable } from "./printable.ts";
 
 export class KernelNotRunning extends Schema.TaggedError<KernelNotRunning>()(
@@ -67,6 +67,7 @@ const local = Layer.unwrap(
   Effect.gen(function* () {
     const { runDirectory, socket } = resolvePaths();
     if (!(yield* runDirectoryExists(runDirectory))) return yield* new KernelNotRunning();
+    yield* socketFits(socket);
     return KernelClient.layerSocketPresenting(threadCredential()).pipe(
       Layer.provide(NodeSocket.layerNet({ path: socket })),
     );

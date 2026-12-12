@@ -3,6 +3,7 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
 import {
+  approvesShell,
   type Caller,
   fenced,
   type LinkOrigin,
@@ -10,6 +11,7 @@ import {
   rank,
 } from "@unblock/contracts/caller";
 import {
+  ChatAttachmentId,
   clampedPositiveInt,
   CommandId,
   MessageId,
@@ -27,6 +29,7 @@ import {
   OrchestratorMcpThreadSendResult,
   PositiveInt,
   type ProjectId,
+  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   ProviderOptionSelections,
   RunId,
   RuntimeRequestId,
@@ -35,6 +38,7 @@ import {
   TrimmedNonEmptyString,
 } from "@unblock/orchestration-contracts";
 import { deriveThreadTitleSeed } from "@unblock/orchestration-client-runtime/operations/threadTitle";
+import * as AttachmentUploads from "@unblock/orchestration/host/AttachmentUploads";
 import * as CheckpointDiffQuery from "@unblock/orchestration/checkpointing/CheckpointDiffQuery";
 import type * as ThreadMoves from "@unblock/orchestration/host/ThreadMoves";
 import { listThreadPage } from "@unblock/orchestration/host/threadListPage";
@@ -44,6 +48,7 @@ import * as ThreadManagementService from "@unblock/orchestration/orchestration-v
 import { THREAD_HISTORY_SNAPSHOT_ROW_LIMIT } from "@unblock/orchestration/orchestration-v2/threadHistoryPaging";
 import { buildBoundedThreadStreamSnapshot } from "@unblock/orchestration/orchestration-v2/ThreadStream";
 import { userFacingDispatchErrorMessage } from "@unblock/orchestration/orchestration-v2/UserFacingErrors";
+import * as GitVcsDriver from "@unblock/orchestration/vcs/GitVcsDriver";
 import { Command } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -51,6 +56,7 @@ import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 import * as Stream from "effect/Stream";
 
+import { ownerOf } from "./attachments.ts";
 import * as Fence from "./fence.ts";
 import * as Provider from "./Provider.ts";
 import * as ThreadRead from "./threadRead.ts";
@@ -81,6 +87,14 @@ const RuntimeRequestRespond = fieldsOf(
   (member): member is MemberOf<"runtime-request.respond"> =>
     member.fields.type.literal === "runtime-request.respond",
 );
+
+/** Runs `effect` with the repository's hooks off for work whose shell commands a person approves. */
+const withoutHooksFor =
+  (caller: Caller) =>
+  <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    approvesShell(caller)
+      ? Effect.provideService(effect, GitVcsDriver.RepositoryHooks, { _tag: "none" })
+      : effect;
 
 export const AgentModelSelection = Schema.Struct({
   instanceId: Schema.String.annotate({ description: "An agent's `id` from threads.providers." }),
@@ -221,6 +235,11 @@ const Send = Command.make("threads.send", {
     text: MessageDispatch.text,
     modelSelection: Schema.optional(AgentModelSelection),
     mode: Schema.optional(Schema.Literals(["auto", "queue", "steer", "restart"])),
+    attachments: Schema.optional(
+      Schema.Array(ChatAttachmentId)
+        .check(Schema.isMaxLength(PROVIDER_SEND_TURN_MAX_ATTACHMENTS))
+        .annotate({ description: "Ids threads.attachmentFinish gave." }),
+    ),
     messageId: Schema.optional(
       Schema.String.check(Schema.isPattern(/^[A-Za-z0-9._:-]{1,128}$/)).annotate({
         description:
@@ -556,6 +575,7 @@ export const register = Effect.fnUntraced(function* (
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const workspaces = yield* ThreadWorkspaces.ThreadWorkspaces;
   const diffs = yield* CheckpointDiffQuery.CheckpointDiffQuery;
+  const uploads = yield* AttachmentUploads.AttachmentUploads;
   /** The checkpoints of the thread's own folder, by the turn each was taken after (0: its start). */
   const turnCheckpoints = (threadId: ThreadId) =>
     threads.getThreadSnapshotWindow(threadId, { rowLimit: THREAD_HISTORY_SNAPSHOT_ROW_LIMIT }).pipe(
@@ -787,7 +807,7 @@ export const register = Effect.fnUntraced(function* (
         agentFolder: prepared.agentFolder,
         submodules: prepared.submodules,
       };
-    }).pipe(Effect.scoped),
+    }).pipe(Effect.scoped, withoutHooksFor(caller)),
   );
 
   yield* Command.handle(Send, (input, caller) =>
@@ -808,10 +828,11 @@ export const register = Effect.fnUntraced(function* (
           : {
               messageId: MessageId.make(`sent:${digest(threadId, input.messageId)}`),
               commandId: CommandId.make(
-                `send:${digest(threadId, input.messageId, JSON.stringify([input.text, input.mode ?? "auto", input.modelSelection ?? null]))}`,
+                `send:${digest(threadId, input.messageId, JSON.stringify([input.text, input.mode ?? "auto", input.modelSelection ?? null, ...(input.attachments ?? [])]))}`,
               ),
             };
-      if (input.messageId !== undefined && !(yield* threads.hasReceipt(commandId))) {
+      const resent = input.messageId !== undefined && (yield* threads.hasReceipt(commandId));
+      if (input.messageId !== undefined && !resent) {
         const { messages } = yield* threads
           .getThreadRecords(threadId, ["messages"], { messageIds: [messageId] })
           .pipe(Effect.mapError(failure));
@@ -821,21 +842,24 @@ export const register = Effect.fnUntraced(function* (
           );
         }
       }
-      const sent = yield* threads
-        .sendToThread({
-          projectId: thread.projectId,
-          commandId,
-          threadId,
-          messageId,
-          ...(caller.thread === undefined ? {} : { senderThreadId: ThreadId.make(caller.thread) }),
-          text: input.text,
-          attachments: [],
-          titleSeed: deriveThreadTitleSeed({ text: input.text, attachments: [] }),
-          ...(input.modelSelection === undefined ? {} : { modelSelection: input.modelSelection }),
-          mode: input.mode ?? "auto",
-          ...provenance(caller),
-        })
-        .pipe(Effect.mapError(failure));
+      const sending = {
+        projectId: thread.projectId,
+        commandId,
+        threadId,
+        messageId,
+        ...(caller.thread === undefined ? {} : { senderThreadId: ThreadId.make(caller.thread) }),
+        text: input.text,
+        attachments: [],
+        titleSeed: deriveThreadTitleSeed({ text: input.text, attachments: [] }),
+        ...(input.modelSelection === undefined ? {} : { modelSelection: input.modelSelection }),
+        mode: input.mode ?? "auto",
+        ...provenance(caller),
+      };
+      const sent = yield* (
+        resent || input.attachments === undefined || input.attachments.length === 0
+          ? threads.sendToThread(sending)
+          : uploads.send(ownerOf(caller), input.attachments, sending)
+      ).pipe(Effect.mapError(failure));
       return {
         threadId,
         messageId,

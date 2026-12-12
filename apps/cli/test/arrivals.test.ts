@@ -502,6 +502,14 @@ describe("receiving a moved thread", () => {
       const cancelled = await packed(() => undefined);
       const otherModel = await packed(() => undefined);
       const listed = NodePath.join(repos(), "monodrive");
+      const hookRan = NodePath.join(home, "arrival-post-checkout");
+      for (const hook of ["post-checkout", "reference-transaction", "pre-commit", "post-commit"]) {
+        NodeFS.writeFileSync(
+          NodePath.join(listed, ".git", "hooks", hook),
+          `#!/bin/sh\ntouch '${hookRan}'\n`,
+          { mode: 0o755 },
+        );
+      }
       const result = await run(
         Effect.gen(function* () {
           const link = yield* linkAs("fsearch", "auto-accept-edits");
@@ -583,6 +591,7 @@ describe("receiving a moved thread", () => {
       expect(result.tombstone).toEqual({ cancelled: true });
       expect(result.refused).toBe("This move was cancelled on fsearch, so nothing was imported.");
       expect(result.missingAgent).toContain("missing");
+      expect(NodeFS.existsSync(hookRan)).toBe(false);
     },
   );
 

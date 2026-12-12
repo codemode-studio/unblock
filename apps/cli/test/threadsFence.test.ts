@@ -533,6 +533,59 @@ describe("work from a link", () => {
   );
 
   it(
+    "runs no repository hook for a worktree that a link or an agent below auto starts, and runs them for a person at full access",
+    SLOW,
+    async () => {
+      const repo = repository("hooked");
+      const marker = NodePath.join(home, "hooked-post-checkout");
+      const hook = NodePath.join(repo, ".git", "hooks", "post-checkout");
+      NodeFS.writeFileSync(hook, `#!/bin/sh\necho ran >> '${marker}'\n`, { mode: 0o755 });
+      const runs = () =>
+        NodeFS.existsSync(marker) ? NodeFS.readFileSync(marker, "utf8").split("\n").length - 1 : 0;
+      const result = await run(
+        Effect.gen(function* () {
+          yield* allowRepos;
+          const link = yield* linkAs("fsearch", "auto-accept-edits");
+          yield* link.call("threads.create", {
+            folder: repo,
+            modelSelection: scripted,
+            accessMode: "auto-accept-edits",
+          });
+          const afterLink = runs();
+
+          const { threadId: parent } = yield* invoke<{ threadId: string }>("threads.create", {
+            folder: folder(),
+            modelSelection: scripted,
+            accessMode: "auto-accept-edits",
+          });
+          yield* invoke("threads.send", { threadId: parent, text: "Start a helper" });
+          const turn = yield* nextTurn;
+          const agent = yield* Effect.promise(() =>
+            connect(turn.mcp?.url ?? "", turn.mcp?.authorization ?? ""),
+          );
+          const created = yield* Effect.promise(() =>
+            agent.call("threads_create", {
+              folder: repo,
+              modelSelection: scripted,
+              accessMode: "auto-accept-edits",
+            }),
+          );
+          yield* complete(turn.turn);
+          const afterAgent = runs();
+
+          yield* invoke("threads.create", {
+            folder: repo,
+            modelSelection: scripted,
+            accessMode: "full-access",
+          });
+          return { created: created.isError ?? false, afterLink, afterAgent, afterPerson: runs() };
+        }),
+      );
+      expect(result).toEqual({ created: false, afterLink: 0, afterAgent: 0, afterPerson: 1 });
+    },
+  );
+
+  it(
     "shows a link below full access every thread and lets it change only the threads that link started",
     SLOW,
     async () => {

@@ -316,6 +316,7 @@ const kernelEnv = (checkout: string, folder: string, home: string): Record<strin
       path.join(fixtures, "fake-codex"),
       path.join(fixtures, "fake-tailscale"),
       path.join(fixtures, "fake-acp"),
+      path.join(fixtures, "fake-gh"),
       process.env.PATH ?? "",
     ].join(path.delimiter),
     FAKE_CLAUDE_STATE: path.join(folder, "fake-claude"),
@@ -351,7 +352,10 @@ export const launchKernel = async (options: {
   fs.mkdirSync(home, { recursive: true });
   fs.writeFileSync(
     path.join(home, "settings.json"),
-    JSON.stringify({ "threads.cloneFolder": path.join(folder, "clones") }),
+    JSON.stringify({
+      "threads.cloneFolder": path.join(folder, "clones"),
+      "github.apiUrl": "http://127.0.0.1:9",
+    }),
   );
   if (options.scripted) {
     const target = path.join(home, "spaces", "default", "extensions", "scripted");

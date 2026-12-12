@@ -962,8 +962,11 @@ composes the ported services and the stand-ins into one layer, given a
 folder for the database, the adapters and the host's hooks. It stands in for
 upstream's `runtimeLayer.ts`. At shutdown it prepares the continuation of
 runs in flight, as upstream's startup module does, and it prunes the outbox.
-It does not yet start the worker that wakes a thread when a background task
-ends, or delegated-task recovery.
+It runs upstream's continuation worker over one queue it gives the adapters
+and the orchestrator, so a background task or a delegated task that ends
+wakes its thread with a run. Upstream's production layer also runs
+`WorktreeBranchSync`, `UsageLimitRecoveryWorker`, scheduled tasks, workflows,
+guest shares and resource cleanup; none of them is ported.
 
 **What is proven.** A test drives the ported orchestrator on a freshly
 migrated database with a scripted provider: a message starts a run that
@@ -988,13 +991,19 @@ Upstream's own tests for the ported files run beside it.
   the packages its types name (`@unblock/orchestration-contracts`,
   `@unblock/provider-core`, `@unblock/orchestration`), so an agent in a space folder
   contributes as `agent-claude` does.
+- An extension reads the implementations of its own contributions and of
+  every contribution to a point it defines. The extension that defines a
+  point may also `ExtensionPoint.offer` a contribution on it, which every
+  extension may call and no other extension can make: how `git` gives
+  `source-control` its folder rule on `git/checkouts` without importing it.
 - `extensions/threads` runs the orchestrator in its own data folder and
   defines `threads/provider`. Its commands are `threads.create`, `send`,
   `interrupt`, `respond`, `list`, `olderSettled`, `read`, `get`, `history`,
   `providers`, `setModel`, `setAccessMode`, `branches`, `browse`, `diff`,
   `rollback`, `settle`, `unsettle`, `setAutoSettle`, `pin`, `unpin`, `reorder`,
   `snooze`, `unsnooze`, `rename`, `visit`, `markUnread`, `delete`, `worktrees`,
-  `removeWorktree`, `handoffOptions`, `handoff`, `handoffCancel` and `adopt`,
+  `removeWorktree`, `attachmentBegin`, `attachmentChunk`, `attachmentFinish`,
+  `handoffOptions`, `handoff`, `handoffCancel` and `adopt`,
   and the link-only `importTargets`, `uploadBegin`, `uploadChunk`,
   `uploadFinish`, `uploadCancel`, `import` and `importCancel` (see Continuing
   on another machine); its streams are `threads.shell` and
@@ -1227,7 +1236,10 @@ Upstream's own tests for the ported files run beside it.
   with the bundled manifest's Codex models when it cannot be asked. It writes
   text with upstream's `CodexTextGeneration` (`codex exec`). Managed ChatGPT
   accounts, sign-in started from Unblock and installing Codex are not
-  ported.
+  ported. The adapter, the probe and the text writer load from
+  `src/runtime.ts` the first time one is needed, so the kernel starts
+  without them, and each agent extension waits for the SDK's
+  `Extensions.started` before its first probe.
 - `extensions/agent-acp` contributes the agents that speak the Agent Client
   Protocol, through upstream's ACP adapter (`packages/provider-acp`) and its
   registry driver (`packages/provider-acp-registry`), which carries each
@@ -1236,21 +1248,30 @@ Upstream's own tests for the ported files run beside it.
   the online ACP registry and installs them with npx, uvx or a download;
   here every agent is a local program and the registry is never fetched. A
   short list of known agents (gemini, claude-agent-acp, copilot, opencode,
-  goose, qwen, kimi, vibe-acp, auggie) is offered when its program is found
-  on PATH or set in `agent-acp.programs`; `agent-acp.agents` adds the
-  user's own with their arguments. Kiro and fx run on their own ported
-  adapters (`packages/provider-kiro`, `packages/provider-fx`) over the same
-  ACP adapter. Status is upstream's ACP probe: it starts the agent, opens a
-  session and reads its models, its commands and whether it needs a sign-in.
-  An ACP agent reaches the thread's MCP server through `un acp-mcp-bridge`.
+  goose, qwen, kimi, vibe-acp, auggie, kiro-cli, fx), each with the
+  arguments the ACP registry or upstream's own driver gives it, is listed
+  when its program is found on PATH or set in `agent-acp.programs`, but no
+  agent's program is started until the user turns it on in
+  `agent-acp.enabled`: one that is off is listed from the PATH lookup alone
+  and offered to no thread. `agent-acp.agents` adds the user's own with
+  their arguments, and those are always on. Kiro and fx run on their own
+  ported adapters (`packages/provider-kiro`, `packages/provider-fx`) over
+  the same ACP adapter, and read their sign-in and models from their own
+  commands as upstream's drivers do. The others' status is upstream's ACP
+  probe: it starts the agent, opens a session and reads its models, its
+  commands and whether it needs a sign-in. Probes run only for agents that
+  are on, after `Extensions.started`. An ACP agent reaches the thread's MCP
+  server through `un acp-mcp-bridge`, and its processes, like Claude's and
+  Codex's, get the thread's credential and kernel socket.
 - Every agent's descriptor says whether its program is `installed`, its
   `version` and its `auth`, with `reason` saying what to do when it cannot
-  run. Claude and Codex report subscription limits during turns (and Codex's
-  probe reads them); the extension keeps the latest with
-  `Provider.reportedUsageLimits()` and `threads.providers` lists them as
-  `usageLimits`. A turn's token usage and a session's context usage are kept
-  by the ported orchestration on its provider turns and threads, and reach a
-  client on `threads.thread`.
+  run; `threads.providers` leaves the account's email out for a thread's
+  agent and a link below full access. Claude and Codex report subscription
+  limits during turns (and Codex's probe reads them); the extension keeps
+  the latest with `Provider.reportedUsageLimits()` and `threads.providers`
+  lists them as `usageLimits`. A turn's token usage and a session's context
+  usage are kept by the ported orchestration on its provider turns and
+  threads, and reach a client on `threads.thread`.
 
 **Proven live** with the owner's own Claude Code, through the `un` command
 only: a reply streamed, a steer and a queued message, an interrupt, an
@@ -1387,7 +1408,16 @@ from the first:
 ### What the composer does
 
 - Sending is one command, `message.dispatch`, with text, attachments, model and
-  how to deliver it. The command is acknowledged once the intent is stored, and
+  how to deliver it. A client uploads each attachment first in chunks of
+  160 KiB with `threads.attachmentBegin`, `attachmentChunk` and
+  `attachmentFinish` (images to 10 MiB, other files to 50 MiB, as upstream
+  caps them), and `threads.send` takes their ids; it accepts only the
+  sender's own finished uploads, claims them for the thread in its data
+  folder, and they are removed with the thread. Not built yet: a document
+  (docx, xlsx) reaches the agent without the extracted text upstream writes
+  beside it, and a move names the attachments in the history it sends but
+  leaves their bytes here, so the other machine's agent cannot open them.
+  The command is acknowledged once the intent is stored, and
   a resend with the same id is answered from its receipt.
 - With no run active, it starts one. With a run active, it steers the agent if
   the provider can be steered, and queues otherwise. The user can also choose
@@ -1493,6 +1523,37 @@ A project is a folder on a machine that threads work in. It follows T3 Code.
 - **Commands from that file need the user's say.** An agent can edit a
   checked-in file, so each exact command is approved once by the user, an
   edited command asks again, and an agent cannot approve one.
+- **What is built.** The `projects` extension holds `projects.list`, `get`,
+  `add`, `create` (a new folder with a repository and one empty commit),
+  `update` (title, icon, default model, local folder or worktree, scripts,
+  pin, archive) and `remove` (refused while the project keeps threads; its
+  folder is never touched). The records stay in the orchestrator `threads`
+  owns: `projects` defines the `projects/store` point and `threads`
+  contributes to it, so `add` gives the record a thread started there gets,
+  and `threads.shell` streams the projects. `get` reads the repository
+  identity, the repositories one folder down, less those the file ignores,
+  and what `.un/project.json` lists; nothing runs its commands yet. Keeping a
+  thread's work as a project, a scratch folder, settings keyed by project and
+  one worktree per chosen repository are still to come. None of these
+  commands is exposed to agents.
+- **A project's files.** `projects.listEntries`, `searchEntries`, `readFile`
+  and `writeFile` take a folder (`cwd`) and a path inside it, which may not
+  lead out of it through `..` or a symbolic link. Search ranks by name and
+  path over an index of what Git does not ignore (outside a repository, a
+  walk of at most 10,000 folders, 8 read at a time), built when a search
+  asks, two at a time while others wait, capped at 25,000 entries, and kept
+  for at most 8 folders until 30 seconds after it was built or the extension
+  unloads, whichever comes first; a read gives up to 1 MiB of text, or a
+  binary file's size. They decide the folder by git's rule
+  (`Folders.reachable`), held tighter where `threads` says: a thread's agent
+  to its own thread's folder, work from a link below full access to the
+  folders of the threads it started, for reading as for writing, never the
+  rest of `threads.linkFolders`. Nothing is written inside a repository's
+  `.git` folder or to a worktree's `.git` file, by a path or through a
+  symbolic link, and those two callers do not read there either; a person
+  does. They take the level starting a thread takes. The
+  three reads are exposed to agents, so an agent on another machine reads
+  what a thread did there through `machines.call`; writing is for people.
 
 ## Git and code hosts
 
@@ -1517,11 +1578,16 @@ checkout's lease first and is then refused while another thread runs in the
 checkout. An agent below `auto`, whose shell commands a person approves, is
 refused commit, pull and switch, which run the repository's hooks, and is told
 to run them in its shell; its fetch and branch creation run with hooks off, as
-the background fetch does. A push, pull or fetch is stopped after fifteen
+the background fetch does. The rule is `approvesShell` in
+`@unblock/contracts/caller`, which also covers work from a link below full
+access, and `threads.create` follows it: a worktree such work starts runs no
+hook. `git` builds its services on the first command or stream that needs
+them. A push, pull or fetch is stopped after fifteen
 minutes; Git runs without a controlling terminal, so it never prompts. The
 `git.status` stream adds a `watch` item when the files are watched only partly
 or not at all. `threads` contributes every project's root folder and every
-thread's worktree, and the threads with a run in progress in a checkout, from
+thread's worktree, and says whom it holds to fewer (`heldTo`, which the
+projects' files apply and Git commands do not yet), and the threads with a run in progress in a checkout, from
 two narrow queries over its projections that decode no thread. No `git` command
 or stream accepts a link below full access; a full-access link's agent reaches
 them as any full-access agent does, in listed folders.
@@ -1604,6 +1670,35 @@ the same way through `issues/tracker`: GitHub issues, then Linear and Jira.
   request, create one, answer a review, merge, read failing check logs, re-run
   checks, and the same for issues.
 
+The first slice is built. `packages/source-control-github` ports upstream's
+GitHub pull request and source control providers and the REST and GraphQL
+clients under them; its GitHub App sign-in is a stand-in that never signs in.
+`source-control` serves `source-control.list`, `read` (state, checks,
+reviews, review threads), `find` (a branch's pull request), `create`,
+`checkLogs` and `refresh`, and the `source-control.pullRequest` stream, which
+reads one pull request on upstream's cadence (each minute while it changed in
+the last half hour, every five minutes when quiet, every fifteen once closed,
+never once merged or closed a day ago, backing off a minute and doubling after
+a failure; a read that dies counts as one) only while someone follows it, and
+`refresh` reads again only when the latest read began ten seconds ago or more.
+A connection is built per account on first use, each in its own scope, and is
+closed when the saved token changes or its provider's extension goes, which
+also ends that provider's followed pull requests with an unavailable item. A
+host two extensions claim is served by neither. The host and the provider come
+from the repository identity, so a remote through an ssh alias
+(`github.com-personal`) is github.com. Reading takes what reading the
+repository's folder takes in `git`, which offers its rule on `git/checkouts`;
+`create` opens a pull request only in the repository the identity names and
+refuses when gh's remote order would pick another; it takes `auto`, and an agent opens a pull request only from its own thread's
+branch, checked out where its thread runs; nothing accepts a link below full
+access. Agents get `read`, `find`, `create` and `checkLogs`. `github` sends
+`github.com`'s API requests to the `github.apiUrl` setting (https, or http
+only on loopback), which tests point at a fake; every Node process a test
+starts refuses `fetch` beyond loopback. Answering reviews, merging, re-running checks, checking a pull
+request out and the issues layer are not built, nor is the thread's link to
+its pull request: the orchestrator's pull request service and settle rule
+still read stand-ins that find none.
+
 ### Accounts
 
 A user often has several accounts on one host: personal and work. T3 Code lets
@@ -1611,7 +1706,8 @@ them pick one account per host for the whole server. We go further, because
 spaces exist to keep those apart.
 
 - **An account** is a host and a login. It is found from the host's command
-  (`gh auth status` lists every account signed in) or saved as a token. An
+  (`gh auth status` lists every account signed in, checking each with the
+  host) or saved as a token. An
   account may also name the config folder its login lives in (`GH_CONFIG_DIR`),
   for users who keep separate `gh` setups side by side.
 - **Each space picks its account per host.** Personal uses one GitHub login,
@@ -1619,7 +1715,9 @@ spaces exist to keep those apart.
 - **A project can override it,** for the one repository that belongs to a
   third account.
 - **The order is** the project's choice, then the space's, then whatever the
-  host's command has active.
+  host's command has active (`gh config get user --host <host>`, which makes
+  no request). A saved token acts for the login it was saved for when that
+  login is chosen, or when the host's command has no account.
 - **Nothing global is switched.** The token is asked for by name
   (`gh auth token --user <login>`), per request. Unblock never runs
   `gh auth switch`, so other terminals and tools keep the account they had.
@@ -1629,6 +1727,21 @@ spaces exist to keep those apart.
   started the kernel does not override a choice.
 - **Git identity is separate.** The commit author and SSH key come from the
   user's git config, which already knows how to pick them by folder.
+
+Built so far, without spaces: `source-control.accounts` (a setting, host to
+login) stands in for the space's choice, `source-control.projectAccounts`
+(repository identity to login) is the project's, and `source-control.token`
+holds one saved token, a secret, with its host and login.
+`source-control.chooseAccount` (full access) sets either choice and the
+`source-control.accounts` command lists them, with `chosen.by` saying which
+rule chose (`project`, `host`, `command` or `saved`) and `unavailable` when
+`gh` could not check its accounts. A token from `gh` is held in memory for
+five minutes and never stored; a saved token is read from the setting each
+time it is needed; `gh` runs without the kernel's
+`GH_*` variables, so a token in the kernel's shell is never used. When
+`connections` exists it takes over the accounts and the saved token, and
+`source-control` asks it for an account's token by name. The agent does not
+get the account's token yet.
 
 ## Machines
 
@@ -2782,8 +2895,10 @@ T3 Code unless noted.
 **Attachments**
 
 - A file added to a message is uploaded to the machine first, up to 10 MiB
-  per image and 50 MiB per file, and kept with the thread. An upload nobody
-  sent is removed after a day.
+  per image and 50 MiB per file, and kept with the thread. Sending drops the
+  upload, so it no longer counts against the sender's 100 uploads and 512 MiB
+  waiting. An upload nobody sent is removed after a day, and one an earlier
+  run of the kernel left the first time uploads are used after a start.
 
 ### Search and the palette
 
@@ -3374,7 +3489,12 @@ not do before.
 5. **Code hosts.** Accounts per space and project, the `source-control`
    point, GitHub pull requests, checks and issues. Proof: an agent in a Work
    thread opens a pull request with the Work account while a Personal thread
-   uses the other, and neither changed what `gh` has active.
+   uses the other, and neither changed what `gh` has active. The first slice
+   is built: accounts per host and per repository, the point, `github`, and
+   reading, finding, opening and following pull requests and reading check
+   logs, proven by `apps/cli/test/sourceControl.test.ts` against a fake `gh`
+   and a fake GitHub API. The agent's own environment, issues, merging and
+   reviews are not built.
 6. **Views.** A minimal Rune client with the client kernel and the guardrails,
    the copied shared crates, the contract and its generator, the view host,
    themes drawn, the layout setting, the shell and thread views. Proof: an
