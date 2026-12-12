@@ -908,7 +908,7 @@
       "upstream": "apps/server/src/orchestration-v2/ThreadPullRequestService.ts",
       "local": "src/orchestration-v2/ThreadPullRequestService.ts",
       "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282",
-      "patch": "A kernel reads no code host as it starts: the backfill and the sweeps begin a minute after start."
+      "patch": "A kernel reads no code host as it starts: the backfill and the sweeps begin a minute after start. A thread's created, unarchived and metadata events look up nothing for a thread with no branch, or one no agent has run in yet and with no pull request known: a branch Unblock just made has none, and a thread's first run or the sweep finds one an existing branch has."
     },
     {
       "upstream": "apps/server/src/orchestration-v2/ThreadSearch.test.ts",

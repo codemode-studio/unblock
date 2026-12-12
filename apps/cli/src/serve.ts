@@ -1,5 +1,6 @@
 import * as NodeFS from "node:fs";
 import * as NodeHttp from "node:http";
+import * as NodeNet from "node:net";
 import * as NodePath from "node:path";
 
 import { MachineId } from "@unblock/contracts/machine";
@@ -31,6 +32,54 @@ import { resolvePaths, runDirectoryExists, socketFits } from "./paths.ts";
 import * as RecursiveWatch from "./RecursiveWatch.ts";
 import { isListening, KernelAlreadyRunning, LOG_FILE_ENV, READY } from "./serving.ts";
 
+const KERNEL_SOCKET = /^[0-9a-f]{16}\.sock$/;
+const SWEPT_MOST = 256;
+const STARTING_GRACE_MS = 10_000;
+
+const refused = (socket: string) =>
+  new Promise<boolean>((resolve) => {
+    const connection = NodeNet.connect(socket);
+    const settle = (dead: boolean) => {
+      connection.destroy();
+      resolve(dead);
+    };
+    connection.once("connect", () => settle(false));
+    connection.once("error", (error: NodeJS.ErrnoException) =>
+      settle(error.code === "ECONNREFUSED"),
+    );
+    connection.setTimeout(1_000, () => settle(false));
+  });
+
+const removeIfDead = async (socket: string) => {
+  const before = await NodeFS.promises.lstat(socket).catch(() => undefined);
+  if (before === undefined || !before.isSocket()) return false;
+  if (Date.now() - before.mtimeMs < STARTING_GRACE_MS || !(await refused(socket))) return false;
+  const after = await NodeFS.promises.lstat(socket).catch(() => undefined);
+  if (after?.ino !== before.ino || after.dev !== before.dev) return false;
+  return NodeFS.promises.unlink(socket).then(
+    () => true,
+    () => false,
+  );
+};
+
+const removeDeadSockets = (paths: ReturnType<typeof resolvePaths>) =>
+  Effect.promise(async () => {
+    const names = await NodeFS.promises.readdir(paths.runDirectory).catch(() => []);
+    const sockets = names
+      .filter((name) => KERNEL_SOCKET.test(name))
+      .map((name) => NodePath.join(paths.runDirectory, name))
+      .filter((socket) => socket !== paths.socket)
+      .slice(0, SWEPT_MOST);
+    const removed = await Promise.all(sockets.map(removeIfDead));
+    return removed.filter(Boolean).length;
+  }).pipe(
+    Effect.flatMap((removed) =>
+      removed === 0
+        ? Effect.void
+        : Effect.logDebug("Removed dead kernels' sockets").pipe(Effect.annotateLogs({ removed })),
+    ),
+  );
+
 /** A kernel that died without closing leaves its socket file behind. */
 const claimSocket = Effect.fnUntraced(function* (paths: ReturnType<typeof resolvePaths>) {
   const fs = yield* FileSystem.FileSystem;
@@ -41,6 +90,7 @@ const claimSocket = Effect.fnUntraced(function* (paths: ReturnType<typeof resolv
     return yield* new KernelAlreadyRunning({ socket: paths.socket });
   }
   yield* fs.remove(paths.socket, { force: true });
+  yield* removeDeadSockets(paths);
 });
 
 const clientWentAway = (defect: unknown) => {

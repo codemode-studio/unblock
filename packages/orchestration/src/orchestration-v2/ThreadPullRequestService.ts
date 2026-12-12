@@ -584,7 +584,10 @@ export const make = Effect.gen(function* () {
       case "thread.created":
       case "thread.unarchived":
       case "thread.metadata-updated":
-        return enqueueThread(event.threadId, false);
+        return event.payload.branchPullRequest == null &&
+          (event.payload.branch === null || event.payload.activeProviderThreadId === null)
+          ? Effect.void
+          : enqueueThread(event.threadId, false);
       case "thread.unsettled":
       case "checkpoint.captured":
         return enqueueThread(event.threadId, true);

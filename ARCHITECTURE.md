@@ -745,6 +745,10 @@ export class KernelRpcs extends RpcGroup.make(
   ACP agent that asked for the short list is also told to find the others
   with `searchTools` and run them with `callTool`, and its terminal fallback
   finds a tool with `acp-mcp-call searchTools` and runs it by name.
+  Each session's config also names `readOnlyTools`, the tools a read-only
+  caller may run (`Command.readOnlyTools`: the commands exposed to agents
+  with `read` access), which Claude Code pre-approves in a read-only sandbox
+  in place of upstream's list of its own tools.
 - `un` is a plain command, not a terminal interface: `un serve`,
   `un stop`, `un status`, `un logs`, `un run <command>`, `un watch [stream]`,
   `un ext list`, `un pair`, `un approve`, `un connect`, `un link`, `un links`,
@@ -1793,7 +1797,9 @@ skip that budget but not the rest. The orchestrator reaches it as `PullRequestHo
 (`packages/orchestration/src/host/PullRequestHost.ts`): `GitManager`'s
 `branchPullRequest` and the pull request service's summary are stand-ins
 over it, upstream's `ThreadPullRequestService` is ported and finds a thread's
-branch pull request after each run and in a sweep each minute, and a
+branch pull request after each run and in a sweep each minute (patched to
+look up nothing when a thread is made or changed before an agent has run in
+it, since a branch Unblock just made has none), and a
 hand-written `PullRequestSyncReactor` links it to the thread, as upstream
 links the one a thread opened, and keeps the link's snapshot: at once for a
 new link or one the host says changed, after each run, and each minute for
@@ -2738,6 +2744,10 @@ None of this is built. It follows T3 Code except where noted.
   `uninstall`.
 - **One kernel per home.** Its Unix socket is the lock: a start finds a socket
   that answers and exits saying so, and removes one left by a kernel that died.
+  It also removes, before it is ready, up to 256 other kernels' sockets in
+  its folder (files named as a kernel's socket is) older than ten seconds
+  whose connection is refused, and nothing that answers, is not such a
+  socket, or is new enough to belong to a kernel that is just starting.
   This, `un serve --detach`, `un stop`, `un status` and `un logs` are built
   (see MCP and the `un` command); the service and everything below are not.
 - **It keeps the machine awake while a run is active,** and lets it sleep
@@ -2996,9 +3006,12 @@ are T3 Code's.
   `TERM` and T3 Code's `TERM_PROGRAM` and fish settings. Only a shell its
   thread's agent opened gets the thread's credential, so `un` there acts as
   that agent; the credential is refused once that shell has exited. A
-  deleted thread's terminals are not closed yet: `threads` offers no way to
-  learn that a thread was deleted or its worktree removed, and the terminal
-  would need one (a stream or an event on `threads/workspaces`).
+  thread's end closes its terminals: the offer's `removed` gives, of the
+  threads the terminal holds shells for, those already gone, then each thread
+  deleted from then on (its worktree goes with it), from the committed
+  `thread.deleted` events after the latest sequence, and `terminal`
+  terminates those shells and drops their credentials, also when `threads`
+  comes back after a reload.
 - **Attaching** gets a redraw of the screen, made by the same emulator on the
   daemon's side, then live output from a byte offset: the `terminal.output`
   stream, whose sequence is the offset and whose bytes are base64. A
