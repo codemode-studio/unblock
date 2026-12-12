@@ -246,9 +246,9 @@ export default Extension.make({
       descriptor: { title: "Git" },
       implementation: {
         repository: (folder, caller) =>
-          Effect.flatMap(git, ({ driver }) => Access.repository(driver, folder, caller)).pipe(
-            Effect.provideService(Registry, registry),
-          ),
+          Effect.flatMap(git, ({ driver }) =>
+            Access.repository(driver, folder, caller, "read"),
+          ).pipe(Effect.provideService(Registry, registry)),
         running: (root) =>
           Access.runningIn(root).pipe(
             Effect.map((work) => work.map((each) => each.thread)),
@@ -275,7 +275,7 @@ export default Extension.make({
       EffectStream.unwrap(
         Effect.gen(function* () {
           const { driver, broadcaster, watches } = yield* git;
-          const found = yield* Access.checkout(driver, folder, caller);
+          const found = yield* Access.checkout(driver, folder, caller, "read");
           const cwd = found.root ?? found.folder;
           const coverage = yield* watches.retain(cwd);
           const now = yield* SubscriptionRef.get(coverage);
@@ -313,7 +313,7 @@ export default Extension.make({
     yield* Command.handle(Refresh, ({ folder }, caller) =>
       Effect.gen(function* () {
         const { driver, broadcaster } = yield* git;
-        const found = yield* Access.checkout(driver, folder, caller);
+        const found = yield* Access.checkout(driver, folder, caller, "read");
         return yield* broadcaster
           .refreshStatus(found.root ?? found.folder, { localOnly: true })
           .pipe(Effect.mapError(explain));
@@ -323,7 +323,7 @@ export default Extension.make({
     yield* Command.handle(Fetch, ({ folder }, caller) =>
       Effect.gen(function* () {
         const { driver, workflow, broadcaster } = yield* git;
-        const { root } = yield* Access.repository(driver, folder, caller);
+        const { root } = yield* Access.repository(driver, folder, caller, "write");
         const remoteName = yield* workflow.resolvePrimaryRemoteName(root).pipe(
           Effect.mapError(
             () =>
@@ -346,7 +346,7 @@ export default Extension.make({
     yield* Command.handle(Refs, ({ folder, query, kind, cursor, limit }, caller) =>
       Effect.gen(function* () {
         const { driver, workflow } = yield* git;
-        const { root } = yield* Access.repository(driver, folder, caller);
+        const { root } = yield* Access.repository(driver, folder, caller, "read");
         return yield* workflow
           .listRefs({
             cwd: root,
@@ -362,7 +362,7 @@ export default Extension.make({
     yield* Command.handle(CreateBranch, ({ folder, name, switch: switchRef }, caller) =>
       Effect.gen(function* () {
         const { driver, workflow, broadcaster } = yield* git;
-        const { root } = yield* Access.repository(driver, folder, caller);
+        const { root } = yield* Access.repository(driver, folder, caller, "write");
         if (switchRef !== true) {
           const created = yield* workflow
             .createRef({ cwd: root, refName: name })
@@ -388,7 +388,7 @@ export default Extension.make({
     yield* Command.handle(Switch, ({ folder, name }, caller) =>
       Effect.gen(function* () {
         const { driver, broadcaster } = yield* git;
-        const { root } = yield* Access.repository(driver, folder, caller);
+        const { root } = yield* Access.repository(driver, folder, caller, "write");
         yield* Access.runsHooks(caller, "Switching branches", `git switch ${name}`);
         const switched = yield* Access.exclusive({
           root,
@@ -407,7 +407,7 @@ export default Extension.make({
     yield* Command.handle(Pull, ({ folder }, caller) =>
       Effect.gen(function* () {
         const { driver, broadcaster } = yield* git;
-        const { root } = yield* Access.repository(driver, folder, caller);
+        const { root } = yield* Access.repository(driver, folder, caller, "write");
         yield* Access.runsHooks(caller, "Pulling", "git pull --ff-only");
         const upstream = yield* upstreamOf(root);
         const pulled = yield* Access.exclusive({
@@ -425,9 +425,9 @@ export default Extension.make({
     yield* Command.handle(Init, ({ folder }, caller) =>
       Effect.gen(function* () {
         const { driver, provisioning } = yield* git;
-        const cwd = yield* Access.allowed(folder, caller);
+        const cwd = yield* Access.allowed(folder, caller, "write");
         yield* provisioning.initRepository({ cwd }).pipe(Effect.mapError(explain));
-        yield* Access.repository(driver, folder, caller).pipe(
+        yield* Access.repository(driver, folder, caller, "write").pipe(
           Effect.flatMap(({ root }) => refreshQuietly(root)),
           Effect.ignore,
         );
@@ -444,7 +444,7 @@ export default Extension.make({
     ) =>
       Effect.gen(function* () {
         const { driver, workflow, broadcaster } = yield* git;
-        const { folder: real, root } = yield* Access.repository(driver, folder, caller);
+        const { folder: real, root } = yield* Access.repository(driver, folder, caller, "write");
         if (action !== "push") yield* Access.runsHooks(caller, "Committing", "git commit");
         const filePaths = yield* Access.filesFromRoot(real, root, files);
         let remote = "";
@@ -485,7 +485,7 @@ export default Extension.make({
     yield* Command.handle(Commits, ({ folder, ...input }, caller) =>
       Effect.gen(function* () {
         const { driver } = yield* git;
-        const { root } = yield* Access.repository(driver, folder, caller);
+        const { root } = yield* Access.repository(driver, folder, caller, "read");
         return yield* driver
           .getReviewBranchCommits({ cwd: root, ...input })
           .pipe(Effect.mapError(explain));
@@ -495,7 +495,7 @@ export default Extension.make({
     yield* Command.handle(Diff, ({ folder, ...input }, caller) =>
       Effect.gen(function* () {
         const { driver } = yield* git;
-        const { root } = yield* Access.repository(driver, folder, caller);
+        const { root } = yield* Access.repository(driver, folder, caller, "read");
         return yield* driver
           .getReviewDiffPreview({ cwd: root, ...input })
           .pipe(Effect.mapError(explain));
@@ -505,7 +505,7 @@ export default Extension.make({
     yield* Command.handle(FileContents, ({ folder, ...input }, caller) =>
       Effect.gen(function* () {
         const { driver } = yield* git;
-        const { root } = yield* Access.repository(driver, folder, caller);
+        const { root } = yield* Access.repository(driver, folder, caller, "read");
         return yield* driver
           .getReviewDiffFileContents({ cwd: root, ...input })
           .pipe(Effect.mapError(explain));
