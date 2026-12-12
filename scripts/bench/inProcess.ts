@@ -159,7 +159,8 @@ const identity = Layer.succeed(MachineIdentity.MachineIdentity, {
 });
 
 const kernel = (home: string, commandsEach: number) =>
-  Layer.mergeAll(Commands.layer, Streams.layer, ExtensionHost.layer).pipe(
+  ExtensionHost.layer.pipe(
+    Layer.provideMerge(Layer.mergeAll(Commands.layer, Streams.layer)),
     Layer.provideMerge(
       Layer.mergeAll(
         Store.layer,

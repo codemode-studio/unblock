@@ -1,3 +1,4 @@
+export * as Calls from "./Calls.ts";
 export * as Collection from "./Collection.ts";
 export * as Command from "./Command.ts";
 export * as Credentials from "./Credentials.ts";

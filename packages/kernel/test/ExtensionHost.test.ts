@@ -7,6 +7,7 @@ import { ExtensionId, type ExtensionStatus } from "@unblock/contracts/extension"
 import { MachineId } from "@unblock/contracts/machine";
 import { KernelRpcs, serialization } from "@unblock/contracts/rpc";
 import {
+  Calls,
   Command,
   Extension,
   Extensions as SdkExtensions,
@@ -56,10 +57,18 @@ let home: string;
 const builtin = () => NodePath.join(home, "builtin");
 const space = () => NodePath.join(home, "space");
 
-const write = (directory: string, id: string, behavior: string) => {
+const write = (
+  directory: string,
+  id: string,
+  behavior: string,
+  capabilities: ReadonlyArray<string> = [],
+) => {
   const root = NodePath.join(directory, id);
   NodeFS.mkdirSync(root, { recursive: true });
-  NodeFS.writeFileSync(NodePath.join(root, "extension.json"), `{"name":"${id}","version":"1.0.0"}`);
+  NodeFS.writeFileSync(
+    NodePath.join(root, "extension.json"),
+    JSON.stringify({ name: id, version: "1.0.0", capabilities }),
+  );
   NodeFS.writeFileSync(NodePath.join(root, "behavior"), behavior);
 };
 
@@ -83,7 +92,9 @@ let holding: Deferred.Deferred<void> | undefined;
  * "setting" (declares the setting `<id>.choice`), "counter" (counts its
  * activations in the store, declares and reads a setting named after the load,
  * and answers the count), "slow" (see `holding`) and "tries-itself" (tries its
- * own activation while activating, and answers how that went).
+ * own activation while activating, and answers how that went). "relays:<id>"
+ * runs `<id>.say` as an automation at read only and answers its output or the
+ * failure's tag.
  */
 const loader = Layer.succeed(ExtensionLoader.ExtensionLoader, {
   load: ({ root, attempt }) =>
@@ -103,6 +114,22 @@ const loader = Layer.succeed(ExtensionLoader.ExtensionLoader, {
       if (behavior === "caller") {
         return Extension.make({
           activate: Command.handle(say, (_, caller) => Effect.succeed(JSON.stringify(caller))),
+        });
+      }
+      if (behavior.startsWith("relays:")) {
+        const target = `${behavior.slice("relays:".length)}.say`;
+        return Extension.make({
+          activate: Effect.gen(function* () {
+            const calls = yield* Calls.Calls;
+            yield* Command.handle(say, () =>
+              calls.run(target, {}, { who: "automation", level: "read-only" }).pipe(
+                Effect.map(String),
+                Effect.catch((failure) =>
+                  Effect.succeed(failure._tag === "CallFailed" ? failure.error : failure._tag),
+                ),
+              ),
+            );
+          }),
         });
       }
       if (behavior === "setting") {
@@ -305,7 +332,8 @@ const links = Links.layer.pipe(
 );
 
 const kernel = () =>
-  Layer.mergeAll(Commands.layer, Streams.layer, ExtensionHost.layer).pipe(
+  ExtensionHost.layer.pipe(
+    Layer.provideMerge(Layer.mergeAll(Commands.layer, Streams.layer)),
     Layer.provideMerge(
       Layer.mergeAll(
         Store.layer,
@@ -419,6 +447,24 @@ describe("ExtensionHost", () => {
     );
 
     expect(result).toEqual({ before: "hello", after: "CommandNotFound", commands: [] });
+  });
+
+  it("runs another extension's command as the caller an extension names, only with the commands capability", async () => {
+    setup();
+    write(space(), "target", "caller");
+    write(space(), "relay", "relays:target", ["commands"]);
+    write(space(), "unallowed", "relays:target");
+    write(space(), "missing", "relays:nowhere", ["commands"]);
+
+    const result = await run(
+      Effect.all({ relay: say("relay"), unallowed: say("unallowed"), missing: say("missing") }),
+    );
+
+    expect(result).toEqual({
+      relay: JSON.stringify({ who: "automation", level: "read-only" }),
+      unallowed: "CallsNotAllowed",
+      missing: "CommandNotFound",
+    });
   });
 
   it("lets a space extension replace the built-in one with the same id, and gives it back", async () => {

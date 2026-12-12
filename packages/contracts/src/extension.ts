@@ -16,10 +16,14 @@ export const ExtensionManifest = Schema.Struct({
    * own secrets; `settings` lets it reach other extensions' settings;
    * `credentials` lets it issue bearer tokens that act on the kernel as a caller;
    * `devices` lets it pair, list and forget the devices that reach this machine,
-   * and listen for them; `links` lets it link this machine to others and call them.
+   * and listen for them; `links` lets it link this machine to others and call them;
+   * `commands` lets it run other extensions' commands and subscribe to their
+   * streams as an extension, an automation or a bot.
    */
   capabilities: Schema.optional(
-    Schema.Array(Schema.Literals(["secrets", "settings", "credentials", "devices", "links"])),
+    Schema.Array(
+      Schema.Literals(["secrets", "settings", "credentials", "devices", "links", "commands"]),
+    ),
   ),
   /**
    * Modules a built-in extension lets every other extension import: a
