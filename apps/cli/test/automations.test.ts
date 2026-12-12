@@ -480,6 +480,61 @@ describe("automations", () => {
     },
   );
 
+  it(
+    "continues one thread: each firing lands in it, and a queued one waits on its own run",
+    SLOW,
+    async () => {
+      const result = await run(
+        Effect.gen(function* () {
+          const { automation: created } = yield* automation({
+            name: "One conversation",
+            threadMode: "continue",
+            accessMode: "approval-required",
+          });
+          const automationId = created.id;
+          yield* invoke("automations.run", { automationId });
+          yield* complete((yield* nextTurn).turn);
+          const first = yield* untilAutomation(
+            automationId,
+            (each) => each.lastRun?.status === "succeeded",
+          );
+          yield* invoke("automations.run", { automationId });
+          const asking = yield* nextTurn;
+          const { requestId } = yield* invoke<{ requestId: string }>("scripted.approval", {
+            turn: asking.turn,
+            nativeId: "approve-rm",
+          });
+          yield* untilAutomation(automationId, (each) => each.lastRun?.status === "waiting");
+          const { run: queued } = yield* invoke<{ run: Run }>("automations.run", {
+            automationId,
+          });
+          const threadId = first?.lastRun?.threadId ?? "";
+          yield* invoke("threads.respond", { threadId, requestId, decision: "accept" });
+          yield* invoke("scripted.next-response", {});
+          yield* complete(asking.turn);
+          const third = yield* nextTurn;
+          const whileThird = (yield* runsOf(automationId)).find((each) => each.id === queued.id);
+          yield* complete(third.turn);
+          yield* untilAutomation(
+            automationId,
+            (each) => each.lastRun?.id === queued.id && each.lastRun.status === "succeeded",
+          );
+          return {
+            threads: new Set((yield* runsOf(automationId)).map((each) => each.threadId)).size,
+            statuses: (yield* runsOf(automationId)).map((each) => each.status),
+            whileThird: whileThird?.status,
+          };
+        }),
+      );
+
+      expect(result).toEqual({
+        threads: 1,
+        statuses: ["succeeded", "waiting", "succeeded"],
+        whileThird: "running",
+      });
+    },
+  );
+
   it("lets a person try an automation that is off, and not an agent", SLOW, async () => {
     const result = await run(
       Effect.gen(function* () {
