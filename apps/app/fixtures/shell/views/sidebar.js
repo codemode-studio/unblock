@@ -70,6 +70,29 @@ function buckets(entries, key) {
   return result;
 }
 
+const cardFrame = {
+  fill: "bg-base",
+  radius: radius.panel,
+  border: "border-base",
+  borderWidth: 0.5,
+};
+
+function cardEnd(edge) {
+  if (!edge) return null;
+  const r = radius.panel;
+  const corner = (side) =>
+    box({ pin: { [side]: 0, top: -r - edge }, w: groupInset, h: r, clip: true, fill: "bg-weak" }, [
+      box({ ...cardFrame, pin: { [side]: 0, bottom: 0 }, w: r * 2, h: r * 2 }),
+    ]);
+  return box({ pin: { left: 0, right: 0, top: 0 }, h: 0 }, [
+    corner("left"),
+    corner("right"),
+    box({ pin: { left: 0, right: 0, top: -edge - 2 }, h: edge + 2, clip: true, fill: "bg-weak" }, [
+      box({ ...cardFrame, pin: { left: 0, right: 0, bottom: edge }, h: r * 2 }),
+    ]),
+  ]);
+}
+
 function rowList(model, drawRow) {
   const { entries, versions } = model;
   return virtualList({
@@ -83,8 +106,9 @@ function rowList(model, drawRow) {
     rowVersions: versions,
     renderRow(index) {
       const entry = entries[index];
+      const end = cardEnd(entry.cap);
       if (entry.spacer)
-        return fold({ order: entry.order, fill: "bg-weak", h: entry.spacer, w: "full" }, []);
+        return fold({ order: entry.order, fill: "bg-weak", h: entry.spacer, w: "full" }, [end]);
       if (entry.section) {
         const { key, count, open, gap } = entry;
         const leading = key === "snoozed" || key === "settled" ? icon(key, "icon-weak", 13) : null;
@@ -115,7 +139,7 @@ function rowList(model, drawRow) {
             pt: gap,
             pb: 1,
           },
-          [heading],
+          [end, heading],
         );
       }
       const { card, first, last, edge, top, bottom } = entry;
@@ -134,10 +158,7 @@ function rowList(model, drawRow) {
                   top: first ? 0 : -radius.panel,
                   bottom: last ? 0 : -radius.panel,
                 },
-                fill: "bg-base",
-                radius: radius.panel,
-                border: "border-base",
-                borderWidth: 0.5,
+                ...cardFrame,
               }),
             ],
           )
@@ -154,7 +175,7 @@ function rowList(model, drawRow) {
           pt: top,
           pb: bottom,
         },
-        [background, drawRow(entry, { top, bottom, inset: card ? groupInset : 0 })],
+        [end, background, drawRow(entry, { top, bottom, inset: card ? groupInset : 0 })],
       );
     },
   });
@@ -223,16 +244,18 @@ function buildList(snapshot, layout, height) {
   let inProject = false;
   for (let i = 0; i < entries.length; i++) {
     const entry = entries[i];
+    const previous = entries[i - 1];
+    entry.cap = previous?.last ? previous.edge : 0;
     if (entry.spacer) {
       entry.rowKey = "spacer";
-      versions.push(0);
+      versions.push(entry.cap);
       total += entry.spacer;
       continue;
     }
     if (entry.section) inProject = entry.key === "projects";
 
     entry.rowKey = (inProject ? "project-row-" : "entry-") + entry.key;
-    const first = entry.card && entry.card !== entries[i - 1]?.card;
+    const first = entry.card && entry.card !== previous?.card;
     const last = entry.card && entry.card !== entries[i + 1]?.card;
     entry.first = first;
     entry.last = last;
@@ -240,14 +263,20 @@ function buildList(snapshot, layout, height) {
     entry.top = entry.project || first ? entry.edge + 2 : entry.card ? 0 : 1;
     entry.bottom = last ? entry.edge + 2 : entry.card ? 0 : 1;
     total += entry.section ? 27 + entry.gap : 32 + entry.top + entry.bottom;
-    versions.push((entry.open ? 2 : 0) + (first ? 4 : 0) + (last ? 8 : 0) + (entry.gap ?? 0) * 16);
+    versions.push(
+      entry.cap * 256 +
+        (entry.open ? 2 : 0) +
+        (first ? 4 : 0) +
+        (last ? 8 : 0) +
+        (entry.gap ?? 0) * 16,
+    );
     if (entry.thread) positions.set(entry.key, i);
     else if (entry.members && !entry.open)
       for (const t of entry.members) positions.set(t.threadId, i);
   }
   if (height > total) {
     entries[bottom].spacer += height - total;
-    versions[bottom] = entries[bottom].spacer;
+    versions[bottom] += entries[bottom].spacer * 4;
   }
   return { layout, revision: snapshot.revision, height, generation, entries, positions, versions };
 }

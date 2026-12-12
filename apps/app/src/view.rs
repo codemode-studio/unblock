@@ -100,7 +100,7 @@ fn fold() -> HostNode {
         Ok(if args.reduced_motion() {
             row
         } else {
-            row.fold_glide(FOLD_SPRING).fold_feather(6.)
+            row.fold_glide(FOLD_SPRING).fold_feather(14.)
         })
     })
     .props(|p| matches!(p, "order" | "keepOnScreen" | "focusReturn"))
