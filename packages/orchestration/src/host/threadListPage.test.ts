@@ -164,7 +164,7 @@ it.layer(layer)("threads.list's pages", (test) => {
       }),
   );
 
-  test.effect("walk the active shell index backwards, without sorting", () =>
+  test.effect("walk the list index backwards, without sorting, for the page and its count", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       const statements: Array<string> = [];
@@ -186,20 +186,22 @@ it.layer(layer)("threads.list's pages", (test) => {
         limit: 10,
       }).pipe(Effect.withTracer(tracer));
       const page = statements.find((statement) => statement.includes("ORDER BY"));
+      const count = statements.find((statement) => statement.includes("COUNT(*)"));
       assert.isDefined(page);
-      const details = (yield* sql.unsafe<{ readonly detail: string }>(
-        `EXPLAIN QUERY PLAN ${page}`,
-      )).map((row) => row.detail);
-      assert.isTrue(
-        details.some((detail) =>
-          detail.includes("orchestration_v2_projection_threads_active_shell_idx"),
-        ),
-        details.join("\n"),
-      );
-      assert.isFalse(
-        details.some((detail) => detail.includes("TEMP B-TREE")),
-        details.join("\n"),
-      );
+      assert.isDefined(count);
+      for (const statement of [page, count]) {
+        const details = (yield* sql.unsafe<{ readonly detail: string }>(
+          `EXPLAIN QUERY PLAN ${statement}`,
+        )).map((row) => row.detail);
+        assert.isTrue(
+          details.some((detail) => detail.includes("unblock_projection_threads_list_idx")),
+          details.join("\n"),
+        );
+        assert.isFalse(
+          details.some((detail) => detail.includes("TEMP B-TREE")),
+          details.join("\n"),
+        );
+      }
     }),
   );
 });

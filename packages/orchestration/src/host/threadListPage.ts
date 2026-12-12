@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import { listedField } from "./threadListIndex.ts";
 
 /** A place in the list: the last thread a page held. */
 export interface ThreadListPosition {
@@ -16,13 +17,10 @@ export interface ThreadListPage {
   readonly total: number;
 }
 
-const field = (path: string) =>
-  `CASE WHEN json_valid(t.payload_json) THEN json_extract(t.payload_json, '${path}') END`;
-
 /**
  * One page of the active threads, settled or not, most recently updated first, then by id from
- * last to first as SQLite compares text. The order and filters run in SQL over the active shell
- * index of migration 98, whose expressions `field` repeats, and only the page's threads are read.
+ * last to first as SQLite compares text. The order and filters run in SQL over our list index,
+ * whose expressions `field` repeats, and only the page's threads are read.
  */
 export const listThreadPage = Effect.fn("listThreadPage")(function* (input: {
   readonly settled: boolean;
@@ -38,9 +36,9 @@ export const listThreadPage = Effect.fn("listThreadPage")(function* (input: {
 }) {
   const sql = yield* SqlClient.SqlClient;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
-  const settledOverride = sql.literal(field("$.settledOverride"));
-  const settledAt = sql.literal(field("$.settledAt"));
-  const workflowStep = sql.literal(field("$.lineage.workflowStep"));
+  const settledOverride = sql.literal(listedField("$.settledOverride"));
+  const settledAt = sql.literal(listedField("$.settledAt"));
+  const workflowStep = sql.literal(listedField("$.lineage.workflowStep"));
   const owned =
     input.owner === undefined
       ? input.waitingForPerson === true
@@ -49,11 +47,11 @@ export const listThreadPage = Effect.fn("listThreadPage")(function* (input: {
       : sql` AND ${workflowStep} IS 1${
           input.owner.extension === undefined
             ? sql``
-            : sql` AND ${sql.literal(field("$.workflowRun.workflow"))} = ${input.owner.extension}`
+            : sql` AND ${sql.literal(listedField("$.workflowRun.workflow"))} = ${input.owner.extension}`
         }${
           input.owner.reference === undefined
             ? sql``
-            : sql` AND ${sql.literal(field("$.workflowRun.runId"))} = ${input.owner.reference}`
+            : sql` AND ${sql.literal(listedField("$.workflowRun.runId"))} = ${input.owner.reference}`
         }`;
   const waiting =
     input.waitingForPerson === true
