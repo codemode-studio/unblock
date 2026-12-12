@@ -11,7 +11,7 @@ use std::{
 
 pub struct View {
     pub script: Script,
-    pub(crate) motion: Rc<ListMotion>,
+    pub(crate) motion: Rc<Motion>,
     drawings: RefCell<HashMap<String, Drawing>>,
     generation: Cell<u64>,
 }
@@ -28,12 +28,19 @@ struct Drawing {
 const FOLD_SPRING: Spring = Spring::new(0.19, 0.);
 
 #[derive(Default)]
-pub(crate) struct ListMotion {
+pub(crate) struct Motion {
     lists: RefCell<HashMap<String, ListState>>,
+    frames: RefCell<HashMap<String, Frame>>,
     height: Cell<f32>,
     now: Cell<f64>,
     reduced: Cell<bool>,
     revision: Cell<u64>,
+}
+
+struct Frame {
+    width: Rc<Cell<f32>>,
+    mounted: Weak<()>,
+    exiting: bool,
 }
 
 struct ListState {
@@ -81,7 +88,7 @@ struct Reveal {
     due: f64,
 }
 
-impl ListMotion {
+impl Motion {
     pub fn set_viewport(&self, height: f32, reduced: bool) {
         self.height.set(height);
         self.reduced.set(reduced);
@@ -97,6 +104,17 @@ impl ListMotion {
 
     pub fn poll(&self, now: f64, tx: &mut rune::Tx) {
         self.now.set(now);
+        self.frames.borrow_mut().retain(|_, frame| {
+            let keep = frame.mounted.strong_count() > 0;
+            if frame.exiting {
+                if keep {
+                    tx.wake_at(now);
+                } else {
+                    self.invalidate();
+                }
+            }
+            keep
+        });
         self.lists.borrow_mut().retain(|_, state| {
             if state.mounted.strong_count() == 0 {
                 return false;
@@ -201,7 +219,7 @@ impl ListMotion {
     }
 }
 
-fn virtual_rows(motion: Rc<ListMotion>) -> HostNode {
+fn virtual_rows(motion: Rc<Motion>) -> HostNode {
     HostNode::new("virtualRows", move |args| {
         let mut children = std::mem::take(&mut args.children);
         let mut list = children.pop().ok_or("Expected a virtual list")?;
@@ -325,12 +343,39 @@ fn fold() -> HostNode {
     .props(|p| matches!(p, "onPress" | "order" | "keepOnScreen" | "focusReturn"))
 }
 
-fn motion() -> HostNode {
-    HostNode::new("motion", |args| {
-        let children = std::mem::take(&mut args.children);
+fn motion(motion: Rc<Motion>) -> HostNode {
+    HostNode::new("motion", move |args| {
+        let mut children = std::mem::take(&mut args.children);
         let move_frame = args.flag("moveFrame");
         let child = if move_frame {
-            rune::col().children(children)
+            let mut frame = rune::col();
+            if args.reduced_motion()
+                && let Some(key) = args.string("key")
+            {
+                frame = frame.key(key);
+                let mut frames = motion.frames.borrow_mut();
+                if let Some(child) = children.pop() {
+                    let mounted = Arc::new(());
+                    children.push(child.data(mounted.clone()));
+                    let width = frames.get(key).map(|f| f.width.clone()).unwrap_or_default();
+                    frames.insert(
+                        key.to_owned(),
+                        Frame {
+                            width: width.clone(),
+                            mounted: Arc::downgrade(&mounted),
+                            exiting: false,
+                        },
+                    );
+                    frame = frame.on_layout_tx(move |_: &mut Window, [_, _, w, _], tx| {
+                        width.set(w);
+                        tx.live_only();
+                    });
+                } else if let Some(previous) = frames.get_mut(key) {
+                    previous.exiting = true;
+                    frame = frame.min_w(previous.width.get());
+                }
+            }
+            frame.children(children)
         } else {
             rune::col().children(children.into_iter().map(El::instant_changes))
         };
@@ -471,11 +516,12 @@ impl View {
         let highlight = colors["surface-hover"];
         let ring = colors["border-strong"].alpha(0.16);
         let shade = colors["bg-weak"].alpha(0.3);
-        let lists = Rc::new(ListMotion::default());
-        let state = lists.clone();
+        let animations = Rc::new(Motion::default());
+        let state = animations.clone();
         let mut options = ScriptOptions::new()
             .setup(move |host| {
                 state.lists.borrow_mut().clear();
+                state.frames.borrow_mut().clear();
                 let state = state.clone();
                 let prepare = host.ctx().new_local_fn("prepareRows", move |ctx, args| {
                     state.prepare(ctx, args.get(0), args.get(1).as_bool().unwrap_or_default())
@@ -509,8 +555,8 @@ impl View {
                 }
                 Some(layers)
             }))
-            .node(motion())
-            .node(virtual_rows(lists.clone()))
+            .node(motion(animations.clone()))
+            .node(virtual_rows(animations.clone()))
             .node(fold())
             .node(scroll_origin())
             .node(hover_intent())
@@ -532,7 +578,7 @@ impl View {
                 ),
             );
         Self {
-            motion: lists,
+            motion: animations,
             script: Script::with_options(name, sources, options),
             drawings: RefCell::default(),
             generation: Cell::default(),
