@@ -62,7 +62,7 @@ const Start = Command.make("workflows.start", {
 
 const Get = Command.make("workflows.get", {
   title: "Read a workflow run",
-  description: `A run with its steps (the last ${STEPS_LISTED}), what each produced and its open questions, each value cut at ${RESULT_CHARS} characters.`,
+  description: `A run with who started it, its steps (the last ${STEPS_LISTED}), what each produced and its open questions, each value cut at ${RESULT_CHARS} characters.`,
   access: "read",
   expose: ["palette", "cli", "agent"],
   input: RunId,
@@ -71,6 +71,9 @@ const Get = Command.make("workflows.get", {
     steps: Schema.Array(WorkflowStep),
     stepsLeftOut: Schema.Int,
     questions: Schema.Array(WorkflowQuestion),
+    startedBy: Schema.NullOr(
+      Schema.Struct({ who: Schema.String, thread: Schema.optional(Schema.String) }),
+    ),
   }),
 });
 
@@ -332,7 +335,7 @@ export const register = Effect.fnUntraced(function* (options: Options) {
               `${running} workflow runs are going on, the most workflows.maxRunning allows. Wait for one to end, or cancel one.`,
             );
           }
-          return yield* runtime
+          const started = yield* runtime
             .withEngine((workflows) =>
               workflows.start(input.workflow, input.input ?? {}, {
                 idempotencyKey: input.key ?? crypto.randomUUID(),
@@ -340,6 +343,11 @@ export const register = Effect.fnUntraced(function* (options: Options) {
               }),
             )
             .pipe(Effect.mapError(explain));
+          yield* runtime.startedBy(started.runId, {
+            who: caller.who ?? "person",
+            ...(caller.thread === undefined ? {} : { thread: caller.thread }),
+          });
+          return started;
         }),
       );
     }),
@@ -361,6 +369,7 @@ export const register = Effect.fnUntraced(function* (options: Options) {
         steps,
         stepsLeftOut: found.steps.length - steps.length,
         questions: found.questions.map((question) => cutQuestion(question)),
+        startedBy: yield* runtime.starterOf(runId),
       };
     }),
   );

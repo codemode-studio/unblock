@@ -176,6 +176,7 @@ const get = (runId: string) =>
     run: WorkflowRun;
     steps: ReadonlyArray<Step>;
     questions: ReadonlyArray<{ name: string }>;
+    startedBy: { who: string; thread?: string } | null;
   }>("workflows.get", { runId });
 
 const engine = Effect.map(
@@ -543,24 +544,32 @@ describe("workflows", () => {
         const runId = ran?.result?.runId ?? "";
         yield* untilRun(runId, (each) => each.detail === "go");
         yield* invoke("workflows.signal", { runId, wait: "go", value: "nightly" });
-        return { ran, done: yield* untilRun(runId, (each) => each.status === "completed") };
+        const done = yield* untilRun(runId, (each) => each.status === "completed");
+        return { ran, done, startedBy: (yield* get(runId)).startedBy };
       }),
     );
     expect(result.ran?.status).toBe("succeeded");
     expect(result.done.result).toBe("nightly then second");
+    expect(result.startedBy).toEqual({ who: "automation" });
     expect(countOf("automated")).toEqual(["first", "second"]);
   });
 
-  it("cancels a waiting run, which runs nothing more", SLOW, async () => {
+  it("cancels a waiting run an agent started, which runs nothing more", SLOW, async () => {
     const result = await run(
       Effect.gen(function* () {
-        const runId = yield* start("steps", { counter: counted("cancelled") });
+        const { runId } = yield* invokeAs<{ runId: string }>(
+          agentAt("auto-accept-edits"),
+          "workflows.start",
+          { workflow: "steps", input: { counter: counted("cancelled") } },
+        );
         yield* untilRun(runId, (each) => each.detail === "go");
+        const { startedBy } = yield* get(runId);
         yield* invoke("workflows.cancel", { runId, reason: "not needed" });
-        return yield* untilRun(runId, (each) => each.status === "cancelled");
+        return { startedBy, ended: yield* untilRun(runId, (each) => each.status === "cancelled") };
       }),
     );
-    expect(result.detail).toBe("not needed");
+    expect(result.startedBy).toEqual({ who: "agent", thread: "thread-of-an-agent" });
+    expect(result.ended.detail).toBe("not needed");
     expect(countOf("cancelled")).toEqual(["first"]);
   });
 

@@ -209,9 +209,10 @@ export interface Options<P, PI, A, AI, EndError> extends Omit<
   "triggers" | "onEnd"
 > {
   /**
-   * The most its runs may do: every command a step runs, and every agent it
-   * starts, works at this level or below, and only a caller with this level
-   * or more may start, signal, resume or cancel one.
+   * The most its commands and agents do: every command a step runs, and
+   * every agent it starts, works at this level or below, and only a caller
+   * with this level or more may start, signal, resume or cancel one. The
+   * definition's own code runs in the kernel as the user.
    */
   readonly accessMode: AccessLevel;
   readonly description?: string;

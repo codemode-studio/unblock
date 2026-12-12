@@ -3553,15 +3553,20 @@ export default Extension.make({
   id made from the step's key, `threads.wait`, `threads.read` for the reply
   and the submitted output, and `threads.interrupt`. A step names its
   project and model; another machine and issues are refused.
-- **Who may.** A definition's `accessMode` is the most its runs do: every
-  agent step's thread and every `call` works at it, as `{ who: "automation" }`
-  through `Calls`, so an admin command is never reached. Starting needs that
-  level or more for every caller, so an agent never starts a run above its
-  own; signalling, resuming and cancelling need the run's definition's level
-  (full access once the definition is gone). Answering a question is a
-  person's, and a signal to a question's wait is refused. No command accepts
-  links. Defining a workflow is installing an extension, a person's act
-  through `extensions.*`.
+- **Who may.** A definition's `accessMode` is the most its commands and
+  agents do: every agent step's thread and every `call` works at it, as
+  `{ who: "automation" }` through `Calls`, so an admin command is never
+  reached. It does not bound the definition's own code: `activate` and a
+  step's code run in the kernel as the user, as any extension of theirs does
+  (see Trust). Starting needs that level or more for every caller, so an
+  agent never starts a run above its own; signalling, resuming and cancelling
+  need the run's definition's level (full access once the definition is
+  gone). Each run keeps who started it (the caller's kind and thread), which
+  `workflows.get` shows. Answering a question is a person's: a signal to an
+  open question is refused, and a question takes a signal kept before it
+  opened only from a person. No `workflows.*` command answers a run's own
+  `call`. No command accepts links. Defining a workflow is installing an
+  extension, a person's act through `extensions.*`.
 - **Bounds.** `workflows.maxRunning` (4) runs going on or waiting at once,
   past which a start is refused; `workflows.maxSteps` (200) steps per run,
   past which the run pauses with the reason.
@@ -3768,6 +3773,11 @@ code".
   caller, and `automations` adds the automation's id. The caller carries
   that id as `extension`, which a command can trust: `threads.create` lets
   an extension mark only its own runs' step threads with it.
+- **A workflow is code the user installed.** Its `call` runs at the
+  definition's `accessMode`, whoever started the run, so it may reach
+  commands an agent could not call directly and threads other than the
+  starter's, never an admin command. The ceiling bounds what goes through
+  commands; the definition's own code runs as the user.
 
 ### The catalog
 

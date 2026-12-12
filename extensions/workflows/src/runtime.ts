@@ -61,6 +61,16 @@ const migrations = Migrator.fromRecord({
   "125_WorkflowRunReferenceLookup": Migration125,
   "131_WorkflowRunResultPreviews": Migration131,
   "900_UnblockAgentSteps": Agents.migration,
+  "901_UnblockRunStarters": Effect.flatMap(
+    SqlClient.SqlClient,
+    (sql) => sql`
+      CREATE TABLE IF NOT EXISTS workflow_run_starters (
+        run_id TEXT PRIMARY KEY,
+        who TEXT NOT NULL,
+        thread TEXT
+      )
+    `,
+  ),
 });
 
 const primitivesOf = (
@@ -111,6 +121,11 @@ export class EngineRestarted extends Schema.TaggedError<EngineRestarted>()("Engi
   override get message() {
     return "The workflow engine restarted while this was going on. Try again.";
   }
+}
+
+export interface Starter {
+  readonly who: string;
+  readonly thread?: string;
 }
 
 const describe = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -403,6 +418,7 @@ export const make = Effect.fnUntraced(function* (options: Options) {
             "workflow_marks",
             "workflow_run_references",
             "workflow_agent_turns",
+            "workflow_run_starters",
             "workflow_runs",
           ]) {
             yield* sql`DELETE FROM ${sql(table)} WHERE ${sql.in("run_id", ids)}`;
@@ -436,6 +452,23 @@ export const make = Effect.fnUntraced(function* (options: Options) {
     /** Whether the engine is running now. */
     running: () => active !== undefined,
     /** Runs that go on or wait now: not paused and not ended. */
+    startedBy: (runId: string, starter: Starter) =>
+      sql`
+        INSERT INTO workflow_run_starters (run_id, who, thread)
+        VALUES (${runId}, ${starter.who}, ${starter.thread ?? null})
+        ON CONFLICT (run_id) DO NOTHING
+      `.pipe(Effect.orDie, Effect.asVoid),
+    starterOf: (runId: string) =>
+      Effect.map(
+        sql<{ readonly who: string; readonly thread: string | null }>`
+          SELECT who, thread FROM workflow_run_starters WHERE run_id = ${runId}
+        `,
+        (rows): Starter | null => {
+          const row = rows[0];
+          if (row === undefined) return null;
+          return row.thread === null ? { who: row.who } : { who: row.who, thread: row.thread };
+        },
+      ).pipe(Effect.orDie),
     inFlight: Effect.map(
       sql<{ readonly engine_tag: string }>`
         SELECT engine_tag FROM workflow_runs
