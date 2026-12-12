@@ -292,7 +292,11 @@ export const list = (root: string, folder: string) =>
 export const read = (path: string) =>
   Effect.tryPromise({
     try: async () => {
-      const handle = await NodeFS.promises.open(path, "r");
+      if (!(await NodeFS.promises.stat(path)).isFile()) return "not a file" as const;
+      const handle = await NodeFS.promises.open(
+        path,
+        NodeFS.constants.O_RDONLY | NodeFS.constants.O_NONBLOCK,
+      );
       try {
         const stat = await handle.stat();
         if (!stat.isFile()) return "not a file" as const;

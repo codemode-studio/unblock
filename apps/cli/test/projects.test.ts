@@ -1,3 +1,4 @@
+import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
@@ -193,6 +194,48 @@ describe("projects", () => {
         settle: [{ name: "Clean", command: "rm -rf dist" }],
         ignoreRepositories: ["vendor-big"],
       });
+    },
+  );
+
+  it(
+    "refuses a project file that is not a regular file or is too big, and a pipe as a file, without waiting on them",
+    { timeout: 30_000 },
+    async () => {
+      const fifo = repository(at("monodrive-fifo"));
+      NodeFS.mkdirSync(NodePath.join(fifo, ".un"));
+      NodeChildProcess.execFileSync("mkfifo", [NodePath.join(fifo, ".un", "project.json")]);
+      const linked = repository(at("monodrive-link"));
+      NodeFS.mkdirSync(NodePath.join(linked, ".un"));
+      NodeFS.symlinkSync("/dev/zero", NodePath.join(linked, ".un", "project.json"));
+      const big = repository(at("monodrive-big"));
+      NodeFS.mkdirSync(NodePath.join(big, ".un"));
+      NodeFS.writeFileSync(
+        NodePath.join(big, ".un", "project.json"),
+        JSON.stringify({ scripts: [], padding: "x".repeat(256 * 1024) }),
+      );
+      NodeChildProcess.execFileSync("mkfifo", [NodePath.join(big, "pipe")]);
+      const result = await kernel.run(
+        Effect.gen(function* () {
+          const errors = yield* Effect.forEach([fifo, linked, big], (folder) =>
+            Effect.gen(function* () {
+              const { project } = yield* invoke<{ project: Project }>("projects.add", { folder });
+              const got = yield* invoke<{ projectFile: { error?: string } | null }>(
+                "projects.get",
+                { projectId: project.id },
+              );
+              return got.projectFile?.error;
+            }),
+          );
+          const pipe = yield* why(invoke("projects.readFile", { cwd: big, relativePath: "pipe" }));
+          return { errors, pipe };
+        }),
+      );
+      expect(result.pipe).toContain("is not a file");
+      expect(result.errors).toEqual([
+        "It is not a regular file.",
+        "It is not a regular file.",
+        "It is larger than 256 KiB.",
+      ]);
     },
   );
 });

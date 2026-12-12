@@ -26,18 +26,43 @@ export type ProjectFile = typeof ProjectFile.Type;
 
 export const Repository = Schema.Struct({ name: Schema.String, path: Schema.String });
 
+const MAX_BYTES = 256 * 1024;
+const TOO_LARGE = `It is larger than ${MAX_BYTES / 1024} KiB.`;
+
+/** The file's text, why it is not read, or null when there is none. */
+const contentsOf = async (path: string) => {
+  const stat = await NodeFS.promises.lstat(path).catch(() => null);
+  if (stat === null) return null;
+  if (!stat.isFile()) return { error: "It is not a regular file." };
+  if (stat.size > MAX_BYTES) return { error: TOO_LARGE };
+  try {
+    const handle = await NodeFS.promises.open(
+      path,
+      NodeFS.constants.O_RDONLY | NodeFS.constants.O_NOFOLLOW | NodeFS.constants.O_NONBLOCK,
+    );
+    try {
+      const buffer = Buffer.alloc(MAX_BYTES + 1);
+      const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
+      return bytesRead > MAX_BYTES
+        ? { error: TOO_LARGE }
+        : { text: buffer.subarray(0, bytesRead).toString("utf8") };
+    } finally {
+      await handle.close();
+    }
+  } catch (error) {
+    return { error: `It could not be read: ${(error as Error).message}` };
+  }
+};
+
 /** `.un/project.json` in `root`, or null when there is none. */
 export const read = (root: string) =>
   Effect.promise(async (): Promise<ProjectFile | null> => {
     const path = NodePath.join(root, PROJECT_FILE);
-    const contents = await NodeFS.promises
-      .readFile(path, "utf8")
-      .catch((error: NodeJS.ErrnoException) => (error.code === "ENOENT" ? null : error));
+    const contents = await contentsOf(path);
     if (contents === null) return null;
     const empty = { path, setup: [], settle: [], ignoreRepositories: [] };
-    if (contents instanceof Error)
-      return { ...empty, error: `It could not be read: ${contents.message}` };
-    const file = parseUnblockProjectFile(contents);
+    if ("error" in contents) return { ...empty, error: contents.error };
+    const file = parseUnblockProjectFile(contents.text);
     if (file === null) return { ...empty, error: "It is not a valid project file." };
     const scripts = file.scripts ?? [];
     return {
