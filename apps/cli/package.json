@@ -25,6 +25,7 @@
   },
   "devDependencies": {
     "@anomaly/tear": "catalog:",
+    "@unblock/extension-git": "workspace:*",
     "@unblock/extension-machines": "workspace:*",
     "@unblock/extension-threads": "workspace:*",
     "@unblock/orchestration": "workspace:*",

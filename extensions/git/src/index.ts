@@ -1,0 +1,479 @@
+import * as NodeCrypto from "node:crypto";
+
+import {
+  GitRunStackedActionResult,
+  ReviewBranchCommitsInput,
+  ReviewBranchCommitsResult,
+  ReviewDiffFileContentsInput,
+  ReviewDiffFileContentsResult,
+  ReviewDiffPreviewInput,
+  ReviewDiffPreviewResult,
+  TrimmedNonEmptyString,
+  VcsCreateRefResult,
+  VcsListRefsInput,
+  VcsListRefsResult,
+  VcsPullResult,
+  VcsRefreshStatusResult,
+  VcsStatusStreamEvent,
+  VcsSwitchRefResult,
+} from "@unblock/orchestration-contracts";
+import * as GitWorkflowService from "@unblock/orchestration/git/GitWorkflowService";
+import * as GitVcsDriver from "@unblock/orchestration/vcs/GitVcsDriver";
+import * as VcsProvisioningService from "@unblock/orchestration/vcs/VcsProvisioningService";
+import * as VcsStatusBroadcaster from "@unblock/orchestration/vcs/VcsStatusBroadcaster";
+import { Command, DataDirectory, Extension, Setting, Stream } from "@unblock/sdk";
+import type { Caller } from "@unblock/contracts/caller";
+import * as Context from "effect/Context";
+import * as Duration from "effect/Duration";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
+import * as EffectStream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
+
+import * as Access from "./access.ts";
+import * as Runtime from "./runtime.ts";
+import * as Watch from "./watch.ts";
+
+const FetchInterval = Setting.make("git.fetchInterval", {
+  title: "Fetch in the background every (seconds)",
+  description:
+    "While a repository's status is open, Unblock fetches its remote this often with your own Git credentials, slower while nothing changes. 0 turns the fetch off.",
+  schema: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 86_400 })),
+  default: 30,
+});
+
+const Folder = TrimmedNonEmptyString.annotate({
+  description: "An absolute path: a project folder, a thread's worktree, or a folder inside one.",
+});
+const BranchName = TrimmedNonEmptyString;
+const Files = Schema.Array(Schema.NonEmptyString).check(Schema.isMinLength(1));
+const CommitAndPush = Schema.Struct({
+  commit: GitRunStackedActionResult.fields.commit,
+  push: GitRunStackedActionResult.fields.push,
+});
+
+const expose = ["palette", "cli", "agent"] as const;
+
+const Watched = Schema.TaggedStruct("watch", { coverage: Watch.Coverage });
+
+const Status = Stream.make("git.status", {
+  title: "A repository's status",
+  description:
+    "The branch, its upstream and how far ahead and behind it is, and the changed files of the repository a folder is in: a snapshot, then each change, as files are edited, staged, committed or switched and after each background fetch. A watch item says when the files are watched only partly or not at all, so the status may be out of date until git.refresh, and again when that changes. omitFiles leaves out the file list and keeps its counts.",
+  input: Schema.Struct({ folder: Folder, omitFiles: Schema.optional(Schema.Boolean) }),
+  item: Schema.Union([VcsStatusStreamEvent, Watched]),
+  access: "read",
+});
+
+const Refresh = Command.make("git.refresh", {
+  title: "Read a repository's status",
+  description:
+    "Reads the status of the repository a folder is in again, without the network, and returns it; open git.status streams get the change too.",
+  access: "read",
+  expose,
+  input: Schema.Struct({ folder: Folder }),
+  output: VcsRefreshStatusResult,
+});
+
+const Fetch = Command.make("git.fetch", {
+  title: "Fetch from the remote",
+  description:
+    "Fetches the repository's primary remote with your own Git credentials, then reads its status again and returns it.",
+  access: "write",
+  expose,
+  input: Schema.Struct({ folder: Folder }),
+  output: VcsRefreshStatusResult,
+});
+
+const Refs = Command.make("git.refs", {
+  title: "List branches",
+  description:
+    "A page of the repository's local and remote-tracking branches, the current and default ones first, with the worktree each is checked out in. Narrow with query; page with cursor.",
+  access: "read",
+  expose,
+  input: Schema.Struct({
+    folder: Folder,
+    query: Schema.optional(VcsListRefsInput.fields.query),
+    kind: Schema.optional(VcsListRefsInput.fields.refKind),
+    cursor: Schema.optional(VcsListRefsInput.fields.cursor),
+    limit: Schema.optional(VcsListRefsInput.fields.limit),
+  }),
+  output: VcsListRefsResult,
+});
+
+const CreateBranch = Command.make("git.createBranch", {
+  title: "Create a branch",
+  description:
+    "Creates a branch at the checked-out commit; switch also switches to it, which is refused while another thread runs in the checkout.",
+  access: "write",
+  expose,
+  input: Schema.Struct({
+    folder: Folder,
+    name: BranchName,
+    switch: Schema.optional(Schema.Boolean),
+  }),
+  output: VcsCreateRefResult,
+});
+
+const Switch = Command.make("git.switch", {
+  title: "Switch branch",
+  description:
+    "Checks out a local branch, or a remote-tracking one as a local branch that tracks it. Git refuses when it would overwrite uncommitted changes; Unblock refuses while another thread runs in the checkout.",
+  access: "write",
+  expose,
+  input: Schema.Struct({ folder: Folder, name: BranchName }),
+  output: VcsSwitchRefResult,
+});
+
+const Pull = Command.make("git.pull", {
+  title: "Pull",
+  description:
+    "Fast-forwards the checked-out branch to its upstream with your own Git credentials.",
+  access: "write",
+  expose,
+  input: Schema.Struct({ folder: Folder }),
+  output: VcsPullResult,
+});
+
+const Init = Command.make("git.init", {
+  title: "Make a Git repository",
+  description: "Runs git init in a folder.",
+  access: "write",
+  expose,
+  input: Schema.Struct({ folder: Folder }),
+  output: Schema.Struct({}),
+});
+
+const Commit = Command.make("git.commit", {
+  title: "Commit",
+  description:
+    "Stages every change, or only files, and commits them with message, as you with your own Git config, signing and hooks.",
+  access: "write",
+  expose,
+  input: Schema.Struct({
+    folder: Folder,
+    message: TrimmedNonEmptyString,
+    files: Schema.optional(Files),
+  }),
+  output: CommitAndPush,
+});
+
+const Push = Command.make("git.push", {
+  title: "Push",
+  description:
+    "Pushes the checked-out branch with your own Git credentials and hooks, setting its upstream on the primary remote when it has none. With message, commits every change, or only files, first.",
+  access: "destructive",
+  expose,
+  input: Schema.Struct({
+    folder: Folder,
+    message: Schema.optional(TrimmedNonEmptyString),
+    files: Schema.optional(Files),
+  }),
+  output: CommitAndPush,
+});
+
+const Commits = Command.make("git.commits", {
+  title: "List a branch's commits",
+  description:
+    "The commits on the checked-out branch since it left baseRef, or the default branch.",
+  access: "read",
+  expose,
+  input: ReviewBranchCommitsInput.mapFields(({ cwd: _cwd, ...fields }) => ({
+    folder: Folder,
+    ...fields,
+  })),
+  output: ReviewBranchCommitsResult,
+});
+
+const Diff = Command.make("git.diff", {
+  title: "Preview a diff",
+  description:
+    "The uncommitted changes and the branch's changes since baseRef, or one commit's with commitSha, as unified diffs with per-file counts.",
+  access: "read",
+  expose,
+  input: ReviewDiffPreviewInput.mapFields(({ cwd: _cwd, ...fields }) => ({
+    folder: Folder,
+    ...fields,
+  })),
+  output: ReviewDiffPreviewResult,
+});
+
+const FileContents = Command.make("git.fileContents", {
+  title: "Read a file on both sides of a diff",
+  description: "A changed file's whole contents before and after, for a diff from git.diff.",
+  access: "read",
+  expose,
+  input: ReviewDiffFileContentsInput.mapFields(({ cwd: _cwd, ...fields }) => ({
+    folder: Folder,
+    ...fields,
+  })),
+  output: ReviewDiffFileContentsResult,
+});
+
+const explain = (error: { readonly message: string; readonly detail?: unknown }) =>
+  new Command.Failure({
+    reason: typeof error.detail === "string" ? error.detail : error.message,
+  });
+
+export default Extension.make({
+  activate: Effect.gen(function* () {
+    yield* Setting.declare(FetchInterval);
+    const settings = yield* Setting.Settings;
+    const fetchInterval = Setting.get(FetchInterval).pipe(
+      Effect.map((seconds) => Duration.seconds(seconds)),
+      Effect.orElseSucceed(() => Duration.seconds(FetchInterval.default)),
+      Effect.provideService(Setting.Settings, settings),
+    );
+    const { path: dataFolder } = yield* DataDirectory;
+    const services = yield* Layer.build(Runtime.layer({ folder: dataFolder, fetchInterval }));
+    const broadcaster = Context.get(services, VcsStatusBroadcaster.VcsStatusBroadcaster);
+    const workflow = Context.get(services, GitWorkflowService.GitWorkflowService);
+    const driver = Context.get(services, GitVcsDriver.GitVcsDriver);
+    const provisioning = Context.get(services, VcsProvisioningService.VcsProvisioningService);
+    const watches = yield* Watch.makeWatches(driver, (cwd) =>
+      broadcaster.refreshLocalStatus(cwd).pipe(Effect.ignore),
+    );
+
+    const upstreamOf = (root: string) =>
+      driver
+        .execute({
+          operation: "git.upstream",
+          cwd: root,
+          args: ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"],
+          allowNonZeroExit: true,
+        })
+        .pipe(
+          Effect.map((result) => (result.exitCode === 0 ? result.stdout.trim() : "")),
+          Effect.orElseSucceed(() => ""),
+        );
+
+    let sequence = Date.now();
+    yield* Stream.handle(Status, ({ folder, omitFiles }, { caller }) =>
+      EffectStream.unwrap(
+        Effect.gen(function* () {
+          const found = yield* Access.checkout(driver, folder, caller);
+          const cwd = found.root ?? found.folder;
+          const coverage = yield* watches.retain(cwd);
+          const now = yield* SubscriptionRef.get(coverage);
+          const later = SubscriptionRef.changes(coverage).pipe(
+            EffectStream.changes,
+            EffectStream.drop(1),
+          );
+          return EffectStream.concat(
+            now === "full" ? EffectStream.empty : EffectStream.make(now),
+            later,
+          ).pipe(
+            EffectStream.map((covered) => ({ _tag: "watch" as const, coverage: covered })),
+            EffectStream.merge(
+              broadcaster.streamStatus({
+                cwd,
+                includeRemote: true,
+                ...(omitFiles === true ? { omitWorkingTreeFiles: true } : {}),
+              }),
+            ),
+          );
+        }),
+      ).pipe(
+        EffectStream.mapError((error) =>
+          error._tag === "CommandFailure" ? error : explain(error),
+        ),
+        EffectStream.map((item) => ({ sequence: ++sequence, item })),
+      ),
+    );
+
+    const refreshQuietly = (cwd: string) =>
+      broadcaster.refreshStatus(cwd, { localOnly: true }).pipe(Effect.ignore);
+
+    yield* Command.handle(Refresh, ({ folder }, caller) =>
+      Effect.gen(function* () {
+        const found = yield* Access.checkout(driver, folder, caller);
+        return yield* broadcaster
+          .refreshStatus(found.root ?? found.folder, { localOnly: true })
+          .pipe(Effect.mapError(explain));
+      }),
+    );
+
+    yield* Command.handle(Fetch, ({ folder }, caller) =>
+      Effect.gen(function* () {
+        const { root } = yield* Access.repository(driver, folder, caller);
+        const remoteName = yield* workflow.resolvePrimaryRemoteName(root).pipe(
+          Effect.mapError(
+            () =>
+              new Command.Failure({
+                reason: `${folder} has no remote to fetch from. Add one with git remote add origin <url>.`,
+              }),
+          ),
+        );
+        yield* workflow
+          .fetchRemote({ cwd: root, remoteName })
+          .pipe(
+            Effect.mapError(explain),
+            Access.withDeadline("Fetching from", remoteName),
+            Access.withoutHooksFor(caller),
+          );
+        return yield* broadcaster.refreshStatus(root).pipe(Effect.mapError(explain));
+      }),
+    );
+
+    yield* Command.handle(Refs, ({ folder, query, kind, cursor, limit }, caller) =>
+      Effect.gen(function* () {
+        const { root } = yield* Access.repository(driver, folder, caller);
+        return yield* workflow
+          .listRefs({
+            cwd: root,
+            ...(query === undefined ? {} : { query }),
+            ...(kind === undefined ? {} : { refKind: kind }),
+            ...(cursor === undefined ? {} : { cursor }),
+            ...(limit === undefined ? {} : { limit }),
+          })
+          .pipe(Effect.mapError(explain));
+      }),
+    );
+
+    yield* Command.handle(CreateBranch, ({ folder, name, switch: switchRef }, caller) =>
+      Effect.gen(function* () {
+        const { root } = yield* Access.repository(driver, folder, caller);
+        if (switchRef !== true) {
+          const created = yield* workflow
+            .createRef({ cwd: root, refName: name })
+            .pipe(Effect.mapError(explain), Access.withoutHooksFor(caller));
+          yield* refreshQuietly(root);
+          return created;
+        }
+        yield* Access.runsHooks(caller, "Switching branches", `git switch -c ${name}`);
+        const created = yield* Access.exclusive({
+          root,
+          caller,
+          action: "switching branches",
+          running: Access.runningIn,
+          effect: driver
+            .createRef({ cwd: root, refName: name, switchRef: true })
+            .pipe(Effect.mapError(explain)),
+        });
+        yield* broadcaster.refreshAfterCheckout(root);
+        return created;
+      }),
+    );
+
+    yield* Command.handle(Switch, ({ folder, name }, caller) =>
+      Effect.gen(function* () {
+        const { root } = yield* Access.repository(driver, folder, caller);
+        yield* Access.runsHooks(caller, "Switching branches", `git switch ${name}`);
+        const switched = yield* Access.exclusive({
+          root,
+          caller,
+          action: "switching branches",
+          running: Access.runningIn,
+          effect: Effect.scoped(driver.switchRef({ cwd: root, refName: name })).pipe(
+            Effect.mapError(explain),
+          ),
+        });
+        yield* broadcaster.refreshAfterCheckout(root);
+        return switched;
+      }),
+    );
+
+    yield* Command.handle(Pull, ({ folder }, caller) =>
+      Effect.gen(function* () {
+        const { root } = yield* Access.repository(driver, folder, caller);
+        yield* Access.runsHooks(caller, "Pulling", "git pull --ff-only");
+        const upstream = yield* upstreamOf(root);
+        const pulled = yield* Access.exclusive({
+          root,
+          caller,
+          action: "pulling",
+          running: Access.runningIn,
+          effect: driver.pullCurrentBranch(root).pipe(Effect.mapError(explain)),
+        }).pipe(Access.withDeadline("Pulling from", upstream || "the upstream"));
+        yield* broadcaster.refreshStatus(root).pipe(Effect.ignore);
+        return pulled;
+      }),
+    );
+
+    yield* Command.handle(Init, ({ folder }, caller) =>
+      Effect.gen(function* () {
+        const cwd = yield* Access.allowed(folder, caller);
+        yield* provisioning.initRepository({ cwd }).pipe(Effect.mapError(explain));
+        yield* Access.repository(driver, folder, caller).pipe(
+          Effect.flatMap(({ root }) => refreshQuietly(root)),
+          Effect.ignore,
+        );
+        return {};
+      }),
+    );
+
+    const stacked = (
+      folder: string,
+      caller: Caller,
+      action: "commit" | "push" | "commit_push",
+      message: string | undefined,
+      files: ReadonlyArray<string> | undefined,
+    ) =>
+      Effect.gen(function* () {
+        const { folder: real, root } = yield* Access.repository(driver, folder, caller);
+        if (action !== "push") yield* Access.runsHooks(caller, "Committing", "git commit");
+        const filePaths = yield* Access.filesFromRoot(real, root, files);
+        let remote = "";
+        if (action !== "commit") {
+          const primary = yield* workflow.resolvePrimaryRemoteName(root).pipe(
+            Effect.mapError(
+              () =>
+                new Command.Failure({
+                  reason: `${folder} has no remote to push to. Add one with git remote add origin <url>, then push again.`,
+                }),
+            ),
+          );
+          remote = (yield* upstreamOf(root)) || primary;
+        }
+        const run = workflow
+          .runStackedAction({
+            actionId: NodeCrypto.randomUUID(),
+            cwd: root,
+            action,
+            ...(message === undefined ? {} : { commitMessage: message }),
+            ...(filePaths === undefined ? {} : { filePaths }),
+          })
+          .pipe(Effect.mapError(explain));
+        const result = yield* (
+          action === "commit" ? run : run.pipe(Access.withDeadline("Pushing to", remote))
+        ).pipe(Effect.ensuring(broadcaster.refreshStatus(root).pipe(Effect.ignore)));
+        return { commit: result.commit, push: result.push };
+      });
+
+    yield* Command.handle(Commit, ({ folder, message, files }, caller) =>
+      stacked(folder, caller, "commit", message, files),
+    );
+
+    yield* Command.handle(Push, ({ folder, message, files }, caller) =>
+      stacked(folder, caller, message === undefined ? "push" : "commit_push", message, files),
+    );
+
+    yield* Command.handle(Commits, ({ folder, ...input }, caller) =>
+      Effect.gen(function* () {
+        const { root } = yield* Access.repository(driver, folder, caller);
+        return yield* driver
+          .getReviewBranchCommits({ cwd: root, ...input })
+          .pipe(Effect.mapError(explain));
+      }),
+    );
+
+    yield* Command.handle(Diff, ({ folder, ...input }, caller) =>
+      Effect.gen(function* () {
+        const { root } = yield* Access.repository(driver, folder, caller);
+        return yield* driver
+          .getReviewDiffPreview({ cwd: root, ...input })
+          .pipe(Effect.mapError(explain));
+      }),
+    );
+
+    yield* Command.handle(FileContents, ({ folder, ...input }, caller) =>
+      Effect.gen(function* () {
+        const { root } = yield* Access.repository(driver, folder, caller);
+        return yield* driver
+          .getReviewDiffFileContents({ cwd: root, ...input })
+          .pipe(Effect.mapError(explain));
+      }),
+    );
+  }),
+});

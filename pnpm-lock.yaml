@@ -355,6 +355,9 @@ importers:
       '@anomaly/tear':
         specifier: 'catalog:'
         version: 0.3.0(effect@4.2.1)(typescript@7.0.2)(vitest@5.1.2)
+      '@unblock/extension-git':
+        specifier: workspace:*
+        version: link:../../extensions/git
       '@unblock/extension-machines':
         specifier: workspace:*
         version: link:../../extensions/machines
@@ -432,6 +435,37 @@ importers:
       typescript:
         specifier: 'catalog:'
         version: 7.0.2
+
+  extensions/git:
+    dependencies:
+      '@effect/platform-node':
+        specifier: 'catalog:'
+        version: 4.2.1(effect@4.2.1)(redis@6.4.0)
+      '@unblock/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+      '@unblock/orchestration':
+        specifier: workspace:*
+        version: link:../../packages/orchestration
+      '@unblock/orchestration-contracts':
+        specifier: workspace:*
+        version: link:../../packages/orchestration-contracts
+      '@unblock/sdk':
+        specifier: workspace:*
+        version: link:../../packages/sdk
+      effect:
+        specifier: 'catalog:'
+        version: 4.2.1
+    devDependencies:
+      '@types/node':
+        specifier: 'catalog:'
+        version: 24.12.4
+      typescript:
+        specifier: 'catalog:'
+        version: 7.0.2
+      vite-plus:
+        specifier: 'catalog:'
+        version: 1.9.0(@types/node@24.12.4)(@vitest/ui@5.1.2)(typescript@7.0.2)(yaml@2.9.0)
 
   extensions/machines:
     dependencies:

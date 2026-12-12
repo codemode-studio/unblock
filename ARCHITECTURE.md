@@ -1468,9 +1468,28 @@ Ported from T3 Code, like orchestration and with the same rules: its `vcs`,
 
 ### Git
 
-The `git` extension owns everything local. It does not exist yet: the
-ported driver runs inside `threads`' orchestration runtime, and `threads`
-serves the worktree and checkpoint commands.
+The `git` extension owns everything local. Its first slice is built: a
+repository's status as the `git.status` stream, and branches, switch, pull,
+fetch, init, commit, push and the review reads (a branch's commits, a diff, a
+file on both sides) as `git.*` commands, on instances of the ported services
+of its own. Worktrees and checkpoints are still `threads`' commands, on the
+driver inside its orchestration runtime. `git` defines the `git/folders`
+point: an extension that keeps working folders (projects, threads' worktrees)
+names them and the work running in them. A person at full access may run Git
+in any folder; anyone else only in the repository whose top folder is a folder
+some extension names, or a folder inside it. Git there runs at that top
+folder, so a repository nested inside a listed folder, or a larger one a listed
+folder is only part of, is refused. A branch switch or a pull takes the
+checkout's lease first and is then refused while another thread runs in the
+checkout. An agent below `auto`, whose shell commands a person approves, is
+refused commit, pull and switch, which run the repository's hooks, and is told
+to run them in its shell; its fetch and branch creation run with hooks off, as
+the background fetch does. A push, pull or fetch is stopped after fifteen
+minutes; Git runs without a controlling terminal, so it never prompts. The
+`git.status` stream adds a `watch` item when the files are watched only partly
+or not at all. `threads` does not contribute to the point yet. No `git` command
+or stream accepts a link below full access; a full-access link's agent reaches
+them as any full-access agent does, in listed folders.
 
 - **A worktree per thread.** It lives outside the project, on a branch named
   by the thread, and starts from the remote's branch after a fetch, not from
@@ -1491,9 +1510,12 @@ serves the worktree and checkpoint commands.
   dependencies, copy `.env`). Ignored files are not copied by Unblock. The script
   runs in a terminal the user can watch, and an agent below full access cannot
   trigger it.
-- **Status** comes from watching the repository's `.git` folder and from a
-  background fetch every thirty seconds, so the app shows branch, changes and
-  ahead or behind without polling the files.
+- **Status** comes from watching the repository while someone follows it,
+  its `.git` folder (HEAD, the index, refs) and every folder Git tracks or
+  would add, refreshed once the files have been quiet for 200 ms or every
+  3 seconds while they never are, and from a background fetch every thirty
+  seconds, slower while nothing changes (`git.fetchInterval`, 0 turns it off), so the app shows
+  branch, changes and ahead or behind without polling the files.
 - **Checkpoints** are commits on hidden refs, taken at each turn, so a turn's
   edits can be reviewed or undone without touching the user's branch or stash.
   A checkpoint holds every file of the worktree that Git does not ignore,
@@ -3254,7 +3276,7 @@ unblock/
 │   ├── tailscale/        the first route: listens on the tailnet, finds kernels there
 │   ├── boat/             a computer provider
 │   ├── extensions/       create, check, undo and keep; on and off; the catalog
-│   ├── git/              worktrees, status, checkpoints, cleanup
+│   ├── git/              status, branches, commit, push, pull; later worktrees, checkpoints, cleanup
 │   ├── source-control/   the code host point, pull requests, accounts
 │   ├── github/           the first code host
 │   ├── browser/          browse for agents; the integrated browser's panel
