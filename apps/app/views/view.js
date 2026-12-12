@@ -275,6 +275,17 @@ function monogram(name) {
   return (glyphs[0] + second).toUpperCase();
 }
 
+const marks = new Map();
+
+function mark(title) {
+  let value = marks.get(title);
+  if (!value) {
+    value = { color: nameColor(title), letter: monogram(title).match(/\P{M}\p{M}*/u)[0] };
+    marks.set(title, value);
+  }
+  return value;
+}
+
 const pickable = new Set(["folder", "search", "inbox", "branch", "machines"]);
 
 function tile(project, size = 20) {
@@ -291,14 +302,14 @@ function tile(project, size = 20) {
     border: "avatar-ring",
     borderWidth: 0.5,
   });
-  const color = chosen ? chosen.color : nameColor(project.title);
+  const color = chosen ? chosen.color : mark(project.title).color;
   const glyph =
     chosen?.kind === "lucide" && pickable.has(chosen.name)
       ? icon(chosen.name, "avatar-text", Math.round(size * 0.6))
       : ui.text(
-          (chosen?.kind === "monogram" ? chosen.text : monogram(project.title)).match(
-            /\P{M}\p{M}*/u,
-          )[0],
+          chosen?.kind === "monogram"
+            ? chosen.text.match(/\P{M}\p{M}*/u)[0]
+            : mark(project.title).letter,
           {
             size: 10,
             lineHeight: 12,
