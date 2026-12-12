@@ -95,13 +95,14 @@ function rowList(key, entries, byProject, selection, renderRow) {
       const { card } = entry;
       const first = card && card !== entries[index - 1]?.card;
       const last = card && card !== entries[index + 1]?.card;
-      const top = !card ? 1 : first ? (entry.project ? 1 : 3) : 0;
-      const bottom = !card ? 1 : last ? 3 : 0;
+      const edge = key === "projects" ? 3 : 1;
+      const top = entry.project || first ? edge + 2 : card ? 0 : 1;
+      const bottom = last ? edge + 2 : card ? 0 : 1;
       const background = card
         ? box(
             {
               key: first ? "card-" + card : undefined,
-              pin: { left: 0, right: 0, top: first ? 1 : 0, bottom: last ? 1 : 0 },
+              pin: { left: 0, right: 0, top: first ? edge : 0, bottom: last ? edge : 0 },
               clip: true,
             },
             [
@@ -169,7 +170,7 @@ function overlay(snapshot, id) {
   return anchored({ anchor: id, side: "right", gap: 4 }, [
     motion(
       {
-        origin: { x: 0, y: 0.5 },
+        origin: { x: 0, y: 0 },
         enter: "fade scale:0.98 spring:0.16",
         exit: "fade scale:0.99 spring:0.11",
       },
@@ -379,7 +380,16 @@ function render(view, snapshot, layout, selection, select) {
     ),
   ]);
   const sidebar = motion(
-    { enter: "fade spring:0.18", exit: "none", key: "sidebar", w: 280, h: "full", px: 10, pb: 2 },
+    {
+      enter: "fade spring:0.2",
+      exit: "fade spring:0.2",
+      shrink: false,
+      key: "sidebar",
+      w: 280,
+      h: "full",
+      px: 10,
+      pb: 2,
+    },
     [titlebar, body],
   );
   return sidebar;

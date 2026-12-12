@@ -75,144 +75,154 @@ module.exports = {
             },
           ),
         ]),
-        sample("Type", [
-          strip([label("Thread title"), label("Section", "section"), label("12m", "meta")]),
-        ]),
-        sample("Surfaces", [
-          strip(
-            [
-              "bg-weak",
-              "bg-base",
-              "surface-1",
-              "surface-2",
-              "surface-3",
-              "surface-4",
-              "surface-floating",
-            ].map((name) =>
-              ui.col({ grow: 1, gap: 8 }, [
-                ui.box({
-                  w: "full",
-                  h: 48,
-                  fill: name,
-                  radius: radius.lg,
-                  border: "border-weak",
-                  borderWidth: 1,
-                }),
-                label(name, "meta"),
-              ]),
+        ui.motion({ key: "samples", holdWidth: true, shrink: false, w: "full", gap: 24 }, [
+          sample("Type", [
+            strip([label("Thread title"), label("Section", "section"), label("12m", "meta")]),
+          ]),
+          sample("Surfaces", [
+            strip(
+              [
+                "bg-weak",
+                "bg-base",
+                "surface-1",
+                "surface-2",
+                "surface-3",
+                "surface-4",
+                "surface-floating",
+              ].map((name) =>
+                ui.col({ grow: 1, gap: 8 }, [
+                  ui.box({
+                    w: "full",
+                    h: 48,
+                    fill: name,
+                    radius: radius.lg,
+                    border: "border-weak",
+                    borderWidth: 1,
+                  }),
+                  label(name, "meta"),
+                ]),
+              ),
+              8,
             ),
-            8,
-          ),
-        ]),
-        sample("Icons", [
-          strip(
-            [
-              "sidebar",
-              "search",
-              "compose",
-              "group",
-              "inbox",
-              "automations",
-              "machines",
-              "snoozed",
-              "settled",
-              "claude",
-            ].map((name) => icon(name)),
-          ),
-        ]),
-        sample("Project tiles", [
-          strip(snapshot.projects.map((entry) => tile(entry, 22))),
-          strip(snapshot.projects.map((entry) => tile(entry, 16))),
-        ]),
-        sample("Thread states", [
-          strip([
-            ui.row({ align: "center", gap: 8 }, [
-              icon("attention", "status-warning", 13),
-              label("Needs you"),
+          ]),
+          sample("Icons", [
+            strip(
+              [
+                "sidebar",
+                "search",
+                "compose",
+                "group",
+                "inbox",
+                "automations",
+                "machines",
+                "snoozed",
+                "settled",
+                "claude",
+              ].map((name) => icon(name)),
+            ),
+          ]),
+          sample("Project tiles", [
+            strip(snapshot.projects.map((entry) => tile(entry, 22))),
+            strip(snapshot.projects.map((entry) => tile(entry, 16))),
+          ]),
+          sample("Thread states", [
+            strip([
+              ui.row({ align: "center", gap: 8 }, [
+                icon("attention", "status-warning", 13),
+                label("Needs you"),
+              ]),
+              ui.row({ align: "center", gap: 8 }, [
+                icon("working", "text-interactive", 13, false),
+                label("Working"),
+              ]),
+              ui.row({ align: "center", gap: 8 }, [icon("snoozed"), label("Snoozed")]),
+              ui.row({ align: "center", gap: 8 }, [icon("settled"), label("Settled")]),
             ]),
-            ui.row({ align: "center", gap: 8 }, [
-              icon("working", "text-interactive", 13, false),
-              label("Working"),
-            ]),
-            ui.row({ align: "center", gap: 8 }, [icon("snoozed"), label("Snoozed")]),
-            ui.row({ align: "center", gap: 8 }, [icon("settled"), label("Settled")]),
+          ]),
+          sample("Buttons", [
+            strip(
+              [
+                button({
+                  key: "expand",
+                  title: "Expand all sections",
+                  primary: true,
+                  onPress() {
+                    sidebarView.expandAll(true);
+                  },
+                }),
+                button({
+                  key: "collapse",
+                  title: "Collapse all sections",
+                  onPress() {
+                    sidebarView.expandAll(false);
+                  },
+                }),
+              ],
+              8,
+            ),
+          ]),
+          sample("Selection", [
+            ui.row(
+              {
+                w: "full",
+                align: "center",
+                gap: 10,
+                fill: "surface-1",
+                radius: radius.lg,
+                shadow: "raised",
+                px: 14,
+                h: 44,
+              },
+              [
+                current ? ui.providerIcon(current, providers) : icon(selection.toLowerCase()),
+                label(current ? current.title : selection, "body", {
+                  key: "selected-" + selection,
+                  enter: "none",
+                  exit: "none",
+                  color: "text-strong",
+                  grow: 1,
+                  truncate: true,
+                }),
+              ],
+            ),
           ]),
         ]),
-        sample("Buttons", [
-          strip(
-            [
-              button({
-                key: "expand",
-                title: "Expand all sections",
-                primary: true,
-                onPress() {
-                  sidebarView.expandAll(true);
-                },
-              }),
-              button({
-                key: "collapse",
-                title: "Collapse all sections",
-                onPress() {
-                  sidebarView.expandAll(false);
-                },
-              }),
-            ],
-            8,
-          ),
-        ]),
-        sample("Selection", [
-          ui.row(
-            {
-              w: "full",
-              align: "center",
-              gap: 10,
-              fill: "surface-1",
-              radius: radius.lg,
-              shadow: "raised",
-              px: 14,
-              h: 44,
-            },
-            [
-              current ? ui.providerIcon(current, providers) : icon(selection.toLowerCase()),
-              label(current ? current.title : selection, "body", {
-                key: "selected-" + selection,
-                enter: "none",
-                exit: "none",
-                color: "text-strong",
-                grow: 1,
-                truncate: true,
-              }),
-            ],
-          ),
-        ]),
       ],
     );
-    return ui.row(
-      { w: "full", h: "full", fill: "bg-weak", py: 8, pr: 8, pl: showSidebar ? 0 : 8 },
-      [
-        sidebar,
-        ui.motion(
-          {
-            moveFrame: true,
-            key: "page",
-            grow: 1,
-            minW: 0,
-            h: "full",
-            fill: "bg-base",
-            radius: radius.panel,
-            shadow: "raised",
-          },
-          [header, ui.box({ w: "full", h: 1, shrink: false, fill: "border-weak" }), gallery],
-        ),
-        ui.row({ pin: { left: toggleLeft, top: 18 } }, [
-          ui.iconButton({
-            key: "toggle",
-            title: showSidebar ? "Hide sidebar" : "Show sidebar",
-            symbol: "sidebar",
-            onPress: toggleSidebar,
-          }),
-        ]),
-      ],
-    );
+    return ui.row({ w: "full", h: "full", fill: "bg-weak", py: 8, pr: 8 }, [
+      ui.motion(
+        {
+          key: "sidebar-clip",
+          w: showSidebar ? 280 : 8,
+          h: "full",
+          shrink: false,
+          moveFrame: true,
+          clip: true,
+        },
+        [sidebar],
+      ),
+      ui.motion(
+        {
+          moveFrame: true,
+          instantEntrances: true,
+          key: "page",
+          grow: 1,
+          minW: 0,
+          h: "full",
+          fill: "bg-base",
+          radius: radius.panel,
+          shadow: "raised",
+        },
+        [header, ui.box({ w: "full", h: 1, shrink: false, fill: "border-weak" }), gallery],
+      ),
+      ui.row({ pin: { left: toggleLeft, top: 18 } }, [
+        ui.iconButton({
+          key: "toggle",
+          title: showSidebar ? "Hide sidebar" : "Show sidebar",
+          symbol: "sidebar",
+          onPress: toggleSidebar,
+        }),
+      ]),
+    ]);
   },
 };

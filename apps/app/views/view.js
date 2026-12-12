@@ -27,18 +27,15 @@ function icon(name, color = "icon-base", size = 16, animate = true) {
 function face(key, pin, corner, fill) {
   return [
     fill
-      ? ui.motion(
-          {
-            key: "selection-" + key,
-            pin,
-            radius: corner,
-            fill,
-            shadow: "raised",
-            enter: "fade spring:0.12",
-            exit: "none",
-          },
-          [],
-        )
+      ? ui.box({
+          key: "selection-" + key,
+          pin,
+          radius: corner,
+          fill,
+          shadow: "raised",
+          enter: "none",
+          exit: "none",
+        })
       : null,
     ui.box({
       key: "highlight-" + key,
@@ -86,7 +83,9 @@ function item(key, title, selected, onPress, children, options = {}) {
       ...children,
     ],
   );
-  return preview ? ui.hoverIntent({ id: key, openDelay: 350, closeDelay: 80 }, [node]) : node;
+  return preview
+    ? ui.hoverIntent({ id: key, pressOnDown: true, openDelay: 350, closeDelay: 80 }, [node])
+    : node;
 }
 
 function action(onPress) {

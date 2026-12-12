@@ -18,11 +18,17 @@ struct Drawing {
 fn motion() -> HostNode {
     HostNode::new("motion", |args| {
         let children = std::mem::take(&mut args.children);
-        let move_frame = args.flag("moveFrame");
+        let hold = args.flag("holdWidth");
+        let move_frame = args.flag("moveFrame") || hold;
         let child = if move_frame {
-            rune::col().children(children).instant_entrances()
+            rune::col().children(children)
         } else {
             rune::col().children(children.into_iter().map(El::instant_changes))
+        };
+        let child = if args.flag("instantEntrances") {
+            child.instant_entrances()
+        } else {
+            child
         };
         if args.reduced_motion() {
             return Ok(child);
@@ -31,13 +37,15 @@ fn motion() -> HostNode {
             .animated_changes()
             .motion(Spring::new(0.16, 0.))
             .transition(Transition::none());
-        Ok(if move_frame {
+        Ok(if hold {
+            child.hold_landing_width()
+        } else if move_frame {
             child
         } else {
             child.frame_motion(Anim::INSTANT)
         })
     })
-    .props(|p| p == "moveFrame")
+    .props(|p| matches!(p, "moveFrame" | "holdWidth" | "instantEntrances"))
 }
 
 fn hover_intent() -> HostNode {
@@ -48,13 +56,18 @@ fn hover_intent() -> HostNode {
         let id = args.string("id").ok_or("Missing hover id")?.to_owned();
         let open = args.number("openDelay").unwrap_or_default() / 1000.;
         let close = args.number("closeDelay").unwrap_or_default() / 1000.;
+        let child = if args.flag("pressOnDown") {
+            child.press_on_down()
+        } else {
+            child
+        };
         Ok(
             child.on_hover_change(move |window: &mut Window, inside, tx| {
                 window.hover(&id, inside, if inside { open } else { close }, tx);
             }),
         )
     })
-    .props(|p| matches!(p, "id" | "openDelay" | "closeDelay"))
+    .props(|p| matches!(p, "id" | "openDelay" | "closeDelay" | "pressOnDown"))
 }
 
 fn anchored() -> HostNode {
