@@ -57,6 +57,8 @@ export interface FakeRepository {
   readonly name: string;
   readonly defaultBranch: string;
   readonly pulls: Array<FakePull>;
+  /** The only logins that can see a private repository; everyone else gets it as missing. */
+  readonly members?: ReadonlyArray<string>;
 }
 
 export interface FakeRequest {
@@ -393,8 +395,10 @@ export const makeFakeGitHub = async () => {
   const viewers = new Map<string, string>();
   let nextNumber = 1;
 
-  const repositoryOf = (owner: unknown, name: unknown) =>
-    repositories.get(`${String(owner)}/${String(name)}`.toLowerCase());
+  const repositoryOf = (owner: unknown, name: unknown, viewer: string) => {
+    const found = repositories.get(`${String(owner)}/${String(name)}`.toLowerCase());
+    return found?.members === undefined || found.members.includes(viewer) ? found : undefined;
+  };
 
   const checkNode = (pull: FakePull, check: FakeCheck, repository: FakeRepository) => ({
     __typename: "CheckRun",
@@ -538,7 +542,7 @@ export const makeFakeGitHub = async () => {
     const [owner, name] = (terms.find((term) => term.startsWith("repo:")) ?? "repo:")
       .slice(5)
       .split("/");
-    const repository = repositoryOf(owner, name);
+    const repository = repositoryOf(owner, name, viewer);
     const states = terms.flatMap((term) =>
       term === "is:open"
         ? ["OPEN"]
@@ -562,7 +566,7 @@ export const makeFakeGitHub = async () => {
     search: (args: Node) => search(viewer, args),
     rateLimit: { remaining: 4_999, limit: 5_000, resetAt: "2099-01-01T00:00:00Z", cost: 1 },
     repository: ({ owner, name }: Node) => {
-      const repository = repositoryOf(owner, name);
+      const repository = repositoryOf(owner, name, viewer);
       if (repository === undefined) return null;
       const states = (args: Node) =>
         Array.isArray(args.states) && args.states.length > 0
@@ -606,7 +610,7 @@ export const makeFakeGitHub = async () => {
   ) => {
     if (method === "GET" && path === "/user") return json(response, 200, { login: viewer, id: 1 });
     const repo = /^\/repos\/([^/]+)\/([^/]+)(\/.*)?$/.exec(path);
-    const repository = repo === null ? undefined : repositoryOf(repo[1], repo[2]);
+    const repository = repo === null ? undefined : repositoryOf(repo[1], repo[2], viewer);
     if (repo === null || repository === undefined) {
       return json(response, 404, { message: "Not Found" });
     }
@@ -620,7 +624,7 @@ export const makeFakeGitHub = async () => {
         ssh_url: `git@github.com:${repository.owner}/${repository.name}.git`,
         clone_url: `https://github.com/${repository.owner}/${repository.name}.git`,
         default_branch: repository.defaultBranch,
-        private: false,
+        private: repository.members !== undefined,
         owner: { login: repository.owner },
       });
     }
@@ -667,8 +671,8 @@ export const makeFakeGitHub = async () => {
         .flatMap((pull) => pull.checks)
         .find((each) => String(each.job) === logs[1]);
       if (check?.log === undefined) return json(response, 404, { message: "Not Found" });
-      response.writeHead(200, { "content-type": "text/plain; charset=utf-8" });
-      response.end(check.log);
+      response.writeHead(302, { location: `${storageUrl}/job-logs/${logs[1]}` });
+      response.end();
       return;
     }
     return json(response, 404, { message: `fake GitHub has no ${method} ${path}` });
@@ -709,13 +713,53 @@ export const makeFakeGitHub = async () => {
   const address = server.address();
   const port = typeof address === "object" && address !== null ? address.port : 0;
 
+  const storageRequests: Array<FakeRequest> = [];
+  const storage = NodeHttp.createServer((request, response) => {
+    const authorization = request.headers.authorization ?? "";
+    storageRequests.push({
+      method: request.method ?? "GET",
+      path: request.url ?? "/",
+      token: /^(?:bearer|token) (.+)$/i.exec(authorization)?.[1] ?? null,
+      operations: [],
+    });
+    const job = /^\/job-logs\/(\d+)$/.exec(request.url ?? "")?.[1];
+    const check = [...repositories.values()]
+      .flatMap((repository) => repository.pulls.flatMap((pull) => pull.checks))
+      .find((each) => String(each.job) === job);
+    if (check?.log === undefined) {
+      response.writeHead(404);
+      response.end();
+      return;
+    }
+    response.writeHead(200, { "content-type": "text/plain; charset=utf-8" });
+    response.end(check.log);
+  });
+  await new Promise<void>((resolve) => storage.listen(0, "127.0.0.1", resolve));
+  const storageAddress = storage.address();
+  const storageUrl = `http://localhost:${typeof storageAddress === "object" && storageAddress !== null ? storageAddress.port : 0}`;
+
   return {
     url: `http://127.0.0.1:${port}`,
     requests,
+    /** Requests to the log storage GitHub redirects a check's log to, on another origin. */
+    storageRequests,
     /** Makes GitHub accept `token` as `login`'s. */
     account: (login: string, token: string) => viewers.set(token, login),
-    repository: (owner: string, name: string, defaultBranch = "main") => {
-      const repository: FakeRepository = { owner, name, defaultBranch, pulls: [] };
+    repository: (
+      owner: string,
+      name: string,
+      {
+        defaultBranch = "main",
+        members,
+      }: { defaultBranch?: string; members?: ReadonlyArray<string> } = {},
+    ) => {
+      const repository: FakeRepository = {
+        owner,
+        name,
+        defaultBranch,
+        pulls: [],
+        ...(members === undefined ? {} : { members }),
+      };
       repositories.set(`${owner}/${name}`.toLowerCase(), repository);
       return repository;
     },
@@ -741,6 +785,11 @@ export const makeFakeGitHub = async () => {
       repository.pulls.push(made);
       return made;
     },
-    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+    close: () =>
+      Promise.all(
+        [server, storage].map(
+          (each) => new Promise<void>((resolve) => each.close(() => resolve())),
+        ),
+      ),
   };
 };

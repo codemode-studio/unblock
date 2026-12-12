@@ -20,6 +20,7 @@ import { socketPaths } from "../src/paths.ts";
 import * as Remote from "../src/remote.ts";
 import "./fakeClaude.ts";
 import "./fakeCodex.ts";
+import { makeFakeGitHub } from "./fakeGitHub.ts";
 import "./fakeTailscale.ts";
 
 const REPO = NodeURL.fileURLToPath(new URL("../../../", import.meta.url));
@@ -404,8 +405,17 @@ describe("a kernel's log and who may stop it", () => {
   let code: string;
   let linkCode: string;
   let url: string;
+  let github: Awaited<ReturnType<typeof makeFakeGitHub>>;
+  let tokenSent: boolean;
 
   beforeAll(async () => {
+    github = await makeFakeGitHub();
+    github.account("donnes-personal", GITHUB_TOKEN);
+    const pull = github.pull(github.repository("donnes-personal", "monodrive"), {
+      title: "Sync faster",
+      head: "faster",
+      author: "donnes-personal",
+    });
     a = newHome("a");
     b = newHome("b");
     writeExtension(
@@ -457,8 +467,30 @@ export default Extension.make({
       }),
     );
     expect(saved.code, saved.stderr).toBe(0);
-    const accounts = await un(a, "run", "source-control.accounts", "--input", "{}");
-    expect(accounts.code, accounts.stderr).toBe(0);
+    const apiUrl = await un(
+      a,
+      "run",
+      "settings.set",
+      "--input",
+      JSON.stringify({ id: "github.apiUrl", value: github.url }),
+    );
+    expect(apiUrl.code, apiUrl.stderr).toBe(0);
+    const work = NodePath.join(a, "monodrive");
+    NodeFS.mkdirSync(work);
+    const git = (...args: ReadonlyArray<string>) =>
+      NodeChildProcess.execFileSync("git", args, { cwd: work, stdio: "ignore" });
+    git("init", "-b", "main");
+    git("commit", "--allow-empty", "-m", "Start monodrive");
+    git("remote", "add", "origin", "https://github.com/donnes-personal/monodrive.git");
+    const read = await un(
+      a,
+      "run",
+      "source-control.read",
+      "--input",
+      JSON.stringify({ folder: work, number: pull.number }),
+    );
+    expect(read.code, read.stderr).toBe(0);
+    tokenSent = github.requests.some((request) => request.token === GITHUB_TOKEN);
     const pairing = await un(a, "pair", "--level", "full-access");
     const [first = "", , ready = ""] = pairing.stdout.trim().split("\n");
     code = first;
@@ -474,7 +506,10 @@ export default Extension.make({
     expect(linked.code, linked.stderr).toBe(0);
   });
 
-  afterAll(stopAll);
+  afterAll(async () => {
+    await stopAll();
+    await github.close();
+  });
 
   it("follows commands, extensions and remote connections at debug, never with a secret, a pairing code or a link code", async () => {
     const log = NodeFS.readFileSync(NodePath.join(a, "logs", "kernel.log"), "utf8");
@@ -484,6 +519,7 @@ export default Extension.make({
       lines.some((line) => parts.every((part) => line.includes(part)));
 
     expect({
+      tokenSent,
       secret: log.includes(SECRET) || log.includes(GITHUB_TOKEN),
       code: log.includes(code),
       linkCode: log.includes(linkCode) || linkingLog.includes(linkCode),
@@ -494,6 +530,7 @@ export default Extension.make({
       admitted: has('message="Remote connection admitted"', "level=full-access"),
       ended: has('message="Remote connection ended"'),
     }).toEqual({
+      tokenSent: true,
       secret: false,
       code: false,
       linkCode: false,

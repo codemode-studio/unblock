@@ -285,6 +285,9 @@ describe("source control", () => {
       invoke("source-control.checkLogs", { folder: work, number: pull.number }),
     )) as ReadonlyArray<{ name: string; log: string | null }>;
     expect(logs).toMatchObject([{ name: "test", log: "step 1\nboom" }]);
+    expect(github.storageRequests).toEqual([
+      { method: "GET", path: "/job-logs/41", token: null, operations: [] },
+    ]);
     const listed = await kernel.run(invoke("source-control.list", { folder: work }));
     expect(listed).toMatchObject({
       pullRequests: [{ number: pull.number, author: { login: "donnes-personal" } }],
@@ -461,6 +464,38 @@ describe("source control", () => {
       await kernel.run(refusal("source-control.read", { folder: work, number: pull.number })),
     ).toContain("No GitHub credential for donnes-saved");
     await kernel.run(invoke("source-control.chooseAccount", { host: "github.com", login: null }));
+  });
+
+  it("reads a private repository only as an account that can see it", async () => {
+    const repository = github.repository("donnes-work", "bot-box-private", {
+      members: ["donnes-work"],
+    });
+    const pull = github.pull(repository, {
+      title: "Quiet hours",
+      head: "quiet",
+      author: "donnes-work",
+    });
+    const work = await checkout(kernel, "donnes-work", "bot-box-private");
+    const target = { folder: work, number: pull.number };
+
+    const refused = await kernel.run(refusal("source-control.read", target));
+    await kernel.run(
+      invoke("source-control.chooseAccount", {
+        host: "github.com",
+        login: "donnes-work",
+        folder: work,
+      }),
+    );
+    const from = github.requests.length;
+    const read = await kernel.run(invoke("source-control.read", target));
+    const tokens = [...tokensSeen(from)];
+    await kernel.run(
+      invoke("source-control.chooseAccount", { host: "github.com", login: null, folder: work }),
+    );
+
+    expect(refused).toContain("the credential cannot see it");
+    expect(read).toMatchObject({ number: pull.number, title: "Quiet hours" });
+    expect(tokens).toEqual([WORK]);
   });
 
   it("opens a pull request for a person, and for an agent only from its own thread's branch", async () => {
