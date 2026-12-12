@@ -26,7 +26,7 @@ export const TriggerInput = Schema.StructWithRest(
     id: Schema.optional(TriggerId),
     kind: Schema.String.annotate({
       description:
-        "schedule (one of everyMinutes, timeOfDay with weekdays, cron, once), thread-finished (projectId), manual, or one automations.triggers lists.",
+        "schedule (one of everyMinutes, timeOfDay with weekdays, cron, once), thread-finished (projectId), manual, or <extension>.<name> for a kind another extension adds.",
     }),
     everyMinutes: Schema.optional(Schema.Int),
     timeOfDay: Schema.optional(Schema.String.annotate({ description: "HH:MM, 24-hour." })),

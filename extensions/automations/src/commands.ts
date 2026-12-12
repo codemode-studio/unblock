@@ -92,7 +92,7 @@ const SetEnabled = Command.make("automations.setEnabled", {
   title: "Turn an automation on or off",
   description: "An automation that is off never runs.",
   access: "write",
-  expose: ["palette", "cli", "agent"],
+  expose: ["palette", "cli"],
   input: Schema.Struct({ automationId: AutomationId, enabled: Schema.Boolean }),
   output: One,
 });
@@ -150,7 +150,7 @@ const Triggers = Command.make("automations.triggers", {
   title: "List trigger kinds",
   description: "The kinds of trigger an automation can have.",
   access: "read",
-  expose: ["palette", "cli", "agent"],
+  expose: ["palette", "cli"],
   input: Schema.Struct({}),
   output: Schema.Struct({ kinds: Schema.Array(Trigger.Descriptor) }),
 });
