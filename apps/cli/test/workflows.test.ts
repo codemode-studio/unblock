@@ -553,8 +553,8 @@ describe("workflows", () => {
   });
 
   it(
-    "goes on with an agent step on the same thread after un stop, stops that turn when cancelled, and pauses at a person's Stop",
-    { timeout: 180_000 },
+    "goes on with an agent step on the same thread after each of three un stops, stops that turn when cancelled, and pauses at a person's Stop",
+    { timeout: 300_000 },
     async () => {
       const { runId, threadId, cancelled, cancelledThread } = await run(
         Effect.gen(function* () {
@@ -592,6 +592,27 @@ describe("workflows", () => {
             threadId: cancelledThread,
             timeoutSeconds: 60,
           });
+          return { turn, stoppedAgain: stoppedAgain.status };
+        }),
+      );
+      const restartAndTake = async () => {
+        await stopKernel();
+        await startKernel();
+        return run(
+          Effect.gen(function* () {
+            yield* ready;
+            return yield* invoke<{ turn: number; text: string; runId: string }>(
+              "scripted.next-turn",
+              { threadId },
+            );
+          }),
+        );
+      };
+      const second = await restartAndTake();
+      const turn = await restartAndTake();
+      const resent = [result.turn, second, turn];
+      const ended = await run(
+        Effect.gen(function* () {
           yield* invoke("scripted.text", {
             turn: turn.turn,
             itemId: "answer",
@@ -608,14 +629,17 @@ describe("workflows", () => {
           yield* invoke("threads.interrupt", { threadId: step?.threadId ?? "" });
           const paused = yield* untilRun(stopped, (each) => each.status === "paused");
           yield* invoke("workflows.cancel", { runId: stopped });
-          return { turn, done, steps, paused, stoppedAgain: stoppedAgain.status };
+          return { done, steps, paused };
         }),
       );
-      expect(result.turn.text).toContain("Review what changed.");
+      for (const each of resent) {
+        expect(each.text).toMatch(/cut off when Unblock restarted.*Review what changed\./s);
+      }
+      expect(new Set(resent.map((each) => each.runId)).size).toBe(3);
       expect(result.stoppedAgain).toBe("interrupted");
-      expect(result.done.result).toBe("Reviewed after a restart.");
-      expect(result.steps.map((step) => step.threadId)).toEqual([threadId]);
-      expect(result.paused.detail).toContain("interrupted");
+      expect(ended.done.result).toBe("Reviewed after a restart.");
+      expect(ended.steps.map((step) => step.threadId)).toEqual([threadId]);
+      expect(ended.paused.detail).toContain("interrupted");
     },
   );
 
