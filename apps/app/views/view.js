@@ -1,4 +1,5 @@
 const ui = require("@rune/ui");
+const prepareRows = require("@unblock/prepareRows");
 const radius = require("./radius");
 
 const type = {
@@ -148,12 +149,12 @@ function disclosureEnd(count, open) {
   ]);
 }
 
-function disclosure(key, title, count, open, onPress, leading) {
+function disclosure(key, title, count, open, leading) {
   return item(
     key,
     title,
     false,
-    onPress,
+    undefined,
     [
       lead(leading),
       label(title, "section", { grow: 1, truncate: true }),
@@ -345,6 +346,18 @@ function lead(child) {
   return ui.row({ w: 22, center: true, shrink: false }, [child]);
 }
 
+function virtualRows(props, source) {
+  const list = { ...source };
+  const gap = prepareRows(list, props.switching);
+  if (gap) {
+    const { rowKey, renderRow } = list;
+    const index = (i) => (i < gap[0] ? i : i + gap[1]);
+    list.rowKey = (i) => rowKey(index(i));
+    list.renderRow = (i) => renderRow(index(i));
+  }
+  return ui.virtualRows({ ...props, list: list.key }, [ui.virtualList(list)]);
+}
+
 module.exports = {
   label,
   icon,
@@ -361,7 +374,7 @@ module.exports = {
   iconButton,
   virtualList: ui.virtualList,
   motion: ui.motion,
-  virtualRows: ui.virtualRows,
+  virtualRows,
   fold: ui.fold,
   scrollOrigin: ui.scrollOrigin,
   hoverIntent: ui.hoverIntent,

@@ -45,7 +45,6 @@ module.exports = {
     }
     const sidebar = showSidebar
       ? sidebarView.render(
-          view,
           snapshot,
           layout,
           selection,

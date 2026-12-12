@@ -1,6 +1,5 @@
 const {
   anchored,
-  virtualList,
   fold,
   motion,
   scrollOrigin,
@@ -34,12 +33,8 @@ let expandDefault;
 
 let generation = 0;
 let opening;
-let closing;
-let revealTimer;
-let revealRevision = 0;
 
 function toggle(key, open) {
-  closing = undefined;
   opening = open ? undefined : key;
   expanded.set(key, !open);
   generation++;
@@ -47,7 +42,6 @@ function toggle(key, open) {
 
 function expandAll(open) {
   generation++;
-  closing = undefined;
   opening = undefined;
   expanded.clear();
   expandDefault = open;
@@ -106,7 +100,7 @@ function cardEnd(edge) {
 function rowList(model, drawRow, switching, expanding) {
   const enter = switching || expanding ? "fade spring:0.1" : "none";
   const { entries, versions } = model;
-  return virtualList({
+  return {
     key: "sidebar-rows",
     scrollY: false,
     shrink: false,
@@ -117,8 +111,7 @@ function rowList(model, drawRow, switching, expanding) {
     rowVersions: versions,
     renderRow(index) {
       const entry = entries[index];
-      const order = entry.fading ? -1 : switching ? 0 : entry.order;
-      const offset = entry.shift ? { y: -entry.shift } : undefined;
+      const order = switching ? 0 : entry.order;
       if (entry.spacer)
         return fold(
           { order, fill: switching ? undefined : "bg-weak", h: entry.spacer, w: "full" },
@@ -135,33 +128,14 @@ function rowList(model, drawRow, switching, expanding) {
                 label("Projects", "section", { grow: 1 }),
                 iconButton({ key: "add-project", title: "Add project", symbol: "plus", size: 22 }),
               ])
-            : disclosure(
-                key,
-                key[0].toUpperCase() + key.slice(1),
-                count,
-                open,
-                () => toggle(key, open),
-                leading,
-              );
+            : disclosure(key, key[0].toUpperCase() + key.slice(1), count, open, leading);
         return fold(
           {
             focusReturn: "sidebar-rows",
             fill: "bg-weak",
             order,
-            offset,
             collapseEnd: entry.end,
-            onCollapse:
-              open && entry.end > 0
-                ? ({ delay, distance }) => {
-                    if (!delay) return toggle(key, true);
-                    const pending = { key, distance };
-                    closing = pending;
-                    generation++;
-                    setTimeout(() => {
-                      if (closing === pending) toggle(key, true);
-                    }, delay);
-                  }
-                : undefined,
+            onPress: key === "projects" ? undefined : () => toggle(key, open),
             keepOnScreen: key === "projects" ? undefined : key,
             enter,
             exit: "none",
@@ -198,9 +172,6 @@ function rowList(model, drawRow, switching, expanding) {
           focusReturn: "sidebar-rows",
           fill: "bg-weak",
           order,
-          contentOffsetY: entry.fading ? -entry.shift : undefined,
-          offset: entry.fading ? undefined : offset,
-          opacity: entry.fading ? 0 : 1,
           keepOnScreen: entry.members ? entry.key : undefined,
           enter,
           exit: "none",
@@ -211,7 +182,7 @@ function rowList(model, drawRow, switching, expanding) {
         [end, background, drawRow(entry, { top, bottom, inset: card ? groupInset : 0 })],
       );
     },
-  });
+  };
 }
 
 function header(key, members, project) {
@@ -319,24 +290,13 @@ function buildList(snapshot, layout, height) {
   for (let i = entries.length - 1; i > bottom; i--) {
     const entry = entries[i];
     if (entry.section) {
-      entry.end = height + navigationHeight + navigationGap - following - 28;
-      versions[i] += Math.max(0, entry.end) * 1024;
+      entry.end = entry.open
+        ? Math.max(0, height + navigationHeight + navigationGap - following - 28)
+        : 0;
+      versions[i] += entry.end * 1024;
       following = tail + 27;
     }
     tail += entry.section ? 27 : 32 + entry.top + entry.bottom;
-  }
-  if (closing) {
-    const start = entries.findIndex((entry) => entry.key === closing.key);
-    let fading = true;
-    if (start >= 0) {
-      for (let i = start + 1; i < entries.length; i++) {
-        const entry = entries[i];
-        if (entry.section) fading = false;
-        entry.fading = fading;
-        entry.shift = closing.distance;
-        versions[i] = -(versions[i] + 2);
-      }
-    }
   }
   return { layout, revision: snapshot.revision, height, generation, entries, positions, versions };
 }
@@ -394,173 +354,152 @@ function overlay(snapshot, id) {
   ]);
 }
 
-function render(view, snapshot, layout, selection, select, sidebarHeight) {
+function render(snapshot, layout, selection, select, sidebarHeight) {
   const height = Math.floor(sidebarHeight - 48 - navigationHeight - 12 - navigationGap - 2);
-  const body = view.Memo(
-    "sidebar-body",
-    [layout, selection, generation, height, revealRevision],
-    () => {
-      const projects = snapshot.projectById;
-      let model = snapshot.list;
-      const switching = model && model.layout !== layout;
-      const previousCount = model?.entries.length;
-      if (
-        !model ||
-        model.generation !== generation ||
-        model.layout !== layout ||
-        model.height !== height
-      ) {
-        model = snapshot.list = buildList(snapshot, layout, height);
-      }
-      const previous = model.positions.get(model.selection);
-      const next = model.positions.get(selection);
-      if (previous !== undefined) model.versions[previous] &= ~1;
-      if (next !== undefined) model.versions[next] |= 1;
-      model.selection = selection;
-      const byProject = layout === "by-project";
-      const added = model.entries.length - previousCount;
-      const screen = Math.ceil((height + navigationHeight) / 32);
-      let revealing = false;
-      clearTimeout(revealTimer);
-      if (!switching && !view.reducedMotion && opening && added > screen) {
-        const start = model.entries.findIndex((entry) => entry.key === opening) + 1;
-        if (start && start + added < model.entries.length) {
-          const visible = (rows) => rows.slice(0, start + screen).concat(rows.slice(start + added));
-          model = { ...model, entries: visible(model.entries), versions: visible(model.versions) };
-          revealing = true;
-          revealTimer = setTimeout(() => {
-            revealRevision++;
-          }, 140);
-        }
-      }
-
-      function drawRow(entry, options) {
-        const { key, thread, project, members, needsYou, working, open } = entry;
-        if (thread) {
-          const selected = selection === key;
-          const input = {
-            thread,
-            project: projects.get(thread.projectId),
-            driver: snapshot.drivers.get(thread.providerInstanceId),
-            selected,
-            age: ageOf(thread),
-            byProject,
-          };
-          return item(
-            key,
-            thread.title,
-            selected,
-            () => select(key),
-            [slot({ name: "sidebar.thread-row", id: key, input })],
-            { ...options, preview: true },
-          );
-        }
-        const selected = !open && members.some((t) => t.threadId === selection);
-        const urgent = needsYou
-          ? icon("attention", "status-warning", 13)
-          : working
-            ? icon("working", "text-interactive", 11)
-            : null;
-        if (!project) {
-          const title = members[0].group.name;
-          return item(
-            key,
-            title,
-            selected,
-            () => toggle(key, open),
-            [
-              lead(icon("group", "icon-base", 14)),
-              label(title, "body", { grow: 1, color: "text-strong", weight: 500, truncate: true }),
-              urgent ?? label(ageOf(members[0]), "meta"),
-              disclosureEnd(members.length, open),
-            ],
-            options,
-          );
-        }
-        const trailing = row({ w: 44, h: 22, shrink: false, align: "center", justify: "end" }, [
-          hideOnHover([
-            row({ align: "center", gap: 6 }, [urgent, label(String(members.length), "meta")]),
-          ]),
-          row(
-            {
-              pin: { left: 0, right: 0, top: 0, bottom: 0 },
-              align: "center",
-              justify: "end",
-              hoverTransition: 0.075,
-              revealOnHover: true,
-            },
-            [
-              iconButton({
-                key: "new-" + key,
-                title: "New thread in " + project.title,
-                symbol: "plus",
-                size: 22,
-              }),
-              iconButton({
-                key: "options-" + key,
-                title: "Project options",
-                symbol: "more",
-                size: 22,
-              }),
-            ],
-          ),
-        ]);
-        return item(
-          key,
-          project.title,
-          selected,
-          () => toggle(key, open),
-          [
-            lead(tile(project, 22)),
-            label(project.title, "body", {
-              grow: 1,
-              truncate: true,
-              color: open ? "text-strong" : "text-weak",
-            }),
-            trailing,
-          ],
-          options,
-        );
-      }
-
-      return col(
+  const projects = snapshot.projectById;
+  let model = snapshot.list;
+  const switching = model && model.layout !== layout;
+  const previousCount = model?.entries.length;
+  if (
+    !model ||
+    model.generation !== generation ||
+    model.layout !== layout ||
+    model.height !== height
+  ) {
+    model = snapshot.list = buildList(snapshot, layout, height);
+  }
+  const previous = model.positions.get(model.selection);
+  const next = model.positions.get(selection);
+  if (previous !== undefined) model.versions[previous] &= ~1;
+  if (next !== undefined) model.versions[next] |= 1;
+  model.selection = selection;
+  const byProject = layout === "by-project";
+  function drawRow(entry, options) {
+    const { key, thread, project, members, needsYou, working, open } = entry;
+    if (thread) {
+      const selected = selection === key;
+      const input = {
+        thread,
+        project: projects.get(thread.projectId),
+        driver: snapshot.drivers.get(thread.providerInstanceId),
+        selected,
+        age: ageOf(thread),
+        byProject,
+      };
+      return item(
+        key,
+        thread.title,
+        selected,
+        () => select(key),
+        [slot({ name: "sidebar.thread-row", id: key, input })],
+        { ...options, preview: true },
+      );
+    }
+    const selected = !open && members.some((t) => t.threadId === selection);
+    const urgent = needsYou
+      ? icon("attention", "status-warning", 13)
+      : working
+        ? icon("working", "text-interactive", 11)
+        : null;
+    if (!project) {
+      const title = members[0].group.name;
+      return item(
+        key,
+        title,
+        selected,
+        () => toggle(key, open),
+        [
+          lead(icon("group", "icon-base", 14)),
+          label(title, "body", { grow: 1, color: "text-strong", weight: 500, truncate: true }),
+          urgent ?? label(ageOf(members[0]), "meta"),
+          disclosureEnd(members.length, open),
+        ],
+        options,
+      );
+    }
+    const trailing = row({ w: 44, h: 22, shrink: false, align: "center", justify: "end" }, [
+      hideOnHover([
+        row({ align: "center", gap: 6 }, [urgent, label(String(members.length), "meta")]),
+      ]),
+      row(
         {
-          w: "full",
-          grow: 1,
-          minH: 0,
-          pt: 12,
-          gap: navigationGap,
-          scrollY: true,
+          pin: { left: 0, right: 0, top: 0, bottom: 0 },
+          align: "center",
+          justify: "end",
+          hoverTransition: 0.075,
+          revealOnHover: true,
         },
         [
-          scrollOrigin([
-            col(
-              { w: "full", shrink: false, gap: 1 },
-              ["Inbox", "Automations", "Machines"].map((name) =>
-                item(
-                  name,
-                  name,
-                  selection === name,
-                  () => select(name),
-                  [
-                    lead(icon(name.toLowerCase())),
-                    label(name, "body", {
-                      grow: 1,
-                      color: selection === name ? "text-strong" : "text-weak",
-                    }),
-                    name === "Inbox" ? badge(3) : null,
-                  ],
-                  { height: 30, top: 0 },
-                ),
-              ),
-            ),
-          ]),
-          virtualRows({ revealing, switching, navigate: "adjacentRow" }, [
-            rowList(model, drawRow, switching, model.entries.length > previousCount),
-          ]),
+          iconButton({
+            key: "new-" + key,
+            title: "New thread in " + project.title,
+            symbol: "plus",
+            size: 22,
+          }),
+          iconButton({
+            key: "options-" + key,
+            title: "Project options",
+            symbol: "more",
+            size: 22,
+          }),
         ],
-      );
+      ),
+    ]);
+    return item(
+      key,
+      project.title,
+      selected,
+      () => toggle(key, open),
+      [
+        lead(tile(project, 22)),
+        label(project.title, "body", {
+          grow: 1,
+          truncate: true,
+          color: open ? "text-strong" : "text-weak",
+        }),
+        trailing,
+      ],
+      options,
+    );
+  }
+
+  const body = col(
+    {
+      w: "full",
+      grow: 1,
+      minH: 0,
+      pt: 12,
+      gap: navigationGap,
+      scrollY: true,
     },
+    [
+      scrollOrigin([
+        col(
+          { w: "full", shrink: false, gap: 1 },
+          ["Inbox", "Automations", "Machines"].map((name) =>
+            item(
+              name,
+              name,
+              selection === name,
+              () => select(name),
+              [
+                lead(icon(name.toLowerCase())),
+                label(name, "body", {
+                  grow: 1,
+                  color: selection === name ? "text-strong" : "text-weak",
+                }),
+                name === "Inbox" ? badge(3) : null,
+              ],
+              { height: 30, top: 0 },
+            ),
+          ),
+        ),
+      ]),
+      virtualRows(
+        { switching, navigate: "adjacentRow" },
+        rowList(model, drawRow, switching, model.entries.length > previousCount),
+      ),
+    ],
   );
   const titlebar = windowDrag([
     row(

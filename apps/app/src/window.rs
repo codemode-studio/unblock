@@ -198,6 +198,7 @@ fn view(state: &Window, cx: &mut Cx<Window>) -> El {
     state.shell.script.set_reduced_motion(reduced);
     state.rows.script.set_reduced_motion(reduced);
     state.rows.begin_frame();
+    state.shell.motion.set_viewport(height, reduced);
     let window = memo(
         "window",
         (
@@ -206,6 +207,7 @@ fn view(state: &Window, cx: &mut Cx<Window>) -> El {
             reduced,
             inset.to_bits(),
             height.to_bits(),
+            state.shell.motion.revision(),
         ),
         || {
             let chrome =
@@ -267,7 +269,15 @@ pub fn spec() -> AppSpec<Window> {
             s.hover.shown = s.hover.target.clone();
             s.hover.due = None;
         }
-        let changed = due | s.shell.script.poll(t, tx) | s.rows.script.poll(t, tx);
+        let motion = s.shell.motion.clone();
+        let before = motion.revision();
+        if let Some(press) = motion.poll(t, tx) {
+            press.run(s, tx, vec![]);
+        }
+        let changed = due
+            | (motion.revision() != before)
+            | s.shell.script.poll(t, tx)
+            | s.rows.script.poll(t, tx);
         if changed {
             tx.animated();
         }
@@ -542,9 +552,23 @@ mod tests {
                     thread["orderKey"] = format!("{i:03}").into();
                     rows.push(thread.clone());
                 }
+                for row in &mut rows[90..] {
+                    row["section"] = "working".into();
+                }
                 let mut list = runtime(Window::new(long));
                 prop_assert!(list.find("thread-000").is_some());
                 prop_assert!(list.find("thread-119").is_none(), "built offscreen threads");
+                list.click("active");
+                list.frame(0.5);
+                let top = list.presented("working").unwrap().0[1];
+                list.click("active");
+                prop_assert!(
+                    list.presented("working").is_some_and(|(rect, opacity)| {
+                        rect[1] > top && rect[1] < top + 150. && opacity == 1.
+                    }),
+                    "following shelf vanished or jumped during expansion"
+                );
+                list.frame(0.5);
                 list.set_wheel_glide(false);
                 let (x, y) = list.find("thread-003").unwrap();
                 list.pointer_move(x, y);
