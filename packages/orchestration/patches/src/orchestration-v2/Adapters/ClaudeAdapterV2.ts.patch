@@ -1,6 +1,6 @@
 --- a/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts
 +++ b/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts
-@@ -2676,23 +2676,6 @@ function splitClaudeSleepTimerSteps(tail: string): string[] | undefined {
+@@ -2759,23 +2759,6 @@ function splitClaudeSleepTimerSteps(tail: string): string[] | undefined {
    return steps;
  }
  
@@ -24,7 +24,7 @@
  // Claude reads a CLAUDE.md that names a missing browser CLI as the user asking for it, and installs it.
  const CLAUDE_BROWSER_INSTRUCTIONS = `${UNBLOCK_BROWSER_TOOL_INSTRUCTIONS.trim()} A browser tool that project docs name but that is not installed is no reason to switch: use preview, and do not install it.`;
  
-@@ -2890,13 +2873,12 @@ export function makeClaudeQueryOptions(input: {
+@@ -2973,13 +2956,12 @@ export function makeClaudeQueryOptions(input: {
          buildRuntimeInstructions({
            harness: "Claude Code",
            agentFeedback,
@@ -39,7 +39,46 @@
                (browserInstructions ? `\n${CLAUDE_BROWSER_INSTRUCTIONS}\n` : "") +
                (deviceInstructions
                  ? `\n${UNBLOCK_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH}\n`
-@@ -15161,13 +15143,16 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
+@@ -3111,29 +3093,6 @@ export const readClaudeLaunchArgSettings = Effect.fn("ClaudeAdapterV2.readLaunch
+ 
+ export const CLAUDE_UNBLOCK_MCP_TOOL_WILDCARD = "mcp__un__*";
+ 
+-// Keep in sync with OrchestratorToolkit Tool.Readonly annotations; ClaudeAdapterV2.test.ts checks this.
+-export const CLAUDE_READ_ONLY_UNBLOCK_MCP_ALLOWED_TOOLS: ReadonlyArray<string> = [
+-  "mcp__un__orchestrator_capabilities",
+-  "mcp__un__list_scheduled_tasks",
+-  "mcp__un__un_background_wait",
+-  "mcp__un__un_thread_list",
+-  "mcp__un__un_thread_wait",
+-  "mcp__un__un_worktree_status",
+-  "mcp__un__un_worktree_list",
+-  "mcp__un__un_project_list",
+-  "mcp__un__un_project_read",
+-  "mcp__un__un_thread_search",
+-  "mcp__un__un_preview_list",
+-  "mcp__un__un_environment_read",
+-  "mcp__un__un_environment_links",
+-  "mcp__un__un_mcp_servers_read",
+-  "mcp__un__un_theme_read",
+-  "mcp__un__html_preview",
+-  "mcp__un__html_render",
+-  "mcp__un__send_to_user",
+-  "mcp__un__un_submit_output",
+-];
+-
+ // The name this adapter registers Unblock's MCP server under, and so the one Claude gives for it.
+ const CLAUDE_UNBLOCK_MCP_SERVER = "un";
+ 
+@@ -3158,7 +3117,7 @@ export function claudeMcpQueryOverrides(input: {
+   }
+   const tools = session.tools ?? McpProviderSession.EMPTY_MCP_PROVIDER_SESSION_TOOLS;
+   const mcpAllowedTools = input.readOnlySandbox
+-    ? CLAUDE_READ_ONLY_UNBLOCK_MCP_ALLOWED_TOOLS
++    ? (session.readOnlyTools ?? []).map((name) => `mcp__${CLAUDE_UNBLOCK_MCP_SERVER}__${name}`)
+     : [CLAUDE_UNBLOCK_MCP_TOOL_WILDCARD];
+   // The user's servers are not pre-approved: full access already skips the
+   // prompt, so an allow rule would only bypass the modes that ask to approve.
+@@ -15300,13 +15259,16 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
              promptSuggestions:
                !isDelegatedAppThread(turnInput.appThread) && (yield* promptSuggestionsEnabled),
              ...(sdkSettings === undefined ? {} : { sdkSettings }),

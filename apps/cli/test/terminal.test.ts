@@ -504,6 +504,32 @@ describe("a thread's terminal", () => {
     },
   );
 
+  it("closes a deleted thread's terminals", SLOW, async () => {
+    const result = await kernel.run(
+      Effect.gen(function* () {
+        const { threadId } = yield* createThread(kernel.home, "vorea-deleted");
+        const opened = yield* invoke<Terminal & { pid: number }>("terminal.open", { threadId });
+        const items = yield* Queue.unbounded<StreamItem>();
+        const output = yield* subscription({ threadId, terminalId: opened.terminalId });
+        const watched = yield* Stream.runForEach(output, (item) => Queue.offer(items, item)).pipe(
+          Effect.forkScoped,
+        );
+        yield* Queue.take(items);
+        yield* invoke("threads.delete", { threadId });
+        yield* Fiber.join(watched);
+        const listed = yield* invoke<{ terminals: ReadonlyArray<Terminal> }>("terminal.list", {
+          threadId,
+        });
+        return { shell: opened.pid, listed: listed.terminals };
+      }),
+    );
+
+    expect({ alive: alive(result.shell), listed: result.listed }).toEqual({
+      alive: false,
+      listed: [],
+    });
+  });
+
   it("stops accepting an agent's terminal credential once its shell exits", SLOW, async () => {
     const opened = await kernel.run(
       Effect.gen(function* () {

@@ -381,13 +381,54 @@ export const make = (options: { readonly data: string; readonly shell: Effect.Ef
         yield* reach(caller, input.threadId);
         yield* find(input.threadId, input.terminalId);
         yield* ok({ op: "terminate", id: input.terminalId });
-        const terminal = opened.get(input.terminalId);
-        opened.delete(input.terminalId);
-        for (const [id, attachment] of attachments) {
-          if (attachment.terminalId === input.terminalId) attachments.delete(id);
-        }
-        if (terminal !== undefined) yield* Scope.close(terminal.scope, Exit.void);
+        yield* forget(input.terminalId);
       });
+
+    const forget = (terminalId: number) =>
+      Effect.suspend(() => {
+        const terminal = opened.get(terminalId);
+        opened.delete(terminalId);
+        for (const [id, attachment] of attachments) {
+          if (attachment.terminalId === terminalId) attachments.delete(id);
+        }
+        return terminal === undefined ? Effect.void : Scope.close(terminal.scope, Exit.void);
+      });
+
+    const running = daemon.requestIfRunning({ op: "list", mode: "pty" }).pipe(
+      Effect.map((response) =>
+        response === undefined || response.type !== "processes" ? [] : response.processes,
+      ),
+      Effect.orElseSucceed((): ReadonlyArray<Daemon.ProcessInfo> => []),
+    );
+
+    const closeThread = (threadId: string) =>
+      Effect.flatMap(running, (processes) =>
+        Effect.forEach(
+          processes.filter((process) => process.group_id === threadId),
+          (process) =>
+            daemon
+              .request({ op: "terminate", id: process.id })
+              .pipe(Effect.ignore, Effect.andThen(forget(process.id))),
+          { discard: true },
+        ),
+      );
+
+    yield* ExtensionPoint.watch(Workspaces.point).pipe(
+      Stream.switchMap(([offer]) =>
+        offer === undefined
+          ? Stream.empty
+          : Stream.unwrap(
+              Effect.map(running, (processes) =>
+                offer.implementation.removed([
+                  ...new Set(processes.map((process) => process.group_id)),
+                ]),
+              ),
+            ),
+      ),
+      Stream.runForEach(closeThread),
+      Effect.provideService(Registry, registry),
+      Effect.forkScoped,
+    );
 
     const yours = (caller: Caller, terminalId: number, attachmentId: string) => {
       const attachment = attachments.get(attachmentId);

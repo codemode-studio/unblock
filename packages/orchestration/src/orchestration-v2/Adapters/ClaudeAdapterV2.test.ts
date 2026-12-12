@@ -493,7 +493,7 @@ describe("ClaudeAdapterV2 MCP query overrides", () => {
 
   it("pre-approves only read-only un tools in a read-only sandbox", () => {
     const threadId = ThreadId.make("thread-claude-mcp-read-only");
-    const mcpSession = mcpSessionFor(threadId);
+    const mcpSession = { ...mcpSessionFor(threadId), readOnlyTools: ["threads_list", "terminal_read"] };
     const overrides = ClaudeAdapterV2.claudeMcpQueryOverrides({
       mcpSession,
       readOnlySandbox: true,
@@ -503,7 +503,8 @@ describe("ClaudeAdapterV2 MCP query overrides", () => {
     assert.deepEqual(overrides, {
       allowedTools: [
         ...ClaudeAdapterV2.CLAUDE_READ_ONLY_ALLOWED_TOOLS,
-        ...ClaudeAdapterV2.CLAUDE_READ_ONLY_UNBLOCK_MCP_ALLOWED_TOOLS,
+        "mcp__un__threads_list",
+        "mcp__un__terminal_read",
       ],
       mcpServers: UNBLOCK_MCP_SERVERS,
     });

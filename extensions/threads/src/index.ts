@@ -23,6 +23,7 @@ import * as ProjectStore from "@unblock/orchestration/orchestration-v2/ProjectSt
 import * as ThreadSearch from "@unblock/orchestration/orchestration-v2/ThreadSearch";
 import * as OrchestrationEventStore from "@unblock/orchestration/persistence/OrchestrationEventStore";
 import {
+  Command,
   Credentials,
   DataDirectory,
   Extension,
@@ -284,6 +285,9 @@ const mcpCredentials = (
               authorizationHeader: `Bearer ${credential.token}`,
               agentDeviceEnvironment,
               browserToolsAvailable: false,
+              readOnlyTools: yield* Command.readOnlyTools.pipe(
+                Effect.provideService(Registry, registry),
+              ),
             },
           };
         }),

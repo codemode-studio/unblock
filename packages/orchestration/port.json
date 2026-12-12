@@ -310,7 +310,7 @@
       "upstream": "apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts",
       "local": "src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts",
       "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282",
-      "patch": "Drops the read-only allowlist case (1 case): it reads upstream's MCP toolkits, which are not in this build. Expects Unblock's own instruction text where upstream's names delegate_task and un_background_wait."
+      "patch": "Drops the read-only allowlist case (1 case): it reads upstream's MCP toolkits, which are not in this build. Expects Unblock's own instruction text where upstream's names delegate_task and un_background_wait. Gives the read-only case a session's readOnlyTools in place of upstream's constant."
     },
     {
       "upstream": "apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.testkit.ts",
@@ -321,7 +321,7 @@
       "upstream": "apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts",
       "local": "src/orchestration-v2/Adapters/ClaudeAdapterV2.ts",
       "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282",
-      "patch": "Drops the un_background_wait and send_to_user blocks and the pull-request linking text from Claude's system prompt: this build serves none of those tools. Adds the MCP session's agentDeviceEnvironment to the environment Claude Code starts with, so its shell commands carry the thread's credential for un."
+      "patch": "Drops the un_background_wait and send_to_user blocks and the pull-request linking text from Claude's system prompt: this build serves none of those tools. Adds the MCP session's agentDeviceEnvironment to the environment Claude Code starts with, so its shell commands carry the thread's credential for un. Pre-approves in a read-only sandbox the session's readOnlyTools, the kernel's tools a read-only caller may run, in place of upstream's list of its own tools."
     },
     {
       "upstream": "apps/server/src/orchestration-v2/Adapters/ClaudeAgentSdkQueryRunner.test.ts",
