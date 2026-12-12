@@ -9,14 +9,19 @@ import {
   type RankedSearchResult,
   scoreQueryMatch,
 } from "@unblock/orchestration-shared/searchRanking";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 
 export const INDEX_MAX_ENTRIES = 25_000;
 export const LIST_MAX_ENTRIES = 2_000;
 export const SEARCH_MAX_LIMIT = 200;
 export const READ_MAX_BYTES = 1024 * 1024;
 const INDEX_FRESH_MS = 30_000;
+const BUILDS_AT_ONCE = 2;
+const WALK_AT_ONCE = 8;
+const WALK_MAX_FOLDERS = 10_000;
 const INDEXES_KEPT = 8;
 const BINARY_SNIFF_BYTES = 8 * 1024;
 const SKIPPED_FOLDERS = new Set([".git", "node_modules"]);
@@ -92,16 +97,10 @@ const realOrNearest = async (path: string): Promise<string> => {
 export const inGitFolder = (path: string) =>
   Effect.promise(async () => (await realOrNearest(path)).split(NodePath.sep).includes(".git"));
 
-interface Index {
-  readonly root: string;
-  readonly builtAt: number;
-  readonly entries: Promise<{
-    readonly entries: ReadonlyArray<Entry>;
-    readonly truncated: boolean;
-  }>;
+interface Built {
+  readonly entries: ReadonlyArray<Entry>;
+  readonly truncated: boolean;
 }
-
-const indexes = new Map<string, Index>();
 
 /** Files Git would track in `root`, ignored ones left out, or null when `root` is not in a repository. */
 const gitFiles = (root: string) =>
@@ -131,80 +130,65 @@ const gitFiles = (root: string) =>
     child.on("close", (code) => resolve(code === 0 || truncated ? { files, truncated } : null));
   });
 
-/** Files under `root` outside a repository, by a walk that follows no symbolic link. */
-interface Listed {
-  readonly files: ReadonlyArray<string>;
-  readonly truncated: boolean;
-}
+/**
+ * Files under `root` outside a repository, by a walk that follows no symbolic link, reads
+ * WALK_AT_ONCE folders at a time and stops after WALK_MAX_FOLDERS.
+ */
+const walkedFiles = (root: string) =>
+  Effect.gen(function* () {
+    const files: Array<string> = [];
+    let level = [""];
+    let visited = 0;
+    while (level.length > 0) {
+      const visiting = level.slice(0, WALK_MAX_FOLDERS - visited);
+      visited += visiting.length;
+      const read = yield* Effect.forEach(
+        visiting,
+        (folder) =>
+          Effect.promise(() =>
+            NodeFS.promises
+              .readdir(NodePath.join(root, folder), { withFileTypes: true })
+              .catch(() => []),
+          ).pipe(Effect.map((children) => ({ folder, children }))),
+        { concurrency: WALK_AT_ONCE },
+      );
+      const next: Array<string> = [];
+      for (const { folder, children } of read) {
+        for (const child of children) {
+          const path = folder === "" ? child.name : `${folder}/${child.name}`;
+          if (child.isDirectory()) {
+            if (!SKIPPED_FOLDERS.has(child.name)) next.push(path);
+          } else if (files.length >= INDEX_MAX_ENTRIES) {
+            return { files, truncated: true };
+          } else {
+            files.push(path);
+          }
+        }
+      }
+      if (visiting.length < level.length) return { files, truncated: true };
+      level = next;
+    }
+    return { files, truncated: false };
+  });
 
-const walkedFiles = async (
-  root: string,
-  folders: ReadonlyArray<string> = [""],
-): Promise<Listed> => {
-  const files: Array<string> = [];
-  const next: Array<string> = [];
-  const levels = await Promise.all(
-    folders.map(async (folder) => ({
-      folder,
-      children: await NodeFS.promises
-        .readdir(NodePath.join(root, folder), { withFileTypes: true })
-        .catch(() => []),
-    })),
-  );
-  for (const { folder, children } of levels) {
-    for (const child of children) {
-      const path = folder === "" ? child.name : `${folder}/${child.name}`;
-      if (child.isDirectory()) {
-        if (!SKIPPED_FOLDERS.has(child.name)) next.push(path);
-      } else if (files.length >= INDEX_MAX_ENTRIES) {
-        return { files, truncated: true };
-      } else {
-        files.push(path);
+const build = (root: string) =>
+  Effect.gen(function* () {
+    const { files, truncated } =
+      (yield* Effect.promise(() => gitFiles(root))) ?? (yield* walkedFiles(root));
+    const folders = new Set<string>();
+    for (const file of files) {
+      for (let slash = file.lastIndexOf("/"); slash > 0; slash = file.lastIndexOf("/", slash - 1)) {
+        const folder = file.slice(0, slash);
+        if (folders.has(folder)) break;
+        folders.add(folder);
       }
     }
-  }
-  if (next.length === 0) return { files, truncated: false };
-  const deeper = await walkedFiles(root, next);
-  const all = [...files, ...deeper.files];
-  return {
-    files: all.slice(0, INDEX_MAX_ENTRIES),
-    truncated: deeper.truncated || all.length > INDEX_MAX_ENTRIES,
-  };
-};
-
-const build = async (root: string) => {
-  const { files, truncated } = (await gitFiles(root)) ?? (await walkedFiles(root));
-  const folders = new Set<string>();
-  for (const file of files) {
-    for (let slash = file.lastIndexOf("/"); slash > 0; slash = file.lastIndexOf("/", slash - 1)) {
-      const folder = file.slice(0, slash);
-      if (folders.has(folder)) break;
-      folders.add(folder);
-    }
-  }
-  const entries: Array<Entry> = [
-    ...[...folders].map((path) => ({ path, kind: "directory" as const })),
-    ...files.map((path) => ({ path, kind: "file" as const })),
-  ];
-  return { entries, truncated };
-};
-
-/**
- * The entries of `root`, read once and kept for INDEX_FRESH_MS, for at most INDEXES_KEPT roots;
- * nothing is read or kept until a search asks.
- */
-const indexOf = (root: string) => {
-  const now = Date.now();
-  for (const [key, index] of indexes) {
-    if (now - index.builtAt >= INDEX_FRESH_MS) indexes.delete(key);
-  }
-  const known = indexes.get(root);
-  if (known !== undefined) return known.entries;
-  const index = { root, builtAt: now, entries: build(root) };
-  indexes.set(root, index);
-  if (indexes.size > INDEXES_KEPT) indexes.delete(indexes.keys().next().value!);
-  return index.entries;
-};
+    const entries: Array<Entry> = [
+      ...[...folders].map((path) => ({ path, kind: "directory" as const })),
+      ...files.map((path) => ({ path, kind: "file" as const })),
+    ];
+    return { entries, truncated } satisfies Built;
+  });
 
 const scoreOf = (entry: Entry, query: string) => {
   if (query === "") return entry.path.split("/").length;
@@ -231,32 +215,69 @@ const scoreOf = (entry: Entry, query: string) => {
   return byName === null ? byPath : byPath === null ? byName : Math.min(byName, byPath);
 };
 
-/** The entries of `root` that best match `query` by name and path, best first. */
-export const search = (input: {
+const ranked = (built: Built, input: SearchInput) => {
+  const query = normalizeSearchQuery(input.query, {
+    trimLeadingPattern: PATH_QUERY_PREFIX_PATTERN,
+  });
+  const best: Array<RankedSearchResult<Entry>> = [];
+  let matched = 0;
+  for (const entry of built.entries) {
+    if (input.kind !== undefined && entry.kind !== input.kind) continue;
+    const score = scoreOf(entry, query);
+    if (score === null) continue;
+    matched += 1;
+    insertRankedSearchResult(best, { item: entry, score, tieBreaker: entry.path }, input.limit);
+  }
+  return {
+    entries: best.map((result) => result.item),
+    truncated: built.truncated || matched > input.limit,
+  };
+};
+
+export interface SearchInput {
   readonly root: string;
   readonly query: string;
   readonly limit: number;
   readonly kind?: EntryKind | undefined;
-}) =>
-  Effect.promise(async () => {
-    const { entries, truncated } = await indexOf(input.root);
-    const query = normalizeSearchQuery(input.query, {
-      trimLeadingPattern: PATH_QUERY_PREFIX_PATTERN,
+}
+
+/**
+ * Searches the entries of a root, read when a search first asks, BUILDS_AT_ONCE roots at a time,
+ * and kept for INDEX_FRESH_MS for at most INDEXES_KEPT roots, all dropped when the scope closes.
+ */
+export const makeIndexes = Effect.gen(function* () {
+  const scope = yield* Effect.scope;
+  const builds = yield* Semaphore.make(BUILDS_AT_ONCE);
+  const indexes = new Map<string, Deferred.Deferred<Built>>();
+  yield* Effect.addFinalizer(() => Effect.sync(() => indexes.clear()));
+
+  const indexOf = (root: string) =>
+    Effect.gen(function* () {
+      const known = indexes.get(root);
+      if (known !== undefined) return yield* Deferred.await(known);
+      const index = yield* Deferred.make<Built>();
+      indexes.set(root, index);
+      if (indexes.size > INDEXES_KEPT) indexes.delete(indexes.keys().next().value!);
+      yield* builds.withPermit(build(root)).pipe(
+        Effect.exit,
+        Effect.flatMap((exit) => Deferred.done(index, exit)),
+        Effect.andThen(Effect.sleep(INDEX_FRESH_MS)),
+        Effect.onInterrupt(() => Deferred.interrupt(index)),
+        Effect.ensuring(
+          Effect.sync(() => {
+            if (indexes.get(root) === index) indexes.delete(root);
+          }),
+        ),
+        Effect.forkIn(scope),
+      );
+      return yield* Deferred.await(index);
     });
-    const ranked: Array<RankedSearchResult<Entry>> = [];
-    let matched = 0;
-    for (const entry of entries) {
-      if (input.kind !== undefined && entry.kind !== input.kind) continue;
-      const score = scoreOf(entry, query);
-      if (score === null) continue;
-      matched += 1;
-      insertRankedSearchResult(ranked, { item: entry, score, tieBreaker: entry.path }, input.limit);
-    }
-    return {
-      entries: ranked.map((result) => result.item),
-      truncated: truncated || matched > input.limit,
-    };
-  });
+
+  const search = (input: SearchInput) =>
+    Effect.map(indexOf(input.root), (built) => ranked(built, input));
+
+  return { search };
+});
 
 /** Which of `paths`, relative to `root`, Git ignores; none outside a repository. */
 const ignoredOf = (root: string, paths: ReadonlyArray<string>) =>

@@ -285,6 +285,7 @@ const named = (projectId: ProjectId, title: string | undefined) =>
 
 export default Extension.make({
   activate: Effect.gen(function* () {
+    const indexes = yield* Files.makeIndexes;
     yield* Command.handle(List, ({ archived = false }) =>
       Effect.gen(function* () {
         const all = yield* (yield* store).list.pipe(Effect.mapError(explain));
@@ -371,7 +372,7 @@ export default Extension.make({
     yield* Command.handle(SearchEntries, ({ cwd, query, limit = 50, kind }, caller) =>
       Effect.gen(function* () {
         const root = yield* rootFor(cwd, caller, "read");
-        return yield* Files.search({ root, query, limit, kind });
+        return yield* indexes.search({ root, query, limit, kind });
       }),
     );
 

@@ -345,6 +345,21 @@ describe("a project's files", () => {
     },
   );
 
+  it("stops walking a folder outside a repository after 10,000 folders", SLOW, async () => {
+    const root = at("configs-wide");
+    for (let index = 0; index <= 10_000; index += 1) {
+      NodeFS.mkdirSync(NodePath.join(root, `folder-${index}`), { recursive: true });
+    }
+    NodeFS.writeFileSync(NodePath.join(root, "notes.md"), "# notes\n");
+    const found = await kernel.run(
+      Effect.gen(function* () {
+        yield* invoke("projects.add", { folder: root });
+        return yield* invoke<Entries>("projects.searchEntries", { cwd: root, query: "notes" });
+      }),
+    );
+    expect(found).toEqual({ entries: [{ path: "notes.md", kind: "file" }], truncated: true });
+  });
+
   it("keeps every path inside its folder, through .. or a symbolic link", SLOW, async () => {
     const root = repository(at("vorea-escape"), { "inside.txt": "in\n" });
     const outside = at("outside");

@@ -1483,9 +1483,11 @@ A project is a folder on a machine that threads work in. It follows T3 Code.
 - **A project's files.** `projects.listEntries`, `searchEntries`, `readFile`
   and `writeFile` take a folder (`cwd`) and a path inside it, which may not
   lead out of it through `..` or a symbolic link. Search ranks by name and
-  path over an index of what Git does not ignore (a walk outside a
-  repository), built when a search asks, capped at 25,000 entries and kept
-  30 seconds for at most 8 folders; a read gives up to 1 MiB of text, or a
+  path over an index of what Git does not ignore (outside a repository, a
+  walk of at most 10,000 folders, 8 read at a time), built when a search
+  asks, two at a time while others wait, capped at 25,000 entries, and kept
+  for at most 8 folders until 30 seconds after it was built or the extension
+  unloads, whichever comes first; a read gives up to 1 MiB of text, or a
   binary file's size. They decide the folder by git's rule
   (`Folders.reachable`), held tighter where `threads` says: a thread's agent
   to its own thread's folder, work from a link below full access to the
