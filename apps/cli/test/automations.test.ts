@@ -474,6 +474,11 @@ describe("automations", () => {
             second,
             admin: yield* refused({ kind: "command", command: "extensions.create", input: {} }),
             tooLow: yield* refused({ kind: "command", command: "git.fetch", input: {} }),
+            bigInput: yield* refused({
+              kind: "command",
+              command: "scripted.echo",
+              input: { say: "x".repeat(16_384) },
+            }),
             notMarked: yield* refused({ kind: "command", command: "projects.add", input: {} }),
             otherMachine: yield* refused(
               { kind: "command", command: "machines.call", input: {} },
@@ -536,6 +541,9 @@ describe("automations", () => {
         ),
         tooLow: createFailed(
           "git.fetch needs the auto-accept-edits level, and this automation works at approval-required.",
+        ),
+        bigInput: createFailed(
+          "A command action's input can be at most 16384 bytes of JSON, and this one is 16394. Every reader of the automation gets it.",
         ),
         notMarked: notForAutomations("projects.add"),
         otherMachine: notForAutomations("machines.call"),

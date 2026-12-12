@@ -253,6 +253,12 @@ export const register = Effect.fnUntraced(function* (options: {
         byAgent: automation.byAgent,
       });
       if (refused !== undefined) return yield* refuse(refused);
+      const inputBytes = new TextEncoder().encode(JSON.stringify(action.input)).length;
+      if (inputBytes > Engine.MAX_DATA_BYTES) {
+        return yield* refuse(
+          `A command action's input can be at most ${Engine.MAX_DATA_BYTES} bytes of JSON, and this one is ${inputBytes}. Every reader of the automation gets it.`,
+        );
+      }
       if (action.dataField !== undefined && action.dataField in action.input) {
         return yield* refuse(
           `The input already has a field ${action.dataField}; dataField must name one the trigger's data can fill.`,
