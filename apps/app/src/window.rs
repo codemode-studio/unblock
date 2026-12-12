@@ -51,10 +51,6 @@ impl Window {
         true
     }
 
-    pub(crate) fn dismiss_preview(&mut self) {
-        self.hover = Hover::default();
-    }
-
     pub(crate) fn scroll_origin(&mut self, y: f32, tx: &mut rune::Tx) {
         if self
             .hover
@@ -64,10 +60,10 @@ impl Window {
         {
             return tx.live_only();
         }
-        self.scrolling(tx);
+        self.reset_hover_delay(tx);
     }
 
-    pub(crate) fn scrolling(&mut self, tx: &mut rune::Tx) {
+    pub(crate) fn reset_hover_delay(&mut self, tx: &mut rune::Tx) {
         if self.hover.shown.take().is_some() {
             tx.instant();
         } else {
@@ -212,6 +208,7 @@ fn view(state: &Window, cx: &mut Cx<Window>) -> El {
         .w_full()
         .h_full()
         .child(window)
+        .on_any_press(|window: &mut Window, _, _, tx| window.reset_hover_delay(tx))
         .instant_changes();
     if let Some(id) = &state.hover.shown {
         root = root.child(memo(

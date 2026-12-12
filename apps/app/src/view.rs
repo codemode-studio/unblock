@@ -69,8 +69,7 @@ fn fold() -> HostNode {
             && let Some(button) = children.pop()
         {
             children.push(button.press_on_down().chain_on_press(
-                move |window: &mut Window, tx: &mut rune::Tx| {
-                    window.dismiss_preview();
+                move |_: &mut Window, tx: &mut rune::Tx| {
                     tx.animated();
                     tx.keep_on_screen(key.clone());
                 },
@@ -165,7 +164,7 @@ fn hover_intent() -> HostNode {
         };
         Ok(child
             .on_wheel(|window: &mut Window, _, tx| {
-                window.scrolling(tx);
+                window.reset_hover_delay(tx);
                 tx.release_wheel_owner();
                 true
             })
