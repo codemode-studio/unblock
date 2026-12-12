@@ -7,7 +7,7 @@ import * as Fiber from "effect/Fiber";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 
 import { connect } from "./httpMcp.ts";
-import { invoke, repository, scripted, start, why } from "./scriptedKernel.ts";
+import { gitIn, invoke, repository, scripted, start, why } from "./scriptedKernel.ts";
 
 const SLOW = { timeout: 120_000 };
 
@@ -322,16 +322,31 @@ describe("delegation", () => {
             isolation: "worktree",
           });
           const child = yield* nextTurn;
-          const childFolderExisted = child.cwd !== null && NodeFS.existsSync(child.cwd);
+          const childAgent = yield* agentOf(child);
+          const subtask = yield* childAgent.json<Task>("threads_delegate", {
+            task: "Try it another way",
+            isolation: "worktree",
+          });
+          const grandchild = yield* nextTurn;
+          const folders = [child.cwd, grandchild.cwd].flatMap((cwd) => (cwd === null ? [] : [cwd]));
+          const foldersExisted = folders.map((cwd) => NodeFS.existsSync(cwd));
+          for (const cwd of folders) NodeFS.writeFileSync(NodePath.join(cwd, "draft.md"), "wip");
+          const refused = yield* why(invoke("threads.delete", { threadId: parentId }));
           const deleted = yield* invoke<{ worktree: { removed: boolean } | null }>(
             "threads.delete",
             { threadId: parentId, discardChanges: true },
           );
           const childGone = yield* why(invoke("threads.read", { threadId: task.childThreadId }));
           return {
-            separate: child.cwd !== turn.cwd,
-            childFolderExisted,
-            childFolderRemoved: child.cwd !== null && !NodeFS.existsSync(child.cwd),
+            separate: new Set([turn.cwd, child.cwd, grandchild.cwd]).size === 3,
+            foldersExisted,
+            refusedNames: [task.childThreadId, subtask.childThreadId].map((id) =>
+              refused.includes(id),
+            ),
+            foldersRemoved: folders.map((cwd) => !NodeFS.existsSync(cwd)),
+            branchesLeft: gitIn(folder(), "for-each-ref", "--format=%(refname)", "refs/heads/un")
+              .split("\n")
+              .filter(Boolean),
             parentWorktreeRemoved: deleted.worktree?.removed,
             childGone,
             childThreadId: task.childThreadId,
@@ -341,8 +356,10 @@ describe("delegation", () => {
       expect(result).toEqual({
         ...result,
         separate: true,
-        childFolderExisted: true,
-        childFolderRemoved: true,
+        foldersExisted: [true, true],
+        refusedNames: [true, true],
+        foldersRemoved: [true, true],
+        branchesLeft: [],
         parentWorktreeRemoved: true,
         childGone: `threads.read failed: There is no thread ${result.childThreadId}.`,
       });

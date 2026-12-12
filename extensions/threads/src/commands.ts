@@ -806,37 +806,48 @@ export const register = Effect.fnUntraced(function* (
       return true;
     });
   /**
-   * The worktrees of their own that the tasks a thread delegated work in, planned for removal
-   * with the thread, so their loss is checked before anything is touched.
+   * The worktrees of their own that the tasks a thread delegated work in, and their tasks in
+   * turn, planned for removal with the thread, so each one's loss is checked before anything is
+   * touched.
    */
   const delegatedWorktrees = (
     thread: { readonly id: ThreadId; readonly worktreePath: string | null },
     discardChanges: boolean,
   ) =>
     Effect.gen(function* () {
-      const children = yield* threads
-        .listAppOwnedChildThreadIds(thread.id)
-        .pipe(Effect.mapError(failure));
       const planned: Array<{
         readonly child: OrchestrationV2AppThread;
         readonly plan: ThreadWorkspaces.PlannedRemoval;
       }> = [];
-      for (const childId of children) {
-        const child = yield* threadRecord(childId);
-        if (
-          child.deletedAt !== null ||
-          child.worktreePath === null ||
-          child.worktreePath === thread.worktreePath ||
-          !(yield* workspaces.ownsWorktree(child))
-        ) {
-          continue;
+      const losses: Array<string> = [];
+      const seen = new Set<string>([thread.id]);
+      const folders = new Set(thread.worktreePath === null ? [] : [thread.worktreePath]);
+      let parents: ReadonlyArray<ThreadId> = [thread.id];
+      while (parents.length > 0) {
+        const children = yield* Effect.forEach(parents, (parentId) =>
+          threads.listAppOwnedChildThreadIds(parentId).pipe(Effect.mapError(failure)),
+        );
+        parents = children.flat().filter((childId) => !seen.has(childId));
+        for (const childId of parents) {
+          seen.add(childId);
+          const child = yield* threadRecord(childId);
+          if (
+            child.deletedAt !== null ||
+            child.worktreePath === null ||
+            folders.has(child.worktreePath) ||
+            !(yield* workspaces.ownsWorktree(child))
+          ) {
+            continue;
+          }
+          folders.add(child.worktreePath);
+          const plan = yield* workspaces
+            .planRemoval({ threadId: childId, discardChanges })
+            .pipe(Effect.result);
+          if (plan._tag === "Success") planned.push({ child, plan: plan.success });
+          else losses.push(plan.failure.message);
         }
-        const plan = yield* workspaces
-          .planRemoval({ threadId: childId, discardChanges })
-          .pipe(Effect.mapError(explain));
-        planned.push({ child, plan });
       }
-      return planned;
+      return { planned, losses };
     });
   /** Stopping a thread stops the tasks it delegated, and theirs, as upstream's Stop does. */
   const stopTasks = (threadId: ThreadId, reason: string | undefined) =>
@@ -1379,25 +1390,38 @@ export const register = Effect.fnUntraced(function* (
               }),
         ),
       );
-      const owned = (yield* workspaces.ownsWorktree(thread)) ? yield* planRemoval : null;
-      const tasksOwnWorktrees = yield* delegatedWorktrees(thread, discardChanges);
+      const owned = (yield* workspaces.ownsWorktree(thread))
+        ? yield* planRemoval.pipe(Effect.result)
+        : null;
+      const { planned: tasksOwnWorktrees, losses } = yield* delegatedWorktrees(
+        thread,
+        discardChanges,
+      );
+      const ownLoss = owned?._tag === "Failure" ? [owned.failure.message] : [];
+      if (ownLoss.length + losses.length > 0) {
+        return yield* refuse([...ownLoss, ...losses].join(" "));
+      }
       yield* stopTasks(threadId, "Its parent was deleted.");
       yield* Effect.forEach(tasksOwnWorktrees, ({ child }) => stopRuns(child), {
         concurrency: "unbounded",
         discard: true,
       });
       const stopped =
-        owned === null
+        owned?._tag !== "Success"
           ? []
           : yield* Effect.forEach(
-              owned.family,
+              owned.success.family,
               (member) =>
                 member === threadId
                   ? stopRuns(thread)
                   : Effect.flatMap(threadRecord(member), stopRuns),
               { concurrency: "unbounded" },
             );
-      const plan = stopped.includes(true) ? yield* planRemoval : owned;
+      const plan = stopped.includes(true)
+        ? yield* planRemoval
+        : owned?._tag === "Success"
+          ? owned.success
+          : null;
       const checkpoints =
         plan === null ? yield* workspaces.checkpoints(threadId) : plan.checkpoints;
       const { sequence } = yield* dispatch({
