@@ -339,6 +339,7 @@ describe("delegation", () => {
           const childGone = yield* why(invoke("threads.read", { threadId: task.childThreadId }));
           return {
             separate: new Set([turn.cwd, child.cwd, grandchild.cwd]).size === 3,
+            idsKeepTheirLength: subtask.childThreadId.length === task.childThreadId.length,
             foldersExisted,
             refusedNames: [task.childThreadId, subtask.childThreadId].map((id) =>
               refused.includes(id),
@@ -356,6 +357,7 @@ describe("delegation", () => {
       expect(result).toEqual({
         ...result,
         separate: true,
+        idsKeepTheirLength: true,
         foldersExisted: [true, true],
         refusedNames: [true, true],
         foldersRemoved: [true, true],

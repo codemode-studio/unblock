@@ -4,6 +4,8 @@
 // machine only; the caller's checks, the target agent and the child's worktree are the host's.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
+import * as NodeCrypto from "node:crypto";
+
 import {
   CommandId,
   type ModelSelection,
@@ -231,9 +233,16 @@ export interface TaskRequest {
   readonly timeoutMs?: number | undefined;
 }
 
+/** A command id of the same length at any depth: a task's own thread id is derived from it. */
 const commandIdFor = (parentThreadId: ThreadId, requestKey: string, operation: string) =>
   CommandId.make(
-    ["command", "delegate", parentThreadId, operation, requestKey]
+    [
+      "command",
+      "delegate",
+      NodeCrypto.createHash("sha256").update(parentThreadId).digest("base64url").slice(0, 22),
+      operation,
+      requestKey,
+    ]
       .map(encodeURIComponent)
       .join(":"),
   );
