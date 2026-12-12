@@ -799,7 +799,7 @@ export default Extension.make({
     ).toBe(activeBefore);
   });
 
-  it("ties a thread to its branch's pull request, shows its state and settles it once it merges", async () => {
+  it("ties a thread to its branch's pull request, shows its state and settles it once merged here", async () => {
     const repository = github.repository("donnes-personal", "bot-box-settle");
     const work = await checkout(kernel, "donnes-personal", "bot-box-settle");
     type Row = {
@@ -848,9 +848,13 @@ export default Extension.make({
         };
 
         const second = yield* turn();
-        pull.state = "MERGED";
-        pull.updatedAt = new Date().toISOString();
         yield* invoke("scripted.complete", { turn: second.turn });
+        yield* invoke("threads.wait", { threadId: created.threadId, timeoutSeconds: 60 });
+        yield* invoke("source-control.merge", {
+          folder: work,
+          number: pull.number,
+          expectedHeadSha: pull.headSha,
+        });
         const settled = yield* rowWhere((row) => row.section === "settled");
         return { pull: pull.number, linked, read, settled };
       }),
@@ -866,6 +870,151 @@ export default Extension.make({
       pullRequest: { number: result.pull, state: "open" },
     });
     expect(result.settled.pullRequest).toMatchObject({ number: result.pull, state: "merged" });
+  });
+
+  it("merges a pull request only at the head it was read at, as the repository's account", async () => {
+    const repository = github.repository("donnes-work", "vorea-merge", {
+      members: ["donnes-work"],
+    });
+    const pull = github.pull(repository, {
+      title: "Draw tiles",
+      head: "tiles",
+      author: "donnes-work",
+    });
+    const work = await checkout(kernel, "donnes-work", "vorea-merge");
+    const target = { folder: work, number: pull.number };
+    const agent = { who: "agent", thread: "thread-merge" } as const;
+
+    const unseen = await kernel.run(
+      refusal("source-control.merge", { ...target, expectedHeadSha: pull.headSha }),
+    );
+    await kernel.run(
+      invoke("source-control.chooseAccount", {
+        host: "github.com",
+        login: "donnes-work",
+        folder: work,
+      }),
+    );
+    const belowAuto = await kernel.run(
+      refusal(
+        "source-control.merge",
+        { ...target, expectedHeadSha: pull.headSha },
+        { ...agent, level: "auto-accept-edits" },
+      ),
+    );
+    const moved = await kernel.run(
+      refusal("source-control.merge", { ...target, expectedHeadSha: "2".repeat(40) }),
+    );
+    const mergesBefore = github.merges.length;
+    const merged = await kernel.run(
+      invoke(
+        "source-control.merge",
+        { ...target, expectedHeadSha: pull.headSha, method: "squash" },
+        { ...agent, level: "auto" },
+      ),
+    );
+    await kernel.run(
+      invoke("source-control.chooseAccount", { host: "github.com", login: null, folder: work }),
+    );
+
+    expect(unseen).toContain("the credential cannot see it");
+    expect(belowAuto).toContain("needs the auto level");
+    expect(moved).toContain("Head branch was modified");
+    expect(merged).toEqual({ number: pull.number, state: "merged" });
+    expect(github.merges.slice(mergesBefore)).toEqual([
+      { number: pull.number, method: "SQUASH", by: "donnes-work" },
+    ]);
+  });
+
+  it("replies to and resolves a review thread, and re-runs a failing check", async () => {
+    const repository = github.repository("donnes-personal", "monodrive-review");
+    const pull = github.pull(repository, {
+      title: "Batch uploads",
+      head: "batch",
+      author: "donnes-personal",
+      checks: [{ name: "test", status: "COMPLETED", conclusion: "FAILURE", job: 71 }],
+      threads: [
+        {
+          id: "T_review",
+          path: "src/upload.ts",
+          line: 3,
+          resolved: false,
+          comments: [{ id: "C_review", author: "donnes-work", body: "Batch by size." }],
+        },
+      ],
+    });
+    const work = await checkout(kernel, "donnes-personal", "monodrive-review");
+    const target = { folder: work, number: pull.number };
+    const agent = { who: "agent", thread: "thread-review", level: "auto-accept-edits" } as const;
+
+    const belowAuto = await kernel.run(
+      refusal("source-control.respond", { ...target, body: "Done." }, agent),
+    );
+    const nothing = await kernel.run(refusal("source-control.respond", target));
+    const answered = await kernel.run(
+      invoke("source-control.respond", {
+        ...target,
+        reviewThreadId: "T_review",
+        body: "Batched by size now.",
+        resolved: true,
+      }),
+    );
+    const rerun = await kernel.run(invoke("source-control.rerunChecks", target));
+    const rerunBelowAuto = await kernel.run(refusal("source-control.rerunChecks", target, agent));
+
+    expect(belowAuto).toContain("needs the auto level");
+    expect(nothing).toContain("Pass body, or reviewThreadId with resolved.");
+    expect(answered).toEqual({ replied: true, resolved: true });
+    expect(pull.threads[0]).toMatchObject({
+      resolved: true,
+      comments: [
+        { body: "Batch by size." },
+        { body: "Batched by size now.", author: "donnes-personal" },
+      ],
+    });
+    expect(rerun).toEqual([{ name: "test", rerun: true, detail: null }]);
+    expect(github.reruns).toContainEqual({ job: 71, by: "donnes-personal" });
+    expect(pull.checks[0]).toMatchObject({ status: "QUEUED", conclusion: null });
+    expect(rerunBelowAuto).toContain("needs the auto level");
+  });
+
+  it("checks a pull request out for a person, and for an agent only in its own thread's folder", async () => {
+    const repository = github.repository("donnes-personal", "fsearch-checkout");
+    const work = await checkout(kernel, "donnes-personal", "fsearch-checkout");
+    const bare = NodePath.join(NodePath.dirname(work), "fsearch-checkout.git");
+    git(work, "switch", "-c", "skip-hidden");
+    NodeFS.writeFileSync(NodePath.join(work, "walk.ts"), "export const hidden = false;\n");
+    git(work, "add", "walk.ts");
+    git(work, "commit", "-m", "Skip hidden folders");
+    git(work, "switch", "main");
+    git(NodePath.dirname(work), "clone", "--bare", "--quiet", work, bare);
+    git(work, "branch", "-D", "skip-hidden");
+    git(
+      work,
+      "config",
+      `url.${bare}.insteadOf`,
+      "https://github.com/donnes-personal/fsearch-checkout.git",
+    );
+    const pull = github.pull(repository, {
+      title: "Skip hidden folders",
+      head: "skip-hidden",
+      author: "donnes-personal",
+    });
+    const target = { folder: work, number: pull.number };
+
+    const others = await kernel.run(
+      refusal("source-control.checkout", target, {
+        who: "agent",
+        thread: "thread-checkout",
+        level: "auto",
+      }),
+    );
+    const checkedOut = await kernel.run(invoke("source-control.checkout", target));
+
+    expect(others).toContain("only in the folder its own thread works in");
+    expect(checkedOut).toEqual({ branch: "skip-hidden" });
+    expect(git(work, "rev-parse", "--abbrev-ref", "HEAD")).toBe("skip-hidden");
+    expect(NodeFS.existsSync(NodePath.join(work, "walk.ts"))).toBe(true);
   });
 
   it("never writes a token to the home or the debug log", async () => {

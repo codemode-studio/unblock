@@ -10,8 +10,8 @@ import * as NodeHttp from "node:http";
 
 export interface FakeCheck {
   readonly name: string;
-  readonly status: "QUEUED" | "IN_PROGRESS" | "COMPLETED";
-  readonly conclusion: "SUCCESS" | "FAILURE" | "CANCELLED" | null;
+  status: "QUEUED" | "IN_PROGRESS" | "COMPLETED";
+  conclusion: "SUCCESS" | "FAILURE" | "CANCELLED" | null;
   readonly job: number;
   readonly log?: string;
 }
@@ -27,8 +27,8 @@ export interface FakeThread {
   readonly id: string;
   readonly path: string;
   readonly line: number;
-  readonly resolved: boolean;
-  readonly comments: ReadonlyArray<{
+  resolved: boolean;
+  comments: ReadonlyArray<{
     readonly id: string;
     readonly author: string;
     readonly body: string;
@@ -296,6 +296,8 @@ const merge = (into: Node, from: Node) => {
 
 const TYPENAME = "__typename";
 
+const inputOf = (args: Node) => (isNode(args.input) ? args.input : {});
+
 const matches = (node: Node, on: string | null) =>
   on === null || !CONCRETE.has(on) || node[TYPENAME] === on;
 
@@ -393,6 +395,8 @@ export const makeFakeGitHub = async () => {
   const repositories = new Map<string, FakeRepository>();
   const requests: Array<FakeRequest> = [];
   const viewers = new Map<string, string>();
+  const merges: Array<{ number: number; method: string; by: string }> = [];
+  const reruns: Array<{ job: number; by: string }> = [];
   let nextNumber = 1;
 
   const repositoryOf = (owner: unknown, name: unknown, viewer: string) => {
@@ -429,6 +433,7 @@ export const makeFakeGitHub = async () => {
     isDraft: pull.isDraft,
     mergeable: "MERGEABLE",
     mergeStateStatus: "CLEAN",
+    isMergeQueueEnabled: false,
     reviewDecision: pull.reviews.some((review) => review.state === "CHANGES_REQUESTED")
       ? "CHANGES_REQUESTED"
       : pull.reviews.some((review) => review.state === "APPROVED")
@@ -537,6 +542,66 @@ export const makeFakeGitHub = async () => {
     ),
   });
 
+  /** The pull request a GraphQL node id names, among those `viewer` can see. */
+  const pullById = (id: unknown, viewer: string) => {
+    for (const repository of repositories.values()) {
+      if (repositoryOf(repository.owner, repository.name, viewer) === undefined) continue;
+      for (const pull of repository.pulls) {
+        if (`PR_${repository.name}_${pull.number}` === id) return { repository, pull };
+      }
+    }
+    return undefined;
+  };
+  const threadById = (id: unknown, viewer: string) => {
+    for (const repository of repositories.values()) {
+      if (repositoryOf(repository.owner, repository.name, viewer) === undefined) continue;
+      for (const pull of repository.pulls) {
+        const thread = pull.threads.find((each) => each.id === id);
+        if (thread !== undefined) return { pull, thread };
+      }
+    }
+    return undefined;
+  };
+  const mutations = (viewer: string) => ({
+    mergePullRequest: (args: Node) => {
+      const input = inputOf(args);
+      const found = pullById(input.pullRequestId, viewer);
+      if (found === undefined) throw new Error("Could not resolve to a PullRequest.");
+      if (found.pull.state !== "OPEN") throw new Error("Pull request is not open.");
+      if (
+        typeof input.expectedHeadOid === "string" &&
+        input.expectedHeadOid !== found.pull.headSha
+      ) {
+        throw new Error("Head branch was modified. Review and try the merge again.");
+      }
+      found.pull.state = "MERGED";
+      found.pull.updatedAt = new Date().toISOString();
+      merges.push({ number: found.pull.number, method: String(input.mergeMethod), by: viewer });
+      return { pullRequest: pullNode(found.repository, found.pull, viewer) };
+    },
+    addPullRequestReviewThreadReply: (args: Node) => {
+      const input = inputOf(args);
+      const found = threadById(input.pullRequestReviewThreadId, viewer);
+      if (found === undefined) throw new Error("Could not resolve to a PullRequestReviewThread.");
+      const comment = { id: `C_reply_${nextNumber++}`, author: viewer, body: String(input.body) };
+      found.thread.comments = [...found.thread.comments, comment];
+      found.pull.updatedAt = new Date().toISOString();
+      return { comment: { id: comment.id } };
+    },
+    resolveReviewThread: (args: Node) => {
+      const found = threadById(inputOf(args).threadId, viewer);
+      if (found === undefined) throw new Error("Could not resolve to a PullRequestReviewThread.");
+      found.thread.resolved = true;
+      return { thread: { isResolved: true } };
+    },
+    unresolveReviewThread: (args: Node) => {
+      const found = threadById(inputOf(args).threadId, viewer);
+      if (found === undefined) throw new Error("Could not resolve to a PullRequestReviewThread.");
+      found.thread.resolved = false;
+      return { thread: { isResolved: false } };
+    },
+  });
+
   const search = (viewer: string, { q, first }: Node) => {
     const terms = String(q ?? "").split(/\s+/);
     const [owner, name] = (terms.find((term) => term.startsWith("repo:")) ?? "repo:")
@@ -562,7 +627,22 @@ export const makeFakeGitHub = async () => {
   };
 
   const root = (viewer: string) => ({
+    ...mutations(viewer),
     viewer: user(viewer),
+    node: ({ id }: Node) => {
+      const pull = pullById(id, viewer);
+      if (pull !== undefined) return pullNode(pull.repository, pull.pull, viewer);
+      const thread = threadById(id, viewer);
+      if (thread === undefined) return null;
+      const repository = [...repositories.values()].find((each) =>
+        each.pulls.includes(thread.pull),
+      );
+      return {
+        __typename: "PullRequestReviewThread",
+        id: thread.thread.id,
+        pullRequest: { id: `PR_${repository?.name}_${thread.pull.number}` },
+      };
+    },
     search: (args: Node) => search(viewer, args),
     rateLimit: { remaining: 4_999, limit: 5_000, resetAt: "2099-01-01T00:00:00Z", cost: 1 },
     repository: ({ owner, name }: Node) => {
@@ -665,6 +745,22 @@ export const makeFakeGitHub = async () => {
     if (method === "GET" && below === "/actions/runs") {
       return json(response, 200, { total_count: 0, workflow_runs: [] });
     }
+    const job = /^\/actions\/jobs\/(\d+)(\/rerun)?$/.exec(below);
+    if (job !== null) {
+      const check = repository.pulls
+        .flatMap((pull) => pull.checks)
+        .find((each) => String(each.job) === job[1]);
+      if (check === undefined) return json(response, 404, { message: "Not Found" });
+      if (method === "GET" && job[2] === undefined) {
+        return json(response, 200, { id: check.job, run_id: check.job });
+      }
+      if (method === "POST" && job[2] !== undefined) {
+        check.status = "QUEUED";
+        check.conclusion = null;
+        reruns.push({ job: check.job, by: viewer });
+        return json(response, 201, {});
+      }
+    }
     const logs = /^\/actions\/jobs\/(\d+)\/logs$/.exec(below);
     if (method === "GET" && logs !== null) {
       const check = repository.pulls
@@ -700,8 +796,15 @@ export const makeFakeGitHub = async () => {
         if (viewer === undefined) return json(response, 401, { message: "Bad credentials" });
         const select = execute(document, isNode(body.variables) ? body.variables : {});
         const data: Node = {};
-        for (const operation of document.operations)
-          merge(data, select(root(viewer), operation.selections));
+        try {
+          for (const operation of document.operations)
+            merge(data, select(root(viewer), operation.selections));
+        } catch (error) {
+          return json(response, 200, {
+            data: null,
+            errors: [{ message: error instanceof Error ? error.message : String(error) }],
+          });
+        }
         return json(response, 200, { data });
       }
       requests.push({ method, path, token, operations: [] });
@@ -741,6 +844,10 @@ export const makeFakeGitHub = async () => {
   return {
     url: `http://127.0.0.1:${port}`,
     requests,
+    /** The merges GitHub made, with the method and the login that asked. */
+    merges,
+    /** The check jobs re-run, with the login that asked. */
+    reruns,
     /** Requests to the log storage GitHub redirects a check's log to, on another origin. */
     storageRequests,
     /** Makes GitHub accept `token` as `login`'s. */

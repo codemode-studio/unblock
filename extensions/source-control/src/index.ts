@@ -2,8 +2,12 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs/promises";
 import * as NodePath from "node:path";
 
-import type { Caller } from "@unblock/contracts/caller";
-import { PullRequestListState, TrimmedNonEmptyString } from "@unblock/orchestration-contracts";
+import { approvesShell, type Caller } from "@unblock/contracts/caller";
+import {
+  PullRequestListState,
+  PullRequestMergeMethod,
+  TrimmedNonEmptyString,
+} from "@unblock/orchestration-contracts";
 import { sourceControlDefinitions } from "@unblock/orchestration/sourceControl/sourceControlDefinitions";
 import type {
   ProviderChangeRequestDetail,
@@ -183,6 +187,70 @@ const CheckLogs = Command.make("source-control.checkLogs", {
       detail: Schema.NullOr(Schema.String),
     }),
   ),
+});
+
+const Merge = Command.make("source-control.merge", {
+  title: "Merge a pull request",
+  description:
+    "Merges a pull request, default the checked-out branch's, only while its head is still expectedHeadSha (headSha in source-control.read).",
+  access: "destructive",
+  expose: agents,
+  input: Schema.Struct({
+    folder: Folder,
+    number: Schema.optional(Number),
+    expectedHeadSha: TrimmedNonEmptyString,
+    method: Schema.optional(PullRequestMergeMethod),
+  }),
+  output: Schema.Struct({
+    number: Schema.Int,
+    state: Schema.NullOr(Schema.Literals(["open", "closed", "merged"])),
+    note: Schema.optional(Schema.String),
+  }),
+});
+
+const Respond = Command.make("source-control.respond", {
+  title: "Answer on a pull request",
+  description:
+    "Replies to a review thread, resolves or reopens it with resolved, or without reviewThreadId comments on the pull request.",
+  access: "destructive",
+  expose: agents,
+  input: Schema.Struct({
+    folder: Folder,
+    number: Schema.optional(Number),
+    reviewThreadId: Schema.optional(TrimmedNonEmptyString),
+    body: Schema.optional(TrimmedNonEmptyString),
+    resolved: Schema.optional(Schema.Boolean),
+  }),
+  output: Schema.Struct({ replied: Schema.Boolean, resolved: Schema.NullOr(Schema.Boolean) }),
+});
+
+const RerunChecks = Command.make("source-control.rerunChecks", {
+  title: "Re-run checks",
+  description: "Re-runs a pull request's failing checks, or one named check.",
+  access: "destructive",
+  expose: agents,
+  input: Schema.Struct({
+    folder: Folder,
+    number: Schema.optional(Number),
+    check: Schema.optional(TrimmedNonEmptyString),
+  }),
+  output: Schema.Array(
+    Schema.Struct({
+      name: Schema.String,
+      rerun: Schema.Boolean,
+      detail: Schema.NullOr(Schema.String),
+    }),
+  ),
+});
+
+const Checkout = Command.make("source-control.checkout", {
+  title: "Check out a pull request",
+  description:
+    "Checks a pull request's branch out in folder, a thread's worktree or a project folder, fetching it from its repository.",
+  access: "destructive",
+  expose: agents,
+  input: Schema.Struct({ folder: Folder, number: Number }),
+  output: Schema.Struct({ branch: Schema.String }),
 });
 
 const Refresh = Command.make("source-control.refresh", {
@@ -901,6 +969,159 @@ export default Extension.make({
           ),
           tailLines: lines ?? 200,
         }).pipe(Effect.mapError(explain));
+      }),
+    );
+
+    /** Reads a pull request after acting on it, and tells threads linked to it that it changed. */
+    const acted = (repository: Repository, number: number) =>
+      repository.connection.pullRequests.getChangeRequest({ ...ref(repository), number }).pipe(
+        Effect.flatMap((read) => remember(repository, read)),
+        Effect.map(Option.some),
+        Effect.catchCause((cause) =>
+          Effect.logDebug("Could not read a pull request again after acting on it", cause).pipe(
+            Effect.as(Option.none<PullRequests.PullRequest>()),
+          ),
+        ),
+        Effect.tap(() =>
+          PubSub.publish(changes, {
+            host: repository.host,
+            repository: repository.repository,
+            number,
+          }),
+        ),
+        Effect.map(Option.getOrUndefined),
+      );
+
+    /** Refuses an agent unless the checkout is the one its own thread runs in. */
+    const refuseOthersCheckout = (caller: Caller, root: string, what: string) =>
+      Effect.gen(function* () {
+        if (!ownsWork(caller)) return;
+        const running = yield* (yield* checkouts).running(root);
+        if (caller.thread === undefined || !running.includes(caller.thread)) {
+          return yield* new Command.Failure({
+            reason: `An agent may ${what} only in the folder its own thread works in. Ask a person to do this one.`,
+          });
+        }
+      });
+
+    yield* Command.handle(Merge, ({ folder, number, expectedHeadSha, method }, caller) =>
+      Effect.gen(function* () {
+        const repository = yield* repositoryAt(folder, caller);
+        const target = yield* numberFor(repository, number);
+        yield* repository.connection.pullRequests
+          .runAction({
+            ...ref(repository),
+            number: target,
+            action: "merge",
+            expectedHeadSha,
+            ...(method === undefined ? {} : { mergeMethod: method }),
+          })
+          .pipe(Effect.mapError(explain));
+        const after = yield* acted(repository, target);
+        return after === undefined
+          ? {
+              number: target,
+              state: null,
+              note: `${repository.host} accepted the merge, but reading the pull request afterwards failed. Do not merge again; source-control.read shows its state.`,
+            }
+          : { number: target, state: after.state };
+      }),
+    );
+
+    yield* Command.handle(Respond, ({ folder, number, reviewThreadId, body, resolved }, caller) =>
+      Effect.gen(function* () {
+        if (body === undefined && (reviewThreadId === undefined || resolved === undefined)) {
+          return yield* new Command.Failure({
+            reason: "Pass body, or reviewThreadId with resolved.",
+          });
+        }
+        if (reviewThreadId === undefined && resolved !== undefined) {
+          return yield* new Command.Failure({ reason: "resolved needs reviewThreadId." });
+        }
+        const repository = yield* repositoryAt(folder, caller);
+        const target = { ...ref(repository), number: yield* numberFor(repository, number) };
+        const pullRequests = repository.connection.pullRequests;
+        if (body !== undefined) {
+          yield* (
+            reviewThreadId === undefined
+              ? pullRequests.comment({ ...target, body })
+              : pullRequests.replyToThread({ ...target, threadId: reviewThreadId, body })
+          ).pipe(Effect.mapError(explain));
+        }
+        if (reviewThreadId !== undefined && resolved !== undefined) {
+          yield* pullRequests
+            .setThreadResolution({ ...target, threadId: reviewThreadId, resolved })
+            .pipe(
+              Effect.mapError((error) =>
+                body === undefined
+                  ? explain(error)
+                  : new Command.Failure({
+                      reason: `The reply was posted, but setting resolved failed: ${error.message} Retry without body.`,
+                    }),
+              ),
+            );
+        }
+        yield* acted(repository, target.number);
+        return { replied: body !== undefined, resolved: resolved ?? null };
+      }),
+    );
+
+    yield* Command.handle(RerunChecks, ({ folder, number, check }, caller) =>
+      Effect.gen(function* () {
+        const repository = yield* repositoryAt(folder, caller);
+        const pullRequests = repository.connection.pullRequests;
+        const rerunChecks = pullRequests.rerunChecks;
+        if (rerunChecks === undefined) {
+          return yield* new Command.Failure({
+            reason: `${repository.host} cannot re-run checks.`,
+          });
+        }
+        const target = yield* numberFor(repository, number);
+        const detail = yield* pullRequests
+          .getChangeRequest({ ...ref(repository), number: target })
+          .pipe(Effect.mapError(explain));
+        const wanted: ReadonlyArray<ProviderCheckReference> = detail.checks.filter((each) =>
+          check === undefined
+            ? each.status === "failure" || each.status === "cancelled"
+            : each.name === check,
+        );
+        if (wanted.length === 0) {
+          return yield* new Command.Failure({
+            reason:
+              check === undefined
+                ? "No check has failed on this pull request."
+                : `This pull request has no check named ${check}.`,
+          });
+        }
+        const outcomes = yield* rerunChecks({
+          ...ref(repository),
+          checks: wanted.map(({ name, url, nativeId }) =>
+            nativeId === undefined ? { name, url } : { name, url, nativeId },
+          ),
+        }).pipe(Effect.mapError(explain));
+        yield* acted(repository, target);
+        return outcomes;
+      }),
+    );
+
+    yield* Command.handle(Checkout, ({ folder, number }, caller) =>
+      Effect.gen(function* () {
+        const repository = yield* repositoryAt(folder, caller);
+        yield* refuseOthersCheckout(caller, repository.root, "check a pull request out");
+        if (approvesShell(caller)) {
+          return yield* new Command.Failure({
+            reason:
+              "Checking a pull request out runs the repository's hooks, and a person approves each shell command this agent runs. Run `gh pr checkout` in your shell instead.",
+          });
+        }
+        yield* repository.connection.sourceControl
+          .checkoutChangeRequest({
+            cwd: repository.root,
+            ...(repository.context === undefined ? {} : { context: repository.context }),
+            reference: String(number),
+          })
+          .pipe(Effect.mapError(explain));
+        return { branch: yield* currentBranch(repository.root) };
       }),
     );
 
