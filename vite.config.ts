@@ -96,6 +96,18 @@ export default defineConfig({
         },
       },
       {
+        files: PORTED.filter((file) =>
+          /^packages\/(effect-acp|provider-acp|provider-acp-registry)\//.test(file),
+        ),
+        rules: {
+          "eslint/no-shadow": "off",
+          "eslint/no-underscore-dangle": "off",
+          "oxc/no-map-spread": "off",
+          "unicorn/consistent-function-scoping": "off",
+          "unicorn/prefer-set-size": "off",
+        },
+      },
+      {
         files: PORTED.filter((file) => file.startsWith("packages/effect-codex-app-server/")),
         rules: {
           "eslint/no-shadow": "off",
@@ -146,6 +158,7 @@ export default defineConfig({
           "unicorn/no-array-sort": "off",
           "unicorn/prefer-array-find": "off",
           "unicorn/prefer-set-has": "off",
+          "unicorn/prefer-set-size": "off",
           "unicorn/prefer-string-starts-ends-with": "off",
         },
       },

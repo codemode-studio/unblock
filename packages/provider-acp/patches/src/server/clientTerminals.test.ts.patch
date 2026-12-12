@@ -1,0 +1,28 @@
+--- a/src/server/clientTerminals.test.ts
++++ b/src/server/clientTerminals.test.ts
+@@ -81,14 +81,14 @@ describe("AcpClientTerminals", () => {
+           command: process.execPath,
+           args: [
+             "-e",
+-            "const env = process.env; process.stdout.write([env.UNBLOCK_ACP_MCP_AUTHORIZATION ?? '', env.un_Acp_Mcp_Endpoint ?? '', env.UNBLOCK_THREAD_ID ?? '', env.UNBLOCK_TEST_INHERITED, ...Object.keys(env).filter((name) => name.toUpperCase() === 'UNBLOCK_TEST_OVERRIDE').map((name) => name + '=' + env[name])].join('|'))",
++            "const env = process.env; process.stdout.write([env.UNBLOCK_ACP_MCP_AUTHORIZATION ?? '', env.unblock_Acp_Mcp_Endpoint ?? '', env.UNBLOCK_THREAD_ID ?? '', env.UNBLOCK_TEST_INHERITED, ...Object.keys(env).filter((name) => name.toUpperCase() === 'UNBLOCK_TEST_OVERRIDE').map((name) => name + '=' + env[name])].join('|'))",
+           ],
+           ...(sessionId === "unknown"
+             ? {}
+             : {
+                 env: [
+                   { name: "UNBLOCK_TEST_OVERRIDE", value: "first" },
+-                  { name: "un_Test_Override", value: "second" },
++                  { name: "unblock_Test_Override", value: "second" },
+                   { name: "UNBLOCK_TEST_OVERRIDE", value: "request" },
+                 ],
+               }),
+@@ -101,7 +101,7 @@ describe("AcpClientTerminals", () => {
+       Effect.provideService(HostProcess.Environment, {
+         ...process.env,
+         UNBLOCK_ACP_MCP_AUTHORIZATION: "launching-thread-token",
+-        un_Acp_Mcp_Endpoint: "launching-thread-endpoint",
++        unblock_Acp_Mcp_Endpoint: "launching-thread-endpoint",
+         UNBLOCK_THREAD_ID: "launching-thread",
+         UNBLOCK_TEST_INHERITED: "kept",
+         UNBLOCK_TEST_OVERRIDE: "inherited",

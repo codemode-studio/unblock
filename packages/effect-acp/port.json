@@ -97,12 +97,97 @@
       "to": "un"
     }
   ],
-  "files": [],
-  "standins": [
+  "files": [
+    {
+      "upstream": "packages/effect-acp/src/_generated/meta.gen.ts",
+      "local": "src/_generated/meta.gen.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "packages/effect-acp/src/_generated/schema-v1.gen.ts",
+      "local": "src/_generated/schema-v1.gen.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "packages/effect-acp/src/_generated/schema.gen.ts",
+      "local": "src/_generated/schema.gen.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "packages/effect-acp/src/_internal/shared.ts",
+      "local": "src/_internal/shared.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "packages/effect-acp/src/_internal/stdio.ts",
+      "local": "src/_internal/stdio.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "packages/effect-acp/src/agent.ts",
+      "local": "src/agent.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "packages/effect-acp/src/client.test.ts",
+      "local": "src/client.test.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "packages/effect-acp/src/client.ts",
+      "local": "src/client.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "packages/effect-acp/src/compat.ts",
+      "local": "src/compat.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "packages/effect-acp/src/errors.test.ts",
+      "local": "src/errors.test.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
     {
       "upstream": "packages/effect-acp/src/errors.ts",
       "local": "src/errors.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "packages/effect-acp/src/protocol.test.ts",
+      "local": "src/protocol.test.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "packages/effect-acp/src/protocol.ts",
+      "local": "src/protocol.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "packages/effect-acp/src/rpc.ts",
+      "local": "src/rpc.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "packages/effect-acp/src/schema.test.ts",
+      "local": "src/schema.test.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "packages/effect-acp/src/schema.ts",
+      "local": "src/schema.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "packages/effect-acp/test/fixtures/acp-mock-peer.ts",
+      "local": "test/fixtures/acp-mock-peer.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "packages/effect-acp/test/fixtures/antigravity-initialize.json",
+      "local": "test/fixtures/antigravity-initialize.json",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     }
-  ]
+  ],
+  "standins": []
 }

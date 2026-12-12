@@ -1,0 +1,286 @@
+{
+  "upstream": {
+    "name": "T3 Code",
+    "url": "https://github.com/pingdotgg/t3code",
+    "notice": "Copyright (c) 2026 T3 Tools Inc. MIT License",
+    "license": "LICENSE-T3CODE",
+    "clone": "refs/src/t3code"
+  },
+  "specifiers": {
+    "@t3tools/contracts": "@unblock/orchestration-contracts",
+    "@t3tools/shared": "@unblock/orchestration-shared",
+    "@t3tools/provider-core": "@unblock/provider-core",
+    "effect-acp": "@unblock/effect-acp",
+    "@t3tools/provider-acp": "@unblock/provider-acp",
+    "@t3tools/provider-testing": "@unblock/provider-testing",
+    "@t3tools/provider-acp-registry": "@unblock/provider-acp-registry"
+  },
+  "renames": [
+    {
+      "from": "@t3tools/provider-(acp-registry|acp|testing)\\b",
+      "to": "@unblock/provider-$1"
+    },
+    {
+      "from": "(?<![A-Za-z0-9])([Aa]) (?=[\"'`(]?[tT]3(?:[- ]?[cC]ode)?(?![A-Za-z0-9]))",
+      "to": "$1n "
+    },
+    {
+      "from": "@t3tools/contracts\\b",
+      "to": "@unblock/orchestration-contracts"
+    },
+    {
+      "from": "@t3tools/shared\\b",
+      "to": "@unblock/orchestration-shared"
+    },
+    {
+      "from": "@t3tools/provider-core\\b",
+      "to": "@unblock/provider-core"
+    },
+    {
+      "from": "\\bt3(\\\\?\\.)codes\\b",
+      "to": "unblock$1invalid"
+    },
+    {
+      "from": "T3[- ]Code",
+      "to": "Unblock"
+    },
+    {
+      "from": "T3[-_]code",
+      "to": "Unblock"
+    },
+    {
+      "from": "(?<![A-Za-z0-9])t3\\[-_ ?\\]\\??code",
+      "to": "un(?:block)?"
+    },
+    {
+      "from": "(?<![A-Za-z0-9])t3[-_]code",
+      "to": "un"
+    },
+    {
+      "from": "(?<![A-Za-z0-9])T3Tools(?=/)",
+      "to": "Unblock"
+    },
+    {
+      "from": "(?<![A-Za-z0-9@])t3tools(?=/)",
+      "to": "unblock"
+    },
+    {
+      "from": "T3Code",
+      "to": "Unblock"
+    },
+    {
+      "from": "(?<![A-Za-z0-9])t3Code",
+      "to": "unblock"
+    },
+    {
+      "from": "(?<=refs/)t3code|(?<![A-Za-z0-9/])t3code(?=\\)?/|\\(\\?:\\[-/\\])",
+      "to": "un"
+    },
+    {
+      "from": "(?<!pingdotgg/)t3code",
+      "to": "unblock"
+    },
+    {
+      "from": "(?<![A-Za-z0-9])T3CODE_|(?<![A-Za-z0-9])T3_CODE_|(?<![A-Za-z0-9])T3_",
+      "to": "UNBLOCK_"
+    },
+    {
+      "from": "(?<![A-Za-z0-9])t3(?=[A-Z])",
+      "to": "unblock"
+    },
+    {
+      "from": "(?<=[a-z])T3(?![a-z0-9])",
+      "to": "Unblock"
+    },
+    {
+      "from": "(?<![A-Za-z0-9])T3(?=[A-Z][a-z])",
+      "to": "Unblock"
+    },
+    {
+      "from": "(?<![A-Za-z0-9_])T3(?! Tools)(?![A-Za-z0-9_])",
+      "to": "Unblock"
+    },
+    {
+      "from": "(?<![A-Za-z0-9])t3(?=\\\\?\\.json(?![A-Za-z0-9]))",
+      "to": "unblock"
+    },
+    {
+      "from": "(?<![A-Za-z0-9])t3(?![A-Za-z0-9])",
+      "to": "un"
+    }
+  ],
+  "files": [
+    {
+      "upstream": "packages/provider-acp-registry/src/client.ts",
+      "local": "src/client.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "packages/provider-acp-registry/src/server.ts",
+      "local": "src/server.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "packages/provider-acp-registry/src/server/AcpRegistryRuntimeCoordinator.test.ts",
+      "local": "src/server/AcpRegistryRuntimeCoordinator.test.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "packages/provider-acp-registry/src/server/AcpRegistryRuntimeCoordinator.ts",
+      "local": "src/server/AcpRegistryRuntimeCoordinator.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "packages/provider-acp-registry/src/server/AcpRegistrySupport.test.ts",
+      "local": "src/server/AcpRegistrySupport.test.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282",
+      "patch": "Copy the archive into a Uint8Array over an ArrayBuffer, which our TypeScript's Response accepts."
+    },
+    {
+      "upstream": "packages/provider-acp-registry/src/server/AcpRegistrySupport.ts",
+      "local": "src/server/AcpRegistrySupport.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282",
+      "patch": "Import sha256 from @noble/hashes/sha2.js, the subpath version 2 exports; upstream pins 1.8."
+    },
+    {
+      "upstream": "packages/provider-acp-registry/src/server/adapter.ts",
+      "local": "src/server/adapter.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "packages/provider-acp-registry/src/server/auth.test.ts",
+      "local": "src/server/auth.test.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "packages/provider-acp-registry/src/server/auth.ts",
+      "local": "src/server/auth.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "packages/provider-acp-registry/src/server/authenticationState.test.ts",
+      "local": "src/server/authenticationState.test.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "packages/provider-acp-registry/src/server/authenticationState.ts",
+      "local": "src/server/authenticationState.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "packages/provider-acp-registry/src/server/claudeAcp.ts",
+      "local": "src/server/claudeAcp.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "packages/provider-acp-registry/src/server/copilotAcp.ts",
+      "local": "src/server/copilotAcp.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "packages/provider-acp-registry/src/server/devinAcp.ts",
+      "local": "src/server/devinAcp.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "packages/provider-acp-registry/src/server/driver.test.ts",
+      "local": "src/server/driver.test.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "packages/provider-acp-registry/src/server/driver.ts",
+      "local": "src/server/driver.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "packages/provider-acp-registry/src/server/droidAcp.ts",
+      "local": "src/server/droidAcp.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "packages/provider-acp-registry/src/server/kimiAcp.test.ts",
+      "local": "src/server/kimiAcp.test.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "packages/provider-acp-registry/src/server/kimiAcp.ts",
+      "local": "src/server/kimiAcp.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "packages/provider-acp-registry/src/server/learnedModelOptions.ts",
+      "local": "src/server/learnedModelOptions.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "packages/provider-acp-registry/src/server/mcpTransport.test.ts",
+      "local": "src/server/mcpTransport.test.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "packages/provider-acp-registry/src/server/mcpTransport.ts",
+      "local": "src/server/mcpTransport.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "packages/provider-acp-registry/src/server/ompAcp.ts",
+      "local": "src/server/ompAcp.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "packages/provider-acp-registry/src/server/opencodeAcp.test.ts",
+      "local": "src/server/opencodeAcp.test.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "packages/provider-acp-registry/src/server/opencodeAcp.ts",
+      "local": "src/server/opencodeAcp.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "packages/provider-acp-registry/src/server/probe.ts",
+      "local": "src/server/probe.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "packages/provider-acp-registry/src/server/sessionPages.test.ts",
+      "local": "src/server/sessionPages.test.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "packages/provider-acp-registry/src/server/sessionPages.ts",
+      "local": "src/server/sessionPages.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "packages/provider-acp-registry/src/server/subagentSessions.ts",
+      "local": "src/server/subagentSessions.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "packages/provider-acp-registry/src/server/testing/AcpRegistrySupport.npm.fixture.sh",
+      "local": "src/server/testing/AcpRegistrySupport.npm.fixture.sh",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "packages/provider-acp-registry/src/server/testing/AcpRegistrySupport.uv.fixture.sh",
+      "local": "src/server/testing/AcpRegistrySupport.uv.fixture.sh",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "packages/provider-acp-registry/src/server/textGeneration.ts",
+      "local": "src/server/textGeneration.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "packages/provider-acp-registry/src/settings.ts",
+      "local": "src/settings.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "packages/provider-acp-registry/src/testing.ts",
+      "local": "src/testing.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    }
+  ]
+}
