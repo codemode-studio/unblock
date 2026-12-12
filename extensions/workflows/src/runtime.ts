@@ -324,11 +324,14 @@ export const make = Effect.fnUntraced(function* (options: Options) {
     running: () => active !== undefined,
     /** Runs that go on or wait now: not paused and not ended. */
     inFlight: Effect.map(
-      sql<{ readonly n: number }>`
-        SELECT COUNT(*) AS n FROM workflow_runs
+      sql<{ readonly engine_tag: string }>`
+        SELECT engine_tag FROM workflow_runs
         WHERE ended_at IS NULL AND status IN ('running', 'waiting')
       `,
-      (rows) => Number(rows[0]?.n ?? 0),
+      (rows) => {
+        const tags = new Set(registered().map(Upstream.engineTag));
+        return rows.filter((row) => tags.has(row.engine_tag)).length;
+      },
     ).pipe(Effect.orDie),
   };
 });

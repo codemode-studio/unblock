@@ -539,7 +539,8 @@ describe("workflows", () => {
       const ended = await run(
         Effect.gen(function* () {
           yield* ready;
-          for (const index of [0, 1, 2]) NodeFS.writeFileSync(`${counted(`relay-${index}`)}.stop`, "");
+          for (const index of [0, 1, 2])
+            NodeFS.writeFileSync(`${counted(`relay-${index}`)}.stop`, "");
           const done = yield* Effect.all(
             relays.map((runId) => untilRun(runId, (each) => each.status === "completed")),
           );
@@ -603,24 +604,46 @@ describe("workflows", () => {
     },
   );
 
-  it("pauses a run at its step cap, and refuses a start past the runs cap", SLOW, async () => {
-    const result = await run(
-      Effect.gen(function* () {
-        yield* invoke("settings.set", { id: "workflows.maxSteps", value: 3 });
-        const looping = yield* start("loop", { counter: counted("loop") });
-        const capped = yield* untilRun(looping, (each) => each.status === "paused");
+  it(
+    "pauses a run at its step cap, and refuses a start past the runs cap, also among starts that arrive together",
+    SLOW,
+    async () => {
+      const result = await run(
+        Effect.gen(function* () {
+          yield* invoke("settings.set", { id: "workflows.maxSteps", value: 3 });
+          const looping = yield* start("loop", { counter: counted("loop") });
+          const capped = yield* untilRun(looping, (each) => each.status === "paused");
 
-        yield* invoke("settings.set", { id: "workflows.maxRunning", value: 1 });
-        const first = yield* start("steps", { counter: counted("capped") });
-        yield* untilRun(first, (each) => each.detail === "go");
-        const refused = yield* why(start("steps", { counter: counted("capped") }));
-        yield* invoke("workflows.cancel", { runId: first });
-        yield* invoke("workflows.cancel", { runId: looping });
-        return { capped, refused };
-      }),
-    );
-    expect(result.capped.detail).toContain("cap of 3 steps");
-    expect(countOf("loop")).toEqual(["step-0", "step-1", "step-2"]);
-    expect(result.refused).toContain("workflows.maxRunning");
-  });
+          yield* invoke("settings.set", { id: "workflows.maxRunning", value: 1 });
+          const first = yield* start("steps", { counter: counted("capped") });
+          yield* untilRun(first, (each) => each.detail === "go");
+          const refused = yield* why(start("steps", { counter: counted("capped") }));
+          yield* invoke("workflows.cancel", { runId: first });
+          yield* invoke("workflows.cancel", { runId: looping });
+
+          const going = (yield* invoke<{ runs: ReadonlyArray<WorkflowRun> }>("workflows.runs", {
+            limit: 200,
+          })).runs.filter(
+            (each) => !each.retired && (each.status === "running" || each.status === "waiting"),
+          ).length;
+          yield* invoke("settings.set", { id: "workflows.maxRunning", value: going + 4 });
+          const together = yield* Effect.all(
+            Array.from({ length: 12 }, () =>
+              Effect.exit(start("steps", { counter: counted("together") })),
+            ),
+            { concurrency: "unbounded" },
+          );
+          const accepted = together.flatMap((exit) =>
+            exit._tag === "Success" ? [exit.value] : [],
+          );
+          for (const runId of accepted) yield* invoke("workflows.cancel", { runId });
+          return { capped, refused, accepted: accepted.length };
+        }),
+      );
+      expect(result.capped.detail).toContain("cap of 3 steps");
+      expect(countOf("loop")).toEqual(["step-0", "step-1", "step-2"]);
+      expect(result.refused).toContain("workflows.maxRunning");
+      expect(result.accepted).toBe(4);
+    },
+  );
 });

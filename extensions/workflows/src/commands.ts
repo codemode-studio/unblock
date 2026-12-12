@@ -9,6 +9,7 @@ import { Command, Stream } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
 import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import * as EffectStream from "effect/Stream";
 
 import type * as Runtime from "./runtime.ts";
@@ -236,6 +237,7 @@ export interface Options {
 }
 
 export const register = Effect.fnUntraced(function* (options: Options) {
+  const starting = yield* Semaphore.make(1);
   const descriptorOf = (workflow: string, version: number) =>
     Effect.map(options.definitions, (all) =>
       all.find((each) => each.descriptor.name === workflow && each.descriptor.version === version),
@@ -293,21 +295,25 @@ export const register = Effect.fnUntraced(function* (options: Options) {
       }
       yield* within(caller, newest.descriptor.accessMode, `Workflow ${input.workflow}`);
       const runtime = yield* options.runtime;
-      const most = yield* options.maxRunning;
-      const running = yield* runtime.inFlight;
-      if (running >= most) {
-        return yield* refuse(
-          `${running} workflow runs are going on, the most workflows.maxRunning allows. Wait for one to end, or cancel one.`,
-        );
-      }
-      return yield* runtime
-        .withEngine((workflows) =>
-          workflows.start(input.workflow, input.input ?? {}, {
-            idempotencyKey: input.key ?? crypto.randomUUID(),
-            version: newest.descriptor.version,
-          }),
-        )
-        .pipe(Effect.mapError(explain));
+      return yield* starting.withPermit(
+        Effect.gen(function* () {
+          const most = yield* options.maxRunning;
+          const running = yield* runtime.inFlight;
+          if (running >= most) {
+            return yield* refuse(
+              `${running} workflow runs are going on, the most workflows.maxRunning allows. Wait for one to end, or cancel one.`,
+            );
+          }
+          return yield* runtime
+            .withEngine((workflows) =>
+              workflows.start(input.workflow, input.input ?? {}, {
+                idempotencyKey: input.key ?? crypto.randomUUID(),
+                version: newest.descriptor.version,
+              }),
+            )
+            .pipe(Effect.mapError(explain));
+        }),
+      );
     }),
   );
 
