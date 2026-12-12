@@ -113,6 +113,7 @@ export type Built =
 
 const DRAIN = Duration.seconds(5);
 const SHUTDOWN = Duration.seconds(15);
+const ENTITY_TERMINATION = Duration.seconds(5);
 const QUIET = Duration.seconds(2);
 const DECIDE_AT_MOST = Duration.minutes(1);
 const KEPT_RUNS = 100;
@@ -180,7 +181,9 @@ export const make = Effect.fnUntraced(function* (options: Options) {
     );
 
   const engineOf = (definitions: ReadonlyArray<Upstream.WorkflowDefinition>) =>
-    WorkflowEngine.layer(definitions, storeLayer).pipe(
+    WorkflowEngine.layer(definitions, storeLayer, {
+      entityTerminationTimeout: ENTITY_TERMINATION,
+    }).pipe(
       Layer.provide(Layer.succeed(WorkflowAgents, agents)),
       Layer.provide(Layer.succeedContext(sqlContext)),
       Layer.provide(NodeCrypto.layer),
@@ -279,9 +282,10 @@ export const make = Effect.fnUntraced(function* (options: Options) {
   });
 
   let timer: Fiber.Fiber<void> | undefined;
+  let stopping = false;
 
   const decide: Effect.Effect<void> = Effect.gen(function* () {
-    if (inUse > 0) return;
+    if (inUse > 0 || stopping) return;
     const need = yield* needed;
     if (need.now) {
       yield* open;
@@ -382,7 +386,14 @@ export const make = Effect.fnUntraced(function* (options: Options) {
     );
 
   yield* Effect.addFinalizer(() =>
-    Effect.forkDetach(transitions.withPermit(close)).pipe(
+    Effect.forkDetach(
+      transitions.withPermit(
+        Effect.suspend(() => {
+          stopping = true;
+          return close;
+        }),
+      ),
+    ).pipe(
       Effect.flatMap((closing) => Fiber.await(closing).pipe(Effect.timeoutOption(SHUTDOWN))),
       Effect.asVoid,
     ),

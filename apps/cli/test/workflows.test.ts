@@ -75,12 +75,12 @@ const startKernel = async () => {
 };
 
 /** `un stop` on the home, as a person stops the kernel, waited for until the process is gone. */
-const stopKernel = async () => {
+const stopKernel = async (within = 60_000) => {
   const exited = new Promise((resolve) => kernel.once("exit", resolve));
   const stopped = NodeChildProcess.spawnSync(process.execPath, [MAIN, "stop"], {
     env: { ...process.env, UNBLOCK_HOME: home, UNBLOCK_MACHINE: "" },
     encoding: "utf8",
-    timeout: 60_000,
+    timeout: within,
   });
   if (stopped.status !== 0) kernel.kill("SIGKILL");
   await exited;
@@ -288,6 +288,7 @@ describe("workflows", () => {
       ["loop", "read-only"],
       ["naps", "auto-accept-edits"],
       ["relay", "full-access"],
+      ["slow", "auto-accept-edits"],
       ["steps", "auto-accept-edits"],
       ["throws", "auto-accept-edits"],
       ["typed", "auto-accept-edits"],
@@ -332,6 +333,36 @@ describe("workflows", () => {
       ]);
       expect(countOf("steps")).toEqual(["first", "second"]);
       expect(result.engine).toBe("idle");
+    },
+  );
+
+  it(
+    "stops within 15 seconds while a long step runs, closing the engine before its database",
+    SLOW,
+    async () => {
+      const runId = await run(
+        Effect.gen(function* () {
+          const started = yield* start("slow", {});
+          yield* untilRun(started, (each) => each.title === "Working");
+          return started;
+        }),
+      );
+      await stopKernel(15_000);
+      const stopping = log.filter(
+        (line) =>
+          line.includes("PersistenceError") ||
+          line.includes("Could not release shards") ||
+          line.includes("Shard lock storage is unhealthy"),
+      );
+      await startKernel();
+      await run(
+        Effect.gen(function* () {
+          yield* ready;
+          yield* invoke("workflows.cancel", { runId });
+          yield* untilRun(runId, (each) => each.status === "cancelled");
+        }),
+      );
+      expect(stopping).toEqual([]);
     },
   );
 

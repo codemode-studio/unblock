@@ -240,6 +240,16 @@ const relay = Workflow.define(
     ),
 );
 
+const slow = Workflow.define(
+  "slow",
+  { version: 1, accessMode: "auto-accept-edits", payload: Schema.Struct({}) },
+  () =>
+    Effect.gen(function* () {
+      yield* Workflow.title("Working");
+      yield* Workflow.step("work", { returns: Schema.Void }, Effect.sleep("120 seconds"));
+    }),
+);
+
 export default Extension.make({
   activate: Effect.all(
     [
@@ -256,6 +266,7 @@ export default Extension.make({
       loop,
       high,
       relay,
+      slow,
       calling("call-low", "read-only"),
       calling("call-high", "full-access"),
     ],

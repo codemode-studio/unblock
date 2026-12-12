@@ -12,6 +12,7 @@ import {
   EntityType,
   MessageStorage,
   Sharding,
+  type ShardingConfig,
   SingleRunner,
 } from "effect/cluster";
 import * as Digest from "effect/crypto/Digest";
@@ -1687,6 +1688,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
 export const layer = (
   definitions: ReadonlyArray<WorkflowDefinition>,
   store: typeof WorkflowStore.layer = WorkflowStore.layer,
+  shardingConfig?: Partial<ShardingConfig.ShardingConfig["Service"]>,
 ) => {
   const registered = definitions.map(
     (definition) => [definition, engineWorkflow(definition)] as const,
@@ -1704,7 +1706,7 @@ export const layer = (
         ? WorkflowEngine.layerMemory
         : ClusterWorkflowEngine.layer.pipe(
             // Merged so the sweep can prune ended runs' journals from the same storage.
-            Layer.provideMerge(SingleRunner.layer({ runnerStorage: "sql" })),
+            Layer.provideMerge(SingleRunner.layer({ runnerStorage: "sql", shardingConfig })),
           ),
     ),
     Layer.provide(Layer.succeed(SqlClient.SafeIntegers, true)),
