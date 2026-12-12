@@ -177,7 +177,10 @@ const up = (
       : {}),
     ...(options.realCodex
       ? {}
-      : { FAKE_CODEX_STATE: path.join(folder, "fake-codex"), CODEX_HOME: path.join(folder, "codex") }),
+      : {
+          FAKE_CODEX_STATE: path.join(folder, "fake-codex"),
+          CODEX_HOME: path.join(folder, "codex"),
+        }),
   };
   const env = {
     UNBLOCK_HOME: home,
