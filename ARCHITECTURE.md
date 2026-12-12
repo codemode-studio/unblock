@@ -454,6 +454,15 @@ declarations view authors see, a JSON schema, its docs and the Rust decoders
 in the app are generated from it by the generator copied from opencode-rune
 (see The app), and it only gains entries.
 
+The fixture app in `apps/app` runs the shell and the thread row in separate
+`rune-psychoscript` VMs. The shell places a `sidebar.thread-row` slot for
+each visible thread. Its data comes from a sidebar snapshot bundled with
+the app. The shared kit builds Rune elements in JavaScript. The two nodes
+the host adds, icons and slots, have their input Schemas in
+`packages/contracts/src/view.ts`. This first host is small and hand-written.
+The runtime and generator ports below are deferred until after the fixture
+slice. Only the bundled fixtures run in this host.
+
 **A render is kept by a version.** A view wraps what it draws in a memo keyed
 by a version that changes only when the drawing should, so an unchanged frame
 runs no JavaScript, as opencode-rune's `view.Memo` does.

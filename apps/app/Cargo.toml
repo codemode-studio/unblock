@@ -1,0 +1,52 @@
+[package]
+name = "unblock-app"
+version = "0.0.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[[bin]]
+name = "unblock"
+path = "src/main.rs"
+
+[dependencies]
+rune = { git = "https://github.com/anomalyco/rune", rev = "6a7cb4fadafb212e16aca94369f8abea8066b036", default-features = false, features = [
+  "accessibility",
+  "dbus",
+  "embedded-fonts",
+  "metal-backend",
+  "png",
+  "svg",
+  "tooling",
+  "wayland-csd-frame",
+  "x11",
+] }
+rune-psychoscript = { git = "https://github.com/anomalyco/rune", rev = "6a7cb4fadafb212e16aca94369f8abea8066b036", features = [
+  "serde",
+] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[patch.crates-io]
+wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "6a7cb4fadafb212e16aca94369f8abea8066b036" }
+winit = { git = "https://github.com/anomalyco/rune", rev = "6a7cb4fadafb212e16aca94369f8abea8066b036" }
+sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "6a7cb4fadafb212e16aca94369f8abea8066b036" }
+accesskit_windows = { git = "https://github.com/anomalyco/rune", rev = "6a7cb4fadafb212e16aca94369f8abea8066b036" }
+accesskit_macos = { git = "https://github.com/anomalyco/rune", rev = "6a7cb4fadafb212e16aca94369f8abea8066b036" }
+parley_engine = { git = "https://github.com/anomalyco/rune", rev = "6a7cb4fadafb212e16aca94369f8abea8066b036" }
+naga = { git = "https://github.com/anomalyco/rune", rev = "6a7cb4fadafb212e16aca94369f8abea8066b036" }
+accesskit_atspi_common = { git = "https://github.com/anomalyco/rune", rev = "6a7cb4fadafb212e16aca94369f8abea8066b036" }
+accesskit_unix = { git = "https://github.com/anomalyco/rune", rev = "6a7cb4fadafb212e16aca94369f8abea8066b036" }
+
+[profile.dev.package."*"]
+debug = false
+opt-level = 2
+
+[profile.dev.package.rune]
+opt-level = 3
+
+[profile.perf]
+inherits = "release"
+codegen-units = 16
+lto = false
+incremental = false

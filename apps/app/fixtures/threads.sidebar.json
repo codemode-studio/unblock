@@ -1,0 +1,588 @@
+{
+  "kind": "snapshot",
+  "rows": [
+    {
+      "threadId": "thread-001",
+      "projectId": "project-vorea",
+      "title": "Fix checkout crash on resume",
+      "section": "active",
+      "orderKey": "a0001",
+      "needsYou": "approval",
+      "unread": false,
+      "woke": false,
+      "working": false,
+      "workingSince": null,
+      "updatedAt": "2026-12-11T14:58:00.000Z",
+      "wakesAt": null,
+      "settledAt": null,
+      "branch": "un/001c41e2a9",
+      "worktreePath": "/home/donnes/Work/donnes/vorea/.un/worktrees/thread-001",
+      "modelSelection": {
+        "instanceId": "claudeAgent",
+        "model": "claude-opus-5-5",
+        "options": [
+          {
+            "id": "effort",
+            "value": "high"
+          }
+        ]
+      },
+      "providerInstanceId": "claudeAgent",
+      "runtimeMode": "auto-accept-edits",
+      "group": null
+    },
+    {
+      "threadId": "thread-002",
+      "projectId": "project-unblock",
+      "title": "Name the app",
+      "section": "active",
+      "orderKey": "a0002",
+      "needsYou": "input",
+      "unread": false,
+      "woke": false,
+      "working": false,
+      "workingSince": null,
+      "updatedAt": "2026-12-11T14:55:00.000Z",
+      "wakesAt": null,
+      "settledAt": null,
+      "branch": "un/002c41e2a9",
+      "worktreePath": "/home/donnes/Work/donnes/unblock/.un/worktrees/thread-002",
+      "modelSelection": {
+        "instanceId": "claudeAgent",
+        "model": "claude-opus-5-5",
+        "options": [
+          {
+            "id": "effort",
+            "value": "high"
+          }
+        ]
+      },
+      "providerInstanceId": "claudeAgent",
+      "runtimeMode": "auto-accept-edits",
+      "group": {
+        "id": "rune-client",
+        "name": "Rune client"
+      }
+    },
+    {
+      "threadId": "thread-003",
+      "projectId": "project-monodrive",
+      "title": "Review the Effect 4 upgrade",
+      "section": "active",
+      "orderKey": "a0003",
+      "needsYou": null,
+      "unread": true,
+      "woke": false,
+      "working": false,
+      "workingSince": null,
+      "updatedAt": "2026-12-11T14:48:00.000Z",
+      "wakesAt": null,
+      "settledAt": null,
+      "branch": "un/003c41e2a9",
+      "worktreePath": "/home/donnes/Work/donnes/monodrive/.un/worktrees/thread-003",
+      "modelSelection": {
+        "instanceId": "claudeAgent",
+        "model": "claude-opus-5-5",
+        "options": [
+          {
+            "id": "effort",
+            "value": "high"
+          }
+        ]
+      },
+      "providerInstanceId": "claudeAgent",
+      "runtimeMode": "auto-accept-edits",
+      "group": null
+    },
+    {
+      "threadId": "thread-004",
+      "projectId": "project-vorea",
+      "title": "Polish the product page",
+      "section": "active",
+      "orderKey": "a0004",
+      "needsYou": null,
+      "unread": false,
+      "woke": false,
+      "working": false,
+      "workingSince": null,
+      "updatedAt": "2026-12-11T13:00:00.000Z",
+      "wakesAt": null,
+      "settledAt": null,
+      "branch": "un/004c41e2a9",
+      "worktreePath": "/home/donnes/Work/donnes/vorea/.un/worktrees/thread-004",
+      "modelSelection": {
+        "instanceId": "claudeAgent",
+        "model": "claude-opus-5-5",
+        "options": [
+          {
+            "id": "effort",
+            "value": "high"
+          }
+        ]
+      },
+      "providerInstanceId": "claudeAgent",
+      "runtimeMode": "auto-accept-edits",
+      "group": null
+    },
+    {
+      "threadId": "thread-005",
+      "projectId": "project-unblock",
+      "title": "Pick the engine for the Rune client",
+      "section": "active",
+      "orderKey": "a0005",
+      "needsYou": null,
+      "unread": false,
+      "woke": false,
+      "working": false,
+      "workingSince": null,
+      "updatedAt": "2026-12-10T15:00:00.000Z",
+      "wakesAt": null,
+      "settledAt": null,
+      "branch": "un/005c41e2a9",
+      "worktreePath": "/home/donnes/Work/donnes/unblock/.un/worktrees/thread-005",
+      "modelSelection": {
+        "instanceId": "claudeAgent",
+        "model": "claude-opus-5-5",
+        "options": [
+          {
+            "id": "effort",
+            "value": "high"
+          }
+        ]
+      },
+      "providerInstanceId": "claudeAgent",
+      "runtimeMode": "auto-accept-edits",
+      "group": {
+        "id": "rune-client",
+        "name": "Rune client"
+      }
+    },
+    {
+      "threadId": "thread-006",
+      "projectId": "project-unblock",
+      "title": "Prototype the session screen",
+      "section": "working",
+      "orderKey": "a0006",
+      "needsYou": null,
+      "unread": false,
+      "woke": false,
+      "working": true,
+      "workingSince": "2026-12-11T14:48:00.000Z",
+      "updatedAt": "2026-12-11T15:00:00.000Z",
+      "wakesAt": null,
+      "settledAt": null,
+      "branch": "un/006c41e2a9",
+      "worktreePath": "/home/donnes/Work/donnes/unblock/.un/worktrees/thread-006",
+      "modelSelection": {
+        "instanceId": "claudeAgent",
+        "model": "claude-opus-5-5",
+        "options": [
+          {
+            "id": "effort",
+            "value": "high"
+          }
+        ]
+      },
+      "providerInstanceId": "claudeAgent",
+      "runtimeMode": "auto-accept-edits",
+      "group": {
+        "id": "rune-client",
+        "name": "Rune client"
+      }
+    },
+    {
+      "threadId": "thread-007",
+      "projectId": "project-monodrive",
+      "title": "Port the file manager to Linux",
+      "section": "working",
+      "orderKey": "a0007",
+      "needsYou": null,
+      "unread": false,
+      "woke": false,
+      "working": true,
+      "workingSince": "2026-12-11T13:08:00.000Z",
+      "updatedAt": "2026-12-11T14:59:00.000Z",
+      "wakesAt": null,
+      "settledAt": null,
+      "branch": "un/007c41e2a9",
+      "worktreePath": "/home/donnes/Work/donnes/monodrive/.un/worktrees/thread-007",
+      "modelSelection": {
+        "instanceId": "claudeAgent",
+        "model": "claude-opus-5-5",
+        "options": [
+          {
+            "id": "effort",
+            "value": "high"
+          }
+        ]
+      },
+      "providerInstanceId": "claudeAgent",
+      "runtimeMode": "full-access",
+      "group": null
+    },
+    {
+      "threadId": "thread-008",
+      "projectId": "project-fsearch",
+      "title": "Index hidden folders on request",
+      "section": "snoozed",
+      "orderKey": "a0008",
+      "needsYou": null,
+      "unread": false,
+      "woke": false,
+      "working": false,
+      "workingSince": null,
+      "updatedAt": "2026-12-11T10:00:00.000Z",
+      "wakesAt": "2026-12-12T09:00:00.000Z",
+      "settledAt": null,
+      "branch": "un/008c41e2a9",
+      "worktreePath": "/home/donnes/Work/donnes/fsearch/.un/worktrees/thread-008",
+      "modelSelection": {
+        "instanceId": "claudeAgent",
+        "model": "claude-opus-5-5",
+        "options": [
+          {
+            "id": "effort",
+            "value": "high"
+          }
+        ]
+      },
+      "providerInstanceId": "claudeAgent",
+      "runtimeMode": "auto-accept-edits",
+      "group": null
+    },
+    {
+      "threadId": "thread-009",
+      "projectId": "project-configs",
+      "title": "Move mise tools to the Linux PC",
+      "section": "snoozed",
+      "orderKey": "a0009",
+      "needsYou": null,
+      "unread": false,
+      "woke": false,
+      "working": false,
+      "workingSince": null,
+      "updatedAt": "2026-12-10T05:40:00.000Z",
+      "wakesAt": "2026-12-13T07:00:00.000Z",
+      "settledAt": null,
+      "branch": "un/009c41e2a9",
+      "worktreePath": "/home/donnes/Work/donnes/configs/.un/worktrees/thread-009",
+      "modelSelection": {
+        "instanceId": "claudeAgent",
+        "model": "claude-opus-5-5",
+        "options": [
+          {
+            "id": "effort",
+            "value": "high"
+          }
+        ]
+      },
+      "providerInstanceId": "claudeAgent",
+      "runtimeMode": "auto-accept-edits",
+      "group": null
+    },
+    {
+      "threadId": "thread-010",
+      "projectId": "project-bot-box",
+      "title": "Give Radar a weekly digest",
+      "section": "snoozed",
+      "orderKey": "a0010",
+      "needsYou": null,
+      "unread": false,
+      "woke": false,
+      "working": false,
+      "workingSince": null,
+      "updatedAt": "2026-12-09T13:00:00.000Z",
+      "wakesAt": "2026-12-14T13:00:00.000Z",
+      "settledAt": null,
+      "branch": "un/010c41e2a9",
+      "worktreePath": "/home/donnes/Work/donnes/bot-box/.un/worktrees/thread-010",
+      "modelSelection": {
+        "instanceId": "claudeAgent",
+        "model": "claude-sonnet-5-5"
+      },
+      "providerInstanceId": "claudeAgent",
+      "runtimeMode": "auto-accept-edits",
+      "group": null
+    },
+    {
+      "threadId": "thread-011",
+      "projectId": "project-vorea",
+      "title": "Try Stripe's new payment sheet",
+      "section": "snoozed",
+      "orderKey": "a0011",
+      "needsYou": null,
+      "unread": false,
+      "woke": false,
+      "working": false,
+      "workingSince": null,
+      "updatedAt": "2026-12-08T03:40:00.000Z",
+      "wakesAt": "2026-12-17T15:00:00.000Z",
+      "settledAt": null,
+      "branch": "un/011c41e2a9",
+      "worktreePath": "/home/donnes/Work/donnes/vorea/.un/worktrees/thread-011",
+      "modelSelection": {
+        "instanceId": "claudeAgent",
+        "model": "claude-opus-5-5",
+        "options": [
+          {
+            "id": "effort",
+            "value": "high"
+          }
+        ]
+      },
+      "providerInstanceId": "claudeAgent",
+      "runtimeMode": "auto-accept-edits",
+      "group": null
+    },
+    {
+      "threadId": "thread-012",
+      "projectId": "project-unblock",
+      "title": "Group sidebar threads by status",
+      "section": "settled",
+      "orderKey": "a0012",
+      "needsYou": null,
+      "unread": false,
+      "woke": false,
+      "working": false,
+      "workingSince": null,
+      "updatedAt": "2026-12-10T14:30:00.000Z",
+      "wakesAt": null,
+      "settledAt": "2026-12-10T15:00:00.000Z",
+      "branch": "un/012c41e2a9",
+      "worktreePath": null,
+      "modelSelection": {
+        "instanceId": "claudeAgent",
+        "model": "claude-opus-5-5",
+        "options": [
+          {
+            "id": "effort",
+            "value": "high"
+          }
+        ]
+      },
+      "providerInstanceId": "claudeAgent",
+      "runtimeMode": "auto-accept-edits",
+      "group": null
+    },
+    {
+      "threadId": "thread-013",
+      "projectId": "project-monodrive",
+      "title": "Upload resumes after a lost connection",
+      "section": "settled",
+      "orderKey": "a0013",
+      "needsYou": null,
+      "unread": false,
+      "woke": false,
+      "working": false,
+      "workingSince": null,
+      "updatedAt": "2026-12-09T14:30:00.000Z",
+      "wakesAt": null,
+      "settledAt": "2026-12-09T15:00:00.000Z",
+      "branch": "un/013c41e2a9",
+      "worktreePath": null,
+      "modelSelection": {
+        "instanceId": "claudeAgent",
+        "model": "claude-opus-5-5",
+        "options": [
+          {
+            "id": "effort",
+            "value": "high"
+          }
+        ]
+      },
+      "providerInstanceId": "claudeAgent",
+      "runtimeMode": "auto-accept-edits",
+      "group": null
+    },
+    {
+      "threadId": "thread-014",
+      "projectId": "project-fsearch",
+      "title": "Rank exact file names first",
+      "section": "settled",
+      "orderKey": "a0014",
+      "needsYou": null,
+      "unread": false,
+      "woke": false,
+      "working": false,
+      "workingSince": null,
+      "updatedAt": "2026-12-08T14:30:00.000Z",
+      "wakesAt": null,
+      "settledAt": "2026-12-08T15:00:00.000Z",
+      "branch": "un/014c41e2a9",
+      "worktreePath": null,
+      "modelSelection": {
+        "instanceId": "claudeAgent",
+        "model": "claude-opus-5-5",
+        "options": [
+          {
+            "id": "effort",
+            "value": "high"
+          }
+        ]
+      },
+      "providerInstanceId": "claudeAgent",
+      "runtimeMode": "auto-accept-edits",
+      "group": null
+    },
+    {
+      "threadId": "thread-015",
+      "projectId": "project-configs",
+      "title": "Pin Node 22.20 in mise",
+      "section": "settled",
+      "orderKey": "a0015",
+      "needsYou": null,
+      "unread": false,
+      "woke": false,
+      "working": false,
+      "workingSince": null,
+      "updatedAt": "2026-12-07T14:30:00.000Z",
+      "wakesAt": null,
+      "settledAt": "2026-12-07T15:00:00.000Z",
+      "branch": "un/015c41e2a9",
+      "worktreePath": null,
+      "modelSelection": {
+        "instanceId": "claudeAgent",
+        "model": "claude-opus-5-5",
+        "options": [
+          {
+            "id": "effort",
+            "value": "high"
+          }
+        ]
+      },
+      "providerInstanceId": "claudeAgent",
+      "runtimeMode": "auto-accept-edits",
+      "group": null
+    },
+    {
+      "threadId": "thread-016",
+      "projectId": "project-bot-box",
+      "title": "Rename Janitor to Chief of Staff",
+      "section": "settled",
+      "orderKey": "a0016",
+      "needsYou": null,
+      "unread": false,
+      "woke": false,
+      "working": false,
+      "workingSince": null,
+      "updatedAt": "2026-12-06T14:30:00.000Z",
+      "wakesAt": null,
+      "settledAt": "2026-12-06T15:00:00.000Z",
+      "branch": "un/016c41e2a9",
+      "worktreePath": null,
+      "modelSelection": {
+        "instanceId": "claudeAgent",
+        "model": "claude-opus-5-5",
+        "options": [
+          {
+            "id": "effort",
+            "value": "high"
+          }
+        ]
+      },
+      "providerInstanceId": "claudeAgent",
+      "runtimeMode": "auto-accept-edits",
+      "group": null
+    },
+    {
+      "threadId": "thread-017",
+      "projectId": "project-vorea",
+      "title": "Ship the size guide",
+      "section": "settled",
+      "orderKey": "a0017",
+      "needsYou": null,
+      "unread": false,
+      "woke": false,
+      "working": false,
+      "workingSince": null,
+      "updatedAt": "2026-12-05T14:30:00.000Z",
+      "wakesAt": null,
+      "settledAt": "2026-12-05T15:00:00.000Z",
+      "branch": "un/017c41e2a9",
+      "worktreePath": null,
+      "modelSelection": {
+        "instanceId": "claudeAgent",
+        "model": "claude-opus-5-5",
+        "options": [
+          {
+            "id": "effort",
+            "value": "high"
+          }
+        ]
+      },
+      "providerInstanceId": "claudeAgent",
+      "runtimeMode": "auto-accept-edits",
+      "group": null
+    }
+  ],
+  "projects": [
+    {
+      "id": "project-unblock",
+      "title": "unblock",
+      "workspaceRoot": "/home/donnes/Work/donnes/unblock",
+      "faviconPath": null,
+      "projectIcon": null
+    },
+    {
+      "id": "project-monodrive",
+      "title": "monodrive",
+      "workspaceRoot": "/home/donnes/Work/donnes/monodrive",
+      "faviconPath": null,
+      "projectIcon": null
+    },
+    {
+      "id": "project-vorea",
+      "title": "vorea",
+      "workspaceRoot": "/home/donnes/Work/donnes/vorea",
+      "faviconPath": null,
+      "projectIcon": null
+    },
+    {
+      "id": "project-fsearch",
+      "title": "fsearch",
+      "workspaceRoot": "/home/donnes/Work/donnes/fsearch",
+      "faviconPath": null,
+      "projectIcon": null
+    },
+    {
+      "id": "project-bot-box",
+      "title": "bot-box",
+      "workspaceRoot": "/home/donnes/Work/donnes/bot-box",
+      "faviconPath": null,
+      "projectIcon": null
+    },
+    {
+      "id": "project-configs",
+      "title": "configs",
+      "workspaceRoot": "/home/donnes/Work/donnes/configs",
+      "faviconPath": null,
+      "projectIcon": null
+    }
+  ],
+  "olderSettled": [
+    {
+      "projectId": "project-unblock",
+      "count": 141
+    },
+    {
+      "projectId": "project-monodrive",
+      "count": 96
+    },
+    {
+      "projectId": "project-vorea",
+      "count": 64
+    },
+    {
+      "projectId": "project-fsearch",
+      "count": 31
+    },
+    {
+      "projectId": "project-configs",
+      "count": 14
+    },
+    {
+      "projectId": "project-bot-box",
+      "count": 7
+    }
+  ]
+}

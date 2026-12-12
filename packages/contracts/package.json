@@ -12,7 +12,8 @@
     "./rpc": "./src/rpc.ts",
     "./setting": "./src/setting.ts",
     "./stream": "./src/stream.ts",
-    "./theme": "./src/theme.ts"
+    "./theme": "./src/theme.ts",
+    "./view": "./src/view.ts"
   },
   "scripts": {
     "test": "vp test run --config ../../vite.config.ts --dir .",

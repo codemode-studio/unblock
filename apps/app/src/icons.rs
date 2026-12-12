@@ -1,0 +1,41 @@
+use rune::{Icon, icon};
+use rune_psychoscript::HostNode;
+
+static ICONS: &[Icon] = &[
+    Icon::svg("attention", include_str!("../icons/attention.svg")),
+    Icon::svg("automations", include_str!("../icons/automations.svg")),
+    Icon::svg("compose", include_str!("../icons/compose.svg")),
+    Icon::svg("down", include_str!("../icons/down.svg")),
+    Icon::svg("inbox", include_str!("../icons/inbox.svg")),
+    Icon::svg("machines", include_str!("../icons/machines.svg")),
+    Icon::svg("right", include_str!("../icons/right.svg")),
+    Icon::svg("search", include_str!("../icons/search.svg")),
+    Icon::svg("settled", include_str!("../icons/settled.svg")),
+    Icon::svg("sidebar", include_str!("../icons/sidebar.svg")),
+    Icon::svg("snoozed", include_str!("../icons/snoozed.svg")),
+    Icon::svg("working", include_str!("../icons/working.svg")),
+    Icon::svg(
+        "claude",
+        include_str!("../../../assets/providers/claude.svg"),
+    ),
+];
+
+pub fn node() -> HostNode {
+    HostNode::new("icon", |args| {
+        let name = args.string("name").ok_or("Missing icon name")?;
+        let glyph = ICONS
+            .iter()
+            .find(|icon| icon.name == name)
+            .ok_or_else(|| format!("Unknown icon {name}"))?;
+        let size = args.number("size").ok_or("Missing icon size")? as f32;
+        if !size.is_finite() || size <= 0. {
+            return Err("Invalid icon size".into());
+        }
+        let color = args
+            .string("color")
+            .and_then(|name| args.palette(name))
+            .ok_or("Unknown icon color")?;
+        Ok(icon(glyph, size).color(color))
+    })
+    .props(|key| matches!(key, "name" | "size" | "color"))
+}
