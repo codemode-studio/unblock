@@ -140,6 +140,35 @@ const sqlPages = (settled: boolean, limit: number) =>
     }
   });
 
+const statementsOf = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  Effect.gen(function* () {
+    const statements: Array<string> = [];
+    const tracer = Tracer.make({
+      span(options) {
+        const span = new Tracer.NativeSpan(options);
+        const end = span.end.bind(span);
+        span.end = (endTime, exit) => {
+          end(endTime, exit);
+          const query = span.attributes.get("db.query.text");
+          if (typeof query === "string" && query.trimStart().startsWith("SELECT")) {
+            statements.push(query);
+          }
+        };
+        return span;
+      },
+    });
+    yield* effect.pipe(Effect.withTracer(tracer));
+    return statements;
+  });
+
+const planOf = (statement: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    return (yield* sql.unsafe<{ readonly detail: string }>(`EXPLAIN QUERY PLAN ${statement}`))
+      .map((row) => row.detail)
+      .join("\n");
+  });
+
 it.layer(layer)("threads.list's pages", (test) => {
   test.effect(
     "equal the pages of every active thread decoded, sorted and cut, for fleets with ties, settled, archived and deleted threads",
@@ -164,42 +193,39 @@ it.layer(layer)("threads.list's pages", (test) => {
       }),
   );
 
-  test.effect("walk the active shell index backwards, without sorting", () =>
-    Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient;
-      const statements: Array<string> = [];
-      const tracer = Tracer.make({
-        span(options) {
-          const span = new Tracer.NativeSpan(options);
-          const end = span.end.bind(span);
-          span.end = (endTime, exit) => {
-            end(endTime, exit);
-            const query = span.attributes.get("db.query.text");
-            if (typeof query === "string") statements.push(query);
-          };
-          return span;
-        },
-      });
-      yield* listThreadPage({
-        settled: false,
-        after: { updatedAt: DateTime.formatIso(at(2)), threadId: ThreadId.make("thread:x") },
-        limit: 10,
-      }).pipe(Effect.withTracer(tracer));
-      const page = statements.find((statement) => statement.includes("ORDER BY"));
-      assert.isDefined(page);
-      const details = (yield* sql.unsafe<{ readonly detail: string }>(
-        `EXPLAIN QUERY PLAN ${page}`,
-      )).map((row) => row.detail);
-      assert.isTrue(
-        details.some((detail) =>
-          detail.includes("orchestration_v2_projection_threads_active_shell_idx"),
-        ),
-        details.join("\n"),
-      );
-      assert.isFalse(
-        details.some((detail) => detail.includes("TEMP B-TREE")),
-        details.join("\n"),
-      );
-    }),
+  test.effect(
+    "read the default page and its count from their own index, without sorting or JSON, and leave the sidebar's read on upstream's",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const store = yield* ProjectionStore.ProjectionStoreV2;
+        const [page, count] = yield* statementsOf(
+          listThreadPage({
+            settled: false,
+            after: { updatedAt: DateTime.formatIso(at(2)), threadId: ThreadId.make("thread:x") },
+            limit: 10,
+          }),
+        );
+        assert.isDefined(page);
+        assert.isDefined(count);
+        for (const statement of [page, count]) {
+          const plan = yield* planOf(statement);
+          assert.isTrue(plan.includes("unblock_projection_threads_listed_idx"), plan);
+          assert.isFalse(plan.includes("TEMP B-TREE"), plan);
+          const functions = (yield* sql.unsafe<{ readonly opcode: string; readonly p4: unknown }>(
+            `EXPLAIN ${statement}`,
+          ))
+            .filter((row) => row.opcode === "Function")
+            .map((row) => String(row.p4));
+          assert.deepStrictEqual(functions, [], statement);
+        }
+        const [sidebar] = yield* statementsOf(store.listActiveShellIndex());
+        assert.isDefined(sidebar);
+        const plan = yield* planOf(sidebar);
+        assert.isTrue(
+          plan.split("\n")[0]?.includes("orchestration_v2_projection_threads_active_shell_idx"),
+          plan,
+        );
+      }),
   );
 });

@@ -8,6 +8,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import { ensureThreadListIndex } from "../host/threadListIndex.ts";
 import { runMigrations } from "./Migrations.ts";
 
 const WAL_SIZE_LIMIT_BYTES = 128 * 1024 * 1024;
@@ -27,6 +28,7 @@ const layerSetup = Layer.effectDiscard(
     yield* sql`PRAGMA temp_store = MEMORY;`;
     yield* sql.unsafe(`PRAGMA journal_size_limit = ${WAL_SIZE_LIMIT_BYTES};`);
     yield* runMigrations();
+    yield* ensureThreadListIndex;
     const statTables = yield* sql`SELECT 1 FROM sqlite_schema WHERE name = 'sqlite_stat1'`;
     if (statTables.length > 0) {
       yield* sql`DELETE FROM sqlite_stat1;`;

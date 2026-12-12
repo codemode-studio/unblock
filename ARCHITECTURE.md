@@ -1123,7 +1123,8 @@ Upstream's own tests for the ported files run beside it.
   `threads.list` pages compact rows (ten by default), most recently updated
   first and then by id as SQLite compares text; the order, the `settled`,
   `owner` and `waitingForPerson` filters and the cursor run in SQL over the
-  active shell index of migration 98
+  active shell index of migration 98, or, for the default list without step
+  threads, over our own index (`threadListIndex.ts`)
   (`packages/orchestration/src/host/threadListPage.ts`), and only the
   page's threads are decoded, so a page costs the same at 30 threads as at
   3,000. `threads.read` gives
@@ -3847,7 +3848,16 @@ Invariants we hold, each with the code that holds it:
   which its journal kept (`sidebar.ts`), then `resumed`.
 - **A page decodes only its rows.** `threads.list` orders, filters and cuts
   in SQL and decodes the page (`threadListPage.ts`); `threads.olderSettled`
-  reads its ids in SQL batches of 50.
+  reads its ids in SQL batches of 50. The default list's page and count read
+  only `unblock_projection_threads_listed_idx` (`threadListIndex.ts`, made
+  after upstream's migrations by the `Sqlite.ts` stand-in), which holds the
+  order and the settled fields of the threads that are no run's step, so
+  hiding steps parses no JSON per row. Its `WHERE` names the step condition,
+  which no query but the list's states, so the sidebar's reads keep
+  upstream's active shell index of migration 98: an index the planner can
+  pick for them (as a full index over the same order was, at 26 to 31% on
+  `fleet.sidebarMs`) is a regression. `threadListPage.test.ts` holds both
+  plans.
 - **No raw tool bodies on the wire.** Command output and file changes' bodies
   are left out of thread snapshots and events (`WireProjection.ts`); a client
   that needs them asks for them.

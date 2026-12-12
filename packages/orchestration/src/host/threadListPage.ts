@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import { listedField as field, notAStep } from "./threadListIndex.ts";
 
 /** A place in the list: the last thread a page held. */
 export interface ThreadListPosition {
@@ -15,9 +16,6 @@ export interface ThreadListPage {
   readonly more: boolean;
   readonly total: number;
 }
-
-const field = (path: string) =>
-  `CASE WHEN json_valid(t.payload_json) THEN json_extract(t.payload_json, '${path}') END`;
 
 /**
  * One page of the active threads, settled or not, most recently updated first, then by id from
@@ -45,7 +43,7 @@ export const listThreadPage = Effect.fn("listThreadPage")(function* (input: {
     input.owner === undefined
       ? input.waitingForPerson === true
         ? sql``
-        : sql` AND ${workflowStep} IS NOT 1`
+        : sql` AND ${sql.literal(notAStep())}`
       : sql` AND ${workflowStep} IS 1${
           input.owner.extension === undefined
             ? sql``
