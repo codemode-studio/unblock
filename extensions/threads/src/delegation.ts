@@ -7,7 +7,7 @@ import {
   OrchestratorMcpRuntimeMode,
   OrchestratorMcpTaskCancelInput,
   ProviderInstanceId,
-  ProviderOptionSelections,
+  ProviderOptionSelection,
   type RuntimeMode,
   ThreadId,
   TrimmedNonEmptyString,
@@ -48,7 +48,11 @@ const Delegate = Command.make("threads.delegate", {
       Schema.Struct({
         instanceId: Schema.String,
         model: Schema.optional(Schema.String),
-        options: Schema.optional(ProviderOptionSelections),
+        options: Schema.optional(
+          Schema.Array(Schema.Unknown).annotate({
+            description: "[{id, value}], as threads.providers lists them.",
+          }),
+        ),
       }).annotate({
         description:
           "An agent's id and a model slug from threads.providers. Default: this thread's.",
@@ -104,6 +108,8 @@ const TaskCancel = Command.make("threads.taskCancel", {
   }),
   output: DelegatedTasks.CancelResult,
 });
+
+const decodeOptions = Schema.decodeUnknownEffect(Schema.Array(ProviderOptionSelection));
 
 const lower = (left: RuntimeMode, right: Caller["level"]): RuntimeMode =>
   rank(right) < rank(left) && right !== "read-only" ? right : left;
@@ -205,8 +211,20 @@ export const register = Effect.fnUntraced(function* (drive: Drive) {
           `${agent?.name ?? instanceId} lists no models. Choose an agent and model from threads.providers.`,
         );
       }
+      const picked =
+        input.modelSelection?.options === undefined
+          ? undefined
+          : yield* decodeOptions(input.modelSelection.options).pipe(
+              Effect.mapError(
+                () =>
+                  new Command.Failure({
+                    reason:
+                      "modelSelection.options takes a list of {id, value}, each value a string or true or false, as threads.providers lists them.",
+                  }),
+              ),
+            );
       const options =
-        input.modelSelection?.options ??
+        picked ??
         (sameAgent && model === parent.modelSelection.model
           ? (parent.modelSelection.options ?? undefined)
           : undefined);
@@ -227,7 +245,7 @@ export const register = Effect.fnUntraced(function* (drive: Drive) {
       );
       yield* refuseAgentModePick({
         callerRuntimeMode: ceiling,
-        picked: input.modelSelection?.options,
+        picked,
         descriptors: providerOptionDescriptors({ models: checked.models ?? [] }),
         held: sameAgent ? (parent.modelSelection.options ?? undefined) : undefined,
       }).pipe(Effect.mapError(explain));
