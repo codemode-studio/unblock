@@ -1,5 +1,5 @@
 const ui = require("./view");
-const { label, icon, button, radius } = ui;
+const { label, icon, button, radius, tile } = ui;
 const sidebarView = require("./sidebar");
 let selection;
 let showSidebar = true;
@@ -125,6 +125,10 @@ module.exports = {
               "claude",
             ].map((name) => icon(name)),
           ),
+        ]),
+        sample("Project tiles", [
+          strip(snapshot.projects.map((entry) => tile(entry, 22))),
+          strip(snapshot.projects.map((entry) => tile(entry, 16))),
         ]),
         sample("Thread states", [
           strip([

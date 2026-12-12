@@ -249,6 +249,8 @@ function monogram(name) {
   return (glyphs[0] + second).toUpperCase();
 }
 
+const pickable = new Set(["folder", "search", "inbox", "branch", "machines"]);
+
 function tile(project, size = 20) {
   const corner = size <= 16 ? radius.sm : radius.md;
   const chosen = project.projectIcon;
@@ -263,17 +265,31 @@ function tile(project, size = 20) {
     border: "avatar-ring",
     borderWidth: 0.5,
   });
-  const mark = chosen?.kind === "monogram" ? chosen.text : monogram(project.title);
   const color = chosen ? chosen.color : nameColor(project.title);
+  const glyph =
+    chosen?.kind === "lucide" && pickable.has(chosen.name)
+      ? icon(chosen.name, "avatar-text", Math.round(size * 0.6))
+      : ui.text(
+          (chosen?.kind === "monogram" ? chosen.text : monogram(project.title)).match(
+            /\P{M}\p{M}*/u,
+          )[0],
+          {
+            ...(size <= 16 ? { size: 9, lineHeight: 12 } : { size: 10, lineHeight: 12 }),
+            weight: 700,
+            color: "avatar-text",
+          },
+        );
   const letter = ui.row(
-    { w: size, h: size, center: true, radius: corner, fill: "avatar-" + avatarOf[color] },
-    [
-      ui.text(mark.match(/\P{M}\p{M}*/u)[0], {
-        ...(size <= 16 ? { size: 9, lineHeight: 12 } : { size: 10, lineHeight: 12 }),
-        weight: 700,
-        color: "avatar-text",
-      }),
-    ],
+    {
+      w: size,
+      h: size,
+      center: true,
+      radius: corner,
+      fill: "avatar-" + avatarOf[color],
+      gradient: ["avatar-sheen", "avatar-shade"],
+      angle: 180,
+    },
+    [glyph],
   );
   const picture =
     !chosen && project.faviconPath

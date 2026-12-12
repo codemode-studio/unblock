@@ -578,7 +578,7 @@
       "title": "fsearch",
       "workspaceRoot": "/home/donnes/Work/donnes/fsearch",
       "faviconPath": null,
-      "projectIcon": null
+      "projectIcon": { "kind": "lucide", "name": "search", "color": "sky" }
     },
     {
       "id": "project-bot-box",
