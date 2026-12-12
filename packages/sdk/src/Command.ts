@@ -45,6 +45,18 @@ export interface Implementation {
 
 export const point = ExtensionPoint.make<CommandDescriptor, Implementation>("command");
 
+/** The MCP tool a command exposed to agents is served as: its id with each `.` as `_`. */
+export const toolName = (id: string) => id.replaceAll(".", "_");
+
+/** The MCP tools of the commands exposed to agents that a caller with read-only access may run. */
+export const readOnlyTools = Effect.map(ExtensionPoint.descriptors(point), (all) =>
+  all.flatMap(({ descriptor }) =>
+    descriptor.access === "read" && descriptor.expose.includes("agent")
+      ? [toolName(descriptor.id)]
+      : [],
+  ),
+);
+
 export class Failure extends Schema.TaggedError<Failure>()("CommandFailure", {
   reason: Schema.String,
 }) {

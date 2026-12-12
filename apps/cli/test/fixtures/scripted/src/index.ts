@@ -226,7 +226,13 @@ export default Extension.make({
           cwd: Schema.NullOr(Schema.String),
           extraRoots: Schema.Array(Schema.String),
           instructions: Schema.String,
-          mcp: Schema.optional(Schema.Struct({ url: Schema.String, authorization: Schema.String })),
+          mcp: Schema.optional(
+            Schema.Struct({
+              url: Schema.String,
+              authorization: Schema.String,
+              readOnlyTools: Schema.Array(Schema.String),
+            }),
+          ),
           environment: Schema.Record(Schema.String, Schema.String),
           attachments: Schema.Array(
             Schema.Struct({
@@ -253,7 +259,13 @@ export default Extension.make({
             instructions: turn.instructions,
             ...(turn.mcp === undefined
               ? {}
-              : { mcp: { url: turn.mcp.endpoint, authorization: turn.mcp.authorizationHeader } }),
+              : {
+                  mcp: {
+                    url: turn.mcp.endpoint,
+                    authorization: turn.mcp.authorizationHeader,
+                    readOnlyTools: turn.mcp.readOnlyTools ?? [],
+                  },
+                }),
             environment: { ...turn.mcp?.agentDeviceEnvironment },
             attachments: turn.input.message.attachments.map((attachment, index) => {
               const path = turn.attachmentPaths[index] ?? null;
