@@ -48,6 +48,11 @@ const automations = ExtensionId.make("automations");
 const kinds: ReadonlyArray<Engine.Kind> = [
   { extensionId: automations, ...Kinds.Schedule },
   { extensionId: automations, ...Kinds.Manual },
+  {
+    extensionId: ExtensionId.make("hooks"),
+    descriptor: { kind: 'hooks.odd"><x', title: "Odd", description: "A kind with quotes." },
+    implementation: { check: Effect.succeed },
+  },
 ];
 
 /** Agents whose runs end when the test says, or at once with `finishAtOnce`. */
@@ -580,6 +585,34 @@ describe("automations", () => {
     expect(result).toContain('<trigger-data kind="manual">');
     expect(result.match(/<\/trigger-data>/g)).toHaveLength(1);
     expect(result).toContain("\\u003c/trigger-data>");
+  });
+
+  it("cuts a trigger's data past 16 KB where it is kept and in the prompt, and escapes its kind", async () => {
+    const result = await test(
+      Effect.gen(function* () {
+        const fake = yield* fakeThreads(true);
+        const { engine } = yield* engineOn(memoryStorage(), fake.threads);
+        const automation = yield* engine.create(
+          settings({ triggers: [{ kind: 'hooks.odd"><x', id: "hook" }] }),
+          { who: "person" },
+        );
+        yield* engine.fire({
+          automationId: automation.id,
+          triggerId: "hook",
+          data: { body: "x".repeat(40_000) },
+        });
+        const { text } = yield* Queue.take(fake.started);
+        const [kept] = yield* engine.runs(automation.id, 1);
+        return { text, kept: kept?.data };
+      }),
+    );
+
+    expect(typeof result.kept).toBe("string");
+    expect(String(result.kept).length).toBeLessThan(Engine.MAX_DATA_BYTES + 200);
+    expect(String(result.kept)).toContain("[cut: the trigger reported 40011 bytes");
+    expect(result.text.length).toBeLessThan(Engine.MAX_DATA_BYTES + 1000);
+    expect(result.text).toContain("[cut:");
+    expect(result.text).toContain('<trigger-data kind="hooks.odd&#34;&#62;&#60;x">');
   });
 
   it("refuses a trigger kind nobody contributes and a schedule that names two times", async () => {
