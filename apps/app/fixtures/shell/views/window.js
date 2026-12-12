@@ -80,7 +80,7 @@ module.exports = {
             },
           ),
         ]),
-        ui.motion({ key: "samples", holdWidth: true, shrink: false, w: "full", gap: 24 }, [
+        ui.col({ key: "samples", shrink: false, w: "full", gap: 24 }, [
           sample("Type", [
             strip([label("Thread title"), label("Section", "section"), label("12m", "meta")]),
           ]),

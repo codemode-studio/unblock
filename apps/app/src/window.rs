@@ -19,6 +19,10 @@ struct Hover {
 }
 
 impl Window {
+    pub(crate) fn dismiss_preview(&mut self) {
+        self.hover = Hover::default();
+    }
+
     pub(crate) fn scroll_origin(&mut self, y: f32, tx: &mut rune::Tx) {
         if self
             .hover

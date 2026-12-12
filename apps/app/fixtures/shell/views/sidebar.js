@@ -90,6 +90,7 @@ function rowList(model, drawRow) {
     rowVersions: versions,
     renderRow(index) {
       const entry = entries[index];
+      if (entry.spacer) return motion({ fold: true, h: entry.spacer, w: "full" }, []);
       if (entry.section) {
         const { key, count, open, gap } = entry;
         const leading = key === "snoozed" || key === "settled" ? icon(key, "icon-weak", 13) : null;
@@ -108,7 +109,18 @@ function rowList(model, drawRow) {
                 () => toggle(key, open),
                 leading,
               );
-        return col({ w: "full", pt: gap, pb: 1 }, [heading]);
+        return motion(
+          {
+            fold: true,
+            keepOnScreen: key === "projects" ? undefined : key,
+            enter: "fade spring:0.1",
+            exit: "none",
+            w: "full",
+            pt: gap,
+            pb: 1,
+          },
+          [heading],
+        );
       }
       const { card, first, last, edge, top, bottom } = entry;
       const background = card
@@ -134,10 +146,18 @@ function rowList(model, drawRow) {
             ],
           )
         : null;
-      return col({ w: "full", pt: top, pb: bottom }, [
-        background,
-        drawRow(entry, { top, bottom, inset: card ? groupInset : 0 }),
-      ]);
+      return motion(
+        {
+          fold: true,
+          keepOnScreen: entry.members ? entry.key : undefined,
+          enter: "fade spring:0.1",
+          exit: "none",
+          w: "full",
+          pt: top,
+          pb: bottom,
+        },
+        [background, drawRow(entry, { top, bottom, inset: card ? groupInset : 0 })],
+      );
     },
   });
 }
@@ -190,15 +210,22 @@ function buildList(snapshot, layout, height) {
     });
   } else shelf("active", entries.length ? 12 : 0);
   const bottom = entries.length;
-  if (layout !== "by-project") shelf("working", 24);
-  shelf("snoozed", entries.length === bottom ? 24 : 0);
-  shelf("settled", entries.length === bottom ? 24 : 0);
+  entries.push({ key: "spacer", spacer: 24 });
+  if (layout !== "by-project") shelf("working", 0);
+  shelf("snoozed", 0);
+  shelf("settled", 0);
   const positions = new Map();
   const versions = [];
   let total = 0;
   let inProject = false;
   for (let i = 0; i < entries.length; i++) {
     const entry = entries[i];
+    if (entry.spacer) {
+      entry.rowKey = "spacer";
+      versions.push(0);
+      total += entry.spacer;
+      continue;
+    }
     if (entry.section) inProject = entry.key === "projects";
 
     entry.rowKey = (inProject ? "project-row-" : "entry-") + entry.key;
@@ -215,9 +242,9 @@ function buildList(snapshot, layout, height) {
     else if (entry.members && !entry.open)
       for (const t of entry.members) positions.set(t.threadId, i);
   }
-  if (entries[bottom] && height > total) {
-    entries[bottom].gap += height - total;
-    versions[bottom] += (height - total) * 16;
+  if (height > total) {
+    entries[bottom].spacer += height - total;
+    versions[bottom] = entries[bottom].spacer;
   }
   return { layout, revision: snapshot.revision, height, generation, entries, positions, versions };
 }

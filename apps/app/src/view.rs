@@ -31,7 +31,38 @@ fn motion() -> HostNode {
             let [list]: [El; 1] = children
                 .try_into()
                 .map_err(|_| "Expected one virtual list")?;
-            return Ok(list.virtual_overscan(0.75, 0.35));
+            let list = list.virtual_overscan(0.75, 0.35);
+            return Ok(if args.reduced_motion() {
+                list
+            } else {
+                list.animated_changes().growth(rune::GrowthSpec {
+                    spring: Spring::new(0.16, 0.),
+                    ..Default::default()
+                })
+            });
+        }
+        if args.flag("fold") {
+            if children.is_empty() {
+                return Ok(rune::col().arrives_whole());
+            }
+            let mut children = children;
+            if let Some(key) = args.string("keepOnScreen").map(str::to_owned)
+                && let Some(button) = children.pop()
+            {
+                children.push(button.press_on_down().chain_on_press(
+                    move |window: &mut Window, tx: &mut rune::Tx| {
+                        window.dismiss_preview();
+                        tx.animated();
+                        tx.keep_on_screen(key.clone());
+                    },
+                ));
+            }
+            let row = rune::col().children(children.into_iter().map(El::instant_changes));
+            return Ok(if args.reduced_motion() {
+                row
+            } else {
+                row.fold_glide(Spring::new(0.16, 0.)).fold_feather(0.)
+            });
         }
         let hold = args.flag("holdWidth");
         let move_frame = args.flag("moveFrame") || hold;
@@ -63,7 +94,12 @@ fn motion() -> HostNode {
     .props(|p| {
         matches!(
             p,
-            "moveFrame" | "holdWidth" | "instantEntrances" | "virtualRows"
+            "moveFrame"
+                | "holdWidth"
+                | "instantEntrances"
+                | "virtualRows"
+                | "fold"
+                | "keepOnScreen"
         )
     })
 }
