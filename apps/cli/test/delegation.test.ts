@@ -418,6 +418,75 @@ describe("delegation", () => {
     },
   );
 
+  it(
+    "lets an agent answer its task's question, never its approval, and wakes it with the question",
+    SLOW,
+    async () => {
+      const result = await kernel.run(
+        Effect.gen(function* () {
+          const parent = yield* parentAt();
+          const task = yield* parent.agent.json<Task>("threads_delegate", { task: "Name it" });
+          const child = yield* nextTurn;
+          const approval = yield* invoke<{ requestId: string }>("scripted.approval", {
+            turn: child.turn,
+            nativeId: "approve-rename",
+          });
+          yield* wait(task.childThreadId);
+          const approve = { threadId: task.childThreadId, requestId: approval.requestId };
+          const byDecision = yield* parent.agent.call("threads_respond", {
+            ...approve,
+            decision: "accept",
+          });
+          const byAnswers = yield* parent.agent.call("threads_respond", {
+            ...approve,
+            answers: { question: "yes" },
+          });
+          yield* invoke("threads.respond", { ...approve, decision: "accept" });
+          yield* invoke("scripted.next-response", {});
+          yield* finish(parent.turn.turn, "Waiting for the name.");
+          yield* wait(parent.threadId);
+          const question = yield* invoke<{ requestId: string }>("scripted.approval", {
+            turn: child.turn,
+            nativeId: "ask-name",
+            question: "Which name?",
+          });
+          const wake = yield* nextTurn;
+          const woken = yield* agentOf(wake);
+          const answered = yield* woken.call("threads_respond", {
+            threadId: task.childThreadId,
+            requestId: question.requestId,
+            answers: { question: "Bolt" },
+          });
+          const response = yield* invoke<{ answers?: object }>("scripted.next-response", {});
+          yield* finish(wake.turn, "Answered.");
+          yield* wait(parent.threadId);
+          yield* finish(child.turn, "Named it Bolt.");
+          const result = yield* nextTurn;
+          yield* finish(result.turn, "Done.");
+          yield* wait(parent.threadId, { untilDelegatedWorkSettled: true });
+          return {
+            byDecision,
+            byAnswers,
+            wake: wake.text.includes(question.requestId) && wake.text.includes(task.childThreadId),
+            answered: answered.isError,
+            answers: response.answers,
+          };
+        }),
+      );
+      const refused = {
+        text: "threads.respond failed: An agent answers only the questions of a task it delegated, never an approval; the person using Unblock approves it.",
+        isError: true,
+      };
+      expect(result).toEqual({
+        byDecision: refused,
+        byAnswers: refused,
+        wake: true,
+        answered: false,
+        answers: { question: "Bolt" },
+      });
+    },
+  );
+
   it("answers fast calls on one session while a slow one waits there", SLOW, async () => {
     const result = await kernel.run(
       Effect.gen(function* () {

@@ -399,13 +399,17 @@ export default Extension.make({
     yield* Command.handle(
       command(
         "approval",
-        Schema.Struct({ ...Turn.fields, nativeId: Schema.String }),
+        Schema.Struct({
+          ...Turn.fields,
+          nativeId: Schema.String,
+          question: Schema.optionalKey(Schema.String),
+        }),
         Schema.Struct({ requestId: Schema.String }),
       ),
       (input) =>
-        Effect.flatMap(turnOf(input), (turn) => turn.requestApproval(input.nativeId)).pipe(
-          Effect.map((requestId) => ({ requestId })),
-        ),
+        Effect.flatMap(turnOf(input), (turn) =>
+          turn.requestApproval(input.nativeId, input.question),
+        ).pipe(Effect.map((requestId) => ({ requestId }))),
     );
     yield* Command.handle(
       command(
@@ -456,12 +460,17 @@ export default Extension.make({
       command(
         "next-response",
         Schema.Struct({}),
-        Schema.Struct({ requestId: Schema.String, decision: Schema.optional(Schema.String) }),
+        Schema.Struct({
+          requestId: Schema.String,
+          decision: Schema.optional(Schema.String),
+          answers: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
+        }),
       ),
       () =>
         Effect.map(Queue.take(provider.responses), (response) => ({
           requestId: response.requestId,
           ...(response.decision === undefined ? {} : { decision: response.decision }),
+          ...(response.answers === undefined ? {} : { answers: response.answers }),
         })),
     );
   }),
