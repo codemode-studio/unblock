@@ -44,6 +44,7 @@ export const dark = Schema.decodeUnknownSync(Theme)({
       "avatar-pink": "#8C2D61",
       "avatar-blue": "#263FA9",
       "avatar-purple": "#361F83",
+      "avatar-gray": "#5C5C5C",
       "avatar-text": "#FFFFFF",
       scrim: "#00000099",
     },
