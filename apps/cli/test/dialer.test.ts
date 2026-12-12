@@ -2,7 +2,7 @@ import { once } from "node:events";
 import * as NodeFS from "node:fs";
 import * as NodeNet from "node:net";
 import * as NodePath from "node:path";
-import { PassThrough } from "node:stream";
+import { Duplex, PassThrough } from "node:stream";
 import * as NodeURL from "node:url";
 
 import type { Caller } from "@unblock/contracts/caller";
@@ -259,6 +259,21 @@ describe("the dialer", () => {
 
     expect(await cut(ANSWER_LIMIT)).toEqual({ over: false, read: ANSWER_LIMIT + 1 });
     expect(await cut(ANSWER_LIMIT + 1)).toEqual({ over: true, read: 0 });
+  });
+
+  it("lets a write the channel cancels after its reader left end the connection, not the process", async () => {
+    const closed = await new Promise<boolean>((resolve) => {
+      const channel = new Duplex({
+        read: () => undefined,
+        write: (_chunk, _encoding, callback) =>
+          callback(Object.assign(new Error("write ECANCELED"), { code: "ECANCELED" })),
+      });
+      const capped = capLines(channel, ANSWER_LIMIT, () => undefined);
+      capped.on("close", () => resolve(capped.destroyed));
+      capped.write("a request whose reader already left\n");
+    });
+
+    expect(closed).toBe(true);
   });
 
   it("sends a link's call nowhere when another machine that links this one answers at its address", async () => {
