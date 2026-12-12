@@ -58,6 +58,7 @@ export default Extension.make({
     const outer = yield* Effect.scope;
     const lock = yield* Semaphore.make(1);
     let current: { readonly key: string; readonly scope: Scope.Closeable } | undefined;
+    const usage = Provider.reportedUsageLimits();
 
     const chosen = Effect.map(
       Effect.all({
@@ -77,18 +78,18 @@ export default Extension.make({
         yield* ExtensionPoint.contribute(Provider.point, {
           descriptor,
           implementation: {
-            adapter: adapterFor(settings),
+            adapter: adapterFor(settings, usage.onUsageLimits),
             textGeneration: textGenerationFor(settings),
+            usageLimits: usage.usageLimits,
           },
         }).pipe(Scope.provide(scope));
         return descriptor;
       });
     const refresh = Effect.gen(function* () {
       const settings = yield* chosen;
-      return yield* offer(
-        descriptorFor(yield* probe(settings).pipe(Scope.provide(outer))),
-        settings,
-      );
+      const probed = yield* probe(settings).pipe(Scope.provide(outer));
+      if (probed.usageLimits !== undefined) yield* usage.replace(probed.usageLimits);
+      return yield* offer(descriptorFor(probed), settings);
     }).pipe(Semaphore.withPermit(lock), Effect.provideContext(context));
 
     yield* offer(

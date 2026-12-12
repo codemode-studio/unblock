@@ -167,6 +167,13 @@ export const descriptorFor = (
     ...driverOf(agent),
     available: reason === undefined,
     ...(reason === undefined ? {} : { reason }),
+    ...(provider === undefined
+      ? {}
+      : {
+          installed: provider.installed,
+          ...(provider.version === null ? {} : { version: provider.version }),
+          auth: provider.auth,
+        }),
     models: provider?.models ?? [],
   };
 };

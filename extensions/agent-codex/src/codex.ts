@@ -5,7 +5,9 @@ import {
   CodexSettings,
   DEFAULT_TEXT_GENERATION_MODEL,
   type ModelSelection,
+  type ServerProviderAuth,
   type ServerProviderModel,
+  type ServerProviderUsageLimits,
 } from "@unblock/orchestration-contracts";
 import * as HostProcess from "@unblock/orchestration-shared/HostProcess";
 import type * as OrchestrationRuntime from "@unblock/orchestration/host/OrchestrationRuntime";
@@ -18,6 +20,7 @@ import {
 } from "@unblock/orchestration/provider/ModelManifest";
 import { makeCodexTextGeneration } from "@unblock/orchestration/textGeneration/CodexTextGeneration";
 import * as ModelCatalog from "@unblock/provider-core/server/ModelCatalog";
+import type { ProviderUsageLimitsReport } from "@unblock/provider-core/server/snapshot";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
@@ -38,6 +41,9 @@ export const settingsFor = (chosen: Chosen): CodexSettings =>
 export interface Probed {
   readonly version: string | null;
   readonly models: ReadonlyArray<ServerProviderModel>;
+  readonly installed?: boolean;
+  readonly auth?: ServerProviderAuth;
+  readonly usageLimits?: ServerProviderUsageLimits;
   readonly reason?: string;
 }
 
@@ -72,21 +78,26 @@ export const probe = Effect.fn("agent-codex.probe")(function* (settings: CodexSe
   );
   const discovered = applyCodexModelCatalog(draft, catalog ?? undefined).models;
   const models = discovered.length > 0 ? discovered : catalogModels;
-  const version = draft.version;
+  const checked: Probed = {
+    version: draft.version,
+    models,
+    installed: draft.installed,
+    auth: draft.auth,
+    ...(draft.usageLimits === undefined ? {} : { usageLimits: draft.usageLimits }),
+  };
   if (!draft.installed) {
-    return { version, models, reason: missing(settings.binaryPath) } satisfies Probed;
+    return { ...checked, reason: missing(settings.binaryPath) } satisfies Probed;
   }
   if (draft.auth.status === "unauthenticated") {
-    return { version, models, reason: signIn(settings) } satisfies Probed;
+    return { ...checked, reason: signIn(settings) } satisfies Probed;
   }
   if (draft.status === "error") {
     return {
-      version,
-      models,
+      ...checked,
       reason: draft.message ?? `${settings.binaryPath} could not be checked.`,
     } satisfies Probed;
   }
-  return { version, models } satisfies Probed;
+  return checked;
 });
 
 export const descriptorFor = (probed: Probed): Provider.Descriptor => ({
@@ -96,19 +107,28 @@ export const descriptorFor = (probed: Probed): Provider.Descriptor => ({
   capabilities: CodexAdapterV2.CodexProviderCapabilitiesV2,
   available: probed.reason === undefined,
   ...(probed.reason === undefined ? {} : { reason: probed.reason }),
+  ...(probed.installed === undefined ? {} : { installed: probed.installed }),
+  ...(probed.version === null ? {} : { version: probed.version }),
+  ...(probed.auth === undefined ? {} : { auth: probed.auth }),
   models: probed.models,
   textGeneration: true,
   configPaths: [".codex/"],
 });
 
-export const adapterFor = (settings: CodexSettings) =>
-  CodexAdapterV2.createCodexAdapterV2({
-    instanceId: CodexAdapterV2.CODEX_DEFAULT_INSTANCE_ID,
-    displayName: undefined,
-    environment: [],
-    enabled: true,
-    config: settings,
-  }).pipe(
+export const adapterFor = (
+  settings: CodexSettings,
+  onUsageLimits: (report: ProviderUsageLimitsReport) => Effect.Effect<void>,
+) =>
+  CodexAdapterV2.createCodexAdapterV2(
+    {
+      instanceId: CodexAdapterV2.CODEX_DEFAULT_INSTANCE_ID,
+      displayName: undefined,
+      environment: [],
+      enabled: true,
+      config: settings,
+    },
+    { onUsageLimits },
+  ).pipe(
     Effect.provide(
       Layer.mergeAll(CodexAdapterV2.layerAppServerClientFactory, NodeCrypto.layerDigest),
     ),

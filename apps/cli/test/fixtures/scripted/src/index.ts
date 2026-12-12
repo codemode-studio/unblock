@@ -105,6 +105,7 @@ export default Extension.make({
         );
       }),
     );
+    const usage = Provider.reportedUsageLimits();
     let offered: Scope.Closeable | undefined;
     const offer = (unavailable?: string, textGeneration = true, switchesModeInSession = true) =>
       Effect.gen(function* () {
@@ -124,6 +125,7 @@ export default Extension.make({
           },
           implementation: {
             adapter: provider.adapter,
+            usageLimits: usage.usageLimits,
             textGeneration: Effect.succeed({
               ...writer,
               generateThreadTitle: (input: OrchestrationRuntime.TitleInput) =>
@@ -151,6 +153,21 @@ export default Extension.make({
       ),
       ({ unavailable, textGeneration, switchesModeInSession }) =>
         offer(unavailable, textGeneration, switchesModeInSession).pipe(Effect.as({})),
+    );
+    yield* Command.handle(
+      command(
+        "report-usage",
+        Schema.Struct({ usedPercent: Schema.Number, complete: Schema.optional(Schema.Boolean) }),
+        Schema.Struct({}),
+      ),
+      ({ usedPercent, complete }) =>
+        usage
+          .onUsageLimits({
+            checkedAt: new Date(0).toISOString(),
+            windows: [{ id: "session", kind: "session", label: "Session", usedPercent }],
+            ...(complete === undefined ? {} : { complete }),
+          })
+          .pipe(Effect.as({})),
     );
     yield* Command.handle(
       command("hold-titles", Schema.Struct({ held: Schema.Boolean }), Schema.Struct({})),

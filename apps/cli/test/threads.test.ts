@@ -2184,6 +2184,62 @@ describe("the threads extension", () => {
       });
     },
   );
+  it(
+    "lists each agent's install, sign-in and the subscription limits it last reported",
+    SLOW,
+    async () => {
+      interface Agent {
+        readonly id: string;
+        readonly installed?: boolean;
+        readonly version?: string;
+        readonly auth?: { readonly status: string };
+        readonly usageLimits?: {
+          readonly windows: ReadonlyArray<{ readonly id: string; readonly usedPercent: number }>;
+        };
+      }
+      const listed = Effect.map(invoke<ReadonlyArray<Agent>>("threads.providers", {}), (all) =>
+        Object.fromEntries(
+          all
+            .filter((agent) => ["claudeAgent", "codex", "scripted"].includes(agent.id))
+            .map((agent) => [
+              agent.id,
+              {
+                installed: agent.installed,
+                version: agent.version,
+                auth: agent.auth?.status,
+                usage: agent.usageLimits?.windows.map((window) => window.usedPercent),
+              },
+            ]),
+        ),
+      );
+      const result = await run(
+        Effect.gen(function* () {
+          yield* invoke("agent-claude.refresh", {});
+          yield* invoke("agent-codex.refresh", {});
+          const before = yield* listed;
+          yield* invoke("scripted.report-usage", { usedPercent: 40 });
+          const reported = (yield* listed).scripted;
+          yield* invoke("scripted.report-usage", { usedPercent: 55 });
+          return { before, reported, updated: (yield* listed).scripted };
+        }),
+      );
+
+      expect(result).toEqual({
+        before: {
+          claudeAgent: {
+            installed: true,
+            version: "2.1.337",
+            auth: "authenticated",
+            usage: undefined,
+          },
+          codex: expect.objectContaining({ installed: true }),
+          scripted: { installed: undefined, version: undefined, auth: undefined, usage: undefined },
+        },
+        reported: { installed: undefined, version: undefined, auth: undefined, usage: [40] },
+        updated: { installed: undefined, version: undefined, auth: undefined, usage: [55] },
+      });
+    },
+  );
 });
 
 /** Runs git in a scratch repository the way the user would, with the tests' isolated Git setup. */

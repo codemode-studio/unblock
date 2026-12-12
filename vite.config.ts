@@ -107,6 +107,7 @@ export default defineConfig({
           "eslint/no-underscore-dangle": "off",
           "oxc/no-map-spread": "off",
           "unicorn/consistent-function-scoping": "off",
+          "unicorn/no-array-sort": "off",
           "unicorn/prefer-set-size": "off",
         },
       },

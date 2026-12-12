@@ -76,6 +76,9 @@ interface Agent {
   readonly driver: string;
   readonly available: boolean;
   readonly reason?: string;
+  readonly installed?: boolean;
+  readonly version?: string;
+  readonly auth?: { readonly status: string };
   readonly models?: ReadonlyArray<{ readonly slug: string }>;
 }
 
@@ -128,6 +131,16 @@ const shows = (threadId: string, text: string) =>
       Stream.runHead,
     );
   });
+
+const helloOn = (id: string) =>
+  Effect.gen(function* () {
+    const threadId = yield* thread(id);
+    yield* send(threadId, "hello");
+    return { status: (yield* wait(threadId)).status, answers: yield* answers(threadId) };
+  });
+
+const ours = (all: ReadonlyArray<Agent>) =>
+  all.filter((agent) => ["acpRegistry", "kiro", "fx"].includes(agent.driver)).length;
 
 beforeAll(async () => {
   const scratch = NodePath.join(REPO, ".scratch", "tmp");
@@ -194,7 +207,13 @@ describe("ACP agents", () => {
           return {
             offered: all.map((agent) => agent.id),
             drivers: [...new Set(all.map((agent) => agent.driver))],
-            gemini: { listed: brief(gemini), models: gemini?.models?.map((model) => model.slug) },
+            gemini: {
+              listed: brief(gemini),
+              installed: gemini?.installed,
+              version: gemini?.version,
+              auth: gemini?.auth?.status,
+              models: gemini?.models?.map((model) => model.slug),
+            },
             unfound,
             mine,
             gone,
@@ -221,7 +240,13 @@ describe("ACP agents", () => {
           "fx",
         ],
         drivers: ["acpRegistry", "kiro", "fx"],
-        gemini: { listed: "available", models: ["fake-swift", "fake-deep"] },
+        gemini: {
+          listed: "available",
+          installed: true,
+          version: "1.2.3",
+          auth: "unknown",
+          models: ["fake-swift", "fake-deep"],
+        },
         unfound:
           "Gemini CLI (`/nowhere/gemini`) was not found. Install it, or set its program in agent-acp.programs.",
         mine: "available",
@@ -293,13 +318,7 @@ describe("ACP agents", () => {
   it("runs Kiro and fx through their own adapters", SLOW, async () => {
     const result = await run(
       Effect.gen(function* () {
-        const answered = (id: string) =>
-          Effect.gen(function* () {
-            const threadId = yield* thread(id);
-            yield* send(threadId, "hello");
-            return { status: (yield* wait(threadId)).status, answers: yield* answers(threadId) };
-          });
-        return { kiro: yield* answered("kiro"), fx: yield* answered("fx") };
+        return { kiro: yield* helloOn("kiro"), fx: yield* helloOn("fx") };
       }),
     );
 
@@ -314,8 +333,6 @@ describe("ACP agents", () => {
     const result = await run(
       Effect.gen(function* () {
         yield* refresh;
-        const ours = (all: ReadonlyArray<Agent>) =>
-          all.filter((agent) => ["acpRegistry", "kiro", "fx"].includes(agent.driver)).length;
         const before = ours(yield* providers);
         NodeFS.symlinkSync(OFF, override, "dir");
         yield* until((all) => all.get("agent-acp")?.source === "space");
