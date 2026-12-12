@@ -352,7 +352,7 @@ describe("moving a thread to a linked machine", () => {
     },
   );
   it(
-    "moves a message's attachments, which the agent there reads, and deleting the thread there removes them",
+    "moves a message's attachments, which the continuation of its stopped run carries there, and deleting the thread there removes them",
     SLOW,
     async () => {
       const bytes = Buffer.from("Cache the index.\n");
@@ -381,8 +381,8 @@ describe("moving a thread to a linked machine", () => {
             text: "Follow the plan.",
             attachments: [begun.attachmentId],
           });
-          const { turn } = yield* invoke<{ turn: number }>("scripted.next-turn");
-          yield* invoke("scripted.complete", { turn });
+          yield* invoke("scripted.next-turn");
+          yield* invoke("threads.interrupt", { threadId: made.threadId });
           yield* invoke("threads.wait", { threadId: made.threadId, timeoutSeconds: 60 });
           const options = yield* invoke<{
             options: ReadonlyArray<{ sends: string; stays: string }>;
@@ -440,10 +440,16 @@ describe("moving a thread to a linked machine", () => {
       );
 
       expect(sent.moved.done).toBe(true);
-      expect(sent.options.options[0]?.sends).toContain("with 1 attachment of 1 KiB");
+      expect(sent.options.options[0]?.sends).toContain("with its newest attachment of 1 KiB");
       expect(sent.options.options[0]?.stays).not.toContain("attachments");
       expect(there.attachments).toEqual([{ ...there.attachments[0], name: "plan.md", sha256 }]);
-      expect(history.items.map((item) => item.text)).toContain("Follow the plan.");
+      expect(
+        history.items.some(
+          (item) =>
+            item.text?.startsWith("Follow the plan.") === true &&
+            item.text.includes(`[Attached, kept on this machine at: plan.md (${attachments}/`),
+        ),
+      ).toBe(true);
       expect(stored).toHaveLength(1);
       await gone(attachments);
     },

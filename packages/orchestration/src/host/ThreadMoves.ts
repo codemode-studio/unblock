@@ -9,6 +9,7 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
+import * as NodeStream from "node:stream/promises";
 
 import {
   type ChatAttachment,
@@ -43,6 +44,7 @@ import type * as ProcessRunner from "../processRunner.ts";
 import type * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import { resolveAttachmentPath } from "../attachmentStore.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
+import { attachmentRecord, MOVE_ATTACHMENTS_MAX } from "./attachmentRecord.ts";
 import type * as ThreadWorkspaces from "./ThreadWorkspaces.ts";
 
 export const CHUNK_BYTES = 160 * 1024;
@@ -169,6 +171,8 @@ export type ImportRequest = Pick<
   readonly history: { readonly uploadId: string };
   /** The bytes of the history's attachments, one after another in its order. */
   readonly attachments?: { readonly uploadId: string };
+  /** The run the last user message started was unfinished, so the continuation carries its attachments. */
+  readonly resumesLastMessage?: boolean;
 };
 
 export interface ImportAnswer {
@@ -261,11 +265,26 @@ export interface Disclosure {
   readonly ignoredTracked: number;
 }
 
+export interface AttachedFile {
+  readonly path: string;
+  readonly size: number;
+}
+
 export interface Conversation {
+  /** The messages, each with the attachments whose files are here. */
   readonly messages: ReadonlyArray<OrchestratorMcpImportedMessage>;
   readonly cut: boolean;
-  /** The files of the messages' attachments, in their order, with their sizes. */
-  readonly files: ReadonlyArray<{ readonly path: string; readonly size: number }>;
+  /** The files of the messages' attachments, in their order. */
+  readonly files: ReadonlyArray<AttachedFile>;
+  /** The run the last user message started was unfinished, so the continuation resumes it. */
+  readonly resumesLastMessage: boolean;
+}
+
+/** What a move carries of a conversation's attachments, and the names of those it leaves here. */
+export interface Carried {
+  readonly messages: ReadonlyArray<OrchestratorMcpImportedMessage>;
+  readonly files: ReadonlyArray<AttachedFile>;
+  readonly left: ReadonlyArray<string>;
 }
 
 /** The threads and their Git work, as a move reads and changes them. */
@@ -321,6 +340,7 @@ export const Outgoing = Schema.Struct({
     lfs: Schema.Boolean,
   }),
   history: Schema.Struct({ size: Schema.Int, sha256: Schema.String, messages: Schema.Int }),
+  resumesLastMessage: Schema.optional(Schema.Boolean),
   attachments: Schema.optional(
     Schema.Struct({ size: Schema.Int, sha256: Schema.String, count: Schema.Int }),
   ),
@@ -408,28 +428,43 @@ export const diskOutbox = (folder: string): Outbox => {
     write: (handoffId, file, bytes) =>
       io(() => NodeFS.writeFileSync(NodePath.join(of(handoffId), file), bytes, { mode: 0o600 })),
     gather: (handoffId, file, paths) =>
-      io(() => {
-        const target = NodePath.join(of(handoffId), file);
-        NodeFS.writeFileSync(target, "", { mode: 0o600 });
-        for (const path of paths) NodeFS.appendFileSync(target, NodeFS.readFileSync(path));
+      Effect.tryPromise({
+        try: async () => {
+          const target = NodePath.join(of(handoffId), file);
+          await NodeFS.promises.writeFile(target, "", { mode: 0o600 });
+          for (const path of paths) {
+            await NodeStream.pipeline(
+              NodeFS.createReadStream(path),
+              NodeFS.createWriteStream(target, { flags: "a" }),
+            );
+          }
+        },
+        catch: noSpace,
       }),
     digest: (handoffId, file) =>
-      reading(() => {
-        const hash = NodeCrypto.createHash("sha256");
-        const handle = NodeFS.openSync(NodePath.join(of(handoffId), file), "r");
-        const buffer = Buffer.alloc(1024 * 1024);
-        let size = 0;
-        try {
-          for (;;) {
-            const read = NodeFS.readSync(handle, buffer, 0, buffer.length, size);
-            if (read === 0) break;
-            hash.update(buffer.subarray(0, read));
-            size += read;
+      Effect.tryPromise({
+        try: async () => {
+          const hash = NodeCrypto.createHash("sha256");
+          const handle = await NodeFS.promises.open(NodePath.join(of(handoffId), file), "r");
+          const buffer = Buffer.alloc(1024 * 1024);
+          let size = 0;
+          try {
+            for (;;) {
+              const { bytesRead } = await handle.read(buffer, 0, buffer.length, size);
+              if (bytesRead === 0) break;
+              hash.update(buffer.subarray(0, bytesRead));
+              size += bytesRead;
+            }
+          } finally {
+            await handle.close();
           }
-        } finally {
-          NodeFS.closeSync(handle);
-        }
-        return { size, sha256: hash.digest("hex") };
+          return { size, sha256: hash.digest("hex") };
+        },
+        catch: () =>
+          new MoveRefused({
+            reason:
+              "This machine could not read the move's packed files here, so the move stopped.",
+          }),
       }),
     slice: (handoffId, file, start, end) =>
       reading(() => {
@@ -474,15 +509,16 @@ export const sendsLine = (input: {
   readonly place: Place;
   readonly disclosure: Disclosure;
   readonly conversation: Conversation;
+  readonly carried: Carried;
 }) => {
-  const { disclosure, conversation, machine } = input;
+  const { disclosure, conversation, carried, machine } = input;
   const count = conversation.messages.length;
-  const attached = conversation.files.length;
-  const attachedBytes = conversation.files.reduce((sum, file) => sum + file.size, 0);
+  const attached = carried.files.length;
+  const attachedBytes = carried.files.reduce((sum, file) => sum + file.size, 0);
   const messages = `${count} ${count === 1 ? "message" : "messages"}${conversation.cut ? ", the newest; older ones stay here" : ""}${
     attached === 0
       ? ""
-      : `, with ${attached} ${attached === 1 ? "attachment" : "attachments"} of ${mebibytes(attachedBytes)}`
+      : `, with ${attached === 1 ? "its newest attachment" : `its newest ${attached} attachments`} of ${mebibytes(attachedBytes)}, fewer when the work leaves less room`
   }`;
   const work = [
     disclosure.remotes === 0
@@ -509,11 +545,76 @@ export const sendsLine = (input: {
 export const STAYS =
   "Stays here: untracked files Git ignores, such as .env and node_modules, and the thread's checkpoints.";
 
-/** A moved message names the files it carried that are gone here, so they could not move. */
+/** What stays here, with the attachments a move leaves behind, each named in its message there. */
+export const staysLine = (carried: Carried) =>
+  carried.left.length === 0
+    ? STAYS
+    : `${STAYS.slice(0, -1)}, and ${carried.left.length === 1 ? "this attachment" : `these ${carried.left.length} attachments`}, named in their messages there: ${carried.left.join(", ")}.`;
+
+/** A moved message names the files it carried that do not move with it. */
 const withAttachmentNames = (text: string, attachments: ReadonlyArray<{ readonly name: string }>) =>
   attachments.length === 0
     ? text
-    : `${text}\n\n[Attached on the machine this thread moved from, and no longer there to move: ${attachments.map((attachment) => attachment.name).join(", ")}]`;
+    : `${text}\n\n[Attached on the machine this thread moved from, and not moved with it: ${attachments.map((attachment) => attachment.name).join(", ")}]`.slice(
+        0,
+        MESSAGE_CHARACTERS_MAX,
+      );
+
+/**
+ * The newest of the conversation's attachments that fit in `room` bytes, at most
+ * MOVE_ATTACHMENTS_MAX, each one the other machine keeps as it keeps a local upload; every other
+ * attachment is left here and named in its message's text.
+ */
+export const carry = (conversation: Conversation, room: number): Carried => {
+  const chosen = new Set<string>();
+  let used = 0;
+  let index = conversation.files.length;
+  for (const message of conversation.messages.toReversed()) {
+    const attachments = message.attachments ?? [];
+    for (let at = attachments.length - 1; at >= 0; at -= 1) {
+      index -= 1;
+      const attachment = attachments[at]!;
+      const file = conversation.files[index]!;
+      if (
+        chosen.size < MOVE_ATTACHMENTS_MAX &&
+        used + file.size <= room &&
+        attachmentRecord({ ...attachment, size: file.size })._tag === "Kept"
+      ) {
+        chosen.add(file.path);
+        used += file.size;
+      }
+    }
+  }
+  const messages: Array<OrchestratorMcpImportedMessage> = [];
+  const moved: Array<AttachedFile> = [];
+  const left: Array<string> = [];
+  index = 0;
+  for (const message of conversation.messages) {
+    if (message.attachments === undefined) {
+      messages.push(message);
+      continue;
+    }
+    const moving: Array<ChatAttachment> = [];
+    const staying: Array<ChatAttachment> = [];
+    for (const attachment of message.attachments) {
+      const file = conversation.files[index++]!;
+      if (chosen.has(file.path)) {
+        moving.push(attachment);
+        moved.push(file);
+      } else {
+        staying.push(attachment);
+        left.push(attachment.name);
+      }
+    }
+    const { attachments: _all, ...rest } = message;
+    messages.push({
+      ...rest,
+      text: withAttachmentNames(message.text, staying),
+      ...(moving.length === 0 ? {} : { attachments: moving }),
+    });
+  }
+  return { messages, files: moved, left };
+};
 
 export const STILL_FENCED =
   "This thread arrived over a limited link. Its user here makes it a normal thread with `un run threads.adopt` before it can move on.";
@@ -745,22 +846,17 @@ export const make = Effect.fnUntraced(function* (options: MovesOptions) {
       const bundle = yield* threads.pack({ handoffId: handoff.handoffId, cwd: place.cwd, folder });
       const conversation = yield* threads.conversation(threadId);
       const bundleMeta = yield* outbox.digest(handoff.handoffId, bundle.file);
-      const attachedBytes = conversation.files.reduce((sum, file) => sum + file.size, 0);
-      if (bundleMeta.size + attachedBytes > MOVE_BYTES_MAX) {
-        return yield* refuse(
-          `The work and the attachments come to ${mebibytes(bundleMeta.size + attachedBytes)}, more than the ${MOVE_BYTES_MAX / 1024 / 1024} MiB a move may carry. Push the branch first, so the move sends less.`,
-        );
-      }
+      const carried = carry(conversation, MOVE_BYTES_MAX - bundleMeta.size);
       yield* outbox.write(
         handoff.handoffId,
         HISTORY_FILE,
-        new TextEncoder().encode(encodeHistory(conversation.messages)),
+        new TextEncoder().encode(encodeHistory(carried.messages)),
       );
-      if (conversation.files.length > 0) {
+      if (carried.files.length > 0) {
         yield* outbox.gather(
           handoff.handoffId,
           ATTACHMENTS_FILE,
-          conversation.files.map((file) => file.path),
+          carried.files.map((file) => file.path),
         );
       }
       const outgoing: Outgoing = {
@@ -773,14 +869,15 @@ export const make = Effect.fnUntraced(function* (options: MovesOptions) {
         bundle: { ...bundleMeta, ...bundle },
         history: {
           ...(yield* outbox.digest(handoff.handoffId, HISTORY_FILE)),
-          messages: conversation.messages.length,
+          messages: carried.messages.length,
         },
-        ...(conversation.files.length === 0
+        ...(conversation.resumesLastMessage ? { resumesLastMessage: true } : {}),
+        ...(carried.files.length === 0
           ? {}
           : {
               attachments: {
                 ...(yield* outbox.digest(handoff.handoffId, ATTACHMENTS_FILE)),
-                count: conversation.files.length,
+                count: carried.files.length,
               },
             }),
       };
@@ -823,6 +920,7 @@ export const make = Effect.fnUntraced(function* (options: MovesOptions) {
         },
         history: { uploadId: sent.history },
         ...(sent.attachments === undefined ? {} : { attachments: { uploadId: sent.attachments } }),
+        ...(outgoing.resumesLastMessage === true ? { resumesLastMessage: true } : {}),
       } satisfies ImportRequest;
     });
 
@@ -1085,7 +1183,12 @@ export const make = Effect.fnUntraced(function* (options: MovesOptions) {
     Effect.gen(function* () {
       const conversation = yield* threads.conversation(threadId);
       const disclosure = yield* threads.disclose(place);
-      return (machine: string) => sendsLine({ machine, place, disclosure, conversation });
+      const carried = carry(conversation, MOVE_BYTES_MAX);
+      return {
+        sends: (machine: string) =>
+          sendsLine({ machine, place, disclosure, conversation, carried }),
+        stays: staysLine(carried),
+      };
     });
 
   const targetsAt = (
@@ -1117,7 +1220,10 @@ export const make = Effect.fnUntraced(function* (options: MovesOptions) {
     Effect.gen(function* () {
       const subject = yield* threads.subject(input.threadId);
       const place = yield* threads.place(input.threadId);
-      const sends = place === null ? () => "" : yield* disclosed(input.threadId, place);
+      const { sends, stays } =
+        place === null
+          ? { sends: () => "", stays: STAYS }
+          : yield* disclosed(input.threadId, place);
       const all = yield* destination.links.pipe(
         Effect.mapError((error) => new MoveRefused({ reason: error.reason })),
       );
@@ -1144,7 +1250,7 @@ export const make = Effect.fnUntraced(function* (options: MovesOptions) {
             level: link.level,
             targets: [],
             sends: sends(link.name),
-            stays: STAYS,
+            stays,
           };
           const reason = moved ?? linkProblem(link) ?? reasonHere;
           if (reason !== undefined) return { ...base, usable: false, reason };
@@ -1198,7 +1304,7 @@ export const make = Effect.fnUntraced(function* (options: MovesOptions) {
       if (subject.busy !== null) return yield* refuse(subject.busy);
       if (place.repository === null) return yield* refuse(noRemote);
       const repository = place.repository;
-      const sends = (yield* disclosed(threadId, place))(link.name);
+      const sends = (yield* disclosed(threadId, place)).sends(link.name);
       const { targets, agent } = yield* targetsAt(link, { ...place, repository }, subject);
       if (!agent.available) {
         return yield* refuse(
@@ -1419,6 +1525,7 @@ export const make = Effect.fnUntraced(function* (options: MovesOptions) {
 export type ThreadMoves = Effect.Success<ReturnType<typeof make>>;
 
 const ACTIVE = new Set(["preparing", "queued", "starting", "running", "waiting"]);
+const UNFINISHED = new Set(["interrupted", "failed"]);
 
 const STILL_WORKING_SUBAGENTS =
   "Background subagents are still working in this thread. Move it once they finish, or stop them, then move it.";
@@ -1677,7 +1784,7 @@ export const threadsFrom = (services: {
     disclose: (place) => discloseAt(place.cwd),
     conversation: (threadId) =>
       threads
-        .getThreadRecords(threadId, ["messages"], {
+        .getThreadRecords(threadId, ["messages", "runs"], {
           messageRoles: ["user", "assistant"],
           recentMessageLimit: HISTORY_MESSAGES_MAX,
         })
@@ -1726,10 +1833,20 @@ export const threadsFrom = (services: {
               messages.push({ message: imported, files: moving.map((each) => each.file) });
             }
             const inOrder = messages.toReversed();
+            const lastAsked = records.messages.findLast((message) => message.role === "user");
+            const lastRun = records.runs.reduce<(typeof records.runs)[number] | undefined>(
+              (latest, run) =>
+                latest === undefined || run.ordinal > latest.ordinal ? run : latest,
+              undefined,
+            );
             return {
               messages: inOrder.map((each) => each.message),
               cut,
               files: inOrder.flatMap((each) => each.files),
+              resumesLastMessage:
+                lastAsked !== undefined &&
+                lastRun?.userMessageId === lastAsked.id &&
+                UNFINISHED.has(lastRun.status),
             };
           }),
           Effect.mapError(() => new MoveRefused({ reason: "The conversation could not be read." })),

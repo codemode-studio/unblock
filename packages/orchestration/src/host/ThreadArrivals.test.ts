@@ -20,7 +20,7 @@ import * as Layer from "effect/Layer";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as TestClock from "effect/testing/TestClock";
 
-import { resolveAttachmentPath } from "../attachmentStore.ts";
+import { resolveAttachmentPath, resolveAttachmentPathById } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 import { CodexProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/CodexAdapterV2.ts";
 import * as ThreadImportService from "../orchestration-v2/ThreadImportService.ts";
@@ -422,6 +422,7 @@ const withArrivals = <A, E>(
     | ChildProcessSpawner.ChildProcessSpawner
     | ServerConfig.ServerConfig
   >,
+  options: { readonly freeBytes?: (folder: string) => Effect.Effect<number> } = {},
 ) =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -460,7 +461,7 @@ const withArrivals = <A, E>(
         yield* sh(root, ["clone", "--quiet", origin, box]);
         const arrivals = yield* ThreadArrivals.make({
           folder: NodePath.join(root, "handoff"),
-          freeBytes: plenty,
+          freeBytes: options.freeBytes ?? plenty,
         });
         return yield* body({ arrivals, laptop, box });
       }).pipe(Effect.provideContext(context));
@@ -589,97 +590,228 @@ it.live(
     ),
 );
 
+const arrivalAt = (folder: string, request: ThreadArrivals.Arrival["request"]) => ({
+  link: LINK,
+  label: "fsearch",
+  level: "auto-accept-edits" as const,
+  fenced: true,
+  request,
+  admit: Effect.succeed(admitted(folder)),
+});
+
 const picture = Buffer.from("not really a png, but bytes all the same");
 const notes = Buffer.from("search ranks by name first\n");
-const attached = {
-  history: Buffer.from(
+const photo = Buffer.from("a photo, sent as a file");
+const late = Buffer.from("one more thing\n");
+const attachment = (name: string, id: string, type: string, mimeType: string, size: number) => ({
+  type,
+  id: `thread-on-fsearch-00000000-0000-4000-8000-00000000000${id}`,
+  name,
+  mimeType,
+  sizeBytes: size,
+});
+const conversation = (
+  attachments: ReadonlyArray<ReturnType<typeof attachment>>,
+  later: ReadonlyArray<ReturnType<typeof attachment>> = [],
+) =>
+  Buffer.from(
     JSON.stringify([
       {
         role: "user",
         text: "Here is what it looks like.",
         createdAt: "2026-12-01T10:00:00.000Z",
-        attachments: [
-          {
-            type: "image",
-            id: "thread-on-fsearch-00000000-0000-4000-8000-000000000001",
-            name: "screen.png",
-            mimeType: "image/png",
-            sizeBytes: picture.length,
-          },
-          {
-            type: "file",
-            id: "thread-on-fsearch-00000000-0000-4000-8000-000000000002-md",
-            name: "notes.md",
-            mimeType: "text/markdown",
-            sizeBytes: notes.length,
-          },
-        ],
+        attachments,
       },
       { role: "assistant", text: "Looking.", createdAt: "2026-12-01T10:00:01.000Z" },
+      {
+        role: "user",
+        text: "And this.",
+        createdAt: "2026-12-01T10:00:02.000Z",
+        ...(later.length === 0 ? {} : { attachments: later }),
+      },
     ]),
+  );
+const attached = {
+  history: conversation(
+    [
+      attachment("screen.png", "1", "image", "image/png", picture.length),
+      attachment("notes.md", "2-png", "file", "text/markdown", notes.length),
+      attachment("photo.png", "3", "file", "image/png", photo.length),
+    ],
+    [attachment("late.txt", "4", "file", "text/plain", late.length)],
   ),
-  bytes: Buffer.concat([picture, notes]),
+  bytes: Buffer.concat([picture, notes, photo, late]),
 };
 
 it.live(
-  "keeps the attachments sent as the arrived thread's, where its history and continuation point, and none of a refused import",
+  "keeps the attachments sent as the arrived thread's, typed by MIME type, findable by id and named with where they are kept",
   () =>
     withArrivals(({ arrivals, laptop, box }) =>
       Effect.gen(function* () {
         const threads = yield* ThreadManagementService.ThreadManagementService;
         const { attachmentsDir } = yield* ServerConfig.ServerConfig;
-        const arrival = (request: ThreadArrivals.Arrival["request"], folder = box) => ({
-          link: LINK,
-          label: "fsearch",
-          level: "auto-accept-edits" as const,
-          fenced: true,
-          request,
-          admit: Effect.succeed(admitted(folder)),
-        });
-        const kept = () =>
-          NodeFS.existsSync(attachmentsDir) ? NodeFS.readdirSync(attachmentsDir) : [];
+        const resuming = yield* sent(arrivals, laptop, { branch: "un/8c9d0e1f", attached });
+        const imported = yield* arrivals.importThread(
+          arrivalAt(box, { ...resuming.request, resumesLastMessage: true }),
+        );
+        const plain = yield* sent(arrivals, laptop, { branch: "un/2b3c4d5e", attached });
+        const notResuming = yield* arrivals.importThread(arrivalAt(box, plain.request));
 
-        const plain = NodePath.join(laptop, "..", "plain");
-        NodeFS.mkdirSync(plain);
-        const failing = yield* sent(arrivals, laptop, { branch: "un/0a1b2c3d", attached });
-        const failed = yield* refusal(arrivals.importThread(arrival(failing.request, plain)));
-        const afterFailure = kept();
-        yield* arrivals.uploads.cancel({ link: LINK, handoffId: failing.move });
-
-        const short = yield* sent(arrivals, laptop, {
-          branch: "un/4e5f6a7b",
-          attached: { ...attached, bytes: picture },
-        });
-        const mismatched = yield* refusal(arrivals.importThread(arrival(short.request)));
-        yield* arrivals.uploads.cancel({ link: LINK, handoffId: short.move });
-
-        const { request } = yield* sent(arrivals, laptop, { branch: "un/8c9d0e1f", attached });
-        const imported = yield* arrivals.importThread(arrival(request));
         const { messages } = yield* threads.getThreadRecords(imported.threadId, ["messages"]);
-        const first = messages.find((message) => message.text === "Here is what it looks like.");
-        const continuation = messages.at(-1);
-        const bytesOf = (attachment: (typeof messages)[number]["attachments"][number]) =>
-          NodeFS.readFileSync(resolveAttachmentPath({ attachmentsDir, attachment }) ?? "");
+        const [first, , last, continuation] = messages;
+        const stored = [...(first?.attachments ?? []), ...(last?.attachments ?? [])];
+        const pathOf = (each: (typeof stored)[number]) =>
+          resolveAttachmentPath({ attachmentsDir, attachment: each }) ?? "";
+        const other = yield* threads.getThreadRecords(notResuming.threadId, ["messages"]);
 
-        assert.include(failed, "no longer in a Git repository");
-        assert.deepStrictEqual(afterFailure, []);
-        assert.strictEqual(
-          mismatched,
-          "The attachments sent are not the ones the conversation names.",
+        assert.deepStrictEqual(
+          stored.map((each) => [each.name, each.type]),
+          [
+            ["screen.png", "image"],
+            ["notes.md", "file"],
+            ["photo.png", "image"],
+            ["late.txt", "file"],
+          ],
+        );
+        assert.isFalse(stored.some((each) => each.id.startsWith("thread-on-fsearch")));
+        assert.deepStrictEqual(
+          stored.map((each) =>
+            resolveAttachmentPathById({ attachmentsDir, attachmentId: each.id }),
+          ),
+          stored.map(pathOf),
         );
         assert.deepStrictEqual(
-          first?.attachments.map((attachment) => attachment.name),
-          ["screen.png", "notes.md"],
+          stored.map((each) => NodeFS.readFileSync(pathOf(each))),
+          [picture, notes, photo, late],
         );
-        assert.isFalse(
-          first?.attachments.some((attachment) => attachment.id.startsWith("thread-on-fsearch")),
+        assert.deepStrictEqual(
+          stored.map((each) => NodeFS.statSync(pathOf(each)).mode & 0o777),
+          [0o600, 0o600, 0o600, 0o600],
         );
-        assert.deepStrictEqual(first?.attachments.map(bytesOf), [picture, notes]);
-        assert.deepStrictEqual(continuation?.attachments, first?.attachments);
-        assert.lengthOf(kept(), 2);
+        assert.include(
+          first?.text ?? "",
+          `kept on this machine at: screen.png (${pathOf(stored[0]!)}), notes.md (${pathOf(stored[1]!)}), photo.png (${pathOf(stored[2]!)})]`,
+        );
+        assert.deepStrictEqual(continuation?.attachments, last?.attachments);
+        assert.deepStrictEqual(other.messages.at(-1)?.attachments, []);
       }),
     ),
 );
+
+it.live(
+  "refuses attachments a local upload would refuse, or that the conversation does not name, and keeps none of a refused import",
+  () =>
+    withArrivals(({ arrivals, laptop, box }) =>
+      Effect.gen(function* () {
+        const { attachmentsDir } = yield* ServerConfig.ServerConfig;
+        const kept = () =>
+          NodeFS.existsSync(attachmentsDir) ? NodeFS.readdirSync(attachmentsDir) : [];
+        const attempt = (
+          branch: string,
+          payload: { readonly history: Buffer; readonly bytes: Buffer },
+          folder = box,
+        ) =>
+          Effect.gen(function* () {
+            const { move, request } = yield* sent(arrivals, laptop, { branch, attached: payload });
+            const reason = yield* refusal(
+              arrivals.importThread({
+                link: LINK,
+                label: "fsearch",
+                level: "auto-accept-edits",
+                fenced: true,
+                request,
+                admit: Effect.succeed(admitted(folder)),
+              }),
+            );
+            yield* arrivals.uploads.cancel({ link: LINK, handoffId: move });
+            return { reason, kept: kept() };
+          });
+        const plain = NodePath.join(laptop, "..", "plain");
+        NodeFS.mkdirSync(plain);
+        const one = Buffer.from("x");
+        const empty = (index: number) =>
+          attachment(`blank-${index}.png`, `${index}`, "image", "image/png", 0);
+        const tiny = (index: number) =>
+          attachment(`tiny-${index}.txt`, `${index}`, "file", "text/plain", 1);
+
+        const failing = yield* attempt("un/0a1b2c3d", attached, plain);
+        const short = yield* attempt("un/4e5f6a7b", { ...attached, bytes: picture });
+        const blank = yield* attempt("un/1c2d3e4f", {
+          history: conversation([tiny(0), ...Array.from({ length: 4 }, (_, i) => empty(i + 1))]),
+          bytes: one,
+        });
+        const tooMany = yield* attempt("un/5a6b7c8d", {
+          history: conversation(
+            Array.from({ length: 100 }, (_, i) => tiny(i)),
+            [tiny(100)],
+          ),
+          bytes: Buffer.alloc(101, 1),
+        });
+        const tooBig = yield* attempt("un/9e0f1a2b", {
+          history: conversation([attachment("huge.png", "1", "file", "image/png", 10 * MiB + 1)]),
+          bytes: Buffer.alloc(10 * MiB + 1),
+        });
+
+        assert.include(failing.reason, "no longer in a Git repository");
+        assert.strictEqual(
+          short.reason,
+          "The attachments sent are not the ones the conversation names.",
+        );
+        assert.strictEqual(
+          blank.reason,
+          "blank-1.png is 0 bytes; an image must be 1 byte to 10 MiB.",
+        );
+        assert.strictEqual(
+          tooMany.reason,
+          "A move carries at most 100 attachments, and this conversation names 101.",
+        );
+        assert.strictEqual(
+          tooBig.reason,
+          "huge.png is 10485761 bytes; an image must be 1 byte to 10 MiB.",
+        );
+        for (const each of [failing, short, blank, tooMany, tooBig]) {
+          assert.deepStrictEqual(each.kept, []);
+        }
+      }),
+    ),
+);
+
+it.live("an import interrupted after it kept the attachments removes them", () => {
+  let holding: Deferred.Deferred<void> | undefined;
+  const reached = Deferred.makeUnsafe<void>();
+  return withArrivals(
+    ({ arrivals, laptop, box }) =>
+      Effect.gen(function* () {
+        const { attachmentsDir } = yield* ServerConfig.ServerConfig;
+        const { request } = yield* sent(arrivals, laptop, { branch: "un/6c7d8e9f", attached });
+        holding = Deferred.makeUnsafe<void>();
+        const importing = yield* Effect.forkChild(
+          arrivals.importThread({
+            link: LINK,
+            label: "fsearch",
+            level: "auto-accept-edits",
+            fenced: true,
+            request,
+            admit: Effect.succeed(admitted(box)),
+          }),
+        );
+        yield* Deferred.await(reached);
+        const whileImporting = NodeFS.readdirSync(attachmentsDir);
+        yield* Fiber.interrupt(importing);
+        assert.lengthOf(whileImporting, 4);
+        assert.deepStrictEqual(NodeFS.readdirSync(attachmentsDir), []);
+      }),
+    {
+      freeBytes: () =>
+        holding === undefined
+          ? plenty()
+          : Deferred.succeed(reached, undefined).pipe(
+              Effect.andThen(Deferred.await(holding)),
+              Effect.as(1024 * 1024 * MiB),
+            ),
+    },
+  );
+});
 
 it.live("a replay starts the continuation a restart cut off", () =>
   withArrivals(({ arrivals, laptop, box }) =>

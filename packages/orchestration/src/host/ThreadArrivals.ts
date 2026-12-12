@@ -1,12 +1,11 @@
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
+import * as NodeStream from "node:stream/promises";
 
 import {
   type ChatAttachment,
-  ChatAttachmentId,
   EnvironmentId,
-  getProviderAttachmentLimitError,
   type ModelSelection,
   OrchestratorMcpImportedMessage,
   type OrchestratorMcpThreadImportInput,
@@ -27,16 +26,13 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
-import {
-  createDeterministicAttachmentId,
-  parseAttachmentFileExtension,
-  resolveAttachmentPath,
-} from "../attachmentStore.ts";
+import { createDeterministicAttachmentId, resolveAttachmentPath } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ThreadImportService from "../orchestration-v2/ThreadImportService.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as HandoffGit from "../peer/handoff/HandoffGit.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
+import { attachmentRecord, MOVE_ATTACHMENTS_MAX, type Recorded } from "./attachmentRecord.ts";
 import * as ThreadWorkspaces from "./ThreadWorkspaces.ts";
 
 export const CHUNK_BYTES = 160 * 1024;
@@ -50,6 +46,7 @@ export const UPLOAD_EXPIRY_MS = 10 * 60 * 1000;
 export const TOMBSTONE_KEPT_MS = 30 * 24 * 60 * 60 * 1000;
 const SWEEP_EVERY = "1 minute";
 const HISTORY_MESSAGES_MAX = 2_000;
+const MESSAGE_CHARACTERS_MAX = 200_000;
 
 export type UploadKind = "bundle" | "history" | "attachments";
 
@@ -126,16 +123,15 @@ const statfsFree = (folder: string) =>
     return stats.bavail * stats.bsize;
   });
 
-/** The newest attachments of `messages` one turn can carry, for the continuation to give its agent. */
-const newestSendable = (messages: ReadonlyArray<OrchestratorMcpImportedMessage>) => {
-  const chosen: Array<ChatAttachment> = [];
-  for (const attachment of messages.flatMap((message) => message.attachments ?? []).toReversed()) {
-    if (getProviderAttachmentLimitError([attachment, ...chosen]) === undefined) {
-      chosen.unshift(attachment);
-    }
-  }
-  return chosen;
-};
+/** A moved message names where its files are kept here, so the agent here can open them. */
+const withStoredPaths = (
+  text: string,
+  kept: ReadonlyArray<{ readonly attachment: ChatAttachment; readonly path: string }>,
+) =>
+  `${text}\n\n[Attached, kept on this machine at: ${kept.map(({ attachment, path }) => `${attachment.name} (${path})`).join(", ")}]`.slice(
+    0,
+    MESSAGE_CHARACTERS_MAX,
+  );
 
 /** The thread an import of `threadId` over the link `link` gets here: ThreadImportService's formula. */
 export const importedThreadId = (link: string, threadId: string, handoffId: string) =>
@@ -480,6 +476,8 @@ export interface Arrival {
     };
     readonly history: { readonly uploadId: string };
     readonly attachments?: { readonly uploadId: string } | undefined;
+    /** The run the last user message started was unfinished when the thread left. */
+    readonly resumesLastMessage?: boolean | undefined;
   };
   /** Checked only for an import that has not happened yet. */
   readonly admit: Effect.Effect<Admitted, ArrivalRefused>;
@@ -667,7 +665,10 @@ export const make = Effect.fnUntraced(function* (options: UploadsOptions) {
 
   /**
    * Keeps the attachments sent, one after another in the history's order, as this thread's
-   * own, and gives the history with their ids here. Removes what it kept when `use` fails.
+   * own, each checked as a local upload is, and gives the history with their ids here and each
+   * message naming where its files are kept. The continuation carries the last user message's
+   * attachments when the sender says the run that message started was unfinished. What was kept
+   * is removed again when the import does not land, however it ends.
    */
   const withAttachments = <A, E, R>(
     arrival: Arrival,
@@ -686,6 +687,21 @@ export const make = Effect.fnUntraced(function* (options: UploadsOptions) {
       if (request.attachments === undefined) {
         return yield* refuse("The conversation names attachments that were not sent.");
       }
+      if (named.length > MOVE_ATTACHMENTS_MAX) {
+        return yield* refuse(
+          `A move carries at most ${MOVE_ATTACHMENTS_MAX} attachments, and this conversation names ${named.length}.`,
+        );
+      }
+      const records: Array<Extract<Recorded, { _tag: "Kept" }>> = [];
+      for (const attachment of named) {
+        const recorded = attachmentRecord({
+          name: attachment.name,
+          mimeType: attachment.mimeType,
+          size: attachment.sizeBytes,
+        });
+        if (recorded._tag === "Refused") return yield* refuse(recorded.reason);
+        records.push(recorded);
+      }
       const sentPath = yield* uploads.take({
         link: arrival.link,
         uploadId: request.attachments.uploadId,
@@ -693,14 +709,14 @@ export const make = Effect.fnUntraced(function* (options: UploadsOptions) {
         kind: "attachments",
       });
       const [sent, bundle] = yield* io(
-        () => Promise.all([NodeFS.promises.readFile(sentPath), NodeFS.promises.stat(bundlePath)]),
+        () => Promise.all([NodeFS.promises.stat(sentPath), NodeFS.promises.stat(bundlePath)]),
         "This machine could not read the attachments sent.",
       );
       const namedBytes = named.reduce((sum, attachment) => sum + attachment.sizeBytes, 0);
-      if (named.length === 0 || namedBytes !== sent.length) {
+      if (named.length === 0 || namedBytes !== sent.size) {
         return yield* refuse("The attachments sent are not the ones the conversation names.");
       }
-      if (bundle.size + sent.length > HandoffGit.MAX_HANDOFF_BUNDLE_BYTES) {
+      if (bundle.size + sent.size > HandoffGit.MAX_HANDOFF_BUNDLE_BYTES) {
         return yield* refuse(
           `The work and the attachments sent here may be at most ${HandoffGit.MAX_HANDOFF_BUNDLE_BYTES / 1024 / 1024} MiB together.`,
         );
@@ -709,45 +725,59 @@ export const make = Effect.fnUntraced(function* (options: UploadsOptions) {
       const forget = Effect.promise(() =>
         Promise.all(kept.map((path) => NodeFS.promises.rm(path, { force: true }))),
       );
-      let offset = 0;
-      let index = 0;
-      const messages: Array<OrchestratorMcpImportedMessage> = [];
-      for (const message of history) {
-        if (message.attachments === undefined) {
-          messages.push(message);
-          continue;
-        }
-        const here: Array<ChatAttachment> = [];
-        for (const attachment of message.attachments) {
-          const extension = parseAttachmentFileExtension(attachment.id);
-          const base = createDeterministicAttachmentId(
-            threadId,
-            `${request.source.handoffId}:${index++}`,
+      const keep = (path: string, start: number, size: number) =>
+        io(async () => {
+          await NodeFS.promises.mkdir(attachmentsDir, { recursive: true });
+          await NodeStream.pipeline(
+            NodeFS.createReadStream(sentPath, { start, end: start + size - 1 }),
+            NodeFS.createWriteStream(path, { mode: 0o600 }),
           );
-          const id = base === null ? null : `${base}${extension === null ? "" : `-${extension}`}`;
-          const moved = { ...attachment, id: ChatAttachmentId.make(id ?? "") };
-          const path =
-            id === null ? null : resolveAttachmentPath({ attachmentsDir, attachment: moved });
-          if (path === null) {
-            yield* forget;
-            return yield* refuse(`The attachment ${attachment.name} can't be kept here.`);
+        }, "This machine could not keep the attachments sent.").pipe(Effect.uninterruptible);
+      return yield* Effect.gen(function* () {
+        let offset = 0;
+        let index = 0;
+        const messages: Array<OrchestratorMcpImportedMessage> = [];
+        for (const message of history) {
+          if (message.attachments === undefined) {
+            messages.push(message);
+            continue;
           }
-          const bytes = sent.subarray(offset, offset + attachment.sizeBytes);
-          offset += attachment.sizeBytes;
-          yield* io(async () => {
-            await NodeFS.promises.mkdir(NodePath.dirname(path), { recursive: true });
-            await NodeFS.promises.writeFile(path, bytes);
-          }, "This machine could not keep the attachments sent.").pipe(
-            Effect.tapError(() => forget),
-          );
-          kept.push(path);
-          here.push(moved);
+          const here: Array<{ readonly attachment: ChatAttachment; readonly path: string }> = [];
+          for (const attachment of message.attachments) {
+            const base = createDeterministicAttachmentId(
+              threadId,
+              `${request.source.handoffId}:${index}`,
+            );
+            const moved = base === null ? null : records[index]!.withId(base);
+            index += 1;
+            const path =
+              moved === null ? null : resolveAttachmentPath({ attachmentsDir, attachment: moved });
+            if (moved === null || path === null) {
+              return yield* refuse(`The attachment ${attachment.name} can't be kept here.`);
+            }
+            kept.push(path);
+            yield* keep(path, offset, attachment.sizeBytes);
+            offset += attachment.sizeBytes;
+            here.push({ attachment: moved, path });
+          }
+          messages.push({
+            ...message,
+            text: withStoredPaths(message.text, here),
+            attachments: here.map((each) => each.attachment),
+          });
         }
-        messages.push({ ...message, attachments: here });
-      }
-      return yield* use(messages, newestSendable(messages)).pipe(
-        Effect.onError(() =>
-          Effect.flatMap(existing(threadId), (landed) => (landed === null ? forget : Effect.void)),
+        const lastAsked = messages.findLast((message) => message.role === "user");
+        return yield* use(
+          messages,
+          request.resumesLastMessage === true ? (lastAsked?.attachments ?? []) : [],
+        );
+      }).pipe(
+        Effect.onExit((exit) =>
+          exit._tag === "Success"
+            ? Effect.void
+            : Effect.flatMap(existing(threadId), (landed) =>
+                landed === null ? forget : Effect.void,
+              ),
         ),
       );
     });

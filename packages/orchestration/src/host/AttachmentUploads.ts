@@ -5,15 +5,11 @@
 
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
-import * as NodePath from "node:path";
 
 import {
   type ChatAttachment,
   ChatAttachmentId,
-  isProviderSendTurnSupportedImageMimeType,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
-  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
-  PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
 } from "@unblock/orchestration-contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -22,8 +18,7 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
 import {
-  attachmentRelativePath,
-  createPendingAttachmentId,
+  PENDING_ATTACHMENT_THREAD_SEGMENT,
   resolveAttachmentPath,
   sweepStalePendingAttachments,
 } from "../attachmentStore.ts";
@@ -32,6 +27,7 @@ import * as AttachmentClaims from "../orchestration-v2/AttachmentClaims.ts";
 import type * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
+import { attachmentRecord } from "./attachmentRecord.ts";
 import { CHUNK_BYTES } from "./ThreadArrivals.ts";
 
 export { CHUNK_BYTES };
@@ -181,13 +177,8 @@ export const make = Effect.gen(function* () {
       }
       yield* earlierRuns;
       yield* sweep;
-      const image = isProviderSendTurnSupportedImageMimeType(input.mimeType);
-      const most = image ? PROVIDER_SEND_TURN_MAX_IMAGE_BYTES : PROVIDER_SEND_TURN_MAX_FILE_BYTES;
-      if (input.size < 1 || input.size > most) {
-        return yield* refused(
-          `${input.name} is ${input.size} bytes; ${image ? "an image" : "a file"} must be 1 byte to ${mebibytes(most)}.`,
-        );
-      }
+      const recorded = attachmentRecord(input);
+      if (recorded._tag === "Refused") return yield* refused(recorded.reason);
       const mine = [...uploads.values()].filter((upload) => upload.owner === input.owner);
       if (mine.length >= PENDING_PER_OWNER) {
         return yield* refused(
@@ -200,18 +191,9 @@ export const make = Effect.gen(function* () {
           `Your uploads waiting to be sent would pass ${mebibytes(PENDING_BYTES_PER_OWNER)}. Send them first.`,
         );
       }
-      const record = {
-        type: image ? ("image" as const) : ("file" as const),
-        id: ChatAttachmentId.make("pending"),
-        name: input.name,
-        mimeType: input.mimeType.toLowerCase(),
-        sizeBytes: input.size,
-      };
-      const extension = NodePath.extname(attachmentRelativePath(record) ?? ".bin");
-      const attachment = {
-        ...record,
-        id: ChatAttachmentId.make(createPendingAttachmentId(extension)),
-      };
+      const attachment = recorded.withId(
+        `${PENDING_ATTACHMENT_THREAD_SEGMENT}-${NodeCrypto.randomUUID()}`,
+      );
       const path = resolveAttachmentPath({ attachmentsDir: config.attachmentsDir, attachment });
       if (path === null) return yield* refused(`${input.name} cannot be stored.`);
       yield* Effect.tryPromise({

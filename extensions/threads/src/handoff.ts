@@ -125,6 +125,7 @@ export const ImportInput = Schema.Struct({
   }),
   history: Schema.Struct({ uploadId: UploadId }),
   attachments: Schema.optional(Schema.Struct({ uploadId: UploadId })),
+  resumesLastMessage: Schema.optional(Schema.Boolean),
 });
 
 export const ImportOutput = Schema.Struct({
@@ -282,6 +283,9 @@ const HandoffCancel = Command.make("threads.handoffCancel", {
 
 const kernelCaller: Caller = { level: "full-access", who: "kernel" };
 
+const SAME_VERSION =
+  "Linked machines must run the same version of Unblock for now: update both, then move the thread again.";
+
 const callError = (
   error: {
     readonly _tag: string;
@@ -300,7 +304,12 @@ const callError = (
         busy: error.reason === "busy",
       });
     case "CallRefused":
-      return new ThreadMoves.Refused({ reason: error.message });
+      return new ThreadMoves.Refused({
+        reason:
+          typeof error.detail === "string" && error.detail.startsWith("Input for ")
+            ? `${String(error.machine)} could not read the ${command} this machine sent, so it runs another version of Unblock. ${SAME_VERSION}`
+            : error.message,
+      });
     case "CallFailed":
       return new ThreadMoves.Refused({
         reason: typeof error.detail === "string" ? error.detail : error.message,
@@ -328,7 +337,7 @@ const destinationOver = (links: Machine.Links["Service"]): ThreadMoves.Destinati
           Effect.mapError(
             () =>
               new ThreadMoves.Unknown({
-                reason: `${command} answered with something this machine doesn't read.`,
+                reason: `${machine}'s answer to ${command} is not one this machine reads. ${SAME_VERSION}`,
               }),
           ),
         ),

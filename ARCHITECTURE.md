@@ -2349,8 +2349,11 @@ and `threads.clone` and `threads.cloneCancel`, which need full access.
    snapshot commit of the working tree, the newest 2,000 user and
    assistant messages, at most 4 MiB, as a history file that names each
    message's attachments, and those attachments' bytes one after another as
-   a third file; an attachment whose file is gone here is named in its
-   message's text instead. Its record,
+   a third file, written in chunks off the event loop. A move never fails
+   for its attachments: it carries the newest that fit beside the work
+   within 50 MiB, at most 100, each one B would keep as a local upload,
+   and an attachment left behind, or whose file is gone here, is named in
+   its message's text instead. Its record,
    `state.json`, is written last; a restart with it never packs again, so
    the same snapshot is sent. At each start A removes the folders of moves
    that are no longer `departing`.
@@ -2368,21 +2371,30 @@ and `threads.clone` and `threads.cloneCancel`, which need full access.
    same thread and answers it (`created: false`) before checking anything
    else. A new import is checked against the link's caps (8 running, 32
    kept), the target, the agent (missing refuses; a missing model falls back
-   to the agent's first, reported as `modelReplaced`), the attachments
-   against what the history names, kept in B's attachment store under new
-   ids of the arriving thread (removed again when the import fails), then
-   applied with
+   to the agent's first, reported as `modelReplaced`), the attachments:
+   at most 100, each passing the checks a local upload passes (1 byte up to
+   its type's cap, the type decided by its MIME type, not by A) through
+   `attachmentRecord.ts`, and together the bytes uploaded, or the import is
+   refused. They are streamed from the upload into B's attachment store
+   (mode 600) under new ids of the arriving thread whose ending is the
+   stored file's extension, so deleting the thread finds them, and removed
+   again when the import does not land, whether it failed or was
+   interrupted. Then it is applied with
    `HandoffGit.apply` into a new worktree in `threads`' worktrees folder, and
    written with the ported `ThreadImportService`: upstream's run-less
    imported history, then one continuation run whose prompt says the
    conversation is the other machine's account, not a decision made on B.
    The run and that paragraph are always there; when A sends no prompt, B
    asks the agent to continue where it left off. The imported messages keep
-   their attachments, and the continuation carries the newest of them that
-   fit one turn, since the history reaches an agent as text only; upstream
-   imports history with no attachments, and the three ported files that
-   carry them have recorded patches. Deleting the thread removes them as it
-   does any thread's.
+   their attachments, and each names in its text where B keeps them, since
+   the history reaches an agent as text only, so the agent opens a file when
+   it needs it. The continuation carries only the last user message's
+   attachments, and only when A says (`resumesLastMessage`) that the run
+   that message started was interrupted or failed when the thread moved;
+   upstream's resumed turn carries none (`RestartContinuation.ts`,
+   `ProviderContinuationService.ts`). Upstream imports history with no
+   attachments, and the three ported files that carry them have recorded
+   patches. Deleting the thread removes them as it does any thread's.
    The thread is stamped with A's `linkOrigin` at the caller's capped level,
    and its mode is the lower of A's and that level. Its uploads are deleted
    once it exists.
@@ -2437,12 +2449,14 @@ lists, since a fenced import lands only there.
 
 **What is sent and what stays.** `sends` names what B's owner will be able to
 read: the conversation (how many messages, whether older ones stay, and how
-many attachments and how large),
+many of the newest attachments and how large, fewer when the work leaves less
+room),
 the commits the bundle carries, counted against the same remote it leaves
 out (`origin`, the branch's remote, or every remote) or the whole history
 when there is no remote, staged and unstaged changes, untracked files Git
 doesn't ignore, and tracked files an ignore rule matches. `stays`: untracked
-files Git ignores (`.env`, `node_modules`) and checkpoints.
+files Git ignores (`.env`, `node_modules`), checkpoints, and by name the
+attachments a move leaves behind even with no work beside them.
 `threads.handoff` returns the same `sends`, for a caller that skipped the
 options.
 
@@ -2501,8 +2515,14 @@ under `threads.linkFolders`, and:
 can't move on. `threads.adopt`, which only a person at B may run, makes it a
 normal thread of B; then it may move on from B like any other.
 
+**Linked machines run the same version of Unblock for now.** Nobody runs a
+released version yet, so there is no fallback for an older one: when B does
+not read what A sends, the move fails saying so and asks to update both.
+
 **Limits** (B unless noted): a bundle and the attachments of 50 MiB together
-(A refuses more when it packs, saying to push the branch first), a history of
+(A refuses a bundle past that when it packs, saying to push the branch first,
+and leaves attachments behind rather than refuse), at most 100 attachments,
+read from the upload as a stream, a history of
 4 MiB; 6 uploads and 110 MiB waiting per link, 24 and 512 MiB in the kernel; 1 GiB of free space
 left after an upload, and a checkout within the free space; uploads expire 10
 minutes after their last chunk and a failed import keeps them until then, so

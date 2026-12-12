@@ -21,6 +21,7 @@ import * as Scope from "effect/Scope";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ProcessRunner from "../processRunner.ts";
+import { MOVE_ATTACHMENTS_MAX } from "./attachmentRecord.ts";
 import * as ThreadMoves from "./ThreadMoves.ts";
 
 const SCRATCH = NodeURL.fileURLToPath(new URL("../../../../.scratch/tmp/", import.meta.url));
@@ -277,6 +278,7 @@ class Here {
   readonly bundles = new Map<ThreadId, Buffer>();
   /** Files attached to the thread's one message, by path. */
   readonly attached = new Map<ThreadId, ReadonlyArray<string>>();
+  readonly resumes = new Set<ThreadId>();
   readonly packing = new Map<ThreadId, Deferred.Deferred<void>>();
   readonly waiters: Array<{
     readonly threadId: ThreadId;
@@ -391,6 +393,7 @@ class Here {
           ],
           cut: false,
           files,
+          resumesLastMessage: this.resumes.has(threadId),
         };
       }),
     pack: ({ handoffId, folder }) =>
@@ -525,14 +528,19 @@ it.effect("moves a thread: packs once, uploads, confirms before importing, then 
 );
 
 it.effect(
-  "carries a thread's attachments in one upload, said in sends and counted toward the move's size",
+  "carries a thread's newest attachments that fit beside the work in one upload, and names the rest in their messages",
   () =>
     Effect.scoped(
       Effect.gen(function* () {
         const { here, botBox, boot, folder } = yield* world;
         const { moves } = yield* boot;
+        const attachedTo = NodePath.join(folder, "..", `${NodePath.basename(folder)}-attached`);
+        NodeFS.mkdirSync(attachedTo);
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => NodeFS.rmSync(attachedTo, { recursive: true, force: true })),
+        );
         const write = (name: string, bytes: Buffer) => {
-          const path = NodePath.join(folder, name);
+          const path = NodePath.join(attachedTo, name);
           NodeFS.writeFileSync(path, bytes);
           return path;
         };
@@ -540,35 +548,66 @@ it.effect(
         const log = NodeCrypto.randomBytes(ThreadMoves.CHUNK_BYTES + 99);
         const threadId = here.thread("search");
         here.attached.set(threadId, [write("notes.txt", notes), write("search.log", log)]);
+        here.resumes.add(threadId);
         const options = yield* moves.handoffOptions({ threadId, machine: "bot-box" });
         const { handoffId, sends } = yield* moves.start({ threadId, machine: "bot-box" });
         const departed = yield* moves.settled(threadId, handoffId, 300);
 
         const heavy = here.thread("heavy");
-        here.attached.set(heavy, [
-          write("dump.bin", Buffer.alloc(ThreadMoves.MOVE_BYTES_MAX - ThreadMoves.CHUNK_BYTES)),
-        ]);
-        const tooBig = yield* moves.start({ threadId: heavy, machine: "bot-box" });
-        const refused = yield* moves.settled(heavy, tooBig.handoffId, 300);
+        const half = Buffer.alloc(ThreadMoves.MOVE_BYTES_MAX / 2 + 1);
+        here.attached.set(heavy, [write("older.bin", half), write("newer.bin", half)]);
+        const heavyOptions = yield* moves.handoffOptions({ threadId: heavy, machine: "bot-box" });
+        const heavyMove = yield* moves.start({ threadId: heavy, machine: "bot-box" });
+        const heavyDeparted = yield* moves.settled(heavy, heavyMove.handoffId, 300);
 
-        const history = JSON.parse(botBox.bytesOf(handoffId, "history")!.toString());
+        const many = here.thread("many");
+        here.attached.set(
+          many,
+          Array.from({ length: MOVE_ATTACHMENTS_MAX + 1 }, (_, index) =>
+            write(`note-${index}.txt`, Buffer.from(`note ${index}\n`)),
+          ),
+        );
+        const manyMove = yield* moves.start({ threadId: many, machine: "bot-box" });
+        yield* moves.settled(many, manyMove.handoffId, 300);
+
+        const historyOf = (move: string) =>
+          JSON.parse(botBox.bytesOf(move, "history")!.toString()) as ReadonlyArray<{
+            readonly text: string;
+            readonly attachments?: ReadonlyArray<{ readonly name: string }>;
+          }>;
+        const history = historyOf(handoffId);
         assert.strictEqual(departed?.state, "departed");
         assert.isTrue(
           botBox.bytesOf(handoffId, "attachments")!.equals(Buffer.concat([notes, log])),
         );
         assert.deepStrictEqual(
-          history[0].attachments.map((attachment: { name: string }) => attachment.name),
+          history[0]?.attachments?.map((attachment) => attachment.name),
           ["notes.txt", "search.log"],
         );
         assert.isDefined(botBox.requests[0]?.attachments);
-        assert.include(sends, "1 message, with 2 attachments of 161 KiB");
-        assert.include(options[0]?.sends ?? "", "with 2 attachments of 161 KiB");
-        assert.notInclude(options[0]?.stays ?? "", "attachments");
-        assert.include(
-          refused?.state === "failed" ? refused.lastError : "",
-          `more than the ${ThreadMoves.MOVE_BYTES_MAX / 1024 / 1024} MiB a move may carry`,
+        assert.isTrue(botBox.requests[0]?.resumesLastMessage);
+        assert.include(sends, "1 message, with its newest 2 attachments of 161 KiB");
+        assert.include(options[0]?.sends ?? "", "with its newest 2 attachments of 161 KiB");
+        assert.strictEqual(options[0]?.stays, ThreadMoves.STAYS);
+
+        assert.strictEqual(heavyDeparted?.state, "departed");
+        assert.isTrue(botBox.bytesOf(heavyMove.handoffId, "attachments")!.equals(half));
+        const [heavyMessage] = historyOf(heavyMove.handoffId);
+        assert.deepStrictEqual(
+          heavyMessage?.attachments?.map((attachment) => attachment.name),
+          ["newer.bin"],
         );
-        assert.isUndefined(botBox.bytesOf(tooBig.handoffId, "attachments"));
+        assert.include(heavyMessage?.text ?? "", "and not moved with it: older.bin]");
+        assert.include(
+          heavyOptions[0]?.stays ?? "",
+          "and this attachment, named in their messages there: older.bin.",
+        );
+        assert.isUndefined(botBox.requests[1]?.resumesLastMessage);
+
+        const [manyMessage] = historyOf(manyMove.handoffId);
+        assert.lengthOf(manyMessage?.attachments ?? [], MOVE_ATTACHMENTS_MAX);
+        assert.strictEqual(manyMessage?.attachments?.[0]?.name, "note-1.txt");
+        assert.include(manyMessage?.text ?? "", "and not moved with it: note-0.txt]");
       }),
     ),
 );

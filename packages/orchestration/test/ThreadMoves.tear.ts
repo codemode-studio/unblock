@@ -9,6 +9,7 @@
  * Run it with `vp run tear`; it needs Bun on PATH.
  */
 import {
+  ChatAttachmentId,
   EnvironmentId,
   ProjectId,
   ProviderInstanceId,
@@ -60,6 +61,8 @@ interface Upload {
 interface Imported {
   readonly source: ThreadId;
   readonly threadId: ThreadId;
+  /** It came with a finished upload of the attachments. */
+  readonly attachments: boolean;
 }
 
 /** A linked machine: its uploads, the threads moves made there and the moves it refused for good. */
@@ -211,7 +214,11 @@ class There {
             }
           }
           const threadId = ThreadId.make(`thread:import:${this.name}-${this.next++}`);
-          this.imports.set(key, { source: input.source.threadId, threadId });
+          this.imports.set(key, {
+            source: input.source.threadId,
+            threadId,
+            attachments: input.attachments !== undefined,
+          });
           for (const uploadId of used) this.uploads.delete(uploadId);
           return { threadId, created: true, runId: null };
         }, true),
@@ -244,6 +251,8 @@ class MovesApp {
   readonly moves = new Map<string, ThreadId>();
   readonly forced = new Set<string>();
   readonly outbox = new Map<string, Kept>();
+  /** The moves whose attachments were packed. */
+  readonly gathered = new Set<string>();
   /** What each cancel answered, with the move it saw when it began. */
   readonly answers: Array<{
     readonly thread: number;
@@ -307,9 +316,25 @@ class MovesApp {
       }),
     conversation: () =>
       Effect.succeed({
-        messages: [{ role: "user", text: "Faster.", createdAt: "2026-12-01T10:00:00.000Z" }],
+        messages: [
+          {
+            role: "user",
+            text: "Faster.",
+            createdAt: "2026-12-01T10:00:00.000Z",
+            attachments: [
+              {
+                type: "image",
+                id: ChatAttachmentId.make("thread-search-00000000-0000-4000-8000-000000000001-png"),
+                name: "screen.png",
+                mimeType: "image/png",
+                sizeBytes: ATTACHED_BYTES,
+              },
+            ],
+          },
+        ],
         cut: false,
         files: [{ path: "screen.png", size: ATTACHED_BYTES }],
+        resumesLastMessage: false,
       }),
     pack: ({ handoffId }) =>
       Effect.sync(() => {
@@ -339,10 +364,10 @@ class MovesApp {
     write: (handoffId, file, bytes) =>
       Effect.sync(() => void this.outbox.get(handoffId)?.files.set(file, bytes)),
     gather: (handoffId, file) =>
-      Effect.sync(
-        () =>
-          void this.outbox.get(handoffId)?.files.set(file, new Uint8Array(ATTACHED_BYTES).fill(7)),
-      ),
+      Effect.sync(() => {
+        this.gathered.add(handoffId);
+        this.outbox.get(handoffId)?.files.set(file, new Uint8Array(ATTACHED_BYTES).fill(7));
+      }),
     digest: (handoffId, file) =>
       Effect.sync(() => {
         const bytes = this.outbox.get(handoffId)?.files.get(file) ?? new Uint8Array();
@@ -492,6 +517,7 @@ class MovesApp {
       ),
       answers: [...this.answers],
       foreign: this.theres.flatMap((there) => there.foreign),
+      gathered: [...this.gathered],
     };
   }
 }
@@ -596,6 +622,16 @@ export default test<Act, Record<string, never>, { moves: typeof movesHost }>({
         "departed-points-there",
         `${THREADS[index]} departed to a thread ${handoff.label} doesn't hold`,
       );
+    }
+    const gathered = new Set(snapshot.gathered);
+    for (const imports of snapshot.imports) {
+      for (const [handoffId, imported] of imports) {
+        assert(
+          !gathered.has(handoffId) || imported.attachments,
+          "attachments-arrive",
+          `the move ${handoffId} packed attachments, and ${imported.threadId} was imported without them`,
+        );
+      }
     }
     for (const [handoffId, digests] of snapshot.begun) {
       assert(

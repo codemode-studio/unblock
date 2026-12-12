@@ -140,6 +140,28 @@ const checkout = (at: string) => {
   return at;
 };
 
+/** Resolves once nothing in `folder` starts with `prefix`, as the folder reports changes. */
+const goneFrom = (folder: string, prefix: string) =>
+  new Promise<void>((resolve, reject) => {
+    const left = () => NodeFS.readdirSync(folder).some((name) => name.startsWith(prefix));
+    const watcher = NodeFS.watch(folder, () => {
+      if (!left()) {
+        watcher.close();
+        clearTimeout(timer);
+        resolve();
+      }
+    });
+    const timer = setTimeout(() => {
+      watcher.close();
+      reject(new Error(`Files starting with ${prefix} stayed in ${folder}.`));
+    }, 60_000);
+    if (!left()) {
+      watcher.close();
+      clearTimeout(timer);
+      resolve();
+    }
+  });
+
 const hex = (bytes: number) => NodeCrypto.randomBytes(bytes).toString("hex");
 const sha256 = (bytes: Buffer) => NodeCrypto.createHash("sha256").update(bytes).digest("hex");
 
@@ -210,7 +232,12 @@ interface State {
   readonly finished: boolean;
 }
 
-const upload = (call: Call, handoffId: string, kind: "bundle" | "history", bytes: Buffer) =>
+const upload = (
+  call: Call,
+  handoffId: string,
+  kind: "bundle" | "history" | "attachments",
+  bytes: Buffer,
+) =>
   Effect.gen(function* () {
     const begun = yield* call<State>("threads.uploadBegin", {
       handoffId,
@@ -256,11 +283,22 @@ const move = (
     readonly projectId: string;
     readonly model?: object;
     readonly folderInRepository?: string;
+    /** A conversation naming attachments, and their bytes one after another. */
+    readonly attached?: { readonly history: Buffer; readonly bytes: Buffer };
   },
 ) =>
   Effect.gen(function* () {
     const bundle = yield* upload(call, work.handoffId, "bundle", work.bytes);
-    const conversation = yield* upload(call, work.handoffId, "history", history);
+    const conversation = yield* upload(
+      call,
+      work.handoffId,
+      "history",
+      options.attached?.history ?? history,
+    );
+    const attachments =
+      options.attached === undefined
+        ? undefined
+        : yield* upload(call, work.handoffId, "attachments", options.attached.bytes);
     const input = {
       source: {
         environmentId: "machine:fsearch",
@@ -276,6 +314,7 @@ const move = (
       folderInRepository: options.folderInRepository ?? "",
       bundle: { uploadId: bundle, branch: work.branch, tip: work.tip, snapshot: work.snapshot },
       history: { uploadId: conversation },
+      ...(attachments === undefined ? {} : { attachments: { uploadId: attachments } }),
     };
     return { input, imported: call<Imported>("threads.import", input) };
   });
@@ -592,6 +631,64 @@ describe("receiving a moved thread", () => {
       expect(result.refused).toBe("This move was cancelled on fsearch, so nothing was imported.");
       expect(result.missingAgent).toContain("missing");
       expect(NodeFS.existsSync(hookRan)).toBe(false);
+    },
+  );
+
+  it(
+    "keeps a moved attachment whose id and name disagree where deleting its thread finds it",
+    SLOW,
+    async () => {
+      const work = await packed(() => undefined);
+      const listed = NodePath.join(repos(), "monodrive");
+      const notes = Buffer.from("search ranks by name first\n");
+      const attached = {
+        history: Buffer.from(
+          JSON.stringify([
+            {
+              role: "user",
+              text: "Here are my notes.",
+              createdAt: "2026-12-01T10:00:00.000Z",
+              attachments: [
+                {
+                  type: "file",
+                  id: "thread-on-fsearch-00000000-0000-4000-8000-000000000001-png",
+                  name: "notes.txt",
+                  mimeType: "text/plain",
+                  sizeBytes: notes.length,
+                },
+              ],
+            },
+          ]),
+        ),
+        bytes: notes,
+      };
+      const attachments = NodePath.join(
+        home,
+        "spaces",
+        "default",
+        "data",
+        "threads",
+        "userdata",
+        "attachments",
+      );
+      const { threadId, before } = await run(
+        Effect.gen(function* () {
+          const link = yield* linkAs("fsearch-attached", "auto-accept-edits");
+          const sent = yield* move(link.call, work, { projectId: `project:${listed}`, attached });
+          const imported = yield* sent.imported;
+          const turn = yield* nextTurn;
+          yield* complete(turn.turn);
+          yield* invoke("threads.wait", { threadId: imported.threadId });
+          const stored = NodeFS.readdirSync(attachments);
+          yield* invoke("threads.delete", { threadId: imported.threadId, discardChanges: true });
+          return { threadId: imported.threadId, before: stored };
+        }),
+      );
+      const segment = `${threadId.toLowerCase().replace(/[^a-z0-9_-]+/g, "-")}-`;
+      expect(before.filter((name) => name.startsWith(segment))).toEqual([
+        expect.stringMatching(/-txt\.txt$/),
+      ]);
+      await goneFrom(attachments, segment);
     },
   );
 
