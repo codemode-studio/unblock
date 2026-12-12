@@ -16,6 +16,7 @@ import {
   type ThreadId,
   WorktreeSubmodules,
 } from "@unblock/orchestration-contracts";
+import * as AttachmentUploads from "@unblock/orchestration/host/AttachmentUploads";
 import * as OrchestrationRuntime from "@unblock/orchestration/host/OrchestrationRuntime";
 import type { McpThreadInvocationScope } from "@unblock/orchestration/mcp/McpInvocationContext";
 import type * as McpSessionRegistry from "@unblock/orchestration/mcp/McpSessionRegistry";
@@ -30,6 +31,7 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as EffectStream from "effect/Stream";
 
+import * as Attachments from "./attachments.ts";
 import { register } from "./commands.ts";
 import * as Clone from "./clone.ts";
 import * as Composer from "./composer.ts";
@@ -278,6 +280,7 @@ export default Extension.make({
         ProjectStore.layer,
         ProjectionStore.layer,
         ThreadSearch.layer,
+        AttachmentUploads.layer,
       ).pipe(Layer.provideMerge(runtime)),
     );
 
@@ -290,6 +293,7 @@ export default Extension.make({
     );
     const drive = yield* register(agents, linkFolders, moves).pipe(Effect.provideContext(services));
     yield* Lifecycle.register(drive);
+    yield* Attachments.register.pipe(Effect.provideContext(services));
     yield* Composer.register(drive, agents.list).pipe(Effect.provideContext(services));
     yield* Pickers.register(drive, linkFolders).pipe(Effect.provideContext(services));
     yield* Queue.register(drive).pipe(Effect.provideContext(services));

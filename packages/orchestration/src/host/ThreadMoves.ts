@@ -465,6 +465,12 @@ export const sendsLine = (input: {
 export const STAYS =
   "Stays here: untracked files Git ignores, such as .env and node_modules, the thread's attachments and its checkpoints.";
 
+/** A moved message names the files it carried, which stay on the machine it left. */
+const withAttachmentNames = (text: string, attachments: ReadonlyArray<{ readonly name: string }>) =>
+  attachments.length === 0
+    ? text
+    : `${text}\n\n[Attached on the machine this thread moved from, and not moved with it: ${attachments.map((attachment) => attachment.name).join(", ")}]`;
+
 export const STILL_FENCED =
   "This thread arrived over a limited link. Its user here makes it a normal thread with `un run threads.adopt` before it can move on.";
 
@@ -1587,7 +1593,10 @@ export const threadsFrom = (services: {
               }
               const imported = {
                 role: message.role === "user" ? ("user" as const) : ("assistant" as const),
-                text: message.text.slice(0, MESSAGE_CHARACTERS_MAX),
+                text: withAttachmentNames(message.text, message.attachments).slice(
+                  0,
+                  MESSAGE_CHARACTERS_MAX,
+                ),
                 createdAt: DateTime.formatIso(message.createdAt),
               };
               bytes += Buffer.byteLength(JSON.stringify(imported)) + 1;
