@@ -805,6 +805,22 @@ export const register = Effect.fnUntraced(function* (
       }
       return true;
     });
+  /** Every task below the thread: the tasks it delegated, theirs, and so on, nearest first. */
+  const tasksBelow = (threadId: ThreadId) =>
+    Effect.gen(function* () {
+      const below: Array<ThreadId> = [];
+      const seen = new Set<string>([threadId]);
+      let parents: ReadonlyArray<ThreadId> = [threadId];
+      while (parents.length > 0) {
+        const children = yield* Effect.forEach(parents, (parentId) =>
+          threads.listAppOwnedChildThreadIds(parentId).pipe(Effect.mapError(failure)),
+        );
+        parents = children.flat().filter((childId) => !seen.has(childId));
+        for (const childId of parents) seen.add(childId);
+        below.push(...parents);
+      }
+      return below;
+    });
   /**
    * The worktrees of their own that the tasks a thread delegated work in, and their tasks in
    * turn, planned for removal with the thread, so each one's loss is checked before anything is
@@ -820,32 +836,23 @@ export const register = Effect.fnUntraced(function* (
         readonly plan: ThreadWorkspaces.PlannedRemoval;
       }> = [];
       const losses: Array<string> = [];
-      const seen = new Set<string>([thread.id]);
       const folders = new Set(thread.worktreePath === null ? [] : [thread.worktreePath]);
-      let parents: ReadonlyArray<ThreadId> = [thread.id];
-      while (parents.length > 0) {
-        const children = yield* Effect.forEach(parents, (parentId) =>
-          threads.listAppOwnedChildThreadIds(parentId).pipe(Effect.mapError(failure)),
-        );
-        parents = children.flat().filter((childId) => !seen.has(childId));
-        for (const childId of parents) {
-          seen.add(childId);
-          const child = yield* threadRecord(childId);
-          if (
-            child.deletedAt !== null ||
-            child.worktreePath === null ||
-            folders.has(child.worktreePath) ||
-            !(yield* workspaces.ownsWorktree(child))
-          ) {
-            continue;
-          }
-          folders.add(child.worktreePath);
-          const plan = yield* workspaces
-            .planRemoval({ threadId: childId, discardChanges })
-            .pipe(Effect.result);
-          if (plan._tag === "Success") planned.push({ child, plan: plan.success });
-          else losses.push(plan.failure.message);
+      for (const childId of yield* tasksBelow(thread.id)) {
+        const child = yield* threadRecord(childId);
+        if (
+          child.deletedAt !== null ||
+          child.worktreePath === null ||
+          folders.has(child.worktreePath) ||
+          !(yield* workspaces.ownsWorktree(child))
+        ) {
+          continue;
         }
+        folders.add(child.worktreePath);
+        const plan = yield* workspaces
+          .planRemoval({ threadId: childId, discardChanges })
+          .pipe(Effect.result);
+        if (plan._tag === "Success") planned.push({ child, plan: plan.success });
+        else losses.push(plan.failure.message);
       }
       return { planned, losses };
     });
@@ -1481,6 +1488,8 @@ export const register = Effect.fnUntraced(function* (
 
   return {
     agents,
+    tasksBelow,
+    threadRecord,
     mayDrive,
     dispatch,
     failure,

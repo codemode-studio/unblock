@@ -487,6 +487,46 @@ describe("delegation", () => {
     },
   );
 
+  it("lowers a parent's tasks with it, and raises none", SLOW, async () => {
+    const result = await kernel.run(
+      Effect.gen(function* () {
+        const parent = yield* parentAt();
+        const task = yield* parent.agent.json<Task>("threads_delegate", { task: "Audit it" });
+        const child = yield* nextTurn;
+        const childAgent = yield* agentOf(child);
+        const subtask = yield* childAgent.json<Task>("threads_delegate", {
+          task: "Audit the tests",
+          accessMode: "auto-accept-edits",
+        });
+        yield* nextTurn;
+        const modes = Effect.all(
+          [task.childThreadId, subtask.childThreadId].map((threadId) =>
+            Effect.map(
+              invoke<{ thread: { accessMode: string } }>("threads.read", { threadId }),
+              ({ thread }) => thread.accessMode,
+            ),
+          ),
+        );
+        const set = (accessMode: string) =>
+          invoke("threads.setAccessMode", { threadId: parent.threadId, accessMode });
+        yield* set("approval-required");
+        const lowered = yield* modes;
+        yield* set("full-access");
+        const raised = yield* modes;
+        yield* parent.agent.json("threads_taskCancel", { taskId: task.taskId });
+        yield* wait(task.childThreadId);
+        yield* wait(subtask.childThreadId);
+        yield* finish(parent.turn.turn, "Audited.");
+        yield* wait(parent.threadId, { untilDelegatedWorkSettled: true });
+        return { lowered, raised };
+      }),
+    );
+    expect(result).toEqual({
+      lowered: ["approval-required", "approval-required"],
+      raised: ["approval-required", "approval-required"],
+    });
+  });
+
   it("answers fast calls on one session while a slow one waits there", SLOW, async () => {
     const result = await kernel.run(
       Effect.gen(function* () {
