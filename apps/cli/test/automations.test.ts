@@ -479,6 +479,9 @@ describe("automations", () => {
               command: "scripted.echo",
               input: { say: "x".repeat(16_384) },
             }),
+            aStream: yield* refused({ kind: "command", command: "automations.all", input: {} }),
+            protoField: yield* refused({ ...echoAction("__proto__") }),
+            toStringField: yield* refused({ ...echoAction("toString") }),
             notMarked: yield* refused({ kind: "command", command: "projects.add", input: {} }),
             otherMachine: yield* refused(
               { kind: "command", command: "machines.call", input: {} },
@@ -545,6 +548,11 @@ describe("automations", () => {
         bigInput: createFailed(
           "A command action's input can be at most 16384 bytes of JSON, and this one is 16394. Every reader of the automation gets it.",
         ),
+        aStream: createFailed(
+          "automations.all is a stream, not a command: an action runs a command. command.list lists them.",
+        ),
+        protoField: createFailed("dataField cannot be __proto__: that name is not allowed."),
+        toStringField: createFailed("dataField cannot be toString: that name is not allowed."),
         notMarked: notForAutomations("projects.add"),
         otherMachine: notForAutomations("machines.call"),
         loops: notForAutomations("automations.run"),

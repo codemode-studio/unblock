@@ -206,6 +206,7 @@ export const register = Effect.fnUntraced(function* (options: {
   readonly calls: Calls.Calls["Service"];
   readonly kinds: Effect.Effect<ReadonlyArray<Engine.Kind>>;
   readonly named: CommandAction.Named;
+  readonly isStream: (id: string) => Effect.Effect<boolean>;
 }) {
   const engine = Deferred.await(options.engine);
 
@@ -248,7 +249,13 @@ export const register = Effect.fnUntraced(function* (options: {
           ? yield* refuse("An automation that starts a thread needs a prompt and a modelSelection.")
           : undefined;
       }
-      const refused = CommandAction.refusal(action.command, yield* options.named(action.command), {
+      const descriptor = yield* options.named(action.command);
+      if (descriptor === undefined && (yield* options.isStream(action.command))) {
+        return yield* refuse(
+          `${action.command} is a stream, not a command: an action runs a command. command.list lists them.`,
+        );
+      }
+      const refused = CommandAction.refusal(action.command, descriptor, {
         accessMode: automation.accessMode,
         byAgent: automation.byAgent,
       });
@@ -259,7 +266,10 @@ export const register = Effect.fnUntraced(function* (options: {
           `A command action's input can be at most ${Engine.MAX_DATA_BYTES} bytes of JSON, and this one is ${inputBytes}. Every reader of the automation gets it.`,
         );
       }
-      if (action.dataField !== undefined && action.dataField in action.input) {
+      if (action.dataField !== undefined && action.dataField in Object.prototype) {
+        return yield* refuse(`dataField cannot be ${action.dataField}: that name is not allowed.`);
+      }
+      if (action.dataField !== undefined && Object.hasOwn(action.input, action.dataField)) {
         return yield* refuse(
           `The input already has a field ${action.dataField}; dataField must name one the trigger's data can fill.`,
         );

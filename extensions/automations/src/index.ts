@@ -57,12 +57,24 @@ export default Extension.make({
     );
 
     const engine = yield* Deferred.make<Engine.Engine>();
+    const isStream = (id: string) =>
+      ExtensionPoint.descriptors(SdkStream.point).pipe(
+        Effect.map((all) => all.some((each) => each.descriptor.id === id)),
+        Effect.provideContext(context),
+      );
     const commandNamed: CommandAction.Named = (id) =>
       ExtensionPoint.descriptors(Command.point).pipe(
         Effect.map((all) => all.find((each) => each.descriptor.id === id)?.descriptor),
         Effect.provideContext(context),
       );
-    yield* Commands.register({ engine, machine: machine.id, calls, kinds, named: commandNamed });
+    yield* Commands.register({
+      engine,
+      machine: machine.id,
+      calls,
+      kinds,
+      named: commandNamed,
+      isStream,
+    });
     yield* Effect.gen(function* () {
       yield* started;
       const ready = yield* Engine.make({
