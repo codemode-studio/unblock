@@ -29,6 +29,8 @@
     "@types/node": "catalog:",
     "@unblock/provider-acp": "workspace:*",
     "@unblock/provider-acp-registry": "workspace:*",
+    "@unblock/provider-fx": "workspace:*",
+    "@unblock/provider-kiro": "workspace:*",
     "@unblock/provider-testing": "workspace:*",
     "typescript": "catalog:",
     "vite-plus": "catalog:"

@@ -9,6 +9,8 @@ export interface Agent {
   readonly name: string;
   readonly program: string;
   readonly arguments: ReadonlyArray<string>;
+  /** Upstream's own driver for this agent, when it has one. */
+  readonly driver?: "kiro" | "fx";
 }
 
 /** ACP agents Unblock offers when their program is found. */
@@ -22,6 +24,14 @@ export const KNOWN: ReadonlyArray<Agent> = [
   { id: "kimi", name: "Kimi CLI", program: "kimi", arguments: ["--acp"] },
   { id: "mistral-vibe", name: "Mistral Vibe", program: "vibe-acp", arguments: [] },
   { id: "auggie", name: "Auggie", program: "auggie", arguments: ["--acp"] },
+  {
+    id: "kiro",
+    name: "Kiro",
+    program: "kiro-cli",
+    arguments: ["acp", "--agent-engine=v3", "--auth-method=cli"],
+    driver: "kiro",
+  },
+  { id: "fx", name: "fx", program: "fx", arguments: ["acp"], driver: "fx" },
 ];
 
 const AgentId = Schema.String.check(Schema.isPattern(/^[a-zA-Z][a-zA-Z0-9_-]{0,47}$/));

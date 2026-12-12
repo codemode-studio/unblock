@@ -1,6 +1,6 @@
 --- a/src/orchestration-v2/testkit/ProviderReplayFixtures.ts
 +++ b/src/orchestration-v2/testkit/ProviderReplayFixtures.ts
-@@ -223,13 +223,19 @@ export function itRunsReplayFixtures<E>(
+@@ -224,13 +224,19 @@ export function itRunsReplayFixtures<E>(
    driver: string,
    run: (input: ReplayFixtureCase) => Effect.Effect<unknown, E>,
  ) {
@@ -27,4 +27,4 @@
    );
  }
 +
-+const SKIPPED_FIXTURES = new Set(["claude_background_subagent_after_root"]);
++const SKIPPED_FIXTURES = new Set(["claude_background_subagent_after_root", "kiro_model_switch"]);

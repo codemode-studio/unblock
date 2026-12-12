@@ -98,7 +98,9 @@ export default defineConfig({
       },
       {
         files: PORTED.filter((file) =>
-          /^packages\/(effect-acp|provider-acp|provider-acp-registry|provider-kiro|provider-fx)\//.test(file),
+          /^packages\/(effect-acp|provider-acp|provider-acp-registry|provider-kiro|provider-fx)\//.test(
+            file,
+          ),
         ),
         rules: {
           "eslint/no-shadow": "off",

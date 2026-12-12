@@ -16,6 +16,8 @@
     "@unblock/provider-acp": "workspace:*",
     "@unblock/provider-acp-registry": "workspace:*",
     "@unblock/provider-core": "workspace:*",
+    "@unblock/provider-fx": "workspace:*",
+    "@unblock/provider-kiro": "workspace:*",
     "@unblock/sdk": "workspace:*",
     "effect": "catalog:"
   },

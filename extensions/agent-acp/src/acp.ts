@@ -17,6 +17,18 @@ import { buildCheckedAcpRegistrySnapshot } from "@unblock/provider-acp-registry/
 import { probeAcpRegistryConfiguration } from "@unblock/provider-acp-registry/server/probe";
 import { AcpRegistrySettings } from "@unblock/provider-acp-registry/settings";
 import { AcpProviderCapabilitiesV2 } from "@unblock/provider-acp/server/adapter";
+import {
+  FX_DRIVER_KIND,
+  FxProviderCapabilitiesV2,
+  makeFxAdapterV2,
+} from "@unblock/provider-fx/server/adapter";
+import { FxSettings } from "@unblock/provider-fx/settings";
+import {
+  KIRO_PROVIDER,
+  KiroProviderCapabilitiesV2,
+  makeKiroAdapterV2,
+} from "@unblock/provider-kiro/server/adapter";
+import { KiroSettings } from "@unblock/provider-kiro/settings";
 import * as ProviderHost from "@unblock/provider-core/server/ProviderHost";
 import * as ProviderEventLoggers from "@unblock/provider-core/server/ProviderEventLoggers";
 import { providerProbeEnvironment } from "@unblock/provider-core/server/snapshotProbe";
@@ -31,6 +43,18 @@ import * as HttpClientError from "effect/http/HttpClientError";
 import type { Agent } from "./agents.ts";
 
 export const instanceIdOf = (agent: Agent) => ProviderInstanceId.make(agent.id);
+
+/** The driver and capabilities an agent runs with: its own when upstream gives it one. */
+const driverOf = (agent: Agent) => {
+  switch (agent.driver) {
+    case "kiro":
+      return { driver: KIRO_PROVIDER, capabilities: KiroProviderCapabilitiesV2 };
+    case "fx":
+      return { driver: FX_DRIVER_KIND, capabilities: FxProviderCapabilitiesV2 };
+    default:
+      return { driver: ACP_REGISTRY_PROVIDER, capabilities: AcpProviderCapabilitiesV2 };
+  }
+};
 
 const settingsFor = (agent: Agent): AcpRegistrySettings =>
   Schema.decodeSync(AcpRegistrySettings)({
@@ -140,8 +164,7 @@ export const descriptorFor = (
   return {
     id: instanceIdOf(agent),
     name: agent.name,
-    driver: ACP_REGISTRY_PROVIDER,
-    capabilities: AcpProviderCapabilitiesV2,
+    ...driverOf(agent),
     available: reason === undefined,
     ...(reason === undefined ? {} : { reason }),
     models: provider?.models ?? [],
@@ -152,16 +175,26 @@ export const adapterFor = (agent: Agent) =>
   Effect.gen(function* () {
     const loggers = yield* ProviderEventLoggers.ProviderEventLoggers;
     const makeNativeLogger = yield* makeAcpNativeLoggerFactory();
-    return yield* makeAcpRegistryAdapterV2({
+    const { driver } = driverOf(agent);
+    const common = {
       instanceId: instanceIdOf(agent),
-      settings: settingsFor(agent),
       environment: yield* hostEnvironment,
       selfInvocation: yield* resolveSelfInvocation(),
-      nativeLogging: (threadId) =>
-        makeNativeLogger({
-          nativeEventLogger: loggers.native,
-          provider: ACP_REGISTRY_PROVIDER,
-          threadId,
-        }),
-    });
+      nativeLogging: (threadId: Parameters<typeof makeNativeLogger>[0]["threadId"]) =>
+        makeNativeLogger({ nativeEventLogger: loggers.native, provider: driver, threadId }),
+    };
+    switch (agent.driver) {
+      case "kiro":
+        return yield* makeKiroAdapterV2({
+          ...common,
+          settings: Schema.decodeSync(KiroSettings)({ enabled: true, binaryPath: agent.program }),
+        });
+      case "fx":
+        return yield* makeFxAdapterV2({
+          ...common,
+          settings: Schema.decodeSync(FxSettings)({ enabled: true, binaryPath: agent.program }),
+        });
+      default:
+        return yield* makeAcpRegistryAdapterV2({ ...common, settings: settingsFor(agent) });
+    }
   }).pipe(Effect.provide(catalogOver(ProviderHostFromConfig.layer)));

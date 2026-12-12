@@ -406,6 +406,12 @@ importers:
       '@unblock/provider-core':
         specifier: workspace:*
         version: link:../../packages/provider-core
+      '@unblock/provider-fx':
+        specifier: workspace:*
+        version: link:../../packages/provider-fx
+      '@unblock/provider-kiro':
+        specifier: workspace:*
+        version: link:../../packages/provider-kiro
       '@unblock/sdk':
         specifier: workspace:*
         version: link:../../packages/sdk
@@ -848,6 +854,12 @@ importers:
       '@unblock/provider-acp-registry':
         specifier: workspace:*
         version: link:../provider-acp-registry
+      '@unblock/provider-fx':
+        specifier: workspace:*
+        version: link:../provider-fx
+      '@unblock/provider-kiro':
+        specifier: workspace:*
+        version: link:../provider-kiro
       '@unblock/provider-testing':
         specifier: workspace:*
         version: link:../provider-testing
@@ -1094,6 +1106,86 @@ importers:
       '@types/node':
         specifier: 'catalog:'
         version: 24.12.4
+      typescript:
+        specifier: 'catalog:'
+        version: 7.0.2
+      vite-plus:
+        specifier: 'catalog:'
+        version: 1.9.0(@types/node@24.12.4)(@vitest/ui@5.1.2)(typescript@7.0.2)(yaml@2.9.0)
+
+  packages/provider-fx:
+    dependencies:
+      '@unblock/effect-acp':
+        specifier: workspace:*
+        version: link:../effect-acp
+      '@unblock/orchestration-contracts':
+        specifier: workspace:*
+        version: link:../orchestration-contracts
+      '@unblock/orchestration-shared':
+        specifier: workspace:*
+        version: link:../orchestration-shared
+      '@unblock/provider-acp':
+        specifier: workspace:*
+        version: link:../provider-acp
+      '@unblock/provider-core':
+        specifier: workspace:*
+        version: link:../provider-core
+      effect:
+        specifier: 'catalog:'
+        version: 4.2.1
+    devDependencies:
+      '@effect/platform-node':
+        specifier: 'catalog:'
+        version: 4.2.1(effect@4.2.1)(redis@6.4.0)
+      '@effect/vitest':
+        specifier: 'catalog:'
+        version: 4.2.1(effect@4.2.1)(vitest@5.1.2)
+      '@types/node':
+        specifier: 'catalog:'
+        version: 24.12.4
+      '@unblock/provider-testing':
+        specifier: workspace:*
+        version: link:../provider-testing
+      typescript:
+        specifier: 'catalog:'
+        version: 7.0.2
+      vite-plus:
+        specifier: 'catalog:'
+        version: 1.9.0(@types/node@24.12.4)(@vitest/ui@5.1.2)(typescript@7.0.2)(yaml@2.9.0)
+
+  packages/provider-kiro:
+    dependencies:
+      '@unblock/effect-acp':
+        specifier: workspace:*
+        version: link:../effect-acp
+      '@unblock/orchestration-contracts':
+        specifier: workspace:*
+        version: link:../orchestration-contracts
+      '@unblock/orchestration-shared':
+        specifier: workspace:*
+        version: link:../orchestration-shared
+      '@unblock/provider-acp':
+        specifier: workspace:*
+        version: link:../provider-acp
+      '@unblock/provider-core':
+        specifier: workspace:*
+        version: link:../provider-core
+      effect:
+        specifier: 'catalog:'
+        version: 4.2.1
+    devDependencies:
+      '@effect/platform-node':
+        specifier: 'catalog:'
+        version: 4.2.1(effect@4.2.1)(redis@6.4.0)
+      '@effect/vitest':
+        specifier: 'catalog:'
+        version: 4.2.1(effect@4.2.1)(vitest@5.1.2)
+      '@types/node':
+        specifier: 'catalog:'
+        version: 24.12.4
+      '@unblock/provider-testing':
+        specifier: workspace:*
+        version: link:../provider-testing
       typescript:
         specifier: 'catalog:'
         version: 7.0.2

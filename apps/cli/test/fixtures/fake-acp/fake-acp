@@ -74,6 +74,15 @@ const models = {
   ],
 };
 
+const modes = {
+  currentModeId: "ask",
+  availableModes: [
+    { id: "ask", name: "Ask" },
+    { id: "auto", name: "Auto" },
+    { id: "full-access", name: "Full access" },
+  ],
+};
+
 const userText = (prompt) => {
   const text = prompt
     .filter((block) => block.type === "text")
@@ -184,12 +193,20 @@ const handle = (message) => {
       {
         const sessionId = `fake-session-${process.pid}-${sessions}`;
         mcpServers.set(sessionId, params.mcpServers ?? []);
-        send({ id, result: { sessionId, models } });
+        send({ id, result: { sessionId, models, modes } });
         update(sessionId, {
           sessionUpdate: "available_commands_update",
           availableCommands: [{ name: "review", description: "Review the changes", input: null }],
         });
       }
+      return;
+    case "session/set_config_option":
+      log(`config ${params.configId}=${params.value}`);
+      send({ id, result: { configOptions: [] } });
+      return;
+    case "session/set_mode":
+      log(`mode ${params.modeId}`);
+      send({ id, result: {} });
       return;
     case "session/set_model":
       send({ id, result: {} });

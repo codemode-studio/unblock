@@ -217,8 +217,10 @@ describe("ACP agents", () => {
           "kimi",
           "mistral-vibe",
           "auggie",
+          "kiro",
+          "fx",
         ],
-        drivers: ["acpRegistry"],
+        drivers: ["acpRegistry", "kiro", "fx"],
         gemini: { listed: "available", models: ["fake-swift", "fake-deep"] },
         unfound:
           "Gemini CLI (`/nowhere/gemini`) was not found. Install it, or set its program in agent-acp.programs.",
@@ -288,15 +290,36 @@ describe("ACP agents", () => {
     },
   );
 
+  it("runs Kiro and fx through their own adapters", SLOW, async () => {
+    const result = await run(
+      Effect.gen(function* () {
+        const answered = (id: string) =>
+          Effect.gen(function* () {
+            const threadId = yield* thread(id);
+            yield* send(threadId, "hello");
+            return { status: (yield* wait(threadId)).status, answers: yield* answers(threadId) };
+          });
+        return { kiro: yield* answered("kiro"), fx: yield* answered("fx") };
+      }),
+    );
+
+    expect(result).toEqual({
+      kiro: { status: "completed", answers: ["Fake ACP kiro-cli answered."] },
+      fx: { status: "completed", answers: ["Fake ACP fx answered."] },
+    });
+  });
+
   it("leaves no agent behind once the extension is off", SLOW, async () => {
     const override = NodePath.join(extensions(), "agent-acp");
     const result = await run(
       Effect.gen(function* () {
         yield* refresh;
-        const before = (yield* providers).filter((agent) => agent.driver === "acpRegistry").length;
+        const ours = (all: ReadonlyArray<Agent>) =>
+          all.filter((agent) => ["acpRegistry", "kiro", "fx"].includes(agent.driver)).length;
+        const before = ours(yield* providers);
         NodeFS.symlinkSync(OFF, override, "dir");
         yield* until((all) => all.get("agent-acp")?.source === "space");
-        const off = (yield* providers).filter((agent) => agent.driver === "acpRegistry").length;
+        const off = ours(yield* providers);
         const refusedRefresh = (yield* Effect.flip(refresh))._tag;
         NodeFS.rmSync(override);
         yield* until(
@@ -307,6 +330,6 @@ describe("ACP agents", () => {
       }),
     );
 
-    expect(result).toEqual({ before: 9, off: 0, refusedRefresh: "CommandNotFound", on: 9 });
+    expect(result).toEqual({ before: 11, off: 0, refusedRefresh: "CommandNotFound", on: 11 });
   });
 });
