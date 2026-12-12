@@ -1,4 +1,5 @@
 import * as Effect from "effect/Effect";
+import * as TestClock from "effect/testing/TestClock";
 import { describe, expect, it } from "vite-plus/test";
 
 import * as Cron from "../src/cron.ts";
@@ -14,16 +15,28 @@ const cronNext = (expression: string, zone: string, after: string) => {
   return iso(Cron.nextAfter(cron, zone, at(after)));
 };
 
-const scheduled = (trigger: Omit<Trigger.Trigger, "id" | "kind">, after: string) =>
+/** Checks `trigger` at `checkedAt`, then says when it is next due after `after`. */
+const scheduled = (
+  trigger: Omit<Trigger.Trigger, "id" | "kind">,
+  after: string,
+  checkedAt = after,
+) =>
   Effect.runPromise(
     Effect.gen(function* () {
+      yield* TestClock.setTime(at(checkedAt));
       const checked = yield* Kinds.Schedule.implementation.check({
         id: "t1",
         kind: "schedule",
         ...trigger,
       });
       return iso((yield* Kinds.Schedule.implementation.nextAfter!(checked, at(after))) ?? null);
-    }),
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+const refusal = (trigger: Omit<Trigger.Trigger, "id" | "kind">, at: string) =>
+  scheduled(trigger, at).then(
+    () => "accepted",
+    (error: unknown) => (error instanceof Error ? error.message : String(error)),
   );
 
 describe("cron", () => {
@@ -74,9 +87,26 @@ describe("the schedule trigger", () => {
     expect(await scheduled({ once: "2026-12-24T09:00:00+01:00" }, "2026-12-01T00:00:00Z")).toBe(
       "2026-12-24T08:00:00.000Z",
     );
-    expect(await scheduled({ once: "2026-12-24T09:00:00+01:00" }, "2026-12-24T08:00:00Z")).toBe(
-      null,
+    expect(
+      await scheduled(
+        { once: "2026-12-24T09:00:00+01:00" },
+        "2026-12-24T08:00:00Z",
+        "2026-12-01T00:00:00Z",
+      ),
+    ).toBe(null);
+  });
+
+  it("refuses a schedule that would never run, saying why", async () => {
+    const now = "2026-12-12T12:00:00Z";
+    expect(await refusal({ once: "2026-12-11T09:00:00Z" }, now)).toContain("has passed");
+    expect(await refusal({ cron: "0 0 31 2 *", timezone: "UTC" }, now)).toContain(
+      "never comes due",
     );
+    expect(await refusal({ everyMinutes: 5, timezone: "Mars/Olympus" }, now)).toContain(
+      "not a time zone",
+    );
+    expect(await refusal({ once: "2026-12-12T12:00:00Z" }, now)).toContain("has passed");
+    expect(await refusal({ cron: "0 0 29 2 *", timezone: "UTC" }, now)).toBe("accepted");
   });
 
   it("refuses a time zone that does not exist", async () => {
