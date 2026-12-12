@@ -51,6 +51,7 @@ const Folder = TrimmedNonEmptyString.annotate({
 const Number = Schema.Int.check(Schema.isGreaterThan(0));
 const Branch = TrimmedNonEmptyString;
 const human = ["palette", "cli"] as const;
+const AGENT_DEADLINE = "3 seconds";
 const agents = ["palette", "cli", "agent"] as const;
 
 const Summary = Schema.Struct({
@@ -498,12 +499,42 @@ export default Extension.make({
       return yield* identityAt(root);
     });
 
-    const agentVariables = Effect.fnUntraced(function* (folder: string) {
-      const { host, identity, info } = yield* identityAt(folder);
-      const provider = yield* providerFor(info?.kind, host);
-      const variablesOf = provider.implementation.agentVariables;
-      if (variablesOf === undefined) return {};
-      const account = yield* withSettings(Accounts.choose(provider, host, identity.canonicalKey));
+    const agentHosts = Effect.gen(function* () {
+      const { accepted } = serving(yield* ExtensionPoint.contributions(Provider.point));
+      return accepted.flatMap((provider) => {
+        const variablesOf = provider.implementation.agentVariables;
+        return variablesOf === undefined
+          ? []
+          : provider.descriptor.hosts.map((host) => ({ provider, host, variablesOf }));
+      });
+    });
+    type AgentHost = Effect.Success<typeof agentHosts>[number];
+
+    const merged = <E, R>(
+      hosts: ReadonlyArray<AgentHost>,
+      each: (host: AgentHost) => Effect.Effect<Readonly<Record<string, string>>, E, R>,
+    ) =>
+      Effect.forEach(hosts, each).pipe(
+        Effect.map((all) => Object.assign({}, ...all) as Record<string, string>),
+      );
+
+    const signedOutWhereChosen = (hosts: ReadonlyArray<AgentHost>) =>
+      merged(hosts, ({ host, variablesOf }) =>
+        withSettings(Accounts.chosenOn(host)).pipe(
+          Effect.flatMap((chosen) =>
+            chosen.host !== undefined || chosen.repositories
+              ? variablesOf(host, null)
+              : Effect.succeed({}),
+          ),
+        ),
+      );
+
+    const accountVariables = Effect.fnUntraced(function* (
+      { provider, host, variablesOf }: AgentHost,
+      key: string | undefined,
+      folder: string,
+    ) {
+      const account = yield* withSettings(Accounts.choose(provider, host, key));
       const token = yield* account.token.pipe(Effect.option);
       if (Option.isSome(token)) return yield* variablesOf(host, token.value);
       yield* Effect.logWarning(
@@ -512,18 +543,68 @@ export default Extension.make({
       return account.by === "command" ? {} : yield* variablesOf(host, null);
     });
 
+    const agentVariables = Effect.fnUntraced(function* (folder: string) {
+      const hosts = yield* agentHosts;
+      const found = yield* identityAt(folder).pipe(Effect.option);
+      if (Option.isSome(found)) {
+        const { host, identity, info } = found.value;
+        const provider = yield* providerFor(info?.kind, host).pipe(Effect.option);
+        const served = hosts.find(
+          (each) =>
+            Option.isSome(provider) && each.provider === provider.value && each.host === host,
+        );
+        if (served === undefined) return {};
+        return yield* accountVariables(served, identity.canonicalKey, folder).pipe(
+          Effect.catchTag("CommandFailure", () =>
+            withSettings(Accounts.chooseFor(host, identity.canonicalKey)).pipe(
+              Effect.flatMap((login) =>
+                login === undefined ? Effect.succeed({}) : served.variablesOf(host, null),
+              ),
+            ),
+          ),
+        );
+      }
+      return yield* merged(hosts, (each) =>
+        withSettings(Accounts.chosenOn(each.host)).pipe(
+          Effect.flatMap((chosen) =>
+            chosen.host !== undefined
+              ? accountVariables(each, undefined, folder).pipe(
+                  Effect.catchTag("CommandFailure", () => each.variablesOf(each.host, null)),
+                )
+              : chosen.repositories
+                ? each.variablesOf(each.host, null)
+                : Effect.succeed({}),
+          ),
+        ),
+      );
+    });
+
     yield* ExtensionPoint.contribute(Environment.point, {
       descriptor: { title: "Code host accounts" },
       implementation: {
-        variables: ({ folder }) =>
-          agentVariables(folder).pipe(
-            Effect.provideService(Registry, registry),
-            Effect.catchTag("CommandFailure", (refused) =>
-              Effect.logDebug(
-                `A thread's agent in ${folder} gets no code host account: ${refused.reason}`,
-              ).pipe(Effect.as({})),
-            ),
-          ),
+        variables: ({ folder, caller }) =>
+          Effect.gen(function* () {
+            const hosts = yield* agentHosts;
+            if (caller.origin !== undefined) {
+              return yield* merged(hosts, ({ host, variablesOf }) => variablesOf(host, null));
+            }
+            const fallback = yield* signedOutWhereChosen(hosts);
+            return yield* agentVariables(folder).pipe(
+              Effect.timeoutOrElse({
+                duration: AGENT_DEADLINE,
+                orElse: () =>
+                  Effect.logWarning(
+                    `A thread's agent in ${folder} acts as no account: choosing one took over ${AGENT_DEADLINE}.`,
+                  ).pipe(Effect.as(fallback)),
+              }),
+              Effect.catchCause((cause) =>
+                Effect.logWarning(
+                  `A thread's agent in ${folder} acts as no account: choosing one failed.`,
+                  cause,
+                ).pipe(Effect.as(fallback)),
+              ),
+            );
+          }).pipe(Effect.provideService(Registry, registry)),
       },
     });
 

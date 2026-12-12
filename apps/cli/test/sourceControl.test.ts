@@ -18,7 +18,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 import { socketPaths } from "../src/paths.ts";
 import "./fakeClaude.ts";
 import "./fakeCodex.ts";
-import { ghCalls, signInGh } from "./fakeGh.ts";
+import { ghCalls, signInGh, slowGhTokens } from "./fakeGh.ts";
 import { makeFakeGitHub } from "./fakeGitHub.ts";
 import "./fakeTailscale.ts";
 
@@ -213,6 +213,28 @@ const checkout = async (
   );
   return work;
 };
+
+const agentEnvironment = (folder: string) =>
+  Effect.gen(function* () {
+    const { threadId } = (yield* invoke("threads.create", {
+      folder,
+      modelSelection: { instanceId: "scripted", model: "scripted-model" },
+      accessMode: "full-access",
+    })) as { threadId: string };
+    yield* invoke("threads.send", { threadId, text: "Push your branch." });
+    const turn = (yield* invoke("scripted.next-turn", {})) as {
+      turn: number;
+      environment: Record<string, string>;
+    };
+    yield* invoke("scripted.complete", { turn: turn.turn });
+    return turn.environment;
+  });
+
+const chooseAccounts = (hosts: Record<string, string>, projects: Record<string, string>) =>
+  Effect.all([
+    invoke("settings.set", { id: "source-control.accounts", value: hosts }),
+    invoke("settings.set", { id: "source-control.projectAccounts", value: projects }),
+  ]);
 
 const tokensSeen = (from: number) => new Set(github.requests.slice(from).map((each) => each.token));
 
@@ -798,6 +820,61 @@ export default Extension.make({
       NodeFS.readFileSync(NodePath.join(kernel.home, "fake-gh", "users", "github.com"), "utf8"),
     ).toBe(activeBefore);
   });
+
+  it("follows the account order for a thread's agent in a folder that is no one repository", async () => {
+    const root = NodeFS.realpathSync(NodeFS.mkdtempSync(NodePath.join(kernel.home, "several-")));
+    for (const name of ["unblock-one", "unblock-two"]) {
+      const repo = NodePath.join(root, name);
+      NodeFS.mkdirSync(repo);
+      git(repo, "init", "-b", "main");
+      git(repo, "remote", "add", "origin", `https://github.com/donnes-personal/${name}.git`);
+    }
+    const seen = await kernel.run(
+      Effect.gen(function* () {
+        yield* chooseAccounts({ "github.com": "donnes-work" }, {});
+        const host = yield* agentEnvironment(root);
+        yield* chooseAccounts({}, { "github.com/donnes-personal/unblock-one": "donnes-work" });
+        const repositoryOnly = yield* agentEnvironment(root);
+        yield* chooseAccounts({}, {});
+        const none = yield* agentEnvironment(root);
+        return { host, repositoryOnly, none };
+      }),
+    );
+
+    expect(seen.host).toMatchObject({ GH_TOKEN: WORK, GITHUB_TOKEN: WORK });
+    expect(seen.repositoryOnly).toMatchObject({
+      GH_TOKEN: "",
+      GITHUB_TOKEN: "",
+      GH_CONFIG_DIR: expect.stringContaining("signed-out"),
+    });
+    expect(seen.none).not.toHaveProperty("GH_TOKEN");
+    expect(seen.none).not.toHaveProperty("GH_CONFIG_DIR");
+  });
+
+  it(
+    "starts a thread's agent signed out when its account's token takes too long",
+    { timeout: 30_000 },
+    async () => {
+      const work = await checkout(kernel, "donnes-work", "vorea-slow");
+      const from = kernel.log.length;
+      slowGhTokens(kernel.home, 40);
+      const environment = await kernel
+        .run(
+          Effect.gen(function* () {
+            yield* chooseAccounts({ "github.com": "donnes-work" }, {});
+            return yield* agentEnvironment(work);
+          }).pipe(Effect.ensuring(Effect.orDie(chooseAccounts({}, {})))),
+        )
+        .finally(() => slowGhTokens(kernel.home, null));
+
+      expect(environment).toMatchObject({
+        GH_TOKEN: "",
+        GITHUB_TOKEN: "",
+        GH_CONFIG_DIR: expect.stringContaining("signed-out"),
+      });
+      expect(kernel.log.slice(from).join("\n")).toContain("choosing one took over 3 seconds");
+    },
+  );
 
   it("ties a thread to its branch's pull request, shows its state and settles it once merged here", async () => {
     const repository = github.repository("donnes-personal", "bot-box-settle");

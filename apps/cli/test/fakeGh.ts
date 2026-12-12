@@ -89,3 +89,13 @@ export const ghCalls = (home: string) => {
     ? NodeFS.readFileSync(file, "utf8").split("\n").filter(Boolean)
     : [];
 };
+
+/**
+ * Makes the fake `gh` of `home` take `seconds` to hand over a token, deaf to
+ * the signal that would stop it sooner, or answer at once with null.
+ */
+export const slowGhTokens = (home: string, seconds: number | null) => {
+  const file = NodePath.join(stateOf(home), "token-delay");
+  if (seconds === null) NodeFS.rmSync(file, { force: true });
+  else NodeFS.writeFileSync(file, `${seconds}\n`);
+};

@@ -30,6 +30,10 @@ case "$#:$1 $2 $3 $4" in
     ;;
   "6:auth token --hostname "*)
     [ "$5" = "--user" ] && valid "$4" && valid "$6" || refuse "$@"
+    if [ -f "$state/token-delay" ]; then
+      trap '' TERM
+      sleep "$(cat "$state/token-delay")"
+    fi
     if [ ! -f "$state/tokens/$4/$6" ]; then
       echo "no oauth token found for $4 account $6" >&2
       exit 1
