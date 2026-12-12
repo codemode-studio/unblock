@@ -16,6 +16,7 @@ import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
+import * as Semaphore from "effect/Semaphore";
 import * as EffectStream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
@@ -239,33 +240,67 @@ export default Extension.make({
     const withSettings = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
       Effect.provideService(effect, Setting.Settings, settings);
 
-    const connections = new WeakMap<
-      Provider.Implementation,
-      Map<string, Effect.Effect<Provider.Connection>>
-    >();
+    interface Open {
+      readonly implementation: Provider.Implementation;
+      readonly source: Provider.Account["source"];
+      readonly scope: Scope.Closeable;
+      readonly connection: Effect.Effect<Provider.Connection>;
+    }
+    const opened = new Map<string, Open>();
+    const opening = yield* Semaphore.make(1);
+    const close = (keep: (each: Open) => boolean) =>
+      Effect.forEach(
+        [...opened].filter(([, each]) => !keep(each)),
+        ([key, each]) =>
+          Effect.suspend(() => {
+            if (opened.get(key) === each) opened.delete(key);
+            return Scope.close(each.scope, Exit.void);
+          }),
+        { discard: true },
+      );
     const connectionFor = Effect.fnUntraced(function* (
       provider: Provided,
       account: Provider.Account,
     ) {
-      const own =
-        connections.get(provider.implementation) ??
-        new Map<string, Effect.Effect<Provider.Connection>>();
-      connections.set(provider.implementation, own);
-      const key = `${account.host}\u0000${account.login}\u0000${account.source}`;
-      const existing = own.get(key);
-      if (existing !== undefined) return yield* existing;
       const { host } = yield* services;
-      const made = yield* Effect.cached(
-        provider.implementation
-          .connect(account)
-          .pipe(
-            Effect.provideService(Scope.Scope, scope),
-            Effect.provideService(SourceControlHost.SourceControlHost, host),
-          ),
+      const key = `${provider.extensionId}\u0000${account.host}\u0000${account.login}\u0000${account.source}`;
+      const entry = yield* Semaphore.withPermits(
+        opening,
+        1,
+      )(
+        Effect.gen(function* () {
+          const existing = opened.get(key);
+          if (existing?.implementation === provider.implementation) return existing;
+          if (existing !== undefined) yield* close((each) => each !== existing);
+          const own = yield* Scope.fork(scope);
+          const made: Open = {
+            implementation: provider.implementation,
+            source: account.source,
+            scope: own,
+            connection: yield* Effect.cached(
+              provider.implementation
+                .connect(account)
+                .pipe(
+                  Effect.provideService(Scope.Scope, own),
+                  Effect.provideService(SourceControlHost.SourceControlHost, host),
+                ),
+            ),
+          };
+          opened.set(key, made);
+          return made;
+        }),
       );
-      own.set(key, made);
-      return yield* made;
+      return yield* entry.connection;
     });
+
+    yield* EffectStream.unwrap(Setting.changes()).pipe(
+      EffectStream.filter(
+        ({ item }) => item._tag === "Changed" && item.setting.id === Accounts.SavedToken.id,
+      ),
+      EffectStream.runForEach(() => close((each) => each.source !== "saved")),
+      withSettings,
+      Effect.forkIn(scope),
+    );
 
     const providerFor = Effect.fnUntraced(function* (kind: string | undefined, host: string) {
       const providers = yield* ExtensionPoint.contributions(Provider.point);

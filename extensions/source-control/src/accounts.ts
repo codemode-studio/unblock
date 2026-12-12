@@ -62,6 +62,20 @@ const savedFor = (host: string, login: string | undefined) =>
     ),
   );
 
+/** The token saved for `login` on `host` as it is when asked for, so a rotated or cleared one is never used. */
+const savedToken = (host: string, login: string) =>
+  savedFor(host, login).pipe(
+    Effect.flatMap((saved) =>
+      saved === undefined
+        ? Effect.fail(
+            new Provider.Unavailable({
+              reason: `No token is saved for ${login} on ${host} any more. Save one in source-control.token, or choose another account with source-control.chooseAccount.`,
+            }),
+          )
+        : Effect.succeed(saved.token),
+    ),
+  );
+
 /**
  * The account to act as on `host`, for the repository keyed `key` when there
  * is one: the repository's choice, then the host's, then the account the
@@ -77,6 +91,7 @@ export const choose = Effect.fnUntraced(function* (
   const byProject = key === undefined ? undefined : projects[key];
   const wanted = byProject ?? hosts[host];
   const by = byProject !== undefined ? "project" : wanted !== undefined ? "host" : "command";
+  const settings = yield* Setting.Settings;
   const saved = yield* savedFor(host, wanted);
   if (saved !== undefined) {
     return {
@@ -84,7 +99,7 @@ export const choose = Effect.fnUntraced(function* (
       login: saved.login,
       source: "saved",
       by,
-      token: Effect.succeed(saved.token),
+      token: savedToken(host, saved.login).pipe(Effect.provideService(Setting.Settings, settings)),
     } satisfies Chosen;
   }
   const commandAccount = (login: string): Chosen => ({

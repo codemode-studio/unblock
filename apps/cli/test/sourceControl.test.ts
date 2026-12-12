@@ -29,6 +29,8 @@ const FIXTURES = NodeURL.fileURLToPath(new URL("./fixtures/", import.meta.url));
 
 const PERSONAL = "gho_personalTokenThatMustNeverLeak0001";
 const WORK = "gho_workTokenThatMustNeverLeak0002";
+const SAVED = "ghp_savedTokenThatMustNeverLeak0003";
+const ROTATED = "ghp_rotatedTokenThatMustNeverLeak0004";
 
 const children: Array<NodeChildProcess.ChildProcess> = [];
 const homes: Array<string> = [];
@@ -38,6 +40,8 @@ beforeAll(async () => {
   github = await makeFakeGitHub();
   github.account("donnes-personal", PERSONAL);
   github.account("donnes-work", WORK);
+  github.account("donnes-saved", SAVED);
+  github.account("donnes-saved", ROTATED);
 });
 
 afterAll(async () => {
@@ -353,6 +357,41 @@ describe("source control", () => {
     expect(ghCalls(kernel.home).filter((call) => call.startsWith("auth token"))).not.toContain(
       "auth token --hostname github.com",
     );
+  });
+
+  it("uses a saved token as it is now: a new one at once, and none once it is cleared", async () => {
+    const repository = github.repository("donnes-saved", "monodrive");
+    const pull = github.pull(repository, {
+      title: "Watch folders",
+      head: "watch",
+      author: "donnes-saved",
+    });
+    const work = await checkout(kernel, "donnes-saved", "monodrive");
+    const readAs = async () => {
+      const from = github.requests.length;
+      await kernel.run(invoke("source-control.read", { folder: work, number: pull.number }));
+      return [...tokensSeen(from)];
+    };
+    const save = (token: string) =>
+      kernel.run(
+        invoke("settings.set", {
+          id: "source-control.token",
+          value: { host: "github.com", login: "donnes-saved", token },
+        }),
+      );
+
+    await kernel.run(
+      invoke("source-control.chooseAccount", { host: "github.com", login: "donnes-saved" }),
+    );
+    await save(SAVED);
+    expect(await readAs()).toEqual([SAVED]);
+    await save(ROTATED);
+    expect(await readAs()).toEqual([ROTATED]);
+    await kernel.run(invoke("settings.reset", { id: "source-control.token" }));
+    expect(
+      await kernel.run(refusal("source-control.read", { folder: work, number: pull.number })),
+    ).toContain("No GitHub credential for donnes-saved");
+    await kernel.run(invoke("source-control.chooseAccount", { host: "github.com", login: null }));
   });
 
   it("opens a pull request for a person, and for an agent only from its own thread's branch", async () => {
