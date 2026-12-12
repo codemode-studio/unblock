@@ -1435,10 +1435,19 @@ of its own. Worktrees and checkpoints are still `threads`' commands, on the
 driver inside its orchestration runtime. `git` defines the `git/folders`
 point: an extension that keeps working folders (projects, threads' worktrees)
 names them and the work running in them. A person at full access may run Git
-in any folder; anyone else only in a folder some extension names, and a branch
-switch is refused while another thread runs in the checkout. `threads` does
-not contribute to it yet. No `git` command or stream is open to work from a
-link.
+in any folder; anyone else only in the repository whose top folder is a folder
+some extension names, or a folder inside it. Git there runs at that top
+folder, so a repository nested inside a listed folder, or a larger one a listed
+folder is only part of, is refused. A branch switch or a pull takes the
+checkout's lease first and is then refused while another thread runs in the
+checkout. An agent below `auto`, whose shell commands a person approves, is
+refused commit, pull and switch, which run the repository's hooks, and is told
+to run them in its shell; its fetch and branch creation run with hooks off, as
+the background fetch does. A push, pull or fetch is stopped after fifteen
+minutes; Git runs without a controlling terminal, so it never prompts.
+`threads` does not contribute to the point yet. No `git` command
+or stream accepts a link below full access; a full-access link's agent reaches
+them as any full-access agent does, in listed folders.
 
 - **A worktree per thread.** It lives outside the project, on a branch named
   by the thread, and starts from the remote's branch after a fetch, not from

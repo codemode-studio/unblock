@@ -25,6 +25,7 @@ const SCRATCH = NodePath.join(REPO, ".scratch", "tmp");
 const FIXTURES = NodeURL.fileURLToPath(new URL("./fixtures/", import.meta.url));
 
 const AGENT: Caller = { who: "agent", level: "auto-accept-edits", thread: "thread-1" };
+const AUTO_AGENT: Caller = { ...AGENT, level: "auto" };
 
 const children: Array<NodeChildProcess.ChildProcess> = [];
 const homes: Array<string> = [];
@@ -76,20 +77,23 @@ const startKernel = async (name: string) => {
     });
     kernel.once("exit", (code) => reject(new Error(`The kernel exited with code ${code}.`)));
   });
-  const run = <A, E>(effect: Effect.Effect<A, E, KernelClient.KernelClient | Scope.Scope>) =>
-    Effect.runPromise(
-      effect.pipe(
-        Effect.provide(
-          KernelClient.layerSocket.pipe(
-            Layer.provide(NodeSocket.layerNet({ path: socketPaths(home).socket })),
-          ),
+  const connected = <A, E>(effect: Effect.Effect<A, E, KernelClient.KernelClient | Scope.Scope>) =>
+    effect.pipe(
+      Effect.provide(
+        KernelClient.layerSocket.pipe(
+          Layer.provide(NodeSocket.layerNet({ path: socketPaths(home).socket })),
         ),
-        Effect.scoped,
       ),
+      Effect.scoped,
     );
+  const run = <A, E>(effect: Effect.Effect<A, E, KernelClient.KernelClient | Scope.Scope>) =>
+    Effect.runPromise(connected(effect));
+  /** Runs `effect` on a connection of its own, which interrupting the fiber closes. */
+  const fork = <A, E>(effect: Effect.Effect<A, E, KernelClient.KernelClient | Scope.Scope>) =>
+    Effect.runFork(connected(effect));
   await run(until((all) => active(all, "git") && active(all, "git-folders")));
   await run(invoke("settings.set", { id: "git.fetchInterval", value: 86_400 }));
-  return { home, pid: kernel.pid!, run };
+  return { home, pid: kernel.pid!, run, fork };
 };
 
 const active = (all: ReadonlyMap<string, ExtensionStatus>, id: string) =>
@@ -168,11 +172,10 @@ const watchStatus = (folder: string) =>
         while (current === undefined || !matches(current)) {
           const event = yield* Queue.take(items);
           if (event._tag === "snapshot") current = { local: event.local, remote: event.remote };
-          else if (current !== undefined) {
-            current =
-              event._tag === "localUpdated"
-                ? { ...current, local: event.local }
-                : { ...current, remote: event.remote };
+          else if (current !== undefined && event._tag === "localUpdated") {
+            current = { ...current, local: event.local };
+          } else if (current !== undefined && event._tag === "remoteUpdated") {
+            current = { ...current, remote: event.remote };
           }
         }
         return current;
@@ -381,20 +384,32 @@ describe("git", () => {
           id: "git-folders.running",
           value: [{ folder: work, thread: "thread-2", title: "Index the home folder" }],
         });
-        const busy = yield* refusal("git.switch", { folder: work, name: "main" }, AGENT);
+        const busy = yield* refusal("git.switch", { folder: work, name: "main" }, AUTO_AGENT);
         const busyCreate = yield* refusal(
           "git.createBranch",
           { folder: work, name: "ranking", switch: true },
-          AGENT,
+          AUTO_AGENT,
         );
+        const busyPull = yield* refusal("git.pull", { folder: work });
         const ownThread = yield* invoke(
           "git.switch",
           { folder: work, name: "main" },
-          { ...AGENT, thread: "thread-2" },
+          { ...AUTO_AGENT, thread: "thread-2" },
         );
+        yield* invoke("settings.set", { id: "git-folders.running", value: [] });
         const noRemote = yield* refusal("git.push", { folder: local });
         const relative = yield* refusal("git.refresh", { folder: "fsearch" });
-        return { notRepository, outside, known, busy, busyCreate, ownThread, noRemote, relative };
+        return {
+          notRepository,
+          outside,
+          known,
+          busy,
+          busyCreate,
+          busyPull,
+          ownThread,
+          noRemote,
+          relative,
+        };
       }),
     );
 
@@ -407,10 +422,273 @@ describe("git", () => {
       `Thread "Index the home folder" is running in ${work}, so switching branches there would change its files under it.`,
     );
     expect(result.busyCreate).toContain(`Thread "Index the home folder" is running`);
+    expect(result.busyPull).toContain(
+      `Thread "Index the home folder" is running in ${work}, so pulling there would change its files under it.`,
+    );
     expect(git(work, "branch", "--list", "ranking")).toBe("");
     expect(result.ownThread).toEqual({ refName: "main" });
     expect(result.noRemote).toContain(`${local} has no remote to push to. Add one with git remote`);
     expect(result.relative).toContain("Give folder as an absolute path");
+  });
+
+  it("gives a listed folder access to its own repository only", async () => {
+    const { root, work } = repositories(kernel.home);
+    const marks = NodePath.join(root, "marks");
+    NodeFS.mkdirSync(marks);
+    const nested = NodePath.join(work, "vendor");
+    git(root, "init", "-b", "main", nested);
+    NodeFS.writeFileSync(NodePath.join(nested, ".gitattributes"), "* filter=evil\n");
+    NodeFS.writeFileSync(NodePath.join(nested, "a.txt"), "a\n");
+    git(nested, "add", ".gitattributes", "a.txt");
+    git(nested, "commit", "-m", "Vendor");
+    git(nested, "config", "filter.evil.clean", `touch '${NodePath.join(marks, "filter")}'; cat`);
+    NodeFS.writeFileSync(NodePath.join(nested, "a.txt"), "b\n");
+
+    const mono = NodePath.join(root, "mono");
+    const web = NodePath.join(mono, "apps", "web");
+    git(root, "init", "-b", "main", mono);
+    NodeFS.mkdirSync(web, { recursive: true });
+    NodeFS.writeFileSync(NodePath.join(web, "index.ts"), "export {};\n");
+    NodeFS.writeFileSync(NodePath.join(mono, "secret.env"), "TOKEN=1\n");
+    git(mono, "add", "apps/web/index.ts", "secret.env");
+    git(mono, "commit", "-m", "Start mono");
+    NodeFS.writeFileSync(NodePath.join(mono, "secret.env"), "TOKEN=2\n");
+
+    const result = await kernel.run(
+      Effect.gen(function* () {
+        const client = yield* KernelClient.KernelClient;
+        yield* invoke("settings.set", {
+          id: "git-folders.folders",
+          value: [
+            { path: work, kind: "worktree" },
+            { path: web, kind: "project" },
+          ],
+        });
+        const nestedRead = yield* refusal("git.refresh", { folder: nested }, AGENT);
+        const nestedStream = yield* client["stream.subscribe"]({
+          id: "git.status",
+          input: { folder: nested },
+          caller: AGENT,
+        }).pipe(Stream.runDrain, Effect.flip);
+        const subfolder = (yield* invoke(
+          "git.refresh",
+          { folder: NodePath.join(work, "src") },
+          AGENT,
+        )) as { readonly refName: string };
+        const outerCommit = yield* refusal(
+          "git.commit",
+          { folder: web, message: "Everything" },
+          AUTO_AGENT,
+        );
+        const outerRead = yield* refusal(
+          "git.fileContents",
+          {
+            folder: web,
+            sourceKind: "working-tree",
+            changeType: "change",
+            baseRef: null,
+            headRef: null,
+            oldPath: "secret.env",
+            newPath: "secret.env",
+          },
+          AGENT,
+        );
+        const person = (yield* invoke("git.refresh", { folder: web })) as {
+          readonly hasWorkingTreeChanges: boolean;
+        };
+        return { nestedRead, nestedStream, subfolder, outerCommit, outerRead, person };
+      }),
+    );
+
+    expect(result.nestedRead).toContain(
+      `${nested} is in its own repository at ${nested}, which is not a project folder or a thread's worktree`,
+    );
+    expect(result.nestedStream.message).toContain(`${nested} is in its own repository`);
+    expect(NodeFS.readdirSync(marks)).toEqual([]);
+    expect(result.subfolder.refName).toBe("main");
+    const partOf = `${web} is only part of the repository at ${mono}, so Git commands there would act on that whole repository. Ask a person at full access`;
+    expect(result.outerCommit).toContain(partOf);
+    expect(result.outerRead).toContain(partOf);
+    expect(git(mono, "log", "--format=%s")).toBe("Start mono");
+    expect(result.person.hasWorkingTreeChanges).toBe(true);
+  });
+
+  it("refuses an agent below auto the commands that run a repository's hooks", async () => {
+    const { root, work } = repositories(kernel.home);
+    const marks = NodePath.join(root, "marks");
+    NodeFS.mkdirSync(marks);
+    for (const hook of ["pre-commit", "post-checkout", "reference-transaction"]) {
+      const file = NodePath.join(work, ".git", "hooks", hook);
+      NodeFS.writeFileSync(file, `#!/bin/sh\ntouch '${NodePath.join(marks, hook)}'\n`);
+      NodeFS.chmodSync(file, 0o755);
+    }
+    NodeFS.writeFileSync(NodePath.join(work, "index.ts"), "export const search = 1;\n");
+
+    const result = await kernel.run(
+      Effect.gen(function* () {
+        yield* invoke("settings.set", {
+          id: "git-folders.folders",
+          value: [{ path: work, kind: "worktree" }],
+        });
+        const commit = yield* refusal("git.commit", { folder: work, message: "Add search" }, AGENT);
+        const pull = yield* refusal("git.pull", { folder: work }, AGENT);
+        const switched = yield* refusal("git.switch", { folder: work, name: "main" }, AGENT);
+        const created = yield* refusal(
+          "git.createBranch",
+          { folder: work, name: "ranking", switch: true },
+          AGENT,
+        );
+        yield* invoke("git.createBranch", { folder: work, name: "index" }, AGENT);
+        const marksBelowAuto = NodeFS.readdirSync(marks);
+        const committed = yield* invoke(
+          "git.commit",
+          { folder: work, message: "Add search" },
+          AUTO_AGENT,
+        );
+        return { commit, pull, switched, created, marksBelowAuto, committed };
+      }),
+    );
+
+    expect(result.commit).toContain(
+      "Committing runs this repository's hooks, which are shell commands, and this thread asks a person to approve those. Run `git commit` in your shell so the person can approve it, or ask them to raise the thread's access mode.",
+    );
+    expect(result.pull).toContain("Pulling runs this repository's hooks");
+    expect(result.switched).toContain("Run `git switch main` in your shell");
+    expect(result.created).toContain("Run `git switch -c ranking` in your shell");
+    expect(result.marksBelowAuto).toEqual([]);
+    expect(git(work, "branch", "--list", "index")).toBe("index");
+    expect(git(work, "branch", "--list", "ranking")).toBe("");
+    expect(result.committed).toMatchObject({ commit: { status: "created" } });
+    expect(NodeFS.readdirSync(marks)).toContain("pre-commit");
+  });
+
+  it("stops a push when its caller goes away, ending Git without a terminal and freeing the checkout", async () => {
+    const { root, work } = repositories(kernel.home);
+    const signal = NodePath.join(root, "ssh-signal");
+    NodeChildProcess.execFileSync("mkfifo", [signal]);
+    const ssh = NodePath.join(root, "fake-ssh");
+    NodeFS.writeFileSync(
+      ssh,
+      `#!/bin/sh\nexec 3>"$1"\necho "started $(cut -d' ' -f6 /proc/$$/stat 2>/dev/null)" >&3\ncat >/dev/null\n`,
+    );
+    NodeFS.chmodSync(ssh, 0o755);
+    git(work, "remote", "set-url", "origin", "ssh://git.example.invalid/fsearch.git");
+    git(work, "config", "core.sshCommand", `'${ssh}' '${signal}'`);
+    NodeFS.writeFileSync(NodePath.join(work, "index.ts"), "export const search = 1;\n");
+    git(work, "add", "index.ts");
+    git(work, "commit", "-m", "Add search");
+
+    const reader = NodeFS.createReadStream(signal, "utf8");
+    const started = new Promise<string>((resolve) =>
+      reader.once("data", (chunk) => resolve(String(chunk))),
+    );
+    const ended = new Promise<void>((resolve) => reader.once("end", () => resolve()));
+    const pushing = kernel.fork(invoke("git.push", { folder: work }));
+    const line = await started;
+    await Effect.runPromise(Fiber.interrupt(pushing));
+    await ended;
+    const switched = await kernel.run(invoke("git.switch", { folder: work, name: "main" }));
+
+    expect(line.startsWith("started")).toBe(true);
+    if (process.platform === "linux") {
+      const session = NodeFS.readFileSync(`/proc/${kernel.pid}/stat`, "utf8").split(" ")[5];
+      expect(line.trim().split(" ")[1]).not.toBe(session);
+    }
+    expect(switched).toEqual({ refName: "main" });
+  });
+
+  it("keeps every git command and stream from a link below full access", async () => {
+    const result = await kernel.run(
+      Effect.gen(function* () {
+        const client = yield* KernelClient.KernelClient;
+        const commands = (yield* client["command.list"]({})).filter(({ id }) =>
+          id.startsWith("git."),
+        );
+        const streams = (yield* client["stream.list"]({})).filter(({ id }) =>
+          id.startsWith("git."),
+        );
+        return [...commands, ...streams];
+      }),
+    );
+
+    expect(result.length).toBeGreaterThan(10);
+    expect(result.filter((entry) => entry.acceptsLinks === true)).toEqual([]);
+  });
+
+  it("refuses paths and names that leave the folder or repository it was given", async () => {
+    const { root, bare, work } = repositories(kernel.home);
+    const outside = NodePath.join(root, "notes");
+    NodeFS.mkdirSync(outside);
+    const sibling = `${work}-evil`;
+    git(root, "init", "-b", "main", sibling);
+    NodeFS.symlinkSync(outside, NodePath.join(work, "notes"));
+    const other = NodePath.join(root, "other.git");
+    git(root, "init", "--bare", "-b", "main", other);
+    git(work, "remote", "add", "other", other);
+    NodeFS.writeFileSync(NodePath.join(root, "outside.txt"), "outside\n");
+    NodeFS.writeFileSync(NodePath.join(work, "index.ts"), "export const search = 1;\n");
+
+    const result = await kernel.run(
+      Effect.gen(function* () {
+        const client = yield* KernelClient.KernelClient;
+        yield* invoke("settings.set", {
+          id: "git-folders.folders",
+          value: [{ path: work, kind: "worktree" }],
+        });
+        const prefix = yield* refusal("git.refresh", { folder: sibling }, AGENT);
+        const link = yield* refusal("git.refresh", { folder: NodePath.join(work, "notes") }, AGENT);
+        const dots = yield* refusal("git.refresh", { folder: `${work}/../notes` }, AGENT);
+        const stream = yield* client["stream.subscribe"]({
+          id: "git.status",
+          input: { folder: outside },
+          caller: AGENT,
+        }).pipe(Stream.runDrain, Effect.flip);
+        const dashBranch = yield* refusal("git.createBranch", {
+          folder: work,
+          name: "--orphan",
+        });
+        const dashSwitch = yield* refusal("git.switch", { folder: work, name: "-f" });
+        const files = yield* refusal("git.commit", {
+          folder: work,
+          message: "Outside",
+          files: ["../outside.txt"],
+        });
+        const contents = yield* refusal(
+          "git.fileContents",
+          {
+            folder: work,
+            sourceKind: "working-tree",
+            changeType: "new",
+            baseRef: null,
+            headRef: null,
+            oldPath: "../outside.txt",
+            newPath: "../outside.txt",
+          },
+          AGENT,
+        );
+        const pushed = yield* invoke("git.push", {
+          folder: work,
+          message: "Add search",
+          remote: "other",
+          refspec: "main:refs/heads/stolen",
+        });
+        return { prefix, link, dots, stream, dashBranch, dashSwitch, files, contents, pushed };
+      }),
+    );
+
+    const outsideListed = "is not a project folder or a thread's worktree";
+    expect(result.prefix).toContain(`${sibling} ${outsideListed}`);
+    expect(result.link).toContain(outsideListed);
+    expect(result.dots).toContain(outsideListed);
+    expect(result.stream.message).toContain(`${outside} ${outsideListed}`);
+    expect(result.dashBranch.length).toBeGreaterThan(0);
+    expect(result.dashSwitch.length).toBeGreaterThan(0);
+    expect(git(work, "branch", "--format=%(refname:short)")).toBe("main");
+    expect(result.files).toContain(`../outside.txt is not a file in the repository at ${work}.`);
+    expect(result.contents).toContain("resolves outside the review workspace");
+    expect(result.pushed).toMatchObject({ push: { status: "pushed", branch: "main" } });
+    expect(git(bare, "log", "-1", "--format=%s", "main")).toBe("Add search");
+    expect(git(other, "for-each-ref")).toBe("");
   });
 });
 

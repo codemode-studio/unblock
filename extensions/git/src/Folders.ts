@@ -6,7 +6,7 @@ import * as Schema from "effect/Schema";
 export const Descriptor = Schema.Struct({ title: Schema.String });
 export type Descriptor = typeof Descriptor.Type;
 
-/** A folder people and agents work in. Git commands take it and any folder inside it. */
+/** A folder people and agents work in. Git commands take the repository whose top folder it is, from it or a folder inside it. */
 export const Folder = Schema.Struct({
   path: Schema.String,
   kind: Schema.Literals(["project", "worktree"]),

@@ -22,6 +22,7 @@ import * as GitVcsDriver from "@unblock/orchestration/vcs/GitVcsDriver";
 import * as VcsProvisioningService from "@unblock/orchestration/vcs/VcsProvisioningService";
 import * as VcsStatusBroadcaster from "@unblock/orchestration/vcs/VcsStatusBroadcaster";
 import { Command, DataDirectory, Extension, Setting, Stream } from "@unblock/sdk";
+import type { Caller } from "@unblock/contracts/caller";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -231,11 +232,25 @@ export default Extension.make({
       broadcaster.refreshLocalStatus(cwd).pipe(Effect.ignore),
     );
 
+    const upstreamOf = (root: string) =>
+      driver
+        .execute({
+          operation: "git.upstream",
+          cwd: root,
+          args: ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"],
+          allowNonZeroExit: true,
+        })
+        .pipe(
+          Effect.map((result) => (result.exitCode === 0 ? result.stdout.trim() : "")),
+          Effect.orElseSucceed(() => ""),
+        );
+
     let sequence = Date.now();
     yield* Stream.handle(Status, ({ folder, omitFiles }, { caller }) =>
       EffectStream.unwrap(
         Effect.gen(function* () {
-          const cwd = yield* Access.allowed(folder, caller);
+          const found = yield* Access.checkout(driver, folder, caller);
+          const cwd = found.root ?? found.folder;
           yield* watches.retain(cwd);
           return broadcaster.streamStatus({
             cwd,
@@ -255,17 +270,18 @@ export default Extension.make({
       broadcaster.refreshStatus(cwd, { localOnly: true }).pipe(Effect.ignore);
 
     yield* Command.handle(Refresh, ({ folder }, caller) =>
-      Access.allowed(folder, caller).pipe(
-        Effect.flatMap((cwd) =>
-          broadcaster.refreshStatus(cwd, { localOnly: true }).pipe(Effect.mapError(explain)),
-        ),
-      ),
+      Effect.gen(function* () {
+        const found = yield* Access.checkout(driver, folder, caller);
+        return yield* broadcaster
+          .refreshStatus(found.root ?? found.folder, { localOnly: true })
+          .pipe(Effect.mapError(explain));
+      }),
     );
 
     yield* Command.handle(Fetch, ({ folder }, caller) =>
       Effect.gen(function* () {
-        const { folder: cwd } = yield* Access.repository(workflow, folder, caller);
-        const remoteName = yield* workflow.resolvePrimaryRemoteName(cwd).pipe(
+        const { root } = yield* Access.repository(driver, folder, caller);
+        const remoteName = yield* workflow.resolvePrimaryRemoteName(root).pipe(
           Effect.mapError(
             () =>
               new Command.Failure({
@@ -273,17 +289,23 @@ export default Extension.make({
               }),
           ),
         );
-        yield* workflow.fetchRemote({ cwd, remoteName }).pipe(Effect.mapError(explain));
-        return yield* broadcaster.refreshStatus(cwd).pipe(Effect.mapError(explain));
+        yield* workflow
+          .fetchRemote({ cwd: root, remoteName })
+          .pipe(
+            Effect.mapError(explain),
+            Access.withDeadline("Fetching from", remoteName),
+            Access.withoutHooksFor(caller),
+          );
+        return yield* broadcaster.refreshStatus(root).pipe(Effect.mapError(explain));
       }),
     );
 
     yield* Command.handle(Refs, ({ folder, query, kind, cursor, limit }, caller) =>
       Effect.gen(function* () {
-        const { folder: cwd } = yield* Access.repository(workflow, folder, caller);
+        const { root } = yield* Access.repository(driver, folder, caller);
         return yield* workflow
           .listRefs({
-            cwd,
+            cwd: root,
             ...(query === undefined ? {} : { query }),
             ...(kind === undefined ? {} : { refKind: kind }),
             ...(cursor === undefined ? {} : { cursor }),
@@ -295,33 +317,60 @@ export default Extension.make({
 
     yield* Command.handle(CreateBranch, ({ folder, name, switch: switchRef }, caller) =>
       Effect.gen(function* () {
-        const { folder: cwd, root } = yield* Access.repository(workflow, folder, caller);
-        if (switchRef === true) yield* Access.idle(root, caller, "switching branches");
-        const created = yield* workflow
-          .createRef({ cwd, refName: name, ...(switchRef === true ? { switchRef: true } : {}) })
-          .pipe(Effect.mapError(explain));
-        yield* switchRef === true ? broadcaster.refreshAfterCheckout(cwd) : refreshQuietly(cwd);
+        const { root } = yield* Access.repository(driver, folder, caller);
+        if (switchRef !== true) {
+          const created = yield* workflow
+            .createRef({ cwd: root, refName: name })
+            .pipe(Effect.mapError(explain), Access.withoutHooksFor(caller));
+          yield* refreshQuietly(root);
+          return created;
+        }
+        yield* Access.runsHooks(caller, "Switching branches", `git switch -c ${name}`);
+        const created = yield* Access.exclusive({
+          root,
+          caller,
+          action: "switching branches",
+          running: Access.runningIn,
+          effect: driver
+            .createRef({ cwd: root, refName: name, switchRef: true })
+            .pipe(Effect.mapError(explain)),
+        });
+        yield* broadcaster.refreshAfterCheckout(root);
         return created;
       }),
     );
 
     yield* Command.handle(Switch, ({ folder, name }, caller) =>
       Effect.gen(function* () {
-        const { folder: cwd, root } = yield* Access.repository(workflow, folder, caller);
-        yield* Access.idle(root, caller, "switching branches");
-        const switched = yield* workflow
-          .switchRef({ cwd, refName: name })
-          .pipe(Effect.mapError(explain));
-        yield* broadcaster.refreshAfterCheckout(cwd);
+        const { root } = yield* Access.repository(driver, folder, caller);
+        yield* Access.runsHooks(caller, "Switching branches", `git switch ${name}`);
+        const switched = yield* Access.exclusive({
+          root,
+          caller,
+          action: "switching branches",
+          running: Access.runningIn,
+          effect: Effect.scoped(driver.switchRef({ cwd: root, refName: name })).pipe(
+            Effect.mapError(explain),
+          ),
+        });
+        yield* broadcaster.refreshAfterCheckout(root);
         return switched;
       }),
     );
 
     yield* Command.handle(Pull, ({ folder }, caller) =>
       Effect.gen(function* () {
-        const { folder: cwd } = yield* Access.repository(workflow, folder, caller);
-        const pulled = yield* workflow.pullCurrentBranch(cwd).pipe(Effect.mapError(explain));
-        yield* broadcaster.refreshStatus(cwd).pipe(Effect.ignore);
+        const { root } = yield* Access.repository(driver, folder, caller);
+        yield* Access.runsHooks(caller, "Pulling", "git pull --ff-only");
+        const upstream = yield* upstreamOf(root);
+        const pulled = yield* Access.exclusive({
+          root,
+          caller,
+          action: "pulling",
+          running: Access.runningIn,
+          effect: driver.pullCurrentBranch(root).pipe(Effect.mapError(explain)),
+        }).pipe(Access.withDeadline("Pulling from", upstream || "the upstream"));
+        yield* broadcaster.refreshStatus(root).pipe(Effect.ignore);
         return pulled;
       }),
     );
@@ -330,22 +379,28 @@ export default Extension.make({
       Effect.gen(function* () {
         const cwd = yield* Access.allowed(folder, caller);
         yield* provisioning.initRepository({ cwd }).pipe(Effect.mapError(explain));
-        yield* refreshQuietly(cwd);
+        yield* Access.repository(driver, folder, caller).pipe(
+          Effect.flatMap(({ root }) => refreshQuietly(root)),
+          Effect.ignore,
+        );
         return {};
       }),
     );
 
     const stacked = (
       folder: string,
-      caller: Parameters<typeof Access.allowed>[1],
+      caller: Caller,
       action: "commit" | "push" | "commit_push",
       message: string | undefined,
       files: ReadonlyArray<string> | undefined,
     ) =>
       Effect.gen(function* () {
-        const { folder: cwd } = yield* Access.repository(workflow, folder, caller);
+        const { folder: real, root } = yield* Access.repository(driver, folder, caller);
+        if (action !== "push") yield* Access.runsHooks(caller, "Committing", "git commit");
+        const filePaths = yield* Access.filesFromRoot(real, root, files);
+        let remote = "";
         if (action !== "commit") {
-          yield* workflow.resolvePrimaryRemoteName(cwd).pipe(
+          const primary = yield* workflow.resolvePrimaryRemoteName(root).pipe(
             Effect.mapError(
               () =>
                 new Command.Failure({
@@ -353,19 +408,20 @@ export default Extension.make({
                 }),
             ),
           );
+          remote = (yield* upstreamOf(root)) || primary;
         }
-        const result = yield* workflow
+        const run = workflow
           .runStackedAction({
             actionId: NodeCrypto.randomUUID(),
-            cwd,
+            cwd: root,
             action,
             ...(message === undefined ? {} : { commitMessage: message }),
-            ...(files === undefined ? {} : { filePaths: files }),
+            ...(filePaths === undefined ? {} : { filePaths }),
           })
-          .pipe(
-            Effect.ensuring(broadcaster.refreshStatus(cwd).pipe(Effect.ignore)),
-            Effect.mapError(explain),
-          );
+          .pipe(Effect.mapError(explain));
+        const result = yield* (
+          action === "commit" ? run : run.pipe(Access.withDeadline("Pushing to", remote))
+        ).pipe(Effect.ensuring(broadcaster.refreshStatus(root).pipe(Effect.ignore)));
         return { commit: result.commit, push: result.push };
       });
 
@@ -379,25 +435,27 @@ export default Extension.make({
 
     yield* Command.handle(Commits, ({ folder, ...input }, caller) =>
       Effect.gen(function* () {
-        const { folder: cwd } = yield* Access.repository(workflow, folder, caller);
+        const { root } = yield* Access.repository(driver, folder, caller);
         return yield* driver
-          .getReviewBranchCommits({ cwd, ...input })
+          .getReviewBranchCommits({ cwd: root, ...input })
           .pipe(Effect.mapError(explain));
       }),
     );
 
     yield* Command.handle(Diff, ({ folder, ...input }, caller) =>
       Effect.gen(function* () {
-        const { folder: cwd } = yield* Access.repository(workflow, folder, caller);
-        return yield* driver.getReviewDiffPreview({ cwd, ...input }).pipe(Effect.mapError(explain));
+        const { root } = yield* Access.repository(driver, folder, caller);
+        return yield* driver
+          .getReviewDiffPreview({ cwd: root, ...input })
+          .pipe(Effect.mapError(explain));
       }),
     );
 
     yield* Command.handle(FileContents, ({ folder, ...input }, caller) =>
       Effect.gen(function* () {
-        const { folder: cwd } = yield* Access.repository(workflow, folder, caller);
+        const { root } = yield* Access.repository(driver, folder, caller);
         return yield* driver
-          .getReviewDiffFileContents({ cwd, ...input })
+          .getReviewDiffFileContents({ cwd: root, ...input })
           .pipe(Effect.mapError(explain));
       }),
     );
