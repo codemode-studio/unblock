@@ -11,6 +11,7 @@ import {
   ResponseStreamingMode,
   ServerSettingsError,
   SidebarAutoSettleAfterDays,
+  type ThreadId,
   WorktreeSubmodules,
 } from "@unblock/orchestration-contracts";
 import * as AttachmentUploads from "@unblock/orchestration/host/AttachmentUploads";
@@ -21,15 +22,25 @@ import * as ProjectionStore from "@unblock/orchestration/orchestration-v2/Projec
 import * as ProjectStore from "@unblock/orchestration/orchestration-v2/ProjectStore";
 import * as ThreadSearch from "@unblock/orchestration/orchestration-v2/ThreadSearch";
 import * as OrchestrationEventStore from "@unblock/orchestration/persistence/OrchestrationEventStore";
-import { Credentials, DataDirectory, Extension, Registry, Setting, Stream } from "@unblock/sdk";
+import {
+  Credentials,
+  DataDirectory,
+  Extension,
+  ExtensionPoint,
+  Registry,
+  Setting,
+  Stream,
+} from "@unblock/sdk";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as EffectStream from "effect/Stream";
 
 import * as Attachments from "./attachments.ts";
 import { register } from "./commands.ts";
+import * as Environment from "./Environment.ts";
 import * as Clone from "./clone.ts";
 import * as Composer from "./composer.ts";
 import * as GitFolders from "./gitFolders.ts";
@@ -37,7 +48,9 @@ import * as Handoff from "./handoff.ts";
 import * as Lifecycle from "./lifecycle.ts";
 import * as Pickers from "./pickers.ts";
 import * as Projects from "./projects.ts";
+import * as Provider from "./Provider.ts";
 import * as Providers from "./providers.ts";
+import * as PullRequests from "./PullRequests.ts";
 import * as Queue from "./queue.ts";
 import * as Search from "./search.ts";
 import * as ShellStream from "./shellStream.ts";
@@ -73,6 +86,14 @@ const AutoSettleAfterDays = Setting.make("threads.autoSettleAfterDays", {
     "From 1 to 90 days; 0 turns it off. A pinned or snoozed thread, one that runs or waits for an answer, and one with threads.setAutoSettle off stay where they are.",
   schema: Schema.Union([Schema.Literal(0), SidebarAutoSettleAfterDays]),
   default: DEFAULT_SERVER_SETTINGS.sidebarAutoSettleAfterDays ?? 7,
+});
+
+const SettleOnMerge = Setting.make("threads.settleOnMerge", {
+  title: "Settle a thread when its pull request merges",
+  description:
+    "A thread whose pull request merged after it last asked for work settles on its own, unless it is pinned, runs or waits for an answer. One whose pull request was closed without merging settles the same way even with this off, while this or threads.autoSettleAfterDays is on.",
+  schema: Schema.Boolean,
+  default: DEFAULT_SERVER_SETTINGS.sidebarAutoSettleOnMerge,
 });
 
 const LinkFolders = Setting.make("threads.linkFolders", {
@@ -141,23 +162,92 @@ const machineIn = (folder: string) =>
  * for `un` run from its shell. Its caller is read on every request, so a call
  * sees the thread's access mode as it is now.
  */
+/** The secret values each live credential's agent was given, so no event the agent sends keeps one. */
+const makeSecrets = () => {
+  const byToken = new Map<string, ReadonlyArray<string>>();
+  let all: ReadonlyArray<string> = [];
+  const changed = () => {
+    all = [...new Set([...byToken.values()].flat())];
+  };
+  return {
+    current: () => all,
+    set: (token: string, values: ReadonlyArray<string>) => {
+      if (values.length === 0 && !byToken.has(token)) return;
+      byToken.set(token, values);
+      changed();
+    },
+    drop: (token: string) => {
+      if (byToken.delete(token)) changed();
+    },
+  };
+};
+
 const mcpCredentials = (
   credentials: Credentials.Credentials["Service"],
   scope: Scope.Scope,
   machine: EnvironmentId,
+  registry: Registry["Service"],
+  secrets: ReturnType<typeof makeSecrets>,
 ) =>
   Effect.gen(function* () {
     const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const projects = yield* ProjectStore.ProjectStoreV2;
     const issued = new Map<
       string,
       { readonly scope: McpThreadInvocationScope; readonly revoke: Effect.Effect<void> }
     >();
     const callerOf = agentCaller(projections, machine);
+    const folderOf = (threadId: ThreadId) =>
+      Effect.flatMap(projections.getThread(threadId), (thread) =>
+        thread.worktreePath !== null
+          ? Effect.succeed(thread.worktreePath)
+          : Effect.map(projects.getShell(thread.projectId), (project) =>
+              Option.getOrUndefined(Option.map(project, (each) => each.workspaceRoot)),
+            ),
+      );
+    const none: Environment.Given = { variables: {}, secrets: [] };
+    const variablesOf = (threadId: ThreadId) =>
+      Effect.gen(function* () {
+        const folder = yield* folderOf(threadId);
+        if (folder === undefined) return none;
+        const contributions = yield* ExtensionPoint.contributions(Environment.point).pipe(
+          Effect.provideService(Registry, registry),
+        );
+        if (contributions.length === 0) return none;
+        const agents = yield* ExtensionPoint.descriptors(Provider.point).pipe(
+          Effect.provideService(Registry, registry),
+        );
+        return yield* Environment.variablesFor(
+          contributions,
+          agents.flatMap(({ descriptor }) => descriptor.environment ?? []),
+          { folder, caller: yield* callerOf(threadId) },
+        );
+      }).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning(
+            "Could not read a thread's folder for its agent's variables",
+            cause,
+          ).pipe(Effect.as(none)),
+        ),
+      );
+    const environmentOf = (
+      threadId: ThreadId,
+      credential: { readonly token: string; readonly socket: string },
+    ) =>
+      Effect.map(variablesOf(threadId), (given) => {
+        secrets.set(credential.token, given.secrets);
+        return {
+          ...given.variables,
+          [THREAD_CREDENTIAL_ENV]: credential.token,
+          [THREAD_SOCKET_ENV]: credential.socket,
+        };
+      });
     const revokeWhere = (matches: (scope: McpThreadInvocationScope) => boolean) =>
       Effect.forEach(
         [...issued].filter(([, entry]) => matches(entry.scope)),
         ([token, entry]) => {
           issued.delete(token);
+          secrets.drop(token);
           return entry.revoke;
         },
         { discard: true },
@@ -169,6 +259,7 @@ const mcpCredentials = (
             .issue(callerOf(threadId))
             .pipe(Scope.provide(scope), Effect.orDie);
           const providerSessionId = `mcp:${threadId}:${NodeCrypto.randomUUID()}`;
+          const agentDeviceEnvironment = yield* environmentOf(threadId, credential);
           issued.set(credential.token, {
             revoke: credential.revoke,
             scope: {
@@ -191,15 +282,19 @@ const mcpCredentials = (
               providerInstanceId,
               endpoint: credential.url,
               authorizationHeader: `Bearer ${credential.token}`,
-              agentDeviceEnvironment: {
-                [THREAD_CREDENTIAL_ENV]: credential.token,
-                [THREAD_SOCKET_ENV]: credential.socket,
-              },
+              agentDeviceEnvironment,
               browserToolsAvailable: false,
             },
           };
         }),
       resolve: (token) => Effect.sync(() => issued.get(token)?.scope),
+      agentEnvironment: ({ threadId, agentDeviceEnvironment }) => {
+        const token = agentDeviceEnvironment?.[THREAD_CREDENTIAL_ENV];
+        const socket = agentDeviceEnvironment?.[THREAD_SOCKET_ENV];
+        return token === undefined || socket === undefined || !issued.has(token)
+          ? Effect.succeed(agentDeviceEnvironment)
+          : environmentOf(threadId, { token, socket });
+      },
       revokeProviderSession: (providerSessionId) =>
         revokeWhere((entry) => entry.thread.providerSessionId === providerSessionId),
       revokeThread: (threadId) => revokeWhere((entry) => entry.thread.threadId === threadId),
@@ -213,6 +308,7 @@ export default Extension.make({
     yield* Setting.declare(ContinueAfterRestart);
     yield* Setting.declare(Submodules);
     yield* Setting.declare(AutoSettleAfterDays);
+    yield* Setting.declare(SettleOnMerge);
     yield* Setting.declare(LinkFolders);
     yield* Setting.declare(CloneFolder);
     const settings = yield* Setting.Settings;
@@ -222,6 +318,7 @@ export default Extension.make({
     const scope = yield* Effect.scope;
     const agents = yield* Providers.make;
     const machine = yield* machineIn(folder);
+    const secrets = makeSecrets();
 
     const runtime = OrchestrationRuntime.layer({
       baseDir: folder,
@@ -233,12 +330,13 @@ export default Extension.make({
         continueThreadsAfterServerUpdate: Setting.get(ContinueAfterRestart),
         worktreeSubmodules: Setting.get(Submodules),
         autoSettleAfterDays: Setting.get(AutoSettleAfterDays),
+        settleOnMerge: Setting.get(SettleOnMerge),
       }).pipe(
-        Effect.map(({ autoSettleAfterDays, ...chosen }) => ({
+        Effect.map(({ autoSettleAfterDays, settleOnMerge, ...chosen }) => ({
           ...DEFAULT_SERVER_SETTINGS,
           ...chosen,
           sidebarAutoSettleAfterDays: autoSettleAfterDays === 0 ? null : autoSettleAfterDays,
-          sidebarAutoSettleOnMerge: false,
+          sidebarAutoSettleOnMerge: settleOnMerge,
         })),
         Effect.provideService(Setting.Settings, settings),
         Effect.mapError(
@@ -248,13 +346,17 @@ export default Extension.make({
       ),
       settingsChanged: EffectStream.unwrap(Setting.changes()).pipe(
         EffectStream.filter(
-          ({ item }) => item._tag === "Changed" && item.setting.id === AutoSettleAfterDays.id,
+          ({ item }) =>
+            item._tag === "Changed" &&
+            (item.setting.id === AutoSettleAfterDays.id || item.setting.id === SettleOnMerge.id),
         ),
         EffectStream.map(() => undefined),
         EffectStream.orDie,
         EffectStream.provideService(Setting.Settings, settings),
       ),
-      mcp: mcpCredentials(credentials, scope, machine),
+      pullRequests: PullRequests.layer(registry),
+      secrets: secrets.current,
+      mcp: mcpCredentials(credentials, scope, machine, registry, secrets),
     });
     const services = yield* Layer.build(
       Layer.mergeAll(

@@ -160,6 +160,7 @@ export const descriptorFor = (probed: Probed): Provider.Descriptor => ({
   models: resolveClaudeModelsForVersion(BUNDLED_CLAUDE_MODEL_CATALOG, probed.version),
   textGeneration: true,
   configPaths: [".claude/", ".mcp.json"],
+  environment: ["CLAUDE_", "ANTHROPIC_", "MCP_CONNECTION_NONBLOCKING"],
 });
 
 export const adapterFor = (

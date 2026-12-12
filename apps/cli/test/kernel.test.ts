@@ -735,6 +735,7 @@ describe("an extension's data, streams and settings", () => {
         "threads.continueAfterRestart",
         "threads.linkFolders",
         "threads.responseStreaming",
+        "threads.settleOnMerge",
         "threads.worktreeSubmodules",
       ],
       changed: {
@@ -843,6 +844,7 @@ describe("an extension's data, streams and settings", () => {
       "threads.continueAfterRestart",
       "threads.linkFolders",
       "threads.responseStreaming",
+      "threads.settleOnMerge",
       "threads.worktreeSubmodules",
     ];
     expect(restarted).toEqual({
@@ -1877,7 +1879,7 @@ export default Extension.make({ activate: Effect.sync(() => NodeFS.existsSync(St
 
     const entry = NodePath.join(root, "src", "index.ts");
     const importRule =
-      "An extension imports only Node's built-in modules, @unblock/sdk, @unblock/contracts, effect, what built-in extensions offer (@unblock/extension-git/Checkouts, @unblock/extension-git/Folders, @unblock/extension-machines/Route, @unblock/extension-projects/Store, @unblock/extension-source-control/Provider, @unblock/source-control-core, @unblock/extension-threads/Provider, @unblock/extension-threads/Workspaces, @unblock/orchestration-contracts, @unblock/provider-core, @unblock/orchestration) and its own files. It never imports the kernel.";
+      "An extension imports only Node's built-in modules, @unblock/sdk, @unblock/contracts, effect, what built-in extensions offer (@unblock/extension-git/Checkouts, @unblock/extension-git/Folders, @unblock/extension-machines/Route, @unblock/extension-projects/Store, @unblock/extension-source-control/Provider, @unblock/source-control-core, @unblock/extension-threads/Provider, @unblock/extension-threads/Environment, @unblock/extension-threads/PullRequests, @unblock/extension-threads/Workspaces, @unblock/orchestration-contracts, @unblock/provider-core, @unblock/orchestration) and its own files. It never imports the kernel.";
     expect(result).toEqual({
       problems: [
         {

@@ -40,6 +40,8 @@ export const Descriptor = Schema.Struct({
   textGeneration: Schema.optional(Schema.Boolean),
   /** Paths, relative to a checkout, holding the agent's settings, hooks or tool servers; work moved in over a limited link may not change them. */
   configPaths: Schema.optional(Schema.Array(Schema.String)),
+  /** Variables the agent configures itself with, by name or by a prefix ending in `_`; no threads/environment contribution may set them. */
+  environment: Schema.optional(Schema.Array(Schema.String)),
 });
 export type Descriptor = typeof Descriptor.Type;
 

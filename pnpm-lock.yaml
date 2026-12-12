@@ -685,6 +685,9 @@ importers:
       '@unblock/extension-git':
         specifier: workspace:*
         version: link:../git
+      '@unblock/extension-threads':
+        specifier: workspace:*
+        version: link:../threads
       '@unblock/orchestration':
         specifier: workspace:*
         version: link:../../packages/orchestration

@@ -1,6 +1,7 @@
 import type { PullRequestProviderApi } from "@unblock/source-control-core/server/PullRequestProvider";
 import type { SourceControlHost } from "@unblock/source-control-core/server/SourceControlHost";
 import type { SourceControlProvider } from "@unblock/source-control-core/server/SourceControlProvider";
+import * as Environment from "@unblock/extension-threads/Environment";
 import { ExtensionPoint } from "@unblock/sdk";
 import type * as Effect from "effect/Effect";
 import type * as Redacted from "effect/Redacted";
@@ -16,6 +17,8 @@ export const Descriptor = Schema.Struct({
   hosts: Schema.Array(Schema.String),
   /** The host's own command that holds its sign-ins, such as "gh". */
   command: Schema.optional(Schema.String),
+  /** Every variable `agentVariables` sets, and which hold a token. */
+  agentVariables: Schema.optional(Schema.Array(Environment.Variable)),
 });
 export type Descriptor = typeof Descriptor.Type;
 
@@ -59,6 +62,16 @@ export interface Implementation {
     host: string,
     login: string,
   ) => Effect.Effect<Redacted.Redacted<string>, Unavailable>;
+  /**
+   * The variables that make the host's command, and Git over HTTPS through
+   * it, act as one account in an agent's processes: with its token, or with
+   * none when the chosen account's token could not be had, so they act as no
+   * account rather than whichever one the command has active.
+   */
+  readonly agentVariables?: (
+    host: string,
+    token: Redacted.Redacted<string> | null,
+  ) => Effect.Effect<Readonly<Record<string, string>>>;
   /** Builds a connection that acts as `account` for as long as the scope lasts. */
   readonly connect: (
     account: Account,

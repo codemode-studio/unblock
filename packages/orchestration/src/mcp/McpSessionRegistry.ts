@@ -24,6 +24,10 @@ export interface McpIssuedCredential {
 export interface McpSessionRegistryShape {
   readonly issue: (request: McpCredentialRequest) => Effect.Effect<McpIssuedCredential>;
   readonly resolve: (rawToken: string) => Effect.Effect<McpThreadInvocationScope | undefined>;
+  /** The agent's variables for a session that starts with a credential issued earlier, read as they are now. */
+  readonly agentEnvironment?: (
+    config: McpProviderSessionConfig,
+  ) => Effect.Effect<Readonly<Record<string, string>> | undefined>;
   readonly touch: (threadId: ThreadId) => Effect.Effect<void>;
   readonly revokeProviderSession: (providerSessionId: string) => Effect.Effect<void>;
   readonly revokeThread: (threadId: ThreadId) => Effect.Effect<void>;

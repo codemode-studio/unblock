@@ -62,6 +62,24 @@ const savedFor = (host: string, login: string | undefined) =>
     ),
   );
 
+/**
+ * What the settings choose on `host`: the host's account, and whether any
+ * repository there has one of its own, read without asking the host.
+ */
+export const chosenOn = (host: string) =>
+  Effect.all({ projects: readSetting(ProjectAccounts), hosts: readSetting(HostAccounts) }).pipe(
+    Effect.map(({ projects, hosts }) => ({
+      host: hosts[host],
+      repositories: Object.keys(projects).some((key) => key.startsWith(`${host}/`)),
+    })),
+  );
+
+/** The login the settings choose for the repository keyed `key` on `host`, if any. */
+export const chooseFor = (host: string, key: string) =>
+  Effect.all({ projects: readSetting(ProjectAccounts), hosts: readSetting(HostAccounts) }).pipe(
+    Effect.map(({ projects, hosts }) => projects[key] ?? hosts[host]),
+  );
+
 /** The token saved for `login` on `host` as it is when asked for, so a rotated or cleared one is never used. */
 const savedToken = (host: string, login: string) =>
   savedFor(host, login).pipe(

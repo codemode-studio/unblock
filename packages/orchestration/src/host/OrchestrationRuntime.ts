@@ -94,6 +94,11 @@ import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
+import * as SecretValues from "./secretValues.ts";
+import * as PullRequestHost from "./PullRequestHost.ts";
+import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
+import * as PullRequestSyncReactor from "../orchestration-v2/PullRequestSyncReactor.ts";
+import * as ThreadPullRequestService from "../orchestration-v2/ThreadPullRequestService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
 import * as AttachmentCleanup from "./attachmentCleanup.ts";
@@ -166,11 +171,15 @@ export interface OrchestrationRuntimeOptions<E> {
   readonly settings: Effect.Effect<ServerSettingsValue, ServerSettingsError>;
   /** Emits when the settings may have changed, so what reads them can act without a restart. */
   readonly settingsChanged?: Stream.Stream<void>;
+  /** How threads' pull requests are found and read; without it no thread has one. */
+  readonly pullRequests?: Layer.Layer<PullRequestHost.PullRequestHost>;
   /** Built once while the runtime starts: how each provider session gets its MCP credential. */
+  /** The values no stored or streamed event may hold, as they are now; each is replaced by a placeholder. */
+  readonly secrets?: () => ReadonlyArray<string>;
   readonly mcp: Effect.Effect<
     McpSessionRegistry.McpCredentials,
     never,
-    ProjectionStore.ProjectionStoreV2
+    ProjectionStore.ProjectionStoreV2 | ProjectStore.ProjectStoreV2
   >;
 }
 
@@ -324,6 +333,27 @@ type MovedMember = {
     : never;
 }[keyof typeof sessionMembers];
 
+const keepingSecretsOut = (adapter: Adapter, secrets: () => ReadonlyArray<string>): Adapter => {
+  const events = <E>(stream: Stream.Stream<ProviderAdapter.ProviderAdapterV2Event, E>) =>
+    Stream.map(stream, (event) => SecretValues.redact(event, secrets()));
+  const session = (runtime: SessionRuntime): SessionRuntime => {
+    const { subscribeEvents } = runtime;
+    return {
+      ...runtime,
+      events: events(runtime.events),
+      ...(subscribeEvents === undefined
+        ? {}
+        : {
+            subscribeEvents: Effect.map(subscribeEvents, (subscription) => ({
+              ...subscription,
+              events: events(subscription.events),
+            })),
+          }),
+    };
+  };
+  return { ...adapter, openSession: (input) => Effect.map(adapter.openSession(input), session) };
+};
+
 const startingAgentsInTheirFolders = (
   adapter: Adapter,
   workspaces: ThreadWorkspaces.ThreadWorkspaces["Service"],
@@ -452,9 +482,11 @@ export const layer = <E>(options: OrchestrationRuntimeOptions<E>) => {
     Layer.provide(VcsAutomaticFetchInterval.layer.pipe(Layer.provide(layerSettings))),
   );
   const layerCheckpointStore = CheckpointStore.layer.pipe(Layer.provide(layerVcs));
+  const layerPullRequestHost = options.pullRequests ?? PullRequestHost.layerNone;
   const layerGitManager = GitManager.layer.pipe(
     Layer.provide(layerSettings),
     Layer.provide(layerVcs),
+    Layer.provide(layerPullRequestHost),
   );
   const layerGitWorkflow = GitWorkflowService.layer.pipe(
     Layer.provide(layerGitManager),
@@ -506,7 +538,11 @@ export const layer = <E>(options: OrchestrationRuntimeOptions<E>) => {
           Effect.map(registry.get(instanceId), (adapter) => {
             const known = wrapped.get(adapter);
             if (known !== undefined) return known;
-            const made = startingAgentsInTheirFolders(adapter, workspaces);
+            const inFolders = startingAgentsInTheirFolders(adapter, workspaces);
+            const made =
+              options.secrets === undefined
+                ? inFolders
+                : keepingSecretsOut(inFolders, options.secrets);
             wrapped.set(adapter, made);
             return made;
           }),
@@ -567,7 +603,9 @@ export const layer = <E>(options: OrchestrationRuntimeOptions<E>) => {
         ProviderInstallationGate.layer,
         ThreadCommandExecutor.layer,
         McpProviderSessions.layer,
-        McpSessionRegistry.layer(options.mcp).pipe(Layer.provide(ProjectionStore.layer)),
+        McpSessionRegistry.layer(options.mcp).pipe(
+          Layer.provide(Layer.merge(ProjectionStore.layer, ProjectStore.layer)),
+        ),
       ),
     ),
   );
@@ -721,6 +759,9 @@ export const layer = <E>(options: OrchestrationRuntimeOptions<E>) => {
     ),
     RepositoryIdentityResolver.layer,
   );
+  const layerPullRequestService = PullRequestService.layer.pipe(
+    Layer.provide(layerPullRequestHost),
+  );
   const layerThreadSettlement = Layer.effect(
     ThreadSettlementService.ThreadSettlementServiceV2,
     Effect.tap(ThreadSettlementService.make, (settlement) => settlement.start()),
@@ -730,11 +771,28 @@ export const layer = <E>(options: OrchestrationRuntimeOptions<E>) => {
         layerOrchestrator,
         layerSettings,
         layerGitManager,
-        PullRequestService.layer,
+        layerPullRequestService,
         RepositoryIdentityResolver.layer,
         TerminalManager.layer,
         ProjectSetupScriptRunner.layer,
         PendingSettleScripts.layer,
+      ),
+    ),
+  );
+  const layerThreadPullRequests = Layer.mergeAll(
+    Layer.effectDiscard(
+      Effect.flatMap(ThreadPullRequestService.make, (service) => service.start()),
+    ),
+    Layer.effectDiscard(Effect.flatMap(PullRequestSyncReactor.make, (sync) => sync.start())),
+  ).pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        layerOrchestrator,
+        layerGitManager,
+        layerPullRequestService,
+        layerPullRequestHost,
+        RepositoryIdentityResolver.layer,
+        BackgroundPolicy.layer,
       ),
     ),
   );
@@ -755,6 +813,7 @@ export const layer = <E>(options: OrchestrationRuntimeOptions<E>) => {
     layerProviderSessionManager,
     layerRecovery,
     layerThreadSettlement,
+    layerThreadPullRequests,
     layerContinuationWorker,
   );
   const layerStarted = Layer.effectDiscard(

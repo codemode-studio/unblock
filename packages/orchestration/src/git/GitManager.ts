@@ -2,7 +2,8 @@
 // Worktrees: creation in the worktrees folder the settings name, without the copy-on-write cache or a
 // code host to tell the base branch to. Submodules follow the settings' worktreeSubmodules alone, never a
 // project's unblock.json, and stay empty when it is unset. Status follows upstream's local and remote reads
-// and their one-second caches, without a code host: a branch has no pull request. The stacked action
+// and their one-second caches; a branch's pull request is what the host's PullRequestHost finds, and
+// none without one, and no pull request is known to have been checked out by the user. The stacked action
 // commits with the message it is given and pushes; it writes no message, makes no feature branch, opens
 // no pull request and reports no progress.
 
@@ -28,7 +29,9 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 
+import * as PullRequestHost from "../host/PullRequestHost.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { isNonRepositoryGitStderr } from "../vcs/GitVcsDriverCore.ts";
@@ -99,6 +102,11 @@ export class GitManager extends Context.Service<
         readonly includeHeadRepository?: boolean;
       },
     ) => Effect.Effect<GitBranchPullRequest | null, GitManagerServiceError>;
+    readonly checkedOutPullRequest: (input: {
+      readonly cwd: string;
+      readonly branch: string;
+      readonly url: string;
+    }) => Effect.Effect<boolean>;
   }
 >()("un/git/GitManager") {}
 
@@ -153,6 +161,9 @@ export const layer = Layer.effect(
     const git = yield* GitVcsDriver.GitVcsDriver;
     const fileSystem = yield* FileSystem.FileSystem;
     const settings = yield* ServerSettings.ServerSettingsService;
+    const pullRequests = Option.getOrUndefined(
+      yield* Effect.serviceOption(PullRequestHost.PullRequestHost),
+    );
     const worktreesDirectory = settings.getSettings.pipe(
       Effect.map((current) => current.worktreesDirectory),
       Effect.orElseSucceed(() => ""),
@@ -390,7 +401,43 @@ export const layer = Layer.effect(
       invalidateRemoteStatus: invalidateRemoteStatusResultCache,
       invalidateStatus,
       runStackedAction,
-      branchPullRequest: () => Effect.succeed(null),
+      branchPullRequest: (input, options) =>
+        pullRequests === undefined
+          ? Effect.succeed(null)
+          : pullRequests
+              .branch({
+                cwd: input.cwd,
+                branch: input.branch,
+                fresh: options?.refresh === true || options?.freshGitState === true,
+              })
+              .pipe(
+                Effect.map((found) =>
+                  found === null
+                    ? null
+                    : ({
+                        number: found.number,
+                        title: found.title,
+                        url: found.url,
+                        baseRef: found.baseBranch,
+                        headRef: found.headBranch,
+                        state: found.state,
+                        isDraft: found.isDraft,
+                        updatedAt: found.updatedAt,
+                        closedAt: found.closedAt,
+                        mergedAt: found.mergedAt,
+                        repositoryKey: found.repositoryKey,
+                      } satisfies GitBranchPullRequest),
+                ),
+                Effect.mapError(
+                  (error) =>
+                    new GitManagerError({
+                      operation: "branchPullRequest",
+                      cwd: input.cwd,
+                      detail: error.detail,
+                    }),
+                ),
+              ),
+      checkedOutPullRequest: () => Effect.succeed(false),
     });
   }),
 );

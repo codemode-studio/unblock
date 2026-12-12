@@ -163,6 +163,7 @@ export const descriptorFor = (probed: Probed): Provider.Descriptor => ({
   models: probed.models,
   textGeneration: true,
   configPaths: [".codex/"],
+  environment: ["CODEX_", "OPENAI_"],
 });
 
 const runtime = Effect.promise(() => import("./runtime.ts"));

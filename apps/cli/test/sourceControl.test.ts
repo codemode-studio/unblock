@@ -18,7 +18,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 import { socketPaths } from "../src/paths.ts";
 import "./fakeClaude.ts";
 import "./fakeCodex.ts";
-import { ghCalls, signInGh } from "./fakeGh.ts";
+import { ghCalls, signInGh, slowGhTokens } from "./fakeGh.ts";
 import { makeFakeGitHub } from "./fakeGitHub.ts";
 import "./fakeTailscale.ts";
 
@@ -118,6 +118,8 @@ const startKernel = async (name: string) => {
   const home = NodeFS.mkdtempSync(NodePath.join(SCRATCH, `source-control-${name}-`));
   homes.push(home);
   install(home, "git-folders");
+  install(home, "scripted");
+  install(home, "agent-variables");
   signInGh(home, SIGNED_IN);
   const ssh = NodePath.join(home, "fake-ssh");
   NodeFS.mkdirSync(ssh);
@@ -172,6 +174,10 @@ const startKernel = async (name: string) => {
       (all) =>
         active(all, "git") &&
         active(all, "git-folders") &&
+        active(all, "threads") &&
+        active(all, "scripted") &&
+        active(all, "agent-variables") &&
+        active(all, "agent-claude") &&
         active(all, "source-control") &&
         active(all, "github"),
     ),
@@ -210,6 +216,43 @@ const checkout = async (
   );
   return work;
 };
+
+const agentEnvironment = (folder: string) =>
+  Effect.gen(function* () {
+    const { threadId } = (yield* invoke("threads.create", {
+      folder,
+      modelSelection: { instanceId: "scripted", model: "scripted-model" },
+      accessMode: "full-access",
+    })) as { threadId: string };
+    yield* invoke("threads.send", { threadId, text: "Push your branch." });
+    const turn = (yield* invoke("scripted.next-turn", {})) as {
+      turn: number;
+      environment: Record<string, string>;
+    };
+    yield* invoke("scripted.complete", { turn: turn.turn });
+    return turn.environment;
+  });
+
+const chooseAccounts = (hosts: Record<string, string>, projects: Record<string, string>) =>
+  Effect.all([
+    invoke("settings.set", { id: "source-control.accounts", value: hosts }),
+    invoke("settings.set", { id: "source-control.projectAccounts", value: projects }),
+  ]);
+
+/** The files under `folder`, outside `skipped`, that hold any of `values`. */
+const filesHolding = (
+  folder: string,
+  values: ReadonlyArray<string>,
+  skipped: ReadonlyArray<string> = [],
+): Array<string> =>
+  NodeFS.readdirSync(folder, { withFileTypes: true }).flatMap((entry) => {
+    const path = NodePath.join(folder, entry.name);
+    if (skipped.includes(path)) return [];
+    if (entry.isDirectory()) return filesHolding(path, values, skipped);
+    if (!entry.isFile()) return [];
+    const text = NodeFS.readFileSync(path, "latin1");
+    return values.some((value) => text.includes(value)) ? [path] : [];
+  });
 
 const tokensSeen = (from: number) => new Set(github.requests.slice(from).map((each) => each.token));
 
@@ -732,25 +775,636 @@ export default Extension.make({
     ).toMatchObject({ number: pull.number });
   });
 
-  it("never writes a token to the home or the debug log", async () => {
-    const leaks: Array<string> = [];
-    const visit = (folder: string) => {
-      for (const entry of NodeFS.readdirSync(folder, { withFileTypes: true })) {
-        const path = NodePath.join(folder, entry.name);
-        if (path === NodePath.join(kernel.home, "fake-gh", "tokens")) continue;
-        if (entry.isDirectory()) visit(path);
-        else if (entry.isFile()) {
-          const text = NodeFS.readFileSync(path, "latin1");
-          if (text.includes(PERSONAL) || text.includes(WORK)) leaks.push(path);
+  it("gives each thread's agent its repository's account, and none when that account is gone, without switching gh", async () => {
+    const work = await checkout(kernel, "donnes-work", "vorea-agents");
+    const personal = await checkout(kernel, "donnes-personal", "fsearch-agents");
+    const gone = await checkout(kernel, "donnes-personal", "configs-agents");
+    await kernel.run(
+      Effect.all([
+        invoke("source-control.chooseAccount", {
+          host: "github.com",
+          login: "donnes-work",
+          folder: work,
+        }),
+        invoke("source-control.chooseAccount", {
+          host: "github.com",
+          login: "donnes-signed-out",
+          folder: gone,
+        }),
+      ]),
+    );
+    const activeBefore = NodeFS.readFileSync(
+      NodePath.join(kernel.home, "fake-gh", "users", "github.com"),
+      "utf8",
+    );
+    const environments = await kernel.run(
+      Effect.gen(function* () {
+        const seen = new Map<string, Record<string, string>>();
+        for (const folder of [work, personal, gone]) {
+          const { threadId } = (yield* invoke("threads.create", {
+            folder,
+            modelSelection: { instanceId: "scripted", model: "scripted-model" },
+            accessMode: "full-access",
+          })) as { threadId: string };
+          yield* invoke("threads.send", { threadId, text: "Push your branch." });
+          const turn = (yield* invoke("scripted.next-turn", {})) as {
+            turn: number;
+            environment: Record<string, string>;
+          };
+          yield* invoke("scripted.complete", { turn: turn.turn });
+          seen.set(folder, turn.environment);
         }
-      }
+        return seen;
+      }),
+    );
+    await kernel.run(
+      Effect.all([
+        invoke("source-control.chooseAccount", { host: "github.com", login: null, folder: work }),
+        invoke("source-control.chooseAccount", { host: "github.com", login: null, folder: gone }),
+      ]),
+    );
+
+    expect(environments.get(work)).toMatchObject({ GH_TOKEN: WORK, GITHUB_TOKEN: WORK });
+    expect(environments.get(personal)).toMatchObject({
+      GH_TOKEN: PERSONAL,
+      GITHUB_TOKEN: PERSONAL,
+    });
+    expect(environments.get(gone)).toMatchObject({
+      GH_TOKEN: "",
+      GITHUB_TOKEN: "",
+      GH_CONFIG_DIR: expect.stringContaining("signed-out"),
+    });
+    expect(
+      NodeFS.readFileSync(NodePath.join(kernel.home, "fake-gh", "users", "github.com"), "utf8"),
+    ).toBe(activeBefore);
+  });
+
+  it("gives a thread's agent only the variables a contribution declares and may set", async () => {
+    const work = await checkout(kernel, "donnes-personal", "fsearch-variables");
+    const from = kernel.log.length;
+    const environment = await kernel.run(agentEnvironment(work));
+    const logged = kernel.log.slice(from).join("\n");
+
+    expect(environment).toMatchObject({
+      FSEARCH_HINT: "hidden folders skipped",
+      FSEARCH_TOKEN: "fsearch-secret-ThatMustNeverBeStored0005",
+    });
+    for (const name of [
+      "HOME",
+      "LD_PRELOAD",
+      "UNBLOCK_HOME",
+      "CLAUDE_CONFIG_DIR",
+      "FSEARCH_UNDECLARED",
+    ]) {
+      expect(environment).not.toHaveProperty(name);
+    }
+    expect(logged).toContain("agent-variables may not set LD_PRELOAD for a thread's agent");
+    expect(logged).toContain("agent-variables may not set CLAUDE_CONFIG_DIR for a thread's agent");
+    expect(logged).toContain(
+      "agent-variables set FSEARCH_UNDECLARED for a thread's agent without declaring it",
+    );
+    expect(logged).not.toMatch(/-value/);
+  });
+
+  it("keeps a secret value an agent prints out of its thread's history", async () => {
+    const secret = "fsearch-secret-ThatMustNeverBeStored0005";
+    const work = await checkout(kernel, "donnes-personal", "fsearch-printed");
+    const seen = await kernel.run(
+      Effect.gen(function* () {
+        const { threadId } = (yield* invoke("threads.create", {
+          folder: work,
+          modelSelection: { instanceId: "scripted", model: "scripted-model" },
+          accessMode: "full-access",
+        })) as { threadId: string };
+        yield* invoke("threads.send", { threadId, text: "Print your environment." });
+        const turn = (yield* invoke("scripted.next-turn", {})) as {
+          turn: number;
+          environment: Record<string, string>;
+        };
+        yield* invoke("scripted.items", {
+          turn: turn.turn,
+          items: [
+            {
+              kind: "command",
+              itemId: "env",
+              command: "env",
+              output: `FSEARCH_TOKEN=${turn.environment.FSEARCH_TOKEN}\n`,
+            },
+            {
+              kind: "assistant",
+              itemId: "answer",
+              text: `The token is ${turn.environment.FSEARCH_TOKEN}.`,
+              completed: true,
+            },
+          ],
+        });
+        yield* invoke("scripted.complete", { turn: turn.turn });
+        yield* invoke("threads.wait", { threadId, timeoutSeconds: 60 });
+        return {
+          given: turn.environment.FSEARCH_TOKEN,
+          read: JSON.stringify(yield* invoke("threads.read", { threadId })),
+        };
+      }),
+    );
+
+    expect(seen.given).toBe(secret);
+    expect(seen.read).not.toContain(secret);
+    expect(seen.read).toContain("The token is [secret].");
+    expect(filesHolding(NodePath.join(kernel.home, "spaces", "default", "data"), [secret])).toEqual(
+      [],
+    );
+  });
+
+  it("follows the account order for a thread's agent in a folder that is no one repository", async () => {
+    const root = NodeFS.realpathSync(NodeFS.mkdtempSync(NodePath.join(kernel.home, "several-")));
+    for (const name of ["unblock-one", "unblock-two"]) {
+      const repo = NodePath.join(root, name);
+      NodeFS.mkdirSync(repo);
+      git(repo, "init", "-b", "main");
+      git(repo, "remote", "add", "origin", `https://github.com/donnes-personal/${name}.git`);
+    }
+    const seen = await kernel.run(
+      Effect.gen(function* () {
+        yield* chooseAccounts({ "github.com": "donnes-work" }, {});
+        const host = yield* agentEnvironment(root);
+        yield* chooseAccounts({}, { "github.com/donnes-personal/unblock-one": "donnes-work" });
+        const repositoryOnly = yield* agentEnvironment(root);
+        yield* chooseAccounts({}, {});
+        const none = yield* agentEnvironment(root);
+        return { host, repositoryOnly, none };
+      }),
+    );
+
+    expect(seen.host).toMatchObject({ GH_TOKEN: WORK, GITHUB_TOKEN: WORK });
+    expect(seen.repositoryOnly).toMatchObject({
+      GH_TOKEN: "",
+      GITHUB_TOKEN: "",
+      GH_CONFIG_DIR: expect.stringContaining("signed-out"),
+    });
+    expect(seen.none).not.toHaveProperty("GH_TOKEN");
+    expect(seen.none).not.toHaveProperty("GH_CONFIG_DIR");
+  });
+
+  it("keeps a signed-out agent's gh from signing in for every other signed-out agent", async () => {
+    const gone = await checkout(kernel, "donnes-personal", "bot-box-signed-out");
+    const environment = await kernel.run(
+      chooseAccounts({}, { "github.com/donnes-personal/bot-box-signed-out": "donnes-gone" }).pipe(
+        Effect.andThen(agentEnvironment(gone)),
+        Effect.ensuring(Effect.orDie(chooseAccounts({}, {}))),
+      ),
+    );
+    const login = NodeChildProcess.spawnSync("gh", ["auth", "login", "--with-token"], {
+      env: { ...process.env, ...environment, UNBLOCK_HOME: kernel.home },
+      input: `${PERSONAL}\n`,
+      encoding: "utf8",
+    });
+    const configDir = environment.GH_CONFIG_DIR ?? "";
+
+    expect(configDir).toContain("signed-out");
+    expect(login.status).not.toBe(0);
+    expect(NodeFS.readdirSync(configDir)).toEqual([]);
+  });
+
+  it("gives a thread's agent the account as it is when each of its sessions starts", async () => {
+    const work = await checkout(kernel, "donnes-personal", "monodrive-sessions");
+    const key = "github.com/donnes-personal/monodrive-sessions";
+    const seen = await kernel.run(
+      Effect.gen(function* () {
+        yield* invoke("scripted.offer-again", { switchesModeInSession: false });
+        yield* chooseAccounts({}, { [key]: "donnes-work" });
+        const { threadId } = (yield* invoke("threads.create", {
+          folder: work,
+          modelSelection: { instanceId: "scripted", model: "scripted-model" },
+          accessMode: "full-access",
+        })) as { threadId: string };
+        const turn = () =>
+          Effect.gen(function* () {
+            yield* invoke("threads.send", { threadId, text: "Push your branch." });
+            const next = (yield* invoke("scripted.next-turn", {})) as {
+              turn: number;
+              environment: Record<string, string>;
+            };
+            yield* invoke("scripted.complete", { turn: next.turn });
+            yield* invoke("threads.wait", { threadId, timeoutSeconds: 60 });
+            return next.environment.GH_TOKEN;
+          });
+        const first = yield* turn();
+        yield* chooseAccounts({}, { [key]: "donnes-personal" });
+        const { newSession } = (yield* invoke("threads.setAccessMode", {
+          threadId,
+          accessMode: "auto-accept-edits",
+        })) as { newSession: boolean };
+        const second = yield* turn();
+        return { first, newSession, second };
+      }).pipe(
+        Effect.ensuring(
+          Effect.orDie(Effect.all([invoke("scripted.offer-again", {}), chooseAccounts({}, {})])),
+        ),
+      ),
+    );
+
+    expect(seen).toEqual({ first: WORK, newSession: true, second: PERSONAL });
+  });
+
+  it(
+    "starts a thread's agent signed out when its account's token takes too long",
+    { timeout: 30_000 },
+    async () => {
+      const work = await checkout(kernel, "donnes-work", "vorea-slow");
+      const from = kernel.log.length;
+      slowGhTokens(kernel.home, 40);
+      const environment = await kernel
+        .run(
+          Effect.gen(function* () {
+            yield* chooseAccounts({ "github.com": "donnes-work" }, {});
+            return yield* agentEnvironment(work);
+          }).pipe(Effect.ensuring(Effect.orDie(chooseAccounts({}, {})))),
+        )
+        .finally(() => slowGhTokens(kernel.home, null));
+
+      expect(environment).toMatchObject({
+        GH_TOKEN: "",
+        GITHUB_TOKEN: "",
+        GH_CONFIG_DIR: expect.stringContaining("signed-out"),
+      });
+      expect(kernel.log.slice(from).join("\n")).toContain("choosing one took over 3 seconds");
+    },
+  );
+
+  it("ties a thread to its branch's pull request, shows its state and settles it once merged here", async () => {
+    const repository = github.repository("donnes-personal", "bot-box-settle");
+    const work = await checkout(kernel, "donnes-personal", "bot-box-settle");
+    type Row = {
+      threadId: string;
+      section: string;
+      pullRequest?: { number: number; state: string | null; title: string | null };
     };
-    visit(kernel.home);
+    const result = await kernel.run(
+      Effect.gen(function* () {
+        const client = yield* KernelClient.KernelClient;
+        const rows = yield* Queue.unbounded<Row>();
+        yield* client["stream.subscribe"]({ id: "threads.sidebar", input: {} }).pipe(
+          Stream.runForEach(({ item }) => {
+            const each = item as { kind: string; rows?: ReadonlyArray<Row>; row?: Row };
+            return Queue.offerAll(rows, each.rows ?? (each.row === undefined ? [] : [each.row]));
+          }),
+          Effect.forkScoped,
+        );
+        const created = (yield* invoke("threads.create", {
+          folder: work,
+          modelSelection: { instanceId: "scripted", model: "scripted-model" },
+          accessMode: "full-access",
+        })) as { threadId: string; branch: string };
+        const rowWhere = (predicate: (row: Row) => boolean) =>
+          Effect.gen(function* () {
+            while (true) {
+              const row = yield* Queue.take(rows);
+              if (row.threadId === created.threadId && predicate(row)) return row;
+            }
+          });
+        const turn = () =>
+          Effect.gen(function* () {
+            yield* invoke("threads.send", { threadId: created.threadId, text: "Keep going." });
+            return (yield* invoke("scripted.next-turn", {})) as { turn: number };
+          });
+        const pull = github.pull(repository, {
+          title: "Answer faster",
+          head: created.branch,
+          author: "donnes-personal",
+        });
+        const first = yield* turn();
+        yield* invoke("scripted.complete", { turn: first.turn });
+        const linked = yield* rowWhere((row) => row.pullRequest?.state === "open");
+        const read = (yield* invoke("threads.read", { threadId: created.threadId })) as {
+          thread: { pullRequest?: unknown; settled: boolean };
+        };
+
+        const second = yield* turn();
+        yield* invoke("scripted.complete", { turn: second.turn });
+        yield* invoke("threads.wait", { threadId: created.threadId, timeoutSeconds: 60 });
+        yield* invoke("source-control.merge", {
+          folder: work,
+          number: pull.number,
+          expectedHeadSha: pull.headSha,
+        });
+        const settled = yield* rowWhere((row) => row.section === "settled");
+        return { pull: pull.number, linked, read, settled };
+      }),
+    );
+
+    expect(result.linked.pullRequest).toMatchObject({
+      number: result.pull,
+      state: "open",
+      title: "Answer faster",
+    });
+    expect(result.read.thread).toMatchObject({
+      settled: false,
+      pullRequest: { number: result.pull, state: "open" },
+    });
+    expect(result.settled.pullRequest).toMatchObject({ number: result.pull, state: "merged" });
+  });
+
+  it("leaves a thread whose pull request merged where it is while settling on merge is off", async () => {
+    const repository = github.repository("donnes-personal", "vorea-unsettled");
+    const work = await checkout(kernel, "donnes-personal", "vorea-unsettled");
+    type Row = {
+      threadId: string;
+      section: string;
+      pullRequest?: { number: number; state: string | null };
+    };
+    const result = await kernel.run(
+      Effect.gen(function* () {
+        yield* invoke("settings.set", { id: "threads.settleOnMerge", value: false });
+        const client = yield* KernelClient.KernelClient;
+        const rows = yield* Queue.unbounded<Row>();
+        yield* client["stream.subscribe"]({ id: "threads.sidebar", input: {} }).pipe(
+          Stream.runForEach(({ item }) => {
+            const each = item as { kind: string; rows?: ReadonlyArray<Row>; row?: Row };
+            return Queue.offerAll(rows, each.rows ?? (each.row === undefined ? [] : [each.row]));
+          }),
+          Effect.forkScoped,
+        );
+        const created = (yield* invoke("threads.create", {
+          folder: work,
+          modelSelection: { instanceId: "scripted", model: "scripted-model" },
+          accessMode: "full-access",
+        })) as { threadId: string; branch: string };
+        let settledWhileOff = false;
+        const rowWhere = (predicate: (row: Row) => boolean) =>
+          Effect.gen(function* () {
+            while (true) {
+              const row = yield* Queue.take(rows);
+              if (row.threadId !== created.threadId) continue;
+              if (row.section === "settled") settledWhileOff = true;
+              if (predicate(row)) return row;
+            }
+          });
+        const pull = github.pull(repository, {
+          title: "Keep tiles",
+          head: created.branch,
+          author: "donnes-personal",
+        });
+        yield* invoke("threads.send", { threadId: created.threadId, text: "Open it." });
+        const turn = (yield* invoke("scripted.next-turn", {})) as { turn: number };
+        yield* invoke("scripted.complete", { turn: turn.turn });
+        yield* rowWhere((row) => row.pullRequest?.state === "open");
+        yield* invoke("threads.wait", { threadId: created.threadId, timeoutSeconds: 60 });
+        yield* invoke("source-control.merge", {
+          folder: work,
+          number: pull.number,
+          expectedHeadSha: pull.headSha,
+        });
+        const merged = yield* rowWhere((row) => row.pullRequest?.state === "merged");
+        const whileOff = settledWhileOff || merged.section === "settled";
+        yield* invoke("settings.set", { id: "threads.settleOnMerge", value: true });
+        const settled = yield* rowWhere((row) => row.section === "settled");
+        return { whileOff, settled: settled.section };
+      }).pipe(
+        Effect.ensuring(
+          Effect.orDie(invoke("settings.set", { id: "threads.settleOnMerge", value: true })),
+        ),
+      ),
+    );
+
+    expect(result).toEqual({ whileOff: false, settled: "settled" });
+  });
+
+  it("merges a pull request only at the head it was read at, as the repository's account", async () => {
+    const repository = github.repository("donnes-work", "vorea-merge", {
+      members: ["donnes-work"],
+    });
+    const pull = github.pull(repository, {
+      title: "Draw tiles",
+      head: "tiles",
+      author: "donnes-work",
+    });
+    const work = await checkout(kernel, "donnes-work", "vorea-merge");
+    const target = { folder: work, number: pull.number };
+    const agent = { who: "agent", thread: "thread-merge" } as const;
+
+    const unseen = await kernel.run(
+      refusal("source-control.merge", { ...target, expectedHeadSha: pull.headSha }),
+    );
+    await kernel.run(
+      invoke("source-control.chooseAccount", {
+        host: "github.com",
+        login: "donnes-work",
+        folder: work,
+      }),
+    );
+    const belowAuto = await kernel.run(
+      refusal(
+        "source-control.merge",
+        { ...target, expectedHeadSha: pull.headSha },
+        { ...agent, level: "auto-accept-edits" },
+      ),
+    );
+    const moved = await kernel.run(
+      refusal("source-control.merge", { ...target, expectedHeadSha: "2".repeat(40) }),
+    );
+    const mergesBefore = github.merges.length;
+    const merged = await kernel.run(
+      invoke("source-control.merge", {
+        ...target,
+        expectedHeadSha: pull.headSha,
+        method: "squash",
+      }),
+    );
+    await kernel.run(
+      invoke("source-control.chooseAccount", { host: "github.com", login: null, folder: work }),
+    );
+
+    expect(unseen).toContain("the credential cannot see it");
+    expect(belowAuto).toContain("needs the auto level");
+    expect(moved).toContain("Head branch was modified");
+    expect(merged).toEqual({ number: pull.number, state: "merged" });
+    expect(github.merges.slice(mergesBefore)).toEqual([
+      { number: pull.number, method: "SQUASH", by: "donnes-work" },
+    ]);
+  });
+
+  it("lets a thread's agent act on pull requests only in its own thread's folder", async () => {
+    const repository = github.repository("donnes-personal", "unblock-held");
+    const work = await checkout(kernel, "donnes-personal", "unblock-held");
+    const other = await checkout(kernel, "donnes-personal", "configs-held");
+    const pull = github.pull(repository, {
+      title: "Hold agents",
+      head: "hold",
+      author: "donnes-personal",
+      checks: [{ name: "test", status: "COMPLETED", conclusion: "FAILURE", job: 72 }],
+    });
+    const actions = (folder: string) =>
+      [
+        ["source-control.respond", { folder, number: pull.number, body: "Held." }],
+        ["source-control.rerunChecks", { folder, number: pull.number }],
+        ["source-control.merge", { folder, number: pull.number, expectedHeadSha: pull.headSha }],
+      ] as const;
+    const seen = await kernel.run(
+      Effect.gen(function* () {
+        yield* invoke("settings.set", {
+          id: "git-folders.folders",
+          value: [
+            { path: work, kind: "project" },
+            { path: other, kind: "project" },
+          ],
+        });
+        const worktreeOf = (threadId: string) =>
+          Effect.map(
+            invoke("threads.read", { threadId }),
+            (read) => (read as { thread: { worktreePath: string } }).thread.worktreePath,
+          );
+        const create = Effect.map(
+          invoke("threads.create", {
+            folder: work,
+            modelSelection: { instanceId: "scripted", model: "scripted-model" },
+            accessMode: "auto",
+          }),
+          (created) => (created as { threadId: string }).threadId,
+        );
+        const own = yield* create;
+        const neighbour = yield* create;
+        const agent = { who: "agent", thread: own, level: "auto" } as const;
+        const refusedIn = (folder: string) =>
+          Effect.forEach(actions(folder), ([id, input]) => refusal(id, input, agent));
+        const neighbours = yield* refusedIn(yield* worktreeOf(neighbour));
+        const project = yield* refusedIn(other);
+        const ownFolder = yield* worktreeOf(own);
+        const reached = yield* Effect.forEach(actions(ownFolder), ([id, input]) =>
+          invoke(id, input, agent),
+        );
+        return { neighbours, project, reached };
+      }),
+    );
+
+    for (const reason of [...seen.neighbours, ...seen.project]) {
+      expect(reason).toContain("runs Git only in its own thread's folder");
+    }
+    expect(seen.neighbours).toHaveLength(3);
+    expect(seen.project).toHaveLength(3);
+    expect(seen.reached).toEqual([
+      { replied: true, resolved: null },
+      [{ name: "test", rerun: true, detail: null }],
+      { number: pull.number, state: "merged" },
+    ]);
+  });
+
+  it("replies to and resolves a review thread, and re-runs a failing check", async () => {
+    const repository = github.repository("donnes-personal", "monodrive-review");
+    const pull = github.pull(repository, {
+      title: "Batch uploads",
+      head: "batch",
+      author: "donnes-personal",
+      checks: [{ name: "test", status: "COMPLETED", conclusion: "FAILURE", job: 71 }],
+      threads: [
+        {
+          id: "T_review",
+          path: "src/upload.ts",
+          line: 3,
+          resolved: false,
+          comments: [{ id: "C_review", author: "donnes-work", body: "Batch by size." }],
+        },
+      ],
+    });
+    const work = await checkout(kernel, "donnes-personal", "monodrive-review");
+    const target = { folder: work, number: pull.number };
+    const agent = { who: "agent", thread: "thread-review", level: "auto-accept-edits" } as const;
+
+    const belowAuto = await kernel.run(
+      refusal("source-control.respond", { ...target, body: "Done." }, agent),
+    );
+    const nothing = await kernel.run(refusal("source-control.respond", target));
+    const answered = await kernel.run(
+      invoke("source-control.respond", {
+        ...target,
+        reviewThreadId: "T_review",
+        body: "Batched by size now.",
+        resolved: true,
+      }),
+    );
+    const rerun = await kernel.run(invoke("source-control.rerunChecks", target));
+    const rerunBelowAuto = await kernel.run(refusal("source-control.rerunChecks", target, agent));
+
+    expect(belowAuto).toContain("needs the auto level");
+    expect(nothing).toContain("Pass body, or reviewThreadId with resolved.");
+    expect(answered).toEqual({ replied: true, resolved: true });
+    expect(pull.threads[0]).toMatchObject({
+      resolved: true,
+      comments: [
+        { body: "Batch by size." },
+        { body: "Batched by size now.", author: "donnes-personal" },
+      ],
+    });
+    expect(rerun).toEqual([{ name: "test", rerun: true, detail: null }]);
+    expect(github.reruns).toContainEqual({ job: 71, by: "donnes-personal" });
+    expect(pull.checks[0]).toMatchObject({ status: "QUEUED", conclusion: null });
+    expect(rerunBelowAuto).toContain("needs the auto level");
+  });
+
+  it("checks a pull request out for a person, never under a running thread, and never for an agent", async () => {
+    const repository = github.repository("donnes-personal", "fsearch-checkout");
+    const work = await checkout(kernel, "donnes-personal", "fsearch-checkout");
+    const bare = NodePath.join(NodePath.dirname(work), "fsearch-checkout.git");
+    git(work, "switch", "-c", "skip-hidden");
+    NodeFS.writeFileSync(NodePath.join(work, "walk.ts"), "export const hidden = false;\n");
+    git(work, "add", "walk.ts");
+    git(work, "commit", "-m", "Skip hidden folders");
+    git(work, "switch", "main");
+    git(NodePath.dirname(work), "clone", "--bare", "--quiet", work, bare);
+    git(work, "branch", "-D", "skip-hidden");
+    git(
+      work,
+      "config",
+      `url.${bare}.insteadOf`,
+      "https://github.com/donnes-personal/fsearch-checkout.git",
+    );
+    const pull = github.pull(repository, {
+      title: "Skip hidden folders",
+      head: "skip-hidden",
+      author: "donnes-personal",
+    });
+    const target = { folder: work, number: pull.number };
+
+    const agent = await kernel.run(
+      refusal("source-control.checkout", target, {
+        who: "agent",
+        thread: "thread-checkout",
+        level: "full-access",
+      }),
+    );
+    const underThread = await kernel.run(
+      invoke("settings.set", {
+        id: "git-folders.running",
+        value: [{ folder: work, thread: "thread-fsearch", title: "Walk the tree" }],
+      }).pipe(
+        Effect.andThen(refusal("source-control.checkout", target)),
+        Effect.ensuring(
+          Effect.orDie(invoke("settings.set", { id: "git-folders.running", value: [] })),
+        ),
+      ),
+    );
+    const branchUnderThread = git(work, "rev-parse", "--abbrev-ref", "HEAD");
+    const checkedOut = await kernel.run(invoke("source-control.checkout", target));
+
+    expect(agent).toContain("not available to agents");
+    expect(underThread).toContain('Thread "Walk the tree" is running in');
+    expect(branchUnderThread).toBe("main");
+    expect(checkedOut).toEqual({ branch: "skip-hidden" });
+    expect(git(work, "rev-parse", "--abbrev-ref", "HEAD")).toBe("skip-hidden");
+    expect(NodeFS.existsSync(NodePath.join(work, "walk.ts"))).toBe(true);
+  });
+
+  it("never writes a token to the home or the debug log", async () => {
+    const leaks = filesHolding(
+      kernel.home,
+      [PERSONAL, WORK],
+      [NodePath.join(kernel.home, "fake-gh", "tokens")],
+    );
     const log = kernel.log.join("\n");
     expect({
       leaks,
       logged: log.includes(PERSONAL) || log.includes(WORK),
       followed: log.includes("command=source-control.read"),
-    }).toEqual({ leaks: [], logged: false, followed: true });
+      agentsStarted: log.includes("command=scripted.next-turn"),
+    }).toEqual({ leaks: [], logged: false, followed: true, agentsStarted: true });
   });
 });

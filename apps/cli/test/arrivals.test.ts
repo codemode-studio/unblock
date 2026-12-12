@@ -113,6 +113,7 @@ const nextTurn = invoke<{
   turn: number;
   runId: string;
   mcp?: { url: string; authorization: string };
+  environment: Record<string, string>;
 }>("scripted.next-turn");
 const complete = (turn: number) => invoke("scripted.complete", { turn });
 
@@ -753,6 +754,7 @@ describe("receiving a moved thread", () => {
           );
           const tools = yield* Effect.promise(() => agent.tools());
           yield* complete(turn.turn);
+          const environment = turn.environment;
           const { threadId: local } = yield* invoke<{ threadId: string }>("threads.create", {
             folder: listed,
             modelSelection: scripted,
@@ -767,6 +769,7 @@ describe("receiving a moved thread", () => {
             origin: (yield* invoke<Detail>("threads.get", { threadId: imported.threadId }))
               .projection.thread.linkOrigin,
             local,
+            account: { GH_TOKEN: environment.GH_TOKEN, GITHUB_TOKEN: environment.GITHUB_TOKEN },
           };
         }),
       );
@@ -778,6 +781,7 @@ describe("receiving a moved thread", () => {
         twice: { adopted: false },
         origin: expect.objectContaining({ label: "fsearch-adopt", adopted: true }),
         local: result.local,
+        account: { GH_TOKEN: "", GITHUB_TOKEN: "" },
       });
     },
   );

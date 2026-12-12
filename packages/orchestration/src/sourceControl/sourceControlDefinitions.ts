@@ -2,7 +2,9 @@
 // No code host is registered in this build, so a remote's repository key is its normalized URL. As
 // upstream's registry does, a remote on upstream's public hosts is recognized as that host, and one
 // on any other host as an unknown host; an SSH alias such as `github.com-personal` keys as the
-// public host it resolves to. No URL reads as a change request, and no command closes one.
+// public host it resolves to. No URL reads as a change request, and no command closes one. A repository
+// is selected by its display name, or its owner and name, as every host but upstream's few special
+// ones does.
 
 import {
   SourceControlProviderKind,
@@ -39,6 +41,22 @@ export const sourceControlDefinitions = {
           name: known.name,
           baseUrl: `https://${remote.host}`,
         };
+  },
+  repositorySelector: (
+    identity:
+      | {
+          readonly displayName?: string | undefined;
+          readonly owner?: string | undefined;
+          readonly name?: string | undefined;
+        }
+      | null
+      | undefined,
+  ): string | null => {
+    if (identity == null) return null;
+    const selector =
+      identity.displayName ??
+      [identity.owner, identity.name].filter((part) => part !== undefined).join("/");
+    return selector === "" ? null : selector;
   },
   findByPublicHost: (hostname: string) => {
     const publicHost = hostname.toLowerCase();
