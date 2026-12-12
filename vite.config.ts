@@ -12,6 +12,7 @@ import {
 
 const TEST_TMP = path.join(SCRATCH, "tmp", "os");
 fs.mkdirSync(TEST_TMP, { recursive: true });
+const FAKE_ACP = path.join(import.meta.dirname, "apps/cli/test/fixtures/fake-acp");
 writeGitConfig();
 
 const IGNORED = [
@@ -97,7 +98,7 @@ export default defineConfig({
       },
       {
         files: PORTED.filter((file) =>
-          /^packages\/(effect-acp|provider-acp|provider-acp-registry)\//.test(file),
+          /^packages\/(effect-acp|provider-acp|provider-acp-registry|provider-kiro|provider-fx)\//.test(file),
         ),
         rules: {
           "eslint/no-shadow": "off",
@@ -170,6 +171,8 @@ export default defineConfig({
     // thread's shell its credential, which no test kernel knows.
     env: {
       TMPDIR: TEST_TMP,
+      // Every ACP agent program a kernel may look for is the fake one, never the user's own.
+      PATH: `${FAKE_ACP}${path.delimiter}${process.env.PATH ?? ""}`,
       CLAUDE_CODE_TASK_LIST_ID: "",
       UNBLOCK_THREAD_CREDENTIAL: "",
       ...TEST_HOME_ENV,

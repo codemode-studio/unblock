@@ -1,0 +1,27 @@
+{
+  "name": "@unblock/extension-agent-acp",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "vp test run --config ../../vite.config.ts --dir .",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@effect/platform-node": "catalog:",
+    "@unblock/contracts": "workspace:*",
+    "@unblock/extension-threads": "workspace:*",
+    "@unblock/orchestration": "workspace:*",
+    "@unblock/orchestration-contracts": "workspace:*",
+    "@unblock/orchestration-shared": "workspace:*",
+    "@unblock/provider-acp": "workspace:*",
+    "@unblock/provider-acp-registry": "workspace:*",
+    "@unblock/provider-core": "workspace:*",
+    "@unblock/sdk": "workspace:*",
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@effect/vitest": "catalog:",
+    "@types/node": "catalog:",
+    "typescript": "catalog:"
+  }
+}

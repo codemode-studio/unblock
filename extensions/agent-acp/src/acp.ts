@@ -1,0 +1,167 @@
+import * as NodePath from "node:path";
+
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import { THREAD_CREDENTIAL_ENV, THREAD_SOCKET_ENV } from "@unblock/contracts/kernel";
+import type * as Provider from "@unblock/extension-threads/Provider";
+import { ProviderInstanceId, type ServerProvider } from "@unblock/orchestration-contracts";
+import * as HostProcess from "@unblock/orchestration-shared/HostProcess";
+import { resolveSelfInvocation } from "@unblock/orchestration-shared/nodeRuntime";
+import * as ProviderHostFromConfig from "@unblock/orchestration/host/ProviderHostFromConfig";
+import { makeAcpNativeLoggerFactory } from "@unblock/provider-acp/server/nativeLogging";
+import {
+  ACP_REGISTRY_PROVIDER,
+  makeAcpRegistryAdapterV2,
+} from "@unblock/provider-acp-registry/server/adapter";
+import * as AcpRegistrySupport from "@unblock/provider-acp-registry/server/AcpRegistrySupport";
+import { buildCheckedAcpRegistrySnapshot } from "@unblock/provider-acp-registry/server/driver";
+import { probeAcpRegistryConfiguration } from "@unblock/provider-acp-registry/server/probe";
+import { AcpRegistrySettings } from "@unblock/provider-acp-registry/settings";
+import { AcpProviderCapabilitiesV2 } from "@unblock/provider-acp/server/adapter";
+import * as ProviderHost from "@unblock/provider-core/server/ProviderHost";
+import * as ProviderEventLoggers from "@unblock/provider-core/server/ProviderEventLoggers";
+import { providerProbeEnvironment } from "@unblock/provider-core/server/snapshotProbe";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientError from "effect/http/HttpClientError";
+
+import type { Agent } from "./agents.ts";
+
+export const instanceIdOf = (agent: Agent) => ProviderInstanceId.make(agent.id);
+
+const settingsFor = (agent: Agent): AcpRegistrySettings =>
+  Schema.decodeSync(AcpRegistrySettings)({
+    source: "local",
+    commandPath: agent.program,
+    commandArgs: agent.arguments,
+  });
+
+const noRegistry = HttpClient.make((request) =>
+  Effect.fail(
+    new HttpClientError.HttpClientError({
+      reason: new HttpClientError.TransportError({
+        request,
+        description:
+          "Unblock runs ACP agents from their own programs and never fetches the ACP registry.",
+      }),
+    }),
+  ),
+);
+
+const catalogOver = <E, R>(host: Layer.Layer<ProviderHost.ProviderHost, E, R>) =>
+  Layer.provideMerge(AcpRegistrySupport.layerFromHost, [
+    Layer.succeed(HttpClient.HttpClient, noRegistry),
+    NodeCrypto.layer,
+    host,
+  ]);
+
+/** The folders a probe may use, under the extension's own data folder. */
+const probeHost = (folder: string) =>
+  Layer.succeed(
+    ProviderHost.ProviderHost,
+    ProviderHostFromConfig.make({
+      cwd: folder,
+      baseDir: folder,
+      stateDir: NodePath.join(folder, "state"),
+      providerStatusCacheDir: NodePath.join(folder, "cache"),
+      attachmentsDir: NodePath.join(folder, "attachments"),
+    }),
+  );
+
+const hostEnvironment = Effect.gen(function* () {
+  const {
+    [THREAD_CREDENTIAL_ENV]: _credential,
+    [THREAD_SOCKET_ENV]: _socket,
+    ...environment
+  } = yield* HostProcess.Environment;
+  return environment;
+});
+
+export const probe = (agent: Agent, folder: string) =>
+  check(agent, folder).pipe(Effect.scoped, Effect.provide(catalogOver(probeHost(folder))));
+
+const check = Effect.fn("agent-acp.probe")(function* (agent: Agent, cwd: string) {
+  const settings = settingsFor(agent);
+  const environment = yield* hostEnvironment;
+  const instanceId = instanceIdOf(agent);
+  const identity = {
+    instanceId,
+    displayName: agent.name,
+    accentColor: undefined,
+    continuationKey: `acp:${agent.id}`,
+  };
+  const checkedAt = DateTime.formatIso(yield* DateTime.now);
+  const registry = yield* AcpRegistrySupport.AcpRegistryCatalog;
+  const inspected = yield* Effect.result(registry.inspect(settings, environment));
+  if (Result.isFailure(inspected) || inspected.success.status !== "ready") {
+    return buildCheckedAcpRegistrySnapshot({
+      ...identity,
+      settings,
+      checkedAt,
+      inspection: Result.isFailure(inspected)
+        ? { status: "failed", message: inspected.failure.message }
+        : inspected.success,
+    });
+  }
+  const probed = yield* Effect.result(
+    probeAcpRegistryConfiguration({
+      instanceId,
+      settings,
+      cwd,
+      environment: providerProbeEnvironment(environment),
+    }),
+  );
+  return buildCheckedAcpRegistrySnapshot({
+    ...identity,
+    settings,
+    checkedAt,
+    inspection: inspected.success,
+    ...(Result.isFailure(probed) ? { probeError: probed.failure } : { probe: probed.success }),
+  });
+});
+
+export const descriptorFor = (
+  agent: Agent & { readonly known: boolean },
+  provider: ServerProvider | undefined,
+): Provider.Descriptor => {
+  const reason =
+    provider === undefined
+      ? `Checking whether ${agent.name} can run.`
+      : !provider.installed
+        ? `${agent.name} (\`${agent.program}\`) was not found. Install it, or set its program in ${agent.known ? "agent-acp.programs" : "agent-acp.agents"}.`
+        : provider.auth.status === "unauthenticated"
+          ? `${agent.name} is not signed in. Sign in with \`${agent.program}\` in a terminal, then agent-acp.refresh.`
+          : provider.status === "error" || provider.status === "warning"
+            ? (provider.message ?? `${agent.program} could not be checked.`)
+            : undefined;
+  return {
+    id: instanceIdOf(agent),
+    name: agent.name,
+    driver: ACP_REGISTRY_PROVIDER,
+    capabilities: AcpProviderCapabilitiesV2,
+    available: reason === undefined,
+    ...(reason === undefined ? {} : { reason }),
+    models: provider?.models ?? [],
+  };
+};
+
+export const adapterFor = (agent: Agent) =>
+  Effect.gen(function* () {
+    const loggers = yield* ProviderEventLoggers.ProviderEventLoggers;
+    const makeNativeLogger = yield* makeAcpNativeLoggerFactory();
+    return yield* makeAcpRegistryAdapterV2({
+      instanceId: instanceIdOf(agent),
+      settings: settingsFor(agent),
+      environment: yield* hostEnvironment,
+      selfInvocation: yield* resolveSelfInvocation(),
+      nativeLogging: (threadId) =>
+        makeNativeLogger({
+          nativeEventLogger: loggers.native,
+          provider: ACP_REGISTRY_PROVIDER,
+          threadId,
+        }),
+    });
+  }).pipe(Effect.provide(catalogOver(ProviderHostFromConfig.layer)));

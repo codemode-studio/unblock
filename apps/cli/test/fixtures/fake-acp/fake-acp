@@ -1,0 +1,211 @@
+#!/usr/bin/env node
+import * as childProcess from "node:child_process";
+import * as fs from "node:fs";
+import * as path from "node:path";
+import * as readline from "node:readline";
+
+const name = path.basename(process.argv[1] ?? "fake-acp");
+const state = process.env.FAKE_ACP_STATE ?? "";
+const flag = (file) => state !== "" && fs.existsSync(path.join(state, file));
+const log = (line) => {
+  if (state === "") return;
+  fs.mkdirSync(state, { recursive: true });
+  fs.appendFileSync(path.join(state, "calls.log"), `${line}\n`);
+};
+
+log(`${name} ${process.argv.slice(2).join(" ")}`.trim());
+
+if (flag("broken")) {
+  process.stderr.write(`${name} is broken\n`);
+  process.exit(1);
+}
+
+const send = (message) => process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
+const update = (sessionId, body) =>
+  send({ method: "session/update", params: { sessionId, update: body } });
+
+let nextId = 1;
+const waiting = new Map();
+const ask = (method, params) =>
+  new Promise((resolve) => {
+    const id = `fake-${nextId++}`;
+    waiting.set(id, resolve);
+    send({ id, method, params });
+  });
+
+const cancelled = new Map();
+const mcpServers = new Map();
+
+const listTools = (server) =>
+  new Promise((resolve) => {
+    const child = childProcess.spawn(server.command, server.args, {
+      env: { ...process.env, ...Object.fromEntries(server.env.map((v) => [v.name, v.value])) },
+      stdio: ["pipe", "pipe", "inherit"],
+    });
+    const write = (message) =>
+      child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
+    readline.createInterface({ input: child.stdout }).on("line", (line) => {
+      const message = JSON.parse(line);
+      if (message.id === 1) {
+        write({ method: "notifications/initialized" });
+        write({ id: 2, method: "tools/list", params: {} });
+      } else if (message.id === 2) {
+        child.kill();
+        resolve(message.result.tools.map((tool) => tool.name));
+      }
+    });
+    write({
+      id: 1,
+      method: "initialize",
+      params: {
+        protocolVersion: "2025-06-18",
+        capabilities: {},
+        clientInfo: { name, version: "1.2.3" },
+      },
+    });
+  });
+let sessions = 0;
+
+const models = {
+  currentModelId: "fake-swift",
+  availableModels: [
+    { modelId: "fake-swift", name: "Fake Swift" },
+    { modelId: "fake-deep", name: "Fake Deep" },
+  ],
+};
+
+const userText = (prompt) => {
+  const text = prompt
+    .filter((block) => block.type === "text")
+    .map((block) => block.text)
+    .join("\n");
+  return /<user_request>\n([\s\S]*)\n<\/user_request>/.exec(text)?.[1] ?? text;
+};
+
+const prompt = async (id, { sessionId, prompt: blocks }) => {
+  const text = userText(blocks);
+  log(`prompt ${text.includes("hang") ? "hang" : text.includes("tool") ? "tool" : "answer"}`);
+  if (text.includes("hang")) {
+    update(sessionId, {
+      sessionUpdate: "agent_message_chunk",
+      content: { type: "text", text: "Working on it" },
+    });
+    await new Promise((resolve) => cancelled.set(sessionId, resolve));
+    send({ id, result: { stopReason: "cancelled" } });
+    return;
+  }
+  if (text.includes("list your tools")) {
+    const server = mcpServers.get(sessionId)?.find((entry) => entry.name === "un");
+    const tools = server === undefined ? [] : await listTools(server);
+    log(`tools ${tools.length > 0 ? "listed" : "missing"}`);
+    update(sessionId, {
+      sessionUpdate: "agent_message_chunk",
+      content: { type: "text", text: tools.includes("threads_list") ? "I can list threads." : "No tools." },
+    });
+    send({ id, result: { stopReason: "end_turn" } });
+    return;
+  }
+  if (text.includes("tool")) {
+    const toolCall = {
+      toolCallId: "fake-tool-1",
+      title: "Write fake.txt",
+      kind: "execute",
+      status: "pending",
+      rawInput: { command: "printf fake > fake.txt" },
+    };
+    update(sessionId, { sessionUpdate: "tool_call", ...toolCall });
+    const answer = await ask("session/request_permission", {
+      sessionId,
+      toolCall,
+      options: [
+        { optionId: "allow-once", name: "Allow once", kind: "allow_once" },
+        { optionId: "reject-once", name: "Reject", kind: "reject_once" },
+      ],
+    });
+    const allowed =
+      answer?.outcome?.outcome === "selected" && answer.outcome.optionId === "allow-once";
+    log(`permission ${allowed ? "allowed" : "rejected"}`);
+    update(sessionId, {
+      sessionUpdate: "tool_call_update",
+      toolCallId: toolCall.toolCallId,
+      status: allowed ? "completed" : "failed",
+      rawOutput: { exitCode: allowed ? 0 : 1, stdout: "", stderr: "" },
+    });
+    update(sessionId, {
+      sessionUpdate: "agent_message_chunk",
+      content: { type: "text", text: allowed ? "Wrote fake.txt." : "Did not write fake.txt." },
+    });
+    send({ id, result: { stopReason: "end_turn" } });
+    return;
+  }
+  update(sessionId, {
+    sessionUpdate: "agent_message_chunk",
+    content: { type: "text", text: "Fake ACP " },
+  });
+  update(sessionId, {
+    sessionUpdate: "agent_message_chunk",
+    content: { type: "text", text: `${name} answered.` },
+  });
+  send({ id, result: { stopReason: "end_turn" } });
+};
+
+const handle = (message) => {
+  if (message.method === undefined) {
+    waiting.get(message.id)?.(message.result);
+    waiting.delete(message.id);
+    return;
+  }
+  const { id, method, params } = message;
+  switch (method) {
+    case "initialize":
+      send({
+        id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: {
+            loadSession: false,
+            mcpCapabilities: { http: true, sse: false },
+            promptCapabilities: { audio: false, embeddedContext: true, image: false },
+          },
+          authMethods: [{ id: "fake-login", name: "Fake login" }],
+          agentInfo: { name, version: "1.2.3" },
+        },
+      });
+      return;
+    case "authenticate":
+      send({ id, result: {} });
+      return;
+    case "session/new":
+      if (flag("signed-out")) {
+        send({ id, error: { code: -32000, message: "Authentication required" } });
+        return;
+      }
+      sessions += 1;
+      {
+        const sessionId = `fake-session-${process.pid}-${sessions}`;
+        mcpServers.set(sessionId, params.mcpServers ?? []);
+        send({ id, result: { sessionId, models } });
+        update(sessionId, {
+          sessionUpdate: "available_commands_update",
+          availableCommands: [{ name: "review", description: "Review the changes", input: null }],
+        });
+      }
+      return;
+    case "session/set_model":
+      send({ id, result: {} });
+      return;
+    case "session/prompt":
+      void prompt(id, params);
+      return;
+    case "session/cancel":
+      cancelled.get(params.sessionId)?.();
+      cancelled.delete(params.sessionId);
+      return;
+    default:
+      if (id !== undefined) send({ id, error: { code: -32601, message: `${method} not found` } });
+  }
+};
+
+readline.createInterface({ input: process.stdin }).on("line", (line) => {
+  if (line.trim() !== "") handle(JSON.parse(line));
+});

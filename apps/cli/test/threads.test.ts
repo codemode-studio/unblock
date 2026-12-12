@@ -1887,7 +1887,7 @@ describe("the threads extension", () => {
           return {
             failure: failure.item.event?.payload.failure?.message,
             refused: refused._tag === "CommandFailed" ? refused.reason : refused._tag,
-            providers: providers.map((provider) => provider.id).toSorted(),
+            listsScripted: providers.some((provider) => provider.id === "scripted"),
             again: again.text,
           };
         }),
@@ -1898,7 +1898,7 @@ describe("the threads extension", () => {
           "Scripted agent stopped: the extension scripted that provides it was turned off or removed. Turn it on again, or send the message to another agent.",
         refused:
           "No agent named scripted is available. Turn on the extension that provides it, or choose an agent from threads.providers.",
-        providers: ["claudeAgent", "codex"],
+        listsScripted: false,
         again: `${SERVER_FAILURE_INTERRUPT_NOTE}\n\nUser message:\nBack again?`,
       });
     },
