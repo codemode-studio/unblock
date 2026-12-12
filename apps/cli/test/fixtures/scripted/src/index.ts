@@ -71,8 +71,16 @@ const command = <I, O>(
   name: string,
   input: Schema.Codec<I, unknown>,
   output: Schema.Codec<O, unknown>,
+  acceptsAutomations = false,
 ) =>
-  Command.make(`scripted.${name}`, { title: name, access: "read", expose: ["cli"], input, output });
+  Command.make(`scripted.${name}`, {
+    title: name,
+    access: "read",
+    expose: ["cli"],
+    input,
+    output,
+    acceptsAutomations,
+  });
 
 export default Extension.make({
   activate: Effect.gen(function* () {
@@ -175,7 +183,7 @@ export default Extension.make({
           })
           .pipe(Effect.as({})),
     );
-    yield* Command.handle(command("echo", Schema.Unknown, Schema.Unknown), Effect.succeed);
+    yield* Command.handle(command("echo", Schema.Unknown, Schema.Unknown, true), Effect.succeed);
     const calls = yield* Calls.Calls;
     yield* Command.handle(
       command(

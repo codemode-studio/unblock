@@ -259,6 +259,7 @@ const Refresh = Command.make("source-control.refresh", {
     "Reads a followed pull request now, so its source-control.pullRequest streams get any change.",
   access: "read",
   expose: human,
+  acceptsAutomations: true,
   input: Schema.Struct({ folder: Folder, number: Number }),
   output: Schema.Struct({}),
 });

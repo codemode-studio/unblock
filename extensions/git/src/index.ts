@@ -75,6 +75,7 @@ const Refresh = Command.make("git.refresh", {
     "Reads the status of the repository a folder is in again, without the network, and returns it; open git.status streams get the change too.",
   access: "read",
   expose,
+  acceptsAutomations: true,
   input: Schema.Struct({ folder: Folder }),
   output: VcsRefreshStatusResult,
 });
@@ -85,6 +86,7 @@ const Fetch = Command.make("git.fetch", {
     "Fetches the repository's primary remote with your own Git credentials, then reads its status again and returns it.",
   access: "write",
   expose,
+  acceptsAutomations: true,
   input: Schema.Struct({ folder: Folder }),
   output: VcsRefreshStatusResult,
 });

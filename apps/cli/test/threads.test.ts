@@ -2510,6 +2510,7 @@ describe("a message that asks for a result", () => {
       const submit = (json: string) =>
         agent.call("callTool", { name: "threads_submitOutput", arguments: { json } });
       const wrong = await submit(JSON.stringify({ count: "three" }));
+      const tooLarge = await submit(JSON.stringify({ count: 3, note: "x".repeat(32_000) }));
       const right = await submit(JSON.stringify({ count: 3 }));
       const other = await otherAgent.call("threads_submitOutput", {
         json: JSON.stringify({ count: 3 }),
@@ -2559,6 +2560,7 @@ describe("a message that asks for a result", () => {
         shortList: shortTools.includes("threads_submitOutput"),
         found: found.includes("threads_submitOutput"),
         wrong: { isError: wrong.isError, says: wrong.text.includes("does not match the schema") },
+        tooLarge: tooLarge.text,
         right: JSON.parse(right.text),
         other: other.text,
         person,
@@ -2578,6 +2580,8 @@ describe("a message that asks for a result", () => {
         shortList: false,
         found: true,
         wrong: { isError: true, says: true },
+        tooLarge:
+          "threads.submitOutput failed: The result is 32021 characters, and a run's result can be at most 32000. Write a larger result to a file and return its path.",
         right: { runId: asked.runId },
         other:
           "threads.submitOutput failed: This turn was not asked for a result. Reply in your message instead.",
@@ -2640,6 +2644,20 @@ describe("a thread that is a step of another extension's run", () => {
           const otherExtension = yield* refusalOf(
             createAs("automation", { extension: "workflows", reference: "run-1/review" }),
           );
+          const ghost = yield* refusalOf(
+            Effect.flatMap(KernelClient.KernelClient, (client) =>
+              client["command.invoke"]({
+                id: "threads.create",
+                input: {
+                  folder: folder(),
+                  modelSelection: { instanceId: "scripted", model: "scripted-model" },
+                  accessMode: "auto-accept-edits",
+                  owner: { extension: "ghost", reference: "run-1" },
+                },
+                caller: { who: "bot", level: "full-access", extension: "ghost" },
+              }),
+            ),
+          );
           yield* send(threadId, "Review the change");
           const turn = yield* nextTurn;
           if (turn.mcp === undefined) throw new Error("No MCP session.");
@@ -2660,6 +2678,7 @@ describe("a thread that is a step of another extension's run", () => {
           const snapshot = yield* sidebar.next;
           const unfiltered = yield* listedIds({});
           const byOwner = yield* listedIds({ owner: { extension: "scripted" } });
+          const everyStep = yield* listedIds({ owner: {} });
           const byRun = yield* listedIds({ owner: STEP });
           const otherRun = yield* listedIds({
             owner: { extension: "scripted", reference: "run-2/review" },
@@ -2684,12 +2703,14 @@ describe("a thread that is a step of another extension's run", () => {
           return {
             person,
             otherExtension,
+            ghost,
             byAgent: byAgent.text,
             waitedFor: waited.pendingRequestIds.length,
             inSidebar: (snapshot.item.rows ?? []).some((row) => row.threadId === threadId),
             unfiltered: has(unfiltered),
             byOwner: byOwner.find((thread) => thread.threadId === threadId)?.owner,
             byRun: has(byRun),
+            everyStep: has(everyStep),
             otherRun: has(otherRun),
             waiting: has(waiting),
             read: stepRead.thread.owner,
@@ -2705,6 +2726,8 @@ describe("a thread that is a step of another extension's run", () => {
           "Only an extension running commands as an automation or a bot makes a thread a step of its run; a person, an agent or a linked machine starts a thread of its own.",
         otherExtension:
           "threads.create failed: Extension scripted can make a thread a step only of its own runs: owner.extension must be scripted, not workflows.",
+        ghost:
+          "Only an extension running commands as an automation or a bot makes a thread a step of its run; a person, an agent or a linked machine starts a thread of its own.",
         byAgent:
           "threads.create failed: Only an extension running commands as an automation or a bot makes a thread a step of its run; a person, an agent or a linked machine starts a thread of its own.",
         waitedFor: 1,
@@ -2712,6 +2735,7 @@ describe("a thread that is a step of another extension's run", () => {
         unfiltered: false,
         byOwner: STEP,
         byRun: true,
+        everyStep: true,
         otherRun: false,
         waiting: true,
         read: STEP,

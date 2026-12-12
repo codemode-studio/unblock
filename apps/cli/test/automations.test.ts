@@ -204,9 +204,9 @@ const echoAction = (dataField?: string) => ({
 });
 
 const createFailed = (reason: string) => `automations.create failed: ${reason}`;
-const startsWork = (command: string) =>
+const notForAutomations = (command: string) =>
   createFailed(
-    `An automation cannot run ${command}: automations and threads commands start work that the rules on runs and loops would not see. Use the thread action to start a thread.`,
+    `An automation cannot run ${command}: an action runs only a command that accepts automations, as command.list marks with acceptsAutomations.`,
   );
 
 /** A space extension whose one command needs `access`. */
@@ -218,7 +218,7 @@ const writeRaised = (access: string, version: string) => {
       'import { Command, Extension } from "@unblock/sdk";',
       'import * as Effect from "effect/Effect";',
       'import * as Schema from "effect/Schema";',
-      `const Ping = Command.make("raised.ping", { title: "Ping", access: "${access}", expose: ["cli"], input: Schema.Struct({}), output: Schema.Struct({ pong: Schema.Boolean }) });`,
+      `const Ping = Command.make("raised.ping", { title: "Ping", access: "${access}", expose: ["cli"], acceptsAutomations: true, input: Schema.Struct({}), output: Schema.Struct({ pong: Schema.Boolean }) });`,
       "export default Extension.make({ activate: Command.handle(Ping, () => Effect.succeed({ pong: true })) });",
     ].join("\n"),
   );
@@ -473,11 +473,44 @@ describe("automations", () => {
             finished,
             second,
             admin: yield* refused({ kind: "command", command: "extensions.create", input: {} }),
-            tooLow: yield* refused({ kind: "command", command: "projects.add", input: {} }),
+            tooLow: yield* refused({ kind: "command", command: "git.fetch", input: {} }),
+            bigInput: yield* refused({
+              kind: "command",
+              command: "scripted.echo",
+              input: { say: "x".repeat(16_384) },
+            }),
+            aStream: yield* refused({ kind: "command", command: "automations.all", input: {} }),
+            protoField: yield* refused({ ...echoAction("__proto__") }),
+            toStringField: yield* refused({ ...echoAction("toString") }),
+            notMarked: yield* refused({ kind: "command", command: "projects.add", input: {} }),
+            otherMachine: yield* refused(
+              { kind: "command", command: "machines.call", input: {} },
+              "full-access",
+            ),
             loops: yield* refused({ kind: "command", command: "automations.run", input: {} }),
             threads: yield* refused({ kind: "command", command: "threads.send", input: {} }),
             missing: yield* refused({ kind: "command", command: "scripted.nothing", input: {} }),
             noPrompt: yield* why(commandAutomation({})),
+            agentMade: yield* why(
+              invokeAs(
+                { who: "agent", level: "auto-accept-edits", thread: "thread-parent" },
+                "automations.create",
+                {
+                  name: "Echo",
+                  triggers: [{ kind: "manual" }],
+                  projectId,
+                  accessMode: "approval-required",
+                  action: echoAction(),
+                },
+              ),
+            ),
+            agentChanged: yield* why(
+              invokeAs(
+                { who: "agent", level: "auto-accept-edits", thread: "thread-parent" },
+                "automations.update",
+                { automationId: byHand.id, name: "Echo, renamed" },
+              ),
+            ),
             above: yield* why(
               invokeAs(
                 { who: "agent", level: "auto-accept-edits", thread: "thread-parent" },
@@ -510,14 +543,29 @@ describe("automations", () => {
           "extensions.create is an admin command: only a person runs it, never an automation.",
         ),
         tooLow: createFailed(
-          "projects.add needs the auto-accept-edits level, and this automation works at approval-required.",
+          "git.fetch needs the auto-accept-edits level, and this automation works at approval-required.",
         ),
-        loops: startsWork("automations.run"),
-        threads: startsWork("threads.send"),
+        bigInput: createFailed(
+          "A command action's input can be at most 16384 bytes of JSON, and this one is 16394. Every reader of the automation gets it.",
+        ),
+        aStream: createFailed(
+          "automations.all is a stream, not a command: an action runs a command. command.list lists them.",
+        ),
+        protoField: createFailed("dataField cannot be __proto__: that name is not allowed."),
+        toStringField: createFailed("dataField cannot be toString: that name is not allowed."),
+        notMarked: notForAutomations("projects.add"),
+        otherMachine: notForAutomations("machines.call"),
+        loops: notForAutomations("automations.run"),
+        threads: notForAutomations("threads.send"),
         missing: createFailed("There is no command scripted.nothing. command.list lists them."),
         noPrompt: createFailed(
           "An automation that starts a thread needs a prompt and a modelSelection.",
         ),
+        agentMade: createFailed(
+          "scripted.echo is not available to agents, and an agent made or changed this automation: it runs only what that agent could call itself.",
+        ),
+        agentChanged:
+          "automations.update failed: scripted.echo is not available to agents, and an agent made or changed this automation: it runs only what that agent could call itself.",
         above: createFailed(
           "This automation works at auto, which needs that level; this caller has auto-accept-edits.",
         ),

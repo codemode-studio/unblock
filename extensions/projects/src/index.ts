@@ -30,6 +30,7 @@ const List = Command.make("projects.list", {
     "The projects threads work in, pinned ones first; archived ones only with archived. threads.shell streams them and each change.",
   access: "read",
   expose: ["palette", "cli"],
+  acceptsAutomations: true,
   input: Schema.Struct({ archived: Schema.optional(Schema.Boolean) }),
   output: Schema.Struct({ projects: Schema.Array(OrchestrationProjectShell) }),
 });

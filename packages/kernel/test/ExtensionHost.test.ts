@@ -93,8 +93,9 @@ let holding: Deferred.Deferred<void> | undefined;
  * activations in the store, declares and reads a setting named after the load,
  * and answers the count), "slow" (see `holding`) and "tries-itself" (tries its
  * own activation while activating, and answers how that went). "relays:<id>"
- * runs `<id>.say` as an automation at read only, or at the level after an `@`,
- * and answers its output or the failure's tag. "admin" answers its `say`,
+ * runs `<id>.say` as an automation at read only, or at the level after an `@`
+ * and as the caller kind after a second `@`, and answers its output or the
+ * failure's tag. "admin" answers its `say`,
  * which needs full access.
  */
 const loader = Layer.succeed(ExtensionLoader.ExtensionLoader, {
@@ -121,24 +122,23 @@ const loader = Layer.succeed(ExtensionLoader.ExtensionLoader, {
         });
       }
       if (behavior.startsWith("relays:")) {
-        const [named = "", level = "read-only"] = behavior.slice("relays:".length).split("@");
+        const [named = "", level = "read-only", who] = behavior.slice("relays:".length).split("@");
         const target = `${named}.say`;
+        const as: Calls.As = {
+          who: "automation",
+          level: Schema.decodeUnknownSync(AccessLevel)(level),
+        };
+        if (who !== undefined) Object.assign(as, { who });
         return Extension.make({
           activate: Effect.gen(function* () {
             const calls = yield* Calls.Calls;
             yield* Command.handle(say, () =>
-              calls
-                .run(
-                  target,
-                  {},
-                  { who: "automation", level: Schema.decodeUnknownSync(AccessLevel)(level) },
-                )
-                .pipe(
-                  Effect.map(String),
-                  Effect.catch((failure) =>
-                    Effect.succeed(failure._tag === "CallFailed" ? failure.error : failure._tag),
-                  ),
+              calls.run(target, {}, as).pipe(
+                Effect.map(String),
+                Effect.catch((failure) =>
+                  Effect.succeed(failure._tag === "CallFailed" ? failure.error : failure._tag),
                 ),
+              ),
             );
           }),
         });
@@ -468,6 +468,7 @@ describe("ExtensionHost", () => {
     write(space(), "missing", "relays:nowhere", ["commands"]);
     write(space(), "pairing", "admin");
     write(space(), "escalates", "relays:pairing@full-access", ["commands"]);
+    write(space(), "impersonates", "relays:target@full-access@person", ["commands"]);
 
     const result = await run(
       Effect.all({
@@ -475,6 +476,7 @@ describe("ExtensionHost", () => {
         unallowed: say("unallowed"),
         missing: say("missing"),
         admin: say("escalates"),
+        asPerson: say("impersonates"),
         byPerson: say("pairing"),
       }),
     );
@@ -484,6 +486,7 @@ describe("ExtensionHost", () => {
       unallowed: "CallsNotAllowed",
       missing: "CommandNotFound",
       admin: "CommandNotAllowed",
+      asPerson: "CallerRefused",
       byPerson: "ran",
     });
   });

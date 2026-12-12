@@ -1,11 +1,11 @@
 import { type Caller, rank } from "@unblock/contracts/caller";
-import { type CommandAccess, levelNeeded } from "@unblock/contracts/command";
 import { type Calls, Collection, Command, Store, Stream } from "@unblock/sdk";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as EffectStream from "effect/Stream";
 
+import * as CommandAction from "./command.ts";
 import * as Engine from "./Engine.ts";
 import {
   AccessMode,
@@ -45,7 +45,7 @@ const settingsFields = {
   accessMode: AccessMode,
   action: Action.annotate({
     description:
-      "thread (the default) starts a thread with the prompt; command runs one command at accessMode, never an automations or threads one.",
+      "thread (the default) starts a thread with the prompt; command runs one command at accessMode, one that command.list marks acceptsAutomations.",
   }),
   workspace: Workspace,
   threadMode: ThreadMode.annotate({
@@ -186,6 +186,8 @@ const within = (caller: Caller, mode: AccessMode, doing: string) =>
 const isPerson = (caller: Caller) =>
   (caller.who ?? "person") === "person" && caller.thread === undefined;
 
+const isAgent = (caller: Caller) => caller.who === "agent";
+
 const byOf = (caller: Caller) => ({
   who: caller.who ?? "person",
   ...(caller.thread === undefined ? {} : { thread: caller.thread }),
@@ -198,15 +200,13 @@ const freshContext = (mode: ThreadMode | undefined) =>
       )
     : Effect.void;
 
-/** Commands that start runs or threads would let an action get around the rules on depth and loops. */
-const STARTS_WORK = ["automations.", "threads."];
-
 export const register = Effect.fnUntraced(function* (options: {
   readonly engine: Deferred.Deferred<Engine.Engine>;
   readonly machine: string;
   readonly calls: Calls.Calls["Service"];
   readonly kinds: Effect.Effect<ReadonlyArray<Engine.Kind>>;
-  readonly commandAccess: (id: string) => Effect.Effect<CommandAccess | undefined>;
+  readonly named: CommandAction.Named;
+  readonly isStream: (id: string) => Effect.Effect<boolean>;
 }) {
   const engine = Deferred.await(options.engine);
 
@@ -238,6 +238,7 @@ export const register = Effect.fnUntraced(function* (options: {
   const checkAction = (automation: {
     readonly action?: typeof Action.Type | undefined;
     readonly accessMode: AccessMode;
+    readonly byAgent: boolean;
     readonly prompt: string;
     readonly modelSelection?: typeof ModelSelection.Type | undefined;
   }) =>
@@ -248,27 +249,27 @@ export const register = Effect.fnUntraced(function* (options: {
           ? yield* refuse("An automation that starts a thread needs a prompt and a modelSelection.")
           : undefined;
       }
-      if (STARTS_WORK.some((prefix) => action.command.startsWith(prefix))) {
+      const descriptor = yield* options.named(action.command);
+      if (descriptor === undefined && (yield* options.isStream(action.command))) {
         return yield* refuse(
-          `An automation cannot run ${action.command}: automations and threads commands start work that the rules on runs and loops would not see. Use the thread action to start a thread.`,
+          `${action.command} is a stream, not a command: an action runs a command. command.list lists them.`,
         );
       }
-      const access = yield* options.commandAccess(action.command);
-      if (access === undefined) {
-        return yield* refuse(`There is no command ${action.command}. command.list lists them.`);
-      }
-      if (access === "admin") {
+      const refused = CommandAction.refusal(action.command, descriptor, {
+        accessMode: automation.accessMode,
+        byAgent: automation.byAgent,
+      });
+      if (refused !== undefined) return yield* refuse(refused);
+      const inputBytes = new TextEncoder().encode(JSON.stringify(action.input)).length;
+      if (inputBytes > Engine.MAX_DATA_BYTES) {
         return yield* refuse(
-          `${action.command} is an admin command: only a person runs it, never an automation.`,
+          `A command action's input can be at most ${Engine.MAX_DATA_BYTES} bytes of JSON, and this one is ${inputBytes}. Every reader of the automation gets it.`,
         );
       }
-      const needed = levelNeeded[access];
-      if (rank(automation.accessMode) < rank(needed)) {
-        return yield* refuse(
-          `${action.command} needs the ${needed} level, and this automation works at ${automation.accessMode}.`,
-        );
+      if (action.dataField !== undefined && action.dataField in Object.prototype) {
+        return yield* refuse(`dataField cannot be ${action.dataField}: that name is not allowed.`);
       }
-      if (action.dataField !== undefined && action.dataField in action.input) {
+      if (action.dataField !== undefined && Object.hasOwn(action.input, action.dataField)) {
         return yield* refuse(
           `The input already has a field ${action.dataField}; dataField must name one the trigger's data can fill.`,
         );
@@ -294,7 +295,7 @@ export const register = Effect.fnUntraced(function* (options: {
         ...(input.modelSelection === undefined ? {} : { modelSelection: input.modelSelection }),
         ...(input.action === undefined ? {} : { action: input.action }),
       };
-      yield* checkAction(settings);
+      yield* checkAction({ ...settings, byAgent: isAgent(caller) });
       yield* projectExists(input.projectId);
       const automation = yield* (yield* engine)
         .create(
@@ -320,7 +321,11 @@ export const register = Effect.fnUntraced(function* (options: {
     Effect.gen(function* () {
       const before = yield* existing(caller, automationId, "Changing");
       if (change.accessMode !== undefined) yield* within(caller, change.accessMode, "The change");
-      yield* checkAction({ ...before, ...change });
+      yield* checkAction({
+        ...before,
+        ...change,
+        byAgent: isAgent(caller) || CommandAction.byAgent(before),
+      });
       yield* freshContext(change.threadMode);
       yield* projectExists(change.projectId);
       const automation = yield* (yield* engine)

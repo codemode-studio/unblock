@@ -1,0 +1,35 @@
+--- a/src/orchestration-v2/runOutput.test.ts
++++ b/src/orchestration-v2/runOutput.test.ts
+@@ -6,7 +6,7 @@ import { assert, it } from "@effect/vitest";
+ import * as Effect from "effect/Effect";
+ import * as Result from "effect/Result";
+ 
+-import { checkOutput } from "./runOutput.ts";
++import { checkOutput, outputRequestProblem } from "./runOutput.ts";
+ 
+ const open = { type: "object", properties: { verdict: { type: "string" } }, required: ["verdict"] };
+ const closed = { ...open, additionalProperties: false };
+@@ -20,3 +20,23 @@ it.effect("a closed schema turns down a key it does not name, and an open one ke
+     assert.isTrue(Result.isSuccess(yield* checkOutput(closed, '{"verdict":"merge"}')));
+   }),
+ );
++
++it.effect("a schema that refers back to itself without end is refused, never a crash", () =>
++  Effect.gen(function* () {
++    const endless = { $defs: { A: { $ref: "#/$defs/A" } } };
++    assert.isNotNull(outputRequestProblem({ ...endless, $ref: "#/$defs/A" }, { text: "go" }));
++    const onlyDeeper = {
++      ...endless,
++      anyOf: [{ type: "null" }, { type: "object", properties: { a: { $ref: "#/$defs/A" } } }],
++    };
++    assert.isNull(outputRequestProblem(onlyDeeper, { text: "go" }));
++    assert.isTrue(Result.isFailure(yield* checkOutput(onlyDeeper, '{"a":1}')));
++  }),
++);
++
++it("a pattern is refused as not supported", () => {
++  assert.include(
++    outputRequestProblem({ type: "string", pattern: "^a$" }, { text: "go" }),
++    "`pattern` is not supported",
++  );
++});

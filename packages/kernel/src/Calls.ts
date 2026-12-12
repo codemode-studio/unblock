@@ -24,6 +24,16 @@ const adminRefused = (id: string) =>
     reason: `${id} is an admin command: only a person runs it, never a caller an extension names.`,
   });
 
+/** A JavaScript extension can name any caller; the SDK's type is no check. */
+const kindRefused = (id: string, as: Sdk.As) =>
+  as.who === "automation" || as.who === "bot"
+    ? undefined
+    : new Sdk.CallFailed({
+        id,
+        error: "CallerRefused",
+        reason: `An extension runs ${id} as an automation or a bot, never as ${String(as.who)}.`,
+      });
+
 const isAdmin = <D extends { readonly id: string; readonly access: CommandAccess }>(
   all: ReadonlyArray<D>,
   id: string,
@@ -46,23 +56,27 @@ export const forExtension = (
       !allowed
         ? Effect.fail(notAllowed)
         : Effect.gen(function* () {
+            const refused = kindRefused(command, as);
+            if (refused !== undefined) return yield* refused;
             if (isAdmin(yield* commands.list, command)) return yield* adminRefused(command);
             return yield* commands
               .invoke(command, input, callerOf(as, extension.id))
               .pipe(Effect.mapError(failed(command)));
           }).pipe(Effect.annotateLogs(named)),
-    watch: (stream, input, as) =>
-      !allowed
-        ? Stream.fail(notAllowed)
-        : Stream.unwrap(
-            Effect.map(streams.listFor(callerOf(as, extension.id)), (listed) =>
-              isAdmin(listed, stream)
-                ? Stream.fail(adminRefused(stream))
-                : streams
-                    .subscribe({ id: stream, input }, callerOf(as, extension.id))
-                    .pipe(Stream.mapError(failed(stream))),
-            ),
-          ),
+    watch: (stream, input, as) => {
+      if (!allowed) return Stream.fail(notAllowed);
+      const refused = kindRefused(stream, as);
+      if (refused !== undefined) return Stream.fail(refused);
+      return Stream.unwrap(
+        Effect.map(streams.listFor(callerOf(as, extension.id)), (listed) =>
+          isAdmin(listed, stream)
+            ? Stream.fail(adminRefused(stream))
+            : streams
+                .subscribe({ id: stream, input }, callerOf(as, extension.id))
+                .pipe(Stream.mapError(failed(stream))),
+        ),
+      );
+    },
   };
 };
 

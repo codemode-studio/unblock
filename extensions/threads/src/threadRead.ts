@@ -16,6 +16,7 @@ import {
   OrchestrationV2ShellThreadStatus,
   OrchestrationV2Subagent,
   type OrchestrationV2ThreadShell,
+  type OrchestrationV2ThreadStreamItem,
   type OrchestrationV2TurnItem,
   OrchestratorMcpThreadRun,
   OrchestratorMcpThreadTimelineItem,
@@ -47,6 +48,7 @@ const OLDER_NOTE = "Older items: read again with `beforePosition` set to `earlie
 const NEWER_NOTE = "Newer items: read again with `afterPosition` set to `nextPosition`.";
 const runsLeftOutNote = (count: number) =>
   `The ${count} oldest of the recent runs are left out to fit.`;
+const OUTPUT_LEFT_OUT_NOTE = "The newest run's output is left out to fit: threads.wait gives it.";
 const TRUNCATED_NOTE =
   "Some items are cut off (`textTruncated`). For the rest, raise `maxCharsPerItem`, or read again with that `itemId` and `textOffset` set to its `nextTextOffset`.";
 
@@ -227,6 +229,38 @@ export const outputOf = (run: OrchestrationV2Run) =>
     : run.outputSchema !== undefined
       ? { owesOutput: true as const }
       : {};
+
+/**
+ * A run's schema can be 32 KB and would travel with every update of the run. A client only learns
+ * that the run was asked for a result: an empty schema, which upstream's clients read as that flag.
+ */
+const askedOnly = (run: OrchestrationV2Run): OrchestrationV2Run =>
+  run.outputSchema === undefined ? run : { ...run, outputSchema: {} };
+
+export const projectionForClients = <
+  P extends { readonly runs: ReadonlyArray<OrchestrationV2Run> },
+>(
+  projection: P,
+): P =>
+  projection.runs.some((run) => run.outputSchema !== undefined)
+    ? { ...projection, runs: projection.runs.map(askedOnly) }
+    : projection;
+
+export const streamItemForClients = (
+  item: OrchestrationV2ThreadStreamItem,
+): OrchestrationV2ThreadStreamItem => {
+  if (item.kind === "snapshot") {
+    const projection = projectionForClients(item.projection);
+    return projection === item.projection ? item : { ...item, projection };
+  }
+  return item.kind === "event" &&
+    (item.event.type === "run.created" || item.event.type === "run.updated") &&
+    item.event.payload.outputSchema !== undefined
+    ? { ...item, event: { ...item.event, payload: askedOnly(item.event.payload) } }
+    : item;
+};
+
+const withoutOutput = ({ output: _output, ...run }: ThreadRun): ThreadRun => run;
 
 export const ThreadReadResult = Schema.Struct({
   thread: ThreadDetail,
@@ -526,33 +560,39 @@ export const readPage = (input: {
   readonly textOffset?: number;
   readonly messages: ReadonlyMap<string, OrchestrationV2ConversationMessage>;
 }): ThreadReadResult => {
-  const envelopeWith = (recentRuns: ReadonlyArray<ThreadRun>) => ({
+  const runsNote = (recentRuns: ReadonlyArray<ThreadRun>, outputLeftOut: boolean) =>
+    [
+      recentRuns.length < input.recentRuns.length
+        ? runsLeftOutNote(input.recentRuns.length - recentRuns.length)
+        : undefined,
+      outputLeftOut ? OUTPUT_LEFT_OUT_NOTE : undefined,
+    ].filter((note) => note !== undefined);
+  const envelopeWith = (recentRuns: ReadonlyArray<ThreadRun>, outputLeftOut: boolean) => ({
     thread: input.thread,
     recentRuns,
     items: [],
     nextPosition: null,
     hasMore: false,
     earlierPosition: null,
-    note: [
-      OLDER_NOTE,
-      NEWER_NOTE,
-      TRUNCATED_NOTE,
-      recentRuns.length < input.recentRuns.length
-        ? runsLeftOutNote(input.recentRuns.length)
-        : undefined,
-    ]
-      .filter((note) => note !== undefined)
-      .join(" "),
+    note: [OLDER_NOTE, NEWER_NOTE, TRUNCATED_NOTE, ...runsNote(recentRuns, outputLeftOut)].join(
+      " ",
+    ),
   });
+  const fits = (recentRuns: ReadonlyArray<ThreadRun>, outputLeftOut: boolean) =>
+    jsonBytes(envelopeWith(recentRuns, outputLeftOut)) <= RESULT_MAX_BYTES / 2;
+  const [newest] = input.recentRuns;
+  const outputLeftOut = newest?.output !== undefined && !fits(input.recentRuns.slice(0, 1), false);
+  const runs =
+    newest === undefined || !outputLeftOut
+      ? input.recentRuns
+      : [withoutOutput(newest), ...input.recentRuns.slice(1)];
   const runsKept = longestFitting(
-    0,
-    input.recentRuns.length,
-    (count) =>
-      jsonBytes(envelopeWith(input.recentRuns.slice(0, count))) <= RESULT_MAX_BYTES / 2 ||
-      count === 0,
+    Math.min(1, runs.length),
+    runs.length,
+    (count) => count <= 1 || fits(runs.slice(0, count), outputLeftOut),
   );
-  const recentRuns = input.recentRuns.slice(0, runsKept);
-  const budget = RESULT_MAX_BYTES - jsonBytes(envelopeWith(recentRuns));
+  const recentRuns = runs.slice(0, runsKept);
+  const budget = RESULT_MAX_BYTES - jsonBytes(envelopeWith(recentRuns, outputLeftOut));
   const inputs = input.rows.map((row) => ({
     row,
     maxChars: input.maxChars,
@@ -579,9 +619,7 @@ export const readPage = (input: {
     earlierPosition === null ? undefined : OLDER_NOTE,
     hasMore ? NEWER_NOTE : undefined,
     items.some((item) => item.textTruncated) ? TRUNCATED_NOTE : undefined,
-    runsKept < input.recentRuns.length
-      ? runsLeftOutNote(input.recentRuns.length - runsKept)
-      : undefined,
+    ...runsNote(recentRuns, outputLeftOut),
   ].filter((note) => note !== undefined);
   return {
     thread: input.thread,
