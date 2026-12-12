@@ -18,6 +18,8 @@ export interface Listed<Descriptor> {
 
 export interface Contribution<Descriptor, Implementation> extends Listed<Descriptor> {
   readonly implementation: Implementation;
+  /** Made with `offer`: every extension may call it. */
+  readonly offered?: boolean;
 }
 
 export class ContributionRefused extends Schema.TaggedError<ContributionRefused>()(
@@ -41,6 +43,20 @@ export const contribute = Effect.fnUntraced(function* <Descriptor, Implementatio
   const { id } = yield* ExtensionContext;
   const registry = yield* Registry;
   yield* registry.contribute(point, { extensionId: id, ...contribution });
+});
+
+/**
+ * Contributes to a point this extension defines, and lets every extension
+ * call it: how an extension offers a service that only it can supply, such
+ * as git's rule for which folders a caller may name.
+ */
+export const offer = Effect.fnUntraced(function* <Descriptor, Implementation>(
+  point: ExtensionPoint<Descriptor, Implementation>,
+  contribution: { readonly descriptor: Descriptor; readonly implementation: Implementation },
+) {
+  const { id } = yield* ExtensionContext;
+  const registry = yield* Registry;
+  yield* registry.contribute(point, { extensionId: id, ...contribution, offered: true });
 });
 
 export const descriptors = Effect.fnUntraced(function* <Descriptor, Implementation>(

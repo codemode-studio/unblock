@@ -11,6 +11,7 @@ import * as VcsDriverRegistry from "@unblock/orchestration/vcs/VcsDriverRegistry
 import * as VcsProcess from "@unblock/orchestration/vcs/VcsProcess";
 import * as VcsProvisioningService from "@unblock/orchestration/vcs/VcsProvisioningService";
 import * as VcsStatusBroadcaster from "@unblock/orchestration/vcs/VcsStatusBroadcaster";
+import * as Context from "effect/Context";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -56,3 +57,12 @@ export const layer = (options: {
     Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   );
 };
+
+/** Builds the services in the current scope, for the git extension to load on first use. */
+export const make = (options: Parameters<typeof layer>[0]) =>
+  Effect.map(Layer.build(layer(options)), (services) => ({
+    broadcaster: Context.get(services, VcsStatusBroadcaster.VcsStatusBroadcaster),
+    workflow: Context.get(services, GitWorkflowService.GitWorkflowService),
+    driver: Context.get(services, GitVcsDriver.GitVcsDriver),
+    provisioning: Context.get(services, VcsProvisioningService.VcsProvisioningService),
+  }));

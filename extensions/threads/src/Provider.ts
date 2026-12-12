@@ -3,12 +3,16 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   RuntimeMode,
+  ServerProviderAuth,
   ServerProviderModel,
+  ServerProviderUsageLimits,
 } from "@unblock/orchestration-contracts";
 import type * as OrchestrationRuntime from "@unblock/orchestration/host/OrchestrationRuntime";
 import type * as ProviderAdapter from "@unblock/provider-core/server/ProviderAdapter";
+import type { ProviderUsageLimitsReport } from "@unblock/provider-core/server/snapshot";
+import { applyUsageLimitsUpdate, makeUsageLimits } from "@unblock/provider-core/server/usageLimits";
 import { ExtensionPoint } from "@unblock/sdk";
-import type * as Effect from "effect/Effect";
+import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 /** An agent a thread can run, as a client lists it. */
@@ -20,6 +24,14 @@ export const Descriptor = Schema.Struct({
   available: Schema.Boolean,
   /** Why the agent cannot run, and what to do about it, when it is not available. */
   reason: Schema.optional(Schema.String),
+  /** Whether the agent's program was found, once it has been checked. */
+  installed: Schema.optional(Schema.Boolean),
+  /** The version its program reports. */
+  version: Schema.optional(Schema.String),
+  /** Whether an account is signed in, and which, as far as the agent says. */
+  auth: Schema.optional(ServerProviderAuth),
+  /** The subscription limits the agent last reported, filled in by threads.providers. */
+  usageLimits: Schema.optional(ServerProviderUsageLimits),
   /** The models a thread may select with this agent, with their options described as data. */
   models: Schema.optional(Schema.Array(ServerProviderModel)),
   /** The access modes the agent can run in; a thread in another runs as approval-required. */
@@ -51,6 +63,8 @@ export interface Implementation {
    * `@unblock/provider-core/server/textGenerationOperations` makes the rest
    * from a function that answers a prompt with JSON.
    */
+  /** The subscription limits the agent last reported, when it reports them. */
+  readonly usageLimits?: Effect.Effect<ServerProviderUsageLimits | undefined>;
   readonly textGeneration?: Effect.Effect<
     OrchestrationRuntime.TextWriter,
     unknown,
@@ -59,3 +73,30 @@ export interface Implementation {
 }
 
 export const point = ExtensionPoint.make<Descriptor, Implementation>("threads/provider");
+
+/**
+ * Keeps what an agent reports about its subscription limits during its turns: pass
+ * `onUsageLimits` to the adapter and `usageLimits` as the implementation's.
+ */
+export const reportedUsageLimits = () => {
+  let current: ServerProviderUsageLimits | undefined;
+  return {
+    onUsageLimits: (report: ProviderUsageLimitsReport) =>
+      Effect.sync(() => {
+        current =
+          report.complete === true || current === undefined
+            ? makeUsageLimits({ checkedAt: report.checkedAt, windows: report.windows })
+            : applyUsageLimitsUpdate({
+                previous: current,
+                update: report,
+                checkedAt: report.checkedAt,
+              });
+      }),
+    /** Replaces them with a full reading, such as a status probe's. */
+    replace: (limits: ServerProviderUsageLimits) =>
+      Effect.sync(() => {
+        current = limits;
+      }),
+    usageLimits: Effect.sync(() => current),
+  };
+};

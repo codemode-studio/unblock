@@ -19,13 +19,13 @@ const FIXTURES = path.join(REPO, "apps/cli/test/fixtures");
 const MARKER = "scratch.json";
 
 const USAGE = `Usage: vp run scratch <command>
-  up [name] [--scripted] [--repo] [--fake-agents] [--remote <url>=<bare repository>]...
+  up [name] [--scripted] [--repo] [--fake-agents] [--real-codex] [--remote <url>=<bare repository>]...
                                                     make .scratch/tmp/<name> with a home, start its kernel, print what to export
   down [name]                                       stop that kernel with un stop and remove the folder
   list                                              the scratch homes and whether a kernel runs on each
   git <name> -- <git arguments>                     run git in that scratch repository, isolated as tests are
 The name is "default" when left out. Each --remote makes Git in that kernel and in scratch git fetch <url> from the bare repository.
-A kernel clones into .scratch/tmp/<name>/clones. The fake tailscale is always first on PATH; --fake-agents puts the fake claude there too.`;
+A kernel clones into .scratch/tmp/<name>/clones. The fake tailscale, the fake gh, the fake codex and the fake ACP agents are always first on PATH, and GitHub's API is pointed at a closed local port; --fake-agents puts the fake claude there too, and --real-codex leaves the fake codex off.`;
 
 class ScratchError extends Error {}
 
@@ -141,6 +141,7 @@ const up = (
     scripted: boolean;
     repo: boolean;
     fakeAgents: boolean;
+    realCodex: boolean;
     remotes: ReadonlyArray<Remote>;
   },
 ) => {
@@ -157,21 +158,33 @@ const up = (
   fs.mkdirSync(clones);
   fs.writeFileSync(
     path.join(home, "settings.json"),
-    `${JSON.stringify({ "threads.cloneFolder": clones }, null, 2)}\n`,
+    `${JSON.stringify({ "threads.cloneFolder": clones, "github.apiUrl": "http://127.0.0.1:9" }, null, 2)}\n`,
   );
   const repo = options.repo ? path.join(folder, "repo") : null;
   if (repo !== null) makeRepo(repo);
 
   const fakes = [
     ...(options.fakeAgents ? [path.join(FIXTURES, "fake-claude")] : []),
+    ...(options.realCodex ? [] : [path.join(FIXTURES, "fake-codex")]),
     path.join(FIXTURES, "fake-tailscale"),
+    path.join(FIXTURES, "fake-acp"),
+    path.join(FIXTURES, "fake-gh"),
   ];
-  const agentEnv: Record<string, string> = options.fakeAgents
-    ? {
-        FAKE_CLAUDE_STATE: path.join(folder, "fake-claude"),
-        CLAUDE_CONFIG_DIR: path.join(folder, "claude"),
-      }
-    : {};
+  const agentEnv: Record<string, string> = {
+    ...(options.fakeAgents
+      ? {
+          FAKE_CLAUDE_STATE: path.join(folder, "fake-claude"),
+          CLAUDE_CONFIG_DIR: path.join(folder, "claude"),
+        }
+      : {}),
+    ...(options.realCodex
+      ? {}
+      : {
+          FAKE_CODEX_STATE: path.join(folder, "fake-codex"),
+          CODEX_HOME: path.join(folder, "codex"),
+        }),
+    FAKE_ACP_STATE: path.join(folder, "fake-acp"),
+  };
   const env = {
     UNBLOCK_HOME: home,
     PATH: [...fakes, process.env.PATH ?? ""].join(path.delimiter),
@@ -274,6 +287,7 @@ const main = () => {
           scripted: { type: "boolean", default: false },
           repo: { type: "boolean", default: false },
           "fake-agents": { type: "boolean", default: false },
+          "real-codex": { type: "boolean", default: false },
           remote: { type: "string", multiple: true, default: [] },
         },
       });
@@ -281,6 +295,7 @@ const main = () => {
         scripted: values.scripted,
         repo: values.repo,
         fakeAgents: values["fake-agents"],
+        realCodex: values["real-codex"],
         remotes: values.remote.map(remoteOf),
       });
     }

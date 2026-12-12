@@ -28,6 +28,14 @@ const IN_FILES: { files: RegExp; allowed: RegExp[] }[] = [
   },
   { files: /\/testkit\/fixtures\/.*\.ndjson$/, allowed: [/.*/g] },
   {
+    files: /\/AcpAdapterV2\.testkit\.ts(\.patch)?$/,
+    allowed: [
+      /"t3_code_instructions>"/g,
+      /"running in T3 Code through"/g,
+      /"in T3 Code's files viewer"/g,
+    ],
+  },
+  {
     files: /\/testkit\/fixtures\/claude_local_bash_task\/output\.ts$/,
     allowed: [/@t3tools\/web/g],
   },

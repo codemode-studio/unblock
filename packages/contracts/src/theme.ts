@@ -130,6 +130,10 @@ export const ThemeColors = Schema.Struct({
   "avatar-text": color,
   /** The hairline inside a tile's edge. */
   "avatar-ring": color,
+  /** The light at the top of a colored tile, painted over its color. Unblock's. */
+  "avatar-sheen": color,
+  /** The shade at the bottom of a colored tile, painted over its color. Unblock's. */
+  "avatar-shade": color,
   /** Markdown heading text color. */
   "markdown-heading": color,
   /** Markdown bold/strong text color. */

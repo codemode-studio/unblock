@@ -1,4 +1,5 @@
 import * as NodeChildProcess from "node:child_process";
+import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeReadline from "node:readline";
@@ -15,6 +16,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 
 import { socketPaths } from "../src/paths.ts";
 import "./fakeClaude.ts";
+import "./fakeCodex.ts";
 import "./fakeTailscale.ts";
 import { connect } from "./httpMcp.ts";
 
@@ -328,6 +330,56 @@ describe("moving a thread to a linked machine", () => {
       expect(source.send).toContain("This thread moved to bot-box");
       expect(source.rename).toContain("This thread moved to bot-box");
       expect(source.deletion).toContain("This thread moved to bot-box with its work");
+    },
+  );
+  it(
+    "names a message's attachments in the history it sends, and leaves their files here",
+    SLOW,
+    async () => {
+      const bytes = Buffer.from("Cache the index.\n");
+      const sent = await fsearch.run(
+        Effect.gen(function* () {
+          const made = yield* invoke<{ threadId: string }>("threads.create", {
+            folder: NodePath.join(fsearch.home, "repos", "monodrive"),
+            modelSelection: scripted,
+            accessMode: "auto",
+          });
+          const begun = yield* invoke<{ attachmentId: string }>("threads.attachmentBegin", {
+            name: "plan.md",
+            mimeType: "text/markdown",
+            size: bytes.length,
+            sha256: NodeCrypto.createHash("sha256").update(bytes).digest("hex"),
+          });
+          yield* invoke("threads.attachmentChunk", {
+            attachmentId: begun.attachmentId,
+            index: 0,
+            data: bytes.toString("base64"),
+          });
+          yield* invoke("threads.attachmentFinish", { attachmentId: begun.attachmentId });
+          yield* invoke("threads.send", {
+            threadId: made.threadId,
+            text: "Follow the plan.",
+            attachments: [begun.attachmentId],
+          });
+          const { turn } = yield* invoke<{ turn: number }>("scripted.next-turn");
+          yield* invoke("scripted.complete", { turn });
+          yield* invoke("threads.wait", { threadId: made.threadId, timeoutSeconds: 60 });
+          return yield* invoke<{ handoff: { threadId: string }; done: boolean }>(
+            "threads.handoff",
+            { threadId: made.threadId, machine: "bot-box", timeoutSeconds: 120 },
+          );
+        }),
+      );
+      expect(sent.done).toBe(true);
+      const history = await botBox.run(
+        invoke<{ items: ReadonlyArray<{ text: string | null }> }>("threads.read", {
+          threadId: sent.handoff.threadId,
+          afterPosition: -1,
+        }),
+      );
+      expect(history.items.map((item) => item.text)).toContain(
+        "Follow the plan.\n\n[Attached on the machine this thread moved from, and not moved with it: plan.md]",
+      );
     },
   );
 });

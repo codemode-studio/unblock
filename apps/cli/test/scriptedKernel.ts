@@ -1,0 +1,130 @@
+import * as NodeChildProcess from "node:child_process";
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
+import * as NodeReadline from "node:readline";
+import * as NodeURL from "node:url";
+
+import * as KernelClient from "@unblock/client";
+import type { Caller } from "@unblock/contracts/caller";
+import type { ExtensionStatus } from "@unblock/contracts/extension";
+import * as NodeSocket from "@effect/platform-node/NodeSocket";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import type * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
+
+import { socketPaths } from "../src/paths.ts";
+import "./fakeClaude.ts";
+import "./fakeCodex.ts";
+import "./fakeTailscale.ts";
+
+const REPO = NodeURL.fileURLToPath(new URL("../../../", import.meta.url));
+const MAIN = NodePath.join(REPO, "apps/cli/src/main.ts");
+const SCRIPTED = NodeURL.fileURLToPath(new URL("./fixtures/scripted", import.meta.url));
+
+export type Client = KernelClient.KernelClient | Scope.Scope;
+
+/** A kernel on a scratch home with the scripted agent, waited for until `threads`, `projects` and `scripted` are active. */
+export const start = async (prefix: string) => {
+  const scratch = NodePath.join(REPO, ".scratch", "tmp");
+  NodeFS.mkdirSync(scratch, { recursive: true });
+  const home = NodeFS.mkdtempSync(NodePath.join(scratch, prefix));
+  const target = NodePath.join(home, "spaces", "default", "extensions", "scripted");
+  NodeFS.cpSync(NodePath.join(SCRIPTED, "src"), NodePath.join(target, "src"), { recursive: true });
+  NodeFS.copyFileSync(
+    NodePath.join(SCRIPTED, "extension.json"),
+    NodePath.join(target, "extension.json"),
+  );
+  const kernel = NodeChildProcess.spawn(process.execPath, [MAIN, "serve"], {
+    env: { ...process.env, UNBLOCK_HOME: home },
+    stdio: ["ignore", "pipe", "inherit"],
+  });
+  const lines = NodeReadline.createInterface({ input: kernel.stdout! });
+  await new Promise<void>((resolve, reject) => {
+    lines.on("line", (line) => {
+      if (line.includes("Kernel listening")) resolve();
+    });
+    kernel.once("exit", (code) => reject(new Error(`The kernel exited with code ${code}.`)));
+  });
+  const run = <A, E>(effect: Effect.Effect<A, E, Client>) =>
+    Effect.runPromise(
+      effect.pipe(
+        Effect.provide(
+          KernelClient.layerSocket.pipe(
+            Layer.provide(NodeSocket.layerNet({ path: socketPaths(home).socket })),
+          ),
+        ),
+        Effect.scoped,
+      ),
+    );
+  await run(
+    Effect.gen(function* () {
+      const client = yield* KernelClient.KernelClient;
+      yield* client["extension.watch"]().pipe(
+        Stream.scan(
+          (): ReadonlyMap<string, ExtensionStatus> => new Map(),
+          (current, event) => {
+            if (event._tag === "Snapshot") {
+              return new Map(event.extensions.map((status) => [status.id, status]));
+            }
+            const next = new Map(current);
+            if (event._tag === "Removed") next.delete(event.id);
+            else next.set(event.status.id, event.status);
+            return next;
+          },
+        ),
+        Stream.drop(1),
+        Stream.filter((all) =>
+          ["threads", "projects", "scripted"].every((id) => all.get(id)?.state === "active"),
+        ),
+        Stream.runHead,
+      );
+    }),
+  );
+  const stop = async () => {
+    const exited = new Promise((resolve) => kernel.once("exit", resolve));
+    kernel.kill();
+    await exited;
+    NodeFS.rmSync(home, { recursive: true, force: true });
+  };
+  return { home, run, stop };
+};
+
+export const invoke = <A>(id: string, input: object) =>
+  Effect.gen(function* () {
+    const client = yield* KernelClient.KernelClient;
+    // The command's output Schema decided this shape on the kernel's side.
+    return (yield* client["command.invoke"]({ id, input })) as A;
+  });
+
+/** As `invoke`, as another caller, which the local socket lets a test act as. */
+export const invokeAs = <A>(caller: Caller, id: string, input: object) =>
+  Effect.gen(function* () {
+    const client = yield* KernelClient.KernelClient;
+    return (yield* client["command.invoke"]({ id, input, caller })) as A;
+  });
+
+/** What the kernel said when it refused `effect`. */
+export const why = <A, E extends { readonly message: string }, R>(effect: Effect.Effect<A, E, R>) =>
+  Effect.map(Effect.flip(effect), (error) => error.message);
+
+export const scripted = { instanceId: "scripted", model: "scripted-model" };
+
+export const gitIn = (cwd: string, ...args: Array<string>) =>
+  NodeChildProcess.execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
+
+/** A Git repository at `path` with one commit of `files`. */
+export const repository = (
+  path: string,
+  files: Record<string, string> = { "README.md": "# repo\n" },
+) => {
+  NodeFS.mkdirSync(path, { recursive: true });
+  gitIn(path, "init", "-q");
+  for (const [name, contents] of Object.entries(files)) {
+    NodeFS.mkdirSync(NodePath.dirname(NodePath.join(path, name)), { recursive: true });
+    NodeFS.writeFileSync(NodePath.join(path, name), contents);
+  }
+  gitIn(path, "add", ".");
+  gitIn(path, "commit", "-q", "-m", "first");
+  return path;
+};

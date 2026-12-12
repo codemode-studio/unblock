@@ -114,7 +114,7 @@ const node = (env: NodeJS.ProcessEnv, ...args: string[]) => {
 const scratchTool = (...args: string[]) => node(process.env, "scripts/scratch.ts", ...args);
 
 describe("a scratch kernel", () => {
-  it("clones inside its own folder, and its Git and scratch git fetch a --remote from the bare repository", () => {
+  it("clones inside its own folder, finds the fake codex and tailscale first, and its Git and scratch git fetch a --remote from the bare repository", () => {
     const url = "https://git.example.invalid/donnes/monodrive.git";
     const bare = path.join(dir, "monodrive.git");
     ok(dir, "init", "-q");
@@ -126,6 +126,7 @@ describe("a scratch kernel", () => {
       folder: string;
       home: string;
       clones: string;
+      env: { PATH: string };
     };
     try {
       const setting = JSON.parse(
@@ -141,10 +142,14 @@ describe("a scratch kernel", () => {
 
       expect({
         clones: path.relative(up.folder, up.clones),
+        firstOnPath: up.env.PATH.split(path.delimiter).slice(0, 2),
         cloneFolder: setting.value,
         lsRemote: scratchTool("git", name, "--", "ls-remote", url),
       }).toEqual({
         clones: "clones",
+        firstOnPath: ["fake-codex", "fake-tailscale"].map((fake) =>
+          path.join(repo, "apps/cli/test/fixtures", fake),
+        ),
         cloneFolder: up.clones,
         lsRemote: `${head}\tHEAD\n${head}\trefs/heads/main\n`,
       });

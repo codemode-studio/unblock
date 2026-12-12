@@ -2,8 +2,16 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
-import { type Caller, fenced, type LinkOrigin, rank } from "@unblock/contracts/caller";
 import {
+  approvesShell,
+  type Caller,
+  fenced,
+  type LinkOrigin,
+  linkConnection,
+  rank,
+} from "@unblock/contracts/caller";
+import {
+  ChatAttachmentId,
   clampedPositiveInt,
   CommandId,
   MessageId,
@@ -21,6 +29,7 @@ import {
   OrchestratorMcpThreadSendResult,
   PositiveInt,
   type ProjectId,
+  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   ProviderOptionSelections,
   RunId,
   RuntimeRequestId,
@@ -29,6 +38,7 @@ import {
   TrimmedNonEmptyString,
 } from "@unblock/orchestration-contracts";
 import { deriveThreadTitleSeed } from "@unblock/orchestration-client-runtime/operations/threadTitle";
+import * as AttachmentUploads from "@unblock/orchestration/host/AttachmentUploads";
 import * as CheckpointDiffQuery from "@unblock/orchestration/checkpointing/CheckpointDiffQuery";
 import type * as ThreadMoves from "@unblock/orchestration/host/ThreadMoves";
 import { listThreadPage } from "@unblock/orchestration/host/threadListPage";
@@ -38,6 +48,7 @@ import * as ThreadManagementService from "@unblock/orchestration/orchestration-v
 import { THREAD_HISTORY_SNAPSHOT_ROW_LIMIT } from "@unblock/orchestration/orchestration-v2/threadHistoryPaging";
 import { buildBoundedThreadStreamSnapshot } from "@unblock/orchestration/orchestration-v2/ThreadStream";
 import { userFacingDispatchErrorMessage } from "@unblock/orchestration/orchestration-v2/UserFacingErrors";
+import * as GitVcsDriver from "@unblock/orchestration/vcs/GitVcsDriver";
 import { Command } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -45,6 +56,7 @@ import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 import * as Stream from "effect/Stream";
 
+import { ownerOf } from "./attachments.ts";
 import * as Fence from "./fence.ts";
 import * as Provider from "./Provider.ts";
 import * as ThreadRead from "./threadRead.ts";
@@ -75,6 +87,14 @@ const RuntimeRequestRespond = fieldsOf(
   (member): member is MemberOf<"runtime-request.respond"> =>
     member.fields.type.literal === "runtime-request.respond",
 );
+
+/** Runs `effect` with the repository's hooks off for work whose shell commands a person approves. */
+const withoutHooksFor =
+  (caller: Caller) =>
+  <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    approvesShell(caller)
+      ? Effect.provideService(effect, GitVcsDriver.RepositoryHooks, { _tag: "none" })
+      : effect;
 
 export const AgentModelSelection = Schema.Struct({
   instanceId: Schema.String.annotate({ description: "An agent's `id` from threads.providers." }),
@@ -215,6 +235,11 @@ const Send = Command.make("threads.send", {
     text: MessageDispatch.text,
     modelSelection: Schema.optional(AgentModelSelection),
     mode: Schema.optional(Schema.Literals(["auto", "queue", "steer", "restart"])),
+    attachments: Schema.optional(
+      Schema.Array(ChatAttachmentId)
+        .check(Schema.isMaxLength(PROVIDER_SEND_TURN_MAX_ATTACHMENTS))
+        .annotate({ description: "Ids threads.attachmentFinish gave." }),
+    ),
     messageId: Schema.optional(
       Schema.String.check(Schema.isPattern(/^[A-Za-z0-9._:-]{1,128}$/)).annotate({
         description:
@@ -235,7 +260,7 @@ const Send = Command.make("threads.send", {
 const Interrupt = Command.make("threads.interrupt", {
   title: "Stop a run",
   description:
-    "Stops a thread's running run, or the run runId names. When nothing is running it does nothing and says no_active_run. With holdQueue the queued messages wait instead of starting, until threads.startQueued. Omit threadId for this thread.",
+    "Stops a thread's running run, or the run runId names. A message sent but not yet started is held instead, until threads.startQueued; when there is neither, it says no_active_run. With holdQueue the queued messages wait instead of starting, until threads.startQueued. Omit threadId for this thread.",
   access: "write",
   expose: ["palette", "cli", "agent"],
   acceptsLinks: true,
@@ -397,6 +422,18 @@ const Providers = Command.make("threads.providers", {
   output: Schema.Array(Provider.Descriptor),
 });
 
+/** A person, or a linked machine over a full-access link, sees which account an agent is signed in with. */
+const accountShownTo = (caller: Caller) =>
+  linkConnection(caller)
+    ? caller.level === "full-access"
+    : caller.who !== "agent" && caller.thread === undefined;
+
+const withoutEmail = (descriptor: Provider.Descriptor): Provider.Descriptor => {
+  if (descriptor.auth?.email === undefined) return descriptor;
+  const { email: _email, ...auth } = descriptor.auth;
+  return { ...descriptor, auth };
+};
+
 export const newId = (prefix: string) => `${prefix}:${NodeCrypto.randomUUID()}`;
 
 const digest = (...parts: ReadonlyArray<string>) =>
@@ -538,6 +575,7 @@ export const register = Effect.fnUntraced(function* (
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const workspaces = yield* ThreadWorkspaces.ThreadWorkspaces;
   const diffs = yield* CheckpointDiffQuery.CheckpointDiffQuery;
+  const uploads = yield* AttachmentUploads.AttachmentUploads;
   /** The checkpoints of the thread's own folder, by the turn each was taken after (0: its start). */
   const turnCheckpoints = (threadId: ThreadId) =>
     threads.getThreadSnapshotWindow(threadId, { rowLimit: THREAD_HISTORY_SNAPSHOT_ROW_LIMIT }).pipe(
@@ -769,7 +807,7 @@ export const register = Effect.fnUntraced(function* (
         agentFolder: prepared.agentFolder,
         submodules: prepared.submodules,
       };
-    }).pipe(Effect.scoped),
+    }).pipe(Effect.scoped, withoutHooksFor(caller)),
   );
 
   yield* Command.handle(Send, (input, caller) =>
@@ -790,10 +828,11 @@ export const register = Effect.fnUntraced(function* (
           : {
               messageId: MessageId.make(`sent:${digest(threadId, input.messageId)}`),
               commandId: CommandId.make(
-                `send:${digest(threadId, input.messageId, JSON.stringify([input.text, input.mode ?? "auto", input.modelSelection ?? null]))}`,
+                `send:${digest(threadId, input.messageId, JSON.stringify([input.text, input.mode ?? "auto", input.modelSelection ?? null, ...(input.attachments ?? [])]))}`,
               ),
             };
-      if (input.messageId !== undefined && !(yield* threads.hasReceipt(commandId))) {
+      const resent = input.messageId !== undefined && (yield* threads.hasReceipt(commandId));
+      if (input.messageId !== undefined && !resent) {
         const { messages } = yield* threads
           .getThreadRecords(threadId, ["messages"], { messageIds: [messageId] })
           .pipe(Effect.mapError(failure));
@@ -803,21 +842,24 @@ export const register = Effect.fnUntraced(function* (
           );
         }
       }
-      const sent = yield* threads
-        .sendToThread({
-          projectId: thread.projectId,
-          commandId,
-          threadId,
-          messageId,
-          ...(caller.thread === undefined ? {} : { senderThreadId: ThreadId.make(caller.thread) }),
-          text: input.text,
-          attachments: [],
-          titleSeed: deriveThreadTitleSeed({ text: input.text, attachments: [] }),
-          ...(input.modelSelection === undefined ? {} : { modelSelection: input.modelSelection }),
-          mode: input.mode ?? "auto",
-          ...provenance(caller),
-        })
-        .pipe(Effect.mapError(failure));
+      const sending = {
+        projectId: thread.projectId,
+        commandId,
+        threadId,
+        messageId,
+        ...(caller.thread === undefined ? {} : { senderThreadId: ThreadId.make(caller.thread) }),
+        text: input.text,
+        attachments: [],
+        titleSeed: deriveThreadTitleSeed({ text: input.text, attachments: [] }),
+        ...(input.modelSelection === undefined ? {} : { modelSelection: input.modelSelection }),
+        mode: input.mode ?? "auto",
+        ...provenance(caller),
+      };
+      const sent = yield* (
+        resent || input.attachments === undefined || input.attachments.length === 0
+          ? threads.sendToThread(sending)
+          : uploads.send(ownerOf(caller), input.attachments, sending)
+      ).pipe(Effect.mapError(failure));
       return {
         threadId,
         messageId,
@@ -828,6 +870,27 @@ export const register = Effect.fnUntraced(function* (
       };
     }),
   );
+
+  /**
+   * A message sent to an idle thread waits as a queued run until the queue starts it, so a Stop
+   * that finds nothing running yet holds that run, as upstream's Stop (`thread.stop`) does.
+   */
+  const holdStarting = (projectId: ProjectId, threadId: ThreadId) =>
+    Effect.gen(function* () {
+      const { runs } = yield* threads
+        .getProjectThreadRecords({ projectId, threadId }, ["runs"], { runStatuses: ["queued"] })
+        .pipe(Effect.mapError(failure));
+      const starting = runs.find((run) => run.status === "queued" && run.queueHeld !== true);
+      if (starting === undefined)
+        return { threadId, runId: null, status: "no_active_run" } as const;
+      yield* dispatch({
+        type: "thread.stop",
+        commandId: CommandId.make(newId("command")),
+        threadId,
+        stopDelegatedTasks: false,
+      });
+      return { threadId, runId: starting.id, status: "interrupt_requested" } as const;
+    });
 
   yield* Command.handle(Interrupt, (input, caller) =>
     Effect.gen(function* () {
@@ -845,8 +908,7 @@ export const register = Effect.fnUntraced(function* (
             ThreadManagementService.isActiveRun(run) &&
             (input.runId === undefined || run.id === input.runId),
         );
-        if (active === undefined)
-          return { threadId, runId: null, status: "no_active_run" } as const;
+        if (active === undefined) return yield* holdStarting(thread.projectId, threadId);
         yield* dispatch({
           type: "run.interrupt",
           commandId: CommandId.make(newId("command")),
@@ -868,7 +930,9 @@ export const register = Effect.fnUntraced(function* (
         .pipe(Effect.mapError(failure));
       switch (result.type) {
         case "no_active_run":
-          return { threadId, runId: null, status: "no_active_run" } as const;
+          return input.runId === undefined
+            ? yield* holdStarting(thread.projectId, threadId)
+            : ({ threadId, runId: null, status: "no_active_run" } as const);
         case "already_terminal":
           return { threadId, runId: result.run.id, status: result.run.status };
         case "interrupt_requested":
@@ -1072,7 +1136,9 @@ export const register = Effect.fnUntraced(function* (
     }),
   );
 
-  yield* Command.handle(Providers, () => agents.list);
+  yield* Command.handle(Providers, (_, caller) =>
+    accountShownTo(caller) ? agents.list : Effect.map(agents.list, (all) => all.map(withoutEmail)),
+  );
 
   yield* Command.handle(Diff, ({ threadId: named, turn }, caller) =>
     Effect.gen(function* () {

@@ -20,6 +20,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 
 import { socketPaths } from "../src/paths.ts";
 import "./fakeClaude.ts";
+import "./fakeCodex.ts";
 import "./fakeTailscale.ts";
 import { post } from "./httpMcp.ts";
 
@@ -36,23 +37,23 @@ const BIG_TOOL_OUTPUT_BYTES = 200 * 1024;
 const LONG_THREAD_TURNS = [30, 60] as const;
 
 const CEILINGS = {
-  "sidebar cold": { bytes: 19_500 },
-  "sidebar one change": { bytes: 650 },
-  "sidebar, nothing changed": { bytes: 100, rows: 0 },
-  "thread during a plain turn": { items: 29, bytes: 37_000 },
-  "thread during a 200-delta turn": { items: 30, bytes: 41_500 },
-  "thread during a 2000-delta turn": { items: 30, bytes: 80_000 },
-  "thread during a paced answer": { items: 30, bytes: 69_500 },
+  "sidebar cold": { bytes: 17_200 },
+  "sidebar one change": { bytes: 530 },
+  "sidebar, nothing changed": { bytes: 19, rows: 0 },
+  "thread during a plain turn": { items: 25, bytes: 32_050 },
+  "thread during a 200-delta turn": { items: 26, bytes: 35_850 },
+  "thread during a 2000-delta turn": { items: 26, bytes: 69_600 },
+  "thread during a paced answer": { items: 26, bytes: 60_600 },
   "thread during a paced answer, live text": { items: 41, bytes: 84_500 },
   "threads.read of a long thread": { bytes: 10_300 },
-  "threads.history page": { bytes: 165_000 },
-  "big tool output in the lists": { bytes: 120 },
-  "big tool output on the thread": { items: 28, bytes: 36_000 },
-  "agent's MCP tools": { bytes: 46_200, tools: 77 },
-  "kernel.hello": { bytes: 300 },
-  "command.list": { bytes: 34_200 },
-  "command.list with input schemas": { bytes: 62_900 },
-  "threads.search of a common word": { bytes: 9_000 },
+  "threads.history page": { bytes: 145_200 },
+  "big tool output in the lists": { bytes: 0 },
+  "big tool output on the thread": { items: 24, bytes: 31_150 },
+  "agent's MCP tools": { bytes: 44_700, tools: 86 },
+  "kernel.hello": { bytes: 184 },
+  "command.list": { bytes: 36_500 },
+  "command.list with input schemas": { bytes: 69_500 },
+  "threads.search of a common word": { bytes: 8_750 },
   "threads.queue of long messages": { bytes: 45_000 },
   "threads.queue of one long message": { bytes: 16_500 },
 } satisfies Record<string, Measured>;

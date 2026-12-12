@@ -196,9 +196,7 @@ const PACED_PARAGRAPHS = 12;
 const PACED_INTERVAL_MS = 450;
 const PACED_PARAGRAPH_CHARS = 8_000;
 
-const fileSize = (file: string) => (fs.existsSync(file) ? fs.statSync(file).size : 0);
-
-/** The threads database's size and the assistant text events stored for one thread. */
+/** The threads database's pages, WAL included, and the assistant text events stored for one thread. */
 const textWrites = (target: Kernel, threadId: string) => {
   const database = path.join(
     target.home,
@@ -222,8 +220,10 @@ const textWrites = (target: Kernel, threadId: string) => {
                  AND json_extract(payload_json, '$.type') IN ('assistant_message', 'reasoning')))`,
         )
         .get(threadId);
+      const pages = db.prepare("PRAGMA page_count").get();
+      const pageSize = db.prepare("PRAGMA page_size").get();
       return {
-        dbBytes: fileSize(database) + fileSize(`${database}-wal`),
+        dbBytes: Number(pages?.page_count ?? 0) * Number(pageSize?.page_size ?? 0),
         eventRows: Number(row?.rows ?? 0),
         eventBytes: Number(row?.bytes ?? 0),
       };
@@ -313,11 +313,17 @@ const kernelEnv = (checkout: string, folder: string, home: string): Record<strin
     UNBLOCK_HOME: home,
     PATH: [
       path.join(fixtures, "fake-claude"),
+      path.join(fixtures, "fake-codex"),
       path.join(fixtures, "fake-tailscale"),
+      path.join(fixtures, "fake-acp"),
+      path.join(fixtures, "fake-gh"),
       process.env.PATH ?? "",
     ].join(path.delimiter),
     FAKE_CLAUDE_STATE: path.join(folder, "fake-claude"),
     CLAUDE_CONFIG_DIR: path.join(folder, "claude"),
+    FAKE_CODEX_STATE: path.join(folder, "fake-codex"),
+    CODEX_HOME: path.join(folder, "codex"),
+    FAKE_ACP_STATE: path.join(folder, "fake-acp"),
   };
 };
 
@@ -346,7 +352,10 @@ export const launchKernel = async (options: {
   fs.mkdirSync(home, { recursive: true });
   fs.writeFileSync(
     path.join(home, "settings.json"),
-    JSON.stringify({ "threads.cloneFolder": path.join(folder, "clones") }),
+    JSON.stringify({
+      "threads.cloneFolder": path.join(folder, "clones"),
+      "github.apiUrl": "http://127.0.0.1:9",
+    }),
   );
   if (options.scripted) {
     const target = path.join(home, "spaces", "default", "extensions", "scripted");

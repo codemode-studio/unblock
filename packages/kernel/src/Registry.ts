@@ -116,8 +116,9 @@ const frozenCopy = <A>(value: A): A => {
  * The registry one extension sees. Every contribution is recorded as that
  * extension's, and one to a point the kernel defines must be a valid
  * descriptor whose id starts with the extension's id. It reads every
- * descriptor, but implementations only of its own contributions and of those
- * to a point it defines; the kernel's points' implementations stay with the
+ * descriptor, but implementations only of its own contributions, of those
+ * to a point it defines and of those a point's owner offered on it; only the
+ * owner may offer, and the kernel's points' implementations stay with the
  * kernel. A descriptor is copied and frozen when it is contributed, so what
  * the kernel checked cannot change afterwards.
  */
@@ -132,7 +133,11 @@ export const forExtension = (
     (all: ReadonlyArray<ExtensionPoint.Contribution<Descriptor, Implementation>>) => {
       if (Object.hasOwn(kernelPoints, point.id)) return [];
       if (point.id.startsWith(`${extensionId}/`)) return all;
-      return all.filter((contribution) => contribution.extensionId === extensionId);
+      return all.filter(
+        (contribution) =>
+          contribution.extensionId === extensionId ||
+          (contribution.offered === true && point.id.startsWith(`${contribution.extensionId}/`)),
+      );
     };
   return {
     descriptors: registry.descriptors,
@@ -140,6 +145,12 @@ export const forExtension = (
     watch: (point) => EffectStream.map(registry.watch(point), readable(point)),
     contribute: (point, contribution) =>
       Effect.gen(function* () {
+        if (contribution.offered === true && !point.id.startsWith(`${extensionId}/`)) {
+          return yield* new ExtensionPoint.ContributionRefused({
+            point: point.id,
+            reason: `only the extension that defines ${point.id} may offer on it`,
+          });
+        }
         const descriptor = frozenCopy(
           Object.hasOwn(owned, point.id)
             ? { ...contribution.descriptor, extensionId }

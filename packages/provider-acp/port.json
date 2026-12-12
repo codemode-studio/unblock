@@ -1,0 +1,210 @@
+{
+  "upstream": {
+    "name": "T3 Code",
+    "url": "https://github.com/pingdotgg/t3code",
+    "notice": "Copyright (c) 2026 T3 Tools Inc. MIT License",
+    "license": "LICENSE-T3CODE",
+    "clone": "refs/src/t3code"
+  },
+  "specifiers": {
+    "@t3tools/contracts": "@unblock/orchestration-contracts",
+    "@t3tools/shared": "@unblock/orchestration-shared",
+    "@t3tools/provider-core": "@unblock/provider-core",
+    "effect-acp": "@unblock/effect-acp",
+    "@t3tools/provider-acp": "@unblock/provider-acp",
+    "@t3tools/provider-testing": "@unblock/provider-testing"
+  },
+  "renames": [
+    {
+      "from": "@t3tools/provider-(acp-registry|acp|testing)\\b",
+      "to": "@unblock/provider-$1"
+    },
+    {
+      "from": "(?<![A-Za-z0-9])([Aa]) (?=[\"'`(]?[tT]3(?:[- ]?[cC]ode)?(?![A-Za-z0-9]))",
+      "to": "$1n "
+    },
+    {
+      "from": "@t3tools/contracts\\b",
+      "to": "@unblock/orchestration-contracts"
+    },
+    {
+      "from": "@t3tools/shared\\b",
+      "to": "@unblock/orchestration-shared"
+    },
+    {
+      "from": "@t3tools/provider-core\\b",
+      "to": "@unblock/provider-core"
+    },
+    {
+      "from": "\\bt3(\\\\?\\.)codes\\b",
+      "to": "unblock$1invalid"
+    },
+    {
+      "from": "T3[- ]Code",
+      "to": "Unblock"
+    },
+    {
+      "from": "T3[-_]code",
+      "to": "Unblock"
+    },
+    {
+      "from": "(?<![A-Za-z0-9])t3\\[-_ ?\\]\\??code",
+      "to": "un(?:block)?"
+    },
+    {
+      "from": "(?<![A-Za-z0-9])t3[-_]code",
+      "to": "un"
+    },
+    {
+      "from": "(?<![A-Za-z0-9])T3Tools(?=/)",
+      "to": "Unblock"
+    },
+    {
+      "from": "(?<![A-Za-z0-9@])t3tools(?=/)",
+      "to": "unblock"
+    },
+    {
+      "from": "T3Code",
+      "to": "Unblock"
+    },
+    {
+      "from": "(?<![A-Za-z0-9])t3Code",
+      "to": "unblock"
+    },
+    {
+      "from": "(?<=refs/)t3code|(?<![A-Za-z0-9/])t3code(?=\\)?/|\\(\\?:\\[-/\\])",
+      "to": "un"
+    },
+    {
+      "from": "(?<!pingdotgg/)t3code",
+      "to": "unblock"
+    },
+    {
+      "from": "(?<![A-Za-z0-9])T3CODE_|(?<![A-Za-z0-9])T3_CODE_|(?<![A-Za-z0-9])T3_",
+      "to": "UNBLOCK_"
+    },
+    {
+      "from": "(?<![A-Za-z0-9])t3(?=[A-Z])",
+      "to": "unblock"
+    },
+    {
+      "from": "(?<=[a-z])T3(?![a-z0-9])",
+      "to": "Unblock"
+    },
+    {
+      "from": "(?<![A-Za-z0-9])T3(?=[A-Z][a-z])",
+      "to": "Unblock"
+    },
+    {
+      "from": "(?<![A-Za-z0-9_])T3(?! Tools)(?![A-Za-z0-9_])",
+      "to": "Unblock"
+    },
+    {
+      "from": "(?<![A-Za-z0-9])t3(?=\\\\?\\.json(?![A-Za-z0-9]))",
+      "to": "unblock"
+    },
+    {
+      "from": "(?<![A-Za-z0-9])t3(?![A-Za-z0-9])",
+      "to": "un"
+    }
+  ],
+  "files": [
+    {
+      "upstream": "packages/provider-acp/src/server/AcpSessionRuntime.ts",
+      "local": "src/server/AcpSessionRuntime.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "packages/provider-acp/src/server/adapter.test.ts",
+      "local": "src/server/adapter.test.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "packages/provider-acp/src/server/adapter.ts",
+      "local": "src/server/adapter.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282",
+      "patch": "The ACP agent's process environment carries the session's agent device variables (agentDeviceVariables), as the Claude adapter's does, so its shell acts as its thread; upstream applies them only for Claude."
+    },
+    {
+      "upstream": "packages/provider-acp/src/server/clientPolicy.test.ts",
+      "local": "src/server/clientPolicy.test.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "packages/provider-acp/src/server/clientPolicy.ts",
+      "local": "src/server/clientPolicy.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "packages/provider-acp/src/server/clientTerminals.test.ts",
+      "local": "src/server/clientTerminals.test.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282",
+      "patch": "Spell the mixed-case variables as unblock_, so they still fold to the renamed UNBLOCK_ names on case-insensitive Windows."
+    },
+    {
+      "upstream": "packages/provider-acp/src/server/clientTerminals.ts",
+      "local": "src/server/clientTerminals.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "packages/provider-acp/src/server/elicitationForm.test.ts",
+      "local": "src/server/elicitationForm.test.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "packages/provider-acp/src/server/elicitationForm.ts",
+      "local": "src/server/elicitationForm.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "packages/provider-acp/src/server/mcpOverAcpBridge.test.ts",
+      "local": "src/server/mcpOverAcpBridge.test.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "packages/provider-acp/src/server/mcpOverAcpBridge.ts",
+      "local": "src/server/mcpOverAcpBridge.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "packages/provider-acp/src/server/nativeLogging.test.ts",
+      "local": "src/server/nativeLogging.test.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "packages/provider-acp/src/server/nativeLogging.ts",
+      "local": "src/server/nativeLogging.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "packages/provider-acp/src/server/runtimeModel.test.ts",
+      "local": "src/server/runtimeModel.test.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "packages/provider-acp/src/server/runtimeModel.ts",
+      "local": "src/server/runtimeModel.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "packages/provider-acp/src/server/sessionConfig.test.ts",
+      "local": "src/server/sessionConfig.test.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "packages/provider-acp/src/server/sessionConfig.ts",
+      "local": "src/server/sessionConfig.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "packages/provider-acp/src/server/stderr.test.ts",
+      "local": "src/server/stderr.test.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "packages/provider-acp/src/server/stderr.ts",
+      "local": "src/server/stderr.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    }
+  ]
+}

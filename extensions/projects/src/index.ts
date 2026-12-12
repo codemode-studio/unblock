@@ -1,0 +1,399 @@
+import * as NodeChildProcess from "node:child_process";
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
+
+import {
+  ModelSelection,
+  OrchestrationProjectShell,
+  ProjectIconOverride,
+  ProjectId,
+  ProjectScript,
+  RepositoryIdentity,
+  ThreadEnvMode,
+  TrimmedNonEmptyString,
+} from "@unblock/orchestration-contracts";
+import { type Caller, fenced } from "@unblock/contracts/caller";
+import * as Folders from "@unblock/extension-git/Folders";
+import { Command, Extension, ExtensionPoint } from "@unblock/sdk";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+
+import * as Files from "./files.ts";
+import * as ProjectFile from "./projectFile.ts";
+import * as Store from "./Store.ts";
+
+const Folder = TrimmedNonEmptyString.annotate({ description: "An absolute path." });
+
+const List = Command.make("projects.list", {
+  title: "List projects",
+  description:
+    "The projects threads work in, pinned ones first; archived ones only with archived. threads.shell streams them and each change.",
+  access: "read",
+  expose: ["palette", "cli"],
+  input: Schema.Struct({ archived: Schema.optional(Schema.Boolean) }),
+  output: Schema.Struct({ projects: Schema.Array(OrchestrationProjectShell) }),
+});
+
+const Get = Command.make("projects.get", {
+  title: "Show a project",
+  description:
+    "A project with its repository identity, the repositories one folder down, and what its checked-in .un/project.json asks for. Unblock does not run those commands.",
+  access: "read",
+  expose: ["palette", "cli"],
+  input: Schema.Struct({ projectId: ProjectId }),
+  output: Schema.Struct({
+    project: OrchestrationProjectShell,
+    repository: Schema.NullOr(RepositoryIdentity),
+    repositories: Schema.Array(ProjectFile.Repository),
+    projectFile: Schema.NullOr(ProjectFile.ProjectFile),
+  }),
+});
+
+const Add = Command.make("projects.add", {
+  title: "Add a folder as a project",
+  description:
+    "Makes an existing folder a project, or answers with the project it already is. Threads started in it belong to it.",
+  access: "write",
+  expose: ["palette", "cli"],
+  input: Schema.Struct({ folder: Folder, title: Schema.optional(TrimmedNonEmptyString) }),
+  output: Schema.Struct({ project: OrchestrationProjectShell }),
+});
+
+const Create = Command.make("projects.create", {
+  title: "Create a project",
+  description:
+    "Makes a new folder, a Git repository in it with one empty commit, and a project of it. The folder must not exist yet, or be empty.",
+  access: "write",
+  expose: ["palette", "cli"],
+  input: Schema.Struct({ folder: Folder, title: Schema.optional(TrimmedNonEmptyString) }),
+  output: Schema.Struct({
+    project: OrchestrationProjectShell,
+    commitError: Schema.optional(Schema.String),
+  }),
+});
+
+const Update = Command.make("projects.update", {
+  title: "Change a project",
+  description:
+    "Changes a project's title, icon, default model, where new threads work (local folder or worktree), scripts, pin or archive. What is left out stays as it is.",
+  access: "write",
+  expose: ["palette", "cli"],
+  input: Schema.Struct({
+    projectId: ProjectId,
+    title: Schema.optionalKey(TrimmedNonEmptyString),
+    projectIcon: Schema.optionalKey(Schema.NullOr(ProjectIconOverride)),
+    defaultModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
+    defaultThreadEnvMode: Schema.optionalKey(Schema.NullOr(ThreadEnvMode)),
+    scripts: Schema.optionalKey(Schema.Array(ProjectScript)),
+    pinned: Schema.optionalKey(Schema.Boolean),
+    archived: Schema.optionalKey(Schema.Boolean),
+  }),
+  output: Schema.Struct({ project: OrchestrationProjectShell }),
+});
+
+const Remove = Command.make("projects.remove", {
+  title: "Remove a project",
+  description:
+    "Forgets a project that has no threads left. Its folder and files are never touched.",
+  access: "destructive",
+  expose: ["palette", "cli"],
+  input: Schema.Struct({ projectId: ProjectId }),
+  output: Schema.Struct({ removed: Schema.Boolean }),
+});
+
+const Cwd = TrimmedNonEmptyString.annotate({
+  description:
+    "A project's folder or a thread's worktree, or a folder inside one, as an absolute path.",
+});
+const RelativePath = Schema.NonEmptyString.check(Schema.isMaxLength(4096)).annotate({
+  description: "A path relative to cwd.",
+});
+const Entries = Schema.Struct({ entries: Schema.Array(Files.Entry), truncated: Schema.Boolean });
+
+const ListEntries = Command.make("projects.listEntries", {
+  title: "List a folder's files",
+  description: `The files and folders in cwd, or in directoryPath inside it, folders first, up to ${Files.LIST_MAX_ENTRIES}, each marked ignored when Git ignores it.`,
+  access: "write",
+  expose: ["palette", "cli", "agent"],
+  acceptsLinks: true,
+  input: Schema.Struct({ cwd: Cwd, directoryPath: Schema.optional(RelativePath) }),
+  output: Entries,
+});
+
+const SearchEntries = Command.make("projects.searchEntries", {
+  title: "Find files",
+  description: `The files and folders in cwd whose path best matches query, best first, at most limit (default 50, up to ${Files.SEARCH_MAX_LIMIT}). Files Git ignores are left out, and the first ${Files.INDEX_MAX_ENTRIES} entries are searched.`,
+  access: "write",
+  expose: ["palette", "cli", "agent"],
+  acceptsLinks: true,
+  input: Schema.Struct({
+    cwd: Cwd,
+    query: Schema.String.check(Schema.isMaxLength(256)),
+    limit: Schema.optional(
+      Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: Files.SEARCH_MAX_LIMIT })),
+    ),
+    kind: Schema.optional(Files.EntryKind),
+  }),
+  output: Entries,
+});
+
+const ReadFile = Command.make("projects.readFile", {
+  title: "Read a file",
+  description: `A file's text, its first ${Files.READ_MAX_BYTES / 1024 / 1024} MiB with truncated when it is longer; a binary file gives only its size, with binary true.`,
+  access: "write",
+  expose: ["palette", "cli", "agent"],
+  acceptsLinks: true,
+  input: Schema.Struct({ cwd: Cwd, relativePath: RelativePath }),
+  output: Schema.Struct({
+    relativePath: Schema.String,
+    byteLength: Schema.Number,
+    binary: Schema.Boolean,
+    truncated: Schema.Boolean,
+    contents: Schema.optional(Schema.String),
+  }),
+});
+
+const WriteFile = Command.make("projects.writeFile", {
+  title: "Write a file",
+  description: "Replaces a file's text, or makes the file and the folders on the way.",
+  access: "write",
+  expose: ["palette", "cli"],
+  input: Schema.Struct({ cwd: Cwd, relativePath: RelativePath, contents: Schema.String }),
+  output: Schema.Struct({ relativePath: Schema.String }),
+});
+
+const refuse = (reason: string) => Effect.fail(new Command.Failure({ reason }));
+
+const explain = (error: { readonly message: string }) =>
+  new Command.Failure({ reason: error.message });
+
+const store = Effect.gen(function* () {
+  const [first] = yield* ExtensionPoint.contributions(Store.point);
+  if (first === undefined) {
+    return yield* refuse(
+      "Projects are kept by the threads extension, which is not running. Turn it on, then try again.",
+    );
+  }
+  return first.implementation;
+});
+
+const shellOf = (projectId: ProjectId) =>
+  Effect.gen(function* () {
+    const project = yield* (yield* store).get(projectId).pipe(Effect.mapError(explain));
+    return project ?? (yield* refuse(`There is no project ${projectId}.`));
+  });
+
+/** The folder as one real, absolute directory, so every spelling of it is one project. */
+const realFolder = (folder: string) =>
+  NodePath.isAbsolute(folder)
+    ? Effect.promise(() =>
+        NodeFS.promises.realpath(folder).then(
+          async (real) => ((await NodeFS.promises.stat(real)).isDirectory() ? real : "file"),
+          () => null,
+        ),
+      ).pipe(
+        Effect.flatMap((real) =>
+          real === null
+            ? refuse(`There is no folder at ${folder}.`)
+            : real === "file"
+              ? refuse(`${folder} is a file, not a folder.`)
+              : Effect.succeed(real),
+        ),
+      )
+    : refuse(`Give the folder as an absolute path, not ${folder}.`);
+
+const git = (cwd: string, args: ReadonlyArray<string>) =>
+  Effect.promise(
+    () =>
+      new Promise<string | null>((resolve) => {
+        NodeChildProcess.execFile("git", args, { cwd }, (error, _stdout, stderr) =>
+          resolve(error === null ? null : stderr.trim() || error.message),
+        );
+      }),
+  );
+
+/** Makes `folder`, or takes it when it is an empty folder, under a parent that exists. */
+const newFolder = (folder: string) =>
+  Effect.gen(function* () {
+    if (!NodePath.isAbsolute(folder)) {
+      return yield* refuse(`Give the folder as an absolute path, not ${folder}.`);
+    }
+    const parent = yield* realFolder(NodePath.dirname(NodePath.resolve(folder)));
+    const target = NodePath.join(parent, NodePath.basename(NodePath.resolve(folder)));
+    const made = yield* Effect.promise(() =>
+      NodeFS.promises.mkdir(target).then(
+        () => "made" as const,
+        async (error: NodeJS.ErrnoException) => {
+          if (error.code !== "EEXIST") return error.message;
+          const stat = await NodeFS.promises.lstat(target);
+          if (!stat.isDirectory()) return `${folder} already exists and is not a folder.`;
+          return (await NodeFS.promises.readdir(target)).length === 0
+            ? ("empty" as const)
+            : `${folder} already exists and is not empty. Add it with projects.add instead.`;
+        },
+      ),
+    );
+    return made === "made" || made === "empty" ? target : yield* refuse(made);
+  });
+
+const heldMessage = (caller: Caller, cwd: string, use: Folders.Use) =>
+  caller.thread !== undefined
+    ? `A thread's agent ${use === "read" ? "reads" : "changes"} files only in its own thread's folder, and ${cwd} is not in it.`
+    : caller.origin !== undefined
+      ? `Work from ${caller.origin.label}'s link ${use === "read" ? "reads" : "changes"} files only in the folders of the threads it started, and ${cwd} is not one.`
+      : `${cwd} is not a project folder or a thread's worktree. Add it with projects.add first.`;
+
+const readsGitFolders = (caller: Caller) => caller.thread === undefined && !fenced(caller);
+
+/** Refuses `path` inside a `.git` folder for writing, and for reading to those who may not. */
+const outsideGitFolder = (path: string, caller: Caller, use: Folders.Use) =>
+  Effect.gen(function* () {
+    if (use === "read" && readsGitFolders(caller)) return;
+    if (yield* Files.inGitFolder(path)) {
+      return yield* refuse(
+        use === "write"
+          ? `${path} is inside a repository's .git folder, which Unblock never changes.`
+          : `${path} is inside a repository's .git folder, which a thread's agent and a link below full access do not read.`,
+      );
+    }
+  });
+
+/** `cwd` as a real folder the caller may `use`, by the rule git commands follow. */
+const rootFor = (cwd: string, caller: Caller, use: Folders.Use) =>
+  Effect.gen(function* () {
+    const real = yield* realFolder(cwd);
+    yield* outsideGitFolder(real, caller, use);
+    const reached = yield* Folders.reachable(caller, [(yield* store).folders], use);
+    if (reached !== "any" && !reached.some((folder) => Folders.isWithin(real, folder))) {
+      return yield* refuse(heldMessage(caller, cwd, use));
+    }
+    return real;
+  });
+
+const inside = (root: string, relativePath: string) =>
+  Files.inside(root, relativePath).pipe(Effect.mapError(explain));
+
+const relativeTo = (root: string, path: string) =>
+  NodePath.relative(root, path).split(NodePath.sep).join("/");
+
+const named = (projectId: ProjectId, title: string | undefined) =>
+  title === undefined
+    ? Effect.void
+    : Effect.flatMap(store, (projects) =>
+        projects.update(projectId, { title }).pipe(Effect.mapError(explain)),
+      );
+
+export default Extension.make({
+  activate: Effect.gen(function* () {
+    const indexes = yield* Files.makeIndexes;
+    yield* Command.handle(List, ({ archived = false }) =>
+      Effect.gen(function* () {
+        const all = yield* (yield* store).list.pipe(Effect.mapError(explain));
+        const shown = all.filter((project) => (project.archivedAt != null) === archived);
+        return {
+          projects: shown.toSorted(
+            (a, b) => (a.pinnedAt == null ? 1 : 0) - (b.pinnedAt == null ? 1 : 0),
+          ),
+        };
+      }),
+    );
+
+    yield* Command.handle(Get, ({ projectId }) =>
+      Effect.gen(function* () {
+        const project = yield* shellOf(projectId);
+        const root = project.workspaceRoot;
+        const [repository, projectFile] = yield* Effect.all(
+          [(yield* store).identity(root), ProjectFile.read(root)],
+          { concurrency: "unbounded" },
+        );
+        const repositories = yield* ProjectFile.repositoriesIn(
+          root,
+          projectFile?.ignoreRepositories ?? [],
+        );
+        return { project, repository, repositories, projectFile };
+      }),
+    );
+
+    yield* Command.handle(Add, ({ folder, title }) =>
+      Effect.gen(function* () {
+        const real = yield* realFolder(folder);
+        const projectId = yield* (yield* store).add(real).pipe(Effect.mapError(explain));
+        yield* named(projectId, title);
+        return { project: yield* shellOf(projectId) };
+      }),
+    );
+
+    yield* Command.handle(Create, ({ folder, title }) =>
+      Effect.gen(function* () {
+        const target = yield* newFolder(folder);
+        const initError = yield* git(target, ["init", "-q"]);
+        if (initError !== null) {
+          return yield* refuse(`Git could not make a repository in ${target}: ${initError}`);
+        }
+        const commitError = yield* git(target, [
+          "commit",
+          "-q",
+          "--allow-empty",
+          "-m",
+          "Initial commit",
+        ]);
+        const projectId = yield* (yield* store).add(target).pipe(Effect.mapError(explain));
+        yield* named(projectId, title);
+        return {
+          project: yield* shellOf(projectId),
+          ...(commitError === null ? {} : { commitError }),
+        };
+      }),
+    );
+
+    yield* Command.handle(Update, ({ projectId, ...changes }) =>
+      Effect.gen(function* () {
+        yield* (yield* store).update(projectId, changes).pipe(Effect.mapError(explain));
+        return { project: yield* shellOf(projectId) };
+      }),
+    );
+
+    yield* Command.handle(Remove, ({ projectId }) =>
+      Effect.gen(function* () {
+        yield* shellOf(projectId);
+        yield* (yield* store).remove(projectId).pipe(Effect.mapError(explain));
+        return { removed: true };
+      }),
+    );
+    yield* Command.handle(ListEntries, ({ cwd, directoryPath }, caller) =>
+      Effect.gen(function* () {
+        const root = yield* rootFor(cwd, caller, "read");
+        const folder = directoryPath === undefined ? root : yield* inside(root, directoryPath);
+        yield* outsideGitFolder(folder, caller, "read");
+        return yield* Files.list(root, folder);
+      }),
+    );
+
+    yield* Command.handle(SearchEntries, ({ cwd, query, limit = 50, kind }, caller) =>
+      Effect.gen(function* () {
+        const root = yield* rootFor(cwd, caller, "read");
+        return yield* indexes.search({ root, query, limit, kind });
+      }),
+    );
+
+    yield* Command.handle(ReadFile, ({ cwd, relativePath }, caller) =>
+      Effect.gen(function* () {
+        const root = yield* rootFor(cwd, caller, "read");
+        const path = yield* inside(root, relativePath);
+        yield* outsideGitFolder(path, caller, "read");
+        const read = yield* Files.read(path).pipe(Effect.mapError(explain));
+        return { relativePath: relativeTo(root, path), ...read };
+      }),
+    );
+
+    yield* Command.handle(WriteFile, ({ cwd, relativePath, contents }, caller) =>
+      Effect.gen(function* () {
+        const root = yield* rootFor(cwd, caller, "write");
+        const path = yield* inside(root, relativePath);
+        yield* outsideGitFolder(path, caller, "write");
+        yield* Files.write(path, contents).pipe(Effect.mapError(explain));
+        return { relativePath: relativeTo(root, path) };
+      }),
+    );
+  }),
+});

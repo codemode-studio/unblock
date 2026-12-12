@@ -17,6 +17,7 @@ import { WebSocket } from "ws";
 
 import { socketPaths } from "../src/paths.ts";
 import "./fakeClaude.ts";
+import "./fakeCodex.ts";
 import "./fakeTailscale.ts";
 import { connect } from "./httpMcp.ts";
 import { relay } from "./relay.ts";

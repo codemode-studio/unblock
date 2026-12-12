@@ -13,6 +13,7 @@
     "@effect/platform-node": "catalog:",
     "@unblock/orchestration-contracts": "workspace:*",
     "@unblock/orchestration-shared": "workspace:*",
+    "@unblock/provider-core": "workspace:*",
     "effect": "catalog:"
   },
   "devDependencies": {

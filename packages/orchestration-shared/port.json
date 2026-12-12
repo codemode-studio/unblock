@@ -148,6 +148,11 @@
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
+      "upstream": "packages/shared/src/PtyAdapter.ts",
+      "local": "src/PtyAdapter.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
       "upstream": "packages/shared/src/Quiescence.ts",
       "local": "src/Quiescence.ts",
       "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
@@ -236,6 +241,16 @@
       "upstream": "packages/shared/src/cliArgs.ts",
       "local": "src/cliArgs.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+    },
+    {
+      "upstream": "packages/shared/src/cliRelease.test.ts",
+      "local": "src/cliRelease.test.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "packages/shared/src/cliRelease.ts",
+      "local": "src/cliRelease.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
       "upstream": "packages/shared/src/cloneUrl.test.ts",
@@ -328,6 +343,11 @@
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
+      "upstream": "packages/shared/src/diffCutLines.ts",
+      "local": "src/diffCutLines.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
       "upstream": "packages/shared/src/fileLinks.test.ts",
       "local": "src/fileLinks.test.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
@@ -345,6 +365,11 @@
     {
       "upstream": "packages/shared/src/filePreview.ts",
       "local": "src/filePreview.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "packages/shared/src/generatedImageMarkdown.ts",
+      "local": "src/generatedImageMarkdown.ts",
       "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
@@ -366,6 +391,16 @@
       "upstream": "packages/shared/src/gitPatchPath.ts",
       "local": "src/gitPatchPath.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+    },
+    {
+      "upstream": "packages/shared/src/grepOutput.test.ts",
+      "local": "src/grepOutput.test.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "packages/shared/src/grepOutput.ts",
+      "local": "src/grepOutput.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
       "upstream": "packages/shared/src/hostClassification.test.ts",
@@ -528,6 +563,16 @@
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
+      "upstream": "packages/shared/src/mcpResponsePayloads.test.ts",
+      "local": "src/mcpResponsePayloads.test.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "packages/shared/src/mcpResponsePayloads.ts",
+      "local": "src/mcpResponsePayloads.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
       "upstream": "packages/shared/src/mediaPreview.ts",
       "local": "src/mediaPreview.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
@@ -541,6 +586,16 @@
       "upstream": "packages/shared/src/model.ts",
       "local": "src/model.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+    },
+    {
+      "upstream": "packages/shared/src/nodeRuntime.test.ts",
+      "local": "src/nodeRuntime.test.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "packages/shared/src/nodeRuntime.ts",
+      "local": "src/nodeRuntime.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
       "upstream": "packages/shared/src/nodeSqliteClient.test.ts",
@@ -920,6 +975,11 @@
       "upstream": "packages/shared/src/video.ts",
       "local": "src/video.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+    },
+    {
+      "upstream": "packages/shared/src/windowsSystem.ts",
+      "local": "src/windowsSystem.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     }
   ]
 }

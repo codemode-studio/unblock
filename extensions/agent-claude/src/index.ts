@@ -1,6 +1,6 @@
 import * as Provider from "@unblock/extension-threads/Provider";
 import type { ClaudeSettings } from "@unblock/orchestration-contracts";
-import { Command, Extension, ExtensionPoint, Setting } from "@unblock/sdk";
+import { Command, Extension, ExtensionPoint, Extensions, Setting } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
@@ -51,6 +51,7 @@ export default Extension.make({
     const outer = yield* Effect.scope;
     const lock = yield* Semaphore.make(1);
     let current: { readonly key: string; readonly scope: Scope.Closeable } | undefined;
+    const usage = Provider.reportedUsageLimits();
 
     const chosen = Effect.map(
       Effect.all({
@@ -70,8 +71,9 @@ export default Extension.make({
         yield* ExtensionPoint.contribute(Provider.point, {
           descriptor,
           implementation: {
-            adapter: adapterFor(settings),
+            adapter: adapterFor(settings, usage.onUsageLimits),
             textGeneration: textGenerationFor(settings),
+            usageLimits: usage.usageLimits,
           },
         }).pipe(Scope.provide(scope));
         return descriptor;
@@ -85,7 +87,8 @@ export default Extension.make({
       descriptorFor({ version: null, reason: "Checking whether Claude Code can run." }),
       yield* chosen,
     );
-    yield* refresh.pipe(Effect.ignore, Effect.forkScoped);
+    const { started } = yield* Extensions.Extensions;
+    yield* Effect.andThen(started, refresh).pipe(Effect.ignore, Effect.forkScoped);
     yield* Command.handle(Refresh, () =>
       refresh.pipe(Effect.mapError((cause) => new Command.Failure({ reason: cause.message }))),
     );

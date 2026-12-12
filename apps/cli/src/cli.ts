@@ -285,6 +285,28 @@ const mcpCommand = Command.make("mcp", {
   ),
 );
 
+const acpMcp = (command: "acp-mcp-bridge" | "acp-mcp-call", args: ReadonlyArray<string>) =>
+  Effect.promise(async () => {
+    const { runAcpMcpCliFastPath } = await import("@unblock/orchestration/mcp/AcpMcpStdioBridge");
+    await runAcpMcpCliFastPath(command, args);
+  });
+
+/** The credential stays in the environment, never on the command line. */
+const acpMcpBridgeCommand = Command.make("acp-mcp-bridge").pipe(
+  Command.withDescription("Bridge a thread's MCP endpoint to stdio for an ACP agent."),
+  Command.unlisted,
+  Command.withHandler(() => acpMcp("acp-mcp-bridge", [])),
+);
+
+const acpMcpCallCommand = Command.make("acp-mcp-call", {
+  tool: Argument.String("tool"),
+  argumentsJson: Argument.String("arguments-json"),
+}).pipe(
+  Command.withDescription("Call one of a thread's MCP tools from an ACP agent's terminal."),
+  Command.unlisted,
+  Command.withHandler(({ tool, argumentsJson }) => acpMcp("acp-mcp-call", [tool, argumentsJson])),
+);
+
 const extCommand = Command.make("ext").pipe(
   Command.withDescription("Inspect extensions."),
   Command.withSubcommands([extListCommand]),
@@ -958,6 +980,8 @@ const cli = Command.make("un").pipe(
     linkCommand,
     linksCommand,
     unlinkCommand,
+    acpMcpBridgeCommand,
+    acpMcpCallCommand,
   ]),
 );
 

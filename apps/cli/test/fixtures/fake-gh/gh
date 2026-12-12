@@ -1,0 +1,40 @@
+#!/bin/sh
+refuse() {
+  if [ -n "$FAKE_GH_LOG" ]; then printf '%s: %s\n' "${UNBLOCK_HOME:-no home}" "$*" >> "$FAKE_GH_LOG/forbidden.log"; fi
+  if [ -n "$state" ]; then printf '%s\n' "$*" >> "$state/forbidden.log"; fi
+  echo "fake gh: refused" >&2
+  exit 1
+}
+
+if [ -z "$UNBLOCK_HOME" ]; then state=""; refuse "$@"; fi
+state="$UNBLOCK_HOME/fake-gh"
+mkdir -p "$state"
+printf '%s\n' "$*" >> "$state/calls.log"
+
+valid() {
+  case "$1" in "" | *[!A-Za-z0-9._:-]*) return 1 ;; esac
+  return 0
+}
+
+case "$#:$1 $2 $3 $4" in
+  "4:auth status --json hosts")
+    if [ ! -f "$state/status.json" ]; then
+      echo "You are not logged into any GitHub hosts. To log in, run: gh auth login" >&2
+      exit 1
+    fi
+    cat "$state/status.json"
+    ;;
+  "5:config get user --host")
+    valid "$5" || refuse "$@"
+    if [ -f "$state/users/$5" ]; then cat "$state/users/$5"; fi
+    ;;
+  "6:auth token --hostname "*)
+    [ "$5" = "--user" ] && valid "$4" && valid "$6" || refuse "$@"
+    if [ ! -f "$state/tokens/$4/$6" ]; then
+      echo "no oauth token found for $4 account $6" >&2
+      exit 1
+    fi
+    cat "$state/tokens/$4/$6"
+    ;;
+  *) refuse "$@" ;;
+esac

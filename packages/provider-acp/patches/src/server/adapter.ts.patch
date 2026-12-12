@@ -1,0 +1,10 @@
+--- a/src/server/adapter.ts
++++ b/src/server/adapter.ts
+@@ -1376,6 +1376,7 @@ export function acpMcpContext(
+     authorization: session.authorizationHeader,
+     ...(bridgeToolExposure === undefined ? {} : { bridgeToolExposure }),
+     processEnvironment: {
++      ...McpProviderSession.agentDeviceVariables(session),
+       // The thread id every process the agent starts inherits, so a tool run
+       // from its shell can find its Unblock thread. Claude and Codex sessions set
+       // the same variable (PortScanner.AGENT_THREAD_ENV; a string literal here

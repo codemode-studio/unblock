@@ -8,9 +8,14 @@
   },
   "specifiers": {
     "@t3tools/contracts": "@unblock/orchestration-contracts",
-    "@t3tools/shared": "@unblock/orchestration-shared"
+    "@t3tools/shared": "@unblock/orchestration-shared",
+    "@t3tools/provider-core": "@unblock/provider-core"
   },
   "renames": [
+    {
+      "from": "@t3tools/provider-(acp-registry|acp|testing)\\b",
+      "to": "@unblock/provider-$1"
+    },
     {
       "from": "(?<![A-Za-z0-9])([Aa]) (?=[\"'`(]?[tT]3(?:[- ]?[cC]ode)?(?![A-Za-z0-9]))",
       "to": "$1n "
@@ -101,6 +106,11 @@
     }
   ],
   "files": [
+    {
+      "upstream": "packages/provider-testing/src/TestProviderHost.ts",
+      "local": "src/TestProviderHost.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
     {
       "upstream": "packages/provider-testing/src/replayGate.ts",
       "local": "src/replayGate.ts",

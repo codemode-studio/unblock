@@ -1,3 +1,4 @@
+import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
@@ -105,6 +106,7 @@ export default Extension.make({
         );
       }),
     );
+    const usage = Provider.reportedUsageLimits();
     let offered: Scope.Closeable | undefined;
     const offer = (unavailable?: string, textGeneration = true, switchesModeInSession = true) =>
       Effect.gen(function* () {
@@ -121,9 +123,15 @@ export default Extension.make({
             ...(unavailable === undefined ? {} : { reason: unavailable }),
             supportedRuntimeModes: ["approval-required", "auto-accept-edits", "full-access"],
             textGeneration,
+            auth: {
+              status: "authenticated",
+              label: "Scripted account",
+              email: "scripted@example.invalid",
+            },
           },
           implementation: {
             adapter: provider.adapter,
+            usageLimits: usage.usageLimits,
             textGeneration: Effect.succeed({
               ...writer,
               generateThreadTitle: (input: OrchestrationRuntime.TitleInput) =>
@@ -151,6 +159,21 @@ export default Extension.make({
       ),
       ({ unavailable, textGeneration, switchesModeInSession }) =>
         offer(unavailable, textGeneration, switchesModeInSession).pipe(Effect.as({})),
+    );
+    yield* Command.handle(
+      command(
+        "report-usage",
+        Schema.Struct({ usedPercent: Schema.Number, complete: Schema.optional(Schema.Boolean) }),
+        Schema.Struct({}),
+      ),
+      ({ usedPercent, complete }) =>
+        usage
+          .onUsageLimits({
+            checkedAt: new Date(0).toISOString(),
+            windows: [{ id: "session", kind: "session", label: "Session", usedPercent }],
+            ...(complete === undefined ? {} : { complete }),
+          })
+          .pipe(Effect.as({})),
     );
     yield* Command.handle(
       command("hold-titles", Schema.Struct({ held: Schema.Boolean }), Schema.Struct({})),
@@ -205,6 +228,15 @@ export default Extension.make({
           instructions: Schema.String,
           mcp: Schema.optional(Schema.Struct({ url: Schema.String, authorization: Schema.String })),
           environment: Schema.Record(Schema.String, Schema.String),
+          attachments: Schema.Array(
+            Schema.Struct({
+              type: Schema.String,
+              name: Schema.String,
+              mimeType: Schema.String,
+              sizeBytes: Schema.Number,
+              sha256: Schema.NullOr(Schema.String),
+            }),
+          ),
         }),
       ),
       () =>
@@ -223,6 +255,21 @@ export default Extension.make({
               ? {}
               : { mcp: { url: turn.mcp.endpoint, authorization: turn.mcp.authorizationHeader } }),
             environment: { ...turn.mcp?.agentDeviceEnvironment },
+            attachments: turn.input.message.attachments.map((attachment, index) => {
+              const path = turn.attachmentPaths[index] ?? null;
+              return {
+                type: attachment.type,
+                name: attachment.name,
+                mimeType: attachment.mimeType,
+                sizeBytes: attachment.sizeBytes,
+                sha256:
+                  path === null || !NodeFS.existsSync(path)
+                    ? null
+                    : NodeCrypto.createHash("sha256")
+                        .update(NodeFS.readFileSync(path))
+                        .digest("hex"),
+              };
+            }),
           };
         }),
     );

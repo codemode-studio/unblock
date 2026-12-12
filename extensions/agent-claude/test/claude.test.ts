@@ -90,7 +90,24 @@ describe("the availability probe", () => {
       const probed = yield* probeOn(fakePath(`echo "libc not found" >&2; exit 127`));
       assert.deepStrictEqual(probed, {
         version: null,
+        installed: true,
         reason: "claude --version failed with exit code 127: libc not found",
+      });
+    }),
+  );
+
+  it.effect("names the account claude is signed in with", () =>
+    Effect.gen(function* () {
+      const probed = yield* probeOn(
+        fakePath(`case "$1" in
+  --version) echo "2.1.337 (Claude Code)" ;;
+  auth) echo '{"loggedIn": true, "email": "me@monodrive.invalid", "subscriptionType": "max"}' ;;
+esac`),
+      );
+      assert.deepStrictEqual(probed, {
+        version: "2.1.337",
+        installed: true,
+        auth: { status: "authenticated", label: "Claude Max", email: "me@monodrive.invalid" },
       });
     }),
   );
@@ -105,6 +122,8 @@ esac`),
       );
       assert.deepStrictEqual(probed, {
         version: "2.1.337",
+        installed: true,
+        auth: { status: "unauthenticated" },
         reason:
           "Claude Code is not signed in. Run `claude auth login` in a terminal, then agent-claude.refresh.",
       });

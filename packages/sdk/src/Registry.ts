@@ -23,7 +23,8 @@ export class Registry extends Context.Service<
     ) => Effect.Effect<ReadonlyArray<Listed<Descriptor>>>;
     /**
      * The contributions whose implementations the reader may call: every one
-     * to a point it defines, its own to any other, and none to the kernel's.
+     * to a point it defines, its own to any other, the one a point's owner
+     * offered on it, and none to the kernel's.
      */
     readonly contributions: <Descriptor, Implementation>(
       point: ExtensionPoint<Descriptor, Implementation>,

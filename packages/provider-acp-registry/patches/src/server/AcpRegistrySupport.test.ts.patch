@@ -1,0 +1,20 @@
+--- a/src/server/AcpRegistrySupport.test.ts
++++ b/src/server/AcpRegistrySupport.test.ts
+@@ -773,7 +773,7 @@ describe("AcpRegistrySupport", () => {
+                 request,
+                 request.url === registryUrl
+                   ? new Response(makeRegistry(agent))
+-                  : new Response(archive),
++                  : new Response(new Uint8Array(archive)),
+               ),
+             ),
+           ),
+@@ -842,7 +842,7 @@ describe("AcpRegistrySupport", () => {
+                   request,
+                   request.url === registryUrl
+                     ? new Response(makeRegistry(agent))
+-                    : new Response(archive),
++                    : new Response(new Uint8Array(archive)),
+                 ),
+               ),
+             ),
