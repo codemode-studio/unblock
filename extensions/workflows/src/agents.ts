@@ -44,7 +44,6 @@ const ENDINGS: Record<string, AgentResult["ending"]> = {
   failed: "failed",
   rolled_back: "failed",
   interrupted: "stopped",
-  cancelled: "stopped",
 };
 const WAIT_SECONDS = 300;
 
@@ -58,8 +57,7 @@ export interface Options {
 const messageIdOf = (key: string) =>
   `workflow.${NodeCrypto.createHash("sha256").update(key).digest("hex").slice(0, 48)}`;
 
-/** Agent steps as threads, through the same commands a person's thread goes through. */
-export const make = Effect.fnUntraced(function* (options: Options) {
+export const migration = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   yield* sql`
     CREATE TABLE IF NOT EXISTS workflow_agent_threads (
@@ -67,6 +65,26 @@ export const make = Effect.fnUntraced(function* (options: Options) {
       thread_id TEXT NOT NULL
     )
   `;
+  yield* sql`
+    CREATE TABLE IF NOT EXISTS workflow_agent_turns (
+      turn_id TEXT PRIMARY KEY,
+      run_id TEXT NOT NULL,
+      key TEXT NOT NULL,
+      text TEXT NOT NULL,
+      output_schema_json TEXT
+    )
+  `;
+});
+
+const Turn = Schema.Struct({
+  run_id: Schema.String,
+  key: Schema.String,
+  text: Schema.String,
+  output_schema_json: Schema.NullOr(Schema.String),
+});
+
+export const make = Effect.fnUntraced(function* (options: Options) {
+  const sql = yield* SqlClient.SqlClient;
 
   const call = <S extends Schema.Top>(
     level: AccessLevel,
@@ -136,11 +154,18 @@ export const make = Effect.fnUntraced(function* (options: Options) {
           },
           Sent,
         );
+        yield* sql`
+          INSERT INTO workflow_agent_turns (turn_id, run_id, key, text, output_schema_json)
+          VALUES (${sent.runId}, ${input.origin.runId}, ${input.key}, ${input.prompt},
+            ${input.outputSchema === undefined ? null : JSON.stringify(input.outputSchema)})
+          ON CONFLICT (turn_id) DO NOTHING
+        `.pipe(Effect.orDie);
         return { threadId: existing, turnId: sent.runId };
       }),
     result: (turn) =>
       Effect.gen(function* () {
         const level = "read-only";
+        let current = turn.turnId;
         let after: number | undefined;
         while (true) {
           const waited = yield* call(
@@ -161,18 +186,30 @@ export const make = Effect.fnUntraced(function* (options: Options) {
             { threadId: turn.threadId, limit: 50, runLimit: 50, maxCharsPerItem: 20_000 },
             Read,
           );
-          const run = read.recentRuns.find((each) => each.runId === turn.turnId);
-          const ending = run === undefined ? undefined : ENDINGS[run.status];
+          const run = read.recentRuns.find((each) => each.runId === current);
+          if (run?.status === "cancelled") {
+            const again = yield* sendAgain(turn, current);
+            if (again !== undefined) {
+              current = again;
+              continue;
+            }
+          }
+          const ending =
+            run === undefined
+              ? undefined
+              : run.status === "cancelled"
+                ? "stopped"
+                : ENDINGS[run.status];
           if (ending === undefined || run === undefined) continue;
           const reply =
             read.items.findLast(
-              (item) => item.runId === turn.turnId && item.type === "assistant_message",
+              (item) => item.runId === current && item.type === "assistant_message",
             )?.text ?? "";
           return {
             ending,
             detail: run.status,
             reply,
-            ...(waited.runId !== turn.turnId || waited.output === undefined
+            ...(waited.runId !== current || waited.output === undefined
               ? {}
               : { output: waited.output }),
           };
@@ -192,6 +229,36 @@ export const make = Effect.fnUntraced(function* (options: Options) {
         (result) => (result.status === "no_active_run" ? "ended" : "stopped"),
       ),
   });
+
+  function sendAgain(
+    turn: { readonly threadId: string; readonly turnId: string },
+    cancelled: string,
+  ) {
+    return Effect.gen(function* () {
+      const rows = yield* sql`
+        SELECT run_id, key, text, output_schema_json FROM workflow_agent_turns
+        WHERE turn_id = ${turn.turnId}
+      `.pipe(Effect.orDie);
+      const found = Schema.decodeUnknownOption(Turn)(rows[0]);
+      if (found._tag === "None") return undefined;
+      const sent = yield* call(
+        yield* levelOf(found.value.run_id),
+        "threads.send",
+        {
+          threadId: turn.threadId,
+          text: found.value.text,
+          mode: "auto",
+          messageId: messageIdOf(`${found.value.key}:after:${cancelled}`),
+          ...(found.value.output_schema_json === null
+            ? {}
+            : { outputSchema: JSON.parse(found.value.output_schema_json) }),
+        },
+        Sent,
+      );
+      yield* Effect.logDebug("Sent a workflow's agent step again after its turn was cancelled");
+      return sent.runId;
+    });
+  }
 
   function newThread(level: AccessLevel, input: Parameters<WorkflowAgents["Service"]["start"]>[0]) {
     return Effect.gen(function* () {

@@ -59,6 +59,7 @@ const migrations = Migrator.fromRecord({
   "123_WorkflowRunTagIndex": Migration123,
   "125_WorkflowRunReferenceLookup": Migration125,
   "131_WorkflowRunResultPreviews": Migration131,
+  "900_UnblockAgentSteps": Agents.migration,
 });
 
 const primitivesOf = (
@@ -272,8 +273,9 @@ export const make = Effect.fnUntraced(function* (options: Options) {
       );
     });
 
-  const withEngine = <A, E>(use: (workflows: Workflows.Workflows["Service"]) => Effect.Effect<A, E>) =>
-    using(true, use, Effect.die(new Error("The workflow engine did not start.")));
+  const withEngine = <A, E>(
+    use: (workflows: Workflows.Workflows["Service"]) => Effect.Effect<A, E>,
+  ) => using(true, use, Effect.die(new Error("The workflow engine did not start.")));
 
   const reading = <A, E>(use: (workflows: Workflows.Workflows["Service"]) => Effect.Effect<A, E>) =>
     using(

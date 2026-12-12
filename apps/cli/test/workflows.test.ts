@@ -387,6 +387,57 @@ describe("workflows", () => {
   });
 
   it(
+    "goes on with an agent step on the same thread after un stop, and pauses at a person's Stop",
+    { timeout: 180_000 },
+    async () => {
+      const { runId, threadId } = await run(
+        Effect.gen(function* () {
+          const folder = repository(NodePath.join(home, "bot-box"));
+          const { project } = yield* invoke<{ project: { id: string } }>("projects.add", {
+            folder,
+          });
+          const runId = yield* start("agent", { project: project.id });
+          yield* invoke("scripted.next-turn", {});
+          const [step] = (yield* get(runId)).steps;
+          return { runId, threadId: step?.threadId ?? "" };
+        }),
+      );
+      await stopKernel();
+      await startKernel();
+      const result = await run(
+        Effect.gen(function* () {
+          yield* ready;
+          const turn = yield* invoke<{ turn: number; text: string; runId: string }>(
+            "scripted.next-turn",
+            {},
+          );
+          yield* invoke("scripted.text", {
+            turn: turn.turn,
+            itemId: "answer",
+            text: "Reviewed after a restart.",
+            completed: true,
+          });
+          yield* invoke("scripted.complete", { turn: turn.turn });
+          const done = yield* untilRun(runId, (each) => each.status === "completed");
+          const steps = (yield* get(runId)).steps;
+
+          const stopped = yield* start("agent", { project: NodePath.join(home, "bot-box") });
+          yield* invoke("scripted.next-turn", {});
+          const [step] = (yield* get(stopped)).steps;
+          yield* invoke("threads.interrupt", { threadId: step?.threadId ?? "" });
+          const paused = yield* untilRun(stopped, (each) => each.status === "paused");
+          yield* invoke("workflows.cancel", { runId: stopped });
+          return { turn, done, steps, paused };
+        }),
+      );
+      expect(result.turn.text).toBe("Review what changed.");
+      expect(result.done.result).toBe("Reviewed after a restart.");
+      expect(result.steps.map((step) => step.threadId)).toEqual([threadId]);
+      expect(result.paused.detail).toContain("interrupted");
+    },
+  );
+
+  it(
     "asks an agent step for a typed result as large as a run's result may be, in a thread kept out of the thread list",
     SLOW,
     async () => {
