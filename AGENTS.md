@@ -30,7 +30,7 @@ Treat these as defaults. When one gets in the way of the task, say which and why
 - **command** means the one definition of an action, reachable from the UI, the CLI, MCP and automations. Its id starts with its extension's id: `themes.list`.
 - **view** means JavaScript in an extension's `views/` folder that the app runs to draw part of the window. A **slot** is a named place a view goes. A view can only draw, read streams and settings, and run commands.
 - **stream** means a typed subscription an extension defines: a snapshot, then changes in order.
-- **theme** means a named value for every color, font and radius token, contributed by an extension.
+- **theme** means named values for color tokens, fonts and radii, in a dark variant, a light variant or both, contributed by an extension. It may leave tokens out; `themes.resolve` gives a value for every one.
 - **thread** means one conversation with an agent; a **run** is one stretch of agent work inside it, as in T3 Code.
 - **provider** means an agent harness such as Claude Code or Codex, reached through a driver.
 - **machine** means a computer running a kernel; T3 Code calls it an environment. A **space** is a separate setup with its own extensions, settings, accounts, threads and people (Personal, Work); the code and older notes may still say profile.
@@ -130,4 +130,4 @@ Most changes need no documentation. Agents can read the code. `ARCHITECTURE.md` 
 
 ## Design
 
-The UI is prototyped in the Paper file "Unblock". Its Components page is the source for the view contract's nodes, and its tokens are the default theme in `extensions/themes`. Use the real provider and brand icons from `assets/`, never drawn stand-ins.
+Read `DESIGN.md` before you draw a view, a screen in Paper or a prototype: it holds the foundations, the decisions already made and what was rejected. The UI is prototyped in the Paper file "Unblock". Its Components page is the source for the view contract's nodes, and its tokens are the default theme in `extensions/themes`. Use the real provider and brand icons from `assets/`, never drawn stand-ins.
