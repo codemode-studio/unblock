@@ -249,15 +249,17 @@ function monogram(name) {
   return (glyphs[0] + second).toUpperCase();
 }
 
-function tile(project) {
+const tileLetters = { 14: { size: 8, lineHeight: 10 }, 16: { size: 9, lineHeight: 12 } };
+
+function tile(project, size = 14) {
   const chosen = project.projectIcon;
-  const box = { w: 14, h: 14, center: true, shrink: false, radius: radius.sm };
+  const box = { w: size, h: size, center: true, shrink: false, radius: radius.sm };
   if (chosen?.kind === "emoji") return ui.row(box, [ui.text(chosen.emoji, { size: 11 })]);
   const mark = chosen?.kind === "monogram" ? chosen.text : monogram(project.title);
   const text = mark.match(/\P{M}\p{M}*/u)[0];
   const color = chosen ? chosen.color : nameColor(project.title);
   return ui.row({ ...box, fill: "avatar-" + avatarOf[color] }, [
-    ui.text(text, { size: 9, weight: 600, color: "avatar-text" }),
+    ui.text(text, { ...tileLetters[size], weight: 700, color: "avatar-text" }),
   ]);
 }
 
