@@ -29,6 +29,12 @@ export interface Command<Input, Output> {
    */
   readonly acceptsLinks?: boolean | undefined;
   /**
+   * An automation's command action may run it: running it unattended, on a
+   * schedule and again and again, is the point and is safe. Every other command
+   * is refused to an automation's action.
+   */
+  readonly acceptsAutomations?: boolean | undefined;
+  /**
    * Agents get this command in their tool list up front. Every other command
    * exposed to agents is found with the `searchTools` tool, so mark only what
    * a thread's agent needs in nearly every thread.
@@ -139,6 +145,7 @@ export const handle = Effect.fnUntraced(function* <Input, Output, R>(
       access: command.access,
       expose: command.expose,
       ...(command.acceptsLinks === true ? { acceptsLinks: true } : {}),
+      ...(command.acceptsAutomations === true ? { acceptsAutomations: true } : {}),
       ...(command.listedToAgents === true && command.expose.includes("agent")
         ? { listedToAgents: true }
         : {}),

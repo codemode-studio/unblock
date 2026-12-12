@@ -57,17 +57,17 @@ export default Extension.make({
     );
 
     const engine = yield* Deferred.make<Engine.Engine>();
-    const commandAccess = (id: string) =>
+    const commandNamed: CommandAction.Named = (id) =>
       ExtensionPoint.descriptors(Command.point).pipe(
-        Effect.map((all) => all.find((each) => each.descriptor.id === id)?.descriptor.access),
+        Effect.map((all) => all.find((each) => each.descriptor.id === id)?.descriptor),
         Effect.provideContext(context),
       );
-    yield* Commands.register({ engine, machine: machine.id, calls, kinds, commandAccess });
+    yield* Commands.register({ engine, machine: machine.id, calls, kinds, named: commandNamed });
     yield* Effect.gen(function* () {
       yield* started;
       const ready = yield* Engine.make({
         threads: Threads.make(calls),
-        commands: CommandAction.make(calls),
+        commands: CommandAction.make(calls, commandNamed),
         kinds,
         maxRunning: Setting.get(MaxRunning).pipe(
           Effect.orElseSucceed(() => MaxRunning.default),

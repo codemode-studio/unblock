@@ -1,11 +1,11 @@
 import { type Caller, rank } from "@unblock/contracts/caller";
-import { type CommandAccess, levelNeeded } from "@unblock/contracts/command";
 import { type Calls, Collection, Command, Store, Stream } from "@unblock/sdk";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as EffectStream from "effect/Stream";
 
+import * as CommandAction from "./command.ts";
 import * as Engine from "./Engine.ts";
 import {
   AccessMode,
@@ -45,7 +45,7 @@ const settingsFields = {
   accessMode: AccessMode,
   action: Action.annotate({
     description:
-      "thread (the default) starts a thread with the prompt; command runs one command at accessMode, never an automations or threads one.",
+      "thread (the default) starts a thread with the prompt; command runs one command at accessMode, one that command.list marks acceptsAutomations.",
   }),
   workspace: Workspace,
   threadMode: ThreadMode.annotate({
@@ -198,15 +198,12 @@ const freshContext = (mode: ThreadMode | undefined) =>
       )
     : Effect.void;
 
-/** Commands that start runs or threads would let an action get around the rules on depth and loops. */
-const STARTS_WORK = ["automations.", "threads."];
-
 export const register = Effect.fnUntraced(function* (options: {
   readonly engine: Deferred.Deferred<Engine.Engine>;
   readonly machine: string;
   readonly calls: Calls.Calls["Service"];
   readonly kinds: Effect.Effect<ReadonlyArray<Engine.Kind>>;
-  readonly commandAccess: (id: string) => Effect.Effect<CommandAccess | undefined>;
+  readonly named: CommandAction.Named;
 }) {
   const engine = Deferred.await(options.engine);
 
@@ -248,26 +245,12 @@ export const register = Effect.fnUntraced(function* (options: {
           ? yield* refuse("An automation that starts a thread needs a prompt and a modelSelection.")
           : undefined;
       }
-      if (STARTS_WORK.some((prefix) => action.command.startsWith(prefix))) {
-        return yield* refuse(
-          `An automation cannot run ${action.command}: automations and threads commands start work that the rules on runs and loops would not see. Use the thread action to start a thread.`,
-        );
-      }
-      const access = yield* options.commandAccess(action.command);
-      if (access === undefined) {
-        return yield* refuse(`There is no command ${action.command}. command.list lists them.`);
-      }
-      if (access === "admin") {
-        return yield* refuse(
-          `${action.command} is an admin command: only a person runs it, never an automation.`,
-        );
-      }
-      const needed = levelNeeded[access];
-      if (rank(automation.accessMode) < rank(needed)) {
-        return yield* refuse(
-          `${action.command} needs the ${needed} level, and this automation works at ${automation.accessMode}.`,
-        );
-      }
+      const refused = CommandAction.refusal(
+        action.command,
+        yield* options.named(action.command),
+        automation.accessMode,
+      );
+      if (refused !== undefined) return yield* refuse(refused);
       if (action.dataField !== undefined && action.dataField in action.input) {
         return yield* refuse(
           `The input already has a field ${action.dataField}; dataField must name one the trigger's data can fill.`,

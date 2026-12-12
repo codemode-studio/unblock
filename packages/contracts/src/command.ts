@@ -33,6 +33,7 @@ export const CommandDescriptor = Schema.Struct({
   access: CommandAccess,
   expose: Schema.Array(CommandExposure),
   acceptsLinks: Schema.optional(Schema.Boolean),
+  acceptsAutomations: Schema.optional(Schema.Boolean),
   listedToAgents: Schema.optional(Schema.Boolean),
 });
 export type CommandDescriptor = typeof CommandDescriptor.Type;

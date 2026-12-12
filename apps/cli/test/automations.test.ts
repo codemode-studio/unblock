@@ -204,9 +204,9 @@ const echoAction = (dataField?: string) => ({
 });
 
 const createFailed = (reason: string) => `automations.create failed: ${reason}`;
-const startsWork = (command: string) =>
+const notForAutomations = (command: string) =>
   createFailed(
-    `An automation cannot run ${command}: automations and threads commands start work that the rules on runs and loops would not see. Use the thread action to start a thread.`,
+    `An automation cannot run ${command}: an action runs only a command that accepts automations, as command.list marks with acceptsAutomations.`,
   );
 
 /** A space extension whose one command needs `access`. */
@@ -218,7 +218,7 @@ const writeRaised = (access: string, version: string) => {
       'import { Command, Extension } from "@unblock/sdk";',
       'import * as Effect from "effect/Effect";',
       'import * as Schema from "effect/Schema";',
-      `const Ping = Command.make("raised.ping", { title: "Ping", access: "${access}", expose: ["cli"], input: Schema.Struct({}), output: Schema.Struct({ pong: Schema.Boolean }) });`,
+      `const Ping = Command.make("raised.ping", { title: "Ping", access: "${access}", expose: ["cli"], acceptsAutomations: true, input: Schema.Struct({}), output: Schema.Struct({ pong: Schema.Boolean }) });`,
       "export default Extension.make({ activate: Command.handle(Ping, () => Effect.succeed({ pong: true })) });",
     ].join("\n"),
   );
@@ -473,7 +473,12 @@ describe("automations", () => {
             finished,
             second,
             admin: yield* refused({ kind: "command", command: "extensions.create", input: {} }),
-            tooLow: yield* refused({ kind: "command", command: "projects.add", input: {} }),
+            tooLow: yield* refused({ kind: "command", command: "git.fetch", input: {} }),
+            notMarked: yield* refused({ kind: "command", command: "projects.add", input: {} }),
+            otherMachine: yield* refused(
+              { kind: "command", command: "machines.call", input: {} },
+              "full-access",
+            ),
             loops: yield* refused({ kind: "command", command: "automations.run", input: {} }),
             threads: yield* refused({ kind: "command", command: "threads.send", input: {} }),
             missing: yield* refused({ kind: "command", command: "scripted.nothing", input: {} }),
@@ -510,10 +515,12 @@ describe("automations", () => {
           "extensions.create is an admin command: only a person runs it, never an automation.",
         ),
         tooLow: createFailed(
-          "projects.add needs the auto-accept-edits level, and this automation works at approval-required.",
+          "git.fetch needs the auto-accept-edits level, and this automation works at approval-required.",
         ),
-        loops: startsWork("automations.run"),
-        threads: startsWork("threads.send"),
+        notMarked: notForAutomations("projects.add"),
+        otherMachine: notForAutomations("machines.call"),
+        loops: notForAutomations("automations.run"),
+        threads: notForAutomations("threads.send"),
         missing: createFailed("There is no command scripted.nothing. command.list lists them."),
         noPrompt: createFailed(
           "An automation that starts a thread needs a prompt and a modelSelection.",
