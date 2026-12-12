@@ -240,6 +240,35 @@ describe("a row", () => {
     assert.strictEqual(all.get("quiet")?.needsYou, null);
   });
 
+  it("shows a delegated task's approval on its parents, and leaves its question to the parent's agent", () => {
+    const child = (id: string, parent: string, kind: "command" | "user_input") =>
+      shell(id, {
+        status: "waiting",
+        lineage: {
+          rootThreadId: ThreadId.make("root"),
+          parentThreadId: ThreadId.make(parent),
+          relationshipToParent: "subagent",
+        },
+        createdBy: "agent",
+        creationSource: "mcp",
+        pendingRuntimeRequest: {
+          id: RuntimeRequestId.make(`request-${id}`),
+          kind,
+          createdAt: at(NOW),
+        },
+      });
+    const all = placed([
+      shell("root", { status: "running" }),
+      { ...child("task", "root", "user_input"), pendingRuntimeRequest: null, status: "running" },
+      child("grandchild", "task", "command"),
+      shell("asking", { status: "running" }),
+      child("question", "asking", "user_input"),
+    ]);
+    assert.deepStrictEqual([...all.keys()].toSorted(), ["asking", "root"]);
+    assert.strictEqual(all.get("root")?.needsYou, "approval");
+    assert.strictEqual(all.get("asking")?.needsYou, null);
+  });
+
   it("is unread when its last run completed after the thread was last visited", () => {
     const run = completedRun("2026-06-01T10:00:00.000Z");
     const all = placed([

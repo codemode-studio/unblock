@@ -1,0 +1,452 @@
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
+
+import { ORCHESTRATOR_MCP_RUNNING_TASK_NEXT } from "@unblock/orchestration-contracts";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
+
+import { connect } from "./httpMcp.ts";
+import { invoke, repository, scripted, start, why } from "./scriptedKernel.ts";
+
+const SLOW = { timeout: 120_000 };
+
+let kernel: Awaited<ReturnType<typeof start>>;
+const folder = () => NodePath.join(kernel.home, "monodrive");
+
+interface Turn {
+  readonly turn: number;
+  readonly runId: string;
+  readonly text: string;
+  readonly accessMode: string;
+  readonly cwd: string | null;
+  readonly mcp?: { readonly url: string; readonly authorization: string };
+}
+interface Task {
+  readonly taskId: string;
+  readonly childThreadId: string;
+  readonly title: string | null;
+  readonly status: string;
+  readonly summary: string | null;
+  readonly waitTimedOut: boolean;
+  readonly next?: string;
+}
+interface Waited {
+  readonly status: string;
+  readonly runId: string | null;
+  readonly resultRun?: { readonly runId: string; readonly status: string };
+}
+
+const nextTurn = invoke<Turn>("scripted.next-turn", {});
+const finish = (turn: number, text: string) =>
+  invoke("scripted.text", { turn, itemId: `answer-${turn}`, text, completed: true }).pipe(
+    Effect.andThen(invoke("scripted.complete", { turn })),
+  );
+const thread = (accessMode = "full-access") =>
+  Effect.map(
+    invoke<{ threadId: string }>("threads.create", {
+      folder: folder(),
+      modelSelection: scripted,
+      accessMode,
+      workspace: { type: "folder" },
+    }),
+    ({ threadId }) => threadId,
+  );
+const send = (threadId: string, text: string) => invoke("threads.send", { threadId, text });
+const wait = (threadId: string, extra: object = {}) =>
+  invoke<Waited>("threads.wait", { threadId, timeoutSeconds: 60, ...extra });
+
+/** The agent of a turn, calling the kernel's tools over its own MCP credential. */
+const agentOf = (turn: Turn) =>
+  Effect.promise(async () => {
+    const session = await connect(turn.mcp?.url ?? "", turn.mcp?.authorization ?? "");
+    return {
+      call: (name: string, input: object) => Effect.promise(() => session.call(name, input)),
+      json: <A>(name: string, input: object) =>
+        Effect.flatMap(
+          Effect.promise(() => session.call(name, input)),
+          ({ text, isError }) =>
+            isError === true ? Effect.die(new Error(text)) : Effect.succeed(JSON.parse(text) as A),
+        ),
+    };
+  });
+
+/** A parent thread in a turn, with its agent. */
+const parentAt = (accessMode = "full-access", text = "Plan the release") =>
+  Effect.gen(function* () {
+    const threadId = yield* thread(accessMode);
+    yield* send(threadId, text);
+    const turn = yield* nextTurn;
+    return { threadId, turn, agent: yield* agentOf(turn) };
+  });
+
+beforeAll(async () => {
+  kernel = await start("delegation-");
+  repository(folder());
+}, SLOW.timeout);
+
+afterAll(async () => {
+  await kernel?.stop();
+});
+
+describe("delegation", () => {
+  it(
+    "starts a task that goes on, and wakes its parent with the result after the parent's run ended",
+    SLOW,
+    async () => {
+      const result = await kernel.run(
+        Effect.gen(function* () {
+          const parent = yield* parentAt();
+          const delegated = yield* parent.agent.json<Task>("threads_delegate", {
+            task: "Write the changelog",
+            title: "Changelog",
+          });
+          const child = yield* nextTurn;
+          yield* finish(parent.turn.turn, "Delegated the changelog.");
+          const parentEnded = yield* wait(parent.threadId);
+          yield* finish(child.turn, "The changelog is written.");
+          const wake = yield* nextTurn;
+          const woken = yield* agentOf(wake);
+          const status = yield* woken.json<Task>("threads_taskStatus", {
+            taskId: delegated.taskId,
+          });
+          yield* finish(wake.turn, "Read it.");
+          const settled = yield* wait(parent.threadId, { untilDelegatedWorkSettled: true });
+          const read = yield* invoke<{
+            thread: { tasks?: ReadonlyArray<object>; taskCount?: number };
+          }>("threads.read", { threadId: parent.threadId });
+          const childRead = yield* invoke<{ thread: { parentThreadId?: string } }>("threads.read", {
+            threadId: delegated.childThreadId,
+          });
+          return {
+            delegated: {
+              status: delegated.status,
+              next: delegated.next,
+              title: delegated.title,
+            },
+            child: { text: child.text, accessMode: child.accessMode, cwd: child.cwd },
+            parentEnded: { status: parentEnded.status, runId: parentEnded.runId },
+            wake: {
+              isNewRun: wake.runId !== parent.turn.runId,
+              hasResult: wake.text.includes("The changelog is written."),
+            },
+            status: { status: status.status, summary: status.summary, next: status.next },
+            settled: settled.resultRun,
+            wakeRunId: wake.runId,
+            parentRunId: parent.turn.runId,
+            parentCwd: parent.turn.cwd,
+            tasks: read.thread.tasks,
+            taskCount: read.thread.taskCount,
+            childParent: childRead.thread.parentThreadId,
+            parentThreadId: parent.threadId,
+            taskId: delegated.taskId,
+            childThreadId: delegated.childThreadId,
+          };
+        }),
+      );
+      expect(result).toEqual({
+        ...result,
+        delegated: {
+          status: expect.stringMatching(/^(starting|running)$/),
+          next: ORCHESTRATOR_MCP_RUNNING_TASK_NEXT,
+          title: "Changelog",
+        },
+        child: {
+          text: expect.stringMatching(
+            /sent this message, not the user\.\]\n\nWrite the changelog$/,
+          ),
+          accessMode: "full-access",
+          cwd: result.parentCwd,
+        },
+        parentEnded: { status: "completed", runId: result.parentRunId },
+        wake: { isNewRun: true, hasResult: true },
+        status: { status: "completed", summary: "The changelog is written.", next: undefined },
+        settled: { runId: result.wakeRunId, status: "completed" },
+        tasks: [
+          {
+            taskId: result.taskId,
+            childThreadId: result.childThreadId,
+            title: "Changelog",
+            status: "completed",
+          },
+        ],
+        taskCount: 1,
+        childParent: result.parentThreadId,
+      });
+    },
+  );
+
+  it(
+    "gives a parent that waits the result in the same run, and wakes it later when the wait times out",
+    SLOW,
+    async () => {
+      const result = await kernel.run(
+        Effect.gen(function* () {
+          const parent = yield* parentAt();
+          const waiting = yield* Effect.forkScoped(
+            parent.agent.json<Task>("threads_delegate", {
+              task: "Count the files",
+              mode: "wait",
+            }),
+          );
+          const child = yield* nextTurn;
+          yield* finish(child.turn, "There are 3 files.");
+          const waited = yield* Fiber.join(waiting);
+          const timedOut = yield* parent.agent.json<Task>("threads_delegate", {
+            task: "Count the lines",
+            mode: "wait",
+            timeoutSeconds: 0.001,
+          });
+          const slow = yield* nextTurn;
+          yield* finish(parent.turn.turn, "Waited.");
+          yield* wait(parent.threadId);
+          yield* finish(slow.turn, "There are 40 lines.");
+          const wake = yield* nextTurn;
+          yield* finish(wake.turn, "Got the lines.");
+          const settled = yield* wait(parent.threadId, { untilDelegatedWorkSettled: true });
+          return {
+            waited: {
+              status: waited.status,
+              summary: waited.summary,
+              waitTimedOut: waited.waitTimedOut,
+              next: waited.next,
+            },
+            timedOut: {
+              status: timedOut.status,
+              waitTimedOut: timedOut.waitTimedOut,
+              next: timedOut.next,
+            },
+            wake: { isNewRun: wake.runId !== parent.turn.runId, text: wake.text },
+            settled: settled.resultRun?.runId === wake.runId,
+          };
+        }),
+      );
+      expect(result).toEqual({
+        waited: {
+          status: "completed",
+          summary: "There are 3 files.",
+          waitTimedOut: false,
+          next: undefined,
+        },
+        timedOut: {
+          status: expect.stringMatching(/^(starting|running)$/),
+          waitTimedOut: true,
+          next: ORCHESTRATOR_MCP_RUNNING_TASK_NEXT,
+        },
+        wake: { isNewRun: true, text: expect.stringContaining("There are 40 lines.") },
+        settled: true,
+      });
+    },
+  );
+
+  it("cancels a running task, and keeps the result of one that already ended", SLOW, async () => {
+    const result = await kernel.run(
+      Effect.gen(function* () {
+        const parent = yield* parentAt();
+        const running = yield* parent.agent.json<Task>("threads_delegate", {
+          task: "Rename the module",
+        });
+        yield* nextTurn;
+        const cancel = yield* parent.agent.json<{ status: string }>("threads_taskCancel", {
+          taskId: running.taskId,
+        });
+        const childEnded = yield* wait(running.childThreadId);
+        const cancelled = yield* parent.agent.json<Task>("threads_taskStatus", {
+          taskId: running.taskId,
+        });
+        const finishing = yield* Effect.forkScoped(
+          parent.agent.json<Task>("threads_delegate", { task: "Lint", mode: "wait" }),
+        );
+        const linting = yield* nextTurn;
+        yield* finish(linting.turn, "No lint errors.");
+        const finished = yield* Fiber.join(finishing);
+        const late = yield* parent.agent.json<{ status: string }>("threads_taskCancel", {
+          taskId: finished.taskId,
+        });
+        const kept = yield* parent.agent.json<Task>("threads_taskStatus", {
+          taskId: finished.taskId,
+        });
+        yield* finish(parent.turn.turn, "Done.");
+        const settled = yield* wait(parent.threadId, { untilDelegatedWorkSettled: true });
+        return {
+          cancel: cancel.status,
+          childEnded: childEnded.status,
+          cancelled: cancelled.status,
+          late: late.status,
+          kept: { status: kept.status, summary: kept.summary },
+          settled: settled.resultRun?.runId === parent.turn.runId,
+        };
+      }),
+    );
+    expect(result).toEqual({
+      cancel: "cancel_requested",
+      childEnded: "interrupted",
+      cancelled: expect.stringMatching(/^(cancelled|interrupted)$/),
+      late: "completed",
+      kept: { status: "completed", summary: "No lint errors." },
+      settled: true,
+    });
+  });
+
+  it("stops a parent's tasks when the parent is stopped", SLOW, async () => {
+    const result = await kernel.run(
+      Effect.gen(function* () {
+        const parent = yield* parentAt();
+        const task = yield* parent.agent.json<Task>("threads_delegate", { task: "Profile it" });
+        yield* nextTurn;
+        yield* invoke("threads.interrupt", { threadId: parent.threadId });
+        const parentEnded = yield* wait(parent.threadId);
+        const childEnded = yield* wait(task.childThreadId);
+        return { parent: parentEnded.status, child: childEnded.status };
+      }),
+    );
+    expect(result).toEqual({ parent: "interrupted", child: "interrupted" });
+  });
+
+  it(
+    "deletes a parent's tasks with it, their own worktrees included, and gives a task in a worktree its own folder",
+    SLOW,
+    async () => {
+      const result = await kernel.run(
+        Effect.gen(function* () {
+          const { threadId: parentId } = yield* invoke<{ threadId: string }>("threads.create", {
+            folder: folder(),
+            modelSelection: scripted,
+            accessMode: "full-access",
+          });
+          yield* send(parentId, "Split the work");
+          const turn = yield* nextTurn;
+          const agent = yield* agentOf(turn);
+          const task = yield* agent.json<Task>("threads_delegate", {
+            task: "Try the refactor",
+            isolation: "worktree",
+          });
+          const child = yield* nextTurn;
+          const childFolderExisted = child.cwd !== null && NodeFS.existsSync(child.cwd);
+          const deleted = yield* invoke<{ worktree: { removed: boolean } | null }>(
+            "threads.delete",
+            { threadId: parentId, discardChanges: true },
+          );
+          const childGone = yield* why(invoke("threads.read", { threadId: task.childThreadId }));
+          return {
+            separate: child.cwd !== turn.cwd,
+            childFolderExisted,
+            childFolderRemoved: child.cwd !== null && !NodeFS.existsSync(child.cwd),
+            parentWorktreeRemoved: deleted.worktree?.removed,
+            childGone,
+            childThreadId: task.childThreadId,
+          };
+        }),
+      );
+      expect(result).toEqual({
+        ...result,
+        separate: true,
+        childFolderExisted: true,
+        childFolderRemoved: true,
+        parentWorktreeRemoved: true,
+        childGone: `threads.read failed: There is no thread ${result.childThreadId}.`,
+      });
+    },
+  );
+
+  it(
+    "refuses a person, a task above its parent, another thread's agent and a task too deep",
+    SLOW,
+    async () => {
+      const result = await kernel.run(
+        Effect.gen(function* () {
+          const person = yield* why(invoke("threads.delegate", { task: "Anything" }));
+          const narrow = yield* parentAt("auto-accept-edits", "Narrow work");
+          const above = yield* narrow.agent.call("threads_delegate", {
+            task: "Deploy",
+            accessMode: "full-access",
+          });
+          const parent = yield* parentAt();
+          const delegating = yield* Effect.forkScoped(
+            parent.agent.json<Task>("threads_delegate", {
+              task: "Investigate the crash",
+              mode: "wait",
+              timeoutSeconds: 45,
+            }),
+          );
+          const child = yield* nextTurn;
+          const childAgent = yield* agentOf(child);
+          const subDelegating = yield* Effect.forkScoped(
+            childAgent.json<Task>("threads_delegate", { task: "Read the logs", mode: "wait" }),
+          );
+          const grandchild = yield* nextTurn;
+          const grandAgent = yield* agentOf(grandchild);
+          const tooDeep = yield* grandAgent.call("threads_delegate", { task: "Go deeper" });
+          yield* finish(grandchild.turn, "The logs show a timeout.");
+          const sub = yield* Fiber.join(subDelegating);
+          const parentAgain = yield* agentOf(parent.turn);
+          const parentRead = yield* parentAgain.json<{ thread: { tasks?: ReadonlyArray<object> } }>(
+            "threads_read",
+            {},
+          );
+          const childThreadId = (yield* invoke<{
+            thread: { tasks: ReadonlyArray<{ childThreadId: string; taskId: string }> };
+          }>("threads.read", { threadId: parent.threadId })).thread.tasks[0]!;
+          const notTheirs = yield* narrow.agent.call("threads_send", {
+            threadId: childThreadId.childThreadId,
+            text: "Hello",
+          });
+          const notTheirTask = yield* narrow.agent.call("threads_taskStatus", {
+            taskId: childThreadId.taskId,
+          });
+          const toOwnChild = yield* parentAgain.call("threads_send", {
+            threadId: childThreadId.childThreadId,
+            text: "Also check the config",
+            mode: "steer",
+          });
+          yield* finish(child.turn, "A timeout in the config.");
+          const delegated = yield* Fiber.join(delegating);
+          yield* finish(parent.turn.turn, "Found it.");
+          yield* finish(narrow.turn.turn, "Nothing to do.");
+          yield* wait(parent.threadId, { untilDelegatedWorkSettled: true });
+          yield* wait(narrow.threadId);
+          return {
+            person,
+            above,
+            tooDeep,
+            sub: sub.summary,
+            parentTasks: parentRead.thread.tasks?.length,
+            notTheirs,
+            notTheirTask,
+            toOwnChild: toOwnChild.isError,
+            delegated: delegated.summary,
+            narrowThread: narrow.threadId,
+            parentThread: parent.threadId,
+            childThreadId: childThreadId.childThreadId,
+            taskId: childThreadId.taskId,
+          };
+        }),
+      );
+      expect(result).toEqual({
+        ...result,
+        person:
+          "threads.delegate failed: Only a thread's agent delegates a task, from a turn in progress. To start work yourself, use threads.create and threads.send.",
+        above: {
+          text: "threads.delegate failed: Child runtime mode full-access is broader than parent mode auto-accept-edits.",
+          isError: true,
+        },
+        tooDeep: {
+          text: "threads.delegate failed: This thread is a task 2 levels below the thread that started the work, and a task that deep can't delegate further. Do the work yourself.",
+          isError: true,
+        },
+        sub: "The logs show a timeout.",
+        parentTasks: 1,
+        notTheirs: {
+          text: `threads.send failed: The agent of thread ${result.narrowThread} can act only on its own thread and the tasks it delegated, not on ${result.childThreadId}.`,
+          isError: true,
+        },
+        notTheirTask: {
+          text: `threads.taskStatus failed: Delegated task ${result.taskId} belongs to thread ${result.parentThread}, not thread ${result.narrowThread}. Only the thread that delegated a task can check or cancel it.`,
+          isError: true,
+        },
+        toOwnChild: false,
+        delegated: "A timeout in the config.",
+      });
+    },
+  );
+});

@@ -1365,6 +1365,7 @@ describe("the threads extension", () => {
             "threads_clone",
             "threads_cloneCancel",
             "threads_create",
+            "threads_delegate",
             "threads_delete",
             "threads_diff",
             "threads_editQueued",
@@ -1395,6 +1396,8 @@ describe("the threads extension", () => {
             "threads_snooze",
             "threads_startQueued",
             "threads_steerQueued",
+            "threads_taskCancel",
+            "threads_taskStatus",
             "threads_unpin",
             "threads_unsettle",
             "threads_unsnooze",
@@ -1722,6 +1725,9 @@ describe("the threads extension", () => {
 
       const unserved = [
         "delegate_task",
+        "task_status",
+        "task_cancel",
+        "un_pending_request",
         "schedule_task",
         "orchestrator_capabilities",
         "un_thread_read",
@@ -1754,14 +1760,16 @@ describe("the threads extension", () => {
         readOnly,
         throughCall: { readOnly: readOnlyViaCall, elsewhere: elsewhereViaCall },
         names: own.instructions.includes("The `un` MCP server in this session"),
+        delegation: own.instructions.includes("`threads_delegate`"),
         search: own.instructions.includes("`searchTools`"),
         unserved: unserved.filter((name) => own.instructions.includes(name)),
       }).toEqual({
-        tools: { threads: 41, search: [] },
+        tools: { threads: 44, search: [] },
         shortTools: [
           "callTool",
           "searchTools",
           "threads_create",
+          "threads_delegate",
           "threads_read",
           "threads_send",
           "threads_wait",
@@ -1775,7 +1783,7 @@ describe("the threads extension", () => {
         interrupted: { status: "interrupt_requested", isNext: true },
         personRefused: "Pass threadId: only a thread's own agent can leave it out.",
         elsewhere: {
-          text: `threads.send failed: The agent of thread ${own.threadId} can act only on its own thread, not on ${other.threadId}.`,
+          text: `threads.send failed: The agent of thread ${own.threadId} can act only on its own thread and the tasks it delegated, not on ${other.threadId}.`,
           isError: true,
         },
         readOnly: {
@@ -1788,11 +1796,12 @@ describe("the threads extension", () => {
             isError: true,
           },
           elsewhere: {
-            text: `threads.send failed: The agent of thread ${own.threadId} can act only on its own thread, not on ${other.threadId}.`,
+            text: `threads.send failed: The agent of thread ${own.threadId} can act only on its own thread and the tasks it delegated, not on ${other.threadId}.`,
             isError: true,
           },
         },
         names: true,
+        delegation: true,
         search: false,
         unserved: [],
       });

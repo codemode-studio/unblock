@@ -40,6 +40,7 @@ import * as EffectStream from "effect/Stream";
 
 import * as Attachments from "./attachments.ts";
 import { register } from "./commands.ts";
+import * as Delegation from "./delegation.ts";
 import * as Environment from "./Environment.ts";
 import * as Clone from "./clone.ts";
 import * as Composer from "./composer.ts";
@@ -382,6 +383,7 @@ export default Extension.make({
     yield* Pickers.register(drive, linkFolders).pipe(Effect.provideContext(services));
     yield* Queue.register(drive).pipe(Effect.provideContext(services));
     yield* Search.register(drive).pipe(Effect.provideContext(services));
+    yield* Delegation.register(drive).pipe(Effect.provideContext(services));
     const folders = yield* GitFolders.register.pipe(Effect.provideContext(services));
     yield* offerWorkspaces(machine).pipe(Effect.provideContext(services));
     yield* Projects.register(folders).pipe(Effect.provideContext(services));

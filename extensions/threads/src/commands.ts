@@ -23,6 +23,7 @@ import {
   OrchestrationV2RunStatus,
   OrchestrationV2ShellThreadStatus,
   type OrchestrationV2ThreadShell,
+  type OrchestrationV2AppThread,
   OrchestrationV2ThreadDetailSnapshot,
   OrchestratorMcpThreadInterruptResult,
   OrchestratorMcpThreadReadInput,
@@ -30,6 +31,7 @@ import {
   PositiveInt,
   type ProjectId,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+  isProviderNativeSubagentThread,
   ProviderOptionSelections,
   RunId,
   RuntimeRequestId,
@@ -50,6 +52,8 @@ import { buildBoundedThreadStreamSnapshot } from "@unblock/orchestration/orchest
 import { userFacingDispatchErrorMessage } from "@unblock/orchestration/orchestration-v2/UserFacingErrors";
 import * as GitVcsDriver from "@unblock/orchestration/vcs/GitVcsDriver";
 import { Command } from "@unblock/sdk";
+import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -351,6 +355,12 @@ const Wait = Command.make("threads.wait", {
     threadId: ThreadId,
     timeoutSeconds: Schema.optional(Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))),
     afterSequence: Schema.optional(NonNegativeInt),
+    untilDelegatedWorkSettled: Schema.optional(
+      Schema.Boolean.annotate({
+        description:
+          "Also wait for the tasks the thread delegated, and the runs their results wake, to end. resultRun then names the run with the thread's final answer.",
+      }),
+    ),
   }),
   output: Schema.Struct({
     threadId: ThreadId,
@@ -361,6 +371,7 @@ const Wait = Command.make("threads.wait", {
     sequence: NonNegativeInt,
     next: Schema.String,
     move: Schema.optional(ThreadRead.ThreadMove),
+    resultRun: Schema.optional(Schema.Struct({ runId: RunId, status: OrchestrationV2RunStatus })),
   }),
 });
 
@@ -480,12 +491,22 @@ export const notOwnAgent = (caller: Caller, threadId: ThreadId, doing: string) =
     : Effect.void;
 
 /** A thread's agent acts only on its own thread; other callers name the thread they mean. */
-const ownThread = (caller: Caller, threadId: ThreadId) =>
+const ownThread = (caller: Caller, threadId: ThreadId, tasks = false) =>
   caller.thread === undefined || caller.thread === threadId
     ? Effect.void
     : refuse(
-        `The agent of thread ${caller.thread} can act only on its own thread, not on ${threadId}.`,
+        `The agent of thread ${caller.thread} can act only on its own thread${tasks ? " and the tasks it delegated" : ""}, not on ${threadId}.`,
       );
+
+/** A task the caller's thread delegated: a subagent thread Unblock runs, not its provider. */
+export const delegatedBy = (
+  caller: Caller,
+  thread: Pick<OrchestrationV2AppThread, "lineage" | "creationSource">,
+) =>
+  caller.thread !== undefined &&
+  thread.lineage.parentThreadId === caller.thread &&
+  thread.lineage.relationshipToParent === "subagent" &&
+  !isProviderNativeSubagentThread(thread);
 
 /** The thread a call names, or the caller's own thread when it names none. */
 export const threadOf = (caller: Caller, threadId: ThreadId | undefined) =>
@@ -707,9 +728,24 @@ export const register = Effect.fnUntraced(function* (
             `${agent.name} has no model ${selection.model}. Choose one of the models threads.providers lists for ${agent.id}.`,
           );
     });
-  /** Driving a thread's agent takes at least the access the thread gives it. */
-  const mayDrive = (caller: Caller, threadId: ThreadId, doing: string) =>
-    ownThread(caller, threadId).pipe(
+  /** As `ownThread`, and a thread's agent also acts on the tasks it delegated. */
+  const ownThreadOrTask = (caller: Caller, threadId: ThreadId) =>
+    caller.thread === undefined || caller.thread === threadId
+      ? Effect.void
+      : projections.getThread(threadId).pipe(
+          Effect.option,
+          Effect.flatMap((thread) =>
+            Option.isSome(thread) && delegatedBy(caller, thread.value)
+              ? Effect.void
+              : ownThread(caller, threadId, true),
+          ),
+        );
+  /**
+   * Driving a thread's agent takes at least the access the thread gives it. With `tasks`, a
+   * thread's agent may also drive the tasks it delegated, as sending and answering do.
+   */
+  const mayDrive = (caller: Caller, threadId: ThreadId, doing: string, tasks = false) =>
+    (tasks ? ownThreadOrTask(caller, threadId) : ownThread(caller, threadId)).pipe(
       Effect.andThen(changeable(caller, threadId)),
       Effect.tap((thread) =>
         atLeast(
@@ -769,6 +805,48 @@ export const register = Effect.fnUntraced(function* (
       }
       return true;
     });
+  /**
+   * The worktrees of their own that the tasks a thread delegated work in, planned for removal
+   * with the thread, so their loss is checked before anything is touched.
+   */
+  const delegatedWorktrees = (
+    thread: { readonly id: ThreadId; readonly worktreePath: string | null },
+    discardChanges: boolean,
+  ) =>
+    Effect.gen(function* () {
+      const children = yield* threads
+        .listAppOwnedChildThreadIds(thread.id)
+        .pipe(Effect.mapError(failure));
+      const planned: Array<{
+        readonly child: OrchestrationV2AppThread;
+        readonly plan: ThreadWorkspaces.PlannedRemoval;
+      }> = [];
+      for (const childId of children) {
+        const child = yield* threadRecord(childId);
+        if (
+          child.deletedAt !== null ||
+          child.worktreePath === null ||
+          child.worktreePath === thread.worktreePath ||
+          !(yield* workspaces.ownsWorktree(child))
+        ) {
+          continue;
+        }
+        const plan = yield* workspaces
+          .planRemoval({ threadId: childId, discardChanges })
+          .pipe(Effect.mapError(explain));
+        planned.push({ child, plan });
+      }
+      return planned;
+    });
+  /** Stopping a thread stops the tasks it delegated, and theirs, as upstream's Stop does. */
+  const stopTasks = (threadId: ThreadId, reason: string | undefined) =>
+    threads
+      .stopDelegatedTasks({
+        threadId,
+        commandId: CommandId.make(newId("command")),
+        reason: reason ?? "Its parent was stopped.",
+      })
+      .pipe(Effect.mapError(failure));
   const dispatch = (command: Parameters<typeof threads.dispatch>[0]) =>
     threads.dispatch(command).pipe(
       Effect.map(({ sequence }) => ({ sequence })),
@@ -817,7 +895,7 @@ export const register = Effect.fnUntraced(function* (
   yield* Command.handle(Send, (input, caller) =>
     Effect.gen(function* () {
       const threadId = yield* threadOf(caller, input.threadId);
-      const thread = yield* mayDrive(caller, threadId, "sending to it");
+      const thread = yield* mayDrive(caller, threadId, "sending to it", true);
       yield* notMoved(thread, "sending to it");
       if (caller.origin !== undefined) {
         yield* underLinkCaps(caller.origin, { except: threadId, starting: false });
@@ -899,7 +977,7 @@ export const register = Effect.fnUntraced(function* (
   yield* Command.handle(Interrupt, (input, caller) =>
     Effect.gen(function* () {
       const threadId = yield* threadOf(caller, input.threadId);
-      yield* ownThread(caller, threadId);
+      yield* ownThreadOrTask(caller, threadId);
       const thread = yield* changeable(caller, threadId);
       if (input.holdQueue === true) {
         const { runs } = yield* threads
@@ -942,7 +1020,11 @@ export const register = Effect.fnUntraced(function* (
         case "interrupt_requested":
           return { threadId, runId: result.run.id, status: "interrupt_requested" } as const;
       }
-    }),
+    }).pipe(
+      Effect.tap(({ threadId }) =>
+        input.runId === undefined ? stopTasks(threadId, input.reason) : Effect.void,
+      ),
+    ),
   );
 
   yield* Command.handle(Respond, ({ threadId: named, ...input }, caller) =>
@@ -950,8 +1032,18 @@ export const register = Effect.fnUntraced(function* (
       const threadId = yield* threadOf(caller, named);
       const thread = yield* caller.thread === threadId
         ? refuse(`An agent cannot answer its own thread's requests; the person using Unblock does.`)
-        : mayDrive(caller, threadId, "answering its requests");
+        : mayDrive(caller, threadId, "answering its requests", true);
       yield* notMoved(thread, "answering its requests");
+      if (caller.thread !== undefined) {
+        const request = yield* projections
+          .getRuntimeRequest(threadId, input.requestId)
+          .pipe(Effect.mapError(failure));
+        if (request?.kind !== "user_input") {
+          return yield* refuse(
+            "An agent answers only the questions of a task it delegated, never an approval; the person using Unblock approves it.",
+          );
+        }
+      }
       return yield* dispatch({
         type: "runtime-request.respond",
         commandId: CommandId.make(newId("command")),
@@ -988,14 +1080,26 @@ export const register = Effect.fnUntraced(function* (
       }
       const runLimit = input.runLimit ?? ThreadRead.DEFAULT_RUN_LIMIT;
       const target = { projectId: shell.projectId, threadId };
-      const [records, runCount] = yield* Effect.all([
+      const [records, runCount, { subagents }] = yield* Effect.all([
         threads.getProjectThreadRecords(target, ["runs", "runtimeRequests"], {
           latestRunLimit: runLimit,
           runStatuses: ThreadManagementService.ACTIVE_RUN_STATUSES,
           runtimeRequestStatuses: ["pending"],
         }),
         threads.getRunCount(threadId),
+        threads.getProjectThreadRecords(target, ["subagents"]),
       ]).pipe(Effect.mapError(failure));
+      const delegated = subagents
+        .flatMap((task) =>
+          task.origin === "app_owned" && task.childThreadId !== null
+            ? [{ task, childThreadId: task.childThreadId }]
+            : [],
+        )
+        .toSorted(
+          (left, right) =>
+            DateTime.toEpochMillis(right.task.updatedAt) -
+            DateTime.toEpochMillis(left.task.updatedAt),
+        );
       const { providerTurns } = yield* threads
         .getProjectThreadRecords(target, ["providerTurns"], {
           providerTurnAttemptIds: records.runs.flatMap((run) => run.activeAttemptId ?? []),
@@ -1040,6 +1144,17 @@ export const register = Effect.fnUntraced(function* (
           pendingRequestIds: records.runtimeRequests
             .filter((request) => request.status === "pending")
             .map((request) => request.id),
+          tasks: {
+            shown: delegated
+              .slice(0, ThreadRead.THREAD_TASKS_SHOWN)
+              .map(({ task, childThreadId }) => ({
+                taskId: task.id,
+                childThreadId,
+                title: task.title,
+                status: task.status,
+              })),
+            total: delegated.length,
+          },
         }),
         recentRuns: records.runs
           .toSorted((left, right) => right.ordinal - left.ordinal)
@@ -1056,74 +1171,103 @@ export const register = Effect.fnUntraced(function* (
     }),
   );
 
-  yield* Command.handle(Wait, ({ threadId, timeoutSeconds, afterSequence }, caller) =>
-    Effect.gen(function* () {
-      if (caller.thread === threadId) {
-        return yield* refuse(
-          "A thread's agent cannot wait on its own thread: its run would not end while it waits. End your turn instead.",
+  yield* Command.handle(
+    Wait,
+    ({ threadId, timeoutSeconds, afterSequence, untilDelegatedWorkSettled }, caller) =>
+      Effect.gen(function* () {
+        if (caller.thread === threadId) {
+          return yield* refuse(
+            "A thread's agent cannot wait on its own thread: its run would not end while it waits. End your turn instead.",
+          );
+        }
+        const sequenceNow = threads.getThreadEventSequence(threadId).pipe(Effect.mapError(failure));
+        const shellNow = threads.getThreadShell(threadId).pipe(
+          Effect.mapError(failure),
+          Effect.flatMap((shell) =>
+            shell === null || shell.deletedAt !== null
+              ? refuse(`There is no thread ${threadId}.`)
+              : Effect.succeed(shell),
+          ),
         );
-      }
-      const sequenceNow = threads.getThreadEventSequence(threadId).pipe(Effect.mapError(failure));
-      const shellNow = threads.getThreadShell(threadId).pipe(
-        Effect.mapError(failure),
-        Effect.flatMap((shell) =>
-          shell === null || shell.deletedAt !== null
-            ? refuse(`There is no thread ${threadId}.`)
-            : Effect.succeed(shell),
-        ),
-      );
-      const start = yield* sequenceNow;
-      const first = yield* shellNow;
-      const seconds = Math.min(WAIT_MAX_SECONDS, timeoutSeconds ?? WAIT_DEFAULT_SECONDS);
-      const waited =
-        doneWaiting(first) && changedAfter(afterSequence, start)
-          ? Option.some(first)
-          : yield* Stream.mergeAll(
-              (
-                [
-                  "run.updated",
-                  "runtime-request.updated",
-                  "thread.deleted",
-                  "thread.metadata-updated",
-                ] as const
-              ).map((eventType) =>
-                threads.streamStoredEventsFrom({ threadId, afterSequence: start, eventType }),
-              ),
-              { concurrency: "unbounded" },
-            ).pipe(
-              Stream.mapError(failure),
-              Stream.mapEffect(() => shellNow),
-              Stream.filter(doneWaiting),
-              Stream.runHead,
-              Effect.timeoutOption(`${seconds} seconds`),
-              Effect.map(Option.flatten),
-            );
-      const shell = Option.isSome(waited) ? waited.value : yield* shellNow;
-      const sequence = yield* sequenceNow;
-      const item = ThreadRead.listItem(shell);
-      const timedOut = !(doneWaiting(shell) && changedAfter(afterSequence, sequence));
-      const pendingRequestIds = item.waitingForInput
-        ? (yield* threads
-            .getProjectThreadRecords(
-              { projectId: shell.projectId, threadId },
-              ["runtimeRequests"],
-              { runtimeRequestStatuses: ["pending"] },
-            )
-            .pipe(Effect.mapError(failure))).runtimeRequests
-            .filter((request) => request.status === "pending")
-            .map((request) => request.id)
-        : [];
-      return {
-        threadId,
-        status: item.status,
-        timedOut,
-        runId: item.latestRunId,
-        pendingRequestIds,
-        sequence,
-        next: nextAfterWait({ ...item, timedOut, sequence }),
-        ...(item.move === undefined ? {} : { move: item.move }),
-      };
-    }),
+        const start = yield* sequenceNow;
+        const first = yield* shellNow;
+        const seconds = Math.min(WAIT_MAX_SECONDS, timeoutSeconds ?? WAIT_DEFAULT_SECONDS);
+        const startedAt = yield* Clock.currentTimeMillis;
+        const waited =
+          doneWaiting(first) && changedAfter(afterSequence, start)
+            ? Option.some(first)
+            : yield* Stream.mergeAll(
+                (
+                  [
+                    "run.updated",
+                    "runtime-request.updated",
+                    "thread.deleted",
+                    "thread.metadata-updated",
+                  ] as const
+                ).map((eventType) =>
+                  threads.streamStoredEventsFrom({ threadId, afterSequence: start, eventType }),
+                ),
+                { concurrency: "unbounded" },
+              ).pipe(
+                Stream.mapError(failure),
+                Stream.mapEffect(() => shellNow),
+                Stream.filter(doneWaiting),
+                Stream.runHead,
+                Effect.timeoutOption(`${seconds} seconds`),
+                Effect.map(Option.flatten),
+              );
+        const ended = Option.isSome(waited) ? waited.value : yield* shellNow;
+        const settled =
+          untilDelegatedWorkSettled === true &&
+          doneWaiting(ended) &&
+          !ThreadRead.listItem(ended).waitingForInput &&
+          ended.latestRunId !== null
+            ? yield* threads
+                .waitForThread({
+                  projectId: ended.projectId,
+                  threadId,
+                  timeoutMs: Math.max(
+                    0,
+                    seconds * 1000 - ((yield* Clock.currentTimeMillis) - startedAt),
+                  ),
+                  untilDelegatedWorkSettled: true,
+                })
+                .pipe(Effect.mapError(failure))
+            : undefined;
+        const shell = settled === undefined ? ended : yield* shellNow;
+        const sequence = yield* sequenceNow;
+        const item = ThreadRead.listItem(shell);
+        const timedOut =
+          settled?.timedOut === true ||
+          !(doneWaiting(shell) && changedAfter(afterSequence, sequence));
+        const pendingRequestIds = item.waitingForInput
+          ? (yield* threads
+              .getProjectThreadRecords(
+                { projectId: shell.projectId, threadId },
+                ["runtimeRequests"],
+                { runtimeRequestStatuses: ["pending"] },
+              )
+              .pipe(Effect.mapError(failure))).runtimeRequests
+              .filter((request) => request.status === "pending")
+              .map((request) => request.id)
+          : [];
+        return {
+          threadId,
+          status: item.status,
+          timedOut,
+          runId: item.latestRunId,
+          pendingRequestIds,
+          sequence,
+          next:
+            settled?.timedOut === true
+              ? `The run ended, but the tasks it delegated are still working. Call threads.wait again with untilDelegatedWorkSettled and afterSequence ${sequence}.`
+              : nextAfterWait({ ...item, timedOut, sequence }),
+          ...(item.move === undefined ? {} : { move: item.move }),
+          ...(settled?.resultRun === undefined
+            ? {}
+            : { resultRun: { runId: settled.resultRun.id, status: settled.resultRun.status } }),
+        };
+      }),
   );
 
   yield* Command.handle(Get, ({ threadId }) =>
@@ -1236,6 +1380,12 @@ export const register = Effect.fnUntraced(function* (
         ),
       );
       const owned = (yield* workspaces.ownsWorktree(thread)) ? yield* planRemoval : null;
+      const tasksOwnWorktrees = yield* delegatedWorktrees(thread, discardChanges);
+      yield* stopTasks(threadId, "Its parent was deleted.");
+      yield* Effect.forEach(tasksOwnWorktrees, ({ child }) => stopRuns(child), {
+        concurrency: "unbounded",
+        discard: true,
+      });
       const stopped =
         owned === null
           ? []
@@ -1257,6 +1407,14 @@ export const register = Effect.fnUntraced(function* (
       });
       const afterDeletion = (error: { readonly message: string }) =>
         new Command.Failure({ reason: `Thread ${threadId} is deleted, but ${error.message}` });
+      yield* Effect.forEach(
+        tasksOwnWorktrees,
+        (task) =>
+          task.plan.usedBy.length === 0
+            ? workspaces.remove(task.plan).pipe(Effect.mapError(afterDeletion))
+            : Effect.void,
+        { discard: true },
+      );
       if (plan !== null && plan.usedBy.length === 0) {
         const removed = yield* workspaces.remove(plan).pipe(Effect.mapError(afterDeletion));
         return {
@@ -1298,6 +1456,7 @@ export const register = Effect.fnUntraced(function* (
   );
 
   return {
+    agents,
     mayDrive,
     dispatch,
     failure,

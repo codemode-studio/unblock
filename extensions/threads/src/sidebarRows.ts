@@ -1,7 +1,9 @@
 // Follows the order of T3 Code's packages/client-runtime/src/state/threadList.ts
 // (filterVisibleThreadListThreads, resolveThreadListSection, partitionThreadList with the
 // Working shelf on) and threadListV2.ts (nextSnoozeWakeAfter, the row's woke state) at commit
-// 21ac11ad4208a8f314f0a03a0fb1349bc3569169, https://github.com/pingdotgg/t3code.
+// 21ac11ad4208a8f314f0a03a0fb1349bc3569169, and threadShell.ts (pendingSubagentRequestsByThread,
+// a subagent's request rolled up its chain, without side chats or linked environments) at commit
+// ecc3ba72778f1835c1d6df110f4080e387b8f282, https://github.com/pingdotgg/t3code.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration-client-runtime/LICENSE-T3CODE.
 
 import {
@@ -9,6 +11,7 @@ import {
   IsoDateTime,
   isListedThreadLineage,
   isMovedThreadId,
+  isProviderNativeSubagentThread,
   linkOriginIsFenced,
   OrchestrationV2ThreadShell,
   ProjectId,
@@ -16,8 +19,10 @@ import {
   ThreadGroup,
   ThreadId,
 } from "@unblock/orchestration-contracts";
+import { backgroundWorkNeedsUserAction } from "@unblock/orchestration-shared/orchestrationV2PendingBackgroundWork";
 import {
   type EnvironmentThreadShell,
+  type PendingSubagentRequest,
   presentThreadShell,
   resolveThreadWorkingStartedAt,
 } from "@unblock/orchestration-client-runtime/state/models";
@@ -82,6 +87,61 @@ export const Row = Schema.Struct({
 export type Row = typeof Row.Type;
 
 const needsYou = Schema.is(NeedsYou);
+
+const isChildRunLive = (thread: OrchestrationV2ThreadShell) =>
+  thread.activityRunStatus !== undefined
+    ? thread.activityRunStatus !== null
+    : thread.status === "preparing" ||
+      thread.status === "starting" ||
+      thread.status === "running" ||
+      thread.status === "waiting";
+
+const requestOf = (thread: OrchestrationV2ThreadShell): PendingSubagentRequest | null => {
+  const kind = thread.pendingRuntimeRequest?.kind;
+  if (kind === undefined || kind === "auth_refresh") return null;
+  return kind === "user_input" ? "user_input" : "approval";
+};
+
+const waitsOnUser = (thread: OrchestrationV2ThreadShell) =>
+  backgroundWorkNeedsUserAction(thread.pendingBackgroundTasks ?? []);
+
+/** What a delegated task waits on, when only a person can answer it: shown on its parents. */
+const subagentRequest = (thread: OrchestrationV2ThreadShell): PendingSubagentRequest | null => {
+  if (
+    thread.lineage.relationshipToParent !== "subagent" ||
+    isProviderNativeSubagentThread(thread)
+  ) {
+    return null;
+  }
+  const request =
+    (isChildRunLive(thread) ? requestOf(thread) : null) ??
+    (waitsOnUser(thread) ? "user_input" : null);
+  if (request !== "user_input") return request;
+  return thread.pendingRuntimeRequest?.userOnly === true || waitsOnUser(thread)
+    ? "user_input"
+    : null;
+};
+
+/** Each thread with a subagent, at any depth, that waits on the user, and on what. */
+const subagentRequests = (threads: ReadonlyArray<OrchestrationV2ThreadShell>) => {
+  const requests = new Map<string, PendingSubagentRequest>();
+  let byId: ReadonlyMap<string, OrchestrationV2ThreadShell> | undefined;
+  for (const child of threads) {
+    const request = subagentRequest(child);
+    if (request === null) continue;
+    byId ??= new Map(threads.map((thread) => [thread.id, thread] as const));
+    const seen = new Set<string>([child.id]);
+    let parentId = child.lineage.parentThreadId;
+    while (parentId !== null && !seen.has(parentId)) {
+      seen.add(parentId);
+      if (requests.get(parentId) !== "approval") requests.set(parentId, request);
+      const parent = byId.get(parentId);
+      parentId =
+        parent?.lineage.relationshipToParent === "subagent" ? parent.lineage.parentThreadId : null;
+    }
+  }
+  return requests;
+};
 const WORKING = new Set(["preparing", "working"]);
 const AFTER_EVERY_PIN_KEY = "~";
 
@@ -209,7 +269,11 @@ export const rows = (
   nowMs: number,
 ): { readonly rows: ReadonlyArray<Row>; readonly nextWakeAt: number | null } => {
   const now = new Date(nowMs).toISOString();
-  const threads = visible(Array.from(shells, (shell) => presentThreadShell(environmentId, shell)));
+  const all = Array.from(shells);
+  const requests = subagentRequests(all);
+  const threads = visible(
+    all.map((shell) => presentThreadShell(environmentId, shell, requests.get(shell.id) ?? null)),
+  );
   const placed = threads.map((thread) => ({ thread, section: sectionOf(thread, now) }));
   const activeKeys = activeSortKeys(
     placed.filter((entry) => entry.section === "active").map((entry) => entry.thread),
