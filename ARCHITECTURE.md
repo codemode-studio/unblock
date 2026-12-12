@@ -1716,23 +1716,37 @@ repository's folder takes in `git`, which offers its rule on `git/checkouts`;
 refuses when gh's remote order would pick another; it takes `auto`, and an agent opens a pull request only from its own thread's
 branch, checked out where its thread runs; nothing accepts a link below full
 access. `merge` (only while the head is still `expectedHeadSha`), `respond`
-(reply to a review thread, resolve or reopen it, or comment), `rerunChecks`
-and `checkout` take `auto` too, the level `create` takes: upstream gates
-those tools alike, for any caller that writes and is not linked. An agent
-checks out only where its own thread runs, and not while a person approves
-its shell commands, since checkout runs hooks. After an action the pull
+(reply to a review thread, resolve or reopen it, or comment) and
+`rerunChecks` take `auto` too, the level `create` takes: upstream gates
+those tools alike, for any caller that writes and is not linked. A thread's
+agent reaches all of them only in its own thread's folder, by `git`'s rule.
+`checkout` is for people only, as upstream gives agents no checkout tool: it
+takes `auto`, runs through `exclusive`, which `git` offers on
+`git/checkouts` (the checkout's lease and the refusal while other work runs
+there that `git.switch` has), and refuses a caller whose shell commands a
+person approves, since checkout runs hooks. After an action the pull
 request is read again and threads linked to it are told. Agents get
-`read`, `find`, `create`, `checkLogs`, `merge`, `respond`, `rerunChecks`
-and `checkout`. `github` sends
+`read`, `find`, `create`, `checkLogs`, `merge`, `respond` and
+`rerunChecks`. `github` sends
 `github.com`'s API requests to the `github.apiUrl` setting (https, or http
 only on loopback), which tests point at a fake; every Node process a test
 starts refuses `fetch` beyond loopback.
 
 A thread knows its pull request through the `threads/pull-requests` point,
 which `threads` defines and `source-control` contributes to: it finds a
-branch's pull request and reads one, for the folders threads ask about, and
-answers from what it read until upstream's cadence says to read again
-(`fresh` reads now). The orchestrator reaches it as `PullRequestHost`
+branch's pull request and reads one, for the folders threads ask about.
+`source-control/src/PullRequestReads.ts` keeps what it read, keyed by
+repository identity and number and looked at before an account is chosen:
+one read per pull request however many threads ask (a read in flight is
+shared), again when upstream's cadence says, or now when `fresh`; after a
+failed read it backs off a minute, doubling to fifteen, a pull request that
+no longer exists waits fifteen minutes, and a rate limit pauses that account
+until the host's reset. Reads on the cadence stop at 20 a minute per account
+(1,200 an hour, under a quarter of GitHub's 5,000 for the user's own
+commands to keep the rest), and each pull request's next read is spaced by
+how many the account follows, so 500 unsettled threads are each read about
+every 25 minutes; `fresh` reads, which follow a run's end or an action here,
+skip that budget but not the rest. The orchestrator reaches it as `PullRequestHost`
 (`packages/orchestration/src/host/PullRequestHost.ts`): `GitManager`'s
 `branchPullRequest` and the pull request service's summary are stand-ins
 over it, upstream's `ThreadPullRequestService` is ported and finds a thread's
@@ -1743,7 +1757,9 @@ new link or one the host says changed, after each run, and each minute for
 threads not settled, never again once merged. Nothing reads a code host as
 the kernel starts; the port's sweeps begin a minute in. The thread then
 settles by upstream's rule when the pull request merges after its last
-request (`threads.settleOnMerge`, on by default). `threads.read`,
+request (`threads.settleOnMerge`, on by default); one closed without merging
+settles the same way whatever that setting says, while it or
+`threads.autoSettleAfterDays` is on. `threads.read`,
 `threads.list` and the sidebar row carry its pull request and state as
 `pullRequest`.
 
@@ -1785,15 +1801,40 @@ holds one saved token, a secret, with its host and login.
 rule chose (`project`, `host`, `command` or `saved`) and `unavailable` when
 `gh` could not check its accounts. A thread's agent gets its repository's
 account: `threads` defines the `threads/environment` point, whose
-contributions add variables to a provider session's shared environment as it
-starts (every agent applies it), and `source-control` gives the provider's
-variables for the account its commands would choose, `GH_TOKEN` and
-`GITHUB_TOKEN` for GitHub, asked of `gh` by name each time. When an account
-chosen for the repository or host has no token, the agent gets an empty
-token and a `gh` config folder of its own, so it acts as no account rather
-than the active one. A thread a link started gets what a person's thread in
-the same repository gets: its shell commands are approved here. A variable
-two extensions set goes to neither. A token from `gh` is held in memory for
+contributions add variables to a provider session's shared environment each
+time a session starts, a session that reuses an earlier MCP credential
+included (every agent applies it; Codex gets them in `thread/start`'s
+config). A contribution's descriptor lists every variable it sets, each
+optionally `secret`; `threads` drops the rest and never lets one set
+`UNBLOCK_*`, `LD_*`, `DYLD_*`, `NODE_OPTIONS`, `HOME`, `PATH` or the names
+an agent lists in its `threads/provider` descriptor's `environment`
+(Claude's `CLAUDE_*`, `ANTHROPIC_*`, `MCP_CONNECTION_NONBLOCKING`; Codex's
+`CODEX_*`, `OPENAI_*`), logging the extension and name at warn. A variable
+two extensions set goes to neither, and one that answers after five seconds
+gives nothing. The values declared secret are kept for each live
+credential, and the orchestration runtime replaces each with `[secret]` in
+every event an agent's session sends, before it is stored or streamed, so a
+printed token never reaches the thread's history, `threads.read` or a move;
+a secret split across two streamed output chunks shows in the live chunks,
+though not in the item stored at their end. `source-control` declares what
+its providers list in their descriptors' `agentVariables` (GitHub:
+`GH_TOKEN` and `GITHUB_TOKEN`, secret, and `GH_CONFIG_DIR`) and gives the
+provider's variables for the account its commands would choose, asked of
+`gh` by name each time. Without an identity for the thread's folder (a
+project folder holding several repositories, one that is no repository, an
+identity read that failed), it follows the account order: the host's
+account when one is set, the signed-out variables when only repositories
+there have one, nothing only when nothing is chosen for the host. When a
+chosen account has no token or any step fails, the agent gets the
+signed-out variables: an empty token and a `gh` config folder it cannot
+write, emptied when `github` first hands it out, so it acts as no account
+rather than the active one and cannot sign in for the other signed-out
+agents. The whole choice has three seconds; past them a host with a chosen
+account gets the signed-out variables and the session starts. A thread a
+link started gets the signed-out variables until a person adopts it, read
+from the caller the thread records. `GH_TOKEN` applies to the whole host,
+so a nested repository or submodule chosen for another account acts as the
+outer repository's account in the agent's shell. A token from `gh` is held in memory for
 five minutes and never stored; a saved token is read from the setting each
 time it is needed; `gh` runs without the kernel's
 `GH_*` variables, so a token in the kernel's shell is never used. When
@@ -3685,6 +3726,17 @@ that works is built first. Each is his to overturn:
 - **The terminal's daemon is OpenCode's published `@opencode/pty` binary,** a
   dependency per platform, not a Rust build in this repository: building it
   needs Zig and fetches Ghostty's source.
+- **A thread's agent gets the signed-out variables when choosing its account
+  takes over three seconds,** rather than holding the session's start.
+- **The signed-out `gh` config folder is one folder `gh` cannot write,**
+  rather than one per session removed when it ends: an agent can still make
+  it writable, as its shell reaches the home as the user anyway.
+- **A secret value becomes `[secret]` in every event of every agent's
+  session,** not only its own thread's, so one thread's token never shows in
+  another's history either.
+- **Reads on a pull request's cadence stop at 20 a minute per account;**
+  reads that follow a run's end or an action here do not count, so a thread
+  sees its own pull request change at once.
 - **A thread's agent finds most tools by searching.** The tool list it is
   given holds the thread commands and a search tool; the rest are found and
   called through it, so an extension's commands cost an agent nothing until
