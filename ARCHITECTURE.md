@@ -1571,6 +1571,28 @@ the same way through `issues/tracker`: GitHub issues, then Linear and Jira.
   request, create one, answer a review, merge, read failing check logs, re-run
   checks, and the same for issues.
 
+The first slice is built. `packages/source-control-github` ports upstream's
+GitHub pull request and source control providers and the REST and GraphQL
+clients under them; its GitHub App sign-in is a stand-in that never signs in.
+`source-control` serves `source-control.list`, `read` (state, checks,
+reviews, review threads), `find` (a branch's pull request), `create`,
+`checkLogs` and `refresh`, and the `source-control.pullRequest` stream, which
+reads one pull request on upstream's cadence (each minute while it changed in
+the last half hour, every five minutes when quiet, every fifteen once closed,
+never once merged or closed a day ago, backing off a minute and doubling after
+a failure) only while someone follows it. A connection is built per account
+on first use, each with its own quota and rate limit pause. Reading takes what
+reading the repository's folder takes in `git`, which contributes its rule to
+a second point `source-control` defines, `source-control/checkouts`; `create`
+takes `auto`, and an agent opens a pull request only from its own thread's
+branch, checked out where its thread runs; nothing accepts a link below full
+access. Agents get `read`, `find`, `create` and `checkLogs`. `github` sends
+`github.com`'s API requests to the `github.apiUrl` setting, which tests point
+at a fake. Answering reviews, merging, re-running checks, checking a pull
+request out and the issues layer are not built, nor is the thread's link to
+its pull request: the orchestrator's pull request service and settle rule
+still read stand-ins that find none.
+
 ### Accounts
 
 A user often has several accounts on one host: personal and work. T3 Code lets
@@ -1596,6 +1618,18 @@ spaces exist to keep those apart.
   started the kernel does not override a choice.
 - **Git identity is separate.** The commit author and SSH key come from the
   user's git config, which already knows how to pick them by folder.
+
+Built so far, without spaces: `source-control.accounts` (a setting, host to
+login) stands in for the space's choice, `source-control.projectAccounts`
+(repository identity to login) is the project's, and `source-control.token`
+holds one saved token, a secret, with its host and login.
+`source-control.chooseAccount` (full access) sets either choice and the
+`source-control.accounts` command lists them. A token from `gh` is held in
+memory for five minutes and never stored; `gh` runs without the kernel's
+`GH_*` variables, so a token in the kernel's shell is never used. When
+`connections` exists it takes over the accounts and the saved token, and
+`source-control` asks it for an account's token by name. The agent does not
+get the account's token yet.
 
 ## Machines
 
@@ -3341,7 +3375,12 @@ not do before.
 5. **Code hosts.** Accounts per space and project, the `source-control`
    point, GitHub pull requests, checks and issues. Proof: an agent in a Work
    thread opens a pull request with the Work account while a Personal thread
-   uses the other, and neither changed what `gh` has active.
+   uses the other, and neither changed what `gh` has active. The first slice
+   is built: accounts per host and per repository, the point, `github`, and
+   reading, finding, opening and following pull requests and reading check
+   logs, proven by `apps/cli/test/sourceControl.test.ts` against a fake `gh`
+   and a fake GitHub API. The agent's own environment, issues, merging and
+   reviews are not built.
 6. **Views.** A minimal Rune client with the client kernel and the guardrails,
    the copied shared crates, the contract and its generator, the view host,
    themes drawn, the layout setting, the shell and thread views. Proof: an
