@@ -29,7 +29,7 @@ const snapshot = (...threads: ReadonlyArray<ReturnType<typeof shell>>) => ({
 });
 
 /** `threads.shell` as a test drives it: each subscription reads the next queue. */
-const fakeShells = Effect.gen(function* () {
+const fakeShells = Effect.sync(() => {
   const subscriptions: Array<Queue.Queue<StreamItem, Calls.CallFailed>> = [];
   const calls: Calls.Calls["Service"] = {
     run: () => Effect.die("not used"),
