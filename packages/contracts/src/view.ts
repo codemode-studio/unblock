@@ -55,13 +55,16 @@ export const ViewMotion = Schema.Struct({
 export type ViewMotion = typeof ViewMotion.Type;
 
 /**
- * Builds only the rows of its single virtual list near the viewport. The rows after one that
- * grows or shrinks glide on a short spring, and rows that leave fade out. `switching` says the
+ * Builds only the rows of its single virtual list, keyed `list`, near the viewport. The rows
+ * after one that grows or shrinks glide on a short spring, rows that leave fade out, and when
+ * many rows arrive at once the rows after them stay in place while they are revealed. A view
+ * makes one with the kit's `virtualRows(props, list)`, which sets `list`. `switching` says the
  * list now shows another arrangement of the same rows, which crossfade in place instead. With
  * `navigate`, the list is one Tab stop: Up and Down ask the view's export of that name for the
  * key of the row after or before the last focused one, given its key and 1 or -1, and focus it.
  */
 export const ViewVirtualRows = Schema.Struct({
+  list: Schema.NonEmptyString,
   navigate: Schema.optionalKey(Schema.NonEmptyString),
   switching: Schema.optionalKey(Schema.Boolean),
 });
@@ -69,15 +72,21 @@ export type ViewVirtualRows = typeof ViewVirtualRows.Type;
 
 /**
  * A row of a virtual list that opens and closes in place, gliding the rows after it; with no
- * children it is a spacer. Its last child is the toggle: with `keepOnScreen`, pressing it keeps
- * that key on screen while the list changes. `focusReturn` names the list that remembers this
- * row while focus is in it. `order` is its paint order among its siblings, so a row gliding up
- * can cover one fading out.
+ * children it is a spacer. Its last child is the toggle, and `onPress` is the toggle's handler.
+ * `collapseEnd` is where the row's top sits, from the list's unscrolled top, once it is closed:
+ * when closing would leave the list scrolled past its end, the fold glides the scroll there and
+ * fades the closing rows in place before it calls `onPress`, and 0 turns that off. With
+ * `keepOnScreen`, pressing the toggle keeps that key on screen while the list changes.
+ * `focusReturn` names the list that remembers this row while focus is in it. `order` is its
+ * paint order among its siblings, so a row gliding up can cover one fading out.
  */
 export const ViewFold = Schema.Struct({
   keepOnScreen: Schema.optionalKey(Schema.NonEmptyString),
   focusReturn: Schema.optionalKey(Schema.NonEmptyString),
-  order: Schema.optionalKey(Schema.Int),
+  order: Schema.optionalKey(
+    Schema.Int.check(Schema.isBetween({ minimum: -32768, maximum: 32767 })),
+  ),
+  collapseEnd: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))),
 });
 export type ViewFold = typeof ViewFold.Type;
 
