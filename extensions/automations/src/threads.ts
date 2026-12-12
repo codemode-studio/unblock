@@ -29,6 +29,13 @@ const ENDED_WELL = new Set(["completed"]);
 const ENDED_BADLY = new Set(["failed", "interrupted", "cancelled", "rolled_back"]);
 const WAIT_SECONDS = 300;
 
+const ended = (status: string) =>
+  ENDED_WELL.has(status)
+    ? Effect.succeed(true)
+    : ENDED_BADLY.has(status)
+      ? Effect.fail(new RunFailed({ message: `The thread's run ended ${status}.` }))
+      : Effect.succeed(false);
+
 export const make = (calls: Calls.Calls["Service"]): Threads => {
   const call = <S extends Schema.Top>(
     automation: Automation,
@@ -96,13 +103,6 @@ export const make = (calls: Calls.Calls["Service"]): Threads => {
       ),
       (read) => read.recentRuns.find((each) => each.runId === started.runId)?.status ?? null,
     );
-
-  const ended = (status: string) =>
-    ENDED_WELL.has(status)
-      ? Effect.succeed(true)
-      : ENDED_BADLY.has(status)
-        ? Effect.fail(new RunFailed({ message: `The thread's run ended ${status}.` }))
-        : Effect.succeed(false);
 
   return {
     start: (automation, run, text, created) =>

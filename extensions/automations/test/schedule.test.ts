@@ -33,8 +33,8 @@ const scheduled = (
     }).pipe(Effect.provide(TestClock.layer())),
   );
 
-const refusal = (trigger: Omit<Trigger.Trigger, "id" | "kind">, at: string) =>
-  scheduled(trigger, at).then(
+const refusal = (trigger: Omit<Trigger.Trigger, "id" | "kind">, now: string) =>
+  scheduled(trigger, now).then(
     () => "accepted",
     (error: unknown) => (error instanceof Error ? error.message : String(error)),
   );
