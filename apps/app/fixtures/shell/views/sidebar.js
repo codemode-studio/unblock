@@ -340,7 +340,7 @@ function overlay(snapshot, id) {
   ]);
 }
 
-function render(snapshot, layout, selection, select, sidebarHeight) {
+function render(snapshot, layout, selection, select, sidebarHeight, reducedMotion) {
   const height = Math.floor(sidebarHeight - 48 - navigationHeight - 12 - navigationGap - 2);
   const projects = snapshot.projectById;
   let model = snapshot.list;
@@ -509,7 +509,7 @@ function render(snapshot, layout, selection, select, sidebarHeight) {
   const sidebar = motion(
     {
       enter: "fade spring:0.2",
-      exit: "fade spring:0.2",
+      exit: reducedMotion ? "none" : "fade spring:0.2",
       shrink: false,
       key: "sidebar",
       fill: "bg-weak",

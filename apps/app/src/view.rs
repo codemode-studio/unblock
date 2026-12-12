@@ -30,24 +30,15 @@ const FOLD_SPRING: Spring = Spring::new(0.19, 0.);
 #[derive(Default)]
 pub(crate) struct Motion {
     lists: RefCell<HashMap<String, ListState>>,
-    frames: RefCell<HashMap<String, Frame>>,
+    offsets: RefCell<HashMap<String, f32>>,
     height: Cell<f32>,
     now: Cell<f64>,
     reduced: Cell<bool>,
     revision: Cell<u64>,
 }
 
-struct Frame {
-    width: Rc<Cell<f32>>,
-    mounted: Weak<()>,
-    exiting: bool,
-}
-
 struct ListState {
-    scroll: Rc<Cell<(f32, f32)>>,
-    epoch: u64,
-    last_fold: Option<f64>,
-    clamp: bool,
+    offset: Rc<Cell<f32>>,
     count: usize,
     key: JsFn,
     reveal: Option<Reveal>,
@@ -105,19 +96,11 @@ impl Motion {
 
     pub fn poll(&self, now: f64, tx: &mut rune::Tx) {
         self.now.set(now);
-        self.frames.borrow_mut().retain(|_, frame| {
-            let keep = frame.mounted.strong_count() > 0;
-            if frame.exiting {
-                if keep {
-                    tx.wake_at(now);
-                } else {
-                    self.invalidate();
-                }
-            }
-            keep
-        });
-        self.lists.borrow_mut().retain(|_, state| {
+        self.lists.borrow_mut().retain(|id, state| {
             if state.mounted.strong_count() == 0 {
+                self.offsets
+                    .borrow_mut()
+                    .insert(id.clone(), state.offset.get());
                 return false;
             }
             if let Some(Reveal { due, .. }) = state.reveal {
@@ -154,34 +137,11 @@ impl Motion {
         }
         let screen = ((self.height.get() / estimate) as usize).max(1);
         let previous = self.lists.borrow_mut().remove(&id);
-        let mut reveal = None;
-        let (scroll, epoch) = previous
+        let offset = previous
             .as_ref()
-            .map(|old| (old.scroll.clone(), old.epoch))
+            .map(|s| s.offset.clone())
             .unwrap_or_default();
-        let (offset, max) = scroll.get();
-        let clamp = !switching
-            && previous.as_ref().is_some_and(|old| {
-                let mounted = old.count - old.reveal.map_or(0, |gap| gap.skip);
-                count < mounted
-                    && offset > 0.5
-                    && max - offset < (mounted - count) as f32 * estimate
-            });
-        let mut last_fold = previous.as_ref().and_then(|old| old.last_fold);
-        let interrupted = !self.reduced.get()
-            && last_fold
-                .is_some_and(|start| self.now.get() - start < f64::from(FOLD_SPRING.duration))
-            && (switching || (max == 0. && previous.as_ref().is_some_and(|old| old.count < count)));
-        if switching || interrupted {
-            last_fold = None;
-        } else if previous.as_ref().is_some_and(|old| old.count != count) {
-            last_fold = Some(self.now.get());
-        }
-        let (scroll, epoch) = if clamp || interrupted {
-            (Rc::default(), epoch.wrapping_add(1))
-        } else {
-            (scroll, epoch)
-        };
+        let mut reveal = None;
         if !switching
             && !self.reduced.get()
             && let Some(old) = previous
@@ -202,10 +162,7 @@ impl Motion {
         self.lists.borrow_mut().insert(
             id,
             ListState {
-                scroll,
-                epoch,
-                clamp,
-                last_fold,
+                offset,
                 count,
                 key,
                 reveal,
@@ -240,21 +197,30 @@ fn virtual_rows(motion: Rc<Motion>) -> HostNode {
             .grow(1.)
             .min_h(0.)
             .shrink()
-            .scroll(rune::ScrollSpec::default());
+            .scroll(rune::ScrollSpec::default())
+            .on_wheel(|window: &mut Window, _, tx| {
+                window.dismiss_preview(tx);
+                tx.release_wheel_owner();
+                true
+            });
         let mut overscan = 0.35;
         if let Some(id) = args.string("list")
             && let Some(state) = motion.lists.borrow_mut().get_mut(id)
         {
-            let scroll = state.scroll.clone();
+            let key = format!("{id}-viewport");
+            let offset = state.offset.clone();
             viewport = viewport
-                .key(format!("{}-{}", id, state.epoch))
-                .scroll(rune::ScrollSpec {
-                    stick_bottom: state.clamp,
-                })
-                .on_scroll_offset(move |p| scroll.set((p.offset[1], p.max[1])))
-                .transition(Transition::opacity())
-                .transition_motion(Spring::new(0.1, 0.), Spring::new(0.1, 0.))
-                .animated_changes();
+                .key(&key)
+                .on_scroll_offset(move |p| offset.set(p.offset[1]));
+            if let Some(saved) = motion.offsets.borrow_mut().remove(id).filter(|y| *y > 0.) {
+                let restore = Cell::new(true);
+                viewport = viewport.on_layout_tx(move |_: &mut Window, _, tx| {
+                    if restore.replace(false) {
+                        tx.scroll_to_instant(key.clone(), 0., saved);
+                    }
+                    tx.live_only();
+                });
+            }
             let mounted = Arc::new(());
             state.mounted = Arc::downgrade(&mounted);
             list = list.data(mounted);
@@ -298,10 +264,7 @@ fn virtual_rows(motion: Rc<Motion>) -> HostNode {
                 })
         };
         children.push(list);
-        Ok(rune::col()
-            .child_exit(Transition::opacity())
-            .child_exit_motion(Spring::new(0.1, 0.))
-            .child(viewport.children(children)))
+        Ok(viewport.children(children))
     })
     .props(|p| matches!(p, "navigate" | "switching" | "list"))
 }
@@ -355,39 +318,12 @@ fn fold() -> HostNode {
     .props(|p| matches!(p, "onPress" | "order" | "keepOnScreen" | "focusReturn"))
 }
 
-fn motion(motion: Rc<Motion>) -> HostNode {
-    HostNode::new("motion", move |args| {
-        let mut children = std::mem::take(&mut args.children);
+fn motion() -> HostNode {
+    HostNode::new("motion", |args| {
+        let children = std::mem::take(&mut args.children);
         let move_frame = args.flag("moveFrame");
         let child = if move_frame {
-            let mut frame = rune::col();
-            if args.reduced_motion()
-                && let Some(key) = args.string("key")
-            {
-                frame = frame.key(key);
-                let mut frames = motion.frames.borrow_mut();
-                if let Some(child) = children.pop() {
-                    let mounted = Arc::new(());
-                    children.push(child.data(mounted.clone()));
-                    let width = frames.get(key).map(|f| f.width.clone()).unwrap_or_default();
-                    frames.insert(
-                        key.to_owned(),
-                        Frame {
-                            width: width.clone(),
-                            mounted: Arc::downgrade(&mounted),
-                            exiting: false,
-                        },
-                    );
-                    frame = frame.on_layout_tx(move |_: &mut Window, [_, _, w, _], tx| {
-                        width.set(w);
-                        tx.live_only();
-                    });
-                } else if let Some(previous) = frames.get_mut(key) {
-                    previous.exiting = true;
-                    frame = frame.min_w(previous.width.get());
-                }
-            }
-            frame.children(children)
+            rune::col().children(children)
         } else {
             rune::col().children(children.into_iter().map(El::instant_changes))
         };
@@ -426,11 +362,15 @@ fn scroll_origin() -> HostNode {
         let [child]: [El; 1] = std::mem::take(&mut args.children)
             .try_into()
             .map_err(|_| "Expected one child")?;
-        let previous = Cell::new(None);
+        let key = Rc::new(std::cell::OnceCell::new());
+        let path = key.clone();
+        let child = child.bind_path(move |id, _| {
+            path.get_or_init(|| id.to_owned());
+        });
         Ok(
             child.on_layout_tx(move |window: &mut Window, [_, y, _, _], tx| {
-                if previous.replace(Some(y)).is_some_and(|old| old != y) {
-                    window.reset_hover_delay(tx);
+                if key.get().is_some_and(|path| window.origin_moved(path, y)) {
+                    window.dismiss_preview(tx);
                 } else {
                     tx.live_only();
                 }
@@ -445,6 +385,7 @@ fn hover_intent() -> HostNode {
             .try_into()
             .map_err(|_| "Expected one child")?;
         let id = args.string("id").ok_or("Missing hover id")?.to_owned();
+        let leaving = id.clone();
         let open = args.number("openDelay").unwrap_or_default() / 1000.;
         let close = args.number("closeDelay").unwrap_or_default() / 1000.;
         let child = if args.flag("pressOnDown") {
@@ -453,13 +394,15 @@ fn hover_intent() -> HostNode {
             child
         };
         Ok(child
-            .on_wheel(|window: &mut Window, _, tx| {
-                window.reset_hover_delay(tx);
-                tx.release_wheel_owner();
-                true
+            .on_pointer_move_local(move |window: &mut Window, _, tx| {
+                window.hover(&id, open, tx);
             })
             .on_hover_change(move |window: &mut Window, inside, tx| {
-                window.hover(&id, inside, if inside { open } else { close }, tx);
+                if !inside {
+                    window.leave(&leaving, close, tx);
+                } else {
+                    tx.live_only();
+                }
             }))
     })
     .props(|p| matches!(p, "id" | "openDelay" | "closeDelay" | "pressOnDown"))
@@ -533,7 +476,7 @@ impl View {
         let mut options = ScriptOptions::new()
             .setup(move |host| {
                 state.lists.borrow_mut().clear();
-                state.frames.borrow_mut().clear();
+                state.offsets.borrow_mut().clear();
                 let state = state.clone();
                 let prepare = host.ctx().new_local_fn("prepareRows", move |ctx, args| {
                     state.prepare(ctx, args.get(0), args.get(1).as_bool().unwrap_or_default())
@@ -567,7 +510,7 @@ impl View {
                 }
                 Some(layers)
             }))
-            .node(motion(animations.clone()))
+            .node(motion())
             .node(virtual_rows(animations.clone()))
             .node(fold())
             .node(scroll_origin())

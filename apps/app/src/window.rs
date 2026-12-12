@@ -15,7 +15,7 @@ struct Hover {
     target: Option<String>,
     shown: Option<String>,
     due: Option<f64>,
-    open_delay: f64,
+    origins: std::collections::HashMap<String, f32>,
 }
 
 impl Window {
@@ -50,40 +50,47 @@ impl Window {
         true
     }
 
-    pub(crate) fn reset_hover_delay(&mut self, tx: &mut rune::Tx) {
+    pub(crate) fn origin_moved(&mut self, key: &str, y: f32) -> bool {
+        self.hover
+            .origins
+            .insert(key.to_owned(), y)
+            .is_some_and(|old| old != y)
+    }
+
+    pub(crate) fn dismiss_preview(&mut self, tx: &mut rune::Tx) {
         if self.hover.shown.take().is_some() {
             tx.instant();
         } else {
             tx.live_only();
         }
-        self.hover.due = self
-            .hover
-            .target
-            .as_ref()
-            .map(|_| tx.clock() + self.hover.open_delay);
-        if let Some(due) = self.hover.due {
-            tx.wake_at(due);
-        }
+        self.hover.target = None;
+        self.hover.due = None;
     }
 
-    pub(crate) fn hover(&mut self, id: &str, inside: bool, delay: f64, tx: &mut rune::Tx) {
-        if !inside && self.hover.target.as_deref() != Some(id) {
+    pub(crate) fn leave(&mut self, id: &str, delay: f64, tx: &mut rune::Tx) {
+        if self.hover.target.as_deref() == Some(id) {
+            self.hover.target = None;
+            self.hover.due = self.hover.shown.as_ref().map(|_| tx.clock() + delay);
+            if let Some(due) = self.hover.due {
+                tx.wake_at(due);
+            }
+        }
+        tx.live_only();
+    }
+
+    pub(crate) fn hover(&mut self, id: &str, delay: f64, tx: &mut rune::Tx) {
+        if self.hover.target.as_deref() == Some(id) {
             return tx.live_only();
         }
-        self.hover.target = inside.then(|| id.to_owned());
-        if inside {
-            self.hover.open_delay = delay;
-        }
-        if inside && self.hover.shown.is_some() {
+        self.hover.target = Some(id.to_owned());
+        if self.hover.shown.is_some() {
             self.hover.shown = self.hover.target.clone();
             self.hover.due = None;
             tx.instant();
         } else {
             let due = tx.clock() + delay;
-            self.hover.due = (self.hover.target != self.hover.shown).then_some(due);
-            if self.hover.due.is_some() {
-                tx.wake_at(due);
-            }
+            self.hover.due = Some(due);
+            tx.wake_at(due);
             tx.live_only();
         }
     }
@@ -201,7 +208,6 @@ fn view(state: &Window, cx: &mut Cx<Window>) -> El {
         .h_full()
         .child(window)
         .on_any_press(|window: &mut Window, _, _, tx| {
-            window.hover.target = None;
             window.hover.due = None;
             if window.hover.shown.take().is_none() {
                 tx.live_only();
@@ -271,6 +277,16 @@ mod tests {
     use super::*;
     use rune::{Env, Runtime};
     use tear_pbt::prelude::*;
+
+    fn press(list: &mut Runtime<Window>, key: rune::Key) {
+        let event = rune::KeyEvent {
+            key,
+            mods: rune::Mods::default(),
+        };
+        list.key(event.clone());
+        list.key_up(event);
+        list.frame(0.016);
+    }
 
     fn gallery() -> Runtime<Window> {
         runtime(init())
@@ -481,7 +497,7 @@ mod tests {
                 recovering.click("expand");
                 prop_assert!(recovering.find(&ids[0]).is_some());
             }
-            if (2..=4).contains(&ids.len()) {
+            if (2..=5).contains(&ids.len()) {
                 let mut tall = snapshot.clone();
                 let rows = tall["rows"].as_array_mut().unwrap();
                 let mut thread = rows[0].clone();
@@ -493,35 +509,60 @@ mod tests {
                     thread["orderKey"] = format!("{i:03}").into();
                     rows.push(thread.clone());
                 }
+                if ids.len() == 5 {
+                    for row in &mut rows[30..77] {
+                        row["section"] = "active".into();
+                        row["working"] = true.into();
+                        row["group"] = serde_json::json!({"id": GROUPS[0].0, "name": GROUPS[0].1});
+                    }
+                }
                 let mut list = runtime(Window::new(tall));
                 list.set_wheel_glide(false);
                 list.wheel(140., 400., -3000.);
                 list.frame(0.016);
-                list.click("settled");
-                list.frame(0.5);
-                list.wheel(140., 400., -500.);
+                if ids.len() == 5 {
+                    list.wheel(140., 400., 1585.);
+                } else {
+                    list.click("settled");
+                    list.frame(0.5);
+                    list.wheel(140., 400., -500.);
+                }
                 list.frame(0.016);
-                let before = list.find("settled").unwrap().1;
-                let row = list.presented("thread-030").unwrap().0[1];
-                list.click("settled");
                 if ids.len() == 2 {
-                    let moved = list.find("settled").unwrap().1 - before;
-                    prop_assert!(moved > 0., "scroll did not clamp on press");
-                    let exiting = list.presented("thread-030");
-                    prop_assert!(
-                        exiting.is_some_and(|(rect, opacity)| {
-                            (rect[1] - row).abs() < 1. && opacity > 0. && opacity < 1.
-                        }),
-                        "thread did not fade in place"
-                    );
+                    list.update(|_, tx| tx.focus("settled", true));
+                    list.frame(0.016);
+                    press(&mut list, rune::Key::Enter);
                     list.frame(0.5);
                     prop_assert!(list.find("thread-030").is_none());
+                    prop_assert_eq!(list.presented_focus_key(), Some("settled"));
+                    press(&mut list, rune::Key::Enter);
+                    list.frame(0.5);
+                    prop_assert!(list.find("thread-030").is_some());
+                } else if ids.len() == 5 {
+                    let group = format!("active-group-{}", GROUPS[0].0);
+                    let (x, y) = list.find(&group).unwrap();
+                    list.pointer_move(x, y);
+                    for click in 0..2 {
+                        list.pointer_down(x, y);
+                        list.pointer_up(x, y);
+                        for _ in 0..5 {
+                            list.frame(0.016);
+                        }
+                        if click == 0 {
+                            prop_assert!(
+                                list.find("thread-030").is_none(),
+                                "first click missed the group"
+                            );
+                        }
+                    }
+                    list.frame(0.5);
                     prop_assert!(
-                        (list.find("settled").unwrap().1 - before - moved).abs() < 1.,
-                        "clamp moved again after the fade"
+                        list.find("thread-030").is_some(),
+                        "second click missed the group"
                     );
                 } else {
                     let reopen = ids.len() == 3;
+                    list.click("settled");
                     list.frame(0.05);
                     list.click(if reopen { "settled" } else { "by-project" });
                     list.frame(0.5);
@@ -583,30 +624,33 @@ mod tests {
                 list.frame(0.4);
                 prop_assert!(list.find("preview-thread-003").is_some());
                 for _ in 0..4 {
-                    list.wheel_event(rune::WheelEvent::new(0., -34.).at(x, y));
+                    list.wheel_event(rune::WheelEvent::new(0., -34.).at(140., 80.));
                     list.frame(0.016);
                     prop_assert!(
                         list.state.hover.shown.is_none(),
                         "preview followed a wheel scroll"
                     );
                 }
+                list.frame(0.4);
+                prop_assert!(
+                    list.state.hover.shown.is_none(),
+                    "resting pointer reopened preview"
+                );
+                list.pointer_move(x + 1., y);
                 list.frame(0.016);
-                list.frame(0.3);
-                prop_assert!(list.state.hover.shown.is_none());
-                list.frame(0.1);
+                list.frame(0.4);
                 prop_assert!(list.find("preview-thread-007").is_some());
                 list.pointer_move(600., 400.);
+                let before = list.find("thread-007").unwrap();
+                list.click("toggle");
+                list.frame(0.5);
+                list.frame(0.016);
+                list.click("toggle");
+                list.frame(0.5);
+                list.frame(0.016);
+                prop_assert_eq!(list.find("thread-007"), Some(before));
                 list.update(|_, tx| tx.focus("thread-007", true));
                 list.frame(0.016);
-                let press = |list: &mut Runtime<Window>, key| {
-                    let event = rune::KeyEvent {
-                        key,
-                        mods: rune::Mods::default(),
-                    };
-                    list.key(event.clone());
-                    list.key_up(event);
-                    list.frame(0.016);
-                };
                 press(&mut list, rune::Key::Enter);
                 prop_assert!(list.find("selected-thread-007").is_some());
                 press(&mut list, rune::Key::Down);

@@ -29,7 +29,7 @@ module.exports = {
   overlay(view, id) {
     return sidebarView.overlay(snapshot, id);
   },
-  render(_view, chrome) {
+  render(view, chrome) {
     selection ??= snapshot.rows[0]?.threadId ?? "Inbox";
     const current = snapshot.threads.get(selection);
     function toggleSidebar() {
@@ -44,6 +44,7 @@ module.exports = {
             selection = id;
           },
           chrome.height - 16,
+          view.reducedMotion,
         )
       : null;
     const project = current && snapshot.projectById.get(current.projectId);
