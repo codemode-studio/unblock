@@ -366,6 +366,33 @@ describe("delegation", () => {
     },
   );
 
+  it("answers fast calls on one session while a slow one waits there", SLOW, async () => {
+    const result = await kernel.run(
+      Effect.gen(function* () {
+        const parent = yield* parentAt();
+        const waiting = yield* Effect.forkScoped(
+          parent.agent.json<Task>("threads_delegate", { task: "Bisect it", mode: "wait" }),
+        );
+        const child = yield* nextTurn;
+        const reads = yield* Effect.all(
+          [1, 2, 3].map(() =>
+            parent.agent.json<{ thread: { threadId: string } }>("threads_read", {}),
+          ),
+          { concurrency: "unbounded" },
+        );
+        yield* finish(child.turn, "Commit 3 broke it.");
+        const waited = yield* Fiber.join(waiting);
+        yield* finish(parent.turn.turn, "Found it.");
+        yield* wait(parent.threadId, { untilDelegatedWorkSettled: true });
+        return {
+          reads: reads.map((read) => read.thread.threadId === parent.threadId),
+          waited: waited.summary,
+        };
+      }),
+    );
+    expect(result).toEqual({ reads: [true, true, true], waited: "Commit 3 broke it." });
+  });
+
   it(
     "refuses a person, a task above its parent, another thread's agent and a task too deep",
     SLOW,
@@ -396,11 +423,9 @@ describe("delegation", () => {
           const tooDeep = yield* grandAgent.call("threads_delegate", { task: "Go deeper" });
           yield* finish(grandchild.turn, "The logs show a timeout.");
           const sub = yield* Fiber.join(subDelegating);
-          const parentAgain = yield* agentOf(parent.turn);
-          const parentRead = yield* parentAgain.json<{ thread: { tasks?: ReadonlyArray<object> } }>(
-            "threads_read",
-            {},
-          );
+          const parentRead = yield* parent.agent.json<{
+            thread: { tasks?: ReadonlyArray<object> };
+          }>("threads_read", {});
           const childThreadId = (yield* invoke<{
             thread: { tasks: ReadonlyArray<{ childThreadId: string; taskId: string }> };
           }>("threads.read", { threadId: parent.threadId })).thread.tasks[0]!;
@@ -411,7 +436,7 @@ describe("delegation", () => {
           const notTheirTask = yield* narrow.agent.call("threads_taskStatus", {
             taskId: childThreadId.taskId,
           });
-          const toOwnChild = yield* parentAgain.call("threads_send", {
+          const toOwnChild = yield* parent.agent.call("threads_send", {
             threadId: childThreadId.childThreadId,
             text: "Also check the config",
             mode: "steer",
