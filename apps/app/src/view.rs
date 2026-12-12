@@ -57,7 +57,7 @@ impl ListState {
                 let v = ctx.call_fn_val(key.val(ctx), Val::UNDEFINED, &[Val::from(index)])?;
                 Ok::<_, Val>(ctx.as_str(v).or_else(|| v.as_f64().map(|n| n.to_string())))
             };
-            Ok::<_, Val>(read(&self.key, i)? == read(&key, j)?)
+            Ok::<_, Val>(read(&self.key, i)? == read(key, j)?)
         };
         let mut low = 0;
         let mut high = self.count;
