@@ -25,7 +25,7 @@ const USAGE = `Usage: vp run scratch <command>
   list                                              the scratch homes and whether a kernel runs on each
   git <name> -- <git arguments>                     run git in that scratch repository, isolated as tests are
 The name is "default" when left out. Each --remote makes Git in that kernel and in scratch git fetch <url> from the bare repository.
-A kernel clones into .scratch/tmp/<name>/clones. The fake tailscale and the fake codex are always first on PATH; --fake-agents puts the fake claude there too, and --real-codex leaves the fake codex off.`;
+A kernel clones into .scratch/tmp/<name>/clones. The fake tailscale, the fake gh and the fake codex are always first on PATH, and GitHub's API is pointed at a closed local port; --fake-agents puts the fake claude there too, and --real-codex leaves the fake codex off.`;
 
 class ScratchError extends Error {}
 
@@ -158,7 +158,7 @@ const up = (
   fs.mkdirSync(clones);
   fs.writeFileSync(
     path.join(home, "settings.json"),
-    `${JSON.stringify({ "threads.cloneFolder": clones }, null, 2)}\n`,
+    `${JSON.stringify({ "threads.cloneFolder": clones, "github.apiUrl": "http://127.0.0.1:9" }, null, 2)}\n`,
   );
   const repo = options.repo ? path.join(folder, "repo") : null;
   if (repo !== null) makeRepo(repo);
@@ -167,6 +167,7 @@ const up = (
     ...(options.fakeAgents ? [path.join(FIXTURES, "fake-claude")] : []),
     ...(options.realCodex ? [] : [path.join(FIXTURES, "fake-codex")]),
     path.join(FIXTURES, "fake-tailscale"),
+    path.join(FIXTURES, "fake-gh"),
   ];
   const agentEnv: Record<string, string> = {
     ...(options.fakeAgents

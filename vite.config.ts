@@ -163,6 +163,7 @@ export default defineConfig({
       ...GIT_ENV,
       ...COMPILE_CACHE_ENV,
     },
+    setupFiles: ["apps/cli/test/fakeGh.ts"],
     include: ["**/*.{test,spec,story}.?(c|m)[jt]s?(x)"],
     exclude: ["**/node_modules/**", "**/dist/**", "refs/**", ".claude/**", ".scratch/**"],
     retry: 0,
