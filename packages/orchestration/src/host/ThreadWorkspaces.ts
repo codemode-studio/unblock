@@ -189,6 +189,8 @@ export class ThreadWorkspaces extends Context.Service<
     ) => Effect.Effect<Branches, ThreadWorkspaceError>;
     /** Whether `name` is a branch of `folder`'s repository, as `refs/heads/<name>`. */
     readonly hasLocalBranch: (folder: string, name: string) => Effect.Effect<boolean>;
+    /** The commit checked out in `folder`. */
+    readonly headCommit: (folder: string) => Effect.Effect<string, ThreadWorkspaceError>;
     /** Removes the worktree and branch `prepare` made, for a launch that did not go ahead. */
     readonly discard: (input: {
       readonly folder: string;
@@ -525,6 +527,11 @@ export const make = Effect.gen(function* () {
 
   const repositoryRoot: ThreadWorkspaces["Service"]["repositoryRoot"] = (folder) =>
     git.repositoryRoot(folder).pipe(explained(`Could not read the Git repository of ${folder}.`));
+
+  const headCommit: ThreadWorkspaces["Service"]["headCommit"] = (folder) =>
+    bookkeeping("headCommit", folder, ["rev-parse", "--verify", "HEAD^{commit}"]).pipe(
+      explained(`Could not read the commit checked out in ${folder}.`),
+    );
 
   const hasLocalBranch: ThreadWorkspaces["Service"]["hasLocalBranch"] = (folder, name) =>
     succeeds(
@@ -1201,6 +1208,7 @@ export const make = Effect.gen(function* () {
     repositoryRoot,
     branches,
     hasLocalBranch,
+    headCommit,
     discard,
     ownsWorktree,
     agentFolder,

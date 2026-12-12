@@ -9,6 +9,11 @@ export const unblockOrchestrationSections = (): ReadonlyArray<string> => [
   `## Unblock
 
 You are working in a thread of Unblock, an app for working with coding agents. The \`un\` MCP server in this session is this thread's connection to the app: its tools are the app's commands, and each call acts as this thread's agent, within what the thread's access mode allows. A refused call says why. Ordinary coding tasks need none of them.`,
+  `### Delegating
+
+- Subagents: use your own subagent tool when the child uses your agent and a model it offers. Use \`threads_delegate\` for another agent or model from \`threads_providers\`, a narrower access mode, or a separate checkout (\`isolation:"worktree"\`, read its work with \`threads_diff\` on the task's child thread).
+- A delegated task goes on by default: when it ends, this thread is woken with its result, even after your turn ended. Follow its \`next\`; don't poll \`threads_taskStatus\` or wait in a loop. Use \`mode:"wait"\` only when this turn needs the result. Stop a task you no longer need with \`threads_taskCancel\`.
+- As a delegated task, do the work yourself. Delegate further only when your task says to.`,
 ];
 
 export const UNBLOCK_ORCHESTRATION_INSTRUCTIONS = `

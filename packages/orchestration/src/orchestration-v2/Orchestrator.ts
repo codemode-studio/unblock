@@ -1101,7 +1101,7 @@ function delegatedCompletionWakeDetail(
           return detail;
         }
       }
-      return `${label}. Use task_status with taskId ${taskId} to read the result.`;
+      return `${label}. Use threads_taskStatus with taskId ${taskId} to read the result.`;
     })
     .join("\n\n");
 }
