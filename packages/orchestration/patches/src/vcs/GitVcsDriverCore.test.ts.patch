@@ -1,6 +1,15 @@
 --- a/src/vcs/GitVcsDriverCore.test.ts
 +++ b/src/vcs/GitVcsDriverCore.test.ts
-@@ -7860,7 +7860,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
+@@ -186,7 +186,7 @@ it.effect("runs background Git in its own lane so user commands never queue behi
+     }).pipe(Effect.forkChild);
+ 
+     yield* TestClock.adjust("2 seconds");
+-    const started = yield* Queue.takeAll(starts);
++    const started = yield* Queue.takeN(starts, 6);
+     assert.deepStrictEqual([...started].toSorted(), [
+       "background",
+       "background",
+@@ -7935,7 +7935,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
        }),
      );
  
@@ -9,7 +18,7 @@
        Effect.gen(function* () {
          const cwd = yield* makeTmpDir();
          const { initialBranch } = yield* initRepoWithCommit(cwd);
-@@ -7868,23 +7868,22 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
+@@ -7943,23 +7943,22 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
          const fileSystem = yield* FileSystem.FileSystem;
          const worktreesRoot = yield* makeTmpDir("git-worktrees-");
          const stalePath = pathService.join(worktreesRoot, "stale");

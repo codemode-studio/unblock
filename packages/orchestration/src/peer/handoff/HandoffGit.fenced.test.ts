@@ -284,6 +284,22 @@ it.layer(layer)("a fenced handoff", (test) => {
         yield* sh(collide.box, ["config", "core.ignorecase", "true"]);
         yield* write(collide.laptop, "README.md", "one\n");
         yield* write(collide.laptop, "readme.md", "two\n");
+        // A case-insensitive volume keeps one file for both names, so a commit names both.
+        for (const [file, text] of [
+          ["README.md", "one\n"],
+          ["readme.md", "two\n"],
+        ]) {
+          const blob = yield* sh(collide.laptop, ["hash-object", "-w", "--stdin"], text);
+          yield* sh(collide.laptop, [
+            "-c",
+            "core.ignorecase=false",
+            "update-index",
+            "--add",
+            "--cacheinfo",
+            `100644,${blob},${file}`,
+          ]);
+        }
+        yield* sh(collide.laptop, ["commit", "--quiet", "-m", "both spellings"]);
         const error = yield* refusedWithNothingLeft(collide.apply, collide.box, collide.worktree);
         assert.equal(error._tag, "HandoffGitStepError");
       }),
