@@ -3416,9 +3416,12 @@ AutomationRun {
   workflow (`workflows.start`, which declares `acceptsAutomations`).
 - **One run at a time** per automation. A trigger that fires while a run is
   active or waits for a slot is recorded as skipped, not stacked, and never
-  shows as the last run, except a `thread-finished` firing for the active
-  run's own thread, which waits for that run to end: its thread can end
-  before the run is marked done. A `waiting` run frees its automation.
+  shows as the last run, except a `thread-finished` firing for the turn the
+  active run sent (its `data.runId`), which waits for that run to end, since
+  the turn can end before the run is marked done. It waits in a fiber of its
+  own, so it never holds another automation's trigger, and a person's turn on
+  the run's thread is skipped like any other firing. A `waiting` run frees
+  its automation.
 - **Bounds.** At most `automations.maxRunning` runs (4 by default) are in
   flight across every automation; the others wait as pending and start in
   the order they came due. There are at most 100 automations.
@@ -3522,7 +3525,8 @@ export default Extension.make({
   `Activity`, waits and asks `DurableDeferred`s, sleeps `DurableClock`, and
   upstream's own tables beside the cluster's, in `workflows.sqlite` in the
   extension's data folder with upstream's workflow migrations and ours
-  (`900` and up: agent steps' threads and turns, who started each run). A
+  (`900` and up: agent steps' threads and turns, who starts each workflow
+  under each key). A
   step runs at least once, and a finished step never again: one in flight
   when the kernel stops runs again. A failed step pauses its run (upstream's
   `SuspendOnFailure`) until `workflows.resume`; `resumeAfter` defaults to
@@ -3539,16 +3543,28 @@ export default Extension.make({
   or a command that needs it. `workflows.all` loads nothing while no run
   exists. The running engine polls (the cluster's message and shard tables
   every few seconds, upstream's sweep every 15), so it runs only while a run
-  is running, an agent step's turn is watched, a paused run will resume by
-  itself, or a wait's or sleep's deadline is due; it closes once runs have
-  been quiet for 2 seconds, and one timer opens it at the earliest deadline.
-  `start`, `signal`, `answer`, `resume` and `cancel` open it. Measured on
-  2026-12-12 on a scratch kernel, CPU over two minutes with one run waiting
-  on a question: 37 ticks (of 100 a second), the same as with no run; 44
-  before the engine closed while runs waited. Closing waits up to 5 seconds
-  for the commands using the engine, then ends them with a refusal to try
-  again; no wait for its lock is uninterruptible, and the kernel's stop
-  waits at most 15 seconds for it.
+  is running, an agent step's turn is watched, or a wait's or sleep's
+  deadline or a paused run's resume time is due; it closes once runs have
+  been quiet for 2 seconds. While runs wait on a deadline, a timer decides
+  again at most a minute apart (one SQL read): Node's timers stop while
+  the machine sleeps, so one timer for a day away would fire as late as the
+  machine slept. No timer runs while no run waits on a time. `start`,
+  `signal`, `answer`, `resume` and `cancel` open it; `get`, `runs` and
+  `workflows.all` read the store and open nothing. Measured on 2026-12-12
+  on a scratch kernel, CPU over two minutes: 37 ticks (of 100 a second)
+  with one run waiting on a question, the same as with no run, and 44
+  before the engine closed while runs waited; on a later, warm kernel, 11
+  ticks with one run sleeping for a day against 10 with no run. Closing
+  waits up to 5 seconds for the commands using the engine, then ends them
+  with a refusal to try again; the cluster gives a running step 5 seconds
+  (`entityTerminationTimeout`), and the engine closes before its database,
+  within the 15 seconds the kernel's stop waits: `un stop` with a
+  120-second step running took 5.3 seconds. A start checks, under the
+  engine's lock, that the engine was built with its workflow, so one that
+  meets a reload is refused with the key to start it again under, which
+  names the same run; who starts a workflow under a key is kept before the
+  run exists. The engine's own log lines carry the extension's annotations,
+  never those of the command that opened it.
 - **Commands.** `workflows.list` (definitions, and whether the engine is
   unloaded, idle or running), `start` (accepts automations), `get` (who
   started the run, its steps, the last 100, and open questions, each value
@@ -3565,9 +3581,15 @@ export default Extension.make({
   `threads.send` with the step's `returns` as `outputSchema` and a message
   id made from the step's key, `threads.wait` for the end and the typed
   result (a result is at most 32,000 characters), `threads.read` for the
-  reply, and `threads.interrupt` at the run's level. A turn that a kernel
-  stop or crash left failed or cancelled is sent once more on the same
-  thread after the start; a person's Stop pauses the run. A step names its
+  reply, and `threads.interrupt` at the run's level. A step waits on its
+  turn with `threads.wait`'s `runId`, which follows the run threads
+  continues a cut turn as after a crash. A turn that a kernel stop left cut,
+  with no continuation, is sent again on the same thread, from the turn the
+  step is on and under a message id made from it, so any number of stops
+  leaves the run going on; the brief sent again starts with a sentence
+  saying the turn was cut off by a restart. A person's Stop pauses the run,
+  and so does a deleted thread, whose step starts on a new thread when the
+  run is resumed. A step names its
   project and model; another machine and issues are refused.
 - **Who may.** A definition's `accessMode` is the most its commands and
   agents do: every agent step's thread and every `call` works at it, as
