@@ -212,6 +212,11 @@ const linkAs = (name: string, level: AccessLevel) =>
     return { id: key.id, call, subscribe, firstOf };
   });
 
+type Listed = ReadonlyArray<{ id: string; auth?: { email?: string } }>;
+
+const email = (all: Listed) =>
+  all.find((agent) => agent.id === "scripted")?.auth?.email ?? "hidden";
+
 const refusedHere = (at: string) =>
   `The machine this ran on doesn't let linked machines start work in ${at}, so nothing was started. Its owner can allow a folder there with the setting threads.linkFolders.`;
 const notLocalBranch = (base: string, at: string) =>
@@ -390,9 +395,6 @@ describe("work from a link", () => {
     async () => {
       const result = await run(
         Effect.gen(function* () {
-          const email = (all: ReadonlyArray<{ id: string; auth?: { email?: string } }>) =>
-            all.find((agent) => agent.id === "scripted")?.auth?.email ?? "hidden";
-          type Listed = ReadonlyArray<{ id: string; auth?: { email?: string } }>;
           const person = email(yield* invoke<Listed>("threads.providers", {}));
           const full = yield* linkAs("account-full", "full-access");
           const below = yield* linkAs("account-below", "auto-accept-edits");

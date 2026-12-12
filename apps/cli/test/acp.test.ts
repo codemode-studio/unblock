@@ -158,6 +158,17 @@ const helloOn = (id: string, model?: string) =>
     return { status: (yield* wait(threadId)).status, answers: yield* answers(threadId) };
   });
 
+const models = (id: string) =>
+  Effect.map(listed(id), (agent) => agent?.models?.map((model) => model.slug));
+
+const shellOf = (id: string) =>
+  Effect.gen(function* () {
+    const threadId = yield* thread(id, id === "opencode" ? "fake-swift" : "default");
+    yield* send(threadId, "check your shell");
+    yield* wait(threadId);
+    return (yield* answers(threadId))[0];
+  });
+
 const ours = (all: ReadonlyArray<Agent>) =>
   all.filter((agent) => ["acpRegistry", "kiro", "fx"].includes(agent.driver)).length;
 
@@ -181,8 +192,8 @@ beforeAll(async () => {
   await run(until((all) => all.get("agent-acp")?.state === "active"));
   whileOff = await run(
     Effect.gen(function* () {
-      const listed = yield* refresh;
-      return { listed, started: acpCalls() };
+      const offList = yield* refresh;
+      return { listed: offList, started: acpCalls() };
     }),
   );
   await run(
@@ -378,8 +389,6 @@ describe("ACP agents", () => {
     async () => {
       const result = await run(
         Effect.gen(function* () {
-          const models = (id: string) =>
-            Effect.map(listed(id), (agent) => agent?.models?.map((model) => model.slug));
           return {
             kiroModels: yield* models("kiro"),
             fxModels: yield* models("fx"),
@@ -401,13 +410,6 @@ describe("ACP agents", () => {
   );
 
   it("gives each agent's processes its thread's credential and kernel socket", SLOW, async () => {
-    const shellOf = (id: string) =>
-      Effect.gen(function* () {
-        const threadId = yield* thread(id, id === "opencode" ? "fake-swift" : "default");
-        yield* send(threadId, "check your shell");
-        yield* wait(threadId);
-        return (yield* answers(threadId))[0];
-      });
     const result = await run(
       Effect.all({ opencode: shellOf("opencode"), kiro: shellOf("kiro"), fx: shellOf("fx") }),
     );
