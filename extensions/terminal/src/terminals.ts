@@ -3,13 +3,14 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-import type { Caller } from "@unblock/contracts/caller";
+import { type Caller, rank } from "@unblock/contracts/caller";
 import { THREAD_CREDENTIAL_ENV, THREAD_SOCKET_ENV } from "@unblock/contracts/kernel";
 import * as Workspaces from "@unblock/extension-threads/Workspaces";
 import { Command, Credentials, ExtensionPoint, Registry } from "@unblock/sdk";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -22,7 +23,6 @@ export const Rows = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 500
 export const TerminalId = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1));
 export const AttachmentId = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_.:-]{1,128}$/));
 
-/** What a terminal reports about itself. */
 export const Terminal = Schema.Struct({
   threadId: Schema.String,
   terminalId: Schema.Int,
@@ -38,11 +38,6 @@ export const Terminal = Schema.Struct({
 });
 export type Terminal = typeof Terminal.Type;
 
-/**
- * One terminal's output: a redraw of its screen, then the bytes after it, in
- * base64. Each item's sequence is the byte offset the terminal's output has
- * reached with it.
- */
 export const Item = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("snapshot"),
@@ -106,36 +101,80 @@ const shellEnvironment = (env: Record<string, string>) => {
 };
 
 const SOCKET_PATH_MOST = process.platform === "darwin" ? 103 : 107;
+const SOCKET_DIR_ENV = "OPENCODE_PTY_SOCKET_DIR";
 
-/** The folder the daemon makes its socket folder in: short, as the kernel's own socket's is. */
-const socketFolder = () => {
-  const name = `un-${NodeOS.userInfo().uid}`;
+const socketFolder = Effect.suspend(() => {
+  const uid = NodeOS.userInfo().uid;
+  const under = (base: string) => NodePath.join(base, `un-${uid}`);
   const socketIn = (base: string) =>
-    NodePath.join(base, name, `opencode-pty-${NodeOS.userInfo().uid}`, `${"0".repeat(32)}.sock`);
+    NodePath.join(under(base), `opencode-pty-${uid}`, `${"0".repeat(32)}.sock`);
+  const fits = (base: string) => Buffer.byteLength(socketIn(base)) <= SOCKET_PATH_MOST;
   const runtime = process.env.XDG_RUNTIME_DIR;
   const base =
     runtime !== undefined && runtime !== ""
       ? runtime
-      : Buffer.byteLength(socketIn(NodeOS.tmpdir())) <= SOCKET_PATH_MOST
+      : fits(NodeOS.tmpdir())
         ? NodeOS.tmpdir()
         : "/tmp";
-  return NodePath.join(base, name);
-};
+  if (fits(base)) return Effect.succeed(under(base));
+  const socket = socketIn(base);
+  return Effect.fail(
+    new Daemon.DaemonError({
+      kind: "spawn",
+      message: `its socket would be ${socket}, ${Buffer.byteLength(socket)} bytes, over the ${SOCKET_PATH_MOST} this system allows. Set XDG_RUNTIME_DIR to a shorter folder.`,
+    }),
+  );
+});
 
 const binary = async () => {
-  const { binaryPath } = await import("@opencode/pty");
-  if (binaryPath === undefined) {
-    throw new Error(`The terminal has no program for ${process.platform} on ${process.arch}.`);
+  const where = `${process.platform} on ${process.arch}`;
+  const loaded = await import("@opencode/pty").catch((error: unknown) => {
+    const missing =
+      error instanceof Error ? /@opencode\/pty-[\w-]+/.exec(error.message)?.[0] : undefined;
+    throw new Error(
+      `${missing ?? "the package"} with its program for ${where} is not installed. Install Unblock's dependencies again.`,
+    );
+  });
+  if (loaded.binaryPath === undefined) {
+    throw new Error(`there is no terminal program for ${where}.`);
   }
-  return binaryPath;
+  return loaded.binaryPath;
 };
+
+const launch = (shell: string) => {
+  const own = process.env[SOCKET_DIR_ENV];
+  return own === undefined
+    ? { program: "/usr/bin/env", args: ["-u", SOCKET_DIR_ENV, shell], env: {} }
+    : { program: shell, args: [], env: { [SOCKET_DIR_ENV]: own } };
+};
+
+const shellOf = (process: Daemon.ProcessInfo) => NodePath.basename(process.command.at(-1) ?? "");
 
 const fail = (reason: string) => Effect.fail(new Command.Failure({ reason }));
 
 const explain = (error: Daemon.DaemonError) =>
-  new Command.Failure({ reason: `The terminal daemon refused: ${error.message}` });
+  new Command.Failure({
+    reason:
+      error.kind === "spawn"
+        ? `The terminal daemon could not start: ${error.message}`
+        : error.kind === "connect"
+          ? `The terminal daemon could not be reached: ${error.message}`
+          : `The terminal daemon refused: ${error.message}`,
+  });
 
-/** A thread's agent reaches only its own thread's terminals. */
+const ownerOf = (caller: Caller) =>
+  JSON.stringify([
+    caller.who ?? "person",
+    caller.thread ?? null,
+    caller.device ?? null,
+    caller.origin?.link ?? null,
+    caller.space ?? null,
+    rank(caller.level) >= rank("auto"),
+  ]);
+
+const ownAgent = (caller: Caller, threadId: string) =>
+  caller.who === "agent" && caller.thread === threadId;
+
 const reach = (caller: Caller, threadId: string) =>
   caller.thread !== undefined && caller.thread !== threadId
     ? fail(
@@ -143,7 +182,6 @@ const reach = (caller: Caller, threadId: string) =>
       )
     : Effect.void;
 
-/** What the daemon replayed on attaching, as one output item. */
 const replayed = (attached: Daemon.Attached) =>
   attached.replay_base64 === ""
     ? Stream.empty
@@ -157,6 +195,15 @@ interface Opened {
   readonly scope: Scope.Closeable;
 }
 
+interface Attachment {
+  readonly terminalId: number;
+  readonly owner: string;
+}
+
+type Ran =
+  | { readonly kind: "finished"; readonly result: Run.Finished }
+  | { readonly kind: "taken" };
+
 export const make = (options: { readonly data: string; readonly shell: Effect.Effect<string> }) =>
   Effect.gen(function* () {
     const credentials = yield* Credentials.Credentials;
@@ -165,10 +212,11 @@ export const make = (options: { readonly data: string; readonly shell: Effect.Ef
     const daemon = yield* Daemon.make({
       binary,
       runtimeRoot: NodePath.join(options.data, "daemon"),
-      socketDir: socketFolder(),
+      socketDir: socketFolder,
       env,
     });
     const opened = new Map<number, Opened>();
+    const attachments = new Map<string, Attachment>();
     yield* Effect.addFinalizer(() =>
       Effect.forEach(opened.values(), (terminal) => Scope.close(terminal.scope, Exit.void), {
         discard: true,
@@ -204,6 +252,18 @@ export const make = (options: { readonly data: string; readonly shell: Effect.Ef
       openedBy: opened.get(process.id)?.openedBy ?? "person",
     });
 
+    const settle = (processes: ReadonlyArray<Daemon.ProcessInfo>) =>
+      Effect.forEach(
+        processes,
+        (process) => {
+          const terminal = opened.get(process.id);
+          return terminal === undefined || process.lifecycle.status === "running"
+            ? Effect.void
+            : Scope.close(terminal.scope, Exit.void);
+        },
+        { discard: true },
+      );
+
     const find = (threadId: string, terminalId: number) =>
       Effect.gen(function* () {
         const response = yield* daemon.requestIfRunning({ op: "get", id: terminalId }).pipe(
@@ -221,6 +281,7 @@ export const make = (options: { readonly data: string; readonly shell: Effect.Ef
         ) {
           return yield* fail(`Thread ${threadId} has no terminal ${terminalId}.`);
         }
+        yield* settle([response.process]);
         return response.process;
       });
 
@@ -231,6 +292,7 @@ export const make = (options: { readonly data: string; readonly shell: Effect.Ef
           .requestIfRunning({ op: "list", mode: "pty" })
           .pipe(Effect.mapError(explain));
         if (response === undefined || response.type !== "processes") return [];
+        yield* settle(response.processes);
         return response.processes
           .filter((process) => process.group_id === threadId)
           .map(toTerminal);
@@ -248,21 +310,34 @@ export const make = (options: { readonly data: string; readonly shell: Effect.Ef
         }
         const byAgent = caller.who === "agent" && caller.thread === input.threadId;
         const scope = yield* Scope.make();
+        const issuedFor: { terminalId?: number } = {};
         const credential = byAgent
           ? yield* credentials
-              .issue(Effect.map(workspace(input.threadId), (found) => found.agent))
+              .issue(
+                Effect.gen(function* () {
+                  if (issuedFor.terminalId !== undefined) {
+                    const process = yield* find(input.threadId, issuedFor.terminalId);
+                    if (process.lifecycle.status !== "running") {
+                      return yield* fail(`Terminal ${issuedFor.terminalId}'s shell has exited.`);
+                    }
+                  }
+                  return (yield* workspace(input.threadId)).agent;
+                }),
+              )
               .pipe(Scope.provide(scope), Effect.orDie)
           : undefined;
         const shell = yield* options.shell;
+        const command = launch(shell);
         const created = yield* daemon
           .request(
             {
               op: "create_pty",
-              program: shell,
-              args: [],
+              program: command.program,
+              args: command.args,
               cwd: folder,
               env: {
                 ...shellEnvironment(env),
+                ...command.env,
                 ...(credential === undefined
                   ? {}
                   : {
@@ -285,10 +360,9 @@ export const make = (options: { readonly data: string; readonly shell: Effect.Ef
           yield* Scope.close(scope, Exit.void);
           return yield* fail(`The terminal daemon answered ${created.type}.`);
         }
-        opened.set(created.process.id, {
-          openedBy: byAgent ? "agent" : "person",
-          scope,
-        });
+        const terminalId = created.process.id;
+        issuedFor.terminalId = terminalId;
+        opened.set(terminalId, { openedBy: byAgent ? "agent" : "person", scope });
         return toTerminal(created.process);
       });
 
@@ -309,10 +383,23 @@ export const make = (options: { readonly data: string; readonly shell: Effect.Ef
         yield* ok({ op: "terminate", id: input.terminalId });
         const terminal = opened.get(input.terminalId);
         opened.delete(input.terminalId);
+        for (const [id, attachment] of attachments) {
+          if (attachment.terminalId === input.terminalId) attachments.delete(id);
+        }
         if (terminal !== undefined) yield* Scope.close(terminal.scope, Exit.void);
       });
 
-    /** Writes as `attachmentId` when it controls the terminal, or else takes control for the write and hands it back. */
+    const yours = (caller: Caller, terminalId: number, attachmentId: string) => {
+      const attachment = attachments.get(attachmentId);
+      return attachment !== undefined &&
+        attachment.terminalId === terminalId &&
+        attachment.owner === ownerOf(caller)
+        ? Effect.void
+        : fail(
+            `${attachmentId} is not a watcher terminal.output gave you on terminal ${terminalId}. Watch it without an attachmentId to get one.`,
+          );
+    };
+
     const write = (
       input: {
         threadId: string;
@@ -327,6 +414,7 @@ export const make = (options: { readonly data: string; readonly shell: Effect.Ef
         const process = yield* find(input.threadId, input.terminalId);
         const data = Buffer.from(input.data).toString("base64");
         if (input.attachmentId !== undefined) {
+          yield* yours(caller, input.terminalId, input.attachmentId);
           return yield* daemon
             .request({
               op: "write",
@@ -391,6 +479,9 @@ export const make = (options: { readonly data: string; readonly shell: Effect.Ef
       Effect.gen(function* () {
         yield* reach(caller, input.threadId);
         yield* find(input.threadId, input.terminalId);
+        if (input.attachmentId !== undefined) {
+          yield* yours(caller, input.terminalId, input.attachmentId);
+        }
         yield* ok({
           op: "resize",
           id: input.terminalId,
@@ -413,6 +504,7 @@ export const make = (options: { readonly data: string; readonly shell: Effect.Ef
       Effect.gen(function* () {
         yield* reach(caller, input.threadId);
         yield* find(input.threadId, input.terminalId);
+        yield* yours(caller, input.terminalId, input.attachmentId);
         yield* ok({
           op: "control",
           id: input.terminalId,
@@ -422,7 +514,6 @@ export const make = (options: { readonly data: string; readonly shell: Effect.Ef
         });
       });
 
-    /** The thread's terminal `terminalId`, or its last one that runs. */
     const chosen = (threadId: string, terminalId: number | undefined, caller: Caller) =>
       terminalId !== undefined
         ? Effect.map(find(threadId, terminalId), toTerminal)
@@ -471,79 +562,111 @@ export const make = (options: { readonly data: string; readonly shell: Effect.Ef
     ) =>
       Effect.gen(function* () {
         yield* reach(caller, input.threadId);
-        const terminal =
-          (yield* chosen(input.threadId, input.terminalId, caller)) ??
-          (yield* open({ threadId: input.threadId }, caller));
+        const found =
+          input.terminalId !== undefined
+            ? toTerminal(yield* find(input.threadId, input.terminalId))
+            : (yield* list(input.threadId, caller)).findLast(
+                (terminal) =>
+                  terminal.status === "running" &&
+                  (!ownAgent(caller, input.threadId) || terminal.openedBy === "agent"),
+              );
+        const terminal = found ?? (yield* open({ threadId: input.threadId }, caller));
+        const openedHere = found === undefined;
         if (terminal.status !== "running") {
           return yield* fail(`Terminal ${terminal.terminalId}'s shell has exited.`);
         }
         const process = yield* find(input.threadId, terminal.terminalId);
-        const shell = process.command[0] ?? "";
-        const busy = process.pty?.foreground_process;
-        if (busy && busy !== NodePath.basename(shell)) {
-          return yield* fail(
-            `Terminal ${terminal.terminalId} is running ${busy}. Wait for it to end, or read it with terminal.read.`,
-          );
-        }
+        const shell = shellOf(process);
         const nonce = NodeCrypto.randomBytes(8).toString("hex");
+        const attachmentId = `run-${nonce}`;
         const follow = Run.follower(nonce);
         const decoder = new TextDecoder();
-        const finished = yield* Effect.scoped(
+        const seconds = input.timeoutSeconds ?? 30;
+        let typed = false;
+        const ran = yield* Effect.scoped(
           Effect.gen(function* () {
-            const attachmentId = `run-${nonce}`;
-            const { events } = yield* daemon
+            const { attached, events } = yield* daemon
               .subscribe(terminal.terminalId, {
-                offset: process.output_tail,
+                offset: openedHere ? process.output_head : process.output_tail,
                 attachmentId,
                 role: "observer",
               })
               .pipe(Effect.mapError(explain));
-            yield* ok({
-              op: "input",
-              id: terminal.terminalId,
-              attachment_id: attachmentId,
-              cols: terminal.cols,
-              rows: terminal.rows,
-              data_base64: Buffer.from(Run.commandLine(shell, nonce, input.command)).toString(
-                "base64",
-              ),
+            let foreground = attached.process.pty?.foreground_process ?? null;
+            let printed = attached.replay_base64 !== "";
+            let held = false;
+            const ready = () => !openedHere || (foreground === shell && printed);
+            const type = Effect.gen(function* () {
+              if (foreground && foreground !== shell) {
+                return yield* fail(
+                  `Terminal ${terminal.terminalId} is running ${foreground}. Wait for it to end, or read it with terminal.read.`,
+                );
+              }
+              yield* ok({
+                op: "input",
+                id: terminal.terminalId,
+                attachment_id: attachmentId,
+                cols: terminal.cols,
+                rows: terminal.rows,
+                data_base64: Buffer.from(Run.commandLine(shell, nonce, input.command)).toString(
+                  "base64",
+                ),
+              });
+              typed = true;
             });
+            if (ready()) yield* type;
+            const step = (
+              event: Daemon.StreamEvent,
+            ): Effect.Effect<Ran | undefined, Command.Failure> => {
+              switch (event.type) {
+                case "output": {
+                  printed = true;
+                  const result = follow.push(decoder.decode(event.data, { stream: true }));
+                  if (result !== undefined) return Effect.succeed({ kind: "finished", result });
+                  break;
+                }
+                case "foreground_process_changed":
+                  foreground = event.process;
+                  break;
+                case "controller_changed":
+                  if (event.attachmentId === attachmentId) held = true;
+                  else if (held) return Effect.succeed({ kind: "taken" });
+                  break;
+                case "exited":
+                  return fail(`Terminal ${terminal.terminalId}'s shell exited during the command.`);
+              }
+              return typed || !ready() ? Effect.undefined : Effect.as(type, undefined);
+            };
             return yield* events.pipe(
-              Stream.mapEffect((event) =>
-                event.type === "output"
-                  ? Effect.succeed(follow.push(decoder.decode(event.data, { stream: true })))
-                  : event.type === "exited"
-                    ? fail(`Terminal ${terminal.terminalId}'s shell exited during the command.`)
-                    : Effect.undefined,
-              ),
-              Stream.filter((result) => result !== undefined),
+              Stream.mapError(explain),
+              Stream.mapEffect(step),
+              Stream.filter((outcome) => outcome !== undefined),
               Stream.runHead,
-              Effect.mapError((error) =>
-                error instanceof Command.Failure ? error : explain(error),
-              ),
             );
           }),
-        ).pipe(Effect.timeoutOption(Duration.seconds(input.timeoutSeconds ?? 30)));
-        const result =
-          finished._tag === "Some" && finished.value._tag === "Some"
-            ? finished.value.value
-            : undefined;
-        if (result === undefined) {
-          return {
-            terminalId: terminal.terminalId,
-            exitCode: null,
-            timedOut: finished._tag === "None",
-            ...follow.sofar(),
-          };
+        ).pipe(Effect.timeoutOption(Duration.seconds(seconds)));
+        if (ran._tag === "None" && !typed) {
+          return yield* fail(
+            `Terminal ${terminal.terminalId}'s shell was not ready for a command within ${seconds} seconds.`,
+          );
         }
-        return { terminalId: terminal.terminalId, timedOut: false, ...result };
+        if (ran._tag === "Some" && ran.value._tag === "None") {
+          return yield* fail(
+            `Stopped following terminal ${terminal.terminalId}'s output before the command ended. Read it with terminal.read.`,
+          );
+        }
+        const outcome = ran._tag === "Some" ? Option.getOrUndefined(ran.value) : undefined;
+        const base = { terminalId: terminal.terminalId, controlTaken: false, timedOut: false };
+        if (outcome?.kind === "finished") return { ...base, ...outcome.result };
+        return {
+          ...base,
+          exitCode: null,
+          timedOut: outcome === undefined,
+          controlTaken: outcome?.kind === "taken",
+          ...follow.sofar(),
+        };
       });
 
-    /**
-     * The terminal's output for one watcher: a redraw of the screen and what
-     * follows it, or, resuming after an offset the daemon still holds, only
-     * what came after it.
-     */
     const watch = (
       input: { threadId: string; terminalId: number; attachmentId?: string | undefined },
       after: number | undefined,
@@ -553,7 +676,11 @@ export const make = (options: { readonly data: string; readonly shell: Effect.Ef
         Effect.gen(function* () {
           yield* reach(caller, input.threadId);
           const current = yield* find(input.threadId, input.terminalId);
+          if (input.attachmentId !== undefined) {
+            yield* yours(caller, input.terminalId, input.attachmentId);
+          }
           const attachmentId = input.attachmentId ?? `watch-${NodeCrypto.randomUUID()}`;
+          attachments.set(attachmentId, { terminalId: input.terminalId, owner: ownerOf(caller) });
           const attach = (offset: number) =>
             daemon
               .subscribe(input.terminalId, { offset, attachmentId, role: "observer" })
@@ -599,12 +726,20 @@ export const make = (options: { readonly data: string; readonly shell: Effect.Ef
               Stream.filter((item) => item !== undefined),
             );
           };
-          if (after !== undefined && after >= current.output_head && after <= current.output_tail) {
-            const resumed = yield* attach(after);
-            return Stream.concat(
-              replayed(resumed.attached),
-              live(resumed.attached.end_offset, resumed.events),
+          if (after !== undefined && after >= 0 && after <= current.output_tail) {
+            const scope = yield* Scope.make();
+            const resumed = yield* attach(after).pipe(
+              Scope.provide(scope),
+              Effect.onError(() => Scope.close(scope, Exit.void)),
             );
+            if (!resumed.attached.truncated) {
+              yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void));
+              return Stream.concat(
+                replayed(resumed.attached),
+                live(resumed.attached.end_offset, resumed.events),
+              );
+            }
+            yield* Scope.close(scope, Exit.void);
           }
           const snapshot = yield* daemon
             .request({ op: "snapshot", id: input.terminalId })
@@ -638,6 +773,5 @@ export const make = (options: { readonly data: string; readonly shell: Effect.Ef
       read,
       run,
       watch,
-      daemonPid: daemon.pid,
     };
   });

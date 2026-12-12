@@ -89,7 +89,7 @@ export const start = async (prefix: string) => {
     }
     NodeFS.rmSync(home, { recursive: true, force: true });
   };
-  return { home, run, stop };
+  return { home, pid: kernel.pid, run, stop };
 };
 
 export const invoke = <A>(id: string, input: object) =>

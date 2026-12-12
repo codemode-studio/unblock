@@ -2,10 +2,11 @@
 // at commit 491b0b8f6c63e8b9c17f70cb5c3f5806ff251878.
 // Copyright (c) 2025 opencode. MIT License: see extensions/terminal/LICENSE-OPENCODE.
 // Changed for Unblock: one daemon this transport spawned and owns, never one it found running, in a
-// runtime folder and socket folder it is given; no restart handoff, pipe processes or wait; and a
-// subscription is a scoped Stream.
+// runtime folder and socket folder it is given; no restart handoff, pipe processes or wait; its startup waits on
+// its registration file; and a subscription is a scoped Stream.
 
 import * as NodeChildProcess from "node:child_process";
+import * as NodeFSSync from "node:fs";
 import * as NodeFS from "node:fs/promises";
 import * as NodeNet from "node:net";
 import * as NodePath from "node:path";
@@ -160,39 +161,24 @@ export interface SubscribeInput {
   readonly role: Role;
 }
 
-/**
- * `connect`, `spawn` and `protocol` mean the daemon could not be reached or started and the request never
- * ran. `response` means the request was sent but its reply was lost. `request` is the daemon's own `error`
- * reply.
- */
 export class DaemonError extends Data.TaggedError("TerminalDaemonError")<{
   readonly kind: "connect" | "response" | "protocol" | "spawn" | "request";
   readonly message: string;
 }> {}
 
 export interface Options {
-  /** The `opencode-pty` program. */
   readonly binary: () => Promise<string>;
-  /** Holds each daemon's runtime folder, `<runtimeRoot>/<name>`. */
   readonly runtimeRoot: string;
-  /** The daemon puts its socket in `opencode-pty-<uid>` inside this folder. */
-  readonly socketDir: string;
-  /** The daemon's environment, which every shell it starts inherits. */
+  readonly socketDir: Effect.Effect<string, DaemonError>;
   readonly env: Readonly<Record<string, string>>;
 }
 
 export interface Transport {
-  /** Sends one request; with `start`, starts the daemon first when it is not running. */
   readonly request: (value: object, start?: boolean) => Effect.Effect<WireResponse, DaemonError>;
-  /** As `request`, and undefined when no daemon runs. */
   readonly requestIfRunning: (
     value: object,
   ) => Effect.Effect<WireResponse | undefined, DaemonError>;
-  /** The process id of the daemon this transport started, while it runs. */
-  readonly pid: Effect.Effect<number | undefined>;
-  /** Asks the daemon to stop with every shell in it, and waits until its process has exited. */
   readonly shutdown: Effect.Effect<void>;
-  /** Attaches to a terminal: what was replayed, then its events until it exits or the scope closes. */
   readonly subscribe: (
     id: number,
     input: SubscribeInput,
@@ -211,6 +197,7 @@ interface Running {
 }
 
 export const make = Effect.fn("TerminalDaemon.make")(function* (options: Options) {
+  const context = yield* Effect.context<never>();
   const startup = Semaphore.makeUnsafe(1);
   let running: Running | undefined;
   let closed = false;
@@ -250,6 +237,7 @@ export const make = Effect.fn("TerminalDaemon.make")(function* (options: Options
   });
 
   const spawnDaemon = Effect.fn("TerminalDaemon.spawn")(function* () {
+    const socketDir = yield* options.socketDir;
     const executable = yield* Effect.tryPromise({
       try: options.binary,
       catch: (cause) => failure("spawn", cause),
@@ -258,11 +246,25 @@ export const make = Effect.fn("TerminalDaemon.make")(function* (options: Options
     yield* Effect.tryPromise({
       try: async () => {
         await NodeFS.mkdir(options.runtimeRoot, { recursive: true, mode: 0o700 });
-        await NodeFS.mkdir(options.socketDir, { recursive: true, mode: 0o700 });
+        await NodeFS.mkdir(socketDir, { recursive: true, mode: 0o700 });
+        await NodeFS.mkdir(directory, { mode: 0o700 });
       },
       catch: (cause) => failure("spawn", cause),
     });
+    return yield* launch(executable, directory, socketDir).pipe(
+      Effect.onError(() =>
+        Effect.promise(() => NodeFS.rm(directory, { recursive: true, force: true })),
+      ),
+    );
+  });
+
+  const launch = Effect.fnUntraced(function* (
+    executable: string,
+    directory: string,
+    socketDir: string,
+  ) {
     const exited = yield* Deferred.make<void>();
+    const said = { text: "" };
     const child = yield* Effect.tryPromise({
       try: () =>
         new Promise<NodeChildProcess.ChildProcess>((resolve, reject) => {
@@ -277,8 +279,8 @@ export const make = Effect.fn("TerminalDaemon.make")(function* (options: Options
             ],
             {
               detached: true,
-              stdio: "ignore",
-              env: { ...options.env, OPENCODE_PTY_SOCKET_DIR: options.socketDir },
+              stdio: ["ignore", "ignore", "pipe"],
+              env: { ...options.env, OPENCODE_PTY_SOCKET_DIR: socketDir },
             },
           );
           spawned.once("spawn", () => resolve(spawned));
@@ -291,47 +293,52 @@ export const make = Effect.fn("TerminalDaemon.make")(function* (options: Options
     if (pid === undefined) {
       return yield* new DaemonError({ kind: "spawn", message: "the terminal daemon has no pid" });
     }
+    yield* Effect.logDebug(`Started the terminal daemon, process ${pid}`);
+    followStderr(child, said, (line) =>
+      Effect.runForkWith(context)(Effect.logDebug(`Terminal daemon: ${line}`)),
+    );
     return yield* Effect.gen(function* () {
-      const deadline = Date.now() + 5_000;
-      let last: DaemonError | undefined;
-      while (Date.now() < deadline && child.exitCode === null && child.signalCode === null) {
-        const found = yield* discover(directory, pid).pipe(
-          Effect.map((value) => ({ value })),
-          Effect.catch((error) => {
-            if (error.kind === "protocol") return Effect.fail(error);
-            last = error;
-            return Effect.succeed(undefined);
-          }),
-        );
-        if (found) {
-          const owner = yield* Effect.tryPromise({
-            try: (signal) => openOwner(found.value, signal),
-            catch: (cause) => failure("connect", cause),
-          }).pipe(
-            Effect.timeoutOrElse({
-              duration: Duration.seconds(5),
-              orElse: () =>
-                Effect.fail(
-                  new DaemonError({
-                    kind: "connect",
-                    message: "claiming the terminal daemon timed out",
-                  }),
-                ),
-            }),
-          );
-          const started: Running = { registration: found.value, child, exited, owner };
-          owner.once("close", () => {
-            if (running === started) running = undefined;
-          });
-          return started;
-        }
-        yield* Effect.sleep(50);
-      }
-      return yield* Effect.fail(
-        last ??
-          new DaemonError({ kind: "connect", message: "the terminal daemon did not become ready" }),
+      yield* registered(directory, child, said).pipe(
+        Effect.timeoutOrElse({
+          duration: Duration.seconds(5),
+          orElse: () =>
+            Effect.fail(
+              new DaemonError({
+                kind: "spawn",
+                message: "the terminal daemon did not register in 5 seconds",
+              }),
+            ),
+        }),
       );
-    }).pipe(Effect.onError(() => Effect.sync(() => child.kill("SIGKILL"))));
+      const registration = yield* discover(directory, pid);
+      const owner = yield* Effect.tryPromise({
+        try: (signal) => openOwner(registration, signal),
+        catch: (cause) => failure("connect", cause),
+      }).pipe(
+        Effect.timeoutOrElse({
+          duration: Duration.seconds(5),
+          orElse: () =>
+            Effect.fail(
+              new DaemonError({
+                kind: "connect",
+                message: "claiming the terminal daemon timed out",
+              }),
+            ),
+        }),
+      );
+      const started: Running = { registration, child, exited, owner };
+      owner.once("close", () => {
+        if (running === started) running = undefined;
+      });
+      return started;
+    }).pipe(
+      Effect.onError(() =>
+        Effect.andThen(
+          Effect.sync(() => child.kill("SIGKILL")),
+          Deferred.await(exited),
+        ),
+      ),
+    );
   });
 
   const connect = (start: boolean) =>
@@ -413,14 +420,68 @@ export const make = Effect.fn("TerminalDaemon.make")(function* (options: Options
           ),
     );
 
-  return {
-    request,
-    requestIfRunning,
-    pid: Effect.sync(() => running?.child.pid),
-    shutdown,
-    subscribe,
-  } satisfies Transport;
+  return { request, requestIfRunning, shutdown, subscribe } satisfies Transport;
 });
+
+const followStderr = (
+  child: NodeChildProcess.ChildProcess,
+  said: { text: string },
+  log: (line: string) => void,
+) => {
+  const stderr = child.stderr;
+  if (stderr === null) return;
+  let pending = "";
+  const take = (line: string) => {
+    if (line.trim() === "") return;
+    said.text = line.trim();
+    log(line);
+  };
+  stderr.setEncoding("utf8");
+  stderr.on("data", (chunk: string) => {
+    const parts = (pending + chunk).split("\n");
+    pending = parts.pop() ?? "";
+    parts.forEach(take);
+  });
+  stderr.once("end", () => take(pending));
+};
+
+const registered = (
+  directory: string,
+  child: NodeChildProcess.ChildProcess,
+  said: { readonly text: string },
+) =>
+  Effect.callback<void, DaemonError>((resume) => {
+    const file = NodePath.join(directory, "service.json");
+    let watcher: NodeFSSync.FSWatcher | undefined;
+    const finish = (effect: Effect.Effect<void, DaemonError>) => {
+      watcher?.close();
+      child.off("close", closed);
+      resume(effect);
+    };
+    const closed = (code: number | null, signal: NodeJS.Signals | null) =>
+      finish(
+        Effect.fail(
+          new DaemonError({
+            kind: "spawn",
+            message: `the terminal daemon ${code === null ? `was stopped by ${signal}` : `exited with code ${code}`} before it was ready${said.text === "" ? "" : `: ${said.text}`}`,
+          }),
+        ),
+      );
+    child.once("close", closed);
+    try {
+      watcher = NodeFSSync.watch(directory, () => {
+        if (NodeFSSync.existsSync(file)) finish(Effect.void);
+      });
+      watcher.on("error", (cause) => finish(Effect.fail(failure("spawn", cause))));
+    } catch (cause) {
+      finish(Effect.fail(failure("spawn", cause)));
+    }
+    if (NodeFSSync.existsSync(file)) finish(Effect.void);
+    return Effect.sync(() => {
+      watcher?.close();
+      child.off("close", closed);
+    });
+  });
 
 async function openOwner(registration: Registration, signal: AbortSignal) {
   const socket = NodeNet.createConnection({ path: registration.socket });

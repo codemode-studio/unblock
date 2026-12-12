@@ -1,19 +1,12 @@
 import * as NodePath from "node:path";
 
-/** The most text `terminal.run` returns, from the end of the command's output. */
 export const OUTPUT_MOST = 16 * 1024;
 
-/** The most raw output a run keeps while it waits for its end marker. */
 const RAW_MOST = 4 * OUTPUT_MOST;
 
 const quotePosix = (text: string) => `'${text.replaceAll("'", `'\\''`)}'`;
 const quoteFish = (text: string) => `'${text.replaceAll("\\", "\\\\").replaceAll("'", "\\'")}'`;
 
-/**
- * The line typed into the shell: `command` between two invisible OSC marks,
- * the second with its exit status. The echo shows `\033` as text, so only the
- * shell's own `printf` writes a mark.
- */
 export const commandLine = (shell: string, nonce: string, command: string) => {
   const fish = NodePath.basename(shell) === "fish";
   const quoted = fish ? quoteFish(command) : quotePosix(command);
@@ -27,7 +20,6 @@ const MARK = `${ESC}]6973;`;
 
 const isFinal = (char: string) => char >= "@" && char <= "~";
 
-/** Visible text from terminal output: escape sequences, bells and carriage returns removed. */
 export const plainText = (raw: string) => {
   let text = "";
   let at = 0;
@@ -58,7 +50,6 @@ export interface Finished {
   readonly truncated: boolean;
 }
 
-/** Follows a run's raw output until its end mark, keeping at most `RAW_MOST` of what came between. */
 export const follower = (nonce: string) => {
   const start = `${MARK}start;${nonce}${BEL}`;
   const end = `${MARK}end;${nonce};`;
@@ -96,7 +87,6 @@ export const follower = (nonce: string) => {
       const exitCode = Number(pending.slice(at + end.length, close));
       return { exitCode, ...shown(pending.slice(0, at)) };
     },
-    /** What came so far, for a run that stopped waiting. */
     sofar: () => (started ? shown(pending) : { output: "", truncated: false }),
   };
 };
