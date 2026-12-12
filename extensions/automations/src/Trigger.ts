@@ -45,8 +45,20 @@ export interface Firing {
    * instructions; a kind strips credentials from it before it fires.
    */
   readonly data?: Schema.Json | undefined;
-  /** The thread whose event this is. A thread an automation started fires nothing. */
+  /**
+   * The thread whose event this is. A thread a depth-1 run started, or one
+   * descended from it, fires nothing; one a depth-0 run started fires a
+   * depth-1 run.
+   */
   readonly thread?: string | undefined;
+  /** The threads `thread` descends from as a fork or a subagent, which it takes its depth from. */
+  readonly ancestors?: ReadonlyArray<string> | undefined;
+  /**
+   * The thread was started by an agent through `threads.create`, which keeps
+   * no record of which thread's agent it was: unless an ancestor is known, it
+   * fires nothing, since it may be an automation's run's.
+   */
+  readonly startedByAgent?: boolean | undefined;
 }
 
 export interface Implementation {

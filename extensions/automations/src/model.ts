@@ -80,6 +80,23 @@ export const RunStatus = Schema.Literals([
 ]);
 export type RunStatus = typeof RunStatus.Type;
 
+/**
+ * How far a run is from something outside automations: 0 when a schedule, a
+ * person or a thread no automation started fired it; 1 when the thread of a
+ * depth-0 run, or one descended from it, finished. Nothing a depth-1 run
+ * started fires anything.
+ */
+export const Depth = Schema.Literals([0, 1]);
+export type Depth = typeof Depth.Type;
+
+/** The depth of a thread a run made, kept after its automation and runs are gone. */
+export const ThreadDepth = Schema.Struct({
+  threadId: Schema.String,
+  depth: Depth,
+  recordedAt: Schema.Number,
+});
+export type ThreadDepth = typeof ThreadDepth.Type;
+
 const Millis = Schema.Number.annotate({ description: "Milliseconds since the epoch." });
 
 export const Run = Schema.Struct({
@@ -95,6 +112,7 @@ export const Run = Schema.Struct({
   threadId: Schema.NullOr(Schema.String),
   error: Schema.NullOr(Schema.String),
   eventKey: Schema.NullOr(Schema.String),
+  depth: Depth,
   /** What the trigger reported, given to the run's prompt as data. */
   data: Schema.optional(Schema.Json),
 });
@@ -155,4 +173,5 @@ export const summaryOf = (run: Run): RunSummary => ({
 });
 
 export const RUNS_KEPT = 100;
+export const THREAD_DEPTHS_KEPT = 1000;
 export const DEFAULT_GRACE_MINUTES = 10;

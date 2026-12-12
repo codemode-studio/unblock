@@ -17,6 +17,9 @@ import {
   RunId,
   RUNS_KEPT,
   summaryOf,
+  THREAD_DEPTHS_KEPT,
+  ThreadDepth,
+  type Depth,
   type AccessMode,
   type ThreadMode,
   type TriggerInput,
@@ -25,6 +28,7 @@ import {
 import type * as Trigger from "./Trigger.ts";
 
 export const Automations = Collection.make("automations", { schema: Automation, key: "id" });
+export const ThreadDepths = Collection.make("threads", { schema: ThreadDepth, key: "threadId" });
 export const Runs = Collection.make("runs", {
   schema: Run,
   key: "id",
@@ -142,6 +146,7 @@ export const make = Effect.fnUntraced(function* (options: {
 }) {
   const automations = yield* Store.collection(Automations);
   const runs = yield* Store.collection(Runs);
+  const threadDepths = yield* Store.collection(ThreadDepths);
   const scope = yield* Effect.scope;
   const lock = yield* Semaphore.make(1);
   const cache = new Map<string, Automation>();
@@ -267,11 +272,46 @@ export const make = Effect.fnUntraced(function* (options: {
       }),
     );
 
+  /** Keeps the depth of a thread a run made, the deeper one when two runs used it. */
+  const keepDepth = (threadId: string, depth: Depth) =>
+    Effect.gen(function* () {
+      const before = yield* Effect.orDie(threadDepths.get(threadId));
+      const deeper =
+        before._tag === "Some" && before.value.depth > depth ? before.value.depth : depth;
+      yield* Effect.orDie(
+        threadDepths.put({ threadId, depth: deeper, recordedAt: yield* Clock.currentTimeMillis }),
+      );
+      const all = yield* Effect.orDie(threadDepths.query());
+      if (all.length <= THREAD_DEPTHS_KEPT) return;
+      const oldest = all
+        .toSorted((a, b) => a.recordedAt - b.recordedAt)
+        .slice(0, all.length - THREAD_DEPTHS_KEPT);
+      yield* Effect.forEach(oldest, (each) => Effect.orDie(threadDepths.delete(each.threadId)), {
+        discard: true,
+      });
+    });
+
+  /** The deepest of the threads given that a run made, or undefined when no run made any. */
+  const depthOf = (threadIds: ReadonlyArray<string>) =>
+    Effect.gen(function* () {
+      let deepest: Depth | undefined;
+      for (const threadId of threadIds) {
+        const found = yield* Effect.orDie(threadDepths.get(threadId));
+        if (found._tag === "Some" && (deepest === undefined || found.value.depth > deepest)) {
+          deepest = found.value.depth;
+        }
+      }
+      return deepest;
+    });
+
   const setThread = (runId: RunId, threadId: string) =>
     lock.withPermit(
       Effect.gen(function* () {
         const current = yield* Effect.orDie(runs.get(runId));
-        if (current._tag === "Some") yield* record({ ...current.value, threadId });
+        if (current._tag === "Some") {
+          yield* record({ ...current.value, threadId });
+          yield* keepDepth(threadId, current.value.depth);
+        }
         const automation =
           current._tag === "Some" ? cache.get(current.value.automationId) : undefined;
         if (automation?.threadMode === "continue" && automation.threadId !== threadId) {
@@ -342,9 +382,6 @@ export const make = Effect.fnUntraced(function* (options: {
   const busy = (automationId: string) =>
     active.has(automationId) || waiting.some((run) => run.automationId === automationId);
 
-  const startedByAutomation = (threadId: string) =>
-    Effect.map(Effect.orDie(runs.query({ threadId })), (found) => found.length > 0);
-
   /** Fires one trigger of `automation`: a run, or a skipped one while another runs. Holds the lock. */
   const fireLocked = (
     automation: Automation,
@@ -354,6 +391,7 @@ export const make = Effect.fnUntraced(function* (options: {
       readonly eventKey?: string | undefined;
       readonly data?: Schema.Json | undefined;
     },
+    depth: Depth = 0,
   ) =>
     Effect.gen(function* () {
       const now = yield* Clock.currentTimeMillis;
@@ -371,6 +409,7 @@ export const make = Effect.fnUntraced(function* (options: {
         threadId: null,
         error: skipped ? BUSY : null,
         eventKey: firing.eventKey ?? null,
+        depth,
         ...(firing.data === undefined ? {} : { data: keptData(firing.data) }),
       };
       yield* record(run);
@@ -415,6 +454,7 @@ export const make = Effect.fnUntraced(function* (options: {
             threadId: null,
             error: MISSED,
             eventKey: null,
+            depth: 0,
           });
         } else {
           yield* fireLocked(cache.get(automation.id) ?? automation, trigger, {
@@ -461,14 +501,23 @@ export const make = Effect.fnUntraced(function* (options: {
     }),
   );
 
+  /** The depth of the run `firing` makes, or undefined when it may make none. */
+  const firingDepth = (firing: Trigger.Firing) =>
+    Effect.gen(function* () {
+      if (firing.thread === undefined) return 0 as const;
+      const known = yield* depthOf([firing.thread, ...(firing.ancestors ?? [])]);
+      if (known === undefined) return firing.startedByAgent === true ? undefined : (0 as const);
+      return known === 0 ? (1 as const) : undefined;
+    });
+
   const fire = (firing: Trigger.Firing) =>
     lock.withPermit(
       Effect.gen(function* () {
         const automation = cache.get(firing.automationId);
         const trigger = automation?.triggers.find((each) => each.id === firing.triggerId);
         if (automation === undefined || trigger === undefined || !automation.enabled) return;
-        if (firing.thread !== undefined && (yield* startedByAutomation(firing.thread))) return;
-        yield* fireLocked(automation, trigger, firing);
+        const depth = yield* firingDepth(firing);
+        if (depth !== undefined) yield* fireLocked(automation, trigger, firing, depth);
       }),
     );
 

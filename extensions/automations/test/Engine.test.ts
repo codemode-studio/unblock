@@ -12,6 +12,7 @@ import { describe, expect, it } from "vite-plus/test";
 import * as Engine from "../src/Engine.ts";
 import * as Kinds from "../src/kinds.ts";
 import { RunId, type Automation, type Run } from "../src/model.ts";
+import type * as Trigger from "../src/Trigger.ts";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -323,6 +324,7 @@ describe("automations", () => {
           threadId: null,
           error: null,
           eventKey: null,
+          depth: 0,
         });
         const { engine } = yield* engineOn(storage, fake.threads);
         const restarted = yield* Queue.take(fake.started);
@@ -481,6 +483,64 @@ describe("automations", () => {
 
     expect(result.refused).toContain("already 100 automations");
     expect(result.listed).toBe(100);
+  });
+
+  it("lets a depth-0 run's thread and its descendants fire one run more, and nothing past it, after its automation is gone too", async () => {
+    const result = await test(
+      Effect.gen(function* () {
+        const fake = yield* fakeThreads(true);
+        const { engine } = yield* engineOn(memoryStorage(), fake.threads);
+        const nightly = yield* engine.create(
+          settings({ name: "Nightly", triggers: [{ kind: "manual" }] }),
+          { who: "person" },
+        );
+        const review = yield* engine.create(
+          settings({ name: "Review", triggers: [{ kind: "manual", id: "after" }] }),
+          { who: "person" },
+        );
+        const fired = (thread: string, more: Partial<Trigger.Firing> = {}) =>
+          Effect.gen(function* () {
+            const before = (yield* engine.runs(review.id, 1000)).length;
+            yield* TestClock.adjust(1);
+            yield* engine.fire({ automationId: review.id, triggerId: "after", thread, ...more });
+            yield* settle;
+            const after = yield* engine.runs(review.id, 1000);
+            return after.length === before ? "none" : `depth ${after[0]?.depth}`;
+          });
+        yield* engine.runNow(nightly.id);
+        yield* settle;
+        const fromPerson = yield* fired("thread-person");
+        const fromNightly = yield* fired("thread-1");
+        const fromSubagent = yield* fired("thread-sub", { ancestors: ["thread-1"] });
+        const fromReview = yield* fired("thread-3");
+        const byAgent = yield* fired("thread-made-by-an-agent", { startedByAgent: true });
+        yield* engine.remove(review.id);
+        const again = yield* engine.create(
+          settings({ name: "Review again", triggers: [{ kind: "manual", id: "after" }] }),
+          { who: "person" },
+        );
+        yield* TestClock.adjust(1);
+        yield* engine.fire({ automationId: again.id, triggerId: "after", thread: "thread-3" });
+        yield* settle;
+        return {
+          fromPerson,
+          fromNightly,
+          fromSubagent,
+          fromReview,
+          byAgent,
+          afterRemove: (yield* engine.runs(again.id, 10)).length,
+        };
+      }),
+    );
+
+    expect(result).toEqual({
+      fromPerson: "depth 0",
+      fromNightly: "depth 1",
+      fromSubagent: "depth 1",
+      fromReview: "none",
+      byAgent: "none",
+      afterRemove: 0,
+    });
   });
 
   it("keeps the latest hundred runs of an automation", async () => {

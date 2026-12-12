@@ -8,11 +8,18 @@ import * as Stream from "effect/Stream";
 
 import * as Trigger from "./Trigger.ts";
 
+const Lineage = Schema.Struct({
+  parentThreadId: Schema.NullOr(Schema.String),
+  rootThreadId: Schema.String,
+});
+
 const Shell = Schema.Struct({
   id: Schema.String,
   projectId: Schema.String,
   status: Schema.String,
   latestRunId: Schema.NullOr(Schema.String),
+  createdBy: Schema.optionalKey(Schema.String),
+  lineage: Schema.optionalKey(Lineage),
 });
 type Shell = typeof Shell.Type;
 
@@ -29,6 +36,8 @@ const Item = Schema.Union([
       projectId: Schema.optionalKey(Schema.String),
       status: Schema.optionalKey(Schema.String),
       latestRunId: Schema.optionalKey(Schema.NullOr(Schema.String)),
+      createdBy: Schema.optionalKey(Schema.String),
+      lineage: Schema.optionalKey(Lineage),
     }),
   }),
 ]);
@@ -41,6 +50,11 @@ const justEnded = (before: Shell | undefined, now: Shell) =>
   ENDED.has(now.status) &&
   now.latestRunId !== null &&
   !(before !== undefined && before.latestRunId === now.latestRunId && ENDED.has(before.status));
+
+const ancestorsOf = (thread: Shell) =>
+  [...new Set([thread.lineage?.parentThreadId, thread.lineage?.rootThreadId])].filter(
+    (id): id is string => id !== undefined && id !== null && id !== thread.id,
+  );
 
 const checked = (trigger: Trigger.Trigger) =>
   typeof trigger.projectId === "string" && trigger.projectId.length > 0
@@ -59,7 +73,7 @@ export const make = (
     kind: "thread-finished",
     title: "When a thread finishes",
     description:
-      "When a run of a thread in the project ends. Threads automations started never fire it.",
+      "When a run of a thread in the project ends. A thread an automation's run started fires it once more at most, and one an agent started never does.",
   },
   implementation: {
     check: checked,
@@ -82,6 +96,8 @@ export const make = (
                   status: thread.status,
                 },
                 thread: thread.id,
+                ancestors: ancestorsOf(thread),
+                startedByAgent: thread.createdBy === "agent",
               });
             }
           });

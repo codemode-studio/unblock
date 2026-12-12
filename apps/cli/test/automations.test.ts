@@ -110,6 +110,7 @@ interface Run {
   readonly triggerId: string;
   readonly error: string | null;
   readonly data?: { readonly threadId?: string };
+  readonly depth: number;
 }
 
 interface Automation {
@@ -266,7 +267,7 @@ describe("automations", () => {
   );
 
   it(
-    "fires when a thread in its project finishes, not for another project's, and never for its own run",
+    "fires when a thread in its project finishes, once more for its own run's thread, never for an agent's or another project's",
     SLOW,
     async () => {
       const result = await run(
@@ -281,23 +282,61 @@ describe("automations", () => {
             name: "Elsewhere",
             triggers: [{ kind: "thread-finished", projectId: otherProjectId }],
           });
+          const seen = new Set<string>();
+          /** Completes the next turn, an automation run's, and waits until that run succeeded. */
+          const nextRunSucceeds = Effect.gen(function* () {
+            yield* complete((yield* nextTurn).turn);
+            const done = yield* untilAutomation(
+              watcher.id,
+              (each) =>
+                each.lastRun !== null &&
+                !seen.has(each.lastRun.id) &&
+                each.lastRun.status === "succeeded",
+            );
+            if (done?.lastRun) seen.add(done.lastRun.id);
+          });
           yield* Effect.promise(() => following);
           const first = yield* personThread(projectId, "Fix the login bug.");
           const fired = yield* nextTurn;
           yield* complete(fired.turn);
-          yield* untilAutomation(watcher.id, (each) => each.lastRun?.status === "succeeded");
-          const second = yield* personThread(projectId, "Now the logout bug.");
-          yield* complete((yield* nextTurn).turn);
-          yield* untilAutomation(
+          const done = yield* untilAutomation(
             watcher.id,
-            (each) => each.lastRun?.status === "succeeded" && each.lastRun.threadId !== null,
+            (each) => each.lastRun?.status === "succeeded",
           );
+          if (done?.lastRun) seen.add(done.lastRun.id);
+          yield* nextRunSucceeds;
+          const { project: shell } = yield* invoke<{ project: { workspaceRoot: string } }>(
+            "projects.get",
+            { projectId },
+          );
+          const agent = {
+            who: "agent",
+            level: "auto-accept-edits",
+            thread: "thread-parent",
+          } as const;
+          const { threadId: byAgent } = yield* invokeAs<{ threadId: string }>(
+            agent,
+            "threads.create",
+            {
+              folder: shell.workspaceRoot,
+              modelSelection: scripted,
+              accessMode: "auto-accept-edits",
+              workspace: { type: "folder" },
+            },
+          );
+          yield* invoke("threads.send", { threadId: byAgent, text: "A side task." });
+          yield* complete((yield* nextTurn).turn);
+          const second = yield* personThread(projectId, "Now the logout bug.");
+          yield* nextRunSucceeds;
+          yield* nextRunSucceeds;
           const runs = yield* runsOf(watcher.id);
           return {
             fired: fired.text,
             first,
             second,
-            runs: runs.map((each) => ({ status: each.status, about: each.data?.threadId })),
+            byAgent,
+            runs: runs.map((each) => ({ about: each.data?.threadId, depth: each.depth })),
+            own: runs.map((each) => each.threadId),
             elsewhere: (yield* runsOf(elsewhere.id)).length,
           };
         }),
@@ -306,9 +345,12 @@ describe("automations", () => {
       expect(result.fired.startsWith("Summarize the thread that finished.\n\n")).toBe(true);
       expect(result.fired).toContain(`"threadId": "${result.first}"`);
       expect(result.runs).toEqual([
-        { status: "succeeded", about: result.first },
-        { status: "succeeded", about: result.second },
+        { about: result.first, depth: 0 },
+        { about: result.own[0], depth: 1 },
+        { about: result.second, depth: 0 },
+        { about: result.own[2], depth: 1 },
       ]);
+      expect(result.runs.map((each) => each.about)).not.toContain(result.byAgent);
       expect(result.elsewhere).toBe(0);
     },
   );
