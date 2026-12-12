@@ -166,6 +166,7 @@ function stopWithFailure(detail: string, actual?: unknown): void {
   process.stderr.write(`ACP replay mismatch: ${JSON.stringify(failure)}\n`);
   process.exitCode = 1;
   process.stdin.pause();
+  setImmediate(() => process.exit(1));
 }
 
 function send(message: JsonRpcMessage): void {

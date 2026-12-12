@@ -239,4 +239,4 @@ export function itRunsReplayFixtures<E>(
   );
 }
 
-const SKIPPED_FIXTURES = new Set(["claude_background_subagent_after_root", "kiro_model_switch"]);
+const SKIPPED_FIXTURES = new Set(["claude_background_subagent_after_root"]);

@@ -119,7 +119,8 @@
     {
       "upstream": "apps/server/scripts/acp-replay-agent.ts",
       "local": "scripts/acp-replay-agent.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282",
+      "patch": "Exits on a mismatch, so the runtime sees the agent end and the replay fails at once instead of at the test's timeout."
     },
     {
       "upstream": "apps/server/scripts/acpMockCancellationState.ts",
@@ -293,7 +294,7 @@
       "upstream": "apps/server/src/orchestration-v2/Adapters/AcpAdapterV2.testkit.ts",
       "local": "src/orchestration-v2/Adapters/AcpAdapterV2.testkit.ts",
       "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282",
-      "patch": "Read the instructions tag upstream recorded in the transcripts as the renamed one we send."
+      "patch": "Read the instructions tag and the runtime info's product name upstream recorded in the transcripts as the renamed ones we send."
     },
     {
       "upstream": "apps/server/src/orchestration-v2/Adapters/AcpRegistryAdapterV2.test.ts",
@@ -1248,7 +1249,7 @@
       "upstream": "apps/server/src/orchestration-v2/testkit/ProviderReplayFixtures.ts",
       "local": "src/orchestration-v2/testkit/ProviderReplayFixtures.ts",
       "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282",
-      "patch": "Skips claude_background_subagent_after_root (background subagent wake ordering, outside the first slice) and kiro_model_switch (hangs on its model switch here; not yet diagnosed)."
+      "patch": "Skips claude_background_subagent_after_root (background subagent wake ordering, outside the first slice)."
     },
     {
       "upstream": "apps/server/src/orchestration-v2/testkit/ProviderReplayHarness.ts",

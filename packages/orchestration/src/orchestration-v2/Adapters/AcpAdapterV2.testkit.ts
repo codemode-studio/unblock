@@ -80,7 +80,10 @@ export function decodeAcpReplayTranscript(
   options: { readonly retargetProvider?: boolean } = {},
 ): Effect.Effect<AcpReplayTranscript, AcpReplayTranscriptDecodeError> {
   const recorded: ProviderReplayTranscript = JSON.parse(
-    JSON.stringify(transcript).replaceAll("t3_code_instructions>", "un_instructions>"),
+    JSON.stringify(transcript)
+      .replaceAll("t3_code_instructions>", "un_instructions>")
+      .replaceAll("running in T3 Code through", "running in Unblock through")
+      .replaceAll("in T3 Code's files viewer", "in Unblock's files viewer"),
   );
   const candidate = options.retargetProvider
     ? { ...recorded, provider: expectedProvider }
