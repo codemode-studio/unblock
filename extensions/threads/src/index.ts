@@ -163,11 +163,32 @@ const machineIn = (folder: string) =>
  * for `un` run from its shell. Its caller is read on every request, so a call
  * sees the thread's access mode as it is now.
  */
+/** The secret values each live credential's agent was given, so no event the agent sends keeps one. */
+const makeSecrets = () => {
+  const byToken = new Map<string, ReadonlyArray<string>>();
+  let all: ReadonlyArray<string> = [];
+  const changed = () => {
+    all = [...new Set([...byToken.values()].flat())];
+  };
+  return {
+    current: () => all,
+    set: (token: string, values: ReadonlyArray<string>) => {
+      if (values.length === 0 && !byToken.has(token)) return;
+      byToken.set(token, values);
+      changed();
+    },
+    drop: (token: string) => {
+      if (byToken.delete(token)) changed();
+    },
+  };
+};
+
 const mcpCredentials = (
   credentials: Credentials.Credentials["Service"],
   scope: Scope.Scope,
   machine: EnvironmentId,
   registry: Registry["Service"],
+  secrets: ReturnType<typeof makeSecrets>,
 ) =>
   Effect.gen(function* () {
     const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -201,45 +222,49 @@ const mcpCredentials = (
               Option.getOrUndefined(Option.map(project, (each) => each.workspaceRoot)),
             ),
       );
+    const none: Environment.Given = { variables: {}, secrets: [] };
     const variablesOf = (threadId: ThreadId) =>
       Effect.gen(function* () {
         const folder = yield* folderOf(threadId);
-        if (folder === undefined) return {};
+        if (folder === undefined) return none;
         const contributions = yield* ExtensionPoint.contributions(Environment.point).pipe(
           Effect.provideService(Registry, registry),
         );
-        if (contributions.length === 0) return {};
+        if (contributions.length === 0) return none;
         const agents = yield* ExtensionPoint.descriptors(Provider.point).pipe(
           Effect.provideService(Registry, registry),
         );
-        const given = yield* Environment.variablesFor(
+        return yield* Environment.variablesFor(
           contributions,
           agents.flatMap(({ descriptor }) => descriptor.environment ?? []),
           { folder, caller: yield* callerOf(threadId) },
         );
-        return given.variables;
       }).pipe(
         Effect.catchCause((cause) =>
           Effect.logWarning(
             "Could not read a thread's folder for its agent's variables",
             cause,
-          ).pipe(Effect.as({})),
+          ).pipe(Effect.as(none)),
         ),
       );
     const environmentOf = (
       threadId: ThreadId,
       credential: { readonly token: string; readonly socket: string },
     ) =>
-      Effect.map(variablesOf(threadId), (variables) => ({
-        ...variables,
-        [THREAD_CREDENTIAL_ENV]: credential.token,
-        [THREAD_SOCKET_ENV]: credential.socket,
-      }));
+      Effect.map(variablesOf(threadId), (given) => {
+        secrets.set(credential.token, given.secrets);
+        return {
+          ...given.variables,
+          [THREAD_CREDENTIAL_ENV]: credential.token,
+          [THREAD_SOCKET_ENV]: credential.socket,
+        };
+      });
     const revokeWhere = (matches: (scope: McpThreadInvocationScope) => boolean) =>
       Effect.forEach(
         [...issued].filter(([, entry]) => matches(entry.scope)),
         ([token, entry]) => {
           issued.delete(token);
+          secrets.drop(token);
           return entry.revoke;
         },
         { discard: true },
@@ -310,6 +335,7 @@ export default Extension.make({
     const scope = yield* Effect.scope;
     const agents = yield* Providers.make;
     const machine = yield* machineIn(folder);
+    const secrets = makeSecrets();
 
     const runtime = OrchestrationRuntime.layer({
       baseDir: folder,
@@ -346,7 +372,8 @@ export default Extension.make({
         EffectStream.provideService(Setting.Settings, settings),
       ),
       pullRequests: PullRequests.layer(registry),
-      mcp: mcpCredentials(credentials, scope, machine, registry),
+      secrets: secrets.current,
+      mcp: mcpCredentials(credentials, scope, machine, registry, secrets),
     });
     const services = yield* Layer.build(
       Layer.mergeAll(

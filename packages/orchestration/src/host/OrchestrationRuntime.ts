@@ -94,6 +94,7 @@ import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
+import * as SecretValues from "./secretValues.ts";
 import * as PullRequestHost from "./PullRequestHost.ts";
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as PullRequestSyncReactor from "../orchestration-v2/PullRequestSyncReactor.ts";
@@ -173,6 +174,8 @@ export interface OrchestrationRuntimeOptions<E> {
   /** How threads' pull requests are found and read; without it no thread has one. */
   readonly pullRequests?: Layer.Layer<PullRequestHost.PullRequestHost>;
   /** Built once while the runtime starts: how each provider session gets its MCP credential. */
+  /** The values no stored or streamed event may hold, as they are now; each is replaced by a placeholder. */
+  readonly secrets?: () => ReadonlyArray<string>;
   readonly mcp: Effect.Effect<
     McpSessionRegistry.McpCredentials,
     never,
@@ -329,6 +332,27 @@ type MovedMember = {
     ? K
     : never;
 }[keyof typeof sessionMembers];
+
+const keepingSecretsOut = (adapter: Adapter, secrets: () => ReadonlyArray<string>): Adapter => {
+  const events = <E>(stream: Stream.Stream<ProviderAdapter.ProviderAdapterV2Event, E>) =>
+    Stream.map(stream, (event) => SecretValues.redact(event, secrets()));
+  const session = (runtime: SessionRuntime): SessionRuntime => {
+    const { subscribeEvents } = runtime;
+    return {
+      ...runtime,
+      events: events(runtime.events),
+      ...(subscribeEvents === undefined
+        ? {}
+        : {
+            subscribeEvents: Effect.map(subscribeEvents, (subscription) => ({
+              ...subscription,
+              events: events(subscription.events),
+            })),
+          }),
+    };
+  };
+  return { ...adapter, openSession: (input) => Effect.map(adapter.openSession(input), session) };
+};
 
 const startingAgentsInTheirFolders = (
   adapter: Adapter,
@@ -514,7 +538,11 @@ export const layer = <E>(options: OrchestrationRuntimeOptions<E>) => {
           Effect.map(registry.get(instanceId), (adapter) => {
             const known = wrapped.get(adapter);
             if (known !== undefined) return known;
-            const made = startingAgentsInTheirFolders(adapter, workspaces);
+            const inFolders = startingAgentsInTheirFolders(adapter, workspaces);
+            const made =
+              options.secrets === undefined
+                ? inFolders
+                : keepingSecretsOut(inFolders, options.secrets);
             wrapped.set(adapter, made);
             return made;
           }),

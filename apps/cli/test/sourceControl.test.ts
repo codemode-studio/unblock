@@ -239,6 +239,21 @@ const chooseAccounts = (hosts: Record<string, string>, projects: Record<string, 
     invoke("settings.set", { id: "source-control.projectAccounts", value: projects }),
   ]);
 
+/** The files under `folder`, outside `skipped`, that hold any of `values`. */
+const filesHolding = (
+  folder: string,
+  values: ReadonlyArray<string>,
+  skipped: ReadonlyArray<string> = [],
+): Array<string> =>
+  NodeFS.readdirSync(folder, { withFileTypes: true }).flatMap((entry) => {
+    const path = NodePath.join(folder, entry.name);
+    if (skipped.includes(path)) return [];
+    if (entry.isDirectory()) return filesHolding(path, values, skipped);
+    if (!entry.isFile()) return [];
+    const text = NodeFS.readFileSync(path, "latin1");
+    return values.some((value) => text.includes(value)) ? [path] : [];
+  });
+
 const tokensSeen = (from: number) => new Set(github.requests.slice(from).map((each) => each.token));
 
 describe("source control", () => {
@@ -851,6 +866,55 @@ export default Extension.make({
     expect(logged).not.toMatch(/-value/);
   });
 
+  it("keeps a secret value an agent prints out of its thread's history", async () => {
+    const secret = "fsearch-secret-ThatMustNeverBeStored0005";
+    const work = await checkout(kernel, "donnes-personal", "fsearch-printed");
+    const seen = await kernel.run(
+      Effect.gen(function* () {
+        const { threadId } = (yield* invoke("threads.create", {
+          folder: work,
+          modelSelection: { instanceId: "scripted", model: "scripted-model" },
+          accessMode: "full-access",
+        })) as { threadId: string };
+        yield* invoke("threads.send", { threadId, text: "Print your environment." });
+        const turn = (yield* invoke("scripted.next-turn", {})) as {
+          turn: number;
+          environment: Record<string, string>;
+        };
+        yield* invoke("scripted.items", {
+          turn: turn.turn,
+          items: [
+            {
+              kind: "command",
+              itemId: "env",
+              command: "env",
+              output: `FSEARCH_TOKEN=${turn.environment.FSEARCH_TOKEN}\n`,
+            },
+            {
+              kind: "assistant",
+              itemId: "answer",
+              text: `The token is ${turn.environment.FSEARCH_TOKEN}.`,
+              completed: true,
+            },
+          ],
+        });
+        yield* invoke("scripted.complete", { turn: turn.turn });
+        yield* invoke("threads.wait", { threadId, timeoutSeconds: 60 });
+        return {
+          given: turn.environment.FSEARCH_TOKEN,
+          read: JSON.stringify(yield* invoke("threads.read", { threadId })),
+        };
+      }),
+    );
+
+    expect(seen.given).toBe(secret);
+    expect(seen.read).not.toContain(secret);
+    expect(seen.read).toContain("The token is [secret].");
+    expect(filesHolding(NodePath.join(kernel.home, "spaces", "default", "data"), [secret])).toEqual(
+      [],
+    );
+  });
+
   it("follows the account order for a thread's agent in a folder that is no one repository", async () => {
     const root = NodeFS.realpathSync(NodeFS.mkdtempSync(NodePath.join(kernel.home, "several-")));
     for (const name of ["unblock-one", "unblock-two"]) {
@@ -1186,19 +1250,11 @@ export default Extension.make({
   });
 
   it("never writes a token to the home or the debug log", async () => {
-    const leaks: Array<string> = [];
-    const visit = (folder: string) => {
-      for (const entry of NodeFS.readdirSync(folder, { withFileTypes: true })) {
-        const path = NodePath.join(folder, entry.name);
-        if (path === NodePath.join(kernel.home, "fake-gh", "tokens")) continue;
-        if (entry.isDirectory()) visit(path);
-        else if (entry.isFile()) {
-          const text = NodeFS.readFileSync(path, "latin1");
-          if (text.includes(PERSONAL) || text.includes(WORK)) leaks.push(path);
-        }
-      }
-    };
-    visit(kernel.home);
+    const leaks = filesHolding(
+      kernel.home,
+      [PERSONAL, WORK],
+      [NodePath.join(kernel.home, "fake-gh", "tokens")],
+    );
     const log = kernel.log.join("\n");
     expect({
       leaks,
