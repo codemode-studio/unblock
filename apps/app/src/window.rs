@@ -7,8 +7,6 @@ pub struct Window {
     shell: View,
     rows: Rc<View>,
     hover: Hover,
-    scroll_start: Option<f32>,
-    scroll_y: Option<f32>,
     focused_row: Option<String>,
 }
 
@@ -50,24 +48,6 @@ impl Window {
         tx.scroll_into_view(key.clone());
         tx.focus_when_shown(key, true);
         true
-    }
-
-    pub(crate) fn scroll_clamp(&self, top: f32, end: f32) -> Option<(f32, f32)> {
-        let offset = self.scroll_start? - self.scroll_y?;
-        let target = (top - self.scroll_y? - end).max(0.);
-        (offset - target > 0.5).then_some((target, offset - target))
-    }
-
-    pub(crate) fn scroll_origin(&mut self, y: f32, tx: &mut rune::Tx) {
-        self.scroll_start.get_or_insert(y);
-        if self
-            .scroll_y
-            .replace(y)
-            .is_none_or(|previous| previous == y)
-        {
-            return tx.live_only();
-        }
-        self.reset_hover_delay(tx);
     }
 
     pub(crate) fn reset_hover_delay(&mut self, tx: &mut rune::Tx) {
@@ -178,8 +158,6 @@ impl Window {
             shell,
             rows,
             hover: Hover::default(),
-            scroll_start: None,
-            scroll_y: None,
             focused_row: None,
         }
     }
@@ -269,11 +247,9 @@ pub fn spec() -> AppSpec<Window> {
             s.hover.shown = s.hover.target.clone();
             s.hover.due = None;
         }
-        let motion = s.shell.motion.clone();
+        let motion = &s.shell.motion;
         let before = motion.revision();
-        if let Some(press) = motion.poll(t, tx) {
-            press.run(s, tx, vec![]);
-        }
+        motion.poll(t, tx);
         let changed = due
             | (motion.revision() != before)
             | s.shell.script.poll(t, tx)
@@ -505,7 +481,7 @@ mod tests {
                 recovering.click("expand");
                 prop_assert!(recovering.find(&ids[0]).is_some());
             }
-            if ids.len() == 2 {
+            if (2..=4).contains(&ids.len()) {
                 let mut tall = snapshot.clone();
                 let rows = tall["rows"].as_array_mut().unwrap();
                 let mut thread = rows[0].clone();
@@ -528,17 +504,48 @@ mod tests {
                 let before = list.find("settled").unwrap().1;
                 let row = list.presented("thread-030").unwrap().0[1];
                 list.click("settled");
-                let moved = list.find("settled").unwrap().1 - before;
-                prop_assert!(moved > 0. && moved < 150., "first frame moved {moved}");
-                let exiting = list.presented("thread-030");
-                prop_assert!(
-                    exiting.is_some_and(|(rect, opacity)| {
-                        (rect[1] - row).abs() < 1. && opacity > 0. && opacity < 1.
-                    }),
-                    "thread did not fade in place"
-                );
-                list.frame(0.5);
-                prop_assert!(list.find("thread-030").is_none());
+                if ids.len() == 2 {
+                    let moved = list.find("settled").unwrap().1 - before;
+                    prop_assert!(moved > 0., "scroll did not clamp on press");
+                    let exiting = list.presented("thread-030");
+                    prop_assert!(
+                        exiting.is_some_and(|(rect, opacity)| {
+                            (rect[1] - row).abs() < 1. && opacity > 0. && opacity < 1.
+                        }),
+                        "thread did not fade in place"
+                    );
+                    list.frame(0.5);
+                    prop_assert!(list.find("thread-030").is_none());
+                    prop_assert!(
+                        (list.find("settled").unwrap().1 - before - moved).abs() < 1.,
+                        "clamp moved again after the fade"
+                    );
+                } else {
+                    let reopen = ids.len() == 3;
+                    list.frame(0.05);
+                    list.click(if reopen { "settled" } else { "by-project" });
+                    list.frame(0.5);
+                    let next = list
+                        .state
+                        .shell
+                        .script
+                        .query(
+                            "adjacentRow",
+                            [Data::String("settled".into()), Data::Number(1.)],
+                        )
+                        .unwrap();
+                    if reopen {
+                        prop_assert!(
+                            matches!(next, Data::String(_)),
+                            "double tap left Settled closed"
+                        );
+                    } else {
+                        prop_assert!(
+                            !matches!(next, Data::String(_)),
+                            "layout switch lost the close"
+                        );
+                    }
+                }
             }
             if ids.len() == 12 {
                 let mut long = snapshot.clone();

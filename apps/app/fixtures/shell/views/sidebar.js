@@ -106,7 +106,7 @@ function rowList(model, drawRow, switching, expanding) {
     shrink: false,
     count: entries.length,
     estimatedRowHeight: 34,
-    version: [model.layout, model.revision],
+    version: [model.layout, model.revision, Boolean(switching)],
     rowKey: (index) => entries[index].rowKey,
     rowVersions: versions,
     renderRow(index) {
@@ -134,7 +134,6 @@ function rowList(model, drawRow, switching, expanding) {
             focusReturn: "sidebar-rows",
             fill: "bg-weak",
             order,
-            collapseEnd: entry.end,
             onPress: key === "projects" ? undefined : () => toggle(key, open),
             keepOnScreen: key === "projects" ? undefined : key,
             enter,
@@ -284,19 +283,6 @@ function buildList(snapshot, layout, height) {
   if (height > total) {
     entries[bottom].spacer += height - total;
     versions[bottom] = entries[bottom].spacer;
-  }
-  let tail = 0;
-  let following = 0;
-  for (let i = entries.length - 1; i > bottom; i--) {
-    const entry = entries[i];
-    if (entry.section) {
-      entry.end = entry.open
-        ? Math.max(0, height + navigationHeight + navigationGap - following - 28)
-        : 0;
-      versions[i] += entry.end * 1024;
-      following = tail + 27;
-    }
-    tail += entry.section ? 27 : 32 + entry.top + entry.bottom;
   }
   return { layout, revision: snapshot.revision, height, generation, entries, positions, versions };
 }
@@ -463,19 +449,20 @@ function render(snapshot, layout, selection, select, sidebarHeight) {
     );
   }
 
-  const body = col(
+  const body = virtualRows(
     {
+      switching,
+      navigate: "adjacentRow",
       w: "full",
       grow: 1,
       minH: 0,
       pt: 12,
-      gap: navigationGap,
-      scrollY: true,
     },
+    rowList(model, drawRow, switching, model.entries.length > previousCount),
     [
       scrollOrigin([
         col(
-          { w: "full", shrink: false, gap: 1 },
+          { w: "full", shrink: false, gap: 1, mb: navigationGap },
           ["Inbox", "Automations", "Machines"].map((name) =>
             item(
               name,
@@ -495,10 +482,6 @@ function render(snapshot, layout, selection, select, sidebarHeight) {
           ),
         ),
       ]),
-      virtualRows(
-        { switching, navigate: "adjacentRow" },
-        rowList(model, drawRow, switching, model.entries.length > previousCount),
-      ),
     ],
   );
   const titlebar = windowDrag([

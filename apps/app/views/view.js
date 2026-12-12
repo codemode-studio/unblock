@@ -346,7 +346,7 @@ function lead(child) {
   return ui.row({ w: 22, center: true, shrink: false }, [child]);
 }
 
-function virtualRows(props, source) {
+function virtualRows(props, source, before = []) {
   const list = { ...source };
   const gap = prepareRows(list, props.switching);
   if (gap) {
@@ -355,7 +355,7 @@ function virtualRows(props, source) {
     list.rowKey = (i) => rowKey(index(i));
     list.renderRow = (i) => renderRow(index(i));
   }
-  return ui.virtualRows({ ...props, list: list.key }, [ui.virtualList(list)]);
+  return ui.virtualRows({ ...props, list: list.key }, [...before, ui.virtualList(list)]);
 }
 
 module.exports = {

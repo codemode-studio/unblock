@@ -1,8 +1,6 @@
 use crate::{icons, images, theme::Theme, window::Window};
 use rune::{Align, Anim, El, Shadow, Side, Spring, Transition, el};
-use rune_psychoscript::{
-    Data, HostCtx, HostNode, JsFn, Press, Script, ScriptOptions, Sources, Val,
-};
+use rune_psychoscript::{Data, HostCtx, HostNode, JsFn, Script, ScriptOptions, Sources, Val};
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
@@ -32,7 +30,6 @@ const FOLD_SPRING: Spring = Spring::new(0.19, 0.);
 #[derive(Default)]
 pub(crate) struct ListMotion {
     lists: RefCell<HashMap<String, ListState>>,
-    closing: RefCell<Option<Closing>>,
     height: Cell<f32>,
     now: Cell<f64>,
     reduced: Cell<bool>,
@@ -40,6 +37,9 @@ pub(crate) struct ListMotion {
 }
 
 struct ListState {
+    scroll: Rc<Cell<(f32, f32)>>,
+    epoch: u64,
+    clamp: bool,
     count: usize,
     key: JsFn,
     reveal: Option<Reveal>,
@@ -81,15 +81,6 @@ struct Reveal {
     due: f64,
 }
 
-struct Closing {
-    list: String,
-    order: i16,
-    distance: f32,
-    following: Option<i16>,
-    due: f64,
-    press: Press,
-}
-
 impl ListMotion {
     pub fn set_viewport(&self, height: f32, reduced: bool) {
         self.height.set(height);
@@ -104,7 +95,7 @@ impl ListMotion {
         self.revision.set(self.revision.get().wrapping_add(1));
     }
 
-    pub fn poll(&self, now: f64, tx: &mut rune::Tx) -> Option<Press> {
+    pub fn poll(&self, now: f64, tx: &mut rune::Tx) {
         self.now.set(now);
         self.lists.borrow_mut().retain(|_, state| {
             if state.mounted.strong_count() == 0 {
@@ -120,12 +111,6 @@ impl ListMotion {
             }
             true
         });
-        let mut closing = self.closing.borrow_mut();
-        if closing.as_ref().is_some_and(|c| now >= c.due) {
-            self.invalidate();
-            return closing.take().map(|c| c.press);
-        }
-        None
     }
 
     fn prepare(&self, ctx: &mut HostCtx<'_>, list: Val, instant: bool) -> Result<Val, Val> {
@@ -151,6 +136,23 @@ impl ListMotion {
         let screen = ((self.height.get() / estimate) as usize).max(1);
         let previous = self.lists.borrow_mut().remove(&id);
         let mut reveal = None;
+        let (scroll, epoch) = previous
+            .as_ref()
+            .map(|old| (old.scroll.clone(), old.epoch))
+            .unwrap_or_default();
+        let (offset, max) = scroll.get();
+        let clamp = !instant
+            && previous.as_ref().is_some_and(|old| {
+                let mounted = old.count - old.reveal.map_or(0, |gap| gap.skip);
+                count < mounted
+                    && offset > 0.5
+                    && max - offset < (mounted - count) as f32 * estimate
+            });
+        let (scroll, epoch) = if clamp {
+            (Rc::default(), epoch.wrapping_add(1))
+        } else {
+            (scroll, epoch)
+        };
         if !instant
             && !self.reduced.get()
             && let Some(old) = previous
@@ -168,17 +170,12 @@ impl ListMotion {
                 }
             }
         }
-        if instant && self.closing.borrow().as_ref().is_some_and(|c| c.list == id) {
-            self.closing.take();
-        }
-        if self.closing.borrow().as_ref().is_some_and(|c| c.list == id) {
-            let version = ctx.obj_get_str(list, "version").unwrap_or(Val::UNDEFINED);
-            let version = ctx.new_array_from(&[version, Val::from(self.revision.get() as f64)]);
-            ctx.obj_set_str(list, "version", version);
-        }
         self.lists.borrow_mut().insert(
             id,
             ListState {
+                scroll,
+                epoch,
+                clamp,
                 count,
                 key,
                 reveal,
@@ -206,14 +203,28 @@ impl ListMotion {
 
 fn virtual_rows(motion: Rc<ListMotion>) -> HostNode {
     HostNode::new("virtualRows", move |args| {
-        let [list]: [El; 1] = std::mem::take(&mut args.children)
-            .try_into()
-            .map_err(|_| "Expected one virtual list")?;
-        let mut list = list;
+        let mut children = std::mem::take(&mut args.children);
+        let mut list = children.pop().ok_or("Expected a virtual list")?;
+        let mut viewport = rune::col()
+            .w_full()
+            .grow(1.)
+            .min_h(0.)
+            .shrink()
+            .scroll(rune::ScrollSpec::default());
         let mut overscan = 0.35;
         if let Some(id) = args.string("list")
             && let Some(state) = motion.lists.borrow_mut().get_mut(id)
         {
+            let scroll = state.scroll.clone();
+            viewport = viewport
+                .key(format!("{}-{}", id, state.epoch))
+                .scroll(rune::ScrollSpec {
+                    stick_bottom: state.clamp,
+                })
+                .on_scroll_offset(move |p| scroll.set((p.offset[1], p.max[1])))
+                .transition(Transition::opacity())
+                .transition_motion(Spring::new(0.1, 0.), Spring::new(0.1, 0.))
+                .animated_changes();
             let mounted = Arc::new(());
             state.mounted = Arc::downgrade(&mounted);
             list = list.data(mounted);
@@ -240,7 +251,7 @@ fn virtual_rows(motion: Rc<ListMotion>) -> HostNode {
                     false
                 });
         }
-        Ok(if args.flag("switching") {
+        let list = if args.flag("switching") {
             list.no_scroll_anchor()
                 .instant_changes()
                 .child_exit(Transition::opacity())
@@ -255,13 +266,18 @@ fn virtual_rows(motion: Rc<ListMotion>) -> HostNode {
                     spring: FOLD_SPRING,
                     ..Default::default()
                 })
-        })
+        };
+        children.push(list);
+        Ok(rune::col()
+            .child_exit(Transition::opacity())
+            .child_exit_motion(Spring::new(0.1, 0.))
+            .child(viewport.children(children)))
     })
     .props(|p| matches!(p, "navigate" | "switching" | "list"))
 }
 
-fn fold(motion: Rc<ListMotion>) -> HostNode {
-    HostNode::new("fold", move |args| {
+fn fold() -> HostNode {
+    HostNode::new("fold", |args| {
         let mut children = std::mem::take(&mut args.children);
         let order = args
             .number("order")
@@ -270,92 +286,25 @@ fn fold(motion: Rc<ListMotion>) -> HostNode {
         if children.is_empty() {
             return Ok(rune::col().paint_order(order).arrives_whole());
         }
-        let end = args.number("collapseEnd");
-        let list = args.string("focusReturn").unwrap_or_default();
-        let (shift, fading) = match motion.closing.borrow_mut().as_mut() {
-            Some(c) if c.list == list && order > c.order => {
-                if end.is_some() {
-                    c.following = Some(c.following.map_or(order, |next| next.min(order)));
-                }
-                (-c.distance, c.following.is_none_or(|next| order < next))
-            }
-            _ => (0., false),
-        };
-        let key = args.string("keepOnScreen").map(str::to_owned);
-        let press = args.press_later("onPress");
-        if let Some(key) = key
-            && let Some(button) = children.pop()
-        {
-            let button = if let Some(press) = press {
-                let list = list.to_owned();
-                let y = Rc::new(Cell::new(0.));
-                let top = y.clone();
-                let target = key.clone();
-                let motion = motion.clone();
-                let reduced = args.reduced_motion();
+        if let Some(button) = children.pop() {
+            let button = args.on_press(button, "onPress");
+            let button = if let Some(key) = args.string("keepOnScreen").map(str::to_owned) {
                 button
-                    .on_layout_tx(move |_: &mut Window, [_, y, _, _], tx| {
-                        top.set(y);
-                        tx.live_only();
-                    })
-                    .on_press(move |window: &mut Window, tx: &mut rune::Tx| {
-                        if motion.closing.take().is_some() {
-                            motion.invalidate();
-                        }
-                        if !reduced
-                            && !list.is_empty()
-                            && let Some(end) = end.filter(|v| *v > 0.)
-                            && let Some((scroll, distance)) =
-                                window.scroll_clamp(y.get(), end as f32)
-                        {
-                            tx.scroll_to_with(target.clone(), 0., scroll, FOLD_SPRING);
-                            let due = tx.clock() + f64::from(FOLD_SPRING.duration);
-                            motion.closing.replace(Some(Closing {
-                                list: list.clone(),
-                                order,
-                                distance,
-                                following: None,
-                                due,
-                                press: press.clone(),
-                            }));
-                            motion.invalidate();
-                            tx.wake_at(due);
-                        } else {
-                            press.run(window, tx, vec![]);
-                        }
+                    .press_on_down()
+                    .chain_on_press(move |_: &mut Window, tx: &mut rune::Tx| {
+                        tx.animated();
+                        tx.keep_on_screen(key.clone());
                     })
             } else {
                 button
             };
-            children.push(button.press_on_down().chain_on_press(
-                move |_: &mut Window, tx: &mut rune::Tx| {
-                    tx.animated();
-                    tx.keep_on_screen(key.clone());
-                },
-            ));
-        } else if let Some(press) = press
-            && let Some(button) = children.pop()
-        {
-            children.push(press.attach(button, vec![]));
+            children.push(button);
         }
         let row = rune::col()
-            .offset_motion(FOLD_SPRING)
-            .opacity_motion(Spring::new(0.13, 0.))
-            .paint_order(if fading { -1 } else { order })
-            .opacity(if fading { 0. } else { 1. })
-            .offset(0., if fading { 0. } else { shift })
+            .paint_order(order)
             .animated_changes()
-            .children(children.into_iter().map(|child| {
-                if fading {
-                    child
-                        .animated_changes()
-                        .offset(0., shift)
-                        .offset_motion(FOLD_SPRING)
-                } else {
-                    child.instant_changes()
-                }
-            }));
-        let row = if !list.is_empty() {
+            .children(children.into_iter().map(El::instant_changes));
+        let row = if let Some(list) = args.string("focusReturn") {
             row.focus_return(list)
                 .on_focus_within_change(|window: &mut Window, focused, tx| {
                     if focused {
@@ -373,12 +322,7 @@ fn fold(motion: Rc<ListMotion>) -> HostNode {
             row.fold_glide(FOLD_SPRING).fold_feather(14.)
         })
     })
-    .props(|p| {
-        matches!(
-            p,
-            "collapseEnd" | "onPress" | "order" | "keepOnScreen" | "focusReturn"
-        )
-    })
+    .props(|p| matches!(p, "onPress" | "order" | "keepOnScreen" | "focusReturn"))
 }
 
 fn motion() -> HostNode {
@@ -425,9 +369,16 @@ fn scroll_origin() -> HostNode {
         let [child]: [El; 1] = std::mem::take(&mut args.children)
             .try_into()
             .map_err(|_| "Expected one child")?;
-        Ok(child.on_layout_tx(|window: &mut Window, [_, y, _, _], tx| {
-            window.scroll_origin(y, tx);
-        }))
+        let previous = Cell::new(None);
+        Ok(
+            child.on_layout_tx(move |window: &mut Window, [_, y, _, _], tx| {
+                if previous.replace(Some(y)).is_some_and(|old| old != y) {
+                    window.reset_hover_delay(tx);
+                } else {
+                    tx.live_only();
+                }
+            }),
+        )
     })
 }
 
@@ -525,7 +476,6 @@ impl View {
         let mut options = ScriptOptions::new()
             .setup(move |host| {
                 state.lists.borrow_mut().clear();
-                state.closing.take();
                 let state = state.clone();
                 let prepare = host.ctx().new_local_fn("prepareRows", move |ctx, args| {
                     state.prepare(ctx, args.get(0), args.get(1).as_bool().unwrap_or_default())
@@ -561,7 +511,7 @@ impl View {
             }))
             .node(motion())
             .node(virtual_rows(lists.clone()))
-            .node(fold(lists.clone()))
+            .node(fold())
             .node(scroll_origin())
             .node(hover_intent())
             .node(anchored())
