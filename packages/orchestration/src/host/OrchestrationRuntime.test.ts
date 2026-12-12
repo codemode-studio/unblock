@@ -246,6 +246,7 @@ it.effect(
       Effect.gen(function* () {
         const turn = yield* startFirstRun(provider, thread);
         assert.strictEqual(turn.input.message.text, "List the files");
+        assert.isFalse(turn.promptSuggestions);
 
         const item = (type: "assistant_message" | "command_execution", status: string) =>
           thread.until(

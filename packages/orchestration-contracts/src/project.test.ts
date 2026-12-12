@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/contracts/src/project.test.ts
-// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration-contracts/LICENSE-T3CODE.
 
 import { assert, it as effectIt } from "@effect/vitest";
@@ -19,6 +19,24 @@ effectIt.effect("project favicon paths accept only supported image files", () =>
       "Resources/AppIcon.icns",
     );
     assert.strictEqual((yield* Effect.exit(decodeFaviconPath(".env")))._tag, "Failure");
+  }),
+);
+
+effectIt.effect("project favicon paths keep edge whitespace in file names", () =>
+  Effect.gen(function* () {
+    assert.strictEqual(yield* decodeFaviconPath(" logo.png"), " logo.png");
+    assert.strictEqual((yield* Effect.exit(decodeFaviconPath("   ")))._tag, "Failure");
+    const shell = yield* decodeProjectShell({
+      id: "project-1",
+      title: "Project",
+      workspaceRoot: "/tmp/project",
+      defaultModelSelection: null,
+      scripts: [],
+      faviconPath: " logo.png",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    });
+    assert.strictEqual(shell.faviconPath, " logo.png");
   }),
 );
 const decodeReceivedIcon = Schema.decodeUnknownEffect(ReceivedProjectIcon);

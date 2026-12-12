@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/tailscale/src/tailscale.test.ts
-// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/tailscale/LICENSE-T3CODE.
 
 import { assert, describe, it } from "@effect/vitest";
@@ -464,10 +464,11 @@ describe("tailscale", () => {
     Effect.gen(function* () {
       const { state, layer } = layerEmptyServePort({ failServeBg: (call) => call === 1 });
       const scope = yield* Scope.make("sequential");
-      yield* manageTailscaleServe({ localPort: 3773, servePort: 8443 }).pipe(
+      const published = yield* manageTailscaleServe({ localPort: 3773, servePort: 8443 }).pipe(
         Scope.provide(scope),
         Effect.provide(layer),
       );
+      assert.isFalse(published);
       assert.isNull(state.currentRoot);
 
       yield* TestClock.adjust(Duration.seconds(30));
@@ -486,7 +487,7 @@ describe("tailscale", () => {
         Effect.forkChild,
       );
       yield* TestClock.adjust(Duration.seconds(5));
-      yield* Fiber.join(fiber);
+      assert.isTrue(yield* Fiber.join(fiber));
       assert.equal(state.currentRoot, "http://127.0.0.1:3773");
       yield* Scope.close(scope, Exit.void);
     }),

@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/shared/src/htmlRender.test.ts
-// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration-shared/LICENSE-T3CODE.
 
 import { describe, expect, it } from "vite-plus/test";
@@ -119,6 +119,10 @@ describe("readHtmlRenderImageRequest", () => {
     );
     expect(boundaryImage?.images[0]?.name.isWellFormed()).toBe(true);
     expect(boundaryImage?.images[0]?.name).toBe("a".repeat(199));
+    const modifiedEmoji = readHtmlRenderImageRequest(
+      image({ src: "https://example.com/a.png", name: "a".repeat(197) + "👍🏽" }),
+    );
+    expect(modifiedEmoji?.images[0]?.name).toBe("a".repeat(197));
     expect(readHtmlRenderImageRequest(image({ src: "javascript:alert(1)" }))).toBeUndefined();
     expect(readHtmlRenderImageRequest(image({ src: "data:text/html,<p>" }))).toBeUndefined();
     expect(readHtmlRenderImageRequest(image({ src: "blob:null/1" }))).toBeUndefined();

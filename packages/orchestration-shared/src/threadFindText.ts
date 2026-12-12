@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/shared/src/threadFindText.ts
-// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration-shared/LICENSE-T3CODE.
 
 import { shouldPreserveAssistantLineBreaks } from "./assistantInsights.ts";
@@ -273,7 +273,11 @@ function markdownThreadFindText(
       node.tagName === "li" &&
       !recoveredListItems.has(node) &&
       !String(node.properties?.id ?? "").startsWith("user-content-fn-");
-    const childBreak = userMessage && node.tagName === "p" ? "p" : rawBreak && !block ? "p" : false;
+    const childBreak =
+      (userMessage && (node.tagName === "p" || node.tagName === "h1" || node.tagName === "h2")) ||
+      (rawBreak && !block)
+        ? "p"
+        : false;
     node.children?.forEach((child, i, children) => {
       const [prev, next] = [children[i - 1], children[i + 1]];
       if (isLi && child.type === "text" && child.value === "\n" && isInline(prev) && isInline(next))

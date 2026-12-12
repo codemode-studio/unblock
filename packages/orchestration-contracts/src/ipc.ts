@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/contracts/src/ipc.ts
-// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration-contracts/LICENSE-T3CODE.
 
 import * as Schema from "effect/Schema";
@@ -1120,7 +1120,7 @@ export type DesktopAppleSpeechResult = typeof DesktopAppleSpeechResultSchema.Typ
 
 export const DesktopAppleSpeechTranscribeInputSchema = Schema.Struct({
   locale: Schema.String.check(Schema.isMaxLength(64)),
-  // 16 kHz mono Float32 PCM, at most five minutes.
+  // 16 kHz mono Float32 PCM.
   pcm: Schema.Uint8Array,
 });
 
@@ -1130,6 +1130,7 @@ export type SystemSettingsPane = typeof SystemSettingsPaneSchema.Type;
 export interface DesktopBridge {
   isCustomFrontend?: () => boolean;
   restoreBundledFrontend?: () => Promise<void>;
+  chooseCustomFrontend?: () => Promise<void>;
   readonly connectConfig?: {
     readonly clerkPublishableKey: string;
     readonly clerkJwtTemplate: string;

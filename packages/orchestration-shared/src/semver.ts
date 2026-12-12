@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/shared/src/semver.ts
-// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration-shared/LICENSE-T3CODE.
 
 interface ParsedSemver {
@@ -15,12 +15,14 @@ function normalizeSemverVersion(version: string): string {
   const [versionWithoutBuildMetadata = ""] = version.trim().split("+", 1);
   const [main, ...prereleaseParts] = versionWithoutBuildMetadata.split("-");
   const prerelease = prereleaseParts.join("-");
+  const rawSegments = (main ?? "").split(".");
   const segments: string[] = [];
-  for (const segment of (main ?? "").split(".")) {
+  for (const segment of rawSegments) {
     const trimmed = segment.trim();
-    if (trimmed.length > 0) {
-      segments.push(trimmed);
+    if (trimmed.length === 0) {
+      return "";
     }
+    segments.push(trimmed);
   }
 
   while (segments.length > 0 && segments.length < 3) {

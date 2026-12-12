@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/contracts/src/composerContext.test.ts
-// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration-contracts/LICENSE-T3CODE.
 
 import { describe, expect, it } from "vite-plus/test";
@@ -174,5 +174,17 @@ describe("OrchestrationMessageContext", () => {
       ],
     });
     expect(context.records.map((record) => record.kind)).toEqual(["skill", "terminal"]);
+  });
+});
+
+describe("ReviewCommentContextRecord", () => {
+  it("accepts a section id derived from a maximum-length file path", () => {
+    const filePath = `src/${"a".repeat(2_044)}`;
+    const decoded = decodeRecord({
+      ...knownRecords["review-comment"],
+      sectionId: `pull-request-guide:${filePath}`,
+      filePath,
+    });
+    expect(Option.getOrThrow(decoded)).toMatchObject({ kind: "review-comment", filePath });
   });
 });

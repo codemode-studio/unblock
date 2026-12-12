@@ -1392,6 +1392,9 @@ Instances belong to a space, so Personal and Work keep separate sign-ins.
 - **The composer's menus** are assembled, not hard-coded: `/` offers Unblock's
   commands, the agent's commands and its skills; `@` offers threads, machines,
   models, projects and files; `#` offers pull requests.
+- **Prompt suggestions are off** until a client shows them: the host turns
+  off upstream's `promptSuggestionsEnabled`, which asks the agent to predict
+  the next prompt after every completed turn and spends the user's tokens.
 
 ## Projects
 

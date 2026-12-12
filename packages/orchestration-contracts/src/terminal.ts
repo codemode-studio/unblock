@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/contracts/src/terminal.ts
-// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration-contracts/LICENSE-T3CODE.
 
 import * as Schema from "effect/Schema";
@@ -247,7 +247,7 @@ const TerminalSessionInput = Schema.Struct({
   ...TerminalThreadInput.fields,
   terminalId: TerminalIdSchema,
 });
-export type TerminalSessionInput = Schema.Codec.Encoded<typeof TerminalSessionInput>;
+export type TerminalSessionInput = typeof TerminalSessionInput.Encoded;
 
 export const TerminalOpenInput = Schema.Struct({
   ...TerminalSessionInput.fields,
@@ -271,7 +271,7 @@ export const TerminalObserveInput = Schema.Struct({
   afterSequence: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
   sessionGeneration: Schema.optional(TrimmedNonEmptyStringSchema.check(Schema.isMaxLength(128))),
 });
-export type TerminalObserveInput = Schema.Codec.Encoded<typeof TerminalObserveInput>;
+export type TerminalObserveInput = typeof TerminalObserveInput.Encoded;
 
 export const TerminalAttachInput = Schema.Struct({
   ...TerminalObserveInput.fields,
@@ -310,7 +310,7 @@ export const TerminalWriteInput = Schema.Struct({
 }).check(
   Schema.makeFilter(({ data, plainWrite }) => (plainWrite === "abort") === (data.length === 0)),
 );
-export type TerminalWriteInput = Schema.Codec.Encoded<typeof TerminalWriteInput>;
+export type TerminalWriteInput = typeof TerminalWriteInput.Encoded;
 
 /** Splits input into writes that fit `TerminalWriteInput`, never between a surrogate pair. */
 export function chunkTerminalWrite(data: string): ReadonlyArray<string> {
@@ -338,10 +338,10 @@ export const TerminalResizeInput = Schema.Struct({
   cols: TerminalColsSchema,
   rows: TerminalRowsSchema,
 });
-export type TerminalResizeInput = Schema.Codec.Encoded<typeof TerminalResizeInput>;
+export type TerminalResizeInput = typeof TerminalResizeInput.Encoded;
 
 export const TerminalClearInput = TerminalSessionInput;
-export type TerminalClearInput = Schema.Codec.Encoded<typeof TerminalClearInput>;
+export type TerminalClearInput = typeof TerminalClearInput.Encoded;
 
 export const TerminalCloseInput = Schema.Struct({
   ...TerminalThreadInput.fields,

@@ -1,7 +1,8 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/shared/src/proposedPlanText.ts
-// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration-shared/LICENSE-T3CODE.
 
+import type { PhrasingContent } from "mdast";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
 
@@ -12,6 +13,20 @@ function headingText(line: string): string | null {
   if (!heading) return null;
   const text = heading[1] ?? "";
   return text.replace(/[ \t]#+[ \t]*$/, "").trim();
+}
+
+function decodedHeading(node: PhrasingContent, source: string): string {
+  if (node.type === "text") return node.value;
+  const start = node.position?.start.offset ?? 0;
+  const end = node.position?.end.offset ?? start;
+  const original = source.slice(start, end);
+  return "children" in node
+    ? node.children.reduceRight((text, child) => {
+        const childStart = (child.position?.start.offset ?? start) - start;
+        const childEnd = (child.position?.end.offset ?? start) - start;
+        return text.slice(0, childStart) + decodedHeading(child, source) + text.slice(childEnd);
+      }, original)
+    : original;
 }
 
 function* planHeadings(lines: readonly string[]) {
@@ -27,13 +42,31 @@ function* planHeadings(lines: readonly string[]) {
             .filter(Boolean)
             .join(" ")
         : headingText(lines[index] ?? "");
-    if (heading) yield { index, end, text: heading };
+    if (heading) yield { index, end, text: heading, node };
   }
 }
 
+function firstPlanHeading(planMarkdown: string) {
+  const source = planMarkdown.replace(/^\uFEFF/, "").replace(/\r\n?|\n/g, "\n");
+  const [title] = planHeadings(source.split("\n"));
+  return title && { ...title, source };
+}
+
+/** Plain-text title with Markdown escapes and character references decoded. */
 export function proposedPlanTitle(planMarkdown: string): string | null {
-  const [title] = planHeadings(planMarkdown.replace(/^\uFEFF/, "").split(/\r\n?|\n/));
-  return title?.text ?? null;
+  const title = firstPlanHeading(planMarkdown);
+  return (
+    title?.node.children
+      .map((node) => decodedHeading(node, title.source))
+      .join("")
+      .replace(/\s*\n\s*/g, " ")
+      .trim() || null
+  );
+}
+
+/** The title as authored, for rendering as Markdown. */
+export function proposedPlanTitleMarkdown(planMarkdown: string): string | null {
+  return firstPlanHeading(planMarkdown)?.text ?? null;
 }
 
 /** The separator line is a zero-based index into the returned Markdown. */

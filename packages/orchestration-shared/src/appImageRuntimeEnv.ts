@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/shared/src/appImageRuntimeEnv.ts
-// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration-shared/LICENSE-T3CODE.
 
 const APPIMAGE_RUNTIME_ENV_KEYS = ["APPIMAGE", "APPDIR", "ARGV0", "OWD"] as const;
@@ -37,12 +37,14 @@ function isPathSegmentUnderAppDir(segment: string, appDir: NormalizedPosixPath):
 }
 
 // AppImage mount paths would make child commands resolve against the mount instead of the user's system.
+// Removed keys stay as undefined: a spawn with extendEnv copies in every key the env lacks from
+// process.env, which still holds the AppImage's values, and drops only the ones set to undefined.
 export function stripAppImageRuntimeEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   if (env.APPIMAGE === undefined && env.APPDIR === undefined) return env;
 
   const scrubbed: NodeJS.ProcessEnv = { ...env };
   for (const key of APPIMAGE_RUNTIME_ENV_KEYS) {
-    delete scrubbed[key];
+    scrubbed[key] = undefined;
   }
 
   const appDir = env.APPDIR ? normalizePosixPath(env.APPDIR) : undefined;
@@ -54,7 +56,7 @@ export function stripAppImageRuntimeEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessE
       const kept = segments.filter((segment) => !isPathSegmentUnderAppDir(segment, appDir));
       if (kept.length === segments.length) continue;
       if (kept.length === 0) {
-        delete scrubbed[key];
+        scrubbed[key] = undefined;
       } else {
         // Empty entries mean the current directory; a lone one must stay ":" since "" means none.
         scrubbed[key] = kept.length === 1 && kept[0] === "" ? ":" : kept.join(":");

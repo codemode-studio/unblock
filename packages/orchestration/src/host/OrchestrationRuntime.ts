@@ -252,8 +252,9 @@ const makeAdapters = Effect.sync(() => {
     },
     list: () => Effect.sync(() => [...live.keys()]),
   });
-  const withInstances = (settings: ServerSettingsValue): ServerSettingsValue => ({
+  const hostSettings = (settings: ServerSettingsValue): ServerSettingsValue => ({
     ...settings,
+    promptSuggestionsEnabled: false,
     providerInstances: {
       ...settings.providerInstances,
       ...Object.fromEntries([
@@ -273,7 +274,7 @@ const makeAdapters = Effect.sync(() => {
     },
   });
   const supportedRuntimeModes = (instanceId: ProviderInstanceId) => modes.get(instanceId);
-  return { adapters, registry, withInstances, supportedRuntimeModes, textGeneration };
+  return { adapters, registry, hostSettings, supportedRuntimeModes, textGeneration };
 });
 
 /**
@@ -286,6 +287,8 @@ const sessionMembers = {
   providerSessionId: "kept",
   providerSession: "kept",
   canResumeAfterRestart: "kept",
+  endRestartLoad: "kept",
+  retryRestartLoad: "kept",
   idleTimeoutMs: "kept",
   events: "kept",
   subscribeEvents: "kept",
@@ -432,8 +435,8 @@ export const layer = <E>(options: OrchestrationRuntimeOptions<E>) => {
   ).pipe(Layer.provide(layerLiveAdapters));
   const layerSettings = Layer.effect(
     ServerSettings.ServerSettingsService,
-    Effect.map(LiveAdapters, ({ withInstances }) => {
-      const getSettings = Effect.map(options.settings, withInstances);
+    Effect.map(LiveAdapters, ({ hostSettings }) => {
+      const getSettings = Effect.map(options.settings, hostSettings);
       return {
         getSettings,
         subscribeChanges: Effect.succeed(
