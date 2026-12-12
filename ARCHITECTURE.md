@@ -2741,8 +2741,9 @@ None of this is built. It follows T3 Code except where noted.
 - **One kernel per home.** Its Unix socket is the lock: a start finds a socket
   that answers and exits saying so, and removes one left by a kernel that died.
   It also removes, before it is ready, up to 256 other kernels' sockets in
-  its folder (files named as a kernel's socket is) whose connection is
-  refused, and nothing that answers or is not such a socket.
+  its folder (files named as a kernel's socket is) older than ten seconds
+  whose connection is refused, and nothing that answers, is not such a
+  socket, or is new enough to belong to a kernel that is just starting.
   This, `un serve --detach`, `un stop`, `un status` and `un logs` are built
   (see MCP and the `un` command); the service and everything below are not.
 - **It keeps the machine awake while a run is active,** and lets it sleep

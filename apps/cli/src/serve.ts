@@ -34,6 +34,7 @@ import { isListening, KernelAlreadyRunning, LOG_FILE_ENV, READY } from "./servin
 
 const KERNEL_SOCKET = /^[0-9a-f]{16}\.sock$/;
 const SWEPT_MOST = 256;
+const STARTING_GRACE_MS = 10_000;
 
 const refused = (socket: string) =>
   new Promise<boolean>((resolve) => {
@@ -51,7 +52,8 @@ const refused = (socket: string) =>
 
 const removeIfDead = async (socket: string) => {
   const before = await NodeFS.promises.lstat(socket).catch(() => undefined);
-  if (before === undefined || !before.isSocket() || !(await refused(socket))) return false;
+  if (before === undefined || !before.isSocket()) return false;
+  if (Date.now() - before.mtimeMs < STARTING_GRACE_MS || !(await refused(socket))) return false;
   const after = await NodeFS.promises.lstat(socket).catch(() => undefined);
   if (after?.ino !== before.ino || after.dev !== before.dev) return false;
   return NodeFS.promises.unlink(socket).then(
@@ -60,7 +62,6 @@ const removeIfDead = async (socket: string) => {
   );
 };
 
-/** Removes the sockets other kernels left in this folder when they died: nobody accepts on them. */
 const removeDeadSockets = (paths: ReturnType<typeof resolvePaths>) =>
   Effect.promise(async () => {
     const names = await NodeFS.promises.readdir(paths.runDirectory).catch(() => []);

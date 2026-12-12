@@ -395,7 +395,7 @@ export default Extension.make({
     });
   });
 
-  it("removes the sockets dead kernels left beside its own, and nothing else", async () => {
+  it("removes the sockets dead kernels left beside its own, and neither a fresh one nor anything else", async () => {
     const home = newHome("sockets");
     const runtime = NodeFS.mkdtempSync(NodePath.join(SCRATCH, "run-"));
     const before = process.env.XDG_RUNTIME_DIR;
@@ -405,8 +405,12 @@ export default Extension.make({
       const { runDirectory, socket } = socketPaths(home);
       NodeFS.mkdirSync(runDirectory, { recursive: true, mode: 0o700 });
       const at = (name: string) => NodePath.join(runDirectory, name);
-      await leftBehind(at("00000000000000d1.sock"));
-      await leftBehind(at("00000000000000d2.sock"));
+      const longAgo = new Date(Date.now() - 60_000);
+      for (const dead of ["00000000000000d1.sock", "00000000000000d2.sock"]) {
+        await leftBehind(at(dead));
+        NodeFS.utimesSync(at(dead), longAgo, longAgo);
+      }
+      await leftBehind(at("00000000000000b1.sock"));
       await leftBehind(at("not-a-kernel.sock"));
       NodeFS.writeFileSync(at("00000000000000f1.sock"), "");
       await new Promise<void>((resolve) => live.listen(at("00000000000000a1.sock"), resolve));
@@ -418,6 +422,7 @@ export default Extension.make({
       expect({ left, stopped: stopped.code }).toEqual({
         left: [
           "00000000000000a1.sock",
+          "00000000000000b1.sock",
           "00000000000000f1.sock",
           NodePath.basename(socket),
           "not-a-kernel.sock",
