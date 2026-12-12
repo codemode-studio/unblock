@@ -92,7 +92,7 @@ const AutoSettleAfterDays = Setting.make("threads.autoSettleAfterDays", {
 const SettleOnMerge = Setting.make("threads.settleOnMerge", {
   title: "Settle a thread when its pull request merges",
   description:
-    "A thread whose pull request merged after it last asked for work settles on its own, unless it is pinned, runs or waits for an answer.",
+    "A thread whose pull request merged after it last asked for work settles on its own, unless it is pinned, runs or waits for an answer. One whose pull request was closed without merging settles the same way even with this off, while this or threads.autoSettleAfterDays is on.",
   schema: Schema.Boolean,
   default: DEFAULT_SERVER_SETTINGS.sidebarAutoSettleOnMerge,
 });

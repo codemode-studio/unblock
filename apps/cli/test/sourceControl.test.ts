@@ -1104,6 +1104,71 @@ export default Extension.make({
     expect(result.settled.pullRequest).toMatchObject({ number: result.pull, state: "merged" });
   });
 
+  it("leaves a thread whose pull request merged where it is while settling on merge is off", async () => {
+    const repository = github.repository("donnes-personal", "vorea-unsettled");
+    const work = await checkout(kernel, "donnes-personal", "vorea-unsettled");
+    type Row = {
+      threadId: string;
+      section: string;
+      pullRequest?: { number: number; state: string | null };
+    };
+    const result = await kernel.run(
+      Effect.gen(function* () {
+        yield* invoke("settings.set", { id: "threads.settleOnMerge", value: false });
+        const client = yield* KernelClient.KernelClient;
+        const rows = yield* Queue.unbounded<Row>();
+        yield* client["stream.subscribe"]({ id: "threads.sidebar", input: {} }).pipe(
+          Stream.runForEach(({ item }) => {
+            const each = item as { kind: string; rows?: ReadonlyArray<Row>; row?: Row };
+            return Queue.offerAll(rows, each.rows ?? (each.row === undefined ? [] : [each.row]));
+          }),
+          Effect.forkScoped,
+        );
+        const created = (yield* invoke("threads.create", {
+          folder: work,
+          modelSelection: { instanceId: "scripted", model: "scripted-model" },
+          accessMode: "full-access",
+        })) as { threadId: string; branch: string };
+        let settledWhileOff = false;
+        const rowWhere = (predicate: (row: Row) => boolean) =>
+          Effect.gen(function* () {
+            while (true) {
+              const row = yield* Queue.take(rows);
+              if (row.threadId !== created.threadId) continue;
+              if (row.section === "settled") settledWhileOff = true;
+              if (predicate(row)) return row;
+            }
+          });
+        const pull = github.pull(repository, {
+          title: "Keep tiles",
+          head: created.branch,
+          author: "donnes-personal",
+        });
+        yield* invoke("threads.send", { threadId: created.threadId, text: "Open it." });
+        const turn = (yield* invoke("scripted.next-turn", {})) as { turn: number };
+        yield* invoke("scripted.complete", { turn: turn.turn });
+        yield* rowWhere((row) => row.pullRequest?.state === "open");
+        yield* invoke("threads.wait", { threadId: created.threadId, timeoutSeconds: 60 });
+        yield* invoke("source-control.merge", {
+          folder: work,
+          number: pull.number,
+          expectedHeadSha: pull.headSha,
+        });
+        const merged = yield* rowWhere((row) => row.pullRequest?.state === "merged");
+        const whileOff = settledWhileOff || merged.section === "settled";
+        yield* invoke("settings.set", { id: "threads.settleOnMerge", value: true });
+        const settled = yield* rowWhere((row) => row.section === "settled");
+        return { whileOff, settled: settled.section };
+      }).pipe(
+        Effect.ensuring(
+          Effect.orDie(invoke("settings.set", { id: "threads.settleOnMerge", value: true })),
+        ),
+      ),
+    );
+
+    expect(result).toEqual({ whileOff: false, settled: "settled" });
+  });
+
   it("merges a pull request only at the head it was read at, as the repository's account", async () => {
     const repository = github.repository("donnes-work", "vorea-merge", {
       members: ["donnes-work"],
