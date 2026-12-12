@@ -992,9 +992,7 @@ URL on every machine.
   ported sorters, so an upstream change to either shows.
 - **The database is upstream's.** All its migrations are ported unchanged
   with its migration runner and its SQLite client, so the ported queries find
-  every index they name and a new upstream migration ports one to one. Our
-  own queries may add an index of their own, named `unblock_…` and made with
-  `IF NOT EXISTS` after the migrations, never a numbered migration. The
+  every index they name and a new upstream migration ports one to one. The
   orchestration database is its own file, apart from the kernel's store.
 - These packages may import Node, as upstream's do. They are not the kernel.
 
@@ -1124,11 +1122,8 @@ Upstream's own tests for the ported files run beside it.
 - What an agent reads is sized for its context, as upstream's MCP tools are:
   `threads.list` pages compact rows (ten by default), most recently updated
   first and then by id as SQLite compares text; the order, the `settled`,
-  `owner` and `waitingForPerson` filters and the cursor run in SQL over our
-  one index of the orchestration database (`unblock_projection_threads_list_idx`,
-  made after upstream's migrations by the `Sqlite.ts` stand-in, never a
-  numbered migration, so upstream's keep porting one to one), which covers
-  the settled and step fields the default page and its count read
+  `owner` and `waitingForPerson` filters and the cursor run in SQL over the
+  active shell index of migration 98
   (`packages/orchestration/src/host/threadListPage.ts`), and only the
   page's threads are decoded, so a page costs the same at 30 threads as at
   3,000. `threads.read` gives
