@@ -1,0 +1,442 @@
+import * as NodeChildProcess from "node:child_process";
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
+import * as NodeReadline from "node:readline";
+import * as NodeURL from "node:url";
+
+import * as KernelClient from "@unblock/client";
+import type { ExtensionStatus } from "@unblock/contracts/extension";
+import * as NodeSocket from "@effect/platform-node/NodeSocket";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import type * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
+import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
+
+import { socketPaths } from "../src/paths.ts";
+import "./fakeClaude.ts";
+import "./fakeCodex.ts";
+import "./fakeTailscale.ts";
+import { invoke, invokeAs, repository, why } from "./scriptedKernel.ts";
+
+const REPO = NodeURL.fileURLToPath(new URL("../../../", import.meta.url));
+const MAIN = NodePath.join(REPO, "apps/cli/src/main.ts");
+const FIXTURES = NodeURL.fileURLToPath(new URL("./fixtures", import.meta.url));
+const SLOW = { timeout: 90_000 };
+
+let home: string;
+let kernel: NodeChildProcess.ChildProcess;
+const space = (id: string) => NodePath.join(home, "spaces", "default", "extensions", id);
+const log: Array<string> = [];
+const logWaiters = new Set<(line: string) => void>();
+
+/** The next line the kernel logs that has every one of `parts`. */
+const logged = (...parts: ReadonlyArray<string>) =>
+  new Promise<string>((resolve) => {
+    const waiter = (line: string) => {
+      if (!parts.every((part) => line.includes(part))) return;
+      logWaiters.delete(waiter);
+      resolve(line);
+    };
+    logWaiters.add(waiter);
+  });
+
+/** Copies a fixture extension into the space, its manifest last. */
+const install = (fixture: string, id = fixture) => {
+  const from = NodePath.join(FIXTURES, fixture);
+  NodeFS.cpSync(NodePath.join(from, "src"), NodePath.join(space(id), "src"), { recursive: true });
+  NodeFS.copyFileSync(
+    NodePath.join(from, "extension.json"),
+    NodePath.join(space(id), "extension.json"),
+  );
+};
+
+const startKernel = async () => {
+  log.length = 0;
+  kernel = NodeChildProcess.spawn(process.execPath, [MAIN, "serve", "--log-level", "debug"], {
+    env: { ...process.env, UNBLOCK_HOME: home },
+    stdio: ["ignore", "pipe", "inherit"],
+  });
+  const lines = NodeReadline.createInterface({ input: kernel.stdout! });
+  lines.on("line", (line) => {
+    log.push(line);
+    for (const waiter of logWaiters) waiter(line);
+  });
+  await new Promise<void>((resolve, reject) => {
+    lines.on("line", (line) => {
+      if (line.includes("Kernel listening")) resolve();
+    });
+    kernel.once("exit", (code) => reject(new Error(`The kernel exited with code ${code}.`)));
+  });
+};
+
+/** `un stop` on the home, as a person stops the kernel, waited for until the process is gone. */
+const stopKernel = async () => {
+  const exited = new Promise((resolve) => kernel.once("exit", resolve));
+  const stopped = NodeChildProcess.spawnSync(process.execPath, [MAIN, "stop"], {
+    env: { ...process.env, UNBLOCK_HOME: home, UNBLOCK_MACHINE: "" },
+    encoding: "utf8",
+  });
+  expect(stopped.status).toBe(0);
+  await exited;
+};
+
+const run = <A, E>(effect: Effect.Effect<A, E, KernelClient.KernelClient | Scope.Scope>) =>
+  Effect.runPromise(
+    effect.pipe(
+      Effect.provide(
+        KernelClient.layerSocket.pipe(
+          Layer.provide(NodeSocket.layerNet({ path: socketPaths(home).socket })),
+        ),
+      ),
+      Effect.scoped,
+    ),
+  );
+
+const until = (predicate: (extensions: ReadonlyMap<string, ExtensionStatus>) => boolean) =>
+  Effect.gen(function* () {
+    const client = yield* KernelClient.KernelClient;
+    yield* client["extension.watch"]().pipe(
+      Stream.scan(
+        (): ReadonlyMap<string, ExtensionStatus> => new Map(),
+        (current, event) => {
+          if (event._tag === "Snapshot") {
+            return new Map(event.extensions.map((status) => [status.id, status]));
+          }
+          const next = new Map(current);
+          if (event._tag === "Removed") next.delete(event.id);
+          else next.set(event.status.id, event.status);
+          return next;
+        },
+      ),
+      Stream.drop(1),
+      Stream.filter(predicate),
+      Stream.runHead,
+    );
+  });
+
+const READY = ["threads", "projects", "scripted", "workflows", "workflow-fixture"];
+const ready = until((all) => READY.every((id) => all.get(id)?.state === "active"));
+
+interface WorkflowRun {
+  readonly runId: string;
+  readonly workflow: string;
+  readonly title: string;
+  readonly status: string;
+  readonly detail: string | null;
+  readonly result: unknown;
+  readonly retired: boolean;
+}
+
+interface Step {
+  readonly name: string;
+  readonly kind: string;
+  readonly status: string;
+  readonly attempts: number;
+  readonly threadId: string | null;
+  readonly result: unknown;
+}
+
+/** Waits, on the workflows' own stream, until `runId` satisfies `predicate`. */
+const untilRun = (runId: string, predicate: (run: WorkflowRun) => boolean) =>
+  Effect.gen(function* () {
+    const client = yield* KernelClient.KernelClient;
+    const known = new Map<string, WorkflowRun>();
+    return yield* client["stream.subscribe"]({ id: "workflows.all", input: {} }).pipe(
+      Stream.map(({ item }) => {
+        // `workflows.all` declares this item's Schema.
+        const change = item as
+          | { _tag: "snapshot"; runs: ReadonlyArray<WorkflowRun> }
+          | { _tag: "run"; run: WorkflowRun };
+        if (change._tag === "snapshot") for (const each of change.runs) known.set(each.runId, each);
+        else known.set(change.run.runId, change.run);
+        return known.get(runId);
+      }),
+      Stream.filter((found): found is WorkflowRun => found !== undefined && predicate(found)),
+      Stream.runHead,
+      Effect.map(Option.getOrThrow),
+    );
+  });
+
+const start = (workflow: string, input: object) =>
+  Effect.map(invoke<{ runId: string }>("workflows.start", { workflow, input }), (out) => out.runId);
+
+const get = (runId: string) =>
+  invoke<{
+    run: WorkflowRun;
+    steps: ReadonlyArray<Step>;
+    questions: ReadonlyArray<{ name: string }>;
+  }>("workflows.get", { runId });
+
+const engine = Effect.map(
+  invoke<{ engine: string; workflows: ReadonlyArray<{ name: string }> }>("workflows.list", {}),
+  (out) => out.engine,
+);
+
+const counted = (name: string) => NodePath.join(home, `${name}.count`);
+const countOf = (name: string) =>
+  NodeFS.existsSync(counted(name))
+    ? NodeFS.readFileSync(counted(name), "utf8").trim().split("\n")
+    : [];
+
+const agentAt = (level: "read-only" | "auto-accept-edits" | "full-access") => ({
+  who: "agent" as const,
+  level,
+  thread: "thread-of-an-agent",
+});
+
+describe("workflows", () => {
+  beforeAll(async () => {
+    const scratch = NodePath.join(REPO, ".scratch", "tmp");
+    NodeFS.mkdirSync(scratch, { recursive: true });
+    home = NodeFS.mkdtempSync(NodePath.join(scratch, "workflows-"));
+    install("scripted");
+    install("workflow-fixture");
+    await startKernel();
+    await run(ready);
+  }, 60_000);
+
+  afterAll(async () => {
+    if (kernel.exitCode === null && kernel.signalCode === null) await stopKernel();
+    NodeFS.rmSync(home, { recursive: true, force: true });
+  });
+
+  it("lists what the space defines without loading the engine", SLOW, async () => {
+    const listed = await run(
+      invoke<{ engine: string; workflows: ReadonlyArray<{ name: string; accessMode: string }> }>(
+        "workflows.list",
+        {},
+      ),
+    );
+    expect(listed.engine).toBe("unloaded");
+    expect(listed.workflows.map((each) => [each.name, each.accessMode]).toSorted()).toEqual([
+      ["agent", "auto-accept-edits"],
+      ["asks", "auto-accept-edits"],
+      ["call-high", "full-access"],
+      ["call-low", "read-only"],
+      ["flaky", "auto-accept-edits"],
+      ["high", "full-access"],
+      ["loop", "read-only"],
+      ["steps", "auto-accept-edits"],
+    ]);
+    expect(log.some((line) => line.includes("workflow engine"))).toBe(false);
+  });
+
+  it(
+    "continues a run after un stop from the step it was on, without running a finished step again",
+    SLOW,
+    async () => {
+      const runId = await run(
+        Effect.gen(function* () {
+          const started = yield* start("steps", { counter: counted("steps") });
+          yield* untilRun(started, (each) => each.status === "waiting" && each.detail === "go");
+          return started;
+        }),
+      );
+      expect(countOf("steps")).toEqual(["first"]);
+
+      await stopKernel();
+      await startKernel();
+      const result = await run(
+        Effect.gen(function* () {
+          yield* ready;
+          const stopped = logged("Stopped the workflow engine");
+          yield* invoke("workflows.signal", { runId, wait: "go", value: "go" });
+          const done = yield* untilRun(runId, (each) => each.status === "completed");
+          yield* Effect.promise(() => stopped);
+          return { done, steps: (yield* get(runId)).steps, engine: yield* engine };
+        }),
+      );
+      expect(result.done).toMatchObject({ title: "Counted steps", result: "go then second" });
+      expect(
+        result.steps.map((step) => [step.name, step.kind, step.status, step.attempts]),
+      ).toEqual([
+        ["first", "step", "completed", 1],
+        ["go", "wait", "completed", 1],
+        ["nap", "sleep", "completed", 1],
+        ["second", "step", "completed", 1],
+      ]);
+      expect(countOf("steps")).toEqual(["first", "second"]);
+      expect(result.engine).toBe("idle");
+    },
+  );
+
+  it(
+    "pauses a run at a failed step until it is resumed, then runs only that step again",
+    SLOW,
+    async () => {
+      const result = await run(
+        Effect.gen(function* () {
+          const runId = yield* start("flaky", { counter: counted("flaky") });
+          const paused = yield* untilRun(runId, (each) => each.status === "paused");
+          NodeFS.writeFileSync(`${counted("flaky")}.ok`, "");
+          yield* invoke("workflows.resume", { runId });
+          const done = yield* untilRun(runId, (each) => each.status === "completed");
+          return { paused, done };
+        }),
+      );
+      expect(result.paused.detail).toContain("the dependency is down");
+      expect(result.done.result).toBe("recovered");
+      expect(countOf("flaky")).toEqual(["before", "flaky", "flaky"]);
+    },
+  );
+
+  it("waits for a person to answer a question, which an agent may not do", SLOW, async () => {
+    const result = await run(
+      Effect.gen(function* () {
+        const runId = yield* start("asks", { counter: counted("asks") });
+        yield* untilRun(runId, (each) => each.status === "waiting");
+        const asked = yield* get(runId);
+        const answering = yield* why(
+          invokeAs(agentAt("full-access"), "workflows.answer", {
+            runId,
+            name: "approve",
+            choice: "yes",
+          }),
+        );
+        const signalling = yield* why(
+          invokeAs(agentAt("full-access"), "workflows.signal", {
+            runId,
+            wait: "approve",
+            value: { choice: "yes" },
+          }),
+        );
+        yield* invoke("workflows.answer", { runId, name: "approve", choice: "yes" });
+        const done = yield* untilRun(runId, (each) => each.status === "completed");
+        return { asked, answering, signalling, done };
+      }),
+    );
+    expect(result.asked.questions.map((question) => question.name)).toEqual(["approve"]);
+    expect(result.answering).toContain("workflows.answer");
+    expect(result.signalling).toContain("answer it with workflows.answer");
+    expect(result.done.result).toBe("yes");
+    expect(countOf("asks")).toEqual(["after yes"]);
+  });
+
+  it("runs an agent step as a turn in a thread and returns what the agent said", SLOW, async () => {
+    const result = await run(
+      Effect.gen(function* () {
+        const folder = repository(NodePath.join(home, "monodrive"));
+        const { project } = yield* invoke<{ project: { id: string } }>("projects.add", { folder });
+        const runId = yield* start("agent", { project: project.id });
+        const turn = yield* invoke<{ turn: number; text: string }>("scripted.next-turn", {});
+        yield* invoke("scripted.text", {
+          turn: turn.turn,
+          itemId: "answer",
+          text: "It looks right.",
+          completed: true,
+        });
+        yield* invoke("scripted.complete", { turn: turn.turn });
+        const done = yield* untilRun(runId, (each) => each.status === "completed");
+        return { turn, done, steps: (yield* get(runId)).steps };
+      }),
+    );
+    expect(result.turn.text).toBe("Review what changed.");
+    expect(result.done.result).toBe("It looks right.");
+    expect(result.steps).toMatchObject([
+      { name: "review", kind: "agent", status: "completed", threadId: expect.any(String) },
+    ]);
+  });
+
+  it("cancels a waiting run, which runs nothing more", SLOW, async () => {
+    const result = await run(
+      Effect.gen(function* () {
+        const runId = yield* start("steps", { counter: counted("cancelled") });
+        yield* untilRun(runId, (each) => each.detail === "go");
+        yield* invoke("workflows.cancel", { runId, reason: "not needed" });
+        return yield* untilRun(runId, (each) => each.status === "cancelled");
+      }),
+    );
+    expect(result.detail).toBe("not needed");
+    expect(countOf("cancelled")).toEqual(["first"]);
+  });
+
+  it(
+    "keeps a run whose definition's extension unloads, and goes on once it loads again",
+    SLOW,
+    async () => {
+      const result = await run(
+        Effect.gen(function* () {
+          const runId = yield* start("steps", { counter: counted("unloaded") });
+          yield* untilRun(runId, (each) => each.detail === "go");
+          const parked = NodePath.join(home, "parked-fixture");
+          NodeFS.renameSync(space("workflow-fixture"), parked);
+          yield* until((all) => !all.has("workflow-fixture"));
+          const retired = (yield* get(runId)).run;
+          NodeFS.rmSync(parked, { recursive: true, force: true });
+          install("workflow-fixture");
+          yield* ready;
+          yield* invoke("workflows.signal", { runId, wait: "go", value: "back" });
+          const done = yield* untilRun(runId, (each) => each.status === "completed");
+          return { retired, done };
+        }),
+      );
+      expect(result.retired).toMatchObject({ status: "waiting", retired: true });
+      expect(result.done.result).toBe("back then second");
+      expect(countOf("unloaded")).toEqual(["first", "second"]);
+    },
+  );
+
+  it(
+    "refuses a caller below a workflow's access mode, and holds its steps' commands to it",
+    SLOW,
+    async () => {
+      const result = await run(
+        Effect.gen(function* () {
+          const above = yield* why(
+            invokeAs(agentAt("auto-accept-edits"), "workflows.start", {
+              workflow: "high",
+              input: {},
+            }),
+          );
+          const readOnly = yield* why(
+            invokeAs(agentAt("read-only"), "workflows.start", {
+              workflow: "steps",
+              input: { counter: counted("refused") },
+            }),
+          );
+          const low = yield* start("call-low", {
+            command: "projects.add",
+            input: { folder: NodePath.join(home, "monodrive") },
+          });
+          const admin = yield* start("call-high", {
+            command: "settings.set",
+            input: { id: "workflows.maxSteps", value: 1 },
+          });
+          const lowPaused = yield* untilRun(low, (each) => each.status === "paused");
+          const adminPaused = yield* untilRun(admin, (each) => each.status === "paused");
+          yield* invoke("workflows.cancel", { runId: low });
+          yield* invoke("workflows.cancel", { runId: admin });
+          return { above, readOnly, lowPaused, adminPaused };
+        }),
+      );
+      expect(result.lowPaused.detail).toContain("needs the auto-accept-edits level");
+      expect(result.adminPaused.detail).toContain("admin");
+      expect(result.above).toContain("full-access");
+      expect(result.readOnly).toContain("needs the auto-accept-edits level");
+      expect(countOf("refused")).toEqual([]);
+    },
+  );
+
+  it("pauses a run at its step cap, and refuses a start past the runs cap", SLOW, async () => {
+    const result = await run(
+      Effect.gen(function* () {
+        yield* invoke("settings.set", { id: "workflows.maxSteps", value: 3 });
+        const looping = yield* start("loop", { counter: counted("loop") });
+        const capped = yield* untilRun(looping, (each) => each.status === "paused");
+
+        yield* invoke("settings.set", { id: "workflows.maxRunning", value: 1 });
+        const first = yield* start("steps", { counter: counted("capped") });
+        yield* untilRun(first, (each) => each.detail === "go");
+        const refused = yield* why(start("steps", { counter: counted("capped") }));
+        yield* invoke("workflows.cancel", { runId: first });
+        yield* invoke("workflows.cancel", { runId: looping });
+        return { capped, refused };
+      }),
+    );
+    expect(result.capped.detail).toContain("cap of 3 steps");
+    expect(countOf("loop")).toEqual(["step-0", "step-1", "step-2"]);
+    expect(result.refused).toContain("workflows.maxRunning");
+  });
+});

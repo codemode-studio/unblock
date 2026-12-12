@@ -1,0 +1,289 @@
+import * as NodePath from "node:path";
+
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import type { AccessLevel } from "@unblock/contracts/caller";
+import Migration110 from "@unblock/orchestration/persistence/Migrations/110_Workflows";
+import Migration113 from "@unblock/orchestration/persistence/Migrations/113_WorkflowSkippedRuns";
+import Migration114 from "@unblock/orchestration/persistence/Migrations/114_WorkflowRunIndexes";
+import Migration115 from "@unblock/orchestration/persistence/Migrations/115_WorkflowRunTags";
+import Migration117 from "@unblock/orchestration/persistence/Migrations/117_WorkflowMailSender";
+import Migration118 from "@unblock/orchestration/persistence/Migrations/118_WorkflowPools";
+import Migration119 from "@unblock/orchestration/persistence/Migrations/119_WorkflowRunSubject";
+import Migration122 from "@unblock/orchestration/persistence/Migrations/122_WorkflowOpenedRunReceipts";
+import Migration123 from "@unblock/orchestration/persistence/Migrations/123_WorkflowRunTagIndex";
+import Migration125 from "@unblock/orchestration/persistence/Migrations/125_WorkflowRunReferenceLookup";
+import Migration131 from "@unblock/orchestration/persistence/Migrations/131_WorkflowRunResultPreviews";
+import * as StepServices from "@unblock/orchestration/workflows/stepServices";
+import * as Upstream from "@unblock/orchestration/workflows/workflow";
+import * as UpstreamAgent from "@unblock/orchestration/workflows/workflowAgent";
+import { WorkflowAgents } from "@unblock/orchestration/workflows/WorkflowAgents";
+import * as WorkflowEngine from "@unblock/orchestration/workflows/WorkflowEngine";
+import * as Workflows from "@unblock/orchestration/workflows/Workflows";
+import * as WorkflowStore from "@unblock/orchestration/workflows/WorkflowStore";
+import * as NodeSqliteClient from "@unblock/orchestration-shared/nodeSqliteClient";
+import type { Calls } from "@unblock/sdk";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Layer from "effect/Layer";
+import * as PubSub from "effect/PubSub";
+import * as Scope from "effect/Scope";
+import * as Semaphore from "effect/Semaphore";
+import * as Migrator from "effect/sql/Migrator";
+import * as SqlClient from "effect/sql/SqlClient";
+import * as Stream from "effect/Stream";
+
+import * as Agents from "./agents.ts";
+import * as Workflow from "./Workflow.ts";
+
+/** A definition a space extension contributed, as the engine registers it. */
+export interface Defined {
+  readonly descriptor: Workflow.Descriptor;
+  readonly implementation: Workflow.Implementation;
+}
+
+const migrations = Migrator.fromRecord({
+  "110_Workflows": Migration110,
+  "113_WorkflowSkippedRuns": Migration113,
+  "114_WorkflowRunIndexes": Migration114,
+  "115_WorkflowRunTags": Migration115,
+  "117_WorkflowMailSender": Migration117,
+  "118_WorkflowPools": Migration118,
+  "119_WorkflowRunSubject": Migration119,
+  "122_WorkflowOpenedRunReceipts": Migration122,
+  "123_WorkflowRunTagIndex": Migration123,
+  "125_WorkflowRunReferenceLookup": Migration125,
+  "131_WorkflowRunResultPreviews": Migration131,
+});
+
+const primitivesOf = (
+  maxSteps: Effect.Effect<number>,
+  call: Workflow.Primitives["Service"]["call"],
+): Workflow.Primitives["Service"] => ({
+  guard: Effect.flatMap(Upstream.RunContext, (run) =>
+    Effect.flatMap(maxSteps, (most) =>
+      run.names.size < most
+        ? Effect.void
+        : Effect.die(
+            new Error(
+              `Run ${run.runId} reached its cap of ${most} steps (workflows.maxSteps), so it took no more.`,
+            ),
+          ),
+    ),
+  ),
+  step: Upstream.step,
+  sleep: Upstream.sleep,
+  wait: Upstream.wait,
+  title: Upstream.title,
+  stop: Upstream.stop,
+  skip: Upstream.skip,
+  agent: UpstreamAgent.agent,
+  ask: UpstreamAgent.ask,
+  signal: StepServices.signal,
+  store: StepServices.store,
+  call,
+});
+
+export interface Options {
+  readonly dataDirectory: string;
+  readonly calls: Calls.Calls["Service"];
+  readonly maxSteps: Effect.Effect<number>;
+}
+
+/** One built definition, or why its definition was refused. */
+export type Built =
+  | { readonly descriptor: Workflow.Descriptor; readonly definition: Upstream.WorkflowDefinition }
+  | { readonly descriptor: Workflow.Descriptor; readonly error: string };
+
+const describe = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+/**
+ * The workflows' database, and the engine while a run needs it. The engine
+ * (effect/cluster's runner and upstream's sweep) polls while it is up, so it
+ * is built when a run starts or is found unfinished, and closed once no run
+ * of a registered workflow can go on by itself.
+ */
+export const make = Effect.fnUntraced(function* (options: Options) {
+  const scope = yield* Effect.scope;
+  const database = NodeSqliteClient.layer({
+    filename: NodePath.join(options.dataDirectory, "workflows.sqlite"),
+  });
+  const sqlContext = yield* Layer.buildWithScope(database, scope);
+  const sql = Context.get(sqlContext, SqlClient.SqlClient);
+  yield* sql`PRAGMA journal_mode = WAL`;
+  yield* sql`PRAGMA synchronous = NORMAL`;
+  yield* sql`PRAGMA busy_timeout = 5000`;
+  yield* Migrator.make({})({ loader: migrations, table: "workflow_migrations" }).pipe(
+    Effect.provideContext(sqlContext),
+  );
+  const store = yield* Effect.provideContext(WorkflowStore.make, sqlContext);
+  const storeLayer = Layer.succeed(WorkflowStore.WorkflowStore, store);
+
+  let defined: ReadonlyArray<Defined> = [];
+  const build = (each: Defined): Built => {
+    try {
+      return {
+        descriptor: each.descriptor,
+        definition: each.implementation.build({ workflow: Upstream.workflow, primitives }),
+      };
+    } catch (error) {
+      return { descriptor: each.descriptor, error: describe(error) };
+    }
+  };
+  let built: ReadonlyArray<Built> = [];
+
+  const levelOf = (runId: string) =>
+    Effect.map(store.run(runId), (row): AccessLevel => {
+      const found = built.find(
+        (each) =>
+          row !== undefined &&
+          each.descriptor.name === row.workflow &&
+          each.descriptor.version === Number(row.version),
+      );
+      return found?.descriptor.accessMode ?? "read-only";
+    });
+  const agents = yield* Agents.make({ calls: options.calls, levelOf }).pipe(
+    Effect.provideContext(sqlContext),
+  );
+  const primitives = (runId: string) =>
+    primitivesOf(options.maxSteps, (command, input) =>
+      Effect.flatMap(levelOf(runId), (level) =>
+        options.calls.run(command, input, { who: "automation", level }),
+      ).pipe(Effect.annotateLogs({ workflowRun: runId })),
+    );
+
+  const engineOf = (definitions: ReadonlyArray<Upstream.WorkflowDefinition>) =>
+    WorkflowEngine.layer(definitions, storeLayer).pipe(
+      Layer.provide(Layer.succeed(WorkflowAgents, agents)),
+      Layer.provide(Layer.succeedContext(sqlContext)),
+      Layer.provide(NodeCrypto.layer),
+    );
+
+  let active:
+    | { readonly scope: Scope.Closeable; readonly workflows: Workflows.Workflows["Service"] }
+    | undefined;
+  let inUse = 0;
+  const transitions = yield* Semaphore.make(1);
+
+  const registered = () => built.flatMap((each) => ("definition" in each ? [each.definition] : []));
+
+  /** Whether some run of a registered workflow can go on by itself. */
+  const needsEngine = Effect.gen(function* () {
+    const tags = new Set(registered().map(Upstream.engineTag));
+    const resting = new Set(
+      registered()
+        .filter((definition) => definition.resumeAfter.length > 0)
+        .map(Upstream.engineTag),
+    );
+    if (tags.size === 0) return false;
+    const rows = yield* sql<{ readonly engine_tag: string; readonly status: string }>`
+      SELECT engine_tag, status FROM workflow_runs WHERE ended_at IS NULL
+    `.pipe(Effect.orDie);
+    return rows.some(
+      (row) => tags.has(row.engine_tag) && (row.status !== "paused" || resting.has(row.engine_tag)),
+    );
+  });
+
+  const close = Effect.gen(function* () {
+    if (active === undefined) return;
+    const closing = active.scope;
+    active = undefined;
+    yield* Scope.close(closing, Exit.void);
+    yield* Effect.logDebug("Stopped the workflow engine");
+  });
+
+  const open = Effect.gen(function* () {
+    if (active !== undefined) return active.workflows;
+    const engineScope = yield* Scope.make();
+    const context = yield* Effect.orDie(Layer.buildWithScope(engineOf(registered()), engineScope));
+    active = { scope: engineScope, workflows: Context.get(context, Workflows.Workflows) };
+    yield* Effect.logDebug("Started the workflow engine");
+    return active.workflows;
+  });
+
+  /** Closes the engine once nothing is using it and no run needs it. */
+  const settle = transitions.withPermit(
+    Effect.gen(function* () {
+      if (active === undefined || inUse > 0) return;
+      if (!(yield* needsEngine)) yield* close;
+    }),
+  );
+
+  /** Runs `use` on the running engine, starting it first. */
+  const withEngine = <A, E>(
+    use: (workflows: Workflows.Workflows["Service"]) => Effect.Effect<A, E>,
+  ) =>
+    Effect.acquireUseRelease(
+      transitions.withPermit(
+        Effect.tap(open, () =>
+          Effect.sync(() => {
+            inUse++;
+          }),
+        ),
+      ),
+      use,
+      () =>
+        Effect.andThen(
+          Effect.sync(() => {
+            inUse--;
+          }),
+          settle,
+        ),
+    );
+
+  /** Runs `use` on the running engine, or on one that only reads while none is. */
+  const reading = <A, E>(use: (workflows: Workflows.Workflows["Service"]) => Effect.Effect<A, E>) =>
+    Effect.suspend(() =>
+      active !== undefined
+        ? use(active.workflows)
+        : Effect.scoped(
+            Effect.flatMap(Effect.orDie(Layer.build(engineOf([]))), (context) =>
+              use(Context.get(context, Workflows.Workflows)),
+            ),
+          ),
+    );
+
+  /** Registers what the space extensions define now, restarting a running engine with it. */
+  const define = (contributions: ReadonlyArray<Defined>) =>
+    transitions.withPermit(
+      Effect.gen(function* () {
+        defined = contributions;
+        built = defined.map(build);
+        if (active !== undefined) yield* close;
+        if (yield* needsEngine) yield* open;
+      }),
+    );
+
+  yield* Effect.addFinalizer(() => transitions.withPermit(close));
+
+  yield* PubSub.subscribe(store.changes).pipe(
+    Effect.flatMap((changes) =>
+      Stream.fromSubscription(changes).pipe(Stream.runForEach(() => settle)),
+    ),
+    Effect.forkScoped,
+  );
+
+  return {
+    store,
+    define,
+    built: () => built,
+    withEngine,
+    reading,
+    /** An engine that only reads, for as long as the scope it is built in. */
+    reader: Effect.map(Effect.orDie(Layer.build(engineOf([]))), (context) =>
+      Context.get(context, Workflows.Workflows),
+    ),
+    /** Whether the engine is running now. */
+    running: () => active !== undefined,
+    /** Runs that go on or wait now: not paused and not ended. */
+    inFlight: Effect.map(
+      sql<{ readonly n: number }>`
+        SELECT COUNT(*) AS n FROM workflow_runs
+        WHERE ended_at IS NULL AND status IN ('running', 'waiting')
+      `,
+      (rows) => Number(rows[0]?.n ?? 0),
+    ).pipe(Effect.orDie),
+  };
+});
+
+export type Runtime = Effect.Success<ReturnType<typeof make>>;

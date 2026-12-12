@@ -1,0 +1,139 @@
+import * as NodeFS from "node:fs";
+
+import * as Workflow from "@unblock/extension-workflows/Workflow";
+import { Extension } from "@unblock/sdk";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+
+const Counted = Schema.Struct({ counter: Schema.String });
+
+/** Appends `name` to the counter file, so a test sees each time a step really ran. */
+const count = (counter: string, name: string) =>
+  Effect.sync(() => {
+    NodeFS.appendFileSync(counter, `${name}\n`);
+    return name;
+  });
+
+const steps = Workflow.define(
+  "steps",
+  { version: 1, accessMode: "auto-accept-edits", payload: Counted, returns: Schema.String },
+  ({ counter }) =>
+    Effect.gen(function* () {
+      yield* Workflow.title("Counted steps");
+      yield* Workflow.step("first", { returns: Schema.String }, count(counter, "first"));
+      const go = yield* Workflow.wait("go", { returns: Schema.String });
+      yield* Workflow.sleep("nap", "1 millis");
+      const second = yield* Workflow.step(
+        "second",
+        { returns: Schema.String },
+        count(counter, "second"),
+      );
+      return `${Option.getOrElse(go, () => "nothing")} then ${second}`;
+    }),
+);
+
+const flaky = Workflow.define(
+  "flaky",
+  { version: 1, accessMode: "auto-accept-edits", payload: Counted, returns: Schema.String },
+  ({ counter }) =>
+    Effect.gen(function* () {
+      yield* Workflow.step("before", { returns: Schema.String }, count(counter, "before"));
+      return yield* Workflow.step(
+        "flaky",
+        { returns: Schema.String },
+        Effect.flatMap(count(counter, "flaky"), () =>
+          NodeFS.existsSync(`${counter}.ok`)
+            ? Effect.succeed("recovered")
+            : Effect.fail("the dependency is down"),
+        ),
+      );
+    }),
+);
+
+const asks = Workflow.define(
+  "asks",
+  { version: 1, accessMode: "auto-accept-edits", payload: Counted, returns: Schema.String },
+  ({ counter }) =>
+    Effect.gen(function* () {
+      const answer = yield* Workflow.ask("approve", {
+        title: "Go on?",
+        choices: ["yes", "no"],
+      });
+      const choice = Option.match(answer, {
+        onNone: () => "none",
+        onSome: (given) => given.choice,
+      });
+      yield* Workflow.step("after", { returns: Schema.String }, count(counter, `after ${choice}`));
+      return choice;
+    }),
+);
+
+const agent = Workflow.define(
+  "agent",
+  {
+    version: 1,
+    accessMode: "auto-accept-edits",
+    payload: Schema.Struct({ project: Schema.String }),
+    returns: Schema.String,
+  },
+  ({ project }) =>
+    Effect.map(
+      Workflow.agent("review", {
+        brief: "Review what changed.",
+        project,
+        model: { instanceId: "scripted", model: "scripted-model" },
+        workspace: { type: "root" },
+      }),
+      (reviewed) => reviewed.value,
+    ),
+);
+
+const loop = Workflow.define(
+  "loop",
+  { version: 1, accessMode: "read-only", payload: Counted },
+  ({ counter }) =>
+    Effect.gen(function* () {
+      for (let index = 0; ; index++) {
+        yield* Workflow.step(
+          `step-${index}`,
+          { returns: Schema.String },
+          count(counter, `step-${index}`),
+        );
+      }
+    }),
+);
+
+const high = Workflow.define(
+  "high",
+  { version: 1, accessMode: "full-access", payload: Schema.Struct({}) },
+  () => Workflow.step("only", { returns: Schema.Null }, Effect.succeed(null)),
+);
+
+const Calling = Schema.Struct({ command: Schema.String, input: Schema.Json });
+
+/** A step that runs a command as the run, at its workflow's access mode. */
+const calling = (name: string, accessMode: "read-only" | "full-access") =>
+  Workflow.define(name, { version: 1, accessMode, payload: Calling }, ({ command, input }) =>
+    Workflow.step(
+      "call",
+      { returns: Schema.Json },
+      Effect.map(Workflow.call(command, input), () => null),
+    ),
+  );
+
+export default Extension.make({
+  activate: Effect.all(
+    [
+      steps,
+      flaky,
+      asks,
+      agent,
+      loop,
+      high,
+      calling("call-low", "read-only"),
+      calling("call-high", "full-access"),
+    ],
+    { discard: true },
+  ),
+});

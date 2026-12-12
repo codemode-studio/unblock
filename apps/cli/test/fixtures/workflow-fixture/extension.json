@@ -1,0 +1,5 @@
+{
+  "name": "Workflow fixture",
+  "version": "0.1.0",
+  "description": "Small workflows for the workflows extension's tests, which count each step they run in a file."
+}
