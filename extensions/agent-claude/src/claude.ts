@@ -4,6 +4,7 @@ import {
   ClaudeSettings,
   DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER,
   type ModelSelection,
+  type ServerProviderAuth,
 } from "@unblock/orchestration-contracts";
 import * as HostProcess from "@unblock/orchestration-shared/HostProcess";
 import type * as OrchestrationRuntime from "@unblock/orchestration/host/OrchestrationRuntime";
@@ -23,6 +24,7 @@ import {
   providerProbeEnvironment,
   spawnAndCollect,
 } from "@unblock/provider-core/server/snapshotProbe";
+import type { ProviderUsageLimitsReport } from "@unblock/provider-core/server/snapshot";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as ChildProcess from "effect/process/ChildProcess";
@@ -44,11 +46,20 @@ export const settingsFor = (chosen: Chosen): ClaudeSettings =>
 
 export interface Probed {
   readonly version: string | null;
+  readonly installed?: boolean;
+  readonly auth?: ServerProviderAuth;
   readonly reason?: string;
 }
 
 const PROBE_TIMEOUT = "10 seconds";
-const AuthStatus = Schema.fromJsonString(Schema.Struct({ loggedIn: Schema.Boolean }));
+const AuthStatus = Schema.fromJsonString(
+  Schema.Struct({
+    loggedIn: Schema.Boolean,
+    email: Schema.optional(Schema.String),
+    subscriptionType: Schema.optional(Schema.String),
+    authMethod: Schema.optional(Schema.String),
+  }),
+);
 const decodeAuthStatus = Schema.decodeUnknownOption(AuthStatus);
 
 const firstLine = (text: string) => text.trim().split("\n")[0]?.trim() ?? "";
@@ -71,6 +82,7 @@ export const probe = Effect.fn("agent-claude.probe")(function* (settings: Claude
   if (Result.isFailure(version)) {
     return {
       version: null,
+      installed: !isCommandMissingCause(version.failure),
       reason: isCommandMissingCause(version.failure)
         ? program === "claude"
           ? "Claude Code (`claude`) is not on PATH. Install it, or set agent-claude.program to where it is."
@@ -89,28 +101,51 @@ export const probe = Effect.fn("agent-claude.probe")(function* (settings: Claude
     const detail = firstLine(ran.stderr) || firstLine(ran.stdout);
     return {
       version: null,
+      installed: true,
       reason: `${program} --version failed with exit code ${ran.code}${detail ? `: ${detail}` : "."}`,
     } satisfies Probed;
   }
   const parsed = parseCliVersionResult(ran);
 
-  const auth = yield* run(["auth", "status", "--json"]);
-  const signedOut =
-    Result.isSuccess(auth) &&
-    Option.isSome(auth.success) &&
-    Option.exists(decodeAuthStatus(auth.success.value.stdout), (status) => !status.loggedIn);
-  if (signedOut) {
+  const ranAuth = yield* run(["auth", "status", "--json"]);
+  const status =
+    Result.isSuccess(ranAuth) && Option.isSome(ranAuth.success)
+      ? Option.getOrUndefined(decodeAuthStatus(ranAuth.success.value.stdout))
+      : undefined;
+  const auth = authOf(status);
+  if (status?.loggedIn === false) {
     const login =
       environment.CLAUDE_CONFIG_DIR === undefined
         ? `${program} auth login`
         : `CLAUDE_CONFIG_DIR=${environment.CLAUDE_CONFIG_DIR} ${program} auth login`;
     return {
       version: parsed,
+      installed: true,
+      auth,
       reason: `Claude Code is not signed in. Run \`${login}\` in a terminal, then agent-claude.refresh.`,
     } satisfies Probed;
   }
-  return { version: parsed } satisfies Probed;
+  return { version: parsed, installed: true, auth } satisfies Probed;
 });
+
+const label = (status: typeof AuthStatus.Type) =>
+  status.authMethod?.toLowerCase().replaceAll(/[\s_-]/g, "") === "apikey"
+    ? "Claude API Key"
+    : status.subscriptionType === undefined || status.subscriptionType.trim() === ""
+      ? undefined
+      : `Claude ${status.subscriptionType.trim().replace(/^./, (first) => first.toUpperCase())}`;
+
+const authOf = (status: typeof AuthStatus.Type | undefined): ServerProviderAuth => {
+  if (status === undefined) return { status: "unknown" };
+  if (!status.loggedIn) return { status: "unauthenticated" };
+  const named = label(status);
+  const email = status.email?.trim();
+  return {
+    status: "authenticated",
+    ...(named === undefined ? {} : { label: named }),
+    ...(email ? { email } : {}),
+  };
+};
 
 export const descriptorFor = (probed: Probed): Provider.Descriptor => ({
   id: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
@@ -119,12 +154,18 @@ export const descriptorFor = (probed: Probed): Provider.Descriptor => ({
   capabilities: ClaudeAdapterV2.ClaudeProviderCapabilitiesV2,
   available: probed.reason === undefined,
   ...(probed.reason === undefined ? {} : { reason: probed.reason }),
+  ...(probed.installed === undefined ? {} : { installed: probed.installed }),
+  ...(probed.version === null ? {} : { version: probed.version }),
+  ...(probed.auth === undefined ? {} : { auth: probed.auth }),
   models: resolveClaudeModelsForVersion(BUNDLED_CLAUDE_MODEL_CATALOG, probed.version),
   textGeneration: true,
   configPaths: [".claude/", ".mcp.json"],
 });
 
-export const adapterFor = (settings: ClaudeSettings) =>
+export const adapterFor = (
+  settings: ClaudeSettings,
+  onUsageLimits: (report: ProviderUsageLimitsReport) => Effect.Effect<void>,
+) =>
   ClaudeAdapterV2.createClaudeAdapterV2(
     {
       instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
@@ -133,7 +174,7 @@ export const adapterFor = (settings: ClaudeSettings) =>
       enabled: true,
       config: settings,
     },
-    {},
+    { onUsageLimits },
   ).pipe(Effect.provide(ClaudeAdapterV2.layerQueryRunner));
 
 const smallModel: ModelSelection = {

@@ -704,6 +704,9 @@ describe("an extension's data, streams and settings", () => {
       ended: "StreamEnded",
       resumed: { sequence: 4, item: { _tag: "Snapshot", documents: [note("n3", "a")] } },
       settingIds: [
+        "agent-acp.agents",
+        "agent-acp.enabled",
+        "agent-acp.programs",
         "agent-claude.home",
         "agent-claude.launchArguments",
         "agent-claude.program",
@@ -809,6 +812,9 @@ describe("an extension's data, streams and settings", () => {
     );
 
     const builtinSettings = [
+      "agent-acp.agents",
+      "agent-acp.enabled",
+      "agent-acp.programs",
       "agent-claude.home",
       "agent-claude.launchArguments",
       "agent-claude.program",

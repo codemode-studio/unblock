@@ -895,14 +895,19 @@ against the commit before it.
 
 **Our packages mirror upstream's**, and depend on each other one way only:
 
-| Ours                                    | Upstream                       |
-| --------------------------------------- | ------------------------------ |
-| `packages/orchestration-contracts`      | `packages/contracts`           |
-| `packages/orchestration-shared`         | `packages/shared`              |
-| `packages/provider-core`                | `packages/provider-core`       |
-| `packages/source-control-core`          | `packages/source-control-core` |
-| `packages/orchestration-client-runtime` | `packages/client-runtime`      |
-| `packages/orchestration`                | `apps/server/src` (see below)  |
+| Ours                                    | Upstream                         |
+| --------------------------------------- | -------------------------------- |
+| `packages/orchestration-contracts`      | `packages/contracts`             |
+| `packages/orchestration-shared`         | `packages/shared`                |
+| `packages/provider-core`                | `packages/provider-core`         |
+| `packages/source-control-core`          | `packages/source-control-core`   |
+| `packages/orchestration-client-runtime` | `packages/client-runtime`        |
+| `packages/effect-acp`                   | `packages/effect-acp`            |
+| `packages/provider-acp`                 | `packages/provider-acp`          |
+| `packages/provider-acp-registry`        | `packages/provider-acp-registry` |
+| `packages/provider-kiro`                | `packages/provider-kiro`         |
+| `packages/provider-fx`                  | `packages/provider-fx`           |
+| `packages/orchestration`                | `apps/server/src` (see below)    |
 
 `source-control-core` holds, so far, upstream's `shared/definition.ts` and
 `server/SourceControlProvider.ts`, which repository identity reads remote
@@ -1230,11 +1235,43 @@ Upstream's own tests for the ported files run beside it.
   whether it runs, whether an account is signed in, and the models it lists,
   with the bundled manifest's Codex models when it cannot be asked. It writes
   text with upstream's `CodexTextGeneration` (`codex exec`). Managed ChatGPT
-  accounts, sign-in started from Unblock, installing Codex and usage limits
-  are not ported. The adapter, the probe and the text writer load from
+  accounts, sign-in started from Unblock and installing Codex are not
+  ported. The adapter, the probe and the text writer load from
   `src/runtime.ts` the first time one is needed, so the kernel starts
   without them, and each agent extension waits for the SDK's
   `Extensions.started` before its first probe.
+- `extensions/agent-acp` contributes the agents that speak the Agent Client
+  Protocol, through upstream's ACP adapter (`packages/provider-acp`) and its
+  registry driver (`packages/provider-acp-registry`), which carries each
+  agent's quirks (Claude Agent, Copilot, Devin, Droid, Kimi, OMP, OpenCode,
+  Mistral Vibe) keyed by its command. Upstream lets a user pick agents from
+  the online ACP registry and installs them with npx, uvx or a download;
+  here every agent is a local program and the registry is never fetched. A
+  short list of known agents (gemini, claude-agent-acp, copilot, opencode,
+  goose, qwen, kimi, vibe-acp, auggie, kiro-cli, fx), each with the
+  arguments the ACP registry or upstream's own driver gives it, is listed
+  when its program is found on PATH or set in `agent-acp.programs`, but no
+  agent's program is started until the user turns it on in
+  `agent-acp.enabled`: one that is off is listed from the PATH lookup alone
+  and offered to no thread. `agent-acp.agents` adds the user's own with
+  their arguments, and those are always on. Kiro and fx run on their own
+  ported adapters (`packages/provider-kiro`, `packages/provider-fx`) over
+  the same ACP adapter, and read their sign-in and models from their own
+  commands as upstream's drivers do. The others' status is upstream's ACP
+  probe: it starts the agent, opens a session and reads its models, its
+  commands and whether it needs a sign-in. Probes run only for agents that
+  are on, after `Extensions.started`. An ACP agent reaches the thread's MCP
+  server through `un acp-mcp-bridge`, and its processes, like Claude's and
+  Codex's, get the thread's credential and kernel socket.
+- Every agent's descriptor says whether its program is `installed`, its
+  `version` and its `auth`, with `reason` saying what to do when it cannot
+  run; `threads.providers` leaves the account's email out for a thread's
+  agent and a link below full access. Claude and Codex report subscription
+  limits during turns (and Codex's probe reads them); the extension keeps
+  the latest with `Provider.reportedUsageLimits()` and `threads.providers`
+  lists them as `usageLimits`. A turn's token usage and a session's context
+  usage are kept by the ported orchestration on its provider turns and
+  threads, and reach a client on `threads.thread`.
 
 **Proven live** with the owner's own Claude Code, through the `un` command
 only: a reply streamed, a steer and a queued message, an interrupt, an
@@ -1253,8 +1290,13 @@ replay too: 39 of 40 cases pass.
   copy-on-write worktree cache.
 - An agent whose extension loads after `threads` misses the recovery of
   runs interrupted by a restart.
-- `agent-acp`, and a live Codex turn: Codex runs only against recorded
-  transcripts and a fake `codex` so far.
+- A live Codex turn and a live ACP agent: Codex runs only against recorded
+  transcripts and a fake `codex`, ACP agents against recorded transcripts
+  and a fake ACP agent.
+- Agents upstream drives without ACP: Antigravity (its own ACP dialect,
+  sign-in and usage reader), Cursor (the Cursor Agent SDK in a worker),
+  OpenCode's server protocol (OpenCode runs here over ACP instead), Pi (its
+  RPC mode) and Muse (its SDK).
 
 ### What a client sees
 

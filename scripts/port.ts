@@ -223,9 +223,14 @@ const applyPatch = (l: Loaded, e: Entry, text: string) =>
 const build = (l: Loaded, e: Entry, commit: string) => {
   let text = git(cloneOf(l.manifest), ["show", `${commit}:${e.upstream}`]);
   if (isBarrel(e)) text = filterBarrel(text, e, l.manifest);
+  const shebang = isSource(e) ? (/^#!.*\n/.exec(text)?.[0] ?? "") : "";
   const transformed = isSource(e)
-    ? header(l, e.upstream, commit) +
-      applyRenames(rewriteSpecifiers(text, l.manifest.specifiers, e.upstream), l.manifest.renames)
+    ? shebang +
+      header(l, e.upstream, commit) +
+      applyRenames(
+        rewriteSpecifiers(text.slice(shebang.length), l.manifest.specifiers, e.upstream),
+        l.manifest.renames,
+      )
     : text;
   return e.patch === undefined ? transformed : applyPatch(l, e, transformed);
 };

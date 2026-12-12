@@ -1887,7 +1887,7 @@ describe("the threads extension", () => {
           return {
             failure: failure.item.event?.payload.failure?.message,
             refused: refused._tag === "CommandFailed" ? refused.reason : refused._tag,
-            providers: providers.map((provider) => provider.id).toSorted(),
+            listsScripted: providers.some((provider) => provider.id === "scripted"),
             again: again.text,
           };
         }),
@@ -1898,7 +1898,7 @@ describe("the threads extension", () => {
           "Scripted agent stopped: the extension scripted that provides it was turned off or removed. Turn it on again, or send the message to another agent.",
         refused:
           "No agent named scripted is available. Turn on the extension that provides it, or choose an agent from threads.providers.",
-        providers: ["claudeAgent", "codex"],
+        listsScripted: false,
         again: `${SERVER_FAILURE_INTERRUPT_NOTE}\n\nUser message:\nBack again?`,
       });
     },
@@ -2181,6 +2181,67 @@ describe("the threads extension", () => {
         off: "none",
         refusedRefresh: "CommandNotFound",
         on: "available",
+      });
+    },
+  );
+  it(
+    "lists each agent's install, sign-in and the subscription limits it last reported",
+    SLOW,
+    async () => {
+      interface Agent {
+        readonly id: string;
+        readonly installed?: boolean;
+        readonly version?: string;
+        readonly auth?: { readonly status: string };
+        readonly usageLimits?: {
+          readonly windows: ReadonlyArray<{ readonly id: string; readonly usedPercent: number }>;
+        };
+      }
+      const listed = Effect.map(invoke<ReadonlyArray<Agent>>("threads.providers", {}), (all) =>
+        Object.fromEntries(
+          all
+            .filter((agent) => ["claudeAgent", "codex", "scripted"].includes(agent.id))
+            .map((agent) => [
+              agent.id,
+              {
+                installed: agent.installed,
+                version: agent.version,
+                auth: agent.auth?.status,
+                usage: agent.usageLimits?.windows.map((window) => window.usedPercent),
+              },
+            ]),
+        ),
+      );
+      const result = await run(
+        Effect.gen(function* () {
+          yield* invoke("agent-claude.refresh", {});
+          yield* invoke("agent-codex.refresh", {});
+          const before = yield* listed;
+          yield* invoke("scripted.report-usage", { usedPercent: 40 });
+          const reported = (yield* listed).scripted;
+          yield* invoke("scripted.report-usage", { usedPercent: 55 });
+          return { before, reported, updated: (yield* listed).scripted };
+        }),
+      );
+
+      expect(result).toEqual({
+        before: {
+          claudeAgent: {
+            installed: true,
+            version: "2.1.337",
+            auth: "authenticated",
+            usage: undefined,
+          },
+          codex: expect.objectContaining({ installed: true }),
+          scripted: {
+            installed: undefined,
+            version: undefined,
+            auth: "authenticated",
+            usage: undefined,
+          },
+        },
+        reported: { installed: undefined, version: undefined, auth: "authenticated", usage: [40] },
+        updated: { installed: undefined, version: undefined, auth: "authenticated", usage: [55] },
       });
     },
   );

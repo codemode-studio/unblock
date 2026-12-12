@@ -212,6 +212,11 @@ const linkAs = (name: string, level: AccessLevel) =>
     return { id: key.id, call, subscribe, firstOf };
   });
 
+type Listed = ReadonlyArray<{ id: string; auth?: { email?: string } }>;
+
+const email = (all: Listed) =>
+  all.find((agent) => agent.id === "scripted")?.auth?.email ?? "hidden";
+
 const refusedHere = (at: string) =>
   `The machine this ran on doesn't let linked machines start work in ${at}, so nothing was started. Its owner can allow a folder there with the setting threads.linkFolders.`;
 const notLocalBranch = (base: string, at: string) =>
@@ -380,6 +385,47 @@ describe("work from a link", () => {
         fromFeature: true,
         worktree: true,
         respond: "threads.respond needs the auto level; this caller has auto-accept-edits.",
+      });
+    },
+  );
+
+  it(
+    "shows an agent's account to a person and a full-access link, never to a link below it or a thread's agent",
+    SLOW,
+    async () => {
+      const result = await run(
+        Effect.gen(function* () {
+          const person = email(yield* invoke<Listed>("threads.providers", {}));
+          const full = yield* linkAs("account-full", "full-access");
+          const below = yield* linkAs("account-below", "auto-accept-edits");
+          const { threadId } = yield* invoke<{ threadId: string }>("threads.create", {
+            folder: folder(),
+            modelSelection: scripted,
+            accessMode: "approval-required",
+          });
+          yield* invoke("threads.send", { threadId, text: "Which account?" });
+          const turn = yield* nextTurn;
+          const agent = yield* Effect.promise(() =>
+            connect(turn.mcp?.url ?? "", turn.mcp?.authorization ?? ""),
+          );
+          const asAgent = JSON.parse(
+            (yield* Effect.promise(() => agent.call("threads_providers", {}))).text,
+          ) as Listed;
+          yield* complete(turn.turn);
+          return {
+            person,
+            full: email(yield* full.call<Listed>("threads.providers", {}, "full-access")),
+            below: email(yield* below.call<Listed>("threads.providers", {})),
+            agent: email(asAgent),
+          };
+        }),
+      );
+
+      expect(result).toEqual({
+        person: "scripted@example.invalid",
+        full: "scripted@example.invalid",
+        below: "hidden",
+        agent: "hidden",
       });
     },
   );

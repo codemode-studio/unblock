@@ -4,13 +4,16 @@ import {
   defaultInstanceIdForDriver,
   type OrchestrationV2ProviderCapabilities,
   ProviderDriverKind,
+  type ServerProviderAuth,
   type ServerProviderModel,
+  type ServerProviderUsageLimits,
 } from "@unblock/orchestration-contracts";
 import {
   BUNDLED_MODEL_MANIFEST,
   resolveProviderCatalog,
 } from "@unblock/orchestration/provider/ModelManifest";
 import * as ModelCatalog from "@unblock/provider-core/server/ModelCatalog";
+import type { ProviderUsageLimitsReport } from "@unblock/provider-core/server/snapshot";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
@@ -30,6 +33,9 @@ export const settingsFor = (chosen: Chosen): CodexSettings =>
 export interface Probed {
   readonly version: string | null;
   readonly models: ReadonlyArray<ServerProviderModel>;
+  readonly installed?: boolean;
+  readonly auth?: ServerProviderAuth;
+  readonly usageLimits?: ServerProviderUsageLimits;
   readonly reason?: string;
 }
 
@@ -151,6 +157,9 @@ export const descriptorFor = (probed: Probed): Provider.Descriptor => ({
   capabilities,
   available: probed.reason === undefined,
   ...(probed.reason === undefined ? {} : { reason: probed.reason }),
+  ...(probed.installed === undefined ? {} : { installed: probed.installed }),
+  ...(probed.version === null ? {} : { version: probed.version }),
+  ...(probed.auth === undefined ? {} : { auth: probed.auth }),
   models: probed.models,
   textGeneration: true,
   configPaths: [".codex/"],
@@ -161,8 +170,10 @@ const runtime = Effect.promise(() => import("./runtime.ts"));
 export const probe = (settings: CodexSettings) =>
   Effect.flatMap(runtime, (loaded) => loaded.probe(settings));
 
-export const adapterFor = (settings: CodexSettings) =>
-  Effect.flatMap(runtime, (loaded) => loaded.adapterFor(settings));
+export const adapterFor = (
+  settings: CodexSettings,
+  onUsageLimits: (report: ProviderUsageLimitsReport) => Effect.Effect<void>,
+) => Effect.flatMap(runtime, (loaded) => loaded.adapterFor(settings, onUsageLimits));
 
 export const textGenerationFor = (settings: CodexSettings) =>
   Effect.flatMap(runtime, (loaded) => loaded.textGenerationFor(settings));

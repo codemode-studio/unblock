@@ -78,10 +78,21 @@ interface Owner {
 export const make = Effect.gen(function* () {
   const lock = yield* Semaphore.make(1);
   let listed: ReadonlyArray<Provider.Descriptor> = [];
+  let usage = new Map<string, NonNullable<Provider.Implementation["usageLimits"]>>();
   let catchUp: Effect.Effect<void> = Effect.void;
+  const withUsage = (descriptor: Provider.Descriptor) => {
+    const read = usage.get(descriptor.id);
+    return read === undefined
+      ? Effect.succeed(descriptor)
+      : Effect.map(read, (usageLimits) =>
+          usageLimits === undefined ? descriptor : { ...descriptor, usageLimits },
+        );
+  };
   return {
     /** Catches up with the point first, so a contribution made just before is listed as it is. */
-    list: Effect.suspend(() => catchUp).pipe(Effect.andThen(Effect.sync(() => listed))),
+    list: Effect.suspend(() => catchUp).pipe(
+      Effect.andThen(Effect.suspend(() => Effect.forEach(listed, withUsage))),
+    ),
     /** Why no agent with this id can start a session, as the agent's extension put it. */
     reasonFor: (id: string) => {
       const withId = listed.filter((descriptor) => descriptor.id === id);
@@ -204,6 +215,12 @@ export const make = Effect.gen(function* () {
             }
           }
           listed = shown;
+          usage = new Map(
+            [...owners].flatMap(([id, owner]) => {
+              const read = owner.contribution.implementation.usageLimits;
+              return read === undefined ? [] : [[id, read] as const];
+            }),
+          );
         });
 
       const registry = yield* Registry;

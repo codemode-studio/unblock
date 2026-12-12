@@ -12,6 +12,7 @@ import {
 
 const TEST_TMP = path.join(SCRATCH, "tmp", "os");
 fs.mkdirSync(TEST_TMP, { recursive: true });
+const FAKE_ACP = path.join(import.meta.dirname, "apps/cli/test/fixtures/fake-acp");
 writeGitConfig();
 
 const IGNORED = [
@@ -96,6 +97,21 @@ export default defineConfig({
         },
       },
       {
+        files: PORTED.filter((file) =>
+          /^packages\/(effect-acp|provider-acp|provider-acp-registry|provider-kiro|provider-fx)\//.test(
+            file,
+          ),
+        ),
+        rules: {
+          "eslint/no-shadow": "off",
+          "eslint/no-underscore-dangle": "off",
+          "oxc/no-map-spread": "off",
+          "unicorn/consistent-function-scoping": "off",
+          "unicorn/no-array-sort": "off",
+          "unicorn/prefer-set-size": "off",
+        },
+      },
+      {
         files: PORTED.filter((file) => file.startsWith("packages/effect-codex-app-server/")),
         rules: {
           "eslint/no-shadow": "off",
@@ -154,6 +170,7 @@ export default defineConfig({
           "unicorn/no-array-sort": "off",
           "unicorn/prefer-array-find": "off",
           "unicorn/prefer-set-has": "off",
+          "unicorn/prefer-set-size": "off",
           "unicorn/prefer-string-starts-ends-with": "off",
         },
       },
@@ -165,6 +182,8 @@ export default defineConfig({
     // thread's shell its credential, which no test kernel knows.
     env: {
       TMPDIR: TEST_TMP,
+      // Every ACP agent program a kernel may look for is the fake one, never the user's own.
+      PATH: `${FAKE_ACP}${path.delimiter}${process.env.PATH ?? ""}`,
       CLAUDE_CODE_TASK_LIST_ID: "",
       UNBLOCK_THREAD_CREDENTIAL: "",
       ...TEST_HOME_ENV,
@@ -174,6 +193,7 @@ export default defineConfig({
     setupFiles: [
       path.join(import.meta.dirname, "apps/cli/test/fakeGh.ts"),
       path.join(import.meta.dirname, "apps/cli/test/loopbackOnly.ts"),
+      path.join(import.meta.dirname, "scripts/fakeAcpCheck.ts"),
     ],
     include: ["**/*.{test,spec,story}.?(c|m)[jt]s?(x)"],
     exclude: ["**/node_modules/**", "**/dist/**", "refs/**", ".claude/**", ".scratch/**"],

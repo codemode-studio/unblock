@@ -1,0 +1,442 @@
+import * as NodeChildProcess from "node:child_process";
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
+import * as NodeReadline from "node:readline";
+import * as NodeURL from "node:url";
+
+import * as KernelClient from "@unblock/client";
+import type { ExtensionStatus } from "@unblock/contracts/extension";
+import * as NodeSocket from "@effect/platform-node/NodeSocket";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import type * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
+import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
+
+import { socketPaths } from "../src/paths.ts";
+import { acpCalls, breakAcp, signOutAcp } from "./fakeAcp.ts";
+import "./fakeClaude.ts";
+import "./fakeCodex.ts";
+import "./fakeTailscale.ts";
+
+const REPO = NodeURL.fileURLToPath(new URL("../../../", import.meta.url));
+const MAIN = NodePath.join(REPO, "apps/cli/src/main.ts");
+const OFF = NodeURL.fileURLToPath(new URL("./fixtures/agent-claude-off", import.meta.url));
+const SLOW = { timeout: 60_000 };
+
+const KNOWN = [
+  "gemini",
+  "claude-acp",
+  "copilot",
+  "opencode",
+  "goose",
+  "qwen",
+  "kimi",
+  "mistral-vibe",
+  "auggie",
+  "kiro",
+  "fx",
+];
+
+let home: string;
+let kernel: NodeChildProcess.ChildProcess;
+let whileOff: { readonly listed: ReadonlyArray<Agent>; readonly started: ReadonlyArray<string> };
+const extensions = () => NodePath.join(home, "spaces", "default", "extensions");
+const folder = () => NodePath.join(home, "project");
+
+const run = <A, E>(effect: Effect.Effect<A, E, KernelClient.KernelClient | Scope.Scope>) =>
+  Effect.runPromise(
+    effect.pipe(
+      Effect.provide(
+        KernelClient.layerSocket.pipe(
+          Layer.provide(NodeSocket.layerNet({ path: socketPaths(home).socket })),
+        ),
+      ),
+      Effect.scoped,
+    ),
+  );
+
+type Extensions = ReadonlyMap<string, ExtensionStatus>;
+
+const until = (predicate: (extensions: Extensions) => boolean) =>
+  Effect.gen(function* () {
+    const client = yield* KernelClient.KernelClient;
+    yield* client["extension.watch"]().pipe(
+      Stream.scan(
+        (): Extensions => new Map(),
+        (current, event) => {
+          if (event._tag === "Snapshot") {
+            return new Map(event.extensions.map((status) => [status.id, status]));
+          }
+          const next = new Map(current);
+          if (event._tag === "Removed") next.delete(event.id);
+          else next.set(event.status.id, event.status);
+          return next;
+        },
+      ),
+      Stream.filter(predicate),
+      Stream.runHead,
+    );
+  });
+
+const invoke = <A>(id: string, input: object) =>
+  Effect.gen(function* () {
+    const client = yield* KernelClient.KernelClient;
+    // The command's output Schema decided this shape on the kernel's side.
+    return (yield* client["command.invoke"]({ id, input })) as A;
+  });
+
+interface Agent {
+  readonly id: string;
+  readonly name: string;
+  readonly driver: string;
+  readonly capabilities: {
+    readonly turns: { readonly supportsSteeringByInterruptRestart: boolean };
+  };
+  readonly available: boolean;
+  readonly reason?: string;
+  readonly installed?: boolean;
+  readonly version?: string;
+  readonly auth?: { readonly status: string };
+  readonly models?: ReadonlyArray<{ readonly slug: string }>;
+}
+
+const brief = (agent: Agent | undefined) =>
+  agent === undefined ? "none" : agent.available ? "available" : agent.reason;
+
+const providers = invoke<ReadonlyArray<Agent>>("threads.providers", {});
+const refresh = invoke<ReadonlyArray<Agent>>("agent-acp.refresh", {});
+const listed = (id: string) => Effect.map(providers, (all) => all.find((agent) => agent.id === id));
+const refreshed = (id: string) =>
+  Effect.map(refresh, (all) => brief(all.find((agent) => agent.id === id)));
+
+interface Waited {
+  readonly status: string;
+  readonly pendingRequestIds: ReadonlyArray<string>;
+}
+
+const wait = (threadId: string) => invoke<Waited>("threads.wait", { threadId, timeoutSeconds: 60 });
+
+const answers = (threadId: string) =>
+  Effect.map(
+    invoke<{ items: ReadonlyArray<{ type?: string; text?: string }> }>("threads.read", {
+      threadId,
+    }),
+    (read) =>
+      read.items.filter((item) => item.type === "assistant_message").map((item) => item.text),
+  );
+
+const thread = (instanceId: string, model = "fake-swift") =>
+  Effect.map(
+    invoke<{ threadId: string }>("threads.create", {
+      folder: folder(),
+      modelSelection: { instanceId, model },
+      accessMode: "approval-required",
+    }),
+    ({ threadId }) => threadId,
+  );
+
+const send = (threadId: string, text: string) => invoke("threads.send", { threadId, text });
+
+/** Waits until the thread's stream carries `text`, so the agent has the prompt. */
+const shows = (threadId: string, text: string) =>
+  Effect.gen(function* () {
+    const client = yield* KernelClient.KernelClient;
+    yield* client["stream.subscribe"]({
+      id: "threads.thread",
+      input: { threadId, acceptBoundedSnapshot: true, acceptTextDeltas: true },
+    }).pipe(
+      Stream.filter(({ item }) => JSON.stringify(item).includes(text)),
+      Stream.runHead,
+    );
+  });
+
+const helloOn = (id: string, model?: string) =>
+  Effect.gen(function* () {
+    const threadId = yield* thread(id, model);
+    yield* send(threadId, "hello");
+    return { status: (yield* wait(threadId)).status, answers: yield* answers(threadId) };
+  });
+
+const models = (id: string) =>
+  Effect.map(listed(id), (agent) => agent?.models?.map((model) => model.slug));
+
+const shellOf = (id: string) =>
+  Effect.gen(function* () {
+    const threadId = yield* thread(id, id === "opencode" ? "fake-swift" : "default");
+    yield* send(threadId, "check your shell");
+    yield* wait(threadId);
+    return (yield* answers(threadId))[0];
+  });
+
+const ours = (all: ReadonlyArray<Agent>) =>
+  all.filter((agent) => ["acpRegistry", "kiro", "fx"].includes(agent.driver)).length;
+
+beforeAll(async () => {
+  const scratch = NodePath.join(REPO, ".scratch", "tmp");
+  NodeFS.mkdirSync(scratch, { recursive: true });
+  home = NodeFS.mkdtempSync(NodePath.join(scratch, "acp-"));
+  NodeFS.mkdirSync(folder());
+  NodeFS.mkdirSync(extensions(), { recursive: true });
+  kernel = NodeChildProcess.spawn(process.execPath, [MAIN, "serve"], {
+    env: { ...process.env, UNBLOCK_HOME: home },
+    stdio: ["ignore", "pipe", "inherit"],
+  });
+  const lines = NodeReadline.createInterface({ input: kernel.stdout! });
+  await new Promise<void>((resolve, reject) => {
+    lines.on("line", (line) => {
+      if (line.includes("Kernel listening")) resolve();
+    });
+    kernel.once("exit", (code) => reject(new Error(`The kernel exited with code ${code}.`)));
+  });
+  await run(until((all) => all.get("agent-acp")?.state === "active"));
+  whileOff = await run(
+    Effect.gen(function* () {
+      const offList = yield* refresh;
+      return { listed: offList, started: acpCalls() };
+    }),
+  );
+  await run(
+    Effect.andThen(invoke("settings.set", { id: "agent-acp.enabled", value: KNOWN }), refresh),
+  );
+});
+
+afterAll(async () => {
+  const exited = new Promise((resolve) => kernel.once("exit", resolve));
+  kernel.kill();
+  await exited;
+  NodeFS.rmSync(home, { recursive: true, force: true });
+});
+
+describe("ACP agents", () => {
+  it("lists each known agent its program is found for as off, and starts none until it is on", () => {
+    expect({
+      listed: whileOff.listed.map((agent) => `${agent.id}: ${brief(agent)}`),
+      steersByRestart: Object.fromEntries(
+        whileOff.listed
+          .filter((agent) => ["copilot", "opencode"].includes(agent.id))
+          .map((agent) => [agent.id, agent.capabilities.turns.supportsSteeringByInterruptRestart]),
+      ),
+      started: whileOff.started,
+    }).toEqual({
+      steersByRestart: { copilot: false, opencode: true },
+      listed: KNOWN.map(
+        (id) =>
+          `${id}: ${whileOff.listed.find((agent) => agent.id === id)?.name} is off. Add "${id}" to the agent-acp.enabled setting to turn it on.`,
+      ),
+      started: [],
+    });
+  });
+
+  it(
+    "offers each known agent its program is found for, with the models it lists, and says what to do when one is missing, signed out or broken",
+    SLOW,
+    async () => {
+      const result = await run(
+        Effect.gen(function* () {
+          const all = yield* refresh;
+          const gemini = yield* listed("gemini");
+
+          yield* invoke("settings.set", {
+            id: "agent-acp.programs",
+            value: { gemini: "/nowhere/gemini" },
+          });
+          const unfound = yield* refreshed("gemini");
+          yield* invoke("settings.set", { id: "agent-acp.programs", value: {} });
+
+          yield* invoke("settings.set", {
+            id: "agent-acp.agents",
+            value: [
+              { id: "mine", name: "My agent", program: "goose", arguments: ["acp"] },
+              { id: "gone", name: "Gone", program: "/nowhere/agent" },
+            ],
+          });
+          const mine = yield* refreshed("mine");
+          const gone = brief(yield* listed("gone"));
+          yield* invoke("settings.set", { id: "agent-acp.agents", value: [] });
+
+          signOutAcp(true);
+          const signedOut = yield* refreshed("gemini");
+          signOutAcp(false);
+          breakAcp(true);
+          const broken = yield* refreshed("gemini");
+          breakAcp(false);
+          const mended = yield* refreshed("gemini");
+          return {
+            offered: all.map((agent) => agent.id),
+            drivers: [...new Set(all.map((agent) => agent.driver))],
+            gemini: {
+              listed: brief(gemini),
+              installed: gemini?.installed,
+              version: gemini?.version,
+              auth: gemini?.auth?.status,
+              models: gemini?.models?.map((model) => model.slug),
+            },
+            unfound,
+            mine,
+            gone,
+            signedOut,
+            broken,
+            mended,
+            started: acpCalls().find((line) => line.startsWith("gemini ")),
+          };
+        }),
+      );
+
+      expect(result).toEqual({
+        offered: KNOWN,
+        drivers: ["acpRegistry", "kiro", "fx"],
+        gemini: {
+          listed: "available",
+          installed: true,
+          version: "1.2.3",
+          auth: "unknown",
+          models: ["fake-swift", "fake-deep"],
+        },
+        unfound:
+          "Gemini CLI (`/nowhere/gemini`) was not found. Install it, or set its program in agent-acp.programs.",
+        mine: "available",
+        gone: "Gone (`/nowhere/agent`) was not found. Install it, or set its program in agent-acp.agents.",
+        signedOut:
+          "Gemini CLI is not signed in. Sign in with `gemini` in a terminal, then agent-acp.refresh.",
+        broken: expect.any(String),
+        mended: "available",
+        started: "gemini --acp",
+      });
+    },
+  );
+
+  it(
+    "runs a turn that streams an answer, asks to approve a tool call, reaches the kernel's tools and stops when interrupted",
+    SLOW,
+    async () => {
+      const result = await run(
+        Effect.gen(function* () {
+          const threadId = yield* thread("opencode");
+          yield* send(threadId, "hello");
+          const answered = (yield* wait(threadId)).status;
+
+          yield* send(threadId, "use the tool");
+          const asked = yield* wait(threadId);
+          yield* invoke("threads.respond", {
+            threadId,
+            requestId: asked.pendingRequestIds[0],
+            decision: "accept",
+          });
+          const approved = (yield* wait(threadId)).status;
+
+          yield* send(threadId, "list your tools");
+          const toolsListed = (yield* wait(threadId)).status;
+
+          yield* send(threadId, "hang until stopped");
+          yield* shows(threadId, "Working on it");
+          yield* invoke("threads.interrupt", { threadId });
+          const interrupted = (yield* wait(threadId)).status;
+          return {
+            answered,
+            listed: toolsListed,
+            asked: asked.pendingRequestIds.length,
+            approved,
+            interrupted,
+            answers: yield* answers(threadId),
+            permission: acpCalls().filter((line) => line.startsWith("permission")),
+          };
+        }),
+      );
+
+      expect(result).toEqual({
+        answered: "completed",
+        listed: "completed",
+        asked: 1,
+        approved: "completed",
+        interrupted: "interrupted",
+        answers: [
+          "Fake ACP opencode answered.",
+          "Wrote fake.txt.",
+          "I can list threads.",
+          "Working on it",
+        ],
+        permission: ["permission allowed"],
+      });
+    },
+  );
+
+  it(
+    "stops each of several messages as soon as it is sent, whichever state its run has reached",
+    { timeout: 200_000 },
+    async () => {
+      const stopOnce = Effect.gen(function* () {
+        const threadId = yield* thread("opencode");
+        yield* send(threadId, "hello");
+        yield* wait(threadId);
+        yield* send(threadId, "hang until stopped");
+        const stopped = yield* invoke<{ status: string }>("threads.interrupt", { threadId });
+        const after = yield* invoke<Waited & { timedOut: boolean }>("threads.wait", {
+          threadId,
+          timeoutSeconds: 30,
+        });
+        return `${stopped.status} ${after.timedOut ? "timed out" : "ended"}`;
+      });
+      const result = await run(Effect.forEach([1, 2, 3, 4, 5], () => stopOnce));
+
+      expect(new Set(result)).toEqual(new Set(["interrupt_requested ended"]));
+    },
+  );
+
+  it(
+    "runs Kiro and fx through their own adapters, with the models their own commands list",
+    SLOW,
+    async () => {
+      const result = await run(
+        Effect.gen(function* () {
+          return {
+            kiroModels: yield* models("kiro"),
+            fxModels: yield* models("fx"),
+            kiro: yield* helloOn("kiro", "fake-kiro-deep"),
+            fx: yield* helloOn("fx", "default"),
+            kiroModel: acpCalls().filter((line) => line.startsWith("config model=")),
+          };
+        }),
+      );
+
+      expect(result).toEqual({
+        kiroModels: ["default", "fake-kiro-deep"],
+        fxModels: ["default", "gateway:fake-fx", "gateway:fake-fx-deep"],
+        kiro: { status: "completed", answers: ["Fake ACP kiro-cli answered."] },
+        fx: { status: "completed", answers: ["Fake ACP fx answered."] },
+        kiroModel: ["config model=fake-kiro-deep"],
+      });
+    },
+  );
+
+  it("gives each agent's processes its thread's credential and kernel socket", SLOW, async () => {
+    const result = await run(
+      Effect.all({ opencode: shellOf("opencode"), kiro: shellOf("kiro"), fx: shellOf("fx") }),
+    );
+
+    const both = "UNBLOCK_THREAD_CREDENTIAL set, UNBLOCK_THREAD_SOCKET set";
+    expect(result).toEqual({ opencode: both, kiro: both, fx: both });
+  });
+
+  it("leaves no agent behind once the extension is off", SLOW, async () => {
+    const override = NodePath.join(extensions(), "agent-acp");
+    const result = await run(
+      Effect.gen(function* () {
+        yield* refresh;
+        const before = ours(yield* providers);
+        NodeFS.symlinkSync(OFF, override, "dir");
+        yield* until((all) => all.get("agent-acp")?.source === "space");
+        const off = ours(yield* providers);
+        const refusedRefresh = (yield* Effect.flip(refresh))._tag;
+        NodeFS.rmSync(override);
+        yield* until(
+          (all) =>
+            all.get("agent-acp")?.source === "builtin" && all.get("agent-acp")?.state === "active",
+        );
+        return { before, off, refusedRefresh, on: (yield* refresh).length };
+      }),
+    );
+
+    expect(result).toEqual({ before: 11, off: 0, refusedRefresh: "CommandNotFound", on: 11 });
+  });
+});

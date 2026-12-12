@@ -80,6 +80,14 @@ export interface McpProviderSessionConfig {
   readonly gatewaySignInRequired?: (server: string) => Effect.Effect<boolean>;
 }
 
+/** The session's agent device variables an agent's processes take as they are, without its PATH shims. */
+export function agentDeviceVariables(
+  config: Pick<McpProviderSessionConfig, "agentDeviceEnvironment"> | undefined,
+): Readonly<Record<string, string>> {
+  const { PATH: _path, PATH_SEPARATOR: _separator, ...rest } = config?.agentDeviceEnvironment ?? {};
+  return rest;
+}
+
 export function withAgentDeviceEnvironment(
   base: NodeJS.ProcessEnv,
   config: Pick<McpProviderSessionConfig, "agentDeviceEnvironment"> | undefined,

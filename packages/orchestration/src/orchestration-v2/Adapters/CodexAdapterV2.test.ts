@@ -2679,6 +2679,10 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         endpoint: "http://127.0.0.1:43123/mcp",
         authorizationHeader: "Bearer secret-codex-token",
         browserToolsAvailable: true,
+        agentDeviceEnvironment: {
+          UNBLOCK_THREAD_CREDENTIAL: "thread-credential",
+          UNBLOCK_THREAD_SOCKET: "/kernel.sock",
+        },
         tools: {
           servers: [
             {
@@ -2762,6 +2766,8 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             mcp_optional_startup_grace_ms: 10_000,
             "features.concurrent_reasoning_summaries": true,
             "shell_environment_policy.set.UNBLOCK_THREAD_ID": `thread-${scenario}`,
+            "shell_environment_policy.set.UNBLOCK_THREAD_CREDENTIAL": "thread-credential",
+            "shell_environment_policy.set.UNBLOCK_THREAD_SOCKET": "/kernel.sock",
             "mcp_servers.envprobe.env.UNBLOCK_THREAD_ID": `thread-${scenario}`,
             "mcp_servers.shared": {
               command: "node",
