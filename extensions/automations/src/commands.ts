@@ -108,7 +108,7 @@ const Remove = Command.make("automations.remove", {
 
 const List = Command.make("automations.list", {
   title: "List automations",
-  description: "Every automation, with who created it, its next run and last run.",
+  description: "Every automation, with who created and last changed it, its next run and last run.",
   access: "read",
   expose: ["palette", "cli", "agent"],
   input: Schema.Struct({}),
@@ -171,6 +171,11 @@ const within = (caller: Caller, mode: AccessMode, doing: string) =>
   rank(caller.level) >= rank(mode)
     ? Effect.void
     : refuse(`${doing} works at ${mode}, which needs that level; this caller has ${caller.level}.`);
+
+const byOf = (caller: Caller) => ({
+  who: caller.who ?? "person",
+  ...(caller.thread === undefined ? {} : { thread: caller.thread }),
+});
 
 const freshContext = (mode: ThreadMode | undefined) =>
   mode === "fresh-context"
@@ -239,10 +244,7 @@ export const register = Effect.fnUntraced(function* (options: {
             threadMode: input.threadMode ?? "new",
             missedGraceMinutes: input.missedGraceMinutes ?? DEFAULT_GRACE_MINUTES,
           },
-          {
-            who: caller.who ?? "person",
-            ...(caller.thread === undefined ? {} : { thread: caller.thread }),
-          },
+          byOf(caller),
         )
         .pipe(Effect.mapError(explain));
       return { automation };
@@ -256,7 +258,7 @@ export const register = Effect.fnUntraced(function* (options: {
       yield* freshContext(change.threadMode);
       yield* projectExists(change.projectId);
       const automation = yield* (yield* engine)
-        .update(automationId, change)
+        .update(automationId, change, byOf(caller))
         .pipe(Effect.mapError(explain));
       return { automation };
     }),
@@ -266,7 +268,7 @@ export const register = Effect.fnUntraced(function* (options: {
     Effect.gen(function* () {
       yield* existing(caller, automationId, enabled ? "Turning on" : "Turning off");
       const automation = yield* (yield* engine)
-        .update(automationId, { enabled })
+        .update(automationId, { enabled }, byOf(caller))
         .pipe(Effect.mapError(explain));
       return { automation };
     }),

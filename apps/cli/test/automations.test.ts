@@ -116,6 +116,7 @@ interface Automation {
   readonly id: string;
   readonly name: string;
   readonly createdBy: { readonly who: string; readonly thread?: string };
+  readonly updatedBy: { readonly who: string; readonly thread?: string };
   readonly lastRun: Run | null;
 }
 
@@ -338,6 +339,12 @@ describe("automations", () => {
           "automations.create",
           { ...input, accessMode: "auto-accept-edits" },
         );
+        const { automation: personsLow } = yield* automation({ name: "Low" });
+        const { automation: rewritten } = yield* invokeAs<{ automation: Automation }>(
+          agent,
+          "automations.update",
+          { automationId: personsLow.id, prompt: "Something else." },
+        );
         const raised = yield* why(
           invokeAs(agent, "automations.update", { automationId: own.id, accessMode: "auto" }),
         );
@@ -367,6 +374,8 @@ describe("automations", () => {
           removedOwn,
           elsewhere,
           createdBy: listed.automations.find((each) => each.id === own.id)?.createdBy,
+          rewritten: [rewritten.createdBy, rewritten.updatedBy],
+          listedRewrite: listed.automations.find((each) => each.id === personsLow.id)?.updatedBy,
         };
       }),
     );
@@ -379,6 +388,11 @@ describe("automations", () => {
     expect(result.removedOwn).toContain("needs the auto level");
     expect(result.elsewhere).toContain("not built yet");
     expect(result.createdBy).toEqual({ who: "agent", thread: "thread-parent" });
+    expect(result.rewritten).toEqual([
+      { who: "person" },
+      { who: "agent", thread: "thread-parent" },
+    ]);
+    expect(result.listedRewrite).toEqual({ who: "agent", thread: "thread-parent" });
   });
 
   it("keeps its automations when it unloads and loads again", SLOW, async () => {

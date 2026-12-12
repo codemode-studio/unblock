@@ -131,6 +131,8 @@ export const Automation = Schema.Struct({
   threadId: Schema.NullOr(Schema.String),
   missedGraceMinutes: Schema.Int,
   createdBy: CreatedBy,
+  /** Who made the latest change, or created it when nobody has changed it since. */
+  updatedBy: CreatedBy,
   createdAt: Millis,
   updatedAt: Millis,
   /** When each timed trigger is next due, by trigger id. */

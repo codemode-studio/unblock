@@ -364,7 +364,7 @@ describe("automations", () => {
         yield* settle;
         const off = { starts: fake.count(), next: (yield* engine.get(automation.id)).nextRunAt };
         const refused = yield* Effect.flip(engine.runNow(automation.id));
-        yield* engine.update(automation.id, { enabled: true });
+        yield* engine.update(automation.id, { enabled: true }, { who: "person" });
         yield* TestClock.adjust(MINUTE);
         yield* settle;
         return { off, refused: refused.message, on: fake.count() };

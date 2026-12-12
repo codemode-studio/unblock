@@ -506,6 +506,7 @@ export const make = Effect.fnUntraced(function* (options: {
             triggers: yield* checkTriggers(settings.triggers, []),
             threadId: null,
             createdBy,
+            updatedBy: createdBy,
             createdAt: now,
             updatedAt: now,
             nextRuns: {},
@@ -515,7 +516,7 @@ export const make = Effect.fnUntraced(function* (options: {
           return yield* save(yield* scheduleFrom(draft, now, () => undefined));
         }),
       ),
-    update: (id: string, change: Partial<Settings>) =>
+    update: (id: string, change: Partial<Settings>, by: typeof CreatedBy.Type) =>
       changed(
         Effect.gen(function* () {
           const before = yield* found(id);
@@ -532,6 +533,7 @@ export const make = Effect.fnUntraced(function* (options: {
             ...change,
             triggers,
             threadId: movedThread ? null : before.threadId,
+            updatedBy: by,
             updatedAt: now,
           };
           const keep = (triggerId: string) =>
