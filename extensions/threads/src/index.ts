@@ -21,6 +21,7 @@ import type { McpThreadInvocationScope } from "@unblock/orchestration/mcp/McpInv
 import type * as McpSessionRegistry from "@unblock/orchestration/mcp/McpSessionRegistry";
 import * as ProjectionStore from "@unblock/orchestration/orchestration-v2/ProjectionStore";
 import * as ProjectStore from "@unblock/orchestration/orchestration-v2/ProjectStore";
+import * as ThreadSearch from "@unblock/orchestration/orchestration-v2/ThreadSearch";
 import * as OrchestrationEventStore from "@unblock/orchestration/persistence/OrchestrationEventStore";
 import { Credentials, DataDirectory, Extension, Registry, Setting, Stream } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
@@ -37,6 +38,7 @@ import * as Lifecycle from "./lifecycle.ts";
 import * as Pickers from "./pickers.ts";
 import * as Providers from "./providers.ts";
 import * as Queue from "./queue.ts";
+import * as Search from "./search.ts";
 import * as ShellStream from "./shellStream.ts";
 import * as Sidebar from "./sidebar.ts";
 import * as ThreadStream from "./threadStream.ts";
@@ -269,9 +271,12 @@ export default Extension.make({
       mcp: mcpCredentials(credentials, scope, machine),
     });
     const services = yield* Layer.build(
-      Layer.mergeAll(OrchestrationEventStore.layer, ProjectStore.layer, ProjectionStore.layer).pipe(
-        Layer.provideMerge(runtime),
-      ),
+      Layer.mergeAll(
+        OrchestrationEventStore.layer,
+        ProjectStore.layer,
+        ProjectionStore.layer,
+        ThreadSearch.layer,
+      ).pipe(Layer.provideMerge(runtime)),
     );
 
     const linkFolders = Setting.get(LinkFolders).pipe(
@@ -286,6 +291,7 @@ export default Extension.make({
     yield* Composer.register(drive, agents.list).pipe(Effect.provideContext(services));
     yield* Pickers.register(drive, linkFolders).pipe(Effect.provideContext(services));
     yield* Queue.register(drive).pipe(Effect.provideContext(services));
+    yield* Search.register(drive).pipe(Effect.provideContext(services));
     yield* Handoff.register({
       drive,
       agents,

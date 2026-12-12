@@ -2699,7 +2699,13 @@ T3 Code unless noted.
 - **Threads** are found by title, branch, pull request and project, and by the
   text of finished messages through a full-text index in each machine's
   database. The app asks every connected machine and merges the answers. The
-  same search is a command, so agents have it.
+  same search is a command, so agents have it: `threads.search` runs upstream's
+  `ThreadSearch`, which ranks titles, branches and projects from a few fields
+  of each thread without decoding it and reads message hits from the index,
+  at most 50 a query, each saying what matched with an excerpt. Pull requests
+  join once code hosts exist. `threads.find` finds text inside one thread
+  through the ported `ThreadFind` and gives each hit's timeline position and a
+  `threads.history` cursor whose page ends with it.
 - **Files in a project** are found through an index of its paths that skips
   ignored files and follows changes on disk, and file contents through a
   bounded search.
