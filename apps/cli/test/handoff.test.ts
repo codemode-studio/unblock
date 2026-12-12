@@ -569,6 +569,7 @@ describe("moving a thread between two real kernels", () => {
             setModel: yield* why(
               invoke("threads.setModel", { threadId, modelSelection: scripted }),
             ),
+            resumeQueue: yield* why(invoke("threads.startQueued", { threadId })),
           };
         }),
       );
@@ -626,6 +627,7 @@ describe("moving a thread between two real kernels", () => {
         send: expect.stringContaining(movedAway),
         rename: expect.stringContaining(movedAway),
         setModel: expect.stringContaining(movedAway),
+        resumeQueue: expect.stringContaining(movedAway),
       });
 
       const said = ["Make search faster", "I cached the index", "Cache the index", "version ="];

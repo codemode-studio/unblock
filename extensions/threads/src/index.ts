@@ -36,6 +36,7 @@ import * as Handoff from "./handoff.ts";
 import * as Lifecycle from "./lifecycle.ts";
 import * as Pickers from "./pickers.ts";
 import * as Providers from "./providers.ts";
+import * as Queue from "./queue.ts";
 import * as ShellStream from "./shellStream.ts";
 import * as Sidebar from "./sidebar.ts";
 import * as ThreadStream from "./threadStream.ts";
@@ -284,6 +285,7 @@ export default Extension.make({
     yield* Lifecycle.register(drive);
     yield* Composer.register(drive, agents.list).pipe(Effect.provideContext(services));
     yield* Pickers.register(drive, linkFolders).pipe(Effect.provideContext(services));
+    yield* Queue.register(drive).pipe(Effect.provideContext(services));
     yield* Handoff.register({
       drive,
       agents,

@@ -578,6 +578,25 @@ describe("work from a link", () => {
             visit: yield* refused("threads.visit", { threadId: other }),
             markUnread: yield* refused("threads.markUnread", { threadId: other }),
             delete: yield* refused("threads.delete", { threadId: other }),
+            editQueued: yield* refused("threads.editQueued", {
+              threadId: other,
+              runId: "run:other",
+              text: "Mine now",
+            }),
+            moveQueued: yield* refused("threads.moveQueued", {
+              threadId: other,
+              runId: "run:other",
+              beforeRunId: null,
+            }),
+            cancelQueued: yield* refused("threads.cancelQueued", {
+              threadId: other,
+              runId: "run:other",
+            }),
+            startQueued: yield* refused("threads.startQueued", { threadId: other }),
+            steerQueued: yield* refused("threads.steerQueued", {
+              threadId: other,
+              runId: "run:other",
+            }),
           };
 
           const listed = yield* a.call<{ threads: ReadonlyArray<{ threadId: string }> }>(
@@ -747,6 +766,11 @@ describe("work from a link", () => {
           visit: "threads.visit is not available to agents.",
           markUnread: "threads.markUnread is not available to agents.",
           delete: needsAuto("threads.delete"),
+          editQueued: fence(other),
+          moveQueued: fence(other),
+          cancelQueued: fence(other),
+          startQueued: fence(other),
+          steerQueued: fence(other),
         },
         ownDestructive: {
           respond: needsAuto("threads.respond"),
