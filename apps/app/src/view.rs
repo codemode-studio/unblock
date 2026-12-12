@@ -24,65 +24,74 @@ struct Drawing {
     node: El,
 }
 
+fn virtual_rows() -> HostNode {
+    HostNode::new("virtualRows", |args| {
+        let [list]: [El; 1] = std::mem::take(&mut args.children)
+            .try_into()
+            .map_err(|_| "Expected one virtual list")?;
+        let mut list = list.virtual_overscan(0.75, 0.35);
+        if let Some(query) = args.string("navigate").map(str::to_owned) {
+            list =
+                list.focusable(true)
+                    .tab_index(-1)
+                    .on_key(move |window: &mut Window, event, tx| {
+                        tx.key_on_focused() && window.resume_list(&query, event, tx)
+                    });
+        }
+        Ok(if args.reduced_motion() {
+            list
+        } else {
+            list.animated_changes().growth(rune::GrowthSpec {
+                spring: Spring::new(0.16, 0.),
+                ..Default::default()
+            })
+        })
+    })
+    .props(|p| p == "navigate")
+}
+
+fn fold() -> HostNode {
+    HostNode::new("fold", |args| {
+        let mut children = std::mem::take(&mut args.children);
+        if children.is_empty() {
+            return Ok(rune::col().arrives_whole());
+        }
+        if let Some(key) = args.string("keepOnScreen").map(str::to_owned)
+            && let Some(button) = children.pop()
+        {
+            children.push(button.press_on_down().chain_on_press(
+                move |window: &mut Window, tx: &mut rune::Tx| {
+                    window.dismiss_preview();
+                    tx.animated();
+                    tx.keep_on_screen(key.clone());
+                },
+            ));
+        }
+        let row = rune::col().children(children.into_iter().map(El::instant_changes));
+        let row = if let Some(list) = args.string("focusReturn") {
+            row.focus_return(list)
+                .on_focus_within_change(|window: &mut Window, focused, tx| {
+                    if focused {
+                        window.row_focused(tx);
+                    } else {
+                        tx.live_only();
+                    }
+                })
+        } else {
+            row
+        };
+        Ok(if args.reduced_motion() {
+            row
+        } else {
+            row.fold_glide(Spring::new(0.16, 0.)).fold_feather(0.)
+        })
+    })
+    .props(|p| matches!(p, "keepOnScreen" | "focusReturn"))
+}
+
 fn motion() -> HostNode {
     HostNode::new("motion", |args| {
         let children = std::mem::take(&mut args.children);
-        if args.flag("virtualRows") {
-            let [list]: [El; 1] = children
-                .try_into()
-                .map_err(|_| "Expected one virtual list")?;
-            let mut list = list.virtual_overscan(0.75, 0.35);
-            if let Some(query) = args.string("navigate").map(str::to_owned) {
-                list = list.focusable(true).tab_index(-1).on_key(
-                    move |window: &mut Window, event, tx| {
-                        tx.key_on_focused() && window.resume_list(&query, event, tx)
-                    },
-                );
-            }
-            return Ok(if args.reduced_motion() {
-                list
-            } else {
-                list.animated_changes().growth(rune::GrowthSpec {
-                    spring: Spring::new(0.16, 0.),
-                    ..Default::default()
-                })
-            });
-        }
-        if args.flag("fold") {
-            if children.is_empty() {
-                return Ok(rune::col().arrives_whole());
-            }
-            let mut children = children;
-            if let Some(key) = args.string("keepOnScreen").map(str::to_owned)
-                && let Some(button) = children.pop()
-            {
-                children.push(button.press_on_down().chain_on_press(
-                    move |window: &mut Window, tx: &mut rune::Tx| {
-                        window.dismiss_preview();
-                        tx.animated();
-                        tx.keep_on_screen(key.clone());
-                    },
-                ));
-            }
-            let row = rune::col().children(children.into_iter().map(El::instant_changes));
-            let row = if let Some(list) = args.string("focusReturn") {
-                row.focus_return(list)
-                    .on_focus_within_change(|window: &mut Window, focused, tx| {
-                        if focused {
-                            window.row_focused(tx);
-                        } else {
-                            tx.live_only();
-                        }
-                    })
-            } else {
-                row
-            };
-            return Ok(if args.reduced_motion() {
-                row
-            } else {
-                row.fold_glide(Spring::new(0.16, 0.)).fold_feather(0.)
-            });
-        }
         let hold = args.flag("holdWidth");
         let move_frame = args.flag("moveFrame") || hold;
         let child = if move_frame {
@@ -118,16 +127,19 @@ fn motion() -> HostNode {
     .props(|p| {
         matches!(
             p,
-            "moveFrame"
-                | "holdWidth"
-                | "instantEntrances"
-                | "virtualRows"
-                | "fold"
-                | "keepOnScreen"
-                | "directionalFocus"
-                | "navigate"
-                | "focusReturn"
+            "moveFrame" | "holdWidth" | "instantEntrances" | "directionalFocus"
         )
+    })
+}
+
+fn scroll_origin() -> HostNode {
+    HostNode::new("scrollOrigin", |args| {
+        let [child]: [El; 1] = std::mem::take(&mut args.children)
+            .try_into()
+            .map_err(|_| "Expected one child")?;
+        Ok(child.on_layout_tx(|window: &mut Window, [_, y, _, _], tx| {
+            window.scroll_origin(y, tx);
+        }))
     })
 }
 
@@ -136,11 +148,6 @@ fn hover_intent() -> HostNode {
         let [child]: [El; 1] = std::mem::take(&mut args.children)
             .try_into()
             .map_err(|_| "Expected one child")?;
-        if args.flag("scrollOrigin") {
-            return Ok(child.on_layout_tx(|window: &mut Window, [_, y, _, _], tx| {
-                window.scroll_origin(y, tx);
-            }));
-        }
         let id = args.string("id").ok_or("Missing hover id")?.to_owned();
         let open = args.number("openDelay").unwrap_or_default() / 1000.;
         let close = args.number("closeDelay").unwrap_or_default() / 1000.;
@@ -159,12 +166,7 @@ fn hover_intent() -> HostNode {
                 window.hover(&id, inside, if inside { open } else { close }, tx);
             }))
     })
-    .props(|p| {
-        matches!(
-            p,
-            "id" | "openDelay" | "closeDelay" | "pressOnDown" | "scrollOrigin"
-        )
-    })
+    .props(|p| matches!(p, "id" | "openDelay" | "closeDelay" | "pressOnDown"))
 }
 
 fn anchored() -> HostNode {
@@ -258,6 +260,9 @@ impl View {
                 Some(layers)
             }))
             .node(motion())
+            .node(virtual_rows())
+            .node(fold())
+            .node(scroll_origin())
             .node(hover_intent())
             .node(anchored())
             .node(window_drag())

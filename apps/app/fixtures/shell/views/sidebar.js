@@ -1,8 +1,10 @@
 const {
   anchored,
   virtualList,
-  hoverIntent,
+  fold,
   motion,
+  scrollOrigin,
+  virtualRows,
   box,
   button,
   iconButton,
@@ -90,7 +92,7 @@ function rowList(model, drawRow) {
     rowVersions: versions,
     renderRow(index) {
       const entry = entries[index];
-      if (entry.spacer) return motion({ fold: true, h: entry.spacer, w: "full" }, []);
+      if (entry.spacer) return fold({ h: entry.spacer, w: "full" }, []);
       if (entry.section) {
         const { key, count, open, gap } = entry;
         const leading = key === "snoozed" || key === "settled" ? icon(key, "icon-weak", 13) : null;
@@ -109,9 +111,8 @@ function rowList(model, drawRow) {
                 () => toggle(key, open),
                 leading,
               );
-        return motion(
+        return fold(
           {
-            fold: true,
             focusReturn: "sidebar-rows",
             keepOnScreen: key === "projects" ? undefined : key,
             enter: "fade spring:0.1",
@@ -147,9 +148,8 @@ function rowList(model, drawRow) {
             ],
           )
         : null;
-      return motion(
+      return fold(
         {
-          fold: true,
           focusReturn: "sidebar-rows",
           keepOnScreen: entry.members ? entry.key : undefined,
           enter: "fade spring:0.1",
@@ -411,7 +411,7 @@ function render(view, snapshot, layout, selection, select, sidebarHeight) {
         scrollY: true,
       },
       [
-        hoverIntent({ id: "sidebar-origin", scrollOrigin: true }, [
+        scrollOrigin([
           col(
             { w: "full", shrink: false, gap: 1 },
             ["Inbox", "Automations", "Machines"].map((name) =>
@@ -433,7 +433,7 @@ function render(view, snapshot, layout, selection, select, sidebarHeight) {
             ),
           ),
         ]),
-        motion({ virtualRows: true, navigate: "adjacentRow" }, [rowList(model, drawRow)]),
+        virtualRows({ navigate: "adjacentRow" }, [rowList(model, drawRow)]),
       ],
     );
   });
