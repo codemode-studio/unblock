@@ -66,7 +66,9 @@ export default Extension.make({
         yield* ExtensionPoint.contribute(Provider.point, {
           descriptor,
           implementation: {
-            adapter: Effect.flatMap(Effect.promise(loadAcp), (acp) => acp.adapterFor(agent)),
+            adapter: Effect.flatMap(Effect.promise(loadAcp), (acp) =>
+              acp.adapterFor(agent, descriptor),
+            ),
           },
         }).pipe(Scope.provide(scope));
         return descriptor;

@@ -22,12 +22,14 @@ import {
   FxProviderCapabilitiesV2,
   makeFxAdapterV2,
 } from "@unblock/provider-fx/server/adapter";
+import { checkFxProviderStatus, readFxDefaultChoice } from "@unblock/provider-fx/server/status";
 import { FxSettings } from "@unblock/provider-fx/settings";
 import {
   KIRO_PROVIDER,
   KiroProviderCapabilitiesV2,
   makeKiroAdapterV2,
 } from "@unblock/provider-kiro/server/adapter";
+import { checkKiroProviderStatus, kiroDefaultModelId } from "@unblock/provider-kiro/server/status";
 import { KiroSettings } from "@unblock/provider-kiro/settings";
 import * as ProviderHost from "@unblock/provider-core/server/ProviderHost";
 import * as ProviderEventLoggers from "@unblock/provider-core/server/ProviderEventLoggers";
@@ -39,10 +41,24 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientError from "effect/http/HttpClientError";
+import { ChildProcessSpawner } from "effect/process";
 
 import type { Agent, Chosen } from "./agents.ts";
 
 export const instanceIdOf = (agent: Agent) => ProviderInstanceId.make(agent.id);
+
+const settingsFor = (agent: Agent): AcpRegistrySettings =>
+  Schema.decodeSync(AcpRegistrySettings)({
+    source: "local",
+    commandPath: agent.program,
+    commandArgs: agent.arguments,
+  });
+
+const kiroSettingsFor = (agent: Agent) =>
+  Schema.decodeSync(KiroSettings)({ enabled: true, binaryPath: agent.program });
+
+const fxSettingsFor = (agent: Agent) =>
+  Schema.decodeSync(FxSettings)({ enabled: true, binaryPath: agent.program });
 
 /** The driver and capabilities an agent runs with: its own when upstream gives it one. */
 const driverOf = (agent: Agent) => {
@@ -52,16 +68,12 @@ const driverOf = (agent: Agent) => {
     case "fx":
       return { driver: FX_DRIVER_KIND, capabilities: FxProviderCapabilitiesV2 };
     default:
-      return { driver: ACP_REGISTRY_PROVIDER, capabilities: AcpProviderCapabilitiesV2 };
+      return {
+        driver: ACP_REGISTRY_PROVIDER,
+        capabilities: AcpProviderCapabilitiesV2,
+      };
   }
 };
-
-const settingsFor = (agent: Agent): AcpRegistrySettings =>
-  Schema.decodeSync(AcpRegistrySettings)({
-    source: "local",
-    commandPath: agent.program,
-    commandArgs: agent.arguments,
-  });
 
 const noRegistry = HttpClient.make((request) =>
   Effect.fail(
@@ -104,8 +116,18 @@ const hostEnvironment = Effect.gen(function* () {
   return environment;
 });
 
+/** Kiro and fx read their sign-in and models from their own commands, as upstream's drivers do. */
 export const probe = (agent: Agent, folder: string) =>
-  check(agent, folder).pipe(Effect.scoped, Effect.provide(catalogOver(probeHost(folder))));
+  Effect.gen(function* () {
+    switch (agent.driver) {
+      case "kiro":
+        return yield* checkKiroProviderStatus(kiroSettingsFor(agent), yield* hostEnvironment);
+      case "fx":
+        return yield* checkFxProviderStatus(fxSettingsFor(agent), yield* hostEnvironment);
+      default:
+        return yield* check(agent, folder);
+    }
+  }).pipe(Effect.scoped, Effect.provide(catalogOver(probeHost(folder))));
 
 const check = Effect.fn("agent-acp.probe")(function* (agent: Agent, cwd: string) {
   const settings = settingsFor(agent);
@@ -158,9 +180,14 @@ export const offDescriptor = (agent: Chosen): Provider.Descriptor => ({
   models: [],
 });
 
+type Checked = Pick<
+  ServerProvider,
+  "installed" | "auth" | "status" | "message" | "version" | "models"
+>;
+
 export const descriptorFor = (
   agent: Chosen,
-  provider: ServerProvider | undefined,
+  provider: Checked | undefined,
 ): Provider.Descriptor => {
   const reason =
     provider === undefined
@@ -189,7 +216,7 @@ export const descriptorFor = (
   };
 };
 
-export const adapterFor = (agent: Agent) =>
+export const adapterFor = (agent: Agent, descriptor: Provider.Descriptor) =>
   Effect.gen(function* () {
     const loggers = yield* ProviderEventLoggers.ProviderEventLoggers;
     const makeNativeLogger = yield* makeAcpNativeLoggerFactory();
@@ -205,13 +232,21 @@ export const adapterFor = (agent: Agent) =>
       case "kiro":
         return yield* makeKiroAdapterV2({
           ...common,
-          settings: Schema.decodeSync(KiroSettings)({ enabled: true, binaryPath: agent.program }),
+          settings: kiroSettingsFor(agent),
+          defaultModel: Effect.succeed(kiroDefaultModelId(descriptor.models ?? [])),
         });
-      case "fx":
+      case "fx": {
+        const settings = fxSettingsFor(agent);
+        const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
         return yield* makeFxAdapterV2({
           ...common,
-          settings: Schema.decodeSync(FxSettings)({ enabled: true, binaryPath: agent.program }),
+          settings,
+          defaultChoice: (cwd) =>
+            readFxDefaultChoice(settings, common.environment, cwd).pipe(
+              Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+            ),
         });
+      }
       default:
         return yield* makeAcpRegistryAdapterV2({ ...common, settings: settingsFor(agent) });
     }

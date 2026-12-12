@@ -363,18 +363,33 @@ describe("ACP agents", () => {
     },
   );
 
-  it("runs Kiro and fx through their own adapters", SLOW, async () => {
-    const result = await run(
-      Effect.gen(function* () {
-        return { kiro: yield* helloOn("kiro"), fx: yield* helloOn("fx") };
-      }),
-    );
+  it(
+    "runs Kiro and fx through their own adapters, with the models their own commands list",
+    SLOW,
+    async () => {
+      const result = await run(
+        Effect.gen(function* () {
+          const models = (id: string) =>
+            Effect.map(listed(id), (agent) => agent?.models?.map((model) => model.slug));
+          return {
+            kiroModels: yield* models("kiro"),
+            fxModels: yield* models("fx"),
+            kiro: yield* helloOn("kiro", "fake-kiro-deep"),
+            fx: yield* helloOn("fx", "default"),
+            kiroModel: acpCalls().filter((line) => line.startsWith("config model=")),
+          };
+        }),
+      );
 
-    expect(result).toEqual({
-      kiro: { status: "completed", answers: ["Fake ACP kiro-cli answered."] },
-      fx: { status: "completed", answers: ["Fake ACP fx answered."] },
-    });
-  });
+      expect(result).toEqual({
+        kiroModels: ["default", "fake-kiro-deep"],
+        fxModels: ["default", "gateway:fake-fx", "gateway:fake-fx-deep"],
+        kiro: { status: "completed", answers: ["Fake ACP kiro-cli answered."] },
+        fx: { status: "completed", answers: ["Fake ACP fx answered."] },
+        kiroModel: ["config model=fake-kiro-deep"],
+      });
+    },
+  );
 
   it("leaves no agent behind once the extension is off", SLOW, async () => {
     const override = NodePath.join(extensions(), "agent-acp");

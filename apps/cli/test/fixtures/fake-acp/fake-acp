@@ -13,12 +13,46 @@ const log = (line) => {
   fs.appendFileSync(path.join(state, "calls.log"), `${line}\n`);
 };
 
-log(`${name} ${process.argv.slice(2).join(" ")}`.trim());
+const args = process.argv.slice(2);
+const invocation = `${name} ${args.join(" ")}`.trim();
+log(invocation);
+
+const kiroModels = {
+  models: [
+    { model_id: "auto", model_name: "Auto" },
+    { model_id: "fake-kiro-deep", model_name: "Fake Kiro Deep" },
+  ],
+  default_model: "auto",
+};
+
+const answer = (code, value) =>
+  process.stdout.write(
+    typeof value === "string" ? `${value}\n` : `${JSON.stringify(value)}\n`,
+    () => process.exit(code),
+  );
+
+const CLI = {
+  "kiro-cli --version": () => answer(0, "kiro-cli 1.2.3"),
+  "kiro-cli whoami --format json": () =>
+    flag("signed-out")
+      ? answer(1, { account: null })
+      : answer(0, { accountType: "BuilderId", email: "fake@example.invalid" }),
+  "kiro-cli chat --list-models --format json": () => answer(0, kiroModels),
+  "fx --version": () => answer(0, "fx 1.2.3"),
+  "fx status --json": () =>
+    flag("signed-out") || (process.env.FX_PROVIDER ?? "gateway") !== "gateway"
+      ? answer(0, { auth: "missing" })
+      : answer(0, { auth: "fake-login", model: "fake-fx" }),
+  "fx models --json": () => answer(0, { ids: ["fake-fx", "fake-fx-deep"] }),
+};
 
 if (flag("broken")) {
   process.stderr.write(`${name} is broken\n`);
   process.exit(1);
 }
+
+const cli = CLI[invocation];
+if (cli !== undefined) cli();
 
 const send = (message) => process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
 const update = (sessionId, body) =>
@@ -210,6 +244,7 @@ const handle = (message) => {
       send({ id, result: {} });
       return;
     case "session/set_model":
+      log(`model ${params.modelId}`);
       send({ id, result: {} });
       return;
     case "session/prompt":
@@ -224,6 +259,8 @@ const handle = (message) => {
   }
 };
 
-readline.createInterface({ input: process.stdin }).on("line", (line) => {
-  if (line.trim() !== "") handle(JSON.parse(line));
-});
+if (cli === undefined) {
+  readline.createInterface({ input: process.stdin }).on("line", (line) => {
+    if (line.trim() !== "") handle(JSON.parse(line));
+  });
+}
