@@ -331,7 +331,8 @@
     {
       "upstream": "apps/server/src/orchestration-v2/Adapters/ClaudeAgentSdkQueryRunner.test.ts",
       "local": "src/orchestration-v2/Adapters/ClaudeAgentSdkQueryRunner.test.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282",
+      "patch": "The detached-job case runs Node as its job, not sleep: macOS 27 hides the environment of Apple's own signed programs from ps -E, so the CLI's marker can only be found on a program like the dev servers agents actually leave running."
     },
     {
       "upstream": "apps/server/src/orchestration-v2/Adapters/ClaudeTaskOutputTail.test.ts",
