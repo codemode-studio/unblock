@@ -61,6 +61,11 @@ fn hover_intent() -> HostNode {
         let [child]: [El; 1] = std::mem::take(&mut args.children)
             .try_into()
             .map_err(|_| "Expected one child")?;
+        if args.flag("scrollOrigin") {
+            return Ok(child.on_layout_tx(|window: &mut Window, [_, y, _, _], tx| {
+                window.scroll_origin(y, tx);
+            }));
+        }
         let id = args.string("id").ok_or("Missing hover id")?.to_owned();
         let open = args.number("openDelay").unwrap_or_default() / 1000.;
         let close = args.number("closeDelay").unwrap_or_default() / 1000.;
@@ -69,13 +74,22 @@ fn hover_intent() -> HostNode {
         } else {
             child
         };
-        Ok(
-            child.on_hover_change(move |window: &mut Window, inside, tx| {
+        Ok(child
+            .on_wheel(|window: &mut Window, _, tx| {
+                window.scrolling(tx);
+                tx.release_wheel_owner();
+                true
+            })
+            .on_hover_change(move |window: &mut Window, inside, tx| {
                 window.hover(&id, inside, if inside { open } else { close }, tx);
-            }),
+            }))
+    })
+    .props(|p| {
+        matches!(
+            p,
+            "id" | "openDelay" | "closeDelay" | "pressOnDown" | "scrollOrigin"
         )
     })
-    .props(|p| matches!(p, "id" | "openDelay" | "closeDelay" | "pressOnDown"))
 }
 
 fn anchored() -> HostNode {

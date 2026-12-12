@@ -1,6 +1,7 @@
 const {
   anchored,
   virtualList,
+  hoverIntent,
   motion,
   box,
   button,
@@ -335,26 +336,28 @@ function render(view, snapshot, layout, selection, select) {
         scrollY: true,
       },
       [
-        col(
-          { w: "full", shrink: false, gap: 1 },
-          ["Inbox", "Automations", "Machines"].map((name) =>
-            item(
-              name,
-              name,
-              selection === name,
-              () => select(name),
-              [
-                lead(icon(name.toLowerCase())),
-                label(name, "body", {
-                  grow: 1,
-                  color: selection === name ? "text-strong" : "text-weak",
-                }),
-                name === "Inbox" ? badge(3) : null,
-              ],
-              { height: 30, top: 0 },
+        hoverIntent({ id: "sidebar-origin", scrollOrigin: true }, [
+          col(
+            { w: "full", shrink: false, gap: 1 },
+            ["Inbox", "Automations", "Machines"].map((name) =>
+              item(
+                name,
+                name,
+                selection === name,
+                () => select(name),
+                [
+                  lead(icon(name.toLowerCase())),
+                  label(name, "body", {
+                    grow: 1,
+                    color: selection === name ? "text-strong" : "text-weak",
+                  }),
+                  name === "Inbox" ? badge(3) : null,
+                ],
+                { height: 30, top: 0 },
+              ),
             ),
           ),
-        ),
+        ]),
         shelf("pinned"),
         ...main,
         box({ grow: 1 }),

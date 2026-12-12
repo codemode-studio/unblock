@@ -361,6 +361,7 @@ module.exports = {
   iconButton,
   virtualList: ui.virtualList,
   motion: ui.motion,
+  hoverIntent: ui.hoverIntent,
   row: ui.row,
   col: ui.col,
   box: ui.box,

@@ -14,16 +14,47 @@ struct Hover {
     target: Option<String>,
     shown: Option<String>,
     due: Option<f64>,
-    version: u64,
+    open_delay: f64,
+    origin: Option<f32>,
 }
 
 impl Window {
+    pub(crate) fn scroll_origin(&mut self, y: f32, tx: &mut rune::Tx) {
+        if self
+            .hover
+            .origin
+            .replace(y)
+            .is_none_or(|previous| previous == y)
+        {
+            return tx.live_only();
+        }
+        self.scrolling(tx);
+    }
+
+    pub(crate) fn scrolling(&mut self, tx: &mut rune::Tx) {
+        if self.hover.shown.take().is_some() {
+            tx.instant();
+        } else {
+            tx.live_only();
+        }
+        self.hover.due = self
+            .hover
+            .target
+            .as_ref()
+            .map(|_| tx.clock() + self.hover.open_delay);
+        if let Some(due) = self.hover.due {
+            tx.wake_at(due);
+        }
+    }
+
     pub(crate) fn hover(&mut self, id: &str, inside: bool, delay: f64, tx: &mut rune::Tx) {
         if !inside && self.hover.target.as_deref() != Some(id) {
             return tx.live_only();
         }
         self.hover.target = inside.then(|| id.to_owned());
-        self.hover.version = self.shell.script.version();
+        if inside {
+            self.hover.open_delay = delay;
+        }
         if inside && self.hover.shown.is_some() {
             self.hover.shown = self.hover.target.clone();
             self.hover.due = None;
@@ -142,12 +173,15 @@ fn view(state: &Window, cx: &mut Cx<Window>) -> El {
         .h_full()
         .child(window)
         .instant_changes();
-    if state.hover.version == state.shell.script.version()
-        && let Some(id) = &state.hover.shown
-    {
+    if let Some(id) = &state.hover.shown {
         root = root.child(memo(
             "overlay",
-            (id, reduced, state.rows.script.version()),
+            (
+                id,
+                reduced,
+                state.shell.script.version(),
+                state.rows.script.version(),
+            ),
             || {
                 state
                     .shell
@@ -173,9 +207,6 @@ pub fn spec() -> AppSpec<Window> {
     spec.families = (&fonts["sans"], &fonts["mono"]);
     spec.min_size = Some((820., 480.));
     spec.poll = Some(|s, t, tx| {
-        if s.hover.version != s.shell.script.version() {
-            s.hover = Hover::default();
-        }
         let due = s.hover.due.is_some_and(|due| t >= due);
         if due {
             s.hover.shown = s.hover.target.clone();
@@ -405,6 +436,24 @@ mod tests {
                 prop_assert!(list.find("thread-000").is_some());
                 prop_assert!(list.find("thread-119").is_none(), "built offscreen threads");
                 list.set_wheel_glide(false);
+                let (x, y) = list.find("thread-003").unwrap();
+                list.pointer_move(x, y);
+                list.frame(0.016);
+                list.frame(0.4);
+                prop_assert!(list.find("preview-thread-003").is_some());
+                for _ in 0..4 {
+                    list.wheel_event(rune::WheelEvent::new(0., -34.).at(x, y));
+                    list.frame(0.016);
+                    prop_assert!(
+                        list.state.hover.shown.is_none(),
+                        "preview followed a wheel scroll"
+                    );
+                }
+                list.frame(0.016);
+                list.frame(0.3);
+                prop_assert!(list.state.hover.shown.is_none());
+                list.frame(0.1);
+                prop_assert!(list.find("preview-thread-007").is_some());
                 list.wheel(140., 400., -6000.);
                 list.frame(0.016);
                 prop_assert!(list.find("thread-119").is_some(), "last thread unreachable");
@@ -578,7 +627,8 @@ mod tests {
         assert!(next_y + next_height <= window_height);
         assert!(rt.find("selected-thread-001").is_some());
         rt.click("thread-007");
-        assert!(rt.find("preview-thread-007").is_none());
+        rt.frame(0.5);
+        assert!(rt.find("preview-thread-007").is_some());
         assert!(rt.find("selected-thread-007").is_some());
     }
 
