@@ -803,7 +803,8 @@ export const register = Effect.fnUntraced(function* (
                 `send:${digest(threadId, input.messageId, JSON.stringify([input.text, input.mode ?? "auto", input.modelSelection ?? null, ...(input.attachments ?? [])]))}`,
               ),
             };
-      if (input.messageId !== undefined && !(yield* threads.hasReceipt(commandId))) {
+      const resent = input.messageId !== undefined && (yield* threads.hasReceipt(commandId));
+      if (input.messageId !== undefined && !resent) {
         const { messages } = yield* threads
           .getThreadRecords(threadId, ["messages"], { messageIds: [messageId] })
           .pipe(Effect.mapError(failure));
@@ -827,7 +828,7 @@ export const register = Effect.fnUntraced(function* (
         ...provenance(caller),
       };
       const sent = yield* (
-        input.attachments === undefined || input.attachments.length === 0
+        resent || input.attachments === undefined || input.attachments.length === 0
           ? threads.sendToThread(sending)
           : uploads.send(ownerOf(caller), input.attachments, sending)
       ).pipe(Effect.mapError(failure));

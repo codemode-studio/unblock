@@ -14,6 +14,15 @@ let kernel: Awaited<ReturnType<typeof start>>;
 
 beforeAll(async () => {
   kernel = await start("attachments-");
+  NodeFS.mkdirSync(attachmentsDir(), { recursive: true });
+  NodeFS.writeFileSync(
+    NodePath.join(attachmentsDir(), `pending-${NodeCrypto.randomUUID()}.txt`),
+    "left by an earlier run\n",
+  );
+  NodeFS.writeFileSync(
+    NodePath.join(attachmentsDir(), `pending-${NodeCrypto.randomUUID()}.bin.part`),
+    "",
+  );
 });
 
 afterAll(async () => {
@@ -51,7 +60,6 @@ const upload = (name: string, mimeType: string, bytes: Buffer) =>
 
 const attachmentsDir = () =>
   NodePath.join(kernel.home, "spaces", "default", "data", "threads", "userdata", "attachments");
-
 /** Resolves once nothing in the attachments folder starts with `prefix`, as the folder reports changes. */
 const goneFrom = (folder: string, prefix: string) =>
   new Promise<void>((resolve, reject) => {
@@ -117,14 +125,14 @@ describe("attachments on threads.send", () => {
             afterSequence: sent.sequence,
             timeoutSeconds: 60,
           });
-          const stored = NodeFS.readdirSync(attachmentsDir()).filter(
-            (name) => !name.startsWith("pending-"),
-          );
+          const all = NodeFS.readdirSync(attachmentsDir());
+          const stored = all.filter((name) => !name.startsWith("pending-"));
+          const pending = all.filter((name) => name.startsWith("pending-"));
           yield* invoke("threads.delete", { threadId });
-          return { threadId, picture, file, turn, stored };
+          return { threadId, picture, file, turn, stored, pending };
         }),
       );
-      const { threadId, picture, file, turn, stored } = result as {
+      const { threadId, picture, file, turn, stored, pending } = result as {
         threadId: string;
         picture: { attachment: Attachment };
         file: { attachment: Attachment };
@@ -137,6 +145,7 @@ describe("attachments on threads.send", () => {
           }>;
         };
         stored: ReadonlyArray<string>;
+        pending: ReadonlyArray<string>;
       };
       expect(picture.attachment).toMatchObject({
         type: "image",
@@ -165,6 +174,7 @@ describe("attachments on threads.send", () => {
         },
       ]);
       expect(stored).toHaveLength(2);
+      expect(pending).toEqual([]);
       const segment = `${threadId.toLowerCase().replace(/[^a-z0-9_-]+/g, "-")}-`;
       expect(stored.every((name) => name.startsWith(segment))).toBe(true);
       await goneFrom(attachmentsDir(), segment);
@@ -238,4 +248,26 @@ describe("attachments on threads.send", () => {
       expect(result.byAgent).toContain("There is no upload");
     },
   );
+
+  it("stops counting uploads against the sender once they are sent", SLOW, async () => {
+    const result = await kernel.run(
+      Effect.gen(function* () {
+        const { threadId } = yield* createThread("fsearch");
+        const uploaded: Array<string> = [];
+        for (;;) {
+          const bytes = Buffer.from(`${uploaded.length}\n`);
+          const next = yield* Effect.result(upload(`${uploaded.length}.txt`, "text/plain", bytes));
+          if (next._tag === "Failure") break;
+          uploaded.push(next.success.attachment.id);
+        }
+        const message = { threadId, text: "x", attachments: uploaded, messageId: "caps" };
+        const sent = yield* invoke<{ messageId: string }>("threads.send", message);
+        const resent = yield* invoke<{ messageId: string }>("threads.send", message);
+        const next = yield* upload("next.txt", "text/plain", Buffer.from("next\n"));
+        return { sent, resent, next };
+      }),
+    );
+    expect(result.next.attachment.name).toBe("next.txt");
+    expect(result.resent.messageId).toBe(result.sent.messageId);
+  });
 });

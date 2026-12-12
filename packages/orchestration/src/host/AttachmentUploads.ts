@@ -138,6 +138,14 @@ export const make = Effect.gen(function* () {
   const uploads = new Map<string, Upload>();
 
   const forget = (attachmentId: string) => uploads.delete(attachmentId);
+  const earlierRuns = yield* Effect.cached(
+    Effect.sync(() =>
+      sweepStalePendingAttachments({
+        attachmentsDir: config.attachmentsDir,
+        nowMs: Number.POSITIVE_INFINITY,
+      }),
+    ),
+  );
   const sweep = Effect.sync(() => {
     sweepStalePendingAttachments({ attachmentsDir: config.attachmentsDir, nowMs: Date.now() });
     for (const [attachmentId, upload] of uploads) {
@@ -171,6 +179,7 @@ export const make = Effect.gen(function* () {
       if (input.attachmentId !== undefined) {
         return stateOf(input.attachmentId, yield* owned(input.owner, input.attachmentId));
       }
+      yield* earlierRuns;
       yield* sweep;
       const image = isProviderSendTurnSupportedImageMimeType(input.mimeType);
       const most = image ? PROVIDER_SEND_TURN_MAX_IMAGE_BYTES : PROVIDER_SEND_TURN_MAX_FILE_BYTES;
@@ -278,6 +287,21 @@ export const make = Effect.gen(function* () {
       return upload.attachment;
     });
 
+  const dropSent = (attachmentIds: ReadonlyArray<string>) =>
+    Effect.forEach(
+      attachmentIds,
+      (attachmentId) => {
+        const upload = uploads.get(attachmentId);
+        forget(attachmentId);
+        return upload === undefined
+          ? Effect.void
+          : Effect.promise(() =>
+              NodeFS.promises.rm(upload.path, { force: true }).catch(() => undefined),
+            );
+      },
+      { discard: true },
+    );
+
   const send: AttachmentUploads["Service"]["send"] = (owner, attachmentIds, input) =>
     Effect.gen(function* () {
       const attachments = yield* Effect.forEach(attachmentIds, (attachmentId) =>
@@ -311,7 +335,9 @@ export const make = Effect.gen(function* () {
               return path === null ? [] : [path, `${path}.txt`];
             }),
           );
-          return release(claimed.claimedPaths.filter((path) => !kept.has(path)));
+          return release(claimed.claimedPaths.filter((path) => !kept.has(path))).pipe(
+            Effect.andThen(dropSent(attachmentIds)),
+          );
         }),
         Effect.tapError((error) =>
           dispatchWasNotAccepted(error) ? release(claimed.claimedPaths) : Effect.void,

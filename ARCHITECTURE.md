@@ -2783,8 +2783,10 @@ T3 Code unless noted.
 **Attachments**
 
 - A file added to a message is uploaded to the machine first, up to 10 MiB
-  per image and 50 MiB per file, and kept with the thread. An upload nobody
-  sent is removed after a day.
+  per image and 50 MiB per file, and kept with the thread. Sending drops the
+  upload, so it no longer counts against the sender's 100 uploads and 512 MiB
+  waiting. An upload nobody sent is removed after a day, and one an earlier
+  run of the kernel left the first time uploads are used after a start.
 
 ### Search and the palette
 
