@@ -1137,8 +1137,15 @@ const settledOverride = (id: ThreadId) =>
     return (yield* orchestrator.getThreadProjection(id)).thread.settledOverride;
   });
 
+/**
+ * Moves the clock a day and a minute on, letting each sweep the clock wakes finish before the
+ * next step: a sweep reads the time before its real I/O, which the clock does not wait for.
+ */
 const idleFor = Effect.gen(function* () {
+  const settlement = yield* ThreadSettlementService.ThreadSettlementServiceV2;
+  yield* settlement.drain;
   yield* TestClock.adjust("1 day");
+  yield* settlement.drain;
   yield* TestClock.adjust("1 minute");
 });
 
