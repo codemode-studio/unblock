@@ -578,6 +578,25 @@ describe("work from a link", () => {
             visit: yield* refused("threads.visit", { threadId: other }),
             markUnread: yield* refused("threads.markUnread", { threadId: other }),
             delete: yield* refused("threads.delete", { threadId: other }),
+            editQueued: yield* refused("threads.editQueued", {
+              threadId: other,
+              runId: "run:other",
+              text: "Mine now",
+            }),
+            moveQueued: yield* refused("threads.moveQueued", {
+              threadId: other,
+              runId: "run:other",
+              beforeRunId: null,
+            }),
+            cancelQueued: yield* refused("threads.cancelQueued", {
+              threadId: other,
+              runId: "run:other",
+            }),
+            startQueued: yield* refused("threads.startQueued", { threadId: other }),
+            steerQueued: yield* refused("threads.steerQueued", {
+              threadId: other,
+              runId: "run:other",
+            }),
           };
 
           const listed = yield* a.call<{ threads: ReadonlyArray<{ threadId: string }> }>(
@@ -747,6 +766,11 @@ describe("work from a link", () => {
           visit: "threads.visit is not available to agents.",
           markUnread: "threads.markUnread is not available to agents.",
           delete: needsAuto("threads.delete"),
+          editQueued: fence(other),
+          moveQueued: fence(other),
+          cancelQueued: fence(other),
+          startQueued: fence(other),
+          steerQueued: fence(other),
         },
         ownDestructive: {
           respond: needsAuto("threads.respond"),
@@ -1287,7 +1311,7 @@ describe("work from a link", () => {
   );
 
   it(
-    "refuses a ninth thread with a run in progress from one link, to create and to send, even at full access",
+    "refuses a ninth thread with a run in progress from one link, to create, to send and to start a held queue, even at full access",
     SLOW,
     async () => {
       const result = await run(
@@ -1298,32 +1322,44 @@ describe("work from a link", () => {
             modelSelection: scripted,
             accessMode: "full-access",
           });
+          const send = (threadId: string | undefined, mode?: string) =>
+            link.call<{ runId: string }>("threads.send", {
+              threadId,
+              text: "Work",
+              ...(mode === undefined ? {} : { mode }),
+            });
           const threads = yield* Effect.forEach(Array.from({ length: 9 }), () =>
             Effect.map(create, ({ threadId }) => threadId),
           );
-          yield* Effect.forEach(threads.slice(0, 8), (threadId) =>
-            link.call("threads.send", { threadId, text: "Work" }),
-          );
+          const [held, ...running] = threads.slice(0, 8);
+          const heldRun = yield* send(held);
+          yield* Effect.forEach(running, (threadId) => send(threadId));
           const ninthCreate = yield* why(create);
-          const ninthSend = yield* why(
-            link.call("threads.send", { threadId: threads[8], text: "Work" }),
-          );
+          const ninthSend = yield* why(send(threads[8]));
           const turns = yield* Effect.forEach(threads.slice(0, 8), () => nextTurn);
-          yield* Effect.forEach(turns, (turn) => complete(turn.turn));
-          yield* Effect.forEach(threads.slice(0, 8), (threadId) =>
+
+          yield* send(held, "queue");
+          yield* link.call("threads.interrupt", { threadId: held, holdQueue: true });
+          yield* invoke("threads.wait", { threadId: held, timeoutSeconds: 60 });
+          yield* send(threads[8]);
+          turns.push(yield* nextTurn);
+          const heldStart = yield* why(link.call("threads.startQueued", { threadId: held }));
+
+          yield* Effect.forEach(
+            turns.filter((turn) => turn.runId !== heldRun.runId),
+            (turn) => complete(turn.turn),
+          );
+          yield* Effect.forEach([...running, threads[8]], (threadId) =>
             invoke("threads.wait", { threadId, timeoutSeconds: 60 }),
           );
-          const afterwards = yield* link.call<{ status: string }>("threads.send", {
-            threadId: threads[8],
-            text: "Work",
-          });
+          yield* link.call("threads.startQueued", { threadId: held });
           yield* complete((yield* nextTurn).turn);
-          return { ninthCreate, ninthSend, afterwards: afterwards.status !== undefined };
+          return { ninthCreate, ninthSend, heldStart };
         }),
       );
       const busy =
         "8 threads started through bot-box-busy's link are running on the machine this ran on, so nothing was started. Wait for one to finish.";
-      expect(result).toEqual({ ninthCreate: busy, ninthSend: busy, afterwards: true });
+      expect(result).toEqual({ ninthCreate: busy, ninthSend: busy, heldStart: busy });
     },
   );
 

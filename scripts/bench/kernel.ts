@@ -627,7 +627,32 @@ export const runOnKernel = async (context: Context) => {
               const list: number[] = [];
               const read: number[] = [];
               const history: number[] = [];
-              const bytes = { sidebar: 0, resume: 0, list: 0, read: 0, history: 0 };
+              const search: number[] = [];
+              const find: number[] = [];
+              const bytes = {
+                sidebar: 0,
+                resume: 0,
+                list: 0,
+                read: 0,
+                history: 0,
+                search: 0,
+                find: 0,
+              };
+              const searched = (
+                id: string,
+                input: object,
+                into: number[],
+                key: "search" | "find",
+              ) =>
+                elapsed(askRaw(id, input)).pipe(
+                  Effect.tap((done) =>
+                    Effect.sync(() => {
+                      into.push(done.ms);
+                      bytes[key] = bytesOf(done.value);
+                    }),
+                  ),
+                  Effect.catchTag("CommandNotFound", () => Effect.void),
+                );
               for (let n = 0; n < sizes.fleetReads; n++) {
                 const snapshot = yield* elapsed(
                   client["stream.subscribe"]({ id: "threads.sidebar", input: {} }).pipe(
@@ -655,6 +680,13 @@ export const runOnKernel = async (context: Context) => {
                 const paged = yield* elapsed(askRaw("threads.history", { threadId: longThread }));
                 history.push(paged.ms);
                 bytes.history = bytesOf(paged.value);
+                yield* searched("threads.search", { query: "Question 42" }, search, "search");
+                yield* searched(
+                  "threads.find",
+                  { threadId: longThread, query: "Question 42" },
+                  find,
+                  "find",
+                );
               }
               return {
                 "fleet.setupMs": setup.ms,
@@ -668,6 +700,12 @@ export const runOnKernel = async (context: Context) => {
                 "fleet.readBytes": bytes.read,
                 "fleet.historyMs": median(history),
                 "fleet.historyBytes": bytes.history,
+                ...(search.length === 0
+                  ? {}
+                  : { "fleet.searchMs": median(search), "fleet.searchBytes": bytes.search }),
+                ...(find.length === 0
+                  ? {}
+                  : { "fleet.findMs": median(find), "fleet.findBytes": bytes.find }),
               };
             }),
           ),

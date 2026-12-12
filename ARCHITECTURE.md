@@ -1351,8 +1351,16 @@ from the first:
   the provider can be steered, and queues otherwise. The user can also choose
   queue, steer or restart. `threads.send` does the same with its `mode`.
 - Queued messages can be edited, reordered, cancelled, started now or turned
-  into a steer.
-- `run.interrupt` stops the active run; `threads.interrupt` reaches it.
+  into a steer: `threads.queue` reads them in the order they will be sent and
+  whether the queue is paused, and `threads.editQueued`, `moveQueued`,
+  `cancelQueued`, `startQueued` and `steerQueued` dispatch upstream's
+  `queued-run.*`, `queue.resume` and `queued-message.promote-to-steer`. They
+  take what `threads.send` takes, refuse a moved or settled thread, and a
+  thread's own agent may reorder its queue and steer itself with a queued
+  message but not edit, cancel, start or resume it: those are the person's
+  words and the person's stop.
+- `run.interrupt` stops the active run; `threads.interrupt` reaches it, and
+  with `holdQueue` pauses the queue as the app's Stop does.
 - Access mode (ask, accept edits, approve for me, full access) belongs to the
   thread, not to a message, and so does the model. `threads.setModel` and
   `threads.setAccessMode` dispatch upstream's `thread.model-selection.set` and
@@ -2715,7 +2723,13 @@ T3 Code unless noted.
 - **Threads** are found by title, branch, pull request and project, and by the
   text of finished messages through a full-text index in each machine's
   database. The app asks every connected machine and merges the answers. The
-  same search is a command, so agents have it.
+  same search is a command, so agents have it: `threads.search` runs upstream's
+  `ThreadSearch`, which ranks titles, branches and projects from a few fields
+  of each thread without decoding it and reads message hits from the index,
+  at most 50 a query, each saying what matched with an excerpt. Pull requests
+  join once code hosts exist. `threads.find` finds text inside one thread
+  through the ported `ThreadFind` and gives each hit's timeline position and a
+  `threads.history` cursor whose page ends with it.
 - **Files in a project** are found through an index of its paths that skips
   ignored files and follows changes on disk, and file contents through a
   bounded search.

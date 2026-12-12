@@ -48,10 +48,13 @@ const CEILINGS = {
   "threads.history page": { bytes: 165_000 },
   "big tool output in the lists": { bytes: 120 },
   "big tool output on the thread": { items: 28, bytes: 36_000 },
-  "agent's MCP tools": { bytes: 32_400, tools: 57 },
+  "agent's MCP tools": { bytes: 34_600, tools: 65 },
   "kernel.hello": { bytes: 300 },
-  "command.list": { bytes: 25_800 },
-  "command.list with input schemas": { bytes: 44_700 },
+  "command.list": { bytes: 27_200 },
+  "command.list with input schemas": { bytes: 48_400 },
+  "threads.search of a common word": { bytes: 9_000 },
+  "threads.queue of long messages": { bytes: 45_000 },
+  "threads.queue of one long message": { bytes: 16_500 },
 } satisfies Record<string, Measured>;
 
 type Scenario = keyof typeof CEILINGS;
@@ -435,6 +438,40 @@ describe("what the kernel sends stays within its budget", () => {
       expect(result).toEqual([]);
     },
   );
+
+  it("answers a search and a queue read within a bound however much matches", SLOW, async () => {
+    const result = await run(
+      Effect.gen(function* () {
+        for (let n = 0; n < 60; n++) yield* createIn("search", `Bounded search ${n}`);
+        const found = yield* invokeRaw("threads.search", { query: "Bounded search", limit: 50 });
+        const threadId = yield* createIn("queue", "Queue");
+        yield* invoke("threads.send", { threadId, text: "Go on." }, Sent);
+        yield* invoke("scripted.next-turn", {}, NextTurn);
+        for (let n = 0; n < 25; n++) {
+          yield* invoke(
+            "threads.send",
+            { threadId, text: `${n} ${"x".repeat(3_000)}`, mode: "queue" },
+            Sent,
+          );
+        }
+        const queued = yield* invokeRaw("threads.queue", { threadId });
+        const { runId } = yield* invoke(
+          "threads.send",
+          { threadId, text: "x".repeat(20_000), mode: "queue" },
+          Sent,
+        );
+        const one = yield* invokeRaw("threads.queue", { threadId, runId });
+        yield* invoke("threads.interrupt", { threadId, holdQueue: true }, Schema.Unknown);
+        yield* invoke("threads.wait", { threadId, timeoutSeconds: 60 }, Schema.Unknown);
+        return [
+          ...violations("threads.search of a common word", { bytes: bytesOf(found) }),
+          ...violations("threads.queue of long messages", { bytes: bytesOf(queued) }),
+          ...violations("threads.queue of one long message", { bytes: bytesOf(one) }),
+        ];
+      }),
+    );
+    expect(result).toEqual([]);
+  });
 
   it("reads a long thread within a bound that does not grow with its turns", SLOW, async () => {
     const result = await run(

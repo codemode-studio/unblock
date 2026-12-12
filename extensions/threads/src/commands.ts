@@ -84,7 +84,7 @@ export const AgentModelSelection = Schema.Struct({
   options: Schema.optional(Schema.NullOr(ProviderOptionSelections)),
 }).pipe(Schema.decodeTo(ModelSelection, SchemaTransformation.passthrough({ strict: false })));
 
-const OwnThreadId = Schema.optional(
+export const OwnThreadId = Schema.optional(
   ThreadId.annotate({ description: "Omit threadId for this thread." }),
 );
 
@@ -235,7 +235,7 @@ const Send = Command.make("threads.send", {
 const Interrupt = Command.make("threads.interrupt", {
   title: "Stop a run",
   description:
-    "Stops a thread's running run, or the run runId names. When nothing is running it does nothing and says no_active_run. Omit threadId for this thread.",
+    "Stops a thread's running run, or the run runId names. When nothing is running it does nothing and says no_active_run. With holdQueue the queued messages wait instead of starting, until threads.startQueued. Omit threadId for this thread.",
   access: "write",
   expose: ["palette", "cli", "agent"],
   acceptsLinks: true,
@@ -243,6 +243,7 @@ const Interrupt = Command.make("threads.interrupt", {
     threadId: OwnThreadId,
     runId: Schema.optional(RunId),
     reason: RunInterrupt.reason,
+    holdQueue: Schema.optional(Schema.Boolean),
   }),
   output: OrchestratorMcpThreadInterruptResult,
 });
@@ -446,7 +447,7 @@ const ownThread = (caller: Caller, threadId: ThreadId) =>
       );
 
 /** The thread a call names, or the caller's own thread when it names none. */
-const threadOf = (caller: Caller, threadId: ThreadId | undefined) =>
+export const threadOf = (caller: Caller, threadId: ThreadId | undefined) =>
   threadId !== undefined
     ? Effect.succeed(threadId)
     : caller.thread !== undefined
@@ -833,6 +834,29 @@ export const register = Effect.fnUntraced(function* (
       const threadId = yield* threadOf(caller, input.threadId);
       yield* ownThread(caller, threadId);
       const thread = yield* changeable(caller, threadId);
+      if (input.holdQueue === true) {
+        const { runs } = yield* threads
+          .getProjectThreadRecords({ projectId: thread.projectId, threadId }, ["runs"], {
+            runStatuses: ThreadManagementService.ACTIVE_RUN_STATUSES,
+          })
+          .pipe(Effect.mapError(failure));
+        const active = runs.find(
+          (run) =>
+            ThreadManagementService.isActiveRun(run) &&
+            (input.runId === undefined || run.id === input.runId),
+        );
+        if (active === undefined)
+          return { threadId, runId: null, status: "no_active_run" } as const;
+        yield* dispatch({
+          type: "run.interrupt",
+          commandId: CommandId.make(newId("command")),
+          threadId,
+          runId: active.id,
+          holdQueue: true,
+          ...(input.reason === undefined ? {} : { reason: input.reason }),
+        });
+        return { threadId, runId: active.id, status: "interrupt_requested" } as const;
+      }
       const result = yield* threads
         .interruptThread({
           projectId: thread.projectId,
