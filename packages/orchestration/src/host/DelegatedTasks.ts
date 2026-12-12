@@ -862,22 +862,7 @@ export const make = Effect.gen(function* () {
     return { taskId, status: "cancel_requested" } satisfies CancelResult;
   });
 
-  /** The tasks a thread delegated, newest first, at most `limit`, and how many there are. */
-  const tasksOf = (parentThreadId: ThreadId, limit: number) =>
-    threads.getThreadRecords(parentThreadId, ["subagents"]).pipe(
-      Effect.map(({ subagents }) => {
-        const owned = subagents
-          .filter((task) => task.origin === "app_owned" && task.childThreadId !== null)
-          .toSorted(
-            (left, right) =>
-              DateTime.toEpochMillis(right.updatedAt) - DateTime.toEpochMillis(left.updatedAt),
-          );
-        return { tasks: owned.slice(0, limit), total: owned.length };
-      }),
-      Effect.mapError(unreadable(parentThreadId)),
-    );
-
-  return { delegate, requested, replay, read, cancel, tasksOf };
+  return { delegate, requested, replay, read, cancel };
 });
 
 export type DelegatedTasks = Effect.Success<typeof make>;

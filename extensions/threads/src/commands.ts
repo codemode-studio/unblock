@@ -43,6 +43,7 @@ import { deriveThreadTitleSeed } from "@unblock/orchestration-client-runtime/ope
 import * as AttachmentUploads from "@unblock/orchestration/host/AttachmentUploads";
 import * as CheckpointDiffQuery from "@unblock/orchestration/checkpointing/CheckpointDiffQuery";
 import type * as ThreadMoves from "@unblock/orchestration/host/ThreadMoves";
+import * as TaskList from "@unblock/orchestration/host/taskList";
 import { listThreadPage } from "@unblock/orchestration/host/threadListPage";
 import * as ThreadWorkspaces from "@unblock/orchestration/host/ThreadWorkspaces";
 import * as ProjectionStore from "@unblock/orchestration/orchestration-v2/ProjectionStore";
@@ -53,7 +54,6 @@ import { userFacingDispatchErrorMessage } from "@unblock/orchestration/orchestra
 import * as GitVcsDriver from "@unblock/orchestration/vcs/GitVcsDriver";
 import { Command } from "@unblock/sdk";
 import * as Clock from "effect/Clock";
-import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -1098,26 +1098,15 @@ export const register = Effect.fnUntraced(function* (
       }
       const runLimit = input.runLimit ?? ThreadRead.DEFAULT_RUN_LIMIT;
       const target = { projectId: shell.projectId, threadId };
-      const [records, runCount, { subagents }] = yield* Effect.all([
+      const [records, runCount, tasks] = yield* Effect.all([
         threads.getProjectThreadRecords(target, ["runs", "runtimeRequests"], {
           latestRunLimit: runLimit,
           runStatuses: ThreadManagementService.ACTIVE_RUN_STATUSES,
           runtimeRequestStatuses: ["pending"],
         }),
         threads.getRunCount(threadId),
-        threads.getProjectThreadRecords(target, ["subagents"]),
+        TaskList.ofThread(threadId, ThreadRead.THREAD_TASKS_SHOWN),
       ]).pipe(Effect.mapError(failure));
-      const delegated = subagents
-        .flatMap((task) =>
-          task.origin === "app_owned" && task.childThreadId !== null
-            ? [{ task, childThreadId: task.childThreadId }]
-            : [],
-        )
-        .toSorted(
-          (left, right) =>
-            DateTime.toEpochMillis(right.task.updatedAt) -
-            DateTime.toEpochMillis(left.task.updatedAt),
-        );
       const { providerTurns } = yield* threads
         .getProjectThreadRecords(target, ["providerTurns"], {
           providerTurnAttemptIds: records.runs.flatMap((run) => run.activeAttemptId ?? []),
@@ -1162,17 +1151,7 @@ export const register = Effect.fnUntraced(function* (
           pendingRequestIds: records.runtimeRequests
             .filter((request) => request.status === "pending")
             .map((request) => request.id),
-          tasks: {
-            shown: delegated
-              .slice(0, ThreadRead.THREAD_TASKS_SHOWN)
-              .map(({ task, childThreadId }) => ({
-                taskId: task.id,
-                childThreadId,
-                title: task.title,
-                status: task.status,
-              })),
-            total: delegated.length,
-          },
+          tasks,
         }),
         recentRuns: records.runs
           .toSorted((left, right) => right.ordinal - left.ordinal)
