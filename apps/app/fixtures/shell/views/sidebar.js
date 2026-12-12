@@ -25,6 +25,8 @@ const {
 } = require("./view");
 
 const groupInset = 4;
+const navigationHeight = 3 * 30 + 2;
+const navigationGap = 12;
 const fixtureNow = Date.parse("2026-12-11T15:00:00.000Z");
 const sections = ["pinned", "active", "working", "snoozed", "settled"];
 const expanded = new Map();
@@ -32,10 +34,12 @@ let expandDefault;
 
 let generation = 0;
 let opening;
+let closing;
 let revealTimer;
 let revealRevision = 0;
 
 function toggle(key, open) {
+  closing = undefined;
   opening = open ? undefined : key;
   expanded.set(key, !open);
   generation++;
@@ -43,6 +47,7 @@ function toggle(key, open) {
 
 function expandAll(open) {
   generation++;
+  closing = undefined;
   opening = undefined;
   expanded.clear();
   expandDefault = open;
@@ -112,7 +117,8 @@ function rowList(model, drawRow, switching, expanding) {
     rowVersions: versions,
     renderRow(index) {
       const entry = entries[index];
-      const order = switching ? 0 : entry.order;
+      const order = entry.fading ? -1 : switching ? 0 : entry.order;
+      const offset = entry.shift ? { y: -entry.shift } : undefined;
       if (entry.spacer)
         return fold(
           { order, fill: switching ? undefined : "bg-weak", h: entry.spacer, w: "full" },
@@ -142,6 +148,20 @@ function rowList(model, drawRow, switching, expanding) {
             focusReturn: "sidebar-rows",
             fill: "bg-weak",
             order,
+            offset,
+            collapseEnd: entry.end,
+            onCollapse:
+              open && entry.end > 0
+                ? ({ delay, distance }) => {
+                    if (!delay) return toggle(key, true);
+                    const pending = { key, distance };
+                    closing = pending;
+                    generation++;
+                    setTimeout(() => {
+                      if (closing === pending) toggle(key, true);
+                    }, delay);
+                  }
+                : undefined,
             keepOnScreen: key === "projects" ? undefined : key,
             enter,
             exit: "none",
@@ -178,6 +198,9 @@ function rowList(model, drawRow, switching, expanding) {
           focusReturn: "sidebar-rows",
           fill: "bg-weak",
           order,
+          contentOffsetY: entry.fading ? -entry.shift : undefined,
+          offset: entry.fading ? undefined : offset,
+          opacity: entry.fading ? 0 : 1,
           keepOnScreen: entry.members ? entry.key : undefined,
           enter,
           exit: "none",
@@ -291,6 +314,30 @@ function buildList(snapshot, layout, height) {
     entries[bottom].spacer += height - total;
     versions[bottom] = entries[bottom].spacer;
   }
+  let tail = 0;
+  let following = 0;
+  for (let i = entries.length - 1; i > bottom; i--) {
+    const entry = entries[i];
+    if (entry.section) {
+      entry.end = height + navigationHeight + navigationGap - following - 28;
+      versions[i] += Math.max(0, entry.end) * 1024;
+      following = tail + 27;
+    }
+    tail += entry.section ? 27 : 32 + entry.top + entry.bottom;
+  }
+  if (closing) {
+    const start = entries.findIndex((entry) => entry.key === closing.key);
+    let fading = true;
+    if (start >= 0) {
+      for (let i = start + 1; i < entries.length; i++) {
+        const entry = entries[i];
+        if (entry.section) fading = false;
+        entry.fading = fading;
+        entry.shift = closing.distance;
+        versions[i] = -(versions[i] + 2);
+      }
+    }
+  }
   return { layout, revision: snapshot.revision, height, generation, entries, positions, versions };
 }
 
@@ -348,8 +395,7 @@ function overlay(snapshot, id) {
 }
 
 function render(view, snapshot, layout, selection, select, sidebarHeight) {
-  const navigationHeight = 3 * 30 + 2;
-  const height = Math.floor(sidebarHeight - 48 - navigationHeight - 12 * 2 - 2);
+  const height = Math.floor(sidebarHeight - 48 - navigationHeight - 12 - navigationGap - 2);
   const body = view.Memo(
     "sidebar-body",
     [layout, selection, generation, height, revealRevision],
@@ -483,7 +529,7 @@ function render(view, snapshot, layout, selection, select, sidebarHeight) {
           grow: 1,
           minH: 0,
           pt: 12,
-          gap: 12,
+          gap: navigationGap,
           scrollY: true,
         },
         [

@@ -7,6 +7,8 @@ pub struct Window {
     shell: View,
     rows: Rc<View>,
     hover: Hover,
+    scroll_start: Option<f32>,
+    scroll_y: Option<f32>,
     focused_row: Option<String>,
 }
 
@@ -16,7 +18,6 @@ struct Hover {
     shown: Option<String>,
     due: Option<f64>,
     open_delay: f64,
-    origin: Option<f32>,
 }
 
 impl Window {
@@ -51,10 +52,16 @@ impl Window {
         true
     }
 
+    pub(crate) fn scroll_clamp(&self, top: f32, end: f32) -> Option<(f32, f32)> {
+        let offset = self.scroll_start? - self.scroll_y?;
+        let target = (top - self.scroll_y? - end).max(0.);
+        (offset - target > 0.5).then_some((target, offset - target))
+    }
+
     pub(crate) fn scroll_origin(&mut self, y: f32, tx: &mut rune::Tx) {
+        self.scroll_start.get_or_insert(y);
         if self
-            .hover
-            .origin
+            .scroll_y
             .replace(y)
             .is_none_or(|previous| previous == y)
         {
@@ -171,6 +178,8 @@ impl Window {
             shell,
             rows,
             hover: Hover::default(),
+            scroll_start: None,
+            scroll_y: None,
             focused_row: None,
         }
     }
@@ -485,6 +494,41 @@ mod tests {
                 recovering.frame(0.016);
                 recovering.click("expand");
                 prop_assert!(recovering.find(&ids[0]).is_some());
+            }
+            if ids.len() == 2 {
+                let mut tall = snapshot.clone();
+                let rows = tall["rows"].as_array_mut().unwrap();
+                let mut thread = rows[0].clone();
+                thread["group"] = serde_json::Value::Null;
+                rows.clear();
+                for i in 0..80 {
+                    thread["section"] = if i < 30 { "active" } else { "settled" }.into();
+                    thread["threadId"] = format!("thread-{i:03}").into();
+                    thread["orderKey"] = format!("{i:03}").into();
+                    rows.push(thread.clone());
+                }
+                let mut list = runtime(Window::new(tall));
+                list.set_wheel_glide(false);
+                list.wheel(140., 400., -3000.);
+                list.frame(0.016);
+                list.click("settled");
+                list.frame(0.5);
+                list.wheel(140., 400., -500.);
+                list.frame(0.016);
+                let before = list.find("settled").unwrap().1;
+                let row = list.presented("thread-030").unwrap().0[1];
+                list.click("settled");
+                let moved = list.find("settled").unwrap().1 - before;
+                prop_assert!(moved > 0. && moved < 150., "first frame moved {moved}");
+                let exiting = list.presented("thread-030");
+                prop_assert!(
+                    exiting.is_some_and(|(rect, opacity)| {
+                        (rect[1] - row).abs() < 1. && opacity > 0. && opacity < 1.
+                    }),
+                    "thread did not fade in place"
+                );
+                list.frame(0.5);
+                prop_assert!(list.find("thread-030").is_none());
             }
             if ids.len() == 12 {
                 let mut long = snapshot.clone();

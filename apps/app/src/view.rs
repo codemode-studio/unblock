@@ -80,6 +80,38 @@ fn fold() -> HostNode {
         if let Some(key) = args.string("keepOnScreen").map(str::to_owned)
             && let Some(button) = children.pop()
         {
+            let button = if !args.reduced_motion()
+                && let Some(end) = args.number("collapseEnd")
+                && let Some(press) = args.press_later("onCollapse")
+            {
+                let y = Rc::new(Cell::new(0.));
+                let top = y.clone();
+                let target = key.clone();
+                button
+                    .on_layout_tx(move |_: &mut Window, [_, y, _, _], tx| {
+                        top.set(y);
+                        tx.live_only();
+                    })
+                    .on_press(move |window: &mut Window, tx: &mut rune::Tx| {
+                        let fields = if let Some((scroll, distance)) =
+                            window.scroll_clamp(y.get(), end as f32)
+                        {
+                            tx.scroll_to_with(target.clone(), 0., scroll, FOLD_SPRING);
+                            vec![
+                                (
+                                    "delay",
+                                    Data::Number(f64::from(FOLD_SPRING.duration) * 1000.),
+                                ),
+                                ("distance", Data::Number(distance.into())),
+                            ]
+                        } else {
+                            Vec::new()
+                        };
+                        press.run(window, tx, fields);
+                    })
+            } else {
+                button
+            };
             children.push(button.press_on_down().chain_on_press(
                 move |_: &mut Window, tx: &mut rune::Tx| {
                     tx.animated();
@@ -88,9 +120,20 @@ fn fold() -> HostNode {
             ));
         }
         let row = rune::col()
+            .offset_motion(FOLD_SPRING)
+            .opacity_motion(Spring::new(0.13, 0.))
             .paint_order(order)
             .animated_changes()
-            .children(children.into_iter().map(El::instant_changes));
+            .children(children.into_iter().map(|child| {
+                if let Some(shift) = args.number("contentOffsetY") {
+                    child
+                        .animated_changes()
+                        .offset(0., shift as f32)
+                        .offset_motion(FOLD_SPRING)
+                } else {
+                    child.instant_changes()
+                }
+            }));
         let row = if let Some(list) = args.string("focusReturn") {
             row.focus_return(list)
                 .on_focus_within_change(|window: &mut Window, focused, tx| {
@@ -109,7 +152,17 @@ fn fold() -> HostNode {
             row.fold_glide(FOLD_SPRING).fold_feather(14.)
         })
     })
-    .props(|p| matches!(p, "order" | "keepOnScreen" | "focusReturn"))
+    .props(|p| {
+        matches!(
+            p,
+            "contentOffsetY"
+                | "collapseEnd"
+                | "onCollapse"
+                | "order"
+                | "keepOnScreen"
+                | "focusReturn"
+        )
+    })
 }
 
 fn motion() -> HostNode {
