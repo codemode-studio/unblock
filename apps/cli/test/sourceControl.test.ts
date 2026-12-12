@@ -499,6 +499,64 @@ describe("source control", () => {
     expect(github.requests.length).toBe(from);
   });
 
+  it("stops following and closes GitHub's connections once github is turned off", async () => {
+    const repository = github.repository("donnes-personal", "unblock");
+    const pull = github.pull(repository, {
+      title: "Follow pull requests",
+      head: "follow",
+      author: "donnes-personal",
+    });
+    const work = await checkout(kernel, "donnes-personal", "unblock");
+    const target = { folder: work, number: pull.number };
+    const off = NodePath.join(kernel.home, "spaces", "default", "extensions", "github");
+
+    const result = await kernel.run(
+      Effect.gen(function* () {
+        const client = yield* KernelClient.KernelClient;
+        const items = yield* Queue.unbounded<{ _tag: string; reason?: string }>();
+        yield* client["stream.subscribe"]({ id: "source-control.pullRequest", input: target }).pipe(
+          Stream.runForEach(({ item }) => Queue.offer(items, item as { _tag: string })),
+          Effect.forkScoped,
+        );
+        const first = yield* Queue.take(items);
+        NodeFS.mkdirSync(NodePath.join(off, "src"), { recursive: true });
+        NodeFS.writeFileSync(
+          NodePath.join(off, "src", "index.ts"),
+          'import { Extension } from "@unblock/sdk";\nimport * as Effect from "effect/Effect";\n\nexport default Extension.make({ activate: Effect.void });\n',
+        );
+        NodeFS.writeFileSync(
+          NodePath.join(off, "extension.json"),
+          JSON.stringify({ name: "GitHub, turned off", version: "0.1.0" }),
+        );
+        yield* until((all) => all.get("github")?.name === "GitHub, turned off");
+        const last = yield* Queue.take(items);
+        const requests = github.requests.length;
+        const calls = ghCalls(kernel.home).length;
+        const refused = yield* refusal("source-control.refresh", target);
+        return {
+          first: first._tag,
+          last,
+          refused,
+          requests: github.requests.length - requests,
+          calls: ghCalls(kernel.home).length - calls,
+        };
+      }),
+    );
+    NodeFS.rmSync(off, { recursive: true, force: true });
+    await kernel.run(until((all) => all.get("github")?.name === "GitHub" && active(all, "github")));
+
+    expect(result).toMatchObject({
+      first: "pullRequest",
+      last: { _tag: "unavailable", reason: expect.stringContaining("github extension") },
+      refused: expect.stringContaining("not a code host Unblock can reach"),
+      requests: 0,
+      calls: 0,
+    });
+    expect(
+      await kernel.run(invoke("source-control.read", { folder: work, number: pull.number })),
+    ).toMatchObject({ number: pull.number });
+  });
+
   it("never writes a token to the home or the debug log", async () => {
     const leaks: Array<string> = [];
     const visit = (folder: string) => {

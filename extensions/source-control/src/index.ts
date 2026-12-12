@@ -209,9 +209,16 @@ const ownsWork = (caller: Caller) => {
 
 type Provided = ExtensionPoint.Contribution<Provider.Descriptor, Provider.Implementation>;
 
+const turnedOff = (provider: Provided) =>
+  new Command.Failure({
+    reason: `The ${provider.extensionId} extension that reaches ${provider.descriptor.hosts.join(", ")} was turned off or reloaded. Try again once it is on.`,
+  });
+
 interface Following {
+  readonly implementation: Provider.Implementation;
   readonly latest: SubscriptionRef.SubscriptionRef<Option.Option<Followed>>;
   readonly wake: Queue.Queue<void>;
+  readonly stopped: string;
   users: number;
   readonly scope: Scope.Closeable;
 }
@@ -269,6 +276,10 @@ export default Extension.make({
         1,
       )(
         Effect.gen(function* () {
+          const providers = yield* ExtensionPoint.contributions(Provider.point);
+          if (!providers.some((each) => each.implementation === provider.implementation)) {
+            return yield* turnedOff(provider);
+          }
           const existing = opened.get(key);
           if (existing?.implementation === provider.implementation) return existing;
           if (existing !== undefined) yield* close((each) => each !== existing);
@@ -292,6 +303,34 @@ export default Extension.make({
       );
       return yield* entry.connection;
     });
+
+    const following = new Map<string, Following>();
+    const stopFollowing = (gone: (implementation: Provider.Implementation) => boolean) =>
+      Effect.forEach(
+        [...following].filter(([, entry]) => gone(entry.implementation)),
+        ([key, entry]) =>
+          Effect.gen(function* () {
+            following.delete(key);
+            yield* Scope.close(entry.scope, Exit.void);
+            yield* SubscriptionRef.set(
+              entry.latest,
+              Option.some<Followed>({ _tag: "unavailable", reason: entry.stopped }),
+            );
+          }),
+        { discard: true },
+      );
+
+    yield* ExtensionPoint.watch(Provider.point).pipe(
+      EffectStream.runForEach((providers) => {
+        const gone = (implementation: Provider.Implementation) =>
+          !providers.some((each) => each.implementation === implementation);
+        return Semaphore.withPermits(
+          opening,
+          1,
+        )(close((each) => !gone(each.implementation))).pipe(Effect.andThen(stopFollowing(gone)));
+      }),
+      Effect.forkIn(scope),
+    );
 
     yield* EffectStream.unwrap(Setting.changes()).pipe(
       EffectStream.filter(
@@ -362,6 +401,7 @@ export default Extension.make({
       return {
         root,
         host,
+        provider,
         key: identity.canonicalKey,
         repository:
           identity.displayName ??
@@ -673,7 +713,6 @@ export default Extension.make({
       }),
     );
 
-    const following = new Map<string, Following>();
     const followKey = (repository: Repository, number: number) =>
       `${repository.host}/${repository.repository}#${number}\u0000${repository.account.login}`;
 
@@ -689,7 +728,14 @@ export default Extension.make({
           const own = yield* Scope.fork(scope);
           const latest = yield* SubscriptionRef.make(Option.none<Followed>());
           const wake = yield* Queue.sliding<void>(1);
-          const entry: Following = { latest, wake, users: 1, scope: own };
+          const entry: Following = {
+            implementation: repository.provider.implementation,
+            stopped: `The ${repository.provider.extensionId} extension that reaches ${repository.host} was turned off or reloaded, so Unblock stopped following this pull request. Subscribe again once it is on.`,
+            latest,
+            wake,
+            users: 1,
+            scope: own,
+          };
           following.set(key, entry);
           const publish = (item: Followed) =>
             SubscriptionRef.update(latest, (previous) =>
@@ -698,7 +744,8 @@ export default Extension.make({
                 : Option.some(item),
             );
           let failedWait: number | undefined;
-          const once = readDetail(repository, number).pipe(
+          const once = connectionFor(repository.provider, repository.account).pipe(
+            Effect.flatMap((connection) => readDetail({ ...repository, connection }, number)),
             Effect.matchEffect({
               onFailure: (error) =>
                 Effect.as(publish({ _tag: "unavailable", reason: error.reason }), () => {
