@@ -13,14 +13,24 @@ function strip(children) {
 }
 
 module.exports = {
-  render(view, snapshot, providers) {
+  render(view, snapshot, providers, chrome) {
     const { rows } = snapshot;
     selection ??= rows[0]?.threadId ?? "Inbox";
     const current = rows.find((row) => row.threadId === selection);
+    function toggleSidebar() {
+      sidebarView.dismissPreview();
+      showSidebar = !showSidebar;
+    }
     const { sidebar, overlay } = showSidebar
-      ? sidebarView.render(snapshot, layout, selection, (id) => {
-          selection = id;
-        })
+      ? sidebarView.render(
+          snapshot,
+          layout,
+          selection,
+          (id) => {
+            selection = id;
+          },
+          { ...chrome, onToggle: toggleSidebar, reducedMotion: view.reducedMotion },
+        )
       : {};
     return ui.row({ w: "full", h: "full", fill: "bg-weak", py: 8, pr: 8 }, [
       sidebar,
@@ -38,18 +48,14 @@ module.exports = {
         },
         [
           strip([
-            button({
-              key: "toggle",
-              title: "Toggle sidebar",
-              symbol: "sidebar",
-              selected: showSidebar,
-              primary: showSidebar,
-              onPress() {
-                sidebarView.dismissPreview();
-                showSidebar = !showSidebar;
-              },
-              reduced: view.reducedMotion,
-            }),
+            showSidebar
+              ? null
+              : ui.iconButton({
+                  key: "toggle",
+                  title: "Show sidebar",
+                  symbol: "sidebar",
+                  onPress: toggleSidebar,
+                }),
             label("Sidebar components", "title", { grow: 1 }),
             ui.segments(
               [

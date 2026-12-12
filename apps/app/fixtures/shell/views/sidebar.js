@@ -1,6 +1,10 @@
 const {
   anchored,
   box,
+  button,
+  iconButton,
+  row,
+  windowDrag,
   col,
   label,
   icon,
@@ -128,7 +132,7 @@ function card(key, threads, selection, renderThread) {
   );
 }
 
-function render(snapshot, layout, selection, select) {
+function render(snapshot, layout, selection, select, chrome) {
   let overlay;
   const projects = new Map(snapshot.projects.map((project) => [project.id, project]));
   const rows = ordered(snapshot.rows);
@@ -210,14 +214,43 @@ function render(snapshot, layout, selection, select) {
     });
   } else main.push(shelf("active"));
 
-  const sidebar = col(
+  const titlebar = windowDrag([
+    row(
+      {
+        key: "titlebar",
+        w: "full",
+        h: 48,
+        shrink: false,
+        align: "center",
+        gap: 8,
+        pl: chrome.titlebarInset > 0 ? chrome.titlebarInset - 2 : 4,
+        pr: 6,
+      },
+      [
+        iconButton({
+          key: "toggle",
+          title: "Hide sidebar",
+          symbol: "sidebar",
+          onPress: chrome.onToggle,
+        }),
+        box({ grow: 1 }),
+        iconButton({ key: "search", title: "Search", symbol: "search" }),
+        button({
+          key: "new-thread",
+          title: "New thread",
+          symbol: "compose",
+          primary: true,
+          reduced: chrome.reducedMotion,
+        }),
+      ],
+    ),
+  ]);
+  const body = col(
     {
-      key: "sidebar",
-      w: 280,
-      h: "full",
-      px: 10,
-      pt: 16,
-      pb: 4,
+      w: "full",
+      grow: 1,
+      minH: 0,
+      pt: 12,
       gap: 12,
       scrollY: true,
     },
@@ -252,6 +285,7 @@ function render(snapshot, layout, selection, select) {
       ]),
     ],
   );
+  const sidebar = col({ key: "sidebar", w: 280, h: "full", px: 10, pb: 2 }, [titlebar, body]);
   return { sidebar, overlay };
 }
 module.exports = { render, expandAll, dismissPreview };

@@ -1,3 +1,5 @@
 fn main() {
-    rune::run(unblock_app::window::spec());
+    rune::App::new(unblock_app::window::spec())
+        .chrome(unblock_app::window::CHROME)
+        .run();
 }

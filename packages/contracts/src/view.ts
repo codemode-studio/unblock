@@ -25,3 +25,7 @@ export const ViewAnchor = Schema.Struct({
   gap: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)),
 });
 export type ViewAnchor = typeof ViewAnchor.Type;
+
+/** Lets the empty parts of its single child move the window, as a titlebar does. */
+export const ViewWindowDrag = Schema.Struct({});
+export type ViewWindowDrag = typeof ViewWindowDrag.Type;

@@ -98,6 +98,26 @@ function button({ key, title, symbol, primary = false, selected = false, onPress
   );
 }
 
+function iconButton({ key, title, symbol, onPress }) {
+  return ui.row(
+    {
+      key,
+      role: "button",
+      label: title,
+      onPress,
+      w: 28,
+      h: 28,
+      center: true,
+      shrink: false,
+      radius: radius.lg,
+      hover: "surface-hover",
+      press: "surface-press",
+      hoverTransition: "instant",
+    },
+    [icon(symbol, "icon-weak")],
+  );
+}
+
 function disclosureEnd(count, open) {
   return ui.row({ align: "center", gap: 6, shrink: false }, [
     label(String(count), "meta"),
@@ -186,9 +206,11 @@ module.exports = {
   segments,
   radius,
   button,
+  iconButton,
   row: ui.row,
   col: ui.col,
   box: ui.box,
   slot: ui.slot,
   anchored: ui.anchored,
+  windowDrag: ui.windowDrag,
 };

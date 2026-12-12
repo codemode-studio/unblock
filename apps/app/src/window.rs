@@ -1,5 +1,5 @@
 use crate::{theme::Theme, view::View};
-use rune::{AppSpec, Cx, El, memo::memo};
+use rune::{AppSpec, Chrome, Cx, El, memo::memo};
 use rune_psychoscript::{Data, HostNode, Sources};
 use std::rc::Rc;
 
@@ -70,6 +70,7 @@ impl Window {
 
 fn view(state: &Window, cx: &mut Cx<Window>) -> El {
     let reduced = cx.is_reduced_motion();
+    let inset = cx.titlebar_inset();
     state.shell.script.set_reduced_motion(reduced);
     state.rows.script.set_reduced_motion(reduced);
     memo(
@@ -78,15 +79,29 @@ fn view(state: &Window, cx: &mut Cx<Window>) -> El {
             state.shell.script.version(),
             state.rows.script.version(),
             reduced,
+            inset.to_bits(),
         ),
         || {
+            let [sidebar, providers] = &state.data;
+            let chrome = Data::from_json(&serde_json::json!({ "titlebarInset": inset }));
             state
                 .shell
-                .draw("render", "window", &state.data)
+                .draw(
+                    "render",
+                    "window",
+                    &[sidebar.clone(), providers.clone(), chrome],
+                )
                 .instant_changes()
         },
     )
 }
+
+/// The traffic lights sit centered in the sidebar's 48-point titlebar, which starts 8 below the top.
+pub const CHROME: Chrome = Chrome {
+    full_size_content: true,
+    traffic_lights: Some((20., 25.)),
+    drag_regions: true,
+};
 
 pub fn spec() -> AppSpec<Window> {
     let mut spec = AppSpec::new("Unblock", (1000., 700.), init, view);

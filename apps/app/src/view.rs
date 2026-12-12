@@ -33,6 +33,15 @@ fn anchored() -> HostNode {
     .props(|p| matches!(p, "anchor" | "side" | "gap"))
 }
 
+fn window_drag() -> HostNode {
+    HostNode::new("windowDrag", |args| {
+        let [child]: [El; 1] = std::mem::take(&mut args.children)
+            .try_into()
+            .map_err(|_| "Expected one child")?;
+        Ok(child.window_drag())
+    })
+}
+
 impl View {
     pub fn load(name: &str, sources: Sources, theme: &Theme, slot: Option<HostNode>) -> Self {
         let colors = theme.palette();
@@ -67,6 +76,7 @@ impl View {
                 Some(layers)
             }))
             .node(anchored())
+            .node(window_drag())
             .node(icons::node());
         if let Some(node) = slot {
             options = options.node(node);
