@@ -50,6 +50,7 @@ import * as Handoff from "./handoff.ts";
 import * as Lifecycle from "./lifecycle.ts";
 import * as Pickers from "./pickers.ts";
 import * as Projects from "./projects.ts";
+import * as Provider from "./Provider.ts";
 import * as Providers from "./providers.ts";
 import * as PullRequests from "./PullRequests.ts";
 import * as Queue from "./queue.ts";
@@ -208,10 +209,15 @@ const mcpCredentials = (
           Effect.provideService(Registry, registry),
         );
         if (contributions.length === 0) return {};
-        return yield* Environment.variablesFor(contributions, {
-          folder,
-          caller: yield* callerOf(threadId),
-        });
+        const agents = yield* ExtensionPoint.descriptors(Provider.point).pipe(
+          Effect.provideService(Registry, registry),
+        );
+        const given = yield* Environment.variablesFor(
+          contributions,
+          agents.flatMap(({ descriptor }) => descriptor.environment ?? []),
+          { folder, caller: yield* callerOf(threadId) },
+        );
+        return given.variables;
       }).pipe(
         Effect.catchCause((cause) =>
           Effect.logWarning(

@@ -1,6 +1,7 @@
 import type { PullRequestProviderApi } from "@unblock/source-control-core/server/PullRequestProvider";
 import type { SourceControlHost } from "@unblock/source-control-core/server/SourceControlHost";
 import type { SourceControlProvider } from "@unblock/source-control-core/server/SourceControlProvider";
+import * as Environment from "@unblock/extension-threads/Environment";
 import { ExtensionPoint } from "@unblock/sdk";
 import type * as Effect from "effect/Effect";
 import type * as Redacted from "effect/Redacted";
@@ -16,6 +17,8 @@ export const Descriptor = Schema.Struct({
   hosts: Schema.Array(Schema.String),
   /** The host's own command that holds its sign-ins, such as "gh". */
   command: Schema.optional(Schema.String),
+  /** Every variable `agentVariables` sets, and which hold a token. */
+  agentVariables: Schema.optional(Schema.Array(Environment.Variable)),
 });
 export type Descriptor = typeof Descriptor.Type;
 

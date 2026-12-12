@@ -119,6 +119,7 @@ const startKernel = async (name: string) => {
   homes.push(home);
   install(home, "git-folders");
   install(home, "scripted");
+  install(home, "agent-variables");
   signInGh(home, SIGNED_IN);
   const ssh = NodePath.join(home, "fake-ssh");
   NodeFS.mkdirSync(ssh);
@@ -175,6 +176,8 @@ const startKernel = async (name: string) => {
         active(all, "git-folders") &&
         active(all, "threads") &&
         active(all, "scripted") &&
+        active(all, "agent-variables") &&
+        active(all, "agent-claude") &&
         active(all, "source-control") &&
         active(all, "github"),
     ),
@@ -819,6 +822,33 @@ export default Extension.make({
     expect(
       NodeFS.readFileSync(NodePath.join(kernel.home, "fake-gh", "users", "github.com"), "utf8"),
     ).toBe(activeBefore);
+  });
+
+  it("gives a thread's agent only the variables a contribution declares and may set", async () => {
+    const work = await checkout(kernel, "donnes-personal", "fsearch-variables");
+    const from = kernel.log.length;
+    const environment = await kernel.run(agentEnvironment(work));
+    const logged = kernel.log.slice(from).join("\n");
+
+    expect(environment).toMatchObject({
+      FSEARCH_HINT: "hidden folders skipped",
+      FSEARCH_TOKEN: "fsearch-secret-ThatMustNeverBeStored0005",
+    });
+    for (const name of [
+      "HOME",
+      "LD_PRELOAD",
+      "UNBLOCK_HOME",
+      "CLAUDE_CONFIG_DIR",
+      "FSEARCH_UNDECLARED",
+    ]) {
+      expect(environment).not.toHaveProperty(name);
+    }
+    expect(logged).toContain("agent-variables may not set LD_PRELOAD for a thread's agent");
+    expect(logged).toContain("agent-variables may not set CLAUDE_CONFIG_DIR for a thread's agent");
+    expect(logged).toContain(
+      "agent-variables set FSEARCH_UNDECLARED for a thread's agent without declaring it",
+    );
+    expect(logged).not.toMatch(/-value/);
   });
 
   it("follows the account order for a thread's agent in a folder that is no one repository", async () => {

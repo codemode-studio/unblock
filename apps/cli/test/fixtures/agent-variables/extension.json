@@ -1,0 +1,5 @@
+{
+  "name": "Agent variables",
+  "version": "0.1.0",
+  "description": "For tests: gives each thread's agent a few variables, some it may not set."
+}

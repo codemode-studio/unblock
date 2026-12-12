@@ -51,7 +51,17 @@ export default Extension.make({
       }),
     );
     yield* ExtensionPoint.contribute(Provider.point, {
-      descriptor: { kind: "github", title: "GitHub", hosts: ["github.com"], command: "gh" },
+      descriptor: {
+        kind: "github",
+        title: "GitHub",
+        hosts: ["github.com"],
+        command: "gh",
+        agentVariables: [
+          { name: "GH_TOKEN", secret: true },
+          { name: "GITHUB_TOKEN", secret: true },
+          { name: "GH_CONFIG_DIR" },
+        ],
+      },
       implementation: {
         signedIn: Gh.signedIn,
         active: Gh.active,

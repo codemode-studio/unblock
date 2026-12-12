@@ -579,34 +579,61 @@ export default Extension.make({
       );
     });
 
-    yield* ExtensionPoint.contribute(Environment.point, {
-      descriptor: { title: "Code host accounts" },
-      implementation: {
-        variables: ({ folder, caller }) =>
-          Effect.gen(function* () {
-            const hosts = yield* agentHosts;
-            if (caller.origin !== undefined) {
-              return yield* merged(hosts, ({ host, variablesOf }) => variablesOf(host, null));
-            }
-            const fallback = yield* signedOutWhereChosen(hosts);
-            return yield* agentVariables(folder).pipe(
-              Effect.timeoutOrElse({
-                duration: AGENT_DEADLINE,
-                orElse: () =>
-                  Effect.logWarning(
-                    `A thread's agent in ${folder} acts as no account: choosing one took over ${AGENT_DEADLINE}.`,
-                  ).pipe(Effect.as(fallback)),
-              }),
-              Effect.catchCause((cause) =>
+    const environment: Environment.Implementation = {
+      variables: ({ folder, caller }) =>
+        Effect.gen(function* () {
+          const hosts = yield* agentHosts;
+          if (caller.origin !== undefined) {
+            return yield* merged(hosts, ({ host, variablesOf }) => variablesOf(host, null));
+          }
+          const fallback = yield* signedOutWhereChosen(hosts);
+          return yield* agentVariables(folder).pipe(
+            Effect.timeoutOrElse({
+              duration: AGENT_DEADLINE,
+              orElse: () =>
                 Effect.logWarning(
-                  `A thread's agent in ${folder} acts as no account: choosing one failed.`,
-                  cause,
+                  `A thread's agent in ${folder} acts as no account: choosing one took over ${AGENT_DEADLINE}.`,
                 ).pipe(Effect.as(fallback)),
-              ),
-            );
-          }).pipe(Effect.provideService(Registry, registry)),
-      },
-    });
+            }),
+            Effect.catchCause((cause) =>
+              Effect.logWarning(
+                `A thread's agent in ${folder} acts as no account: choosing one failed.`,
+                cause,
+              ).pipe(Effect.as(fallback)),
+            ),
+          );
+        }).pipe(Effect.provideService(Registry, registry)),
+    };
+    let declared: { readonly names: string; readonly scope: Scope.Closeable } | undefined;
+    const declare = (all: ReadonlyArray<Provided>) =>
+      Effect.gen(function* () {
+        const variables = new Map<string, Environment.Variable>();
+        for (const provider of serving(all).accepted) {
+          for (const variable of provider.descriptor.agentVariables ?? []) {
+            variables.set(variable.name, variable);
+          }
+        }
+        const names = JSON.stringify([...variables.values()]);
+        if (declared?.names === names) return;
+        if (declared !== undefined) yield* Scope.close(declared.scope, Exit.void);
+        const own = yield* Scope.fork(scope);
+        declared = { names, scope: own };
+        yield* ExtensionPoint.contribute(Environment.point, {
+          descriptor: { title: "Code host accounts", variables: [...variables.values()] },
+          implementation: environment,
+        }).pipe(Effect.provideService(Scope.Scope, own));
+      });
+    yield* declare(yield* ExtensionPoint.contributions(Provider.point));
+    yield* ExtensionPoint.watch(Provider.point).pipe(
+      EffectStream.runForEach((all) =>
+        declare(all).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("source-control could not declare an agent's variables", cause),
+          ),
+        ),
+      ),
+      Effect.forkIn(scope),
+    );
 
     const repositoryOf = Effect.fnUntraced(function* (
       found: Effect.Success<ReturnType<typeof identityAt>>,
