@@ -101,7 +101,7 @@ Inter for everything. IBM Plex Mono only for a reference, a branch, a path, a co
 | Meta                   | 12 / 16      | 400                       | `text-weak`                                                       |
 | References, code       | 12 / 16 mono | 400                       | `text-weak`                                                       |
 
-- These are the only sizes, plus 11 / 14 for a count inside a tab. Nothing is smaller than 11.
+- These are the only sizes, plus 11 / 14 for a count inside a tab. Nothing is smaller than 11, except the letter on a tile, which is part of the mark and not text to read: 8 / 10 at 700 on a 14 project tile, 10 / 12 at 600 on a 22 bot avatar.
 - Everything is sentence case, section labels included. No all-caps labels.
 - A title that does not fit is cut with an ellipsis on one line. It never wraps a row to two lines and never shrinks.
 
@@ -145,7 +145,7 @@ Copy the artboard "Sidebar · one line" on the Components page, then mark the op
 - **Bots:** rows when expanded (a 22 avatar, the name, a status icon), a stack of avatars when collapsed. Always visible.
 - **Sections:** Active, Working, Snoozed, Settled, in that order, each with a count. Snoozed (moon) and Settled (check in a circle) collapse to one line at the bottom.
 - **A thread row** is one line, 32 high: a 14 project tile, the title, then at the right either the needs-you icon, a spinner with the run's time, or the thread's age. Grouped by project instead, a project header (tile, name, "+") lists rows that lead with the agent's icon, and there is no Working section.
-- **A project's tile** shows the first of these the project has: the icon its owner picked in the icon picker (a monogram of one or two letters on a color, an emoji with no fill, or an icon in a color), the icon discovered in its repository, a monogram of its name.
+- **A project's tile** shows the first of these the project has: the icon its owner picked in the icon picker (a monogram on a color, an emoji with no fill, or an icon in a color), the icon discovered in its repository, a monogram of its name. A tile shows one glyph: the first of the monogram, whether picked or from the name. The tile is 14 square with radius 4.
 - **Needs you is an icon on the row.** It is never its own section.
 - **A thread group** is a faintly filled card in the list: a header (stack icon, name, its most urgent status, count, chevron) over one-line rows. Collapsed, it is the header alone. A thread stays in its group while it works.
 - **Hovering a row** opens a floating card: title, repository, machine, branch, worktree, model, then linked pull requests.
