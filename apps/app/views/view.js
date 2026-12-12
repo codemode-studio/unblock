@@ -180,7 +180,7 @@ function providerIcon(thread, providers, size = 16) {
   const id = thread.providerInstanceId;
   const driver = providers.find((provider) => provider.id === id)?.driver;
   if (driver === "claudeAgent") return icon("claude", "icon-strong", size);
-  return tile({ title: id, projectIcon: null });
+  return tile({ title: id, projectIcon: null }, size);
 }
 
 const nameColors = [
@@ -249,18 +249,43 @@ function monogram(name) {
   return (glyphs[0] + second).toUpperCase();
 }
 
-const tileLetters = { 14: { size: 8, lineHeight: 10 }, 16: { size: 9, lineHeight: 12 } };
-
-function tile(project, size = 14) {
+function tile(project, size = 20) {
+  const corner = size <= 16 ? radius.sm : radius.md;
   const chosen = project.projectIcon;
-  const box = { w: size, h: size, center: true, shrink: false, radius: radius.sm };
-  if (chosen?.kind === "emoji") return ui.row(box, [ui.text(chosen.emoji, { size: 11 })]);
+  if (chosen?.kind === "emoji") {
+    return ui.row({ w: size, h: size, center: true, shrink: false }, [
+      ui.text(chosen.emoji, { size: Math.floor(size * 0.75), lineHeight: size }),
+    ]);
+  }
+  const ring = ui.box({
+    pin: { left: 0, right: 0, top: 0, bottom: 0 },
+    radius: corner,
+    border: "avatar-ring",
+    borderWidth: 0.5,
+  });
   const mark = chosen?.kind === "monogram" ? chosen.text : monogram(project.title);
-  const text = mark.match(/\P{M}\p{M}*/u)[0];
   const color = chosen ? chosen.color : nameColor(project.title);
-  return ui.row({ ...box, fill: "avatar-" + avatarOf[color] }, [
-    ui.text(text, { ...tileLetters[size], weight: 700, color: "avatar-text" }),
-  ]);
+  const letter = ui.row(
+    { w: size, h: size, center: true, radius: corner, fill: "avatar-" + avatarOf[color] },
+    [
+      ui.text(mark.match(/\P{M}\p{M}*/u)[0], {
+        ...(size <= 16 ? { size: 9, lineHeight: 12 } : { size: 10, lineHeight: 12 }),
+        weight: 700,
+        color: "avatar-text",
+      }),
+    ],
+  );
+  const picture =
+    !chosen && project.faviconPath
+      ? ui.image({ src: project.workspaceRoot + "/" + project.faviconPath, size, radius: corner }, [
+          letter,
+        ])
+      : letter;
+  return ui.box({ w: size, h: size, shrink: false }, [picture, ring]);
+}
+
+function lead(child) {
+  return ui.row({ w: 22, center: true, shrink: false }, [child]);
 }
 
 module.exports = {
@@ -270,6 +295,7 @@ module.exports = {
   disclosure,
   disclosureEnd,
   tile,
+  lead,
   providerIcon,
   badge,
   segments,
@@ -282,4 +308,5 @@ module.exports = {
   slot: ui.slot,
   anchored: ui.anchored,
   windowDrag: ui.windowDrag,
+  hideOnHover: ui.hideOnHover,
 };

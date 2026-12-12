@@ -29,3 +29,15 @@ export type ViewAnchor = typeof ViewAnchor.Type;
 /** Lets the empty parts of its single child move the window, as a titlebar does. */
 export const ViewWindowDrag = Schema.Struct({});
 export type ViewWindowDrag = typeof ViewWindowDrag.Type;
+
+/** An image the host holds, `size` points square, drawn in its children's place when it has none at `src`. */
+export const ViewImage = Schema.Struct({
+  src: Schema.NonEmptyString,
+  size: Schema.Finite.check(Schema.isGreaterThan(0)),
+  radius: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))),
+});
+export type ViewImage = typeof ViewImage.Type;
+
+/** Fades its single child out while the nearest hover group is under the pointer. */
+export const ViewHideOnHover = Schema.Struct({});
+export type ViewHideOnHover = typeof ViewHideOnHover.Type;

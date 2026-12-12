@@ -248,7 +248,7 @@ mod tests {
     }
 
     fn sidebar_snapshot() -> Gen<serde_json::Value> {
-        let project = r#gen::tuple((r#gen::option(title()), project_icon()));
+        let project = r#gen::tuple((r#gen::option(title()), project_icon(), r#gen::bool()));
         let row = r#gen::tuple((
             r#gen::usize_range(0..=5),
             r#gen::usize_range(0..=4),
@@ -291,12 +291,12 @@ mod tests {
             let projects: Vec<_> = PROJECTS
                 .iter()
                 .zip(generated)
-                .map(|(name, (title, icon))| {
+                .map(|(name, (title, icon, discovered))| {
                     serde_json::json!({
                         "id": format!("project-{name}"),
                         "title": title.as_deref().unwrap_or(name),
                         "workspaceRoot": format!("/home/donnes/Work/donnes/{name}"),
-                        "faviconPath": null,
+                        "faviconPath": discovered.then_some("public/favicon.png"),
                         "projectIcon": icon,
                     })
                 })
@@ -356,8 +356,8 @@ mod tests {
                 let tiles = elements.iter().filter(|e| {
                     e.path.starts_with(&inside)
                         && e.role != "icon"
-                        && e.rect[2] == 14.
-                        && e.rect[3] == 14.
+                        && e.rect[2] == e.rect[3]
+                        && e.rect[2] >= 14.
                 });
                 for tile in tiles {
                     let prefix = format!("{}/", tile.path);
@@ -367,7 +367,7 @@ mod tests {
                     {
                         prop_assert!(
                             text.rect[0] >= tile.rect[0]
-                                && text.rect[0] + text.rect[2] <= tile.rect[0] + 14.,
+                                && text.rect[0] + text.rect[2] <= tile.rect[0] + tile.rect[2],
                             "{layout}: {:?} spans {:?}, past its tile at {:?}",
                             text.text,
                             text.rect,

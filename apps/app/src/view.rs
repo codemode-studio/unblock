@@ -1,4 +1,4 @@
-use crate::{icons, theme::Theme, window::Window};
+use crate::{icons, images, theme::Theme, window::Window};
 use rune::{Align, El, Shadow, Side, el};
 use rune_psychoscript::{Data, HostNode, Script, ScriptOptions, Sources};
 use std::{cell::RefCell, collections::HashMap, rc::Rc, time::Duration};
@@ -42,6 +42,29 @@ fn window_drag() -> HostNode {
     })
 }
 
+fn image() -> HostNode {
+    HostNode::new("image", |args| {
+        let fallback = std::mem::take(&mut args.children).into_iter().next();
+        let src = args.string("src").ok_or("Missing image src")?;
+        let size = args.number("size").ok_or("Missing image size")? as f32;
+        let radius = args.number("radius").unwrap_or(0.) as f32;
+        match images::get(src) {
+            Some(pixels) => Ok(el().size(size, size).radius(radius).pixels(pixels)),
+            None => fallback.ok_or_else(|| format!("No image at {src}")),
+        }
+    })
+    .props(|p| matches!(p, "src" | "size" | "radius"))
+}
+
+fn hide_on_hover() -> HostNode {
+    HostNode::new("hideOnHover", |args| {
+        let [child]: [El; 1] = std::mem::take(&mut args.children)
+            .try_into()
+            .map_err(|_| "Expected one child")?;
+        Ok(child.group_opacity(1., 0.))
+    })
+}
+
 impl View {
     pub fn load(name: &str, sources: Sources, theme: &Theme, slot: Option<HostNode>) -> Self {
         let colors = theme.palette();
@@ -77,6 +100,8 @@ impl View {
             }))
             .node(anchored())
             .node(window_drag())
+            .node(image())
+            .node(hide_on_hover())
             .node(icons::node());
         if let Some(node) = slot {
             options = options.node(node);

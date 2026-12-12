@@ -28,7 +28,7 @@ module.exports = function preview(view, { thread, project }, machine, providers)
     [
       label(thread.title, "card", { w: "full" }),
       col({ w: "full", gap: 9 }, [
-        detail(tile(project), project.title),
+        detail(tile(project, 16), project.title),
         detail(icon("machines", "icon-weak"), machine.name),
         thread.branch ? detail(icon("branch", "icon-weak"), thread.branch, true) : null,
         worktree ? detail(icon("folder", "icon-weak"), worktree, true) : null,

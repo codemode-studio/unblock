@@ -13,6 +13,8 @@ const {
   badge,
   disclosure,
   disclosureEnd,
+  hideOnHover,
+  lead,
   radius,
   slot,
 } = require("./view");
@@ -91,7 +93,17 @@ function buckets(entries, key) {
   return result;
 }
 
-function card(key, threads, selection, renderThread) {
+const cardStyle = {
+  w: "full",
+  shrink: false,
+  py: 2,
+  radius: radius.xl,
+  fill: "bg-base",
+  border: "border-base",
+  borderWidth: 0.5,
+};
+
+function card(key, threads, selection, renderThread, flat = false) {
   const title = threads[0].group.name;
   const needsYou = threads.some((t) => t.needsYou);
   const working = threads.some((t) => t.working);
@@ -102,34 +114,26 @@ function card(key, threads, selection, renderThread) {
     : working
       ? icon("working", "text-interactive", 11)
       : label(ageOf(threads[0]), "meta");
-  return col(
-    {
-      w: "full",
-      shrink: false,
-      key: "card-" + key,
-      py: 2,
-      radius: radius.xl,
-      fill: "bg-base",
-      border: "border-base",
-      borderWidth: 0.5,
-    },
+  const header = item(
+    key,
+    title,
+    selected,
+    () => expanded.set(key, !open),
     [
-      item(
-        key,
-        title,
-        selected,
-        () => expanded.set(key, !open),
-        [
-          icon("group", "icon-base", 14),
-          label(title, "body", { grow: 1, color: "text-strong", weight: 500, truncate: true }),
-          status,
-          disclosureEnd(threads.length, open),
-        ],
-        { inset: groupInset, top: 3, bottom: open ? 0 : 3 },
-      ),
-      ...(open ? threads.map((t, index) => renderThread(t, index === threads.length - 1)) : []),
+      lead(icon("group", "icon-base", 14)),
+      label(title, "body", { grow: 1, color: "text-strong", weight: 500, truncate: true }),
+      status,
+      disclosureEnd(threads.length, open),
     ],
+    flat
+      ? { inset: groupInset, top: 0, bottom: 0 }
+      : { inset: groupInset, top: 3, bottom: open ? 0 : 3 },
   );
+  const members = open
+    ? threads.map((t, index) => renderThread(t, !flat && index === threads.length - 1))
+    : [];
+  if (flat) return [header, ...members];
+  return [col({ ...cardStyle, key: "card-" + key }, [header, ...members])];
 }
 
 function render(snapshot, layout, selection, select, chrome) {
@@ -138,7 +142,7 @@ function render(snapshot, layout, selection, select, chrome) {
   const rows = ordered(snapshot.rows);
   const byProject = layout === "by-project";
 
-  function thread(t, lastInGroup = false) {
+  function thread(t, lastInCard = false, inCard = !!t.group) {
     const selected = selection === t.threadId;
     const input = {
       thread: t,
@@ -147,7 +151,7 @@ function render(snapshot, layout, selection, select, chrome) {
       age: ageOf(t),
       byProject,
     };
-    const inset = t.group ? groupInset : 0;
+
     if (preview === t.threadId && hovered === preview) {
       overlay = anchored({ anchor: t.threadId, side: "right", gap: 4 }, [
         slot({
@@ -167,22 +171,80 @@ function render(snapshot, layout, selection, select, chrome) {
       },
       [slot({ name: "sidebar.thread-row", id: t.threadId, input })],
       {
-        inset,
-        ...(t.group ? { top: 0, bottom: lastInGroup ? 3 : 0 } : {}),
+        ...(inCard ? { inset: groupInset, top: 0, bottom: lastInCard ? 3 : 0 } : {}),
         onHover: (event) => hover(t.threadId, event.entered),
       },
     );
   }
 
-  function list(entries, scope) {
+  function list(entries, scope, inProject = false) {
     const groups = buckets(entries, (t) => (t.group ? "group-" + t.group.id : "row-" + t.threadId));
     const result = [];
     groups.forEach((members, key) => {
-      result.push(
-        members[0].group ? card(scope + "-" + key, members, selection, thread) : thread(members[0]),
-      );
+      if (members[0].group) {
+        const inside = (t, last) => thread(t, inProject ? false : last, true);
+        result.push(...card(scope + "-" + key, members, selection, inside, inProject));
+      } else result.push(thread(members[0], false, inProject));
     });
     return result;
+  }
+
+  function projectRow(project, entries) {
+    const key = project.id;
+    const needsYou = entries.some((t) => t.needsYou);
+    const working = entries.some((t) => t.working);
+    const open = isOpen(key, needsYou || working);
+    const selected = !open && entries.some((t) => t.threadId === selection);
+    const urgent = needsYou
+      ? icon("attention", "status-warning", 13)
+      : working
+        ? icon("working", "text-interactive", 11)
+        : null;
+    const trailing = row({ w: 46, h: 22, shrink: false, align: "center", justify: "end" }, [
+      hideOnHover([
+        row({ align: "center", gap: 6 }, [urgent, label(String(entries.length), "meta")]),
+      ]),
+      row(
+        {
+          pin: { left: 0, right: 0, top: 0, bottom: 0 },
+          align: "center",
+          justify: "end",
+          gap: 2,
+          revealOnHover: true,
+        },
+        [
+          iconButton({
+            key: "new-" + key,
+            title: "New thread in " + project.title,
+            symbol: "plus",
+            size: 22,
+          }),
+          iconButton({ key: "options-" + key, title: "Project options", symbol: "more", size: 22 }),
+        ],
+      ),
+    ]);
+    const head = item(
+      key,
+      project.title,
+      selected,
+      () => expanded.set(key, !open),
+      [
+        lead(tile(project, 22)),
+        label(project.title, "body", {
+          grow: 1,
+          truncate: true,
+          color: open ? "text-strong" : "text-weak",
+        }),
+        trailing,
+      ],
+      open ? { inset: groupInset, top: 3, bottom: 0 } : {},
+    );
+    if (!open) return head;
+    return col({ ...cardStyle, key: "card-" + key }, [
+      head,
+      ...list(entries, key, true),
+      box({ h: 3, shrink: false }),
+    ]);
   }
 
   function section(key, entries, title, leading, extra = 0) {
@@ -208,10 +270,11 @@ function render(snapshot, layout, selection, select, chrome) {
   const main = [];
   if (byProject) {
     const visible = rows.filter((t) => t.section === "active" || t.section === "working");
+    const projectList = [];
     buckets(visible, (t) => t.projectId).forEach((entries, id) => {
-      const project = projects.get(id);
-      main.push(section(id, entries, project.title, tile(project)));
+      projectList.push(projectRow(projects.get(id), entries));
     });
+    main.push(col({ key: "projects", w: "full", gap: 2, shrink: false }, projectList));
   } else main.push(shelf("active"));
 
   const titlebar = windowDrag([
@@ -264,7 +327,7 @@ function render(snapshot, layout, selection, select, chrome) {
             selection === name,
             () => select(name),
             [
-              icon(name.toLowerCase()),
+              lead(icon(name.toLowerCase())),
               label(name, "body", {
                 grow: 1,
                 color: selection === name ? "text-strong" : "text-weak",

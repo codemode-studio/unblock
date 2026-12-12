@@ -556,30 +556,22 @@
       "id": "project-unblock",
       "title": "unblock",
       "workspaceRoot": "/home/donnes/Work/donnes/unblock",
-      "faviconPath": null,
+      "faviconPath": "public/favicon.png",
       "projectIcon": null
     },
     {
       "id": "project-monodrive",
       "title": "monodrive",
       "workspaceRoot": "/home/donnes/Work/donnes/monodrive",
-      "faviconPath": null,
-      "projectIcon": {
-        "kind": "monogram",
-        "text": "M",
-        "color": "orange"
-      }
+      "faviconPath": "public/favicon.png",
+      "projectIcon": null
     },
     {
       "id": "project-vorea",
       "title": "vorea",
       "workspaceRoot": "/home/donnes/Work/donnes/vorea",
-      "faviconPath": null,
-      "projectIcon": {
-        "kind": "monogram",
-        "text": "V",
-        "color": "purple"
-      }
+      "faviconPath": "public/favicon.png",
+      "projectIcon": null
     },
     {
       "id": "project-fsearch",
@@ -600,7 +592,10 @@
       "title": "configs",
       "workspaceRoot": "/home/donnes/Work/donnes/configs",
       "faviconPath": null,
-      "projectIcon": null
+      "projectIcon": {
+        "kind": "emoji",
+        "emoji": "🧰"
+      }
     }
   ],
   "olderSettled": [
