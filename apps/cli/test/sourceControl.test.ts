@@ -138,6 +138,17 @@ const startKernel = async (name: string) => {
   children.push(kernel);
   const lines = NodeReadline.createInterface({ input: kernel.stdout! });
   const log: Array<string> = [];
+  /** Resolves once the kernel logs a line after `from` that has `text`. */
+  const logged = (text: string, from: number) =>
+    new Promise<void>((resolve) => {
+      if (log.slice(from).some((line) => line.includes(text))) return resolve();
+      const listener = (line: string) => {
+        if (!line.includes(text)) return;
+        lines.off("line", listener);
+        resolve();
+      };
+      lines.on("line", listener);
+    });
   await new Promise<void>((resolve, reject) => {
     lines.on("line", (line) => {
       log.push(line);
@@ -171,7 +182,7 @@ const startKernel = async (name: string) => {
       invoke("settings.set", { id: "github.apiUrl", value: github.url }),
     ]),
   );
-  return { home, run, log };
+  return { home, run, log, logged };
 };
 
 /** A checkout of `owner/name` on github.com, on `branch`, listed as a project folder. */
@@ -516,6 +527,19 @@ describe("source control", () => {
     await kernel.run(invoke("settings.set", { id: "git-folders.running", value: [] }));
   });
 
+  it("opens a pull request only in the repository its commands read", async () => {
+    const fork = github.repository("donnes-personal", "monodrive-fork");
+    const upstream = github.repository("donnes-work", "monodrive-fork");
+    const work = await checkout(kernel, "donnes-personal", "monodrive-fork", "faster-scan");
+    git(work, "remote", "add", "github", "https://github.com/donnes-work/monodrive-fork.git");
+
+    const refused = await kernel.run(
+      refusal("source-control.create", { folder: work, title: "Scan faster" }),
+    );
+    expect(refused).toContain("donnes-personal/monodrive-fork");
+    expect([fork.pulls, upstream.pulls]).toEqual([[], []]);
+  });
+
   it("follows a pull request only while someone is subscribed", async () => {
     const repository = github.repository("donnes-personal", "bot-box");
     const pull = github.pull(repository, {
@@ -530,7 +554,7 @@ describe("source control", () => {
       | { _tag: "pullRequest"; pullRequest: { checks: ReadonlyArray<{ status: string }> } }
       | { _tag: "unavailable"; reason: string };
 
-    const statuses = await kernel.run(
+    const follow = kernel.run(
       Effect.gen(function* () {
         const client = yield* KernelClient.KernelClient;
         const items = yield* Queue.unbounded<Item>();
@@ -538,23 +562,24 @@ describe("source control", () => {
           Stream.runForEach(({ item }) => Queue.offer(items, item as Item)),
           Effect.forkScoped,
         );
-        const next = Effect.map(Queue.take(items), (item) =>
-          item._tag === "pullRequest"
-            ? item.pullRequest.checks.map((check) => check.status)
-            : item.reason,
-        );
-        const first = yield* next;
-        pull.checks = [{ name: "test", status: "COMPLETED", conclusion: "FAILURE", job: 51 }];
-        pull.updatedAt = new Date().toISOString();
-        yield* invoke("source-control.refresh", target);
-        return [first, yield* next];
+        const first = yield* Queue.take(items);
+        return first._tag === "pullRequest"
+          ? first.pullRequest.checks.map((check) => check.status)
+          : first.reason;
       }),
     );
-    expect(statuses).toEqual([["pending"], ["failure"]]);
 
+    const logFrom = kernel.log.length;
+    expect(await follow).toEqual(["pending"]);
+    await kernel.logged("Stopped following, as nobody subscribes", logFrom);
+    pull.checks = [{ name: "test", status: "COMPLETED", conclusion: "FAILURE", job: 51 }];
+    pull.updatedAt = new Date().toISOString();
     const from = github.requests.length;
     await kernel.run(invoke("source-control.refresh", target));
     expect(github.requests.length).toBe(from);
+    expect(await kernel.run(invoke("source-control.read", target))).toMatchObject({
+      checks: [{ status: "failure" }],
+    });
   });
 
   it("reaches a host through no extension while two claim it", async () => {

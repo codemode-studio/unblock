@@ -10,21 +10,27 @@ import * as SourceControlHost from "@unblock/source-control-core/server/SourceCo
 import type { SourceControlProviderContext } from "@unblock/source-control-core/server/SourceControlProvider";
 import * as Checkouts from "@unblock/extension-git/Checkouts";
 import { parseGitRemoteHost } from "@unblock/source-control-core/shared/definition";
-import { Command, DataDirectory, Extension, ExtensionPoint, Setting, Stream } from "@unblock/sdk";
+import {
+  Command,
+  DataDirectory,
+  Extension,
+  ExtensionPoint,
+  Registry,
+  Setting,
+  Stream,
+} from "@unblock/sdk";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
-import * as Queue from "effect/Queue";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as EffectStream from "effect/Stream";
-import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import * as Accounts from "./accounts.ts";
+import * as Follower from "./Follower.ts";
 import * as Provider from "./Provider.ts";
-import * as Schedule from "./schedule.ts";
 import { Detail, detailOf, Entry, entryOf } from "./schemas.ts";
 
 const Folder = TrimmedNonEmptyString.annotate({
@@ -240,15 +246,6 @@ const serving = (providers: ReadonlyArray<Provided>) => {
   };
 };
 
-interface Following {
-  readonly implementation: Provider.Implementation;
-  readonly latest: SubscriptionRef.SubscriptionRef<Option.Option<Followed>>;
-  readonly wake: Queue.Queue<void>;
-  readonly stopped: string;
-  users: number;
-  readonly scope: Scope.Closeable;
-}
-
 export default Extension.make({
   activate: Effect.gen(function* () {
     yield* Setting.declare(Accounts.HostAccounts);
@@ -332,21 +329,8 @@ export default Extension.make({
       return yield* entry.connection;
     });
 
-    const following = new Map<string, Following>();
-    const stopFollowing = (gone: (implementation: Provider.Implementation) => boolean) =>
-      Effect.forEach(
-        [...following].filter(([, entry]) => gone(entry.implementation)),
-        ([key, entry]) =>
-          Effect.gen(function* () {
-            following.delete(key);
-            yield* Scope.close(entry.scope, Exit.void);
-            yield* SubscriptionRef.set(
-              entry.latest,
-              Option.some<Followed>({ _tag: "unavailable", reason: entry.stopped }),
-            );
-          }),
-        { discard: true },
-      );
+    const registry = yield* Registry;
+    const follower = Follower.make<Detail, Provider.Implementation>(scope);
 
     yield* ExtensionPoint.watch(Provider.point).pipe(
       EffectStream.runForEach((all) => {
@@ -364,7 +348,7 @@ export default Extension.make({
           Effect.andThen(
             Semaphore.withPermits(opening, 1)(close((each) => !gone(each.implementation))),
           ),
-          Effect.andThen(stopFollowing(gone)),
+          Effect.andThen(follower.stop(gone)),
         );
       }),
       Effect.forkIn(scope),
@@ -490,6 +474,7 @@ export default Extension.make({
           .listChangeRequests({
             cwd: repository.root,
             ...(repository.context === undefined ? {} : { context: repository.context }),
+            repository: repository.repository,
             headSelector: branch,
             state,
             limit,
@@ -674,6 +659,19 @@ export default Extension.make({
             });
           }
         }
+        const createsIn = repository.connection.sourceControl.createsChangeRequestsIn;
+        if (repository.context !== undefined && createsIn !== undefined) {
+          const same = yield* createsIn({
+            cwd: repository.root,
+            context: repository.context,
+            repository: repository.repository,
+          }).pipe(Effect.mapError(explain));
+          if (!same) {
+            return yield* new Command.Failure({
+              reason: `This checkout's remotes would open the pull request in another repository than ${repository.repository}, which Unblock reads for it (gh prefers a remote named upstream or github to origin, and the one \`gh repo set-default\` chose to both). Open it from a checkout whose remotes lead to ${repository.repository}, or run \`gh repo set-default ${repository.repository}\` there.`,
+            });
+          }
+        }
         const existing = yield* findFor(repository, branch);
         if (existing !== null && existing.state === "open") {
           return { created: false, pullRequest: existing };
@@ -761,77 +759,10 @@ export default Extension.make({
     const followKey = (repository: Repository, number: number) =>
       `${repository.host}/${repository.repository}#${number}\u0000${repository.account.login}`;
 
-    const follow = (repository: Repository, number: number) =>
-      Effect.acquireRelease(
-        Effect.gen(function* () {
-          const key = followKey(repository, number);
-          const existing = following.get(key);
-          if (existing !== undefined) {
-            existing.users++;
-            return existing;
-          }
-          const own = yield* Scope.fork(scope);
-          const latest = yield* SubscriptionRef.make(Option.none<Followed>());
-          const wake = yield* Queue.sliding<void>(1);
-          const entry: Following = {
-            implementation: repository.provider.implementation,
-            stopped: `The ${repository.provider.extensionId} extension that reaches ${repository.host} was turned off or reloaded, so Unblock stopped following this pull request. Subscribe again once it is on.`,
-            latest,
-            wake,
-            users: 1,
-            scope: own,
-          };
-          following.set(key, entry);
-          const publish = (item: Followed) =>
-            SubscriptionRef.update(latest, (previous) =>
-              Option.isSome(previous) && JSON.stringify(previous.value) === JSON.stringify(item)
-                ? previous
-                : Option.some(item),
-            );
-          let failedWait: number | undefined;
-          const once = connectionFor(repository.provider, repository.account).pipe(
-            Effect.flatMap((connection) => readDetail({ ...repository, connection }, number)),
-            Effect.matchEffect({
-              onFailure: (error) =>
-                Effect.as(publish({ _tag: "unavailable", reason: error.reason }), () => {
-                  failedWait = Schedule.backoff(failedWait);
-                  return failedWait;
-                }),
-              onSuccess: (pullRequest) =>
-                Effect.as(publish({ _tag: "pullRequest", pullRequest }), () => {
-                  failedWait = undefined;
-                  return Schedule.nextRead(pullRequest, Date.now());
-                }),
-            }),
-          );
-          yield* Effect.forkIn(
-            Effect.forever(
-              Effect.gen(function* () {
-                const wait = (yield* once)();
-                const woken = Queue.take(wake);
-                yield* wait === null ? woken : Effect.raceFirst(woken, Effect.sleep(wait));
-              }),
-            ),
-            own,
-          );
-          return entry;
-        }),
-        (entry) =>
-          Effect.suspend(() => {
-            entry.users--;
-            if (entry.users > 0) return Effect.void;
-            for (const [key, value] of following) {
-              if (value === entry) following.delete(key);
-            }
-            return Scope.close(entry.scope, Exit.void);
-          }),
-      );
-
     yield* Command.handle(Refresh, ({ folder, number }, caller) =>
       Effect.gen(function* () {
         const repository = yield* repositoryAt(folder, caller);
-        const entry = following.get(followKey(repository, number));
-        if (entry !== undefined) yield* Queue.offer(entry.wake, undefined);
+        yield* follower.refresh(followKey(repository, number));
         return {};
       }),
     );
@@ -841,12 +772,16 @@ export default Extension.make({
       EffectStream.unwrap(
         Effect.gen(function* () {
           const repository = yield* repositoryAt(folder, caller);
-          const entry = yield* follow(repository, number);
-          return SubscriptionRef.changes(entry.latest).pipe(
-            EffectStream.filter(Option.isSome),
-            EffectStream.map((item) => item.value),
-            EffectStream.map((item) => ({ sequence: ++sequence, item })),
-          );
+          return follower
+            .follow(followKey(repository, number), {
+              owner: repository.provider.implementation,
+              stopped: `The ${repository.provider.extensionId} extension that reaches ${repository.host} was turned off or reloaded, so Unblock stopped following this pull request. Subscribe again once it is on.`,
+              read: connectionFor(repository.provider, repository.account).pipe(
+                Effect.flatMap((connection) => readDetail({ ...repository, connection }, number)),
+                Effect.provideService(Registry, registry),
+              ),
+            })
+            .pipe(EffectStream.map((item) => ({ sequence: ++sequence, item })));
         }),
       ),
     );
