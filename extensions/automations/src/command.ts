@@ -5,15 +5,19 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import { type Commands, RunFailed } from "./Engine.ts";
-import type { AccessMode } from "./model.ts";
+import type { AccessMode, Automation } from "./model.ts";
 
 export type Named = (id: string) => Effect.Effect<CommandDescriptor | undefined>;
+
+/** An agent's automation runs only what that agent could call itself. */
+export const byAgent = (automation: Pick<Automation, "createdBy" | "updatedBy">) =>
+  automation.createdBy.who === "agent" || automation.updatedBy.who === "agent";
 
 /** Why an automation at `accessMode` may not run `command` as its action, or undefined when it may. */
 export const refusal = (
   command: string,
   descriptor: CommandDescriptor | undefined,
-  accessMode: AccessMode,
+  automation: { readonly accessMode: AccessMode; readonly byAgent: boolean },
 ): string | undefined => {
   if (descriptor === undefined) return `There is no command ${command}. command.list lists them.`;
   if (descriptor.access === "admin") {
@@ -22,9 +26,12 @@ export const refusal = (
   if (descriptor.acceptsAutomations !== true) {
     return `An automation cannot run ${command}: an action runs only a command that accepts automations, as command.list marks with acceptsAutomations.`;
   }
+  if (automation.byAgent && !descriptor.expose.includes("agent")) {
+    return `${command} is not available to agents, and an agent made or changed this automation: it runs only what that agent could call itself.`;
+  }
   const needed = levelNeeded[descriptor.access];
-  return rank(accessMode) < rank(needed)
-    ? `${command} needs the ${needed} level, and this automation works at ${accessMode}.`
+  return rank(automation.accessMode) < rank(needed)
+    ? `${command} needs the ${needed} level, and this automation works at ${automation.accessMode}.`
     : undefined;
 };
 
@@ -32,7 +39,10 @@ export const refusal = (
 export const make = (calls: Calls.Calls["Service"], named: Named): Commands => ({
   run: (automation, command, input) =>
     Effect.gen(function* () {
-      const refused = refusal(command, yield* named(command), automation.accessMode);
+      const refused = refusal(command, yield* named(command), {
+        accessMode: automation.accessMode,
+        byAgent: byAgent(automation),
+      });
       if (refused !== undefined) return yield* new RunFailed({ message: refused });
       return yield* calls
         .run(command, input, { who: "automation", level: automation.accessMode })

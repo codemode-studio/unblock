@@ -186,6 +186,8 @@ const within = (caller: Caller, mode: AccessMode, doing: string) =>
 const isPerson = (caller: Caller) =>
   (caller.who ?? "person") === "person" && caller.thread === undefined;
 
+const isAgent = (caller: Caller) => caller.who === "agent";
+
 const byOf = (caller: Caller) => ({
   who: caller.who ?? "person",
   ...(caller.thread === undefined ? {} : { thread: caller.thread }),
@@ -235,6 +237,7 @@ export const register = Effect.fnUntraced(function* (options: {
   const checkAction = (automation: {
     readonly action?: typeof Action.Type | undefined;
     readonly accessMode: AccessMode;
+    readonly byAgent: boolean;
     readonly prompt: string;
     readonly modelSelection?: typeof ModelSelection.Type | undefined;
   }) =>
@@ -245,11 +248,10 @@ export const register = Effect.fnUntraced(function* (options: {
           ? yield* refuse("An automation that starts a thread needs a prompt and a modelSelection.")
           : undefined;
       }
-      const refused = CommandAction.refusal(
-        action.command,
-        yield* options.named(action.command),
-        automation.accessMode,
-      );
+      const refused = CommandAction.refusal(action.command, yield* options.named(action.command), {
+        accessMode: automation.accessMode,
+        byAgent: automation.byAgent,
+      });
       if (refused !== undefined) return yield* refuse(refused);
       if (action.dataField !== undefined && action.dataField in action.input) {
         return yield* refuse(
@@ -277,7 +279,7 @@ export const register = Effect.fnUntraced(function* (options: {
         ...(input.modelSelection === undefined ? {} : { modelSelection: input.modelSelection }),
         ...(input.action === undefined ? {} : { action: input.action }),
       };
-      yield* checkAction(settings);
+      yield* checkAction({ ...settings, byAgent: isAgent(caller) });
       yield* projectExists(input.projectId);
       const automation = yield* (yield* engine)
         .create(
@@ -303,7 +305,11 @@ export const register = Effect.fnUntraced(function* (options: {
     Effect.gen(function* () {
       const before = yield* existing(caller, automationId, "Changing");
       if (change.accessMode !== undefined) yield* within(caller, change.accessMode, "The change");
-      yield* checkAction({ ...before, ...change });
+      yield* checkAction({
+        ...before,
+        ...change,
+        byAgent: isAgent(caller) || CommandAction.byAgent(before),
+      });
       yield* freshContext(change.threadMode);
       yield* projectExists(change.projectId);
       const automation = yield* (yield* engine)

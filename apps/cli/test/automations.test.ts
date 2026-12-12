@@ -483,6 +483,26 @@ describe("automations", () => {
             threads: yield* refused({ kind: "command", command: "threads.send", input: {} }),
             missing: yield* refused({ kind: "command", command: "scripted.nothing", input: {} }),
             noPrompt: yield* why(commandAutomation({})),
+            agentMade: yield* why(
+              invokeAs(
+                { who: "agent", level: "auto-accept-edits", thread: "thread-parent" },
+                "automations.create",
+                {
+                  name: "Echo",
+                  triggers: [{ kind: "manual" }],
+                  projectId,
+                  accessMode: "approval-required",
+                  action: echoAction(),
+                },
+              ),
+            ),
+            agentChanged: yield* why(
+              invokeAs(
+                { who: "agent", level: "auto-accept-edits", thread: "thread-parent" },
+                "automations.update",
+                { automationId: byHand.id, name: "Echo, renamed" },
+              ),
+            ),
             above: yield* why(
               invokeAs(
                 { who: "agent", level: "auto-accept-edits", thread: "thread-parent" },
@@ -525,6 +545,11 @@ describe("automations", () => {
         noPrompt: createFailed(
           "An automation that starts a thread needs a prompt and a modelSelection.",
         ),
+        agentMade: createFailed(
+          "scripted.echo is not available to agents, and an agent made or changed this automation: it runs only what that agent could call itself.",
+        ),
+        agentChanged:
+          "automations.update failed: scripted.echo is not available to agents, and an agent made or changed this automation: it runs only what that agent could call itself.",
         above: createFailed(
           "This automation works at auto, which needs that level; this caller has auto-accept-edits.",
         ),
