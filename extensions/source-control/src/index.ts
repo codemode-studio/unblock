@@ -1055,7 +1055,7 @@ export default Extension.make({
         const created = yield* findFor(repository, branch);
         if (created === null) {
           return yield* new Command.Failure({
-            reason: `GitHub accepted the pull request from ${branch}, but does not list it yet. Find it with source-control.find in a moment.`,
+            reason: `${repository.host} accepted the pull request from ${branch}, but does not list it yet. Find it with source-control.find in a moment.`,
           });
         }
         return { created: true, pullRequest: created };
