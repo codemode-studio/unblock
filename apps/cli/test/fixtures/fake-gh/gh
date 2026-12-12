@@ -40,5 +40,9 @@ case "$#:$1 $2 $3 $4" in
     fi
     cat "$state/tokens/$4/$6"
     ;;
+  "3:auth login --with-token ")
+    [ -n "$GH_CONFIG_DIR" ] || refuse "$@"
+    cat > "$GH_CONFIG_DIR/hosts.yml" 2>/dev/null || { echo "failed to write $GH_CONFIG_DIR/hosts.yml" >&2; exit 1; }
+    ;;
   *) refuse "$@" ;;
 esac

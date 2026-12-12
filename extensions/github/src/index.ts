@@ -42,6 +42,14 @@ export default Extension.make({
     );
     const { path: dataFolder } = yield* DataDirectory;
     const signedOut = NodePath.join(dataFolder, "signed-out");
+    const emptyConfig = yield* Effect.cached(
+      Effect.promise(async () => {
+        await NodeFS.chmod(signedOut, 0o700).catch(() => undefined);
+        await NodeFS.rm(signedOut, { recursive: true, force: true });
+        await NodeFS.mkdir(signedOut, { recursive: true });
+        await NodeFS.chmod(signedOut, 0o500);
+      }),
+    );
     yield* ExtensionPoint.contribute(Provider.point, {
       descriptor: { kind: "github", title: "GitHub", hosts: ["github.com"], command: "gh" },
       implementation: {
@@ -50,7 +58,7 @@ export default Extension.make({
         token: Gh.token,
         agentVariables: (_host, token) =>
           token === null
-            ? Effect.promise(() => NodeFS.mkdir(signedOut, { recursive: true, mode: 0o700 })).pipe(
+            ? emptyConfig.pipe(
                 Effect.as({ GH_TOKEN: "", GITHUB_TOKEN: "", GH_CONFIG_DIR: signedOut }),
               )
             : Effect.sync(() => {

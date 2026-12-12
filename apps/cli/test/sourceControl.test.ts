@@ -851,6 +851,26 @@ export default Extension.make({
     expect(seen.none).not.toHaveProperty("GH_CONFIG_DIR");
   });
 
+  it("keeps a signed-out agent's gh from signing in for every other signed-out agent", async () => {
+    const gone = await checkout(kernel, "donnes-personal", "bot-box-signed-out");
+    const environment = await kernel.run(
+      chooseAccounts({}, { "github.com/donnes-personal/bot-box-signed-out": "donnes-gone" }).pipe(
+        Effect.andThen(agentEnvironment(gone)),
+        Effect.ensuring(Effect.orDie(chooseAccounts({}, {}))),
+      ),
+    );
+    const login = NodeChildProcess.spawnSync("gh", ["auth", "login", "--with-token"], {
+      env: { ...process.env, ...environment, UNBLOCK_HOME: kernel.home },
+      input: `${PERSONAL}\n`,
+      encoding: "utf8",
+    });
+    const configDir = environment.GH_CONFIG_DIR ?? "";
+
+    expect(configDir).toContain("signed-out");
+    expect(login.status).not.toBe(0);
+    expect(NodeFS.readdirSync(configDir)).toEqual([]);
+  });
+
   it("gives a thread's agent the account as it is when each of its sessions starts", async () => {
     const work = await checkout(kernel, "donnes-personal", "monodrive-sessions");
     const key = "github.com/donnes-personal/monodrive-sessions";
