@@ -38,7 +38,7 @@ export type ProviderContribution = ExtensionPoint.Contribution<
   Provider.Implementation
 >;
 
-export const Chooser = Schema.Literals(["project", "host", "command"]);
+export const Chooser = Schema.Literals(["project", "host", "command", "saved"]);
 
 export interface Chosen extends Provider.Account {
   readonly by: typeof Chooser.Type;
@@ -79,43 +79,45 @@ const savedToken = (host: string, login: string) =>
 /**
  * The account to act as on `host`, for the repository keyed `key` when there
  * is one: the repository's choice, then the host's, then the account the
- * host's command has active. A token is asked for by name on each use.
+ * host's command has active. A saved token acts for the login it was saved
+ * for when that login is chosen, or when the host's command has no account.
+ * A token is asked for on each use.
  */
 export const choose = Effect.fnUntraced(function* (
   provider: ProviderContribution,
   host: string,
   key: string | undefined,
 ) {
+  const settings = yield* Setting.Settings;
   const projects = yield* readSetting(ProjectAccounts);
   const hosts = yield* readSetting(HostAccounts);
   const byProject = key === undefined ? undefined : projects[key];
   const wanted = byProject ?? hosts[host];
-  const by = byProject !== undefined ? "project" : wanted !== undefined ? "host" : "command";
-  const settings = yield* Setting.Settings;
-  const saved = yield* savedFor(host, wanted);
-  if (saved !== undefined) {
-    return {
-      host,
-      login: saved.login,
-      source: "saved",
-      by,
-      token: savedToken(host, saved.login).pipe(Effect.provideService(Setting.Settings, settings)),
-    } satisfies Chosen;
-  }
-  const commandAccount = (login: string): Chosen => ({
+  const savedAccount = (login: string, by: typeof Chooser.Type): Chosen => ({
+    host,
+    login,
+    source: "saved",
+    by,
+    token: savedToken(host, login).pipe(Effect.provideService(Setting.Settings, settings)),
+  });
+  const commandAccount = (login: string, by: typeof Chooser.Type): Chosen => ({
     host,
     login,
     source: "command",
     by,
     token: provider.implementation.token(host, login),
   });
-  if (wanted !== undefined) return commandAccount(wanted);
-  const active = yield* provider.implementation.active(host).pipe(Effect.mapError(unavailable));
-  if (active === null) {
-    const command = provider.descriptor.command;
-    return yield* new Command.Failure({
-      reason: `No account is signed in on ${host}.${command === undefined ? "" : ` Run \`${command} auth login --hostname ${host}\` in a terminal,`} or save a token in source-control.token.`,
-    });
+  if (wanted !== undefined) {
+    const by = byProject !== undefined ? "project" : "host";
+    const saved = yield* savedFor(host, wanted);
+    return saved === undefined ? commandAccount(wanted, by) : savedAccount(saved.login, by);
   }
-  return commandAccount(active);
+  const active = yield* provider.implementation.active(host).pipe(Effect.mapError(unavailable));
+  if (active !== null) return commandAccount(active, "command");
+  const saved = yield* savedFor(host, undefined);
+  if (saved !== undefined) return savedAccount(saved.login, "saved");
+  const command = provider.descriptor.command;
+  return yield* new Command.Failure({
+    reason: `No account is signed in on ${host}.${command === undefined ? "" : ` Run \`${command} auth login --hostname ${host}\` in a terminal,`} or save a token in source-control.token.`,
+  });
 });

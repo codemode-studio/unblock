@@ -378,7 +378,7 @@ describe("source control", () => {
     );
   });
 
-  it("uses a saved token as it is now: a new one at once, and none once it is cleared", async () => {
+  it("uses a saved token only for its login or when gh has none, as it is now, and none once cleared", async () => {
     const repository = github.repository("donnes-saved", "monodrive");
     const pull = github.pull(repository, {
       title: "Watch folders",
@@ -403,9 +403,29 @@ describe("source control", () => {
       invoke("source-control.chooseAccount", { host: "github.com", login: "donnes-saved" }),
     );
     await save(SAVED);
+    const chosen = async () =>
+      (
+        (await kernel.run(invoke("source-control.accounts", { folder: work }))) as {
+          chosen: unknown;
+        }
+      ).chosen;
+    expect(await chosen()).toEqual({ login: "donnes-saved", source: "saved", by: "host" });
     expect(await readAs()).toEqual([SAVED]);
     await save(ROTATED);
     expect(await readAs()).toEqual([ROTATED]);
+    await kernel.run(invoke("source-control.chooseAccount", { host: "github.com", login: null }));
+    expect(await chosen()).toEqual({
+      login: "donnes-personal",
+      source: "command",
+      by: "command",
+    });
+    signInGh(kernel.home, []);
+    const alone = await chosen();
+    signInGh(kernel.home, SIGNED_IN);
+    expect(alone).toEqual({ login: "donnes-saved", source: "saved", by: "saved" });
+    await kernel.run(
+      invoke("source-control.chooseAccount", { host: "github.com", login: "donnes-saved" }),
+    );
     await kernel.run(invoke("settings.reset", { id: "source-control.token" }));
     expect(
       await kernel.run(refusal("source-control.read", { folder: work, number: pull.number })),
