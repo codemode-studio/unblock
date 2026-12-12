@@ -23,6 +23,7 @@ import "./fakeClaude.ts";
 import "./fakeCodex.ts";
 import { makeFakeGitHub } from "./fakeGitHub.ts";
 import "./fakeTailscale.ts";
+import { withShortFolder } from "./shortFolder.ts";
 
 const REPO = NodeURL.fileURLToPath(new URL("../../../", import.meta.url));
 const MAIN = NodePath.join(REPO, "apps/cli/src/main.ts");
@@ -97,8 +98,12 @@ const leftBehind = async (path: string) => {
     ],
     { stdio: ["ignore", "pipe", "inherit"] },
   );
-  await new Promise((resolve) => holder.stdout!.once("data", resolve));
   const exited = new Promise((resolve) => holder.once("exit", resolve));
+  const up = await Promise.race([
+    new Promise((resolve) => holder.stdout!.once("data", () => resolve(true))),
+    exited.then(() => false),
+  ]);
+  if (!up) throw new Error(`Nothing could listen on ${path}.`);
   holder.kill("SIGKILL");
   await exited;
 };
@@ -397,44 +402,44 @@ export default Extension.make({
 
   it("removes the sockets dead kernels left beside its own, and neither a fresh one nor anything else", async () => {
     const home = newHome("sockets");
-    const runtime = NodeFS.mkdtempSync(NodePath.join(SCRATCH, "run-"));
-    const before = process.env.XDG_RUNTIME_DIR;
-    process.env.XDG_RUNTIME_DIR = runtime;
-    const live = NodeNet.createServer();
-    try {
-      const { runDirectory, socket } = socketPaths(home);
-      NodeFS.mkdirSync(runDirectory, { recursive: true, mode: 0o700 });
-      const at = (name: string) => NodePath.join(runDirectory, name);
-      const longAgo = new Date(Date.now() - 60_000);
-      for (const dead of ["00000000000000d1.sock", "00000000000000d2.sock"]) {
-        await leftBehind(at(dead));
-        NodeFS.utimesSync(at(dead), longAgo, longAgo);
+    await withShortFolder(async (runtime) => {
+      const before = process.env.XDG_RUNTIME_DIR;
+      process.env.XDG_RUNTIME_DIR = runtime;
+      const live = NodeNet.createServer();
+      try {
+        const { runDirectory, socket } = socketPaths(home);
+        NodeFS.mkdirSync(runDirectory, { recursive: true, mode: 0o700 });
+        const at = (name: string) => NodePath.join(runDirectory, name);
+        const longAgo = new Date(Date.now() - 60_000);
+        for (const dead of ["00000000000000d1.sock", "00000000000000d2.sock"]) {
+          await leftBehind(at(dead));
+          NodeFS.utimesSync(at(dead), longAgo, longAgo);
+        }
+        await leftBehind(at("00000000000000b1.sock"));
+        await leftBehind(at("not-a-kernel.sock"));
+        NodeFS.writeFileSync(at("00000000000000f1.sock"), "");
+        await new Promise<void>((resolve) => live.listen(at("00000000000000a1.sock"), resolve));
+
+        await detach(home);
+        const left = NodeFS.readdirSync(runDirectory).toSorted();
+        const stopped = await un(home, "stop");
+
+        expect({ left, stopped: stopped.code }).toEqual({
+          left: [
+            "00000000000000a1.sock",
+            "00000000000000b1.sock",
+            "00000000000000f1.sock",
+            NodePath.basename(socket),
+            "not-a-kernel.sock",
+          ].toSorted(),
+          stopped: 0,
+        });
+      } finally {
+        live.close();
+        if (before === undefined) delete process.env.XDG_RUNTIME_DIR;
+        else process.env.XDG_RUNTIME_DIR = before;
       }
-      await leftBehind(at("00000000000000b1.sock"));
-      await leftBehind(at("not-a-kernel.sock"));
-      NodeFS.writeFileSync(at("00000000000000f1.sock"), "");
-      await new Promise<void>((resolve) => live.listen(at("00000000000000a1.sock"), resolve));
-
-      await detach(home);
-      const left = NodeFS.readdirSync(runDirectory).toSorted();
-      const stopped = await un(home, "stop");
-
-      expect({ left, stopped: stopped.code }).toEqual({
-        left: [
-          "00000000000000a1.sock",
-          "00000000000000b1.sock",
-          "00000000000000f1.sock",
-          NodePath.basename(socket),
-          "not-a-kernel.sock",
-        ].toSorted(),
-        stopped: 0,
-      });
-    } finally {
-      live.close();
-      if (before === undefined) delete process.env.XDG_RUNTIME_DIR;
-      else process.env.XDG_RUNTIME_DIR = before;
-      NodeFS.rmSync(runtime, { recursive: true, force: true });
-    }
+    });
   });
 
   it("fails with the kernel's own startup error, and leaves nothing running", async () => {

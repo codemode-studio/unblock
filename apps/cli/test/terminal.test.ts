@@ -18,9 +18,9 @@ import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 
 import { socketPaths } from "../src/paths.ts";
 import { invoke, invokeAs, start, scripted, why } from "./scriptedKernel.ts";
+import { withShortFolder } from "./shortFolder.ts";
 
 const MAIN = NodeURL.fileURLToPath(new URL("../src/main.ts", import.meta.url));
-const SCRATCH = NodeURL.fileURLToPath(new URL("../../../.scratch/tmp/", import.meta.url));
 const SLOW = { timeout: 120_000 };
 
 const Terminal = Schema.Struct({
@@ -621,14 +621,8 @@ describe("a thread's terminal", () => {
     SLOW,
     async () => {
       const uid = NodeOS.userInfo().uid;
-      NodeFS.mkdirSync(SCRATCH, { recursive: true });
-      const scratch = NodeFS.mkdtempSync(NodePath.join(SCRATCH, "term-long-"));
-      const short = NodeFS.mkdtempSync("/tmp/un-term-");
-      try {
-        const padding = 70 - scratch.length - 1;
-        if (padding < 1)
-          throw new Error(`${scratch} is too long to make a 70-byte runtime folder in.`);
-        const long = NodePath.join(scratch, "r".repeat(padding));
+      await withShortFolder(async (short) => {
+        const long = NodePath.join(short, "r".repeat(70 - short.length - 1));
         const tooLong = await withRuntimeDir(long, async () => {
           const started = await ready("terminal-long-");
           try {
@@ -681,10 +675,7 @@ describe("a thread's terminal", () => {
           },
         });
         expect(tooLong.refused).toContain("Set XDG_RUNTIME_DIR to a shorter folder.");
-      } finally {
-        NodeFS.rmSync(scratch, { recursive: true, force: true });
-        NodeFS.rmSync(short, { recursive: true, force: true });
-      }
+      });
     },
   );
 
