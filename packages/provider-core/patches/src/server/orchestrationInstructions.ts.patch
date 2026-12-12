@@ -37,3 +37,30 @@
  ];
  
  export const UNBLOCK_ORCHESTRATION_INSTRUCTIONS = `
+@@ -66,11 +43,11 @@ export const UNBLOCK_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH = deviceToolInstr
+ );
+ 
+ const UNBLOCK_ACP_DEFERRED_PROXY_INSTRUCTIONS =
+-  "Deferred Unblock tools: only core orchestration tools, `tool_search`, and `tool_call` are declared directly. For any Unblock tool not declared directly (including `delegate_task` if omitted, or optional tools like `preview_*`, `device_*`, `html_preview`, `html_render`, `un_thread_*`, `un_project_*`, `un_worktree_*`, pull requests, `schedule_task`, `request_secret`, etc.), call `tool_search` to get its schema and `tool_call({ name, arguments })` to run it.";
++  "Deferred Unblock tools: only the thread tools, `searchTools` and `callTool` are listed. Find any other Unblock tool with `searchTools` (such as `{\"query\":\"list projects\"}`), which gives its schema, and run it with `callTool({ name, arguments })`.";
+ 
+ // ACP only: some ACP agents accept the injected MCP server but never expose
+ // its tools, so they need the terminal transport other harnesses never use.
+-const UNBLOCK_ACP_MCP_FALLBACK_INSTRUCTIONS = `ACP fallback: if the Unblock tools are absent and \`UNBLOCK_ACP_MCP_NODE\` is present, call them through the terminal: \`ELECTRON_RUN_AS_NODE=1 "$UNBLOCK_ACP_MCP_NODE" \${UNBLOCK_ACP_MCP_ENTRYPOINT:+"$UNBLOCK_ACP_MCP_ENTRYPOINT"} acp-mcp-call orchestrator_capabilities '{}'\` (\`UNBLOCK_ACP_MCP_ENTRYPOINT\` is unset for a standalone executable). Delegate with \`acp-mcp-call delegate_task '{"task":"...","target":{"providerInstanceId":"...","model":"..."},"mode":"async","clientRequestId":"..."}'\`. On Windows, run \`UNBLOCK_ACP_MCP_CALL\` instead and pipe the JSON to stdin, as in PowerShell \`'{}' | & $env:UNBLOCK_ACP_MCP_CALL orchestrator_capabilities -\`, writing non-ASCII characters as \`\\uXXXX\` escapes.`;
++const UNBLOCK_ACP_MCP_FALLBACK_INSTRUCTIONS = `ACP fallback: if the Unblock tools are absent and \`UNBLOCK_ACP_MCP_NODE\` is present, call them through the terminal. Find a tool with \`ELECTRON_RUN_AS_NODE=1 "$UNBLOCK_ACP_MCP_NODE" \${UNBLOCK_ACP_MCP_ENTRYPOINT:+"$UNBLOCK_ACP_MCP_ENTRYPOINT"} acp-mcp-call searchTools '{"query":"list threads"}'\` (\`UNBLOCK_ACP_MCP_ENTRYPOINT\` is unset for a standalone executable), then run it the same way with \`acp-mcp-call <tool> '<json>'\`, such as \`acp-mcp-call threads_list '{}'\`. On Windows, run \`UNBLOCK_ACP_MCP_CALL\` instead and pipe the JSON to stdin, as in PowerShell \`'{"query":"list threads"}' | & $env:UNBLOCK_ACP_MCP_CALL searchTools -\`, writing non-ASCII characters as \`\\uXXXX\` escapes.`;
+ 
+ const UNBLOCK_ACP_DEFAULT_MODE_INSTRUCTIONS = `## Unblock interaction mode: Default
+ 
+@@ -114,9 +91,9 @@ export function unblockAcpPromptWithInstructions(input: {
+           ...(input.state.hasBrowserTools ? [UNBLOCK_BROWSER_TOOL_INSTRUCTIONS.trim()] : []),
+           ...(input.state.hasDeviceTools ? [UNBLOCK_DEVICE_TOOL_INSTRUCTIONS] : []),
+           UNBLOCK_ORCHESTRATION_INSTRUCTIONS.trim(),
+-          ...(input.state.toolExposure === "deferred-proxy"
+-            ? [UNBLOCK_ACP_DEFERRED_PROXY_INSTRUCTIONS]
+-            : []),
++          ...(input.state.toolExposure === undefined
++            ? []
++            : [UNBLOCK_ACP_DEFERRED_PROXY_INSTRUCTIONS]),
+           UNBLOCK_ACP_MCP_FALLBACK_INSTRUCTIONS,
+         ]
+       : []),

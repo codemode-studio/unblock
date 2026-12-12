@@ -18,6 +18,11 @@ export class RequestCaller extends Context.Service<RequestCaller, Caller>()(
   "unblock/kernel/Http/RequestCaller",
 ) {}
 
+/** Whether the request asked for the short tool list, by `McpTools.EXPOSURE_HEADER`. */
+class ShortToolList extends Context.Service<ShortToolList, boolean>()(
+  "unblock/kernel/Http/ShortToolList",
+) {}
+
 const forbidden = (message: string) => HttpServerResponse.text(message, { status: 403 });
 
 const unauthorized = HttpServerResponse.text(
@@ -29,7 +34,7 @@ const unauthorized = HttpServerResponse.text(
  * Refuses a request that did not name this server as its host or came from a
  * web page, then one without a live bearer token, before MCP reads it.
  */
-const Guard = HttpRouter.middleware<{ provides: RequestCaller }>()(
+const Guard = HttpRouter.middleware<{ provides: RequestCaller | ShortToolList }>()(
   Effect.gen(function* () {
     const credentials = yield* Credentials;
     const { address } = yield* HttpServer.HttpServer;
@@ -47,7 +52,13 @@ const Guard = HttpRouter.middleware<{ provides: RequestCaller }>()(
         const token = /^Bearer (\S+)$/i.exec(headers.authorization ?? "")?.[1];
         const caller = token === undefined ? undefined : yield* credentials.resolve(token);
         if (caller === undefined) return unauthorized;
-        return yield* Effect.provideService(httpEffect, RequestCaller, caller);
+        return yield* httpEffect.pipe(
+          Effect.provideService(RequestCaller, caller),
+          Effect.provideService(
+            ShortToolList,
+            McpTools.asksShortList(headers[McpTools.EXPOSURE_HEADER]),
+          ),
+        );
       });
   }),
 );
@@ -55,9 +66,11 @@ const Guard = HttpRouter.middleware<{ provides: RequestCaller }>()(
 const tools = Layer.unwrap(
   Effect.gen(function* () {
     const commands = yield* Commands;
-    return McpTools.tools({
+    return McpTools.tools<RequestCaller | ShortToolList>({
       list: commands.list,
       listed: Effect.flatMap(RequestCaller, commands.listFor),
+      level: Effect.map(RequestCaller, (caller) => caller.level),
+      short: Effect.service(ShortToolList),
       invoke: (id, input) =>
         Effect.flatMap(RequestCaller, (caller) => commands.invoke(id, input, caller)),
     });

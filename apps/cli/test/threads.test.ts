@@ -1663,6 +1663,15 @@ describe("the threads extension", () => {
 
       const agent = await connect(own.mcp.url, own.mcp.authorization);
       const tools = await agent.tools();
+      const searching = await connect(own.mcp.url, own.mcp.authorization, {
+        "un-tool-exposure": "deferred-proxy",
+      });
+      const shortTools = await searching.tools();
+      const found = await searching.found("list threads");
+      const listedViaCall = await searching.call("callTool", {
+        name: "threads_list",
+        arguments: { limit: 100 },
+      });
       const listed = JSON.parse((await agent.call("threads_list", { limit: 100 })).text) as {
         threads: ReadonlyArray<{ threadId: string }>;
       };
@@ -1679,9 +1688,19 @@ describe("the threads extension", () => {
         threadId: other.threadId,
         text: "From another thread's agent",
       });
-      const readOnly = await (
-        await connect(reading.mcp.url, reading.mcp.authorization)
-      ).call("threads_send", { threadId: reading.threadId, text: "Hello" });
+      const readingAgent = await connect(reading.mcp.url, reading.mcp.authorization);
+      const readOnly = await readingAgent.call("threads_send", {
+        threadId: reading.threadId,
+        text: "Hello",
+      });
+      const readOnlyViaCall = await readingAgent.call("callTool", {
+        name: "threads_send",
+        arguments: { threadId: reading.threadId, text: "Hello" },
+      });
+      const elsewhereViaCall = await agent.call("callTool", {
+        name: "threads.send",
+        arguments: { threadId: other.threadId, text: "From another thread's agent" },
+      });
       const next = await run(
         Effect.gen(function* () {
           yield* complete(own.turn);
@@ -1716,7 +1735,13 @@ describe("the threads extension", () => {
         "html_render",
       ];
       expect({
-        tools: tools.filter((name) => name.startsWith("threads_")).length,
+        tools: {
+          threads: tools.filter((name) => name.startsWith("threads_")).length,
+          search: tools.filter((name) => name === "searchTools" || name === "callTool"),
+        },
+        shortTools: shortTools.toSorted(),
+        found: found.slice(0, 1),
+        listedViaCall: listedViaCall.text.includes(own.threadId),
         listed: [own, other, reading].every((turn) =>
           listed.threads.some((thread) => thread.threadId === turn.threadId),
         ),
@@ -1727,10 +1752,22 @@ describe("the threads extension", () => {
         personRefused,
         elsewhere,
         readOnly,
+        throughCall: { readOnly: readOnlyViaCall, elsewhere: elsewhereViaCall },
         names: own.instructions.includes("The `un` MCP server in this session"),
+        search: own.instructions.includes("`searchTools`"),
         unserved: unserved.filter((name) => own.instructions.includes(name)),
       }).toEqual({
-        tools: 41,
+        tools: { threads: 41, search: [] },
+        shortTools: [
+          "callTool",
+          "searchTools",
+          "threads_create",
+          "threads_read",
+          "threads_send",
+          "threads_wait",
+        ],
+        found: ["threads_list"],
+        listedViaCall: true,
         listed: true,
         read: { threadId: own.threadId, title: "Own thread" },
         sent: { delivery: "queued", isNext: true },
@@ -1745,7 +1782,18 @@ describe("the threads extension", () => {
           text: "threads.send needs the auto-accept-edits level; this caller has approval-required. Approvals are not available yet.",
           isError: true,
         },
+        throughCall: {
+          readOnly: {
+            text: "threads.send needs the auto-accept-edits level; this caller has approval-required. Approvals are not available yet.",
+            isError: true,
+          },
+          elsewhere: {
+            text: `threads.send failed: The agent of thread ${own.threadId} can act only on its own thread, not on ${other.threadId}.`,
+            isError: true,
+          },
+        },
         names: true,
+        search: false,
         unserved: [],
       });
     },

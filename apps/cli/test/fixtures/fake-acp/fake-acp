@@ -90,34 +90,50 @@ const ask = (method, params) =>
 const cancelled = new Map();
 const mcpServers = new Map();
 
-const listTools = (server) =>
-  new Promise((resolve) => {
+const overMcp = (server, use) =>
+  new Promise((resolve, reject) => {
     const child = childProcess.spawn(server.command, server.args, {
       env: { ...process.env, ...Object.fromEntries(server.env.map((v) => [v.name, v.value])) },
       stdio: ["pipe", "pipe", "inherit"],
     });
+    let nextId = 0;
+    const replies = new Map();
     const write = (message) =>
       child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
+    const request = (method, params = {}) =>
+      new Promise((answer) => {
+        nextId += 1;
+        replies.set(nextId, answer);
+        write({ id: nextId, method, params });
+      });
     readline.createInterface({ input: child.stdout }).on("line", (line) => {
       const message = JSON.parse(line);
-      if (message.id === 1) {
+      replies.get(message.id)?.(message.result);
+    });
+    request("initialize", {
+      protocolVersion: "2025-06-18",
+      capabilities: {},
+      clientInfo: { name, version: "1.2.3" },
+    })
+      .then(() => {
         write({ method: "notifications/initialized" });
-        write({ id: 2, method: "tools/list", params: {} });
-      } else if (message.id === 2) {
-        child.kill();
-        resolve(message.result.tools.map((tool) => tool.name));
-      }
-    });
-    write({
-      id: 1,
-      method: "initialize",
-      params: {
-        protocolVersion: "2025-06-18",
-        capabilities: {},
-        clientInfo: { name, version: "1.2.3" },
-      },
-    });
+        return use(request);
+      })
+      .then(resolve, reject)
+      .finally(() => child.kill());
   });
+
+const textOf = (result) => result?.content?.[0]?.text ?? "";
+
+const useTools = (server) =>
+  overMcp(server, async (request) => {
+    const tools = (await request("tools/list")).tools.map((tool) => tool.name);
+    const found = textOf(await request("tools/call", { name: "searchTools", arguments: { query: "list threads" } }));
+    const first = found.startsWith("{") ? JSON.parse(found).tools[0]?.name : undefined;
+    const called = await request("tools/call", { name: "callTool", arguments: { name: first, arguments: {} } });
+    return { tools, first, called: called?.isError !== true && textOf(called).includes('"threads"') };
+  });
+
 let sessions = 0;
 
 const models = {
@@ -147,6 +163,14 @@ const userText = (prompt) => {
 
 const prompt = async (id, { sessionId, prompt: blocks }) => {
   const text = userText(blocks);
+  const instructions = blocks
+    .filter((block) => block.type === "text")
+    .map((block) => /<un_instructions>\n([\s\S]*)\n<\/un_instructions>/.exec(block.text)?.[1])
+    .find((found) => found !== undefined);
+  if (instructions !== undefined && state !== "") {
+    fs.mkdirSync(state, { recursive: true });
+    fs.writeFileSync(path.join(state, "instructions.txt"), instructions);
+  }
   log(`prompt ${text.includes("hang") ? "hang" : text.includes("tool") ? "tool" : "answer"}`);
   if (text.includes("hang")) {
     update(sessionId, {
@@ -167,11 +191,22 @@ const prompt = async (id, { sessionId, prompt: blocks }) => {
   }
   if (text.includes("list your tools")) {
     const server = mcpServers.get(sessionId)?.find((entry) => entry.name === "un");
-    const tools = server === undefined ? [] : await listTools(server);
-    log(`tools ${tools.length > 0 ? "listed" : "missing"}`);
+    const used = server === undefined ? undefined : await useTools(server);
+    log(`tools ${used === undefined ? "missing" : "listed"}`);
+    const short =
+      used !== undefined &&
+      used.tools.includes("searchTools") &&
+      used.tools.includes("threads_read") &&
+      !used.tools.includes("threads_list");
     update(sessionId, {
       sessionUpdate: "agent_message_chunk",
-      content: { type: "text", text: tools.includes("threads_list") ? "I can list threads." : "No tools." },
+      content: {
+        type: "text",
+        text:
+          short && used.first === "threads_list" && used.called
+            ? "I found threads_list and listed threads."
+            : `No tools: ${JSON.stringify(used)}`,
+      },
     });
     send({ id, result: { stopReason: "end_turn" } });
     return;

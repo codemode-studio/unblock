@@ -293,6 +293,11 @@ yield * Command.handle(Greet, ({ name }, caller) => Effect.succeed({ message: `H
   bad tool. `expose` may also name `link`: such a command is reached by a
   linked machine's connection (see Kernel links), and with `link` alone by
   no other agent; the same input and id rules apply.
+- A command that says `listedToAgents` is one a thread's agent needs in
+  nearly every thread (`threads.create`, `read`, `send` and `wait`). A client
+  that asks for the short tool list is listed only those, and `searchTools`
+  and `callTool` find and run the rest (see MCP and the `un` command); every
+  other client is listed every command exposed to agents.
 - A command's id starts with its extension's id, so two extensions cannot
   claim the same one.
 - Every invocation carries a `Caller`: who (a person, an agent, an extension,
@@ -687,12 +692,43 @@ export class KernelRpcs extends RpcGroup.make(
   using `effect/ai/McpServer`. Tools are the commands exposed to agents, named
   by the command id with each `.` as `_`, from one definition both transports
   use (`McpTools` in the kernel). Over stdio a client is told when the tool
-  list changes. Over HTTP the protocols both share have no stream for the
+  list changes.
+- **A client that asks is listed a few tools and searches for the rest,** as
+  T3 Code does. A request that sends the `un-tool-exposure` header
+  (`deferred` or `deferred-proxy`, which the ported ACP adapters and the
+  stdio bridge send for the agents that freeze their tool list per turn) is
+  listed the commands marked `listedToAgents` it may reach, plus
+  `searchTools` and `callTool`; upstream's two modes get the same list here,
+  because our HTTP transport cannot push a changed one. Every other client
+  is listed every command it may reach, without those two: Claude Code and
+  Codex defer tools themselves, show each tool's own name in a thread's
+  activity and keep their per-tool permission rules. Both stay callable by
+  name for every client. The kernel reads only the header, never which
+  agent sent it.
+- `searchTools` takes a query and ranks the commands exposed to agents that
+  this caller may reach (the same exposure and link fence as a call). Terms
+  under 3 characters and common stop words are ignored, and words are
+  compared with a trailing `s` stripped. A term in the id's words counts
+  most, then one inside the tool's name, then one in its title or
+  description; a command that matches more terms comes first. An exact tool
+  name or command id answers only that tool, and nothing matching answers a
+  one-line hint with an example query. Commands the caller can run come
+  before those above its level, which name the level they need. It answers
+  at most 8, each with its description and input schema, within 8 KB: a
+  schema is left out before a tool is, a note says to search a tool's exact
+  name for it, and a first tool over the cap alone keeps only the start of
+  its description. `callTool` takes a tool's name and its `arguments` and
+  runs it through the same path as a call by name, so caller, level, fences
+  and input decoding are the same. Each command's search entry is made once
+  per descriptor, and `un mcp` keeps its listing until an extension
+  changes. Over HTTP the protocols both share have no stream for the
   server to push on, so a client sees a new tool on its next `tools/list`,
   and can call a tool by name as soon as its extension loads.
 - `un mcp --level <level>` sets the level every call is made with, and
   defaults to read only. The user grants a level by writing it in their
-  agent's MCP config.
+  agent's MCP config. `un mcp` lists every tool, so an outside agent's
+  per-tool permission rules keep working; `--tools search` gives the short
+  list instead.
 - Each provider session of a thread gets its own credential, issued by
   `threads` and injected into the agent's MCP config under the name `un`. A
   tool call arrives with the caller `{ who: "agent", thread, machine }` at the
@@ -701,7 +737,10 @@ export class KernelRpcs extends RpcGroup.make(
   given ahead of its own config files, so a thread's `un` replaces one the
   user added by hand: inside a thread the agent acts as that thread, never at
   the fixed level of a hand-added `un mcp`. What the agent is told says only
-  that it works in a thread and that `un` gives it the app's commands.
+  that it works in a thread and that `un` gives it the app's commands; an
+  ACP agent that asked for the short list is also told to find the others
+  with `searchTools` and run them with `callTool`, and its terminal fallback
+  finds a tool with `acp-mcp-call searchTools` and runs it by name.
 - `un` is a plain command, not a terminal interface: `un serve`,
   `un stop`, `un status`, `un logs`, `un run <command>`, `un watch [stream]`,
   `un ext list`, `un pair`, `un approve`, `un connect`, `un link`, `un links`,
@@ -3346,7 +3385,8 @@ every 400 ms, so what such a client gets of a burst grows with the time the
 kernel takes over it, while a paced answer's count is bounded by its
 paragraphs), `threads.read` of a thread at 30
 and at 60 turns under one ceiling, a history page, what a 200 KB tool output
-adds to the lists and the thread, a thread's MCP tools, `kernel.hello`, and
+adds to the lists and the thread, a thread's MCP tools in full and as
+the short list, one page of its tool search, `kernel.hello`, and
 `command.list` without schemas and with input schemas, as `un mcp` lists it. Bytes are counted on the decoded items re-serialized as JSON,
 with the home, the checkout and the host name replaced by fixed tokens. A
 ceiling is set about 15% above what was measured, or 120 bytes above it for a
@@ -3636,6 +3676,10 @@ already gave: nothing of his starts or is lost unasked, a wrong account is
 worse than a refusal, agents and people get the same commands, and the least
 that works is built first. Each is his to overturn:
 
+- **A client that asks for it gets a short tool list and a search tool; the
+  rest are listed everything, as T3 Code does.** Listing every client a few
+  tools would cost Claude Code and Codex their own tool deferral, each
+  tool's name in a thread's activity and their per-tool permission rules.
 - **ACP agents stay off until listed in `agent-acp.enabled`.** Turning every
   found agent on would start up to eleven of the user's programs at each
   start to see which answer. One that is off is still listed, from a PATH
@@ -3671,10 +3715,6 @@ that works is built first. Each is his to overturn:
 - **The terminal's daemon is OpenCode's published `@opencode/pty` binary,** a
   dependency per platform, not a Rust build in this repository: building it
   needs Zig and fetches Ghostty's source.
-- **A thread's agent finds most tools by searching.** The tool list it is
-  given holds the thread commands and a search tool; the rest are found and
-  called through it, so an extension's commands cost an agent nothing until
-  it asks.
 
 Waiting on the user, about moving threads (each answered for now as
 recommended):

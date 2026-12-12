@@ -20,3 +20,9 @@ export const acpCalls = () => {
     ? NodeFS.readFileSync(file, "utf8").split("\n").filter(Boolean)
     : [];
 };
+
+/** The Unblock instructions the last fake agent session was given with its first prompt. */
+export const acpInstructions = () => {
+  const file = NodePath.join(folder(), "instructions.txt");
+  return NodeFS.existsSync(file) ? NodeFS.readFileSync(file, "utf8") : "";
+};

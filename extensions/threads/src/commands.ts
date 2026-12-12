@@ -115,6 +115,7 @@ const Create = Command.make("threads.create", {
   access: "write",
   expose: ["palette", "cli", "agent"],
   acceptsLinks: true,
+  listedToAgents: true,
   input: Schema.Struct({
     folder: TrimmedNonEmptyString,
     modelSelection: AgentModelSelection,
@@ -230,6 +231,7 @@ const Send = Command.make("threads.send", {
   access: "write",
   expose: ["palette", "cli", "agent"],
   acceptsLinks: true,
+  listedToAgents: true,
   input: Schema.Struct({
     threadId: OwnThreadId,
     text: MessageDispatch.text,
@@ -320,6 +322,7 @@ const Read = Command.make("threads.read", {
   access: "read",
   expose: ["cli", "agent"],
   acceptsLinks: true,
+  listedToAgents: true,
   input: Schema.Struct({
     threadId: OwnThreadId,
     view: OrchestratorMcpThreadReadInput.fields.view,
@@ -343,6 +346,7 @@ const Wait = Command.make("threads.wait", {
   access: "read",
   expose: ["cli", "agent"],
   acceptsLinks: true,
+  listedToAgents: true,
   input: Schema.Struct({
     threadId: ThreadId,
     timeoutSeconds: Schema.optional(Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))),

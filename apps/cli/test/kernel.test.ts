@@ -239,6 +239,7 @@ export default Extension.make({
             output: Schema.String,
             access,
             expose: ["cli", "agent"],
+            listedToAgents: access === "read",
           }),
           () => Effect.succeed(access),
         ),
@@ -288,11 +289,15 @@ interface McpMessage {
 }
 
 /** Starts `un mcp` and speaks newline-delimited JSON-RPC to it. */
-const startMcp = (level = "read-only") => {
-  const child = NodeChildProcess.spawn(process.execPath, [MAIN, "mcp", "--level", level], {
-    env: { ...process.env, UNBLOCK_HOME: home },
-    stdio: ["pipe", "pipe", "inherit"],
-  });
+const startMcp = (level = "read-only", tools = "all") => {
+  const child = NodeChildProcess.spawn(
+    process.execPath,
+    [MAIN, "mcp", "--level", level, "--tools", tools],
+    {
+      env: { ...process.env, UNBLOCK_HOME: home },
+      stdio: ["pipe", "pipe", "inherit"],
+    },
+  );
   const replies = new Map<number, (message: McpMessage) => void>();
   const listeners: Array<(method: string) => void> = [];
   NodeReadline.createInterface({ input: child.stdout! }).on("line", (line) => {
@@ -1305,6 +1310,29 @@ describe("un mcp", () => {
       });
       const admin = await mcp.request("tools/call", { name: "access_admin", arguments: {} });
       const hidden = await mcp.request("tools/call", { name: "access_hidden", arguments: {} });
+      const short = await agent("read-only", "search");
+      const shortListed = (
+        ((await short.mcp.request("tools/list")).result?.tools ?? []) as ReadonlyArray<{
+          name: string;
+        }>
+      ).map((tool) => tool.name);
+      const viaCall = async (name: string) =>
+        (
+          await short.mcp.request("tools/call", {
+            name: "callTool",
+            arguments: { name, arguments: {} },
+          })
+        ).result;
+      const search = async (query: string) => (await short.call("searchTools", { query })).text;
+      const found = JSON.parse(await search("access")) as {
+        tools: ReadonlyArray<{ name: string; needs?: string; inputSchema?: unknown }>;
+      };
+      const exact = await search("access.write");
+      const nothing = await search("a");
+      const adminViaCall = await viaCall("access_admin");
+      const hiddenViaCall = await viaCall("access_hidden");
+      const longName = await viaCall("x".repeat(5_000));
+      short.mcp.child.kill();
 
       const toolsOnceChanged = (): Promise<Array<string>> =>
         mcp
@@ -1324,6 +1352,7 @@ const Ping = Command.make("extra.ping", {
   output: Schema.String,
   access: "read",
   expose: ["agent"],
+  listedToAgents: true,
 });
 
 export default Extension.make({ activate: Command.handle(Ping, () => Effect.succeed("pong")) });
@@ -1351,8 +1380,24 @@ export default Extension.make({ activate: Command.handle(Ping, () => Effect.succ
         })(),
         unknownTheme: unknownTheme.result,
         admin: admin.result,
+        searchListed: listed.filter((name) => name === "searchTools" || name === "callTool"),
+        shortListed: shortListed.toSorted(),
         hiddenListed: listed.includes("access_hidden"),
         hidden: { result: hidden.result, error: hidden.error },
+        found: found.tools
+          .filter(({ name }) => name.startsWith("access_"))
+          .map(({ name, needs, inputSchema }) => ({
+            name,
+            needs,
+            schema: inputSchema !== undefined,
+          })),
+        exact: (JSON.parse(exact) as { tools: ReadonlyArray<{ name: string }> }).tools.map(
+          ({ name }) => name,
+        ),
+        nothing,
+        adminViaCall,
+        hiddenViaCall,
+        longName: (longName?.content?.[0] as { text?: string } | undefined)?.text?.length,
         added: afterChange.filter((name) => !listed.includes(name)),
       }).toEqual({
         server: "un",
@@ -1365,6 +1410,16 @@ export default Extension.make({ activate: Command.handle(Ping, () => Effect.succ
           "themes_list",
           "themes_resolve",
         ]),
+        searchListed: [],
+        shortListed: [
+          "access_read",
+          "callTool",
+          "searchTools",
+          "threads_create",
+          "threads_read",
+          "threads_send",
+          "threads_wait",
+        ],
         themes: ["themes.dark"],
         resolved: { appearance: "light", tokens: ThemeToken.literals.length, textMuted: "#AEAEAE" },
         unknownTheme: {
@@ -1387,6 +1442,31 @@ export default Extension.make({ activate: Command.handle(Ping, () => Effect.succ
         },
         hiddenListed: false,
         hidden: { result: undefined, error: expect.anything() },
+        found: [
+          { name: "access_read", needs: undefined, schema: true },
+          { name: "access_write", needs: "auto-accept-edits", schema: true },
+          { name: "access_destructive", needs: "auto", schema: true },
+          { name: "access_admin", needs: "full-access", schema: true },
+        ],
+        exact: ["access_write"],
+        nothing:
+          'No tool matches "a". Search by what the tool does, such as {"query":"list threads"}, or by its exact name.',
+        adminViaCall: {
+          content: [
+            {
+              type: "text",
+              text: "access.admin needs the full-access level; this caller has read-only.",
+            },
+          ],
+          isError: true,
+        },
+        hiddenViaCall: {
+          content: [
+            { type: "text", text: "No tool named access_hidden. Find one with searchTools." },
+          ],
+          isError: true,
+        },
+        longName: "No tool named . Find one with searchTools.".length + 200,
         added: ["extra_ping"],
       });
     } finally {
@@ -1485,8 +1565,14 @@ describe("MCP over HTTP", () => {
 
     const agent = await connect(url, bearer);
     const tools = await agent.tools();
+    const shortTools = await (
+      await connect(url, bearer, { "un-tool-exposure": "deferred-proxy" })
+    ).tools();
     const read = await agent.call("access_read", {});
     const write = await agent.call("access_write", {});
+    const writeViaCall = await agent.call("callTool", { name: "access_write", arguments: {} });
+    const hiddenFound = await agent.found("access hidden");
+    const hiddenViaCall = await agent.call("callTool", { name: "access_hidden" });
     const raised = await agent.call(
       "access_write",
       { caller: { who: "person", level: "full-access" } },
@@ -1518,9 +1604,13 @@ describe("MCP over HTTP", () => {
 
     expect({
       url: new URL(url).hostname,
-      tools: tools.filter((name) => name.startsWith("access_")).toSorted(),
+      tools: tools.filter((name) => name.startsWith("access_") || name.endsWith("Tool")).toSorted(),
+      shortTools: shortTools.toSorted(),
       read,
       write,
+      writeViaCall,
+      hiddenFound: hiddenFound.includes("access_hidden"),
+      hiddenViaCall,
       raised,
       refusedWithout: refusedWithout._tag === "CommandFailed" ? refusedWithout.reason : "",
       before,
@@ -1528,9 +1618,27 @@ describe("MCP over HTTP", () => {
     }).toEqual({
       url: "127.0.0.1",
       tools: ["access_admin", "access_destructive", "access_read", "access_write"],
+      shortTools: [
+        "access_read",
+        "callTool",
+        "searchTools",
+        "threads_create",
+        "threads_read",
+        "threads_send",
+        "threads_wait",
+      ],
       read: { text: '"read"', isError: false },
       write: {
         text: "access.write needs the auto-accept-edits level; this caller has read-only.",
+        isError: true,
+      },
+      writeViaCall: {
+        text: "access.write needs the auto-accept-edits level; this caller has read-only.",
+        isError: true,
+      },
+      hiddenFound: false,
+      hiddenViaCall: {
+        text: "No tool named access_hidden. Find one with searchTools.",
         isError: true,
       },
       raised: {
@@ -1546,8 +1654,8 @@ describe("MCP over HTTP", () => {
 });
 
 /** Starts `un mcp` at `level` and initializes it. `call` answers a tool's text and whether it failed. */
-const agent = async (level: string) => {
-  const mcp = startMcp(level);
+const agent = async (level: string, tools = "all") => {
+  const mcp = startMcp(level, tools);
   await mcp.request("initialize", {
     protocolVersion: "2025-06-18",
     capabilities: {},

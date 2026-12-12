@@ -33,11 +33,18 @@ const replyTo = async (response: Response, id: number) => {
   return reply;
 };
 
-/** Initializes a session with the MCP server at `url` as the bearer of `authorization`. */
-export const connect = async (url: string, authorization: string) => {
+/**
+ * Initializes a session with the MCP server at `url` as the bearer of
+ * `authorization`, sending `headers` with every request.
+ */
+export const connect = async (
+  url: string,
+  authorization: string,
+  headers: Record<string, string> = {},
+) => {
   const initialized = await post(
     url,
-    { authorization },
+    { ...headers, authorization },
     {
       jsonrpc: "2.0",
       id: 0,
@@ -51,6 +58,7 @@ export const connect = async (url: string, authorization: string) => {
   );
   await replyTo(initialized, 0);
   const session = {
+    ...headers,
     authorization,
     "mcp-session-id": initialized.headers.get("mcp-session-id") ?? "",
     "mcp-protocol-version": "2025-06-18",
@@ -64,11 +72,20 @@ export const connect = async (url: string, authorization: string) => {
       nextId,
     );
   };
+  const call = async (name: string, input: object, extra: object = {}) => {
+    const reply = await request("tools/call", { name, arguments: input, ...extra });
+    return { text: reply.result?.content?.[0]?.text ?? "", isError: reply.result?.isError };
+  };
   return {
     tools: async () => ((await request("tools/list")).result?.tools ?? []).map((tool) => tool.name),
-    call: async (name: string, input: object, extra: object = {}) => {
-      const reply = await request("tools/call", { name, arguments: input, ...extra });
-      return { text: reply.result?.content?.[0]?.text ?? "", isError: reply.result?.isError };
+    call,
+    found: async (query: string) => {
+      const { text, isError } = await call("searchTools", { query });
+      if (isError === true) throw new Error(text);
+      if (!text.startsWith("{")) return [];
+      return (JSON.parse(text) as { tools: ReadonlyArray<{ name: string }> }).tools.map(
+        (tool) => tool.name,
+      );
     },
   };
 };
