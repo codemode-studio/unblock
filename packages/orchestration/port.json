@@ -546,12 +546,12 @@
     {
       "upstream": "apps/server/src/orchestration-v2/ProjectionStore.test.ts",
       "local": "src/orchestration-v2/ProjectionStore.test.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
       "upstream": "apps/server/src/orchestration-v2/ProjectionStore.ts",
       "local": "src/orchestration-v2/ProjectionStore.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282",
       "patch": "Settlement candidates leave out a thread whose handoff is departing, so auto-settle cannot settle a thread while it moves to another machine; threads.settle is refused then too."
     },
     {
@@ -847,7 +847,7 @@
     {
       "upstream": "apps/server/src/orchestration-v2/ThreadManagementService.ts",
       "local": "src/orchestration-v2/ThreadManagementService.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282",
       "patch": "sendToThread passes a titleSeed through to message.dispatch, so threads.send seeds a new thread's title from its first message as upstream's web client does."
     },
     {
