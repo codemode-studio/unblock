@@ -1,4 +1,4 @@
-// Changes to a project's record through upstream's project commands, as T3 Code's
+// Changes to a project's record through upstream's project commands, as upstream's
 // apps/server/src/project/ProjectService.ts dispatches `project.meta.update` and `project.delete`.
 
 import * as NodeCrypto from "node:crypto";

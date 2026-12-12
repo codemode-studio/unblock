@@ -1,5 +1,5 @@
 // A message's files arrive here in numbered chunks over the protocol, in the shape a move's
-// uploads take (ThreadArrivals), and are kept as pending attachments the way T3 Code's
+// uploads take (ThreadArrivals), and are kept as pending attachments the way upstream's
 // apps/server/src/assets/AttachmentUpload.ts keeps an HTTP upload. Sending claims them for the
 // thread as its apps/server/src/orchestration-v2/ThreadMessageIntake.ts sendToThread does.
 

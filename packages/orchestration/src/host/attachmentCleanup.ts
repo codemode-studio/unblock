@@ -1,4 +1,4 @@
-// Removes a deleted thread's attachments as T3 Code's
+// Removes a deleted thread's attachments as upstream's
 // apps/server/src/orchestration-v2/ResourceCleanupService.ts cleanupAttachments does. The
 // terminals, previews, devices and scheduled tasks it also cleans are not in this build.
 

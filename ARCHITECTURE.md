@@ -989,7 +989,8 @@ Upstream's own tests for the ported files run beside it.
   `providers`, `setModel`, `setAccessMode`, `branches`, `browse`, `diff`,
   `rollback`, `settle`, `unsettle`, `setAutoSettle`, `pin`, `unpin`, `reorder`,
   `snooze`, `unsnooze`, `rename`, `visit`, `markUnread`, `delete`, `worktrees`,
-  `removeWorktree`, `handoffOptions`, `handoff`, `handoffCancel` and `adopt`,
+  `removeWorktree`, `attachmentBegin`, `attachmentChunk`, `attachmentFinish`,
+  `handoffOptions`, `handoff`, `handoffCancel` and `adopt`,
   and the link-only `importTargets`, `uploadBegin`, `uploadChunk`,
   `uploadFinish`, `uploadCancel`, `import` and `importCancel` (see Continuing
   on another machine); its streams are `threads.shell` and
@@ -1354,7 +1355,13 @@ from the first:
 ### What the composer does
 
 - Sending is one command, `message.dispatch`, with text, attachments, model and
-  how to deliver it. The command is acknowledged once the intent is stored, and
+  how to deliver it. A client uploads each attachment first in chunks of
+  160 KiB with `threads.attachmentBegin`, `attachmentChunk` and
+  `attachmentFinish` (images to 10 MiB, other files to 50 MiB, as upstream
+  caps them), and `threads.send` takes their ids; it accepts only the
+  sender's own finished uploads, claims them for the thread in its data
+  folder, and they are removed with the thread. A move leaves them here and
+  names them in the history it sends. The command is acknowledged once the intent is stored, and
   a resend with the same id is answered from its receipt.
 - With no run active, it starts one. With a run active, it steers the agent if
   the provider can be steered, and queues otherwise. The user can also choose
@@ -1460,6 +1467,32 @@ A project is a folder on a machine that threads work in. It follows T3 Code.
 - **Commands from that file need the user's say.** An agent can edit a
   checked-in file, so each exact command is approved once by the user, an
   edited command asks again, and an agent cannot approve one.
+- **What is built.** The `projects` extension holds `projects.list`, `get`,
+  `add`, `create` (a new folder with a repository and one empty commit),
+  `update` (title, icon, default model, local folder or worktree, scripts,
+  pin, archive) and `remove` (refused while the project keeps threads; its
+  folder is never touched). The records stay in the orchestrator `threads`
+  owns: `projects` defines the `projects/store` point and `threads`
+  contributes to it, so `add` gives the record a thread started there gets,
+  and `threads.shell` streams the projects. `get` reads the repository
+  identity, the repositories one folder down, less those the file ignores,
+  and what `.un/project.json` lists; nothing runs its commands yet. Keeping a
+  thread's work as a project, a scratch folder, settings keyed by project and
+  one worktree per chosen repository are still to come. None of these
+  commands is exposed to agents.
+- **A project's files.** `projects.listEntries`, `searchEntries`, `readFile`
+  and `writeFile` take a folder (`cwd`) and a path inside it, which may not
+  lead out of it through `..` or a symbolic link. Search ranks by name and
+  path over an index of what Git does not ignore (a walk outside a
+  repository), built when a search asks, capped at 25,000 entries and kept
+  30 seconds for at most 8 folders; a read gives up to 1 MiB of text, or a
+  binary file's size. They decide the folder by git's rule
+  (`Folders.reachable`), held tighter where `threads` says: a thread's agent
+  to its own thread's folder, work from a link below full access to the
+  folders of the threads it started, and for reading also
+  `threads.linkFolders`. They take the level starting a thread takes. The
+  three reads are exposed to agents, so an agent on another machine reads
+  what a thread did there through `machines.call`; writing is for people.
 
 ## Git and code hosts
 
@@ -1488,7 +1521,8 @@ the background fetch does. A push, pull or fetch is stopped after fifteen
 minutes; Git runs without a controlling terminal, so it never prompts. The
 `git.status` stream adds a `watch` item when the files are watched only partly
 or not at all. `threads` contributes every project's root folder and every
-thread's worktree, and the threads with a run in progress in a checkout, from
+thread's worktree, and says whom it holds to fewer (`heldTo`, which the
+projects' files apply and Git commands do not yet), and the threads with a run in progress in a checkout, from
 two narrow queries over its projections that decode no thread. No `git` command
 or stream accepts a link below full access; a full-access link's agent reaches
 them as any full-access agent does, in listed folders.
