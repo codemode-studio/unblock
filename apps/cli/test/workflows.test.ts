@@ -219,6 +219,7 @@ describe("workflows", () => {
       ["high", "full-access"],
       ["loop", "read-only"],
       ["steps", "auto-accept-edits"],
+      ["typed", "auto-accept-edits"],
     ]);
     expect(log.some((line) => line.includes("workflow engine"))).toBe(false);
   });
@@ -338,6 +339,39 @@ describe("workflows", () => {
       { name: "review", kind: "agent", status: "completed", threadId: expect.any(String) },
     ]);
   });
+
+  it(
+    "asks an agent step for a typed result in a thread kept out of the thread list",
+    SLOW,
+    async () => {
+      const result = await run(
+        Effect.gen(function* () {
+          const { project } = yield* invoke<{ project: { id: string } }>("projects.add", {
+            folder: repository(NodePath.join(home, "fsearch")),
+          });
+          const runId = yield* start("typed", { project: project.id });
+          const turn = yield* invoke<{ turn: number; text: string }>("scripted.next-turn", {});
+          const [step] = (yield* get(runId)).steps;
+          const threadId = step?.threadId ?? "";
+          const listed = yield* invoke<{ threads: ReadonlyArray<{ threadId: string }> }>(
+            "threads.list",
+            {},
+          );
+          yield* invokeAs(
+            { who: "agent", level: "auto-accept-edits", thread: threadId },
+            "threads.submitOutput",
+            { json: JSON.stringify({ count: 3 }) },
+          );
+          yield* invoke("scripted.complete", { turn: turn.turn });
+          const done = yield* untilRun(runId, (each) => each.status === "completed");
+          return { turn, listed, threadId, done };
+        }),
+      );
+      expect(result.turn.text).toContain("Count the files.");
+      expect(result.listed.threads.map((thread) => thread.threadId)).not.toContain(result.threadId);
+      expect(result.done.result).toBe(3);
+    },
+  );
 
   it("cancels a waiting run, which runs nothing more", SLOW, async () => {
     const result = await run(

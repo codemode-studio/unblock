@@ -229,6 +229,7 @@ export const make = Effect.fnUntraced(function* (options: Options) {
           modelSelection: input.model,
           accessMode: input.launch?.runtimeMode ?? level,
           title: input.title,
+          owner: { extension: "workflows", reference: input.origin.runId },
           ...(workspace === undefined ? {} : { workspace }),
         },
         Created,

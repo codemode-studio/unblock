@@ -89,6 +89,27 @@ const agent = Workflow.define(
     ),
 );
 
+const typed = Workflow.define(
+  "typed",
+  {
+    version: 1,
+    accessMode: "auto-accept-edits",
+    payload: Schema.Struct({ project: Schema.String }),
+    returns: Schema.Number,
+  },
+  ({ project }) =>
+    Effect.map(
+      Workflow.agent("count", {
+        brief: "Count the files.",
+        project,
+        model: { instanceId: "scripted", model: "scripted-model" },
+        workspace: { type: "root" },
+        returns: Schema.Struct({ count: Schema.Number }),
+      }),
+      (counted) => counted.value.count,
+    ),
+);
+
 const loop = Workflow.define(
   "loop",
   { version: 1, accessMode: "read-only", payload: Counted },
@@ -129,6 +150,7 @@ export default Extension.make({
       flaky,
       asks,
       agent,
+      typed,
       loop,
       high,
       calling("call-low", "read-only"),
