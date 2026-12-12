@@ -105,6 +105,7 @@ export type Built =
 const DRAIN = Duration.seconds(5);
 const SHUTDOWN = Duration.seconds(15);
 const QUIET = Duration.seconds(2);
+const KEPT_RUNS = 100;
 
 export class EngineRestarted extends Schema.TaggedError<EngineRestarted>()("EngineRestarted", {}) {
   override get message() {
@@ -370,9 +371,54 @@ export const make = Effect.fnUntraced(function* (options: Options) {
     ),
   );
 
+  const prune = (runId: string) =>
+    Effect.gen(function* () {
+      const ended = yield* sql<{ readonly workflow: string }>`
+        SELECT workflow FROM workflow_runs WHERE run_id = ${runId} AND ended_at IS NOT NULL
+      `;
+      const workflow = ended[0]?.workflow;
+      if (workflow === undefined) return;
+      const ids = (yield* sql<{ readonly run_id: string }>`
+        SELECT run_id FROM workflow_runs r
+        WHERE workflow = ${workflow} AND ended_at IS NOT NULL AND engine_pruned_at IS NOT NULL
+          AND parent_run_id IS NULL
+          AND NOT EXISTS (SELECT 1 FROM workflow_runs c WHERE c.parent_run_id = r.run_id)
+          AND rowid NOT IN (
+            SELECT rowid FROM workflow_runs WHERE workflow = ${workflow} AND ended_at IS NOT NULL
+            ORDER BY ended_at DESC, rowid DESC LIMIT ${KEPT_RUNS}
+          )
+        LIMIT 500
+      `).map((row) => row.run_id);
+      if (ids.length === 0) return;
+      yield* sql.withTransaction(
+        Effect.gen(function* () {
+          yield* sql`
+            INSERT INTO workflow_opened_run_receipts (workflow, idempotency_key)
+            SELECT workflow, idempotency_key FROM workflow_runs WHERE ${sql.in("run_id", ids)}
+            ON CONFLICT DO NOTHING
+          `;
+          for (const table of [
+            "workflow_steps",
+            "workflow_waits",
+            "workflow_marks",
+            "workflow_run_references",
+            "workflow_agent_turns",
+            "workflow_runs",
+          ]) {
+            yield* sql`DELETE FROM ${sql(table)} WHERE ${sql.in("run_id", ids)}`;
+          }
+        }),
+      );
+      yield* Effect.logDebug(`Pruned ${ids.length} finished runs of workflow ${workflow}`);
+    }).pipe(
+      Effect.catchCause((cause) => Effect.logWarning("Could not prune workflow runs", cause)),
+    );
+
   yield* PubSub.subscribe(store.changes).pipe(
     Effect.flatMap((changes) =>
-      Stream.fromSubscription(changes).pipe(Stream.runForEach(() => settle)),
+      Stream.fromSubscription(changes).pipe(
+        Stream.runForEach((runId) => Effect.andThen(settle, prune(runId))),
+      ),
     ),
     Effect.forkScoped,
   );

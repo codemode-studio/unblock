@@ -2,12 +2,14 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeReadline from "node:readline";
+import { DatabaseSync } from "node:sqlite";
 import * as NodeURL from "node:url";
 
 import * as KernelClient from "@unblock/client";
 import type { ExtensionStatus } from "@unblock/contracts/extension";
 import * as NodeSocket from "@effect/platform-node/NodeSocket";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import type * as Scope from "effect/Scope";
@@ -709,6 +711,77 @@ describe("workflows", () => {
       expect(result.paused.detail).toContain("at most 32000");
       expect(result.signal).toContain("at most 32000");
       expect(result.answer).toContain("at most 32000");
+    },
+  );
+
+  it(
+    "lists a workflow's runs past the newest 500 of all, and keeps its newest 100 finished",
+    { timeout: 240_000 },
+    async () => {
+      const result = await run(
+        Effect.gen(function* () {
+          yield* invoke("settings.set", { id: "workflows.maxRunning", value: 64 });
+          const older = yield* start("steps", { counter: counted("older") });
+          yield* untilRun(older, (each) => each.detail === "go");
+          yield* invoke("workflows.cancel", { runId: older });
+          const before = yield* invoke<{ runs: ReadonlyArray<WorkflowRun> }>("workflows.runs", {
+            workflow: "steps",
+            limit: 200,
+          });
+          const client = yield* KernelClient.KernelClient;
+          const ended = new Set<string>();
+          const started = new Set<string>();
+          const all = 501;
+          const following = yield* client["stream.subscribe"]({
+            id: "workflows.all",
+            input: {},
+          }).pipe(
+            Stream.filter(({ item }) => {
+              // `workflows.all` declares this item's Schema.
+              const change = item as { _tag: string; run?: WorkflowRun };
+              if (change.run?.workflow === "high" && change.run.status === "completed") {
+                ended.add(change.run.runId);
+              }
+              return started.size === all && [...started].every((id) => ended.has(id));
+            }),
+            Stream.runHead,
+            Effect.forkScoped,
+          );
+          yield* Effect.forEach(
+            Array.from({ length: all }, (_, index) => index),
+            () => Effect.map(start("high", {}), (runId) => started.add(runId)),
+            { concurrency: 16, discard: true },
+          );
+          yield* Fiber.join(following);
+          const after = yield* invoke<{ runs: ReadonlyArray<WorkflowRun> }>("workflows.runs", {
+            workflow: "steps",
+            limit: 200,
+          });
+          const database = new DatabaseSync(
+            NodePath.join(home, "spaces", "default", "data", "workflows", "workflows.sqlite"),
+          );
+          database.exec("PRAGMA busy_timeout = 5000");
+          database
+            .prepare(
+              "UPDATE workflow_runs SET engine_pruned_at = ended_at WHERE ended_at IS NOT NULL",
+            )
+            .run();
+          database.close();
+          const pruned = logged("Pruned", "finished runs of workflow high");
+          const last = yield* start("high", {});
+          yield* untilRun(last, (each) => each.status === "completed");
+          yield* Effect.promise(() => pruned);
+          const kept = yield* invoke<{ runs: ReadonlyArray<WorkflowRun> }>("workflows.runs", {
+            workflow: "high",
+            limit: 200,
+          });
+          yield* invoke("settings.set", { id: "workflows.maxRunning", value: 4 });
+          return { before: before.runs.length, after: after.runs.length, kept: kept.runs.length };
+        }),
+      );
+      expect(result.before).toBeGreaterThan(0);
+      expect(result.after).toBe(result.before);
+      expect(result.kept).toBe(100);
     },
   );
 

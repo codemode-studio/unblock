@@ -374,16 +374,12 @@ export const register = Effect.fnUntraced(function* (options: Options) {
         .reading((workflows) =>
           workflows.list({
             ...(status === undefined ? {} : { status }),
-            limit: workflow === undefined ? (limit ?? RUNS_DEFAULT) : 500,
+            ...(workflow === undefined ? {} : { workflow }),
+            limit: limit ?? RUNS_DEFAULT,
           }),
         )
         .pipe(Effect.mapError(explain));
-      return {
-        runs: runs
-          .filter((run) => workflow === undefined || run.workflow === workflow)
-          .slice(0, limit ?? RUNS_DEFAULT)
-          .map((run) => present(run, defined, LISTED_CHARS)),
-      };
+      return { runs: runs.map((run) => present(run, defined, LISTED_CHARS)) };
     }),
   );
 
