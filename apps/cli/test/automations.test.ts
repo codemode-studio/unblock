@@ -218,16 +218,24 @@ describe("automations", () => {
   });
 
   it(
-    "runs by hand in a thread the agent answers, and ends succeeded with that thread",
+    "runs by hand in a thread the agent answers, logged with the automation, and ends succeeded with that thread",
     SLOW,
     async () => {
       const result = await run(
         Effect.gen(function* () {
           const { automation: created } = yield* automation({});
+          const createdThread = logged(
+            "Command started",
+            "command=threads.create",
+            "caller=automation",
+            "extension=automations",
+            `automation=${created.id}`,
+          );
           const { run: started } = yield* invoke<{ run: Run }>("automations.run", {
             automationId: created.id,
           });
           const turn = yield* nextTurn;
+          yield* Effect.promise(() => createdThread);
           yield* complete(turn.turn);
           const done = yield* untilAutomation(
             created.id,

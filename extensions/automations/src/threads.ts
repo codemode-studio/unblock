@@ -34,6 +34,7 @@ export const make = (calls: Calls.Calls["Service"]): Threads => {
     calls.run(command, input, { who: "automation", level: runLevel(automation.accessMode) }).pipe(
       Effect.flatMap(Schema.decodeUnknownEffect(output)),
       Effect.mapError((error) => new RunFailed({ message: `${command}: ${error.message}` })),
+      Effect.annotateLogs({ automation: automation.id }),
     );
 
   const newThread = (automation: Automation) =>

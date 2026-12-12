@@ -27,7 +27,7 @@ const isAdmin = <D extends { readonly id: string; readonly access: CommandAccess
 
 /**
  * The SDK service one extension gets: it calls only with the `commands`
- * capability, never an admin command or stream.
+ * capability, never an admin command or stream, and the log names it.
  */
 export const forExtension = (
   extension: { readonly id: ExtensionId; readonly manifest: ExtensionManifest },
@@ -36,6 +36,7 @@ export const forExtension = (
 ): Sdk.Calls["Service"] => {
   const allowed = extension.manifest.capabilities?.includes("commands") === true;
   const notAllowed = new Sdk.CallsNotAllowed({ id: extension.id });
+  const named = { extension: extension.id };
   return {
     run: (command, input, as) =>
       !allowed
@@ -45,7 +46,7 @@ export const forExtension = (
             return yield* commands
               .invoke(command, input, callerOf(as))
               .pipe(Effect.mapError(failed(command)));
-          }),
+          }).pipe(Effect.annotateLogs(named)),
     watch: (stream, input, as) =>
       !allowed
         ? Stream.fail(notAllowed)

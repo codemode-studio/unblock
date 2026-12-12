@@ -3469,7 +3469,8 @@ code".
   machine through `machines.call` it is an agent, held by the link's fence
   there as an agent's call is. It gives none of the other capabilities: no
   secrets, no settings of other extensions, no credentials, devices or
-  links of its own.
+  links of its own. Every command it runs logs the extension's id beside the
+  caller, and `automations` adds the automation's id.
 
 ### The catalog
 
