@@ -94,6 +94,10 @@ import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
+import * as PullRequestHost from "./PullRequestHost.ts";
+import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
+import * as PullRequestSyncReactor from "../orchestration-v2/PullRequestSyncReactor.ts";
+import * as ThreadPullRequestService from "../orchestration-v2/ThreadPullRequestService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
 import * as AttachmentCleanup from "./attachmentCleanup.ts";
@@ -166,6 +170,8 @@ export interface OrchestrationRuntimeOptions<E> {
   readonly settings: Effect.Effect<ServerSettingsValue, ServerSettingsError>;
   /** Emits when the settings may have changed, so what reads them can act without a restart. */
   readonly settingsChanged?: Stream.Stream<void>;
+  /** How threads' pull requests are found and read; without it no thread has one. */
+  readonly pullRequests?: Layer.Layer<PullRequestHost.PullRequestHost>;
   /** Built once while the runtime starts: how each provider session gets its MCP credential. */
   readonly mcp: Effect.Effect<
     McpSessionRegistry.McpCredentials,
@@ -452,9 +458,11 @@ export const layer = <E>(options: OrchestrationRuntimeOptions<E>) => {
     Layer.provide(VcsAutomaticFetchInterval.layer.pipe(Layer.provide(layerSettings))),
   );
   const layerCheckpointStore = CheckpointStore.layer.pipe(Layer.provide(layerVcs));
+  const layerPullRequestHost = options.pullRequests ?? PullRequestHost.layerNone;
   const layerGitManager = GitManager.layer.pipe(
     Layer.provide(layerSettings),
     Layer.provide(layerVcs),
+    Layer.provide(layerPullRequestHost),
   );
   const layerGitWorkflow = GitWorkflowService.layer.pipe(
     Layer.provide(layerGitManager),
@@ -723,6 +731,9 @@ export const layer = <E>(options: OrchestrationRuntimeOptions<E>) => {
     ),
     RepositoryIdentityResolver.layer,
   );
+  const layerPullRequestService = PullRequestService.layer.pipe(
+    Layer.provide(layerPullRequestHost),
+  );
   const layerThreadSettlement = Layer.effect(
     ThreadSettlementService.ThreadSettlementServiceV2,
     Effect.tap(ThreadSettlementService.make, (settlement) => settlement.start()),
@@ -732,11 +743,28 @@ export const layer = <E>(options: OrchestrationRuntimeOptions<E>) => {
         layerOrchestrator,
         layerSettings,
         layerGitManager,
-        PullRequestService.layer,
+        layerPullRequestService,
         RepositoryIdentityResolver.layer,
         TerminalManager.layer,
         ProjectSetupScriptRunner.layer,
         PendingSettleScripts.layer,
+      ),
+    ),
+  );
+  const layerThreadPullRequests = Layer.mergeAll(
+    Layer.effectDiscard(
+      Effect.flatMap(ThreadPullRequestService.make, (service) => service.start()),
+    ),
+    Layer.effectDiscard(Effect.flatMap(PullRequestSyncReactor.make, (sync) => sync.start())),
+  ).pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        layerOrchestrator,
+        layerGitManager,
+        layerPullRequestService,
+        layerPullRequestHost,
+        RepositoryIdentityResolver.layer,
+        BackgroundPolicy.layer,
       ),
     ),
   );
@@ -757,6 +785,7 @@ export const layer = <E>(options: OrchestrationRuntimeOptions<E>) => {
     layerProviderSessionManager,
     layerRecovery,
     layerThreadSettlement,
+    layerThreadPullRequests,
     layerContinuationWorker,
   );
   const layerStarted = Layer.effectDiscard(

@@ -799,6 +799,75 @@ export default Extension.make({
     ).toBe(activeBefore);
   });
 
+  it("ties a thread to its branch's pull request, shows its state and settles it once it merges", async () => {
+    const repository = github.repository("donnes-personal", "bot-box-settle");
+    const work = await checkout(kernel, "donnes-personal", "bot-box-settle");
+    type Row = {
+      threadId: string;
+      section: string;
+      pullRequest?: { number: number; state: string | null; title: string | null };
+    };
+    const result = await kernel.run(
+      Effect.gen(function* () {
+        const client = yield* KernelClient.KernelClient;
+        const rows = yield* Queue.unbounded<Row>();
+        yield* client["stream.subscribe"]({ id: "threads.sidebar", input: {} }).pipe(
+          Stream.runForEach(({ item }) => {
+            const each = item as { kind: string; rows?: ReadonlyArray<Row>; row?: Row };
+            return Queue.offerAll(rows, each.rows ?? (each.row === undefined ? [] : [each.row]));
+          }),
+          Effect.forkScoped,
+        );
+        const created = (yield* invoke("threads.create", {
+          folder: work,
+          modelSelection: { instanceId: "scripted", model: "scripted-model" },
+          accessMode: "full-access",
+        })) as { threadId: string; branch: string };
+        const rowWhere = (predicate: (row: Row) => boolean) =>
+          Effect.gen(function* () {
+            while (true) {
+              const row = yield* Queue.take(rows);
+              if (row.threadId === created.threadId && predicate(row)) return row;
+            }
+          });
+        const turn = () =>
+          Effect.gen(function* () {
+            yield* invoke("threads.send", { threadId: created.threadId, text: "Keep going." });
+            return (yield* invoke("scripted.next-turn", {})) as { turn: number };
+          });
+        const pull = github.pull(repository, {
+          title: "Answer faster",
+          head: created.branch,
+          author: "donnes-personal",
+        });
+        const first = yield* turn();
+        yield* invoke("scripted.complete", { turn: first.turn });
+        const linked = yield* rowWhere((row) => row.pullRequest?.state === "open");
+        const read = (yield* invoke("threads.read", { threadId: created.threadId })) as {
+          thread: { pullRequest?: unknown; settled: boolean };
+        };
+
+        const second = yield* turn();
+        pull.state = "MERGED";
+        pull.updatedAt = new Date().toISOString();
+        yield* invoke("scripted.complete", { turn: second.turn });
+        const settled = yield* rowWhere((row) => row.section === "settled");
+        return { pull: pull.number, linked, read, settled };
+      }),
+    );
+
+    expect(result.linked.pullRequest).toMatchObject({
+      number: result.pull,
+      state: "open",
+      title: "Answer faster",
+    });
+    expect(result.read.thread).toMatchObject({
+      settled: false,
+      pullRequest: { number: result.pull, state: "open" },
+    });
+    expect(result.settled.pullRequest).toMatchObject({ number: result.pull, state: "merged" });
+  });
+
   it("never writes a token to the home or the debug log", async () => {
     const leaks: Array<string> = [];
     const visit = (folder: string) => {

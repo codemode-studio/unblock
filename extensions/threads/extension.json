@@ -6,6 +6,7 @@
   "offers": [
     "@unblock/extension-threads/Provider",
     "@unblock/extension-threads/Environment",
+    "@unblock/extension-threads/PullRequests",
     "@unblock/orchestration-contracts",
     "@unblock/provider-core",
     "@unblock/orchestration"

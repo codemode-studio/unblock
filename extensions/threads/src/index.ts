@@ -51,6 +51,7 @@ import * as Lifecycle from "./lifecycle.ts";
 import * as Pickers from "./pickers.ts";
 import * as Projects from "./projects.ts";
 import * as Providers from "./providers.ts";
+import * as PullRequests from "./PullRequests.ts";
 import * as Queue from "./queue.ts";
 import * as Search from "./search.ts";
 import * as ShellStream from "./shellStream.ts";
@@ -85,6 +86,14 @@ const AutoSettleAfterDays = Setting.make("threads.autoSettleAfterDays", {
     "From 1 to 90 days; 0 turns it off. A pinned or snoozed thread, one that runs or waits for an answer, and one with threads.setAutoSettle off stay where they are.",
   schema: Schema.Union([Schema.Literal(0), SidebarAutoSettleAfterDays]),
   default: DEFAULT_SERVER_SETTINGS.sidebarAutoSettleAfterDays ?? 7,
+});
+
+const SettleOnMerge = Setting.make("threads.settleOnMerge", {
+  title: "Settle a thread when its pull request merges",
+  description:
+    "A thread whose pull request merged after it last asked for work settles on its own, unless it is pinned, runs or waits for an answer.",
+  schema: Schema.Boolean,
+  default: DEFAULT_SERVER_SETTINGS.sidebarAutoSettleOnMerge,
 });
 
 const LinkFolders = Setting.make("threads.linkFolders", {
@@ -273,6 +282,7 @@ export default Extension.make({
     yield* Setting.declare(ContinueAfterRestart);
     yield* Setting.declare(Submodules);
     yield* Setting.declare(AutoSettleAfterDays);
+    yield* Setting.declare(SettleOnMerge);
     yield* Setting.declare(LinkFolders);
     yield* Setting.declare(CloneFolder);
     const settings = yield* Setting.Settings;
@@ -293,12 +303,13 @@ export default Extension.make({
         continueThreadsAfterServerUpdate: Setting.get(ContinueAfterRestart),
         worktreeSubmodules: Setting.get(Submodules),
         autoSettleAfterDays: Setting.get(AutoSettleAfterDays),
+        settleOnMerge: Setting.get(SettleOnMerge),
       }).pipe(
-        Effect.map(({ autoSettleAfterDays, ...chosen }) => ({
+        Effect.map(({ autoSettleAfterDays, settleOnMerge, ...chosen }) => ({
           ...DEFAULT_SERVER_SETTINGS,
           ...chosen,
           sidebarAutoSettleAfterDays: autoSettleAfterDays === 0 ? null : autoSettleAfterDays,
-          sidebarAutoSettleOnMerge: false,
+          sidebarAutoSettleOnMerge: settleOnMerge,
         })),
         Effect.provideService(Setting.Settings, settings),
         Effect.mapError(
@@ -308,12 +319,15 @@ export default Extension.make({
       ),
       settingsChanged: EffectStream.unwrap(Setting.changes()).pipe(
         EffectStream.filter(
-          ({ item }) => item._tag === "Changed" && item.setting.id === AutoSettleAfterDays.id,
+          ({ item }) =>
+            item._tag === "Changed" &&
+            (item.setting.id === AutoSettleAfterDays.id || item.setting.id === SettleOnMerge.id),
         ),
         EffectStream.map(() => undefined),
         EffectStream.orDie,
         EffectStream.provideService(Setting.Settings, settings),
       ),
+      pullRequests: PullRequests.layer(registry),
       mcp: mcpCredentials(credentials, scope, machine, registry),
     });
     const services = yield* Layer.build(

@@ -1,18 +1,26 @@
 // Stand-in for T3 Code's apps/server/src/pullRequest/PullRequestService.ts at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
-// Pull requests are not in this build: refreshing them after a turn does nothing, none merges, and
-// reading one fails.
+// A pull request's summary is what the host's PullRequestHost reads from the project's checkout, at the
+// cadence the host keeps; nothing else of upstream's service is here. Refreshing after a turn and the
+// linked-threads notice do nothing, and no merge or refresh is announced: the host's changes reach
+// linked threads through the pull request sync instead.
 
 import {
   type ProjectId,
   PullRequestOperationError,
   type PullRequestRef,
   type PullRequestSummary,
+  SourceControlProviderKind,
 } from "@unblock/orchestration-contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
+
+import * as PullRequestHost from "../host/PullRequestHost.ts";
+import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
+import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 
 export interface PullRequestMergeEvent extends PullRequestRef {
   readonly mergedAt: string;
@@ -34,6 +42,7 @@ export class PullRequestService extends Context.Service<
       Scope.Scope
     >;
     readonly subscribeRefreshes: Stream.Stream<number>;
+    readonly notifyLinkedThreadsChanged: Effect.Effect<void>;
     readonly refreshAfterTurn: (
       projectId: ProjectId,
       options?: { readonly pushed?: boolean },
@@ -41,15 +50,51 @@ export class PullRequestService extends Context.Service<
   }
 >()("un/pullRequest/PullRequestService") {}
 
-export const layer = Layer.succeed(PullRequestService, {
-  summary: () =>
-    Effect.fail(
-      new PullRequestOperationError({
-        operation: "summary",
-        detail: "Pull requests are not available in this build.",
-      }),
-    ),
-  subscribeMerges: Effect.succeed(Stream.empty),
-  subscribeRefreshes: Stream.empty,
-  refreshAfterTurn: () => Effect.void,
-});
+const failed = (detail: string) => new PullRequestOperationError({ operation: "summary", detail });
+
+export const layer = Layer.effect(
+  PullRequestService,
+  Effect.gen(function* () {
+    const host = yield* PullRequestHost.PullRequestHost;
+    const projects = yield* ProjectStore.ProjectStoreV2;
+    return PullRequestService.of({
+      summary: (input, options) =>
+        Effect.gen(function* () {
+          const project = yield* projects.getShell(input.projectId).pipe(
+            Effect.mapError((error) => failed(error.message)),
+            Effect.map(Option.getOrUndefined),
+          );
+          if (project === undefined) return yield* failed("The project is gone.");
+          const read = yield* host
+            .read({
+              cwd: project.workspaceRoot,
+              repository: input.repository,
+              number: input.number,
+              fresh: options?.bypassCache === true,
+            })
+            .pipe(Effect.mapError((error) => failed(error.detail)));
+          return {
+            provider:
+              sourceControlDefinitions.recognizeRemote(`https://${read.repositoryKey}`)?.kind ??
+              SourceControlProviderKind.make("unknown"),
+            projectId: input.projectId,
+            repository: input.repository,
+            number: read.number,
+            title: read.title,
+            url: read.url,
+            state: read.state,
+            isDraft: read.isDraft,
+            headBranch: read.headBranch,
+            baseBranch: read.baseBranch,
+            closedAt: read.closedAt,
+            mergedAt: read.mergedAt,
+            updatedAt: read.updatedAt,
+          } satisfies PullRequestSummary;
+        }),
+      subscribeMerges: Effect.succeed(Stream.empty),
+      subscribeRefreshes: Stream.empty,
+      notifyLinkedThreadsChanged: Effect.void,
+      refreshAfterTurn: () => Effect.void,
+    });
+  }),
+);

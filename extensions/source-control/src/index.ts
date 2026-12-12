@@ -5,11 +5,15 @@ import * as NodePath from "node:path";
 import type { Caller } from "@unblock/contracts/caller";
 import { PullRequestListState, TrimmedNonEmptyString } from "@unblock/orchestration-contracts";
 import { sourceControlDefinitions } from "@unblock/orchestration/sourceControl/sourceControlDefinitions";
-import type { ProviderCheckReference } from "@unblock/source-control-core/server/PullRequestProvider";
+import type {
+  ProviderChangeRequestDetail,
+  ProviderCheckReference,
+} from "@unblock/source-control-core/server/PullRequestProvider";
 import * as SourceControlHost from "@unblock/source-control-core/server/SourceControlHost";
 import type { SourceControlProviderContext } from "@unblock/source-control-core/server/SourceControlProvider";
 import * as Checkouts from "@unblock/extension-git/Checkouts";
 import * as Environment from "@unblock/extension-threads/Environment";
+import * as PullRequests from "@unblock/extension-threads/PullRequests";
 import { parseGitRemoteHost } from "@unblock/source-control-core/shared/definition";
 import {
   Command,
@@ -20,9 +24,11 @@ import {
   Setting,
   Stream,
 } from "@unblock/sdk";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
+import * as PubSub from "effect/PubSub";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
@@ -32,6 +38,7 @@ import * as EffectStream from "effect/Stream";
 import * as Accounts from "./accounts.ts";
 import * as Follower from "./Follower.ts";
 import * as Provider from "./Provider.ts";
+import * as Schedule from "./schedule.ts";
 import { Detail, detailOf, Entry, entryOf } from "./schemas.ts";
 
 const Folder = TrimmedNonEmptyString.annotate({
@@ -210,6 +217,9 @@ const explain = (error: { readonly message: string; readonly detail?: unknown })
 
 const failure = (error: { readonly message: string }) =>
   new Command.Failure({ reason: error.message });
+
+const unavailable = (refused: { readonly reason: string }) =>
+  new PullRequests.Unavailable({ detail: refused.reason });
 
 const ownsWork = (caller: Caller) => {
   const who = caller.who ?? "person";
@@ -398,8 +408,7 @@ export default Extension.make({
       return first.implementation;
     });
 
-    const identityOf = Effect.fnUntraced(function* (folder: string, caller: Caller) {
-      const { root } = yield* (yield* checkouts).repository(folder, caller);
+    const identityAt = Effect.fnUntraced(function* (root: string) {
       const identity = yield* (yield* services).identity(root);
       const resolved =
         identity === null ? null : parseGitRemoteHost(`https://${identity.canonicalKey}`);
@@ -416,13 +425,13 @@ export default Extension.make({
       };
     });
 
+    const identityOf = Effect.fnUntraced(function* (folder: string, caller: Caller) {
+      const { root } = yield* (yield* checkouts).repository(folder, caller);
+      return yield* identityAt(root);
+    });
+
     const agentVariables = Effect.fnUntraced(function* (folder: string) {
-      const identity = yield* (yield* services).identity(folder);
-      const resolved =
-        identity === null ? null : parseGitRemoteHost(`https://${identity.canonicalKey}`);
-      if (identity === null || resolved === null) return {};
-      const host = resolved.hostname.toLowerCase();
-      const info = sourceControlDefinitions.recognizeRemote(resolved.remoteUrl);
+      const { host, identity, info } = yield* identityAt(folder);
       const provider = yield* providerFor(info?.kind, host);
       const variablesOf = provider.implementation.agentVariables;
       if (variablesOf === undefined) return {};
@@ -450,8 +459,10 @@ export default Extension.make({
       },
     });
 
-    const repositoryAt = Effect.fnUntraced(function* (folder: string, caller: Caller) {
-      const { root, identity, host, info } = yield* identityOf(folder, caller);
+    const repositoryOf = Effect.fnUntraced(function* (
+      found: Effect.Success<ReturnType<typeof identityAt>>,
+    ) {
+      const { root, identity, host, info } = found;
       const provider = yield* providerFor(info?.kind, host);
       const account = yield* withSettings(Accounts.choose(provider, host, identity.canonicalKey));
       const connection = yield* connectionFor(provider, account);
@@ -476,7 +487,9 @@ export default Extension.make({
         ...(context === undefined ? {} : { context }),
       };
     });
-    type Repository = Effect.Success<ReturnType<typeof repositoryAt>>;
+    const repositoryAt = (folder: string, caller: Caller) =>
+      Effect.flatMap(identityOf(folder, caller), repositoryOf);
+    type Repository = Effect.Success<ReturnType<typeof repositoryOf>>;
 
     const ref = (repository: Repository) => ({
       cwd: repository.root,
@@ -558,6 +571,106 @@ export default Extension.make({
         Effect.map(([detail, activity]) => detailOf(detail, activity)),
         Effect.mapError(explain),
       );
+
+    const known = new Map<
+      string,
+      { readonly pullRequest: PullRequests.PullRequest; readonly nextAt: number }
+    >();
+    const branchNumbers = new Map<string, number>();
+    const changes = yield* PubSub.unbounded<PullRequests.Change>();
+
+    /** What is known of a pull request after a read, and when it is worth reading again. */
+    const remember = Effect.fnUntraced(function* (
+      repository: Repository,
+      read: ProviderChangeRequestDetail,
+    ) {
+      const pullRequest: PullRequests.PullRequest = {
+        number: read.number,
+        title: read.title,
+        url: read.url,
+        state: read.state,
+        isDraft: read.isDraft,
+        headBranch: read.headBranch,
+        baseBranch: read.baseBranch,
+        updatedAt: read.updatedAt,
+        closedAt: read.closedAt ?? null,
+        mergedAt: read.mergedAt ?? null,
+        repositoryKey: repository.key,
+      };
+      const now = yield* Clock.currentTimeMillis;
+      const wait = Schedule.nextRead(pullRequest, now);
+      known.set(`${repository.key}#${read.number}`, {
+        pullRequest,
+        nextAt: wait === null ? Infinity : now + wait,
+      });
+      return pullRequest;
+    });
+
+    const readForThread = Effect.fnUntraced(function* (
+      repository: Repository,
+      number: number,
+      fresh: boolean,
+    ) {
+      const cached = known.get(`${repository.key}#${number}`);
+      if (!fresh && cached !== undefined && (yield* Clock.currentTimeMillis) < cached.nextAt) {
+        return cached.pullRequest;
+      }
+      const read = yield* repository.connection.pullRequests
+        .getChangeRequest({ ...ref(repository), number })
+        .pipe(Effect.mapError(explain));
+      return yield* remember(repository, read);
+    });
+
+    /** The repository a thread's folder is a checkout of, or none when it is on no code host here. */
+    const threadRepository = (folder: string) =>
+      identityAt(folder).pipe(
+        Effect.flatMap(repositoryOf),
+        Effect.map(Option.some),
+        Effect.catchTag("CommandFailure", (refused) =>
+          Effect.logDebug(`No pull requests for ${folder}: ${refused.reason}`).pipe(
+            Effect.as(Option.none<Repository>()),
+          ),
+        ),
+        Effect.provideService(Registry, registry),
+      );
+
+    yield* ExtensionPoint.contribute(PullRequests.point, {
+      descriptor: { title: "Code host pull requests" },
+      implementation: {
+        branch: ({ cwd, branch, fresh }) =>
+          Effect.gen(function* () {
+            const found = yield* threadRepository(cwd);
+            if (Option.isNone(found)) return null;
+            const repository = found.value;
+            const key = `${repository.key}\u0000${branch}`;
+            const remembered = branchNumbers.get(key);
+            if (!fresh && remembered !== undefined) {
+              return yield* readForThread(repository, remembered, false);
+            }
+            const listed = yield* findFor(repository, branch);
+            if (listed === null) {
+              branchNumbers.delete(key);
+              return null;
+            }
+            branchNumbers.set(key, listed.number);
+            return yield* readForThread(repository, listed.number, fresh);
+          }).pipe(Effect.mapError(unavailable)),
+        read: ({ cwd, repository: name, number, fresh }) =>
+          Effect.gen(function* () {
+            const found = yield* threadRepository(cwd);
+            if (
+              Option.isNone(found) ||
+              found.value.repository.toLowerCase() !== name.toLowerCase()
+            ) {
+              return yield* new Command.Failure({
+                reason: `${cwd} is not a checkout of ${name}, so Unblock cannot read its pull request ${number}.`,
+              });
+            }
+            return yield* readForThread(found.value, number, fresh);
+          }).pipe(Effect.mapError(unavailable)),
+        changes: EffectStream.fromPubSub(changes),
+      },
+    });
 
     yield* Command.handle(Hosts, () =>
       ExtensionPoint.contributions(Provider.point).pipe(

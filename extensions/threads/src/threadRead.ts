@@ -18,11 +18,17 @@ import {
   OrchestratorMcpThreadRun,
   OrchestratorMcpThreadTimelineItem,
   ProviderInstanceId,
+  PullRequestState,
   RunId,
   RuntimeMode,
   RuntimeRequestId,
   ThreadId,
+  type ThreadPullRequestLink,
 } from "@unblock/orchestration-contracts";
+import {
+  threadPullRequestUpdatedAtMs,
+  visibleThreadPullRequests,
+} from "@unblock/orchestration-shared/threadPullRequests";
 import type { ThreadListPosition } from "@unblock/orchestration/host/threadListPage";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
@@ -68,6 +74,59 @@ export const moveOf = (
   }
 };
 
+export const ThreadPullRequest = Schema.Struct({
+  host: Schema.String,
+  repository: Schema.String,
+  number: NonNegativeInt,
+  url: Schema.String,
+  state: Schema.NullOr(PullRequestState).annotate({
+    description: "Null until the pull request has been read.",
+  }),
+  title: Schema.NullOr(Schema.String),
+  isDraft: Schema.Boolean,
+});
+export type ThreadPullRequest = typeof ThreadPullRequest.Type;
+
+/**
+ * The pull request a thread shows: its most recently updated link, or the
+ * one its branch has when nothing is linked.
+ */
+export const pullRequestOf = (
+  shell: Pick<OrchestrationV2ThreadShell, "pullRequests" | "branchPullRequest">,
+): ThreadPullRequest | undefined => {
+  const links = visibleThreadPullRequests(shell.pullRequests ?? []);
+  const newest = links.reduce<ThreadPullRequestLink | undefined>(
+    (current, link) =>
+      current === undefined ||
+      threadPullRequestUpdatedAtMs(link) >= threadPullRequestUpdatedAtMs(current)
+        ? link
+        : current,
+    undefined,
+  );
+  if (newest !== undefined) {
+    return {
+      host: newest.host,
+      repository: newest.repository,
+      number: newest.number,
+      url: newest.url,
+      state: newest.snapshot?.state ?? null,
+      title: newest.snapshot?.title ?? null,
+      isDraft: newest.snapshot?.isDraft ?? false,
+    };
+  }
+  const branch = shell.branchPullRequest;
+  if (branch == null) return undefined;
+  return {
+    host: URL.parse(branch.url)?.hostname ?? "",
+    repository: branch.repository,
+    number: branch.number,
+    url: branch.url,
+    state: null,
+    title: null,
+    isDraft: false,
+  };
+};
+
 export const ThreadListItem = Schema.Struct({
   threadId: ThreadId,
   title: Schema.String,
@@ -83,6 +142,7 @@ export const ThreadListItem = Schema.Struct({
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
   move: Schema.optional(ThreadMove),
+  pullRequest: Schema.optional(ThreadPullRequest),
 });
 export type ThreadListItem = typeof ThreadListItem.Type;
 
@@ -127,6 +187,7 @@ const threadStatus = (shell: OrchestrationV2ThreadShell) => shell.activityRunSta
 
 export const listItem = (shell: OrchestrationV2ThreadShell): ThreadListItem => {
   const move = moveOf(shell.handoff);
+  const pullRequest = pullRequestOf(shell);
   return {
     threadId: shell.id,
     title: shell.title,
@@ -142,6 +203,7 @@ export const listItem = (shell: OrchestrationV2ThreadShell): ThreadListItem => {
     createdAt: iso(shell.createdAt),
     updatedAt: iso(shell.updatedAt),
     ...(move === undefined ? {} : { move }),
+    ...(pullRequest === undefined ? {} : { pullRequest }),
   };
 };
 
