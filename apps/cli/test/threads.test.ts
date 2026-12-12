@@ -2233,10 +2233,15 @@ describe("the threads extension", () => {
             usage: undefined,
           },
           codex: expect.objectContaining({ installed: true }),
-          scripted: { installed: undefined, version: undefined, auth: undefined, usage: undefined },
+          scripted: {
+            installed: undefined,
+            version: undefined,
+            auth: "authenticated",
+            usage: undefined,
+          },
         },
-        reported: { installed: undefined, version: undefined, auth: undefined, usage: [40] },
-        updated: { installed: undefined, version: undefined, auth: undefined, usage: [55] },
+        reported: { installed: undefined, version: undefined, auth: "authenticated", usage: [40] },
+        updated: { installed: undefined, version: undefined, auth: "authenticated", usage: [55] },
       });
     },
   );

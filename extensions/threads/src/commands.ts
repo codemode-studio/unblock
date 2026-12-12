@@ -2,7 +2,13 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
-import { type Caller, fenced, type LinkOrigin, rank } from "@unblock/contracts/caller";
+import {
+  type Caller,
+  fenced,
+  type LinkOrigin,
+  linkConnection,
+  rank,
+} from "@unblock/contracts/caller";
 import {
   clampedPositiveInt,
   CommandId,
@@ -396,6 +402,18 @@ const Providers = Command.make("threads.providers", {
   input: Schema.Struct({}),
   output: Schema.Array(Provider.Descriptor),
 });
+
+/** A person, or a linked machine over a full-access link, sees which account an agent is signed in with. */
+const accountShownTo = (caller: Caller) =>
+  linkConnection(caller)
+    ? caller.level === "full-access"
+    : caller.who !== "agent" && caller.thread === undefined;
+
+const withoutEmail = (descriptor: Provider.Descriptor): Provider.Descriptor => {
+  if (descriptor.auth?.email === undefined) return descriptor;
+  const { email: _email, ...auth } = descriptor.auth;
+  return { ...descriptor, auth };
+};
 
 export const newId = (prefix: string) => `${prefix}:${NodeCrypto.randomUUID()}`;
 
@@ -1094,7 +1112,9 @@ export const register = Effect.fnUntraced(function* (
     }),
   );
 
-  yield* Command.handle(Providers, () => agents.list);
+  yield* Command.handle(Providers, (_, caller) =>
+    accountShownTo(caller) ? agents.list : Effect.map(agents.list, (all) => all.map(withoutEmail)),
+  );
 
   yield* Command.handle(Diff, ({ threadId: named, turn }, caller) =>
     Effect.gen(function* () {

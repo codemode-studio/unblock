@@ -122,6 +122,11 @@ export default Extension.make({
             ...(unavailable === undefined ? {} : { reason: unavailable }),
             supportedRuntimeModes: ["approval-required", "auto-accept-edits", "full-access"],
             textGeneration,
+            auth: {
+              status: "authenticated",
+              label: "Scripted account",
+              email: "scripted@example.invalid",
+            },
           },
           implementation: {
             adapter: provider.adapter,
