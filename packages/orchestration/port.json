@@ -809,6 +809,17 @@
       "patch": "sendToThread passes a titleSeed through to message.dispatch, so threads.send seeds a new thread's title from its first message as upstream's web client does."
     },
     {
+      "upstream": "apps/server/src/orchestration-v2/ThreadSearch.test.ts",
+      "local": "src/orchestration-v2/ThreadSearch.test.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/ThreadSearch.ts",
+      "local": "src/orchestration-v2/ThreadSearch.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282",
+      "patch": "An agent's search reads only the fields it ranks from each thread instead of decoding every thread, says which field a title hit matched in when its title shows none, and keeps the message id of a message hit so a client can find it inside the thread."
+    },
+    {
       "upstream": "apps/server/src/orchestration-v2/ThreadSettlementService.test.ts",
       "local": "src/orchestration-v2/ThreadSettlementService.test.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169",
@@ -3545,6 +3556,11 @@
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
+      "upstream": "apps/server/src/scheduledTasks/webhookUrlToken.ts",
+      "local": "src/scheduledTasks/webhookUrlToken.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
       "upstream": "apps/server/src/serverActivation.ts",
       "local": "src/serverActivation.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
@@ -3728,32 +3744,32 @@
     {
       "upstream": "apps/server/src/device/DeviceService.ts",
       "local": "src/device/DeviceService.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
       "upstream": "apps/server/src/environment/ServerEnvironment.ts",
       "local": "src/environment/ServerEnvironment.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
       "upstream": "apps/server/src/git/GitManager.ts",
       "local": "src/git/GitManager.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
       "upstream": "apps/server/src/orchestration-v2/runtimeLayer.ts",
       "local": "src/host/OrchestrationRuntime.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
       "upstream": "apps/server/src/mcp/McpGateway.ts",
       "local": "src/mcp/McpGateway.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
       "upstream": "apps/server/src/mcp/McpInvocationContext.ts",
       "local": "src/mcp/McpInvocationContext.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
       "upstream": "apps/server/src/mcp/McpSessionRegistry.ts",
@@ -3763,7 +3779,7 @@
     {
       "upstream": "apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts",
       "local": "src/orchestration-v2/Adapters/CodexAdapterV2.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
       "upstream": "apps/server/src/orchestration-v2/PullRequestSyncReactor.ts",
@@ -3783,7 +3799,7 @@
     {
       "upstream": "apps/server/src/policy/ManagedPolicy.ts",
       "local": "src/policy/ManagedPolicy.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
       "upstream": "apps/server/src/preview/Manager.ts",
@@ -3808,7 +3824,7 @@
     {
       "upstream": "apps/server/src/project/ManagedProjectFolders.ts",
       "local": "src/project/ManagedProjectFolders.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
       "upstream": "apps/server/src/project/ProjectEnrichmentService.ts",
@@ -3818,12 +3834,12 @@
     {
       "upstream": "apps/server/src/project/ProjectService.ts",
       "local": "src/project/ProjectService.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
       "upstream": "apps/server/src/project/ProjectSetupScriptRunner.ts",
       "local": "src/project/ProjectSetupScriptRunner.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
       "upstream": "apps/server/src/provider/ProviderAuthService.ts",
@@ -3838,7 +3854,7 @@
     {
       "upstream": "apps/server/src/provider/ProviderRegistry.ts",
       "local": "src/provider/ProviderRegistry.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
       "upstream": "apps/server/src/provider/claudeResetCredits.ts",
@@ -3853,7 +3869,7 @@
     {
       "upstream": "apps/server/src/pullRequest/PullRequestService.ts",
       "local": "src/pullRequest/PullRequestService.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
       "upstream": "apps/server/src/resourceTelemetry/NativeTelemetryClient.ts",
@@ -3863,12 +3879,12 @@
     {
       "upstream": "apps/server/src/scheduledTasks/ScheduledTaskService.ts",
       "local": "src/scheduledTasks/ScheduledTaskService.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
       "upstream": "apps/server/src/serverSettings.ts",
       "local": "src/serverSettings.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
       "upstream": "apps/server/src/sourceControl/SourceControlProviderRegistry.ts",
@@ -3893,37 +3909,37 @@
     {
       "upstream": "apps/server/src/terminal/Manager.ts",
       "local": "src/terminal/Manager.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
       "upstream": "apps/server/src/textGeneration/TextGeneration.ts",
       "local": "src/textGeneration/TextGeneration.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
       "upstream": "apps/server/src/usage/UsageLimitSources.ts",
       "local": "src/usage/UsageLimitSources.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
       "upstream": "apps/server/src/vcs/VcsStatusBroadcaster.ts",
       "local": "src/vcs/VcsStatusBroadcaster.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
       "upstream": "apps/server/src/workspace/TaskFolders.ts",
       "local": "src/workspace/TaskFolders.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
       "upstream": "apps/server/src/workspace/WorkspaceEntries.ts",
       "local": "src/workspace/WorkspaceEntries.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
       "upstream": "apps/server/src/workspace/WorkspaceFolders.ts",
       "local": "src/workspace/WorkspaceFolders.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     }
   ]
 }

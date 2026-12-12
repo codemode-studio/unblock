@@ -126,6 +126,7 @@ export const NOISE_RULES: ReadonlyArray<NoiseRule> = [
   informational(/Count$/),
   informational(/^mcp\.toolsBytes$/),
   informational(/^fleet\.setupMs$/),
+  informational(/^fleet\.(search|find)(Ms|Bytes)$/),
   informational(/^startup\.cold/),
   informational(/^streaming\.(paced\.)?dbBytes$/),
   informational(/^streaming\.(eventRows|eventBytes)$/),
