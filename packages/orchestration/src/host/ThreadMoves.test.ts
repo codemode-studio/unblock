@@ -4,6 +4,7 @@ import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 
 import {
+  ChatAttachmentId,
   EnvironmentId,
   GitRefName,
   ProjectId,
@@ -68,6 +69,7 @@ class There {
   readonly uploads = new Map<string, Upload>();
   readonly imports = new Map<string, ThreadId>();
   readonly cancelled = new Set<string>();
+  readonly requests: Array<ThreadMoves.ImportRequest> = [];
   readonly hanging = new Map<Method, Deferred.Deferred<void>>();
   chunksOpen = 0;
   mostChunksOpen = 0;
@@ -239,7 +241,12 @@ class There {
           const existing = this.imports.get(key);
           if (existing !== undefined) return answer(existing, false);
           if (this.cancelled.has(key)) throw new Error("This move was cancelled on fsearch.");
-          for (const uploadId of [input.bundle.uploadId, input.history.uploadId]) {
+          this.requests.push(input);
+          for (const uploadId of [
+            input.bundle.uploadId,
+            input.history.uploadId,
+            ...(input.attachments === undefined ? [] : [input.attachments.uploadId]),
+          ]) {
             if (this.uploads.get(uploadId)?.finished !== true) {
               throw new Error(`There is no upload ${uploadId} from this machine. Begin it again.`);
             }
@@ -268,6 +275,8 @@ class Here {
   readonly log: Array<string> = [];
   readonly packs: Array<string> = [];
   readonly bundles = new Map<ThreadId, Buffer>();
+  /** Files attached to the thread's one message, by path. */
+  readonly attached = new Map<ThreadId, ReadonlyArray<string>>();
   readonly packing = new Map<ThreadId, Deferred.Deferred<void>>();
   readonly waiters: Array<{
     readonly threadId: ThreadId;
@@ -353,12 +362,36 @@ class Here {
         untracked: 1,
         ignoredTracked: 0,
       }),
-    conversation: () =>
-      Effect.succeed({
-        messages: [
-          { role: "user", text: "Make search faster.", createdAt: "2026-12-01T10:00:00.000Z" },
-        ],
-        cut: false,
+    conversation: (threadId) =>
+      Effect.sync(() => {
+        const files = (this.attached.get(threadId) ?? []).map((path) => ({
+          path,
+          size: NodeFS.statSync(path).size,
+        }));
+        return {
+          messages: [
+            {
+              role: "user" as const,
+              text: "Make search faster.",
+              createdAt: "2026-12-01T10:00:00.000Z",
+              ...(files.length === 0
+                ? {}
+                : {
+                    attachments: files.map((file, index) => ({
+                      type: "file" as const,
+                      id: ChatAttachmentId.make(
+                        `thread-search-0000000${index}-0000-4000-8000-000000000000`,
+                      ),
+                      name: NodePath.basename(file.path),
+                      mimeType: "text/plain",
+                      sizeBytes: file.size,
+                    })),
+                  }),
+            },
+          ],
+          cut: false,
+          files,
+        };
       }),
     pack: ({ handoffId, folder }) =>
       Effect.gen({ self: this }, function* () {
@@ -489,6 +522,55 @@ it.effect("moves a thread: packs once, uploads, confirms before importing, then 
       assert.include(sends, "bot-box's owner can read all of it");
     }),
   ),
+);
+
+it.effect(
+  "carries a thread's attachments in one upload, said in sends and counted toward the move's size",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { here, botBox, boot, folder } = yield* world;
+        const { moves } = yield* boot;
+        const write = (name: string, bytes: Buffer) => {
+          const path = NodePath.join(folder, name);
+          NodeFS.writeFileSync(path, bytes);
+          return path;
+        };
+        const notes = Buffer.from("ranks by name first\n");
+        const log = NodeCrypto.randomBytes(ThreadMoves.CHUNK_BYTES + 99);
+        const threadId = here.thread("search");
+        here.attached.set(threadId, [write("notes.txt", notes), write("search.log", log)]);
+        const options = yield* moves.handoffOptions({ threadId, machine: "bot-box" });
+        const { handoffId, sends } = yield* moves.start({ threadId, machine: "bot-box" });
+        const departed = yield* moves.settled(threadId, handoffId, 300);
+
+        const heavy = here.thread("heavy");
+        here.attached.set(heavy, [
+          write("dump.bin", Buffer.alloc(ThreadMoves.MOVE_BYTES_MAX - ThreadMoves.CHUNK_BYTES)),
+        ]);
+        const tooBig = yield* moves.start({ threadId: heavy, machine: "bot-box" });
+        const refused = yield* moves.settled(heavy, tooBig.handoffId, 300);
+
+        const history = JSON.parse(botBox.bytesOf(handoffId, "history")!.toString());
+        assert.strictEqual(departed?.state, "departed");
+        assert.isTrue(
+          botBox.bytesOf(handoffId, "attachments")!.equals(Buffer.concat([notes, log])),
+        );
+        assert.deepStrictEqual(
+          history[0].attachments.map((attachment: { name: string }) => attachment.name),
+          ["notes.txt", "search.log"],
+        );
+        assert.isDefined(botBox.requests[0]?.attachments);
+        assert.include(sends, "1 message, with 2 attachments of 161 KiB");
+        assert.include(options[0]?.sends ?? "", "with 2 attachments of 161 KiB");
+        assert.notInclude(options[0]?.stays ?? "", "attachments");
+        assert.include(
+          refused?.state === "failed" ? refused.lastError : "",
+          `more than the ${ThreadMoves.MOVE_BYTES_MAX / 1024 / 1024} MiB a move may carry`,
+        );
+        assert.isUndefined(botBox.bytesOf(tooBig.handoffId, "attachments"));
+      }),
+    ),
 );
 
 it.effect("persists confirmingImport before the import is written", () =>

@@ -588,7 +588,7 @@ describe("moving a thread between two real kernels", () => {
           sends:
             "Moving sends bot-box this thread's conversation (2 messages) and its work in donnes/monodrive: 2 commits origin doesn't have, staged changes to 1 file, unstaged changes to 1 file, 1 file Git doesn't track or ignore. bot-box's owner can read all of it.",
           stays:
-            "Stays here: untracked files Git ignores, such as .env and node_modules, the thread's attachments and its checkpoints.",
+            "Stays here: untracked files Git ignores, such as .env and node_modules, and the thread's checkpoints.",
         },
       ]);
       expect(moved).toMatchObject({ done: true, handoff: { state: "departed" } });
@@ -837,34 +837,76 @@ describe("moving a thread between two real kernels", () => {
     },
   );
 
-  it("sends only the missing chunks again after a connection is cut mid-upload", SLOW, async () => {
-    const { threadId, worktreePath } = await newThread();
-    NodeFS.writeFileSync(
-      NodePath.join(worktreePath, "index.bin"),
-      NodeCrypto.randomBytes(CHUNK * 8),
-    );
-    const fromB = mark(botBox);
-    const cut = new Promise<void>((resolve) => {
-      gate.cut = () => {
-        if (loggedSince(botBox, fromB, "threads.upload.chunk").length < 2) return false;
-        gate.cut = () => false;
-        resolve();
-        return true;
-      };
-    });
-    const moved = await handoff(threadId);
-    await cut;
-    const chunks = chunksSince(botBox, fromB);
-    const bundle = [...chunks.values()].find((indices) => indices.length > 1) ?? [];
-    const calls = startsOf(botBox, fromB, "threads.uploadChunk").length;
-    await finishRun(botBox, moved.handoff.threadId ?? "");
+  it(
+    "sends only the missing chunks again after a connection is cut mid-upload, attachments included",
+    SLOW,
+    async () => {
+      const { threadId, worktreePath } = await newThread();
+      const plan = NodeCrypto.randomBytes(CHUNK + 5);
+      const planSha = NodeCrypto.createHash("sha256").update(plan).digest("hex");
+      await fsearch.run(
+        Effect.gen(function* () {
+          const begun = yield* invoke<{ attachmentId: string }>("threads.attachmentBegin", {
+            name: "plan.bin",
+            mimeType: "application/octet-stream",
+            size: plan.length,
+            sha256: planSha,
+          });
+          for (const index of [0, 1]) {
+            yield* invoke("threads.attachmentChunk", {
+              attachmentId: begun.attachmentId,
+              index,
+              data: plan.subarray(index * CHUNK, (index + 1) * CHUNK).toString("base64"),
+            });
+          }
+          yield* invoke("threads.attachmentFinish", { attachmentId: begun.attachmentId });
+          yield* invoke("threads.send", {
+            threadId,
+            text: "Follow the plan.",
+            attachments: [begun.attachmentId],
+          });
+        }),
+      );
+      await finishRun(fsearch, threadId);
+      NodeFS.writeFileSync(
+        NodePath.join(worktreePath, "index.bin"),
+        NodeCrypto.randomBytes(CHUNK * 8),
+      );
+      const fromB = mark(botBox);
+      const cut = new Promise<void>((resolve) => {
+        gate.cut = () => {
+          if (loggedSince(botBox, fromB, "threads.upload.chunk").length < 2) return false;
+          gate.cut = () => false;
+          resolve();
+          return true;
+        };
+      });
+      const moved = await handoff(threadId);
+      await cut;
+      const chunks = chunksSince(botBox, fromB);
+      const bundle = [...chunks.values()].find((indices) => indices.length > 1) ?? [];
+      const calls = startsOf(botBox, fromB, "threads.uploadChunk").length;
+      await finishRun(botBox, moved.handoff.threadId ?? "");
+      const data = NodePath.join(botBox.home, "spaces", "default", "data", "threads");
+      const attachments = NodeFS.readdirSync(NodePath.join(data, "userdata", "attachments")).map(
+        (name) => NodeFS.readFileSync(NodePath.join(data, "userdata", "attachments", name)),
+      );
+      const uploads = NodePath.join(data, "handoff", "uploads");
+      const leftOfMove = NodeFS.readdirSync(uploads).filter((upload) =>
+        NodeFS.readFileSync(NodePath.join(uploads, upload, "meta.json"), "utf8").includes(
+          moved.handoff.handoffId,
+        ),
+      );
 
-    expect(moved.handoff.state).toBe("departed");
-    expect(chunks.size).toBe(2);
-    expect(bundle.length).toBeGreaterThan(8);
-    expect(bundle.toSorted((a, b) => a - b)).toEqual(bundle.map((_, index) => index));
-    expect(calls - (bundle.length + 1)).toBeLessThanOrEqual(1);
-  });
+      expect(moved.handoff.state).toBe("departed");
+      expect(chunks.size).toBe(3);
+      expect(bundle.length).toBeGreaterThan(8);
+      expect(bundle.toSorted((a, b) => a - b)).toEqual(bundle.map((_, index) => index));
+      expect(calls - (bundle.length + 3)).toBeLessThanOrEqual(1);
+      expect(attachments.filter((bytes) => bytes.equals(plan))).toHaveLength(1);
+      expect(leftOfMove).toEqual([]);
+    },
+  );
 
   it(
     "cancels at once before the import is sent, and refuses delete and settle while the thread moves",
