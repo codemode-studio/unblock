@@ -37,6 +37,7 @@ import * as GitFolders from "./gitFolders.ts";
 import * as Handoff from "./handoff.ts";
 import * as Lifecycle from "./lifecycle.ts";
 import * as Pickers from "./pickers.ts";
+import * as Projects from "./projects.ts";
 import * as Providers from "./providers.ts";
 import * as Queue from "./queue.ts";
 import * as Search from "./search.ts";
@@ -294,6 +295,7 @@ export default Extension.make({
     yield* Queue.register(drive).pipe(Effect.provideContext(services));
     yield* Search.register(drive).pipe(Effect.provideContext(services));
     yield* GitFolders.register.pipe(Effect.provideContext(services));
+    yield* Projects.register.pipe(Effect.provideContext(services));
     yield* Handoff.register({
       drive,
       agents,

@@ -1,0 +1,49 @@
+import * as Store from "@unblock/extension-projects/Store";
+import * as ProjectRecords from "@unblock/orchestration/host/ProjectRecords";
+import * as ThreadWorkspaces from "@unblock/orchestration/host/ThreadWorkspaces";
+import * as EventSink from "@unblock/orchestration/orchestration-v2/EventSink";
+import * as ProjectStore from "@unblock/orchestration/orchestration-v2/ProjectStore";
+import * as RepositoryIdentityResolver from "@unblock/orchestration/project/RepositoryIdentityResolver";
+import { ExtensionPoint } from "@unblock/sdk";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as SqlClient from "effect/sql/SqlClient";
+
+const refused = (error: { readonly message: string }) =>
+  new Store.Refused({ message: error.message });
+
+/** Keeps the projects' records for the `projects` extension, in the orchestrator threads run on. */
+export const register = Effect.gen(function* () {
+  const context = yield* Effect.context<
+    | ProjectStore.ProjectStoreV2
+    | ThreadWorkspaces.ThreadWorkspaces
+    | RepositoryIdentityResolver.RepositoryIdentityResolver
+    | EventSink.EventSinkV2
+    | SqlClient.SqlClient
+  >();
+  const projects = yield* ProjectStore.ProjectStoreV2;
+  const workspaces = yield* ThreadWorkspaces.ThreadWorkspaces;
+  const identities = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
+  yield* ExtensionPoint.contribute(Store.point, {
+    descriptor: { title: "Threads" },
+    implementation: {
+      list: projects.listShells().pipe(Effect.mapError(refused)),
+      get: (projectId) =>
+        projects
+          .getShell(projectId)
+          .pipe(Effect.map(Option.getOrUndefined), Effect.mapError(refused)),
+      add: (folder) => workspaces.ensureProject(folder).pipe(Effect.mapError(refused)),
+      update: (projectId, changes) =>
+        ProjectRecords.update(projectId, changes).pipe(
+          Effect.mapError(refused),
+          Effect.provideContext(context),
+        ),
+      remove: (projectId) =>
+        ProjectRecords.remove(projectId).pipe(
+          Effect.mapError(refused),
+          Effect.provideContext(context),
+        ),
+      identity: (folder) => identities.resolve(folder),
+    },
+  });
+});
