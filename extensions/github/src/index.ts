@@ -5,10 +5,26 @@ import * as Schema from "effect/Schema";
 
 import * as Gh from "./gh.ts";
 
+const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]"]);
+
 const ApiUrl = Setting.make("github.apiUrl", {
   title: "GitHub API address",
-  description: "Where Unblock sends GitHub's API requests for github.com.",
-  schema: Schema.String.check(Schema.isPattern(/^https?:\/\/[^\s/]+(?:\/[^\s]*)?$/)),
+  description:
+    "Where Unblock sends GitHub's API requests for github.com: https, or http only on this machine.",
+  schema: Schema.String.check(
+    Schema.makeFilter(
+      (value) => {
+        const url = URL.parse(value);
+        return (
+          url !== null &&
+          url.username === "" &&
+          url.password === "" &&
+          (url.protocol === "https:" || (url.protocol === "http:" && LOOPBACK.has(url.hostname)))
+        );
+      },
+      { expected: "an https:// address, or http:// on 127.0.0.1, localhost or [::1]" },
+    ),
+  ),
   default: "https://api.github.com",
 });
 

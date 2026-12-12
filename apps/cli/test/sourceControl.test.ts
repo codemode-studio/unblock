@@ -300,6 +300,25 @@ describe("source control", () => {
     });
   });
 
+  it("sends GitHub's API requests over https, or over http only to this machine", async () => {
+    const outcomes = await kernel.run(
+      Effect.forEach(
+        [
+          "http://api.example.invalid",
+          "http://127.0.0.1.example.invalid",
+          "https://ghe.example.invalid/api/v3",
+          github.url,
+        ],
+        (value) =>
+          invoke("settings.set", { id: "github.apiUrl", value }).pipe(
+            Effect.exit,
+            Effect.map((exit) => exit._tag),
+          ),
+      ),
+    );
+    expect(outcomes).toEqual(["Failure", "Failure", "Success", "Success"]);
+  });
+
   it("reads a repository whose origin goes through an ssh alias for github.com", async () => {
     const repository = github.repository("donnes-personal", "configs");
     const pull = github.pull(repository, {
