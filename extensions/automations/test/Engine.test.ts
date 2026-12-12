@@ -55,6 +55,8 @@ const fakeThreads = (finishAtOnce = false) =>
   Effect.gen(function* () {
     const started = yield* Queue.unbounded<{ readonly run: Run; readonly text: string }>();
     const pending = new Map<string, Deferred.Deferred<void, Engine.RunFailed>>();
+    const gone = new Set<string>();
+    const resumed: Array<string> = [];
     let count = 0;
     const threads: Engine.Threads = {
       start: (_automation, run, text, created) =>
@@ -63,6 +65,16 @@ const fakeThreads = (finishAtOnce = false) =>
           yield* created(threadId);
           yield* Queue.offer(started, { run, text });
           return { threadId, runId: run.id, sequence: 0 };
+        }),
+      resume: (_automation, run) =>
+        Effect.gen(function* () {
+          resumed.push(run.id);
+          if (gone.has(run.threadId)) {
+            return yield* new Engine.RunFailed({
+              message: `threads.send: There is no thread ${run.threadId}.`,
+            });
+          }
+          return { threadId: run.threadId, runId: run.id, sequence: 0 };
         }),
       finish: (_automation, { threadId }) =>
         Effect.gen(function* () {
@@ -83,7 +95,7 @@ const fakeThreads = (finishAtOnce = false) =>
         );
         yield* settle;
       });
-    return { threads, started, end, count: () => count };
+    return { threads, started, end, gone, resumed, count: () => count };
   });
 
 /** Lets forked work reach its next wait; the store is in memory, so this is a fixed number of steps. */
@@ -271,7 +283,7 @@ describe("automations", () => {
     expect(result.next).toBe(Date.parse("2026-12-11T09:00:00Z"));
   });
 
-  it("marks a run the kernel stopped during as failed, and starts a pending one, after a restart", async () => {
+  it("waits again on a run whose thread still works after a restart, closes one whose thread is gone, and starts a pending one", async () => {
     const result = await test(
       Effect.gen(function* () {
         const storage = memoryStorage();
@@ -280,13 +292,17 @@ describe("automations", () => {
         const inFlight = yield* first.engine.create(settings({ name: "In flight" }), {
           who: "person",
         });
+        const lost = yield* first.engine.create(settings({ name: "Lost" }), { who: "person" });
         const waiting = yield* first.engine.create(
           settings({ name: "Waiting", triggers: [{ kind: "manual" }] }),
           { who: "agent", thread: "thread-parent" },
         );
         yield* first.engine.runNow(inFlight.id);
         yield* Queue.take(fake.started);
+        yield* first.engine.runNow(lost.id);
+        yield* Queue.take(fake.started);
         yield* first.stop;
+        fake.gone.add("thread-2");
         const runs = yield* Store.collection(Engine.Runs).pipe(
           Effect.provideService(Store.Storage, storage),
         );
@@ -306,20 +322,35 @@ describe("automations", () => {
         });
         const { engine } = yield* engineOn(storage, fake.threads);
         const restarted = yield* Queue.take(fake.started);
-        const [failed] = yield* engine.runs(inFlight.id, 10);
+        const whileRunning = (yield* engine.runNow(inFlight.id)).status;
+        const [still] = yield* engine.runs(inFlight.id, 1);
+        yield* fake.end("thread-1");
         return {
-          failed,
+          whileRunning,
+          still: still?.status,
+          ended: yield* runsOf(engine, inFlight),
+          lost: (yield* engine.runs(lost.id, 1))[0],
+          resumed: fake.resumed.length,
+          starts: fake.count(),
           restarted: restarted.run.id,
           waiting: (yield* engine.get(waiting.id)).createdBy,
         };
       }),
     );
 
-    expect(result.failed).toMatchObject({
+    expect(result.whileRunning).toBe("skipped");
+    expect(result.still).toBe("skipped");
+    expect(result.ended).toEqual([
+      { status: "succeeded", threadId: "thread-1" },
+      { status: "skipped", threadId: null },
+    ]);
+    expect(result.lost).toMatchObject({
       status: "failed",
-      threadId: "thread-1",
-      error: "The kernel stopped during this run.",
+      threadId: "thread-2",
+      error: "threads.send: There is no thread thread-2.",
     });
+    expect(result.resumed).toBe(2);
+    expect(result.starts).toBe(3);
     expect(result.restarted).toBe("run-left-pending");
     expect(result.waiting).toEqual({ who: "agent", thread: "thread-parent" });
   });

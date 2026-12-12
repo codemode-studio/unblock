@@ -421,37 +421,66 @@ describe("automations", () => {
     expect(result).toMatchObject({ tried: "pending", done: true });
   });
 
-  it("keeps its automations when it unloads and loads again", SLOW, async () => {
-    NodeFS.mkdirSync(NodePath.join(space("automations"), "src"), { recursive: true });
-    NodeFS.writeFileSync(
-      NodePath.join(space("automations"), "src", "index.ts"),
-      'import { Extension } from "@unblock/sdk";\nimport * as Effect from "effect/Effect";\n\nexport default Extension.make({ activate: Effect.void });\n',
-    );
-    NodeFS.writeFileSync(
-      NodePath.join(space("automations"), "extension.json"),
-      JSON.stringify({ name: "Automations, turned off", version: "0.1.0" }),
-    );
-    const off = await run(
-      Effect.gen(function* () {
-        yield* until((all) => all.get("automations")?.name === "Automations, turned off");
-        const client = yield* KernelClient.KernelClient;
-        return (yield* client["command.list"]()).filter(({ id }) => id.startsWith("automations."));
-      }),
-    );
-    NodeFS.rmSync(space("automations"), { recursive: true });
-    const back = await run(
-      Effect.gen(function* () {
-        yield* until((all) => all.get("automations")?.name === "Automations");
-        return (yield* invoke<{ automations: ReadonlyArray<Automation> }>("automations.list", {}))
-          .automations.length;
-      }),
-    );
+  it(
+    "keeps its automations when it unloads and loads again, and waits on a run whose thread still works",
+    SLOW,
+    async () => {
+      const { automationId, turn } = await run(
+        Effect.gen(function* () {
+          const { automation: created } = yield* automation({ name: "Across a reload" });
+          yield* invoke("automations.run", { automationId: created.id });
+          return { automationId: created.id, turn: (yield* nextTurn).turn };
+        }),
+      );
+      NodeFS.mkdirSync(NodePath.join(space("automations"), "src"), { recursive: true });
+      NodeFS.writeFileSync(
+        NodePath.join(space("automations"), "src", "index.ts"),
+        'import { Extension } from "@unblock/sdk";\nimport * as Effect from "effect/Effect";\n\nexport default Extension.make({ activate: Effect.void });\n',
+      );
+      NodeFS.writeFileSync(
+        NodePath.join(space("automations"), "extension.json"),
+        JSON.stringify({ name: "Automations, turned off", version: "0.1.0" }),
+      );
+      const off = await run(
+        Effect.gen(function* () {
+          yield* until((all) => all.get("automations")?.name === "Automations, turned off");
+          const client = yield* KernelClient.KernelClient;
+          return (yield* client["command.list"]()).filter(({ id }) =>
+            id.startsWith("automations."),
+          );
+        }),
+      );
+      NodeFS.rmSync(space("automations"), { recursive: true });
+      const back = await run(
+        Effect.gen(function* () {
+          yield* until((all) => all.get("automations")?.name === "Automations");
+          const listed = (yield* invoke<{ automations: ReadonlyArray<Automation> }>(
+            "automations.list",
+            {},
+          )).automations.length;
+          const during = (yield* runsOf(automationId)).map((each) => each.status);
+          const again = (yield* invoke<{ run: Run }>("automations.run", { automationId })).run
+            .status;
+          yield* complete(turn);
+          yield* untilAutomation(automationId, (each) => each.lastRun?.status === "succeeded");
+          return {
+            listed,
+            during,
+            again,
+            after: (yield* runsOf(automationId)).map((each) => each.status),
+          };
+        }),
+      );
 
-    expect(off).toEqual([]);
-    expect(back).toBeGreaterThan(0);
-  });
+      expect(off).toEqual([]);
+      expect(back.listed).toBeGreaterThan(0);
+      expect(back.during).toEqual(["running"]);
+      expect(back.again).toBe("skipped");
+      expect(back.after).toEqual(["succeeded", "skipped"]);
+    },
+  );
 
-  it("marks a run the kernel stopped during as failed once it is back", SLOW, async () => {
+  it("closes a run the kernel stopped during with how its thread's run ended", SLOW, async () => {
     const automationId = await run(
       Effect.gen(function* () {
         const { automation: created } = yield* automation({ name: "Cut short" });
@@ -465,6 +494,7 @@ describe("automations", () => {
     const result = await run(
       Effect.gen(function* () {
         yield* ready;
+        yield* untilAutomation(automationId, (each) => each.lastRun?.status !== "running");
         return yield* runsOf(automationId);
       }),
     );
@@ -472,7 +502,7 @@ describe("automations", () => {
     expect(result).toEqual([
       expect.objectContaining({
         status: "failed",
-        error: "The kernel stopped during this run.",
+        error: "The thread's run ended cancelled.",
         threadId: expect.any(String),
       }),
     ]);

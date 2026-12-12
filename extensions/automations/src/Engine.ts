@@ -54,6 +54,16 @@ export interface Threads {
     text: string,
     created: (threadId: string) => Effect.Effect<void>,
   ) => Effect.Effect<Started, RunFailed>;
+  /**
+   * Sends `run`'s message to the thread it already has again, by the same
+   * message id, so a message that was sent is not sent twice: what picks a
+   * run up after a reload or a restart.
+   */
+  readonly resume: (
+    automation: Automation,
+    run: Run & { readonly threadId: string },
+    text: string,
+  ) => Effect.Effect<Started, RunFailed>;
   /** Returns once the run that `start` began has ended, failing when it did not succeed. */
   readonly finish: (automation: Automation, started: Started) => Effect.Effect<void, RunFailed>;
 }
@@ -76,7 +86,7 @@ export interface Settings {
 }
 
 const MAX_SLEEP_MS = 86_400_000;
-const STOPPED = "The kernel stopped during this run.";
+const STOPPED = "It stopped before its thread was made.";
 const MISSED =
   "It came due while this machine was off or asleep, longer ago than its grace period.";
 const BUSY = "Its previous run was still going.";
@@ -243,6 +253,7 @@ export const make = Effect.fnUntraced(function* (options: {
           if (current._tag === "None") return undefined;
           const automation = cache.get(current.value.automationId);
           if (automation === undefined) return undefined;
+          if (current.value.status === "running") return { automation, run: current.value };
           const run: Run = {
             ...current.value,
             status: "running",
@@ -253,19 +264,18 @@ export const make = Effect.fnUntraced(function* (options: {
         }),
       );
       if (started === undefined) return;
-      const error = yield* options.threads
-        .start(
-          started.automation,
-          started.run,
-          promptFor(started.automation, started.run),
-          (threadId) => setThread(runId, threadId),
-        )
-        .pipe(
-          Effect.flatMap((begun) => options.threads.finish(started.automation, begun)),
-          Effect.as(null),
-          Effect.catch((failure) => Effect.succeed(failure.message)),
-          Effect.catchDefect((defect) => Effect.succeed(`It crashed: ${String(defect)}`)),
-        );
+      const { automation, run } = started;
+      const text = promptFor(automation, run);
+      const begin =
+        run.threadId === null
+          ? options.threads.start(automation, run, text, (threadId) => setThread(runId, threadId))
+          : options.threads.resume(automation, { ...run, threadId: run.threadId }, text);
+      const error = yield* begin.pipe(
+        Effect.flatMap((begun) => options.threads.finish(automation, begun)),
+        Effect.as(null),
+        Effect.catch((failure) => Effect.succeed(failure.message)),
+        Effect.catchDefect((defect) => Effect.succeed(`It crashed: ${String(defect)}`)),
+      );
       yield* finishRun(runId, { error });
     });
 
@@ -375,7 +385,13 @@ export const make = Effect.fnUntraced(function* (options: {
       yield* refreshArmed;
       const now = yield* Clock.currentTimeMillis;
       for (const run of yield* Effect.orDie(runs.query({ status: "running" }))) {
-        yield* record({ ...run, status: "failed", finishedAt: now, error: STOPPED });
+        if (!cache.has(run.automationId)) {
+          yield* Effect.orDie(runs.delete(run.id));
+        } else if (run.threadId === null) {
+          yield* record({ ...run, status: "failed", finishedAt: now, error: STOPPED });
+        } else {
+          yield* launch(run);
+        }
       }
       for (const run of yield* Effect.orDie(runs.query({ status: "pending" }))) {
         if (!cache.has(run.automationId)) {

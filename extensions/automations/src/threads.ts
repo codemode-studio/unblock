@@ -20,6 +20,10 @@ const Waited = Schema.Struct({
   sequence: Schema.Number,
 });
 
+const Recent = Schema.Struct({
+  recentRuns: Schema.Array(Schema.Struct({ runId: Schema.String, status: Schema.String })),
+});
+
 const ENDED_WELL = new Set(["completed"]);
 const ENDED_BADLY = new Set(["failed", "interrupted", "cancelled", "rolled_back"]);
 const WAIT_SECONDS = 300;
@@ -69,25 +73,52 @@ export const make = (calls: Calls.Calls["Service"]): Threads => {
           Effect.orElseSucceed(() => null),
         );
 
+  const send = (automation: Automation, run: Run, threadId: string, text: string, mode: string) =>
+    Effect.map(
+      call(
+        automation,
+        "threads.send",
+        { threadId, text, mode, messageId: `automation.${run.id}` },
+        Sent,
+      ),
+      (sent) => ({ threadId, runId: sent.runId, sequence: sent.sequence }),
+    );
+
+  /** How `started`'s run stands when the thread has moved past it, or null while it is still to come. */
+  const statusOf = (automation: Automation, started: Started) =>
+    Effect.map(
+      call(
+        automation,
+        "threads.read",
+        { threadId: started.threadId, limit: 1, runLimit: 50, maxCharsPerItem: 1 },
+        Recent,
+      ),
+      (read) => read.recentRuns.find((each) => each.runId === started.runId)?.status ?? null,
+    );
+
+  const ended = (status: string) =>
+    ENDED_WELL.has(status)
+      ? Effect.succeed(true)
+      : ENDED_BADLY.has(status)
+        ? Effect.fail(new RunFailed({ message: `The thread's run ended ${status}.` }))
+        : Effect.succeed(false);
+
   return {
     start: (automation, run, text, created) =>
       Effect.gen(function* () {
         const kept = yield* keptThread(automation);
         const threadId = kept ?? (yield* newThread(automation));
         yield* created(threadId);
-        const sent = yield* call(
-          automation,
-          "threads.send",
-          {
-            threadId,
-            text,
-            mode: kept === null ? "auto" : "queue",
-            messageId: `automation.${run.id}`,
-          },
-          Sent,
-        );
-        return { threadId, runId: sent.runId, sequence: sent.sequence };
+        return yield* send(automation, run, threadId, text, kept === null ? "auto" : "queue");
       }),
+    resume: (automation, run, text) =>
+      send(
+        automation,
+        run,
+        run.threadId,
+        text,
+        automation.threadMode === "continue" ? "queue" : "auto",
+      ),
     finish: (automation: Automation, started: Started) =>
       Effect.gen(function* () {
         let after = started.sequence;
@@ -99,11 +130,10 @@ export const make = (calls: Calls.Calls["Service"]): Threads => {
             Waited,
           );
           after = waited.sequence;
-          if (waited.timedOut || waited.runId !== started.runId) continue;
-          if (ENDED_WELL.has(waited.status)) return;
-          if (ENDED_BADLY.has(waited.status)) {
-            return yield* new RunFailed({ message: `The thread's run ended ${waited.status}.` });
-          }
+          if (waited.timedOut) continue;
+          const status =
+            waited.runId === started.runId ? waited.status : yield* statusOf(automation, started);
+          if (status !== null && (yield* ended(status))) return;
         }
       }),
   };
