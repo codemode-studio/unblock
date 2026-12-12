@@ -1,6 +1,14 @@
 --- a/src/orchestratorMcp.ts
 +++ b/src/orchestratorMcp.ts
-@@ -227,12 +227,12 @@ export const OrchestratorMcpDelegateTaskInput = Schema.Struct({
+@@ -7,6 +7,7 @@ import * as Schema from "effect/Schema";
+ import * as SchemaTransformation from "effect/SchemaTransformation";
+ 
+ import { AuthMcpClientAccess } from "./auth.ts";
++import { ChatAttachment, PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "./chatAttachment.ts";
+ import {
+   ContextTransferId,
+   EnvironmentId,
+@@ -227,12 +228,12 @@ export const OrchestratorMcpDelegateTaskInput = Schema.Struct({
  });
  export type OrchestratorMcpDelegateTaskInput = typeof OrchestratorMcpDelegateTaskInput.Type;
  
@@ -15,3 +23,13 @@
  
  /** Why `un_thread_send` refused a subagent its provider runs. Nothing was sent or claimed. */
  export const orchestratorMcpReadOnlySubagentSend = (input: {
+@@ -766,6 +767,9 @@ export const OrchestratorMcpImportedMessage = Schema.Struct({
+   role: Schema.Literals(["user", "assistant"]),
+   text: Schema.String.check(Schema.isMaxLength(200_000)),
+   createdAt: IsoDateTime,
++  attachments: Schema.optional(
++    Schema.Array(ChatAttachment).check(Schema.isMaxLength(PROVIDER_SEND_TURN_MAX_ATTACHMENTS)),
++  ),
+ });
+ export type OrchestratorMcpImportedMessage = typeof OrchestratorMcpImportedMessage.Type;
+ 

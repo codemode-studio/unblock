@@ -427,6 +427,8 @@ describe("a project's files", () => {
             level: "auto-accept-edits",
             thread: thread.threadId,
           } as const;
+          const readOnly = { who: "person", level: "read-only" } as const;
+          const readOnlyAgent = { ...agent, level: "read-only" } as const;
           const readme = { relativePath: "README.md" };
           return {
             worktree: thread.worktreePath!,
@@ -450,12 +452,31 @@ describe("a project's files", () => {
             agentProjectFolder: yield* why(
               invokeAs(agent, "projects.searchEntries", { cwd: own, query: "read" }),
             ),
-            readOnly: yield* why(
-              invokeAs({ who: "person", level: "read-only" }, "projects.readFile", {
+            readOnly: {
+              reads: yield* invokeAs<Read>(readOnly, "projects.readFile", {
                 cwd: other,
                 ...readme,
               }),
-            ),
+              lists: yield* invokeAs<Entries>(readOnly, "projects.listEntries", { cwd: other }),
+              searches: yield* invokeAs<Entries>(readOnly, "projects.searchEntries", {
+                cwd: other,
+                query: "readme",
+              }),
+              writes: yield* why(
+                invokeAs(readOnly, "projects.writeFile", {
+                  cwd: other,
+                  relativePath: "notes.md",
+                  contents: "mine\n",
+                }),
+              ),
+            },
+            readOnlyAgent: {
+              own: yield* invokeAs<Read>(readOnlyAgent, "projects.readFile", {
+                cwd: thread.worktreePath!,
+                ...readme,
+              }),
+              other: yield* why(invokeAs(readOnlyAgent, "projects.listEntries", { cwd: other })),
+            },
           };
         }),
       );
@@ -466,7 +487,13 @@ describe("a project's files", () => {
       expect(NodeFS.existsSync(NodePath.join(result.worktree, "notes.md"))).toBe(false);
       expect(result.agentOther).toContain("its own thread's folder");
       expect(result.agentProjectFolder).toContain("its own thread's folder");
-      expect(result.readOnly).toContain("needs the auto-accept-edits level");
+      expect(result.readOnly.reads.contents).toBe("# repo\n");
+      expect(result.readOnly.lists.entries).toContainEqual({ path: "README.md", kind: "file" });
+      expect(result.readOnly.searches.entries).toEqual([{ path: "README.md", kind: "file" }]);
+      expect(result.readOnly.writes).toContain("needs the auto-accept-edits level");
+      expect(NodeFS.existsSync(NodePath.join(other, "notes.md"))).toBe(false);
+      expect(result.readOnlyAgent.own.contents).toBe("# repo\n");
+      expect(result.readOnlyAgent.other).toContain("its own thread's folder");
     },
   );
 });
@@ -529,7 +556,7 @@ describe("a repository's .git folder", () => {
 });
 
 /** A new key paired as a link below full access, through a link code redeemed over the channel. */
-const linkAs = (name: string) =>
+const linkAs = (name: string, level = "auto-accept-edits") =>
   Effect.gen(function* () {
     yield* invoke("settings.set", {
       id: "machines.listen",
@@ -538,7 +565,7 @@ const linkAs = (name: string) =>
     const { listen } = yield* invoke<{ listen: { url?: string } }>("machines.status", {});
     const { code } = yield* invoke<{ code: string }>("machines.pair", {
       kind: "link",
-      level: "auto-accept-edits",
+      level,
     });
     const key = yield* Effect.orDie(Identity.load(at("links", `${name}.key`)));
     const linked = yield* Effect.orDie(
@@ -560,7 +587,7 @@ const linkAs = (name: string) =>
 
 describe("a project's files from a link below full access", () => {
   it(
-    "reads only in the threads that link started, not in threads.linkFolders, and writes nowhere",
+    "reads only in the threads that link started, at any level, not in threads.linkFolders, and writes nowhere",
     SLOW,
     async () => {
       const listed = at("linked");
@@ -581,7 +608,11 @@ describe("a project's files from a link below full access", () => {
             modelSelection: scripted,
             accessMode: "auto-accept-edits",
           });
+          const reader = yield* linkAs("vorea", "read-only");
           return {
+            readOnlyLink: yield* why(
+              reader("projects.readFile", { cwd: started.worktreePath, ...readme }),
+            ),
             listedFolder: yield* why(call("projects.readFile", { cwd: repo, ...readme })),
             ownThread: yield* call<Entries>("projects.searchEntries", {
               cwd: started.worktreePath,
@@ -599,6 +630,7 @@ describe("a project's files from a link below full access", () => {
           };
         }),
       );
+      expect(result.readOnlyLink).toContain("vorea's link reads files only");
       expect(result.listedFolder).toContain("monodrive's link reads files only");
       expect(result.ownThread.entries).toEqual([{ path: "README.md", kind: "file" }]);
       expect(result.otherProject).toContain("monodrive's link reads files only");

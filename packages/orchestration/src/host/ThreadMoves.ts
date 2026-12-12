@@ -11,11 +11,12 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
 import {
+  type ChatAttachment,
   CommandId,
   EnvironmentId,
   linkOriginIsFenced,
   type OrchestrationV2ThreadHandoff,
-  type OrchestratorMcpImportedMessage,
+  OrchestratorMcpImportedMessage,
   type OrchestratorMcpThreadImportInput,
   type ProjectId,
   type RepositoryIdentity,
@@ -40,6 +41,7 @@ import type * as ThreadManagementService from "../orchestration-v2/ThreadManagem
 import type * as HandoffGit from "../peer/handoff/HandoffGit.ts";
 import type * as ProcessRunner from "../processRunner.ts";
 import type * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
+import { resolveAttachmentPath } from "../attachmentStore.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 import type * as ThreadWorkspaces from "./ThreadWorkspaces.ts";
 
@@ -47,6 +49,8 @@ export const CHUNK_BYTES = 160 * 1024;
 export const CHUNKS_IN_FLIGHT_PER_LINK = 4;
 export const HISTORY_MESSAGES_MAX = 2_000;
 export const HISTORY_BYTES_MAX = 4 * 1024 * 1024;
+/** The most a move carries of work and attachments together, as the receiving side takes. */
+export const MOVE_BYTES_MAX = 50 * 1024 * 1024;
 const MESSAGE_CHARACTERS_MAX = 200_000;
 const RETRY_DELAYS = ["1 second", "4 seconds", "16 seconds"] as const;
 const RECOVERY_TICK = "30 seconds";
@@ -136,7 +140,7 @@ export interface TargetsAnswer {
   };
 }
 
-export type UploadKind = "bundle" | "history";
+export type UploadKind = "bundle" | "history" | "attachments";
 
 export interface UploadAnswer {
   readonly uploadId: string;
@@ -163,6 +167,8 @@ export type ImportRequest = Pick<
     readonly snapshot: string;
   };
   readonly history: { readonly uploadId: string };
+  /** The bytes of the history's attachments, one after another in its order. */
+  readonly attachments?: { readonly uploadId: string };
 };
 
 export interface ImportAnswer {
@@ -258,6 +264,8 @@ export interface Disclosure {
 export interface Conversation {
   readonly messages: ReadonlyArray<OrchestratorMcpImportedMessage>;
   readonly cut: boolean;
+  /** The files of the messages' attachments, in their order, with their sizes. */
+  readonly files: ReadonlyArray<{ readonly path: string; readonly size: number }>;
 }
 
 /** The threads and their Git work, as a move reads and changes them. */
@@ -313,11 +321,25 @@ export const Outgoing = Schema.Struct({
     lfs: Schema.Boolean,
   }),
   history: Schema.Struct({ size: Schema.Int, sha256: Schema.String, messages: Schema.Int }),
-  sent: Schema.optional(Schema.Struct({ bundle: Schema.String, history: Schema.String })),
+  attachments: Schema.optional(
+    Schema.Struct({ size: Schema.Int, sha256: Schema.String, count: Schema.Int }),
+  ),
+  sent: Schema.optional(
+    Schema.Struct({
+      bundle: Schema.String,
+      history: Schema.String,
+      attachments: Schema.optional(Schema.String),
+    }),
+  ),
 });
 export type Outgoing = typeof Outgoing.Type;
 
 export const HISTORY_FILE = "history.json";
+export const ATTACHMENTS_FILE = "attachments.bin";
+
+const encodeHistory = Schema.encodeSync(
+  Schema.fromJsonString(Schema.Array(OrchestratorMcpImportedMessage)),
+);
 
 /** The files of moves in flight, by handoff id. */
 export interface Outbox {
@@ -327,6 +349,12 @@ export interface Outbox {
     handoffId: string,
     file: string,
     bytes: Uint8Array,
+  ) => Effect.Effect<void, MoveRefused>;
+  /** Writes the files at `paths`, one after another, as `file`. */
+  readonly gather: (
+    handoffId: string,
+    file: string,
+    paths: ReadonlyArray<string>,
   ) => Effect.Effect<void, MoveRefused>;
   readonly digest: (
     handoffId: string,
@@ -379,6 +407,12 @@ export const diskOutbox = (folder: string): Outbox => {
       }),
     write: (handoffId, file, bytes) =>
       io(() => NodeFS.writeFileSync(NodePath.join(of(handoffId), file), bytes, { mode: 0o600 })),
+    gather: (handoffId, file, paths) =>
+      io(() => {
+        const target = NodePath.join(of(handoffId), file);
+        NodeFS.writeFileSync(target, "", { mode: 0o600 });
+        for (const path of paths) NodeFS.appendFileSync(target, NodeFS.readFileSync(path));
+      }),
     digest: (handoffId, file) =>
       reading(() => {
         const hash = NodeCrypto.createHash("sha256");
@@ -427,6 +461,10 @@ export const diskOutbox = (folder: string): Outbox => {
   };
 };
 
+const mebibytes = (bytes: number) =>
+  bytes < 1024 * 1024
+    ? `${Math.ceil(bytes / 1024)} KiB`
+    : `${(bytes / 1024 / 1024).toFixed(1)} MiB`;
 const commits = (count: number) => (count === 1 ? "1 commit" : `${count} commits`);
 const files = (count: number) => (count === 1 ? "1 file" : `${count} files`);
 
@@ -439,7 +477,13 @@ export const sendsLine = (input: {
 }) => {
   const { disclosure, conversation, machine } = input;
   const count = conversation.messages.length;
-  const messages = `${count} ${count === 1 ? "message" : "messages"}${conversation.cut ? ", the newest; older ones stay here" : ""}`;
+  const attached = conversation.files.length;
+  const attachedBytes = conversation.files.reduce((sum, file) => sum + file.size, 0);
+  const messages = `${count} ${count === 1 ? "message" : "messages"}${conversation.cut ? ", the newest; older ones stay here" : ""}${
+    attached === 0
+      ? ""
+      : `, with ${attached} ${attached === 1 ? "attachment" : "attachments"} of ${mebibytes(attachedBytes)}`
+  }`;
   const work = [
     disclosure.remotes === 0
       ? `its whole history (${commits(disclosure.commits)})`
@@ -463,13 +507,13 @@ export const sendsLine = (input: {
 };
 
 export const STAYS =
-  "Stays here: untracked files Git ignores, such as .env and node_modules, the thread's attachments and its checkpoints.";
+  "Stays here: untracked files Git ignores, such as .env and node_modules, and the thread's checkpoints.";
 
-/** A moved message names the files it carried, which stay on the machine it left. */
+/** A moved message names the files it carried that are gone here, so they could not move. */
 const withAttachmentNames = (text: string, attachments: ReadonlyArray<{ readonly name: string }>) =>
   attachments.length === 0
     ? text
-    : `${text}\n\n[Attached on the machine this thread moved from, and not moved with it: ${attachments.map((attachment) => attachment.name).join(", ")}]`;
+    : `${text}\n\n[Attached on the machine this thread moved from, and no longer there to move: ${attachments.map((attachment) => attachment.name).join(", ")}]`;
 
 export const STILL_FENCED =
   "This thread arrived over a limited link. Its user here makes it a normal thread with `un run threads.adopt` before it can move on.";
@@ -598,8 +642,18 @@ export const make = Effect.fnUntraced(function* (options: MovesOptions) {
 
   const upload = (machine: string, outgoing: Outgoing, kind: UploadKind) =>
     Effect.gen(function* () {
-      const meta = kind === "bundle" ? outgoing.bundle : outgoing.history;
-      const file = kind === "bundle" ? outgoing.bundle.file : HISTORY_FILE;
+      const meta =
+        kind === "bundle"
+          ? outgoing.bundle
+          : kind === "history"
+            ? outgoing.history
+            : (outgoing.attachments ?? { size: 0, sha256: "" });
+      const file =
+        kind === "bundle"
+          ? outgoing.bundle.file
+          : kind === "history"
+            ? HISTORY_FILE
+            : ATTACHMENTS_FILE;
       const permits = permitsFor(machine);
       let progressAt = yield* Clock.currentTimeMillis;
       const patience = () => progressAt;
@@ -652,12 +706,20 @@ export const make = Effect.fnUntraced(function* (options: MovesOptions) {
       return yield* once.pipe(Effect.catchTag("Refused", () => once));
     });
 
-  const uploadBoth = (machine: string, outgoing: Outgoing) =>
+  const uploadAll = (machine: string, outgoing: Outgoing) =>
     Effect.gen(function* () {
       const bundle = yield* upload(machine, outgoing, "bundle");
       const history = yield* upload(machine, outgoing, "history");
-      const sent = { bundle, history };
-      if (outgoing.sent?.bundle !== bundle || outgoing.sent.history !== history) {
+      const attachments =
+        outgoing.attachments === undefined
+          ? undefined
+          : yield* upload(machine, outgoing, "attachments");
+      const sent = { bundle, history, ...(attachments === undefined ? {} : { attachments }) };
+      if (
+        outgoing.sent?.bundle !== bundle ||
+        outgoing.sent.history !== history ||
+        outgoing.sent.attachments !== attachments
+      ) {
         yield* outbox.save({ ...outgoing, sent });
       }
       return { ...outgoing, sent };
@@ -682,11 +744,25 @@ export const make = Effect.fnUntraced(function* (options: MovesOptions) {
       const folder = yield* outbox.fresh(handoff.handoffId);
       const bundle = yield* threads.pack({ handoffId: handoff.handoffId, cwd: place.cwd, folder });
       const conversation = yield* threads.conversation(threadId);
+      const bundleMeta = yield* outbox.digest(handoff.handoffId, bundle.file);
+      const attachedBytes = conversation.files.reduce((sum, file) => sum + file.size, 0);
+      if (bundleMeta.size + attachedBytes > MOVE_BYTES_MAX) {
+        return yield* refuse(
+          `The work and the attachments come to ${mebibytes(bundleMeta.size + attachedBytes)}, more than the ${MOVE_BYTES_MAX / 1024 / 1024} MiB a move may carry. Push the branch first, so the move sends less.`,
+        );
+      }
       yield* outbox.write(
         handoff.handoffId,
         HISTORY_FILE,
-        new TextEncoder().encode(JSON.stringify(conversation.messages)),
+        new TextEncoder().encode(encodeHistory(conversation.messages)),
       );
+      if (conversation.files.length > 0) {
+        yield* outbox.gather(
+          handoff.handoffId,
+          ATTACHMENTS_FILE,
+          conversation.files.map((file) => file.path),
+        );
+      }
       const outgoing: Outgoing = {
         version: 1,
         threadId,
@@ -694,11 +770,19 @@ export const make = Effect.fnUntraced(function* (options: MovesOptions) {
         machine: handoff.environmentId,
         repository: place.repository,
         folderInRepository: place.folderInRepository,
-        bundle: { ...(yield* outbox.digest(handoff.handoffId, bundle.file)), ...bundle },
+        bundle: { ...bundleMeta, ...bundle },
         history: {
           ...(yield* outbox.digest(handoff.handoffId, HISTORY_FILE)),
           messages: conversation.messages.length,
         },
+        ...(conversation.files.length === 0
+          ? {}
+          : {
+              attachments: {
+                ...(yield* outbox.digest(handoff.handoffId, ATTACHMENTS_FILE)),
+                count: conversation.files.length,
+              },
+            }),
       };
       yield* outbox.save(outgoing);
       return outgoing;
@@ -738,6 +822,7 @@ export const make = Effect.fnUntraced(function* (options: MovesOptions) {
           snapshot: outgoing.bundle.snapshot,
         },
         history: { uploadId: sent.history },
+        ...(sent.attachments === undefined ? {} : { attachments: { uploadId: sent.attachments } }),
       } satisfies ImportRequest;
     });
 
@@ -821,7 +906,7 @@ export const make = Effect.fnUntraced(function* (options: MovesOptions) {
         const sending = yield* Effect.result(
           Effect.gen(function* () {
             const kept = yield* packed(threadId, handoff);
-            const uploaded = yield* uploadBoth(handoff.environmentId, kept).pipe(
+            const uploaded = yield* uploadAll(handoff.environmentId, kept).pipe(
               Effect.mapError((error) =>
                 error._tag === "MoveRefused"
                   ? error
@@ -877,7 +962,11 @@ export const make = Effect.fnUntraced(function* (options: MovesOptions) {
       const request = yield* Effect.result(importRequest(threadId, handoff, sent));
       if (request._tag === "Failure") return { _tag: "Waiting" } satisfies Reached;
       const base = request.success;
-      let uploads = { bundle: base.bundle.uploadId, history: base.history.uploadId };
+      let uploads: Outgoing["sent"] & {} = {
+        bundle: base.bundle.uploadId,
+        history: base.history.uploadId,
+        ...(base.attachments === undefined ? {} : { attachments: base.attachments.uploadId }),
+      };
       let reuploaded = false;
       let retriedLost = false;
       let notSentTries = 0;
@@ -887,6 +976,9 @@ export const make = Effect.fnUntraced(function* (options: MovesOptions) {
             ...base,
             bundle: { ...base.bundle, uploadId: uploads.bundle },
             history: { uploadId: uploads.history },
+            ...(uploads.attachments === undefined
+              ? {}
+              : { attachments: { uploadId: uploads.attachments } }),
           }),
         );
         if (reply._tag === "Success") {
@@ -914,7 +1006,7 @@ export const make = Effect.fnUntraced(function* (options: MovesOptions) {
         }
         if (!reuploaded && /upload/i.test(error.reason)) {
           reuploaded = true;
-          const again = yield* Effect.result(uploadBoth(handoff.environmentId, sent));
+          const again = yield* Effect.result(uploadAll(handoff.environmentId, sent));
           if (again._tag === "Success") {
             sent = again.success;
             uploads = again.success.sent;
@@ -1476,8 +1568,20 @@ export const threadsFrom = (services: {
   readonly git: HandoffGit.HandoffGit["Service"];
   readonly identities: RepositoryIdentityResolver.RepositoryIdentityResolver["Service"];
   readonly runner: ProcessRunner.ProcessRunner["Service"];
+  readonly attachmentsDir: string;
 }): Threads => {
   const { threads, projections, workspaces, identities } = services;
+  /** The attachment's file here and its size, or null when it is gone. */
+  const fileOf = (attachment: ChatAttachment) => {
+    const path = resolveAttachmentPath({ attachmentsDir: services.attachmentsDir, attachment });
+    if (path === null) return null;
+    try {
+      const stat = NodeFS.statSync(path);
+      return stat.isFile() && stat.size > 0 ? { path, size: stat.size } : null;
+    } catch {
+      return null;
+    }
+  };
   const shellOf = (threadId: ThreadId) =>
     threads.getThreadShell(threadId).pipe(
       Effect.orElseSucceed(() => null),
@@ -1579,7 +1683,10 @@ export const threadsFrom = (services: {
         })
         .pipe(
           Effect.map((records) => {
-            const messages: Array<OrchestratorMcpImportedMessage> = [];
+            const messages: Array<{
+              readonly message: OrchestratorMcpImportedMessage;
+              readonly files: ReadonlyArray<{ readonly path: string; readonly size: number }>;
+            }> = [];
             let bytes = 2;
             let cut = records.messages.length >= HISTORY_MESSAGES_MAX;
             for (const message of records.messages.toReversed()) {
@@ -1591,22 +1698,39 @@ export const threadsFrom = (services: {
               ) {
                 continue;
               }
-              const imported = {
+              const found = message.attachments.map((attachment) => ({
+                attachment,
+                file: fileOf(attachment),
+              }));
+              const moving = found.flatMap(({ attachment, file }) =>
+                file === null
+                  ? []
+                  : [{ attachment: { ...attachment, sizeBytes: file.size }, file }],
+              );
+              const gone = found.flatMap(({ attachment, file }) =>
+                file === null ? [attachment] : [],
+              );
+              const imported: OrchestratorMcpImportedMessage = {
                 role: message.role === "user" ? ("user" as const) : ("assistant" as const),
-                text: withAttachmentNames(message.text, message.attachments).slice(
-                  0,
-                  MESSAGE_CHARACTERS_MAX,
-                ),
+                text: withAttachmentNames(message.text, gone).slice(0, MESSAGE_CHARACTERS_MAX),
                 createdAt: DateTime.formatIso(message.createdAt),
+                ...(moving.length === 0
+                  ? {}
+                  : { attachments: moving.map((each) => each.attachment) }),
               };
               bytes += Buffer.byteLength(JSON.stringify(imported)) + 1;
               if (bytes > HISTORY_BYTES_MAX) {
                 cut = true;
                 break;
               }
-              messages.push(imported);
+              messages.push({ message: imported, files: moving.map((each) => each.file) });
             }
-            return { messages: messages.toReversed(), cut };
+            const inOrder = messages.toReversed();
+            return {
+              messages: inOrder.map((each) => each.message),
+              cut,
+              files: inOrder.flatMap((each) => each.files),
+            };
           }),
           Effect.mapError(() => new MoveRefused({ reason: "The conversation could not be read." })),
         ),

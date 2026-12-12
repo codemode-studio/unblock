@@ -113,7 +113,7 @@ const Entries = Schema.Struct({ entries: Schema.Array(Files.Entry), truncated: S
 const ListEntries = Command.make("projects.listEntries", {
   title: "List a folder's files",
   description: `The files and folders in cwd, or in directoryPath inside it, folders first, up to ${Files.LIST_MAX_ENTRIES}, each marked ignored when Git ignores it.`,
-  access: "write",
+  access: "read",
   expose: ["palette", "cli", "agent"],
   acceptsLinks: true,
   input: Schema.Struct({ cwd: Cwd, directoryPath: Schema.optional(RelativePath) }),
@@ -123,7 +123,7 @@ const ListEntries = Command.make("projects.listEntries", {
 const SearchEntries = Command.make("projects.searchEntries", {
   title: "Find files",
   description: `The files and folders in cwd whose path best matches query, best first, at most limit (default 50, up to ${Files.SEARCH_MAX_LIMIT}). Files Git ignores are left out, and the first ${Files.INDEX_MAX_ENTRIES} entries are searched.`,
-  access: "write",
+  access: "read",
   expose: ["palette", "cli", "agent"],
   acceptsLinks: true,
   input: Schema.Struct({
@@ -140,7 +140,7 @@ const SearchEntries = Command.make("projects.searchEntries", {
 const ReadFile = Command.make("projects.readFile", {
   title: "Read a file",
   description: `A file's text, its first ${Files.READ_MAX_BYTES / 1024 / 1024} MiB with truncated when it is longer; a binary file gives only its size, with binary true.`,
-  access: "write",
+  access: "read",
   expose: ["palette", "cli", "agent"],
   acceptsLinks: true,
   input: Schema.Struct({ cwd: Cwd, relativePath: RelativePath }),
