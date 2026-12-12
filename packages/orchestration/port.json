@@ -675,7 +675,8 @@
     {
       "upstream": "apps/server/src/orchestration-v2/ProviderSessionManager.ts",
       "local": "src/orchestration-v2/ProviderSessionManager.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282",
+      "patch": "A session that starts with a credential issued earlier takes the agent's variables as they are now, from McpSessionRegistry.agentEnvironment, so a changed account or token reaches it."
     },
     {
       "upstream": "apps/server/src/orchestration-v2/ProviderSessionTransitionPolicy.test.ts",

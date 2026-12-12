@@ -220,6 +220,15 @@ const mcpCredentials = (
           ).pipe(Effect.as({})),
         ),
       );
+    const environmentOf = (
+      threadId: ThreadId,
+      credential: { readonly token: string; readonly socket: string },
+    ) =>
+      Effect.map(variablesOf(threadId), (variables) => ({
+        ...variables,
+        [THREAD_CREDENTIAL_ENV]: credential.token,
+        [THREAD_SOCKET_ENV]: credential.socket,
+      }));
     const revokeWhere = (matches: (scope: McpThreadInvocationScope) => boolean) =>
       Effect.forEach(
         [...issued].filter(([, entry]) => matches(entry.scope)),
@@ -236,7 +245,7 @@ const mcpCredentials = (
             .issue(callerOf(threadId))
             .pipe(Scope.provide(scope), Effect.orDie);
           const providerSessionId = `mcp:${threadId}:${NodeCrypto.randomUUID()}`;
-          const variables = yield* variablesOf(threadId);
+          const agentDeviceEnvironment = yield* environmentOf(threadId, credential);
           issued.set(credential.token, {
             revoke: credential.revoke,
             scope: {
@@ -259,16 +268,19 @@ const mcpCredentials = (
               providerInstanceId,
               endpoint: credential.url,
               authorizationHeader: `Bearer ${credential.token}`,
-              agentDeviceEnvironment: {
-                ...variables,
-                [THREAD_CREDENTIAL_ENV]: credential.token,
-                [THREAD_SOCKET_ENV]: credential.socket,
-              },
+              agentDeviceEnvironment,
               browserToolsAvailable: false,
             },
           };
         }),
       resolve: (token) => Effect.sync(() => issued.get(token)?.scope),
+      agentEnvironment: ({ threadId, agentDeviceEnvironment }) => {
+        const token = agentDeviceEnvironment?.[THREAD_CREDENTIAL_ENV];
+        const socket = agentDeviceEnvironment?.[THREAD_SOCKET_ENV];
+        return token === undefined || socket === undefined || !issued.has(token)
+          ? Effect.succeed(agentDeviceEnvironment)
+          : environmentOf(threadId, { token, socket });
+      },
       revokeProviderSession: (providerSessionId) =>
         revokeWhere((entry) => entry.thread.providerSessionId === providerSessionId),
       revokeThread: (threadId) => revokeWhere((entry) => entry.thread.threadId === threadId),

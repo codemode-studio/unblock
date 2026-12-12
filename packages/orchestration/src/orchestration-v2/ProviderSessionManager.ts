@@ -815,8 +815,13 @@ export const layerWithOptions = (
                 // secret store, so an interruption before the caller gets the credential
                 // releases the reservation, as during resolution.
                 yield* Effect.gen(function* () {
+                  const agentDeviceEnvironment =
+                    mcpSessionRegistry.agentEnvironment === undefined
+                      ? existing.agentDeviceEnvironment
+                      : yield* mcpSessionRegistry.agentEnvironment(existing);
                   yield* mcpSessions.set({
                     ...existing,
+                    ...(agentDeviceEnvironment === undefined ? {} : { agentDeviceEnvironment }),
                     ...gatewaySignInRequiredFor(threadId),
                     tools: yield* routeThroughGateway(
                       threadId,

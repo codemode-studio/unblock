@@ -851,6 +851,47 @@ export default Extension.make({
     expect(seen.none).not.toHaveProperty("GH_CONFIG_DIR");
   });
 
+  it("gives a thread's agent the account as it is when each of its sessions starts", async () => {
+    const work = await checkout(kernel, "donnes-personal", "monodrive-sessions");
+    const key = "github.com/donnes-personal/monodrive-sessions";
+    const seen = await kernel.run(
+      Effect.gen(function* () {
+        yield* invoke("scripted.offer-again", { switchesModeInSession: false });
+        yield* chooseAccounts({}, { [key]: "donnes-work" });
+        const { threadId } = (yield* invoke("threads.create", {
+          folder: work,
+          modelSelection: { instanceId: "scripted", model: "scripted-model" },
+          accessMode: "full-access",
+        })) as { threadId: string };
+        const turn = () =>
+          Effect.gen(function* () {
+            yield* invoke("threads.send", { threadId, text: "Push your branch." });
+            const next = (yield* invoke("scripted.next-turn", {})) as {
+              turn: number;
+              environment: Record<string, string>;
+            };
+            yield* invoke("scripted.complete", { turn: next.turn });
+            yield* invoke("threads.wait", { threadId, timeoutSeconds: 60 });
+            return next.environment.GH_TOKEN;
+          });
+        const first = yield* turn();
+        yield* chooseAccounts({}, { [key]: "donnes-personal" });
+        const { newSession } = (yield* invoke("threads.setAccessMode", {
+          threadId,
+          accessMode: "auto-accept-edits",
+        })) as { newSession: boolean };
+        const second = yield* turn();
+        return { first, newSession, second };
+      }).pipe(
+        Effect.ensuring(
+          Effect.orDie(Effect.all([invoke("scripted.offer-again", {}), chooseAccounts({}, {})])),
+        ),
+      ),
+    );
+
+    expect(seen).toEqual({ first: WORK, newSession: true, second: PERSONAL });
+  });
+
   it(
     "starts a thread's agent signed out when its account's token takes too long",
     { timeout: 30_000 },
