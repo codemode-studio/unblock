@@ -255,7 +255,7 @@ describe("VcsProcess.run", () => {
           Effect.provideService(ProcessRunner.ProcessRunner, {
             run: (input) =>
               Effect.sync(() => {
-                seen.push(input.args);
+                if (input.args[0] !== "version") seen.push(input.args);
                 const failed =
                   input.args.includes(`core.fsyncMethod=${fsyncMethods[0]}`) ||
                   ("fallbackFails" in scenario && scenario.fallbackFails);

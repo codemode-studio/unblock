@@ -4122,13 +4122,14 @@
     {
       "upstream": "apps/server/src/vcs/VcsProcess.test.ts",
       "local": "src/vcs/VcsProcess.test.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169",
+      "patch": "The fsync fallback case ignores the one git version probe VcsProcess makes to learn whether Git 2.54's configured hooks must be turned off by name."
     },
     {
       "upstream": "apps/server/src/vcs/VcsProcess.ts",
       "local": "src/vcs/VcsProcess.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169",
-      "patch": "Safety: every Git command this service runs is Unblock's bookkeeping, so it runs with hooks off (hooks path, the events it can fire, fsmonitor) and signing off. Cut edge: inlines the two option types it named from source-control-core."
+      "patch": "Safety: every Git command this service runs is Unblock's bookkeeping, so it runs with hooks off (hooks path, the events it can fire, fsmonitor, and on Git 2.54, which lacks the event switch, each configured hook by name) and signing off. Cut edge: inlines the two option types it named from source-control-core."
     },
     {
       "upstream": "apps/server/src/vcs/VcsProjectConfig.ts",
