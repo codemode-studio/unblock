@@ -1,5 +1,5 @@
-// The cadence of T3 Code's apps/server/src/orchestration-v2/PullRequestSyncReactor.ts at commit
-// ecc3ba72778f1835c1d6df110f4080e387b8f282, applied to one pull request someone follows.
+// The cadence of https://github.com/pingdotgg/t3code/blob/ecc3ba72778f1835c1d6df110f4080e387b8f282/apps/server/src/orchestration-v2/PullRequestSyncReactor.ts,
+// applied to one pull request someone follows.
 
 const SWEEP_MS = 60 * 1_000;
 const QUIET_AFTER_MS = 30 * 60 * 1_000;

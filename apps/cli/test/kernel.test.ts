@@ -711,9 +711,13 @@ describe("an extension's data, streams and settings", () => {
         "agent-codex.launchArguments",
         "agent-codex.program",
         "git.fetchInterval",
+        "github.apiUrl",
         "machines.listen",
         "machines.name",
         "notes.account",
+        "source-control.accounts",
+        "source-control.projectAccounts",
+        "source-control.token",
         "tailscale.expose",
         "tailscale.program",
         "themes.selected",
@@ -812,8 +816,12 @@ describe("an extension's data, streams and settings", () => {
       "agent-codex.launchArguments",
       "agent-codex.program",
       "git.fetchInterval",
+      "github.apiUrl",
       "machines.listen",
       "machines.name",
+      "source-control.accounts",
+      "source-control.projectAccounts",
+      "source-control.token",
       "tailscale.expose",
       "tailscale.program",
       "themes.selected",
@@ -1739,7 +1747,7 @@ export default Extension.make({ activate: Effect.sync(() => NodeFS.existsSync(St
 
     const entry = NodePath.join(root, "src", "index.ts");
     const importRule =
-      "An extension imports only Node's built-in modules, @unblock/sdk, @unblock/contracts, effect, what built-in extensions offer (@unblock/extension-git/Folders, @unblock/extension-machines/Route, @unblock/extension-threads/Provider, @unblock/orchestration-contracts, @unblock/provider-core, @unblock/orchestration) and its own files. It never imports the kernel.";
+      "An extension imports only Node's built-in modules, @unblock/sdk, @unblock/contracts, effect, what built-in extensions offer (@unblock/extension-git/Folders, @unblock/extension-machines/Route, @unblock/extension-source-control/Provider, @unblock/source-control-core, @unblock/extension-threads/Provider, @unblock/orchestration-contracts, @unblock/provider-core, @unblock/orchestration) and its own files. It never imports the kernel.";
     expect(result).toEqual({
       problems: [
         {

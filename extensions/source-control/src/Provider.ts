@@ -43,7 +43,7 @@ export interface Account {
   readonly token: Effect.Effect<Redacted.Redacted<string>, Unavailable>;
 }
 
-/** One account's way into a host, as T3 Code's providers serve it. */
+/** One account's way into a host. */
 export interface Connection {
   readonly sourceControl: SourceControlProvider["Service"];
   readonly pullRequests: PullRequestProviderApi;

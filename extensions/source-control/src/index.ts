@@ -187,7 +187,7 @@ type Followed = typeof Followed.Type;
 const PullRequest = Stream.make("source-control.pullRequest", {
   title: "A pull request as it changes",
   description:
-    "A pull request with its checks, reviews and review threads: a snapshot, then each change, read on T3 Code's schedule while someone follows it (each minute while it is active, every five when quiet, every fifteen once closed, never once merged). An unavailable item says why a read failed.",
+    "A pull request with its checks, reviews and review threads: a snapshot, then each change, read while someone follows it (each minute while it is active, every five when quiet, every fifteen once closed, never once merged). An unavailable item says why a read failed.",
   input: Schema.Struct({ folder: Folder, number: Number }),
   item: Followed,
   access: "read",

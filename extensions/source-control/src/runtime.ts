@@ -28,7 +28,7 @@ const neverPrompting = Layer.effect(
   }),
 ).pipe(Layer.provide(VcsProcess.layer));
 
-/** What every code host is given, as T3 Code's server gives its drivers: Git, processes and settings. */
+/** What every code host is given: Git, processes and settings. */
 const host = Layer.effect(
   SourceControlHost.SourceControlHost,
   Effect.gen(function* () {
