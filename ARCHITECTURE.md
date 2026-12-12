@@ -957,8 +957,11 @@ composes the ported services and the stand-ins into one layer, given a
 folder for the database, the adapters and the host's hooks. It stands in for
 upstream's `runtimeLayer.ts`. At shutdown it prepares the continuation of
 runs in flight, as upstream's startup module does, and it prunes the outbox.
-It does not yet start the worker that wakes a thread when a background task
-ends, or delegated-task recovery.
+It runs upstream's continuation worker over one queue it gives the adapters
+and the orchestrator, so a background task or a delegated task that ends
+wakes its thread with a run. Upstream's production layer also runs
+`WorktreeBranchSync`, `UsageLimitRecoveryWorker`, scheduled tasks, workflows,
+guest shares and resource cleanup; none of them is ported.
 
 **What is proven.** A test drives the ported orchestrator on a freshly
 migrated database with a scripted provider: a message starts a run that
@@ -1222,7 +1225,10 @@ Upstream's own tests for the ported files run beside it.
   with the bundled manifest's Codex models when it cannot be asked. It writes
   text with upstream's `CodexTextGeneration` (`codex exec`). Managed ChatGPT
   accounts, sign-in started from Unblock, installing Codex and usage limits
-  are not ported.
+  are not ported. The adapter, the probe and the text writer load from
+  `src/runtime.ts` the first time one is needed, so the kernel starts
+  without them, and each agent extension waits for the SDK's
+  `Extensions.started` before its first probe.
 
 **Proven live** with the owner's own Claude Code, through the `un` command
 only: a reply streamed, a steer and a queued message, an interrupt, an
@@ -1484,7 +1490,11 @@ checkout's lease first and is then refused while another thread runs in the
 checkout. An agent below `auto`, whose shell commands a person approves, is
 refused commit, pull and switch, which run the repository's hooks, and is told
 to run them in its shell; its fetch and branch creation run with hooks off, as
-the background fetch does. A push, pull or fetch is stopped after fifteen
+the background fetch does. The rule is `approvesShell` in
+`@unblock/contracts/caller`, which also covers work from a link below full
+access, and `threads.create` follows it: a worktree such work starts runs no
+hook. `git` builds its services on the first command or stream that needs
+them. A push, pull or fetch is stopped after fifteen
 minutes; Git runs without a controlling terminal, so it never prompts. The
 `git.status` stream adds a `watch` item when the files are watched only partly
 or not at all. `threads` contributes every project's root folder and every
