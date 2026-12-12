@@ -4,7 +4,7 @@ module.exports = {
   preview: require("./preview"),
   render(view, { thread, project, selected, age, byProject }, providers) {
     return row({ key: "content-" + thread.threadId, minW: 0, grow: 1, gap: 10, align: "center" }, [
-      byProject ? providerIcon(thread, providers, 14) : tile(project.title),
+      byProject ? providerIcon(thread, providers, 14) : tile(project),
       label(thread.title, "body", {
         grow: 1,
         truncate: true,

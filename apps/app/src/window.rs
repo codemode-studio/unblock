@@ -180,7 +180,7 @@ mod tests {
         let prefix = format!("{}/", row.path);
         let mut children = elements.iter().filter(|e| e.path.starts_with(&prefix));
         let icon_or_tile = children
-            .find(|e| e.role == "icon" || (e.fill.a > 0. && e.rect[2] == e.rect[3]))
+            .find(|e| e.role == "icon" || e.rect[2] == e.rect[3])
             .unwrap();
         let inside_tile = format!("{}/", icon_or_tile.path);
         let title = children
@@ -223,7 +223,26 @@ mod tests {
         ])
     }
 
+    fn project_icon() -> Gen<serde_json::Value> {
+        let color =
+            r#gen::constant_from(["gray", "amber", "lime", "teal", "sky", "violet", "rose"]);
+        r#gen::frequency([
+            (3, r#gen::constant(serde_json::Value::Null)),
+            (
+                2,
+                r#gen::tuple((r#gen::constant_from(["V", "M", "WW", "ゆ", "A1"]), color.clone()))
+                    .map(|(text, color)| serde_json::json!({ "kind": "monogram", "text": text, "color": color })),
+            ),
+            (1, r#gen::constant(serde_json::json!({ "kind": "emoji", "emoji": "🚀" }))),
+            (
+                1,
+                color.map(|color| serde_json::json!({ "kind": "lucide", "name": "folder", "color": color })),
+            ),
+        ])
+    }
+
     fn sidebar_snapshot() -> Gen<serde_json::Value> {
+        let project = r#gen::tuple((r#gen::option(title()), project_icon()));
         let row = r#gen::tuple((
             r#gen::usize_range(0..=5),
             r#gen::usize_range(0..=4),
@@ -234,7 +253,7 @@ mod tests {
             r#gen::u8_range(0..=9),
             r#gen::usize_range(0..=4),
         ));
-        r#gen::vec(row, 0..=12).map(|rows| {
+        r#gen::tuple((r#gen::vec(row, 0..=12), r#gen::vec(project, 6))).map(|(rows, generated)| {
             let rows: Vec<_> = rows
                 .into_iter()
                 .enumerate()
@@ -265,13 +284,14 @@ mod tests {
                 .collect();
             let projects: Vec<_> = PROJECTS
                 .iter()
-                .map(|name| {
+                .zip(generated)
+                .map(|(name, (title, icon))| {
                     serde_json::json!({
                         "id": format!("project-{name}"),
-                        "title": name,
+                        "title": title.as_deref().unwrap_or(name),
                         "workspaceRoot": format!("/home/donnes/Work/donnes/{name}"),
                         "faviconPath": null,
-                        "projectIcon": null,
+                        "projectIcon": icon,
                     })
                 })
                 .collect();
@@ -313,6 +333,28 @@ mod tests {
                         e.path,
                         e.rect
                     );
+                }
+                let tiles = elements.iter().filter(|e| {
+                    e.path.starts_with(&inside)
+                        && e.role != "icon"
+                        && e.rect[2] == 14.
+                        && e.rect[3] == 14.
+                });
+                for tile in tiles {
+                    let prefix = format!("{}/", tile.path);
+                    for text in elements
+                        .iter()
+                        .filter(|e| e.path.starts_with(&prefix) && e.text.is_some())
+                    {
+                        prop_assert!(
+                            text.rect[0] >= tile.rect[0]
+                                && text.rect[0] + text.rect[2] <= tile.rect[0] + 14.,
+                            "{layout}: {:?} spans {:?}, past its tile at {:?}",
+                            text.text,
+                            text.rect,
+                            tile.rect
+                        );
+                    }
                 }
                 let rows: Vec<_> = elements
                     .iter()

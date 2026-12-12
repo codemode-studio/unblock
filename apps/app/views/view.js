@@ -131,7 +131,7 @@ function disclosure(key, title, count, open, onPress, leading) {
     title,
     false,
     onPress,
-    [leading, label(title, "section", { grow: 1 }), disclosureEnd(count, open)],
+    [leading, label(title, "section", { grow: 1, truncate: true }), disclosureEnd(count, open)],
     { height: 26, gap: 6 },
   );
 }
@@ -180,17 +180,84 @@ function providerIcon(thread, providers, size = 16) {
   const id = thread.providerInstanceId;
   const driver = providers.find((provider) => provider.id === id)?.driver;
   if (driver === "claudeAgent") return icon("claude", "icon-strong", size);
-  return tile(id);
+  return tile({ title: id, projectIcon: null });
 }
 
-const avatars = ["orange", "yellow", "cyan", "green", "red", "pink", "blue", "purple"];
+const nameColors = [
+  "gray",
+  "red",
+  "orange",
+  "amber",
+  "yellow",
+  "lime",
+  "green",
+  "emerald",
+  "teal",
+  "cyan",
+  "sky",
+  "blue",
+  "indigo",
+  "violet",
+  "purple",
+  "fuchsia",
+  "pink",
+  "rose",
+];
 
-function tile(name) {
-  let hash = 0;
-  for (const char of name) hash = (hash * 31 + char.codePointAt(0)) >>> 0;
-  const fill = "avatar-" + avatars[hash % avatars.length];
-  return ui.row({ w: 14, h: 14, center: true, fill, radius: radius.sm }, [
-    ui.text(name[0].toUpperCase(), { size: 9, weight: 600, color: "avatar-text" }),
+const avatarOf = {
+  gray: "gray",
+  red: "red",
+  rose: "red",
+  orange: "orange",
+  amber: "orange",
+  yellow: "yellow",
+  lime: "yellow",
+  green: "green",
+  emerald: "green",
+  teal: "cyan",
+  cyan: "cyan",
+  sky: "cyan",
+  blue: "blue",
+  indigo: "blue",
+  violet: "purple",
+  purple: "purple",
+  fuchsia: "pink",
+  pink: "pink",
+};
+
+function nameColor(name) {
+  const seed = name.normalize("NFKC").trim().toLowerCase() || "project";
+  let index = 0;
+  for (const glyph of seed) index = (index * 31 + glyph.codePointAt(0)) % nameColors.length;
+  return nameColors[index];
+}
+
+function monogram(name) {
+  const words =
+    name
+      .normalize("NFKC")
+      .trim()
+      .match(/[\p{L}\p{N}][\p{L}\p{N}\p{M}]*/gu) ?? [];
+  const first = words[0];
+  if (!first) return "PR";
+  const glyphs = first.match(/\P{M}\p{M}*/gu);
+  if (/^[\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}\p{scx=Hangul}]/u.test(glyphs[0]))
+    return glyphs[0];
+  const second =
+    glyphs.slice(1).find((glyph) => /\p{N}/u.test(glyph)) ??
+    (words.length > 1 ? words.at(-1).match(/\P{M}\p{M}*/u)[0] : glyphs.at(-1));
+  return (glyphs[0] + second).toUpperCase();
+}
+
+function tile(project) {
+  const chosen = project.projectIcon;
+  const box = { w: 14, h: 14, center: true, shrink: false, radius: radius.sm };
+  if (chosen?.kind === "emoji") return ui.row(box, [ui.text(chosen.emoji, { size: 11 })]);
+  const mark = chosen?.kind === "monogram" ? chosen.text : monogram(project.title);
+  const text = mark.match(/\P{M}\p{M}*/u)[0];
+  const color = chosen ? chosen.color : nameColor(project.title);
+  return ui.row({ ...box, fill: "avatar-" + avatarOf[color] }, [
+    ui.text(text, { size: 9, weight: 600, color: "avatar-text" }),
   ]);
 }
 

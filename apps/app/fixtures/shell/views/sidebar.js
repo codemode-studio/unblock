@@ -210,7 +210,7 @@ function render(snapshot, layout, selection, select, chrome) {
     const visible = rows.filter((t) => t.section === "active" || t.section === "working");
     buckets(visible, (t) => t.projectId).forEach((entries, id) => {
       const project = projects.get(id);
-      main.push(section(id, entries, project.title, tile(project.title)));
+      main.push(section(id, entries, project.title, tile(project)));
     });
   } else main.push(shelf("active"));
 

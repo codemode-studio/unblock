@@ -564,14 +564,22 @@
       "title": "monodrive",
       "workspaceRoot": "/home/donnes/Work/donnes/monodrive",
       "faviconPath": null,
-      "projectIcon": null
+      "projectIcon": {
+        "kind": "monogram",
+        "text": "M",
+        "color": "orange"
+      }
     },
     {
       "id": "project-vorea",
       "title": "vorea",
       "workspaceRoot": "/home/donnes/Work/donnes/vorea",
       "faviconPath": null,
-      "projectIcon": null
+      "projectIcon": {
+        "kind": "monogram",
+        "text": "V",
+        "color": "purple"
+      }
     },
     {
       "id": "project-fsearch",
