@@ -124,7 +124,7 @@ const invoke = <A>(id: string, input: unknown, output: Schema.Codec<A, unknown>)
 const serveCommand = Command.make("serve", {
   detach: Flag.Boolean("detach").pipe(
     Flag.withDescription(
-      "Run the kernel in the background, logging to the home's logs/kernel.log, and return once it answers, printing its pid, home, socket and log as JSON.",
+      "Run the kernel in the background, logging to the home's logs/kernel.log, and return once it has started, printing its pid, home, socket and log as JSON.",
     ),
     Flag.withDefault(false),
   ),
@@ -256,7 +256,15 @@ const extListCommand = Command.make("list", { machine: machineFlag }).pipe(
   Command.withHandler(({ machine }) =>
     Effect.gen(function* () {
       const kernel = yield* KernelClient.KernelClient;
-      const extensions = yield* kernel["extension.list"]();
+      const [hello, extensions] = yield* Effect.all(
+        [KernelClient.hello(), kernel["extension.list"]()],
+        { concurrency: "unbounded" },
+      );
+      if (hello.starting !== undefined) {
+        yield* Console.log(
+          `starting, ${hello.starting.loaded} of ${hello.starting.extensions} extensions loaded`,
+        );
+      }
       for (const extension of extensions.toSorted((a, b) => a.id.localeCompare(b.id))) {
         const version = extension.version === undefined ? "" : ` ${extension.version}`;
         yield* Console.log(

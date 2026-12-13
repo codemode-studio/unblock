@@ -108,11 +108,6 @@ const lastLineAfter = (log: string, offset: number) => {
   return message === undefined ? last : (JSON.parse(`"${message}"`) as string);
 };
 
-/**
- * Starts this home's kernel as a process of its own that outlives the
- * command, writing to the log under the home, and returns once it answers
- * on its socket, printing one line of JSON about it.
- */
 export const detach = (options: { readonly level: Level; readonly version: string }) =>
   Effect.gen(function* () {
     const paths = resolvePaths();
@@ -154,7 +149,9 @@ export const detach = (options: { readonly level: Level; readonly version: strin
       Effect.timeoutOrElse({
         duration: STARTUP_LIMIT,
         orElse: () =>
-          Effect.fail(failed(`it didn't answer within ${STARTUP_LIMIT}, so it was stopped.`)),
+          Effect.fail(
+            failed(`it didn't finish starting within ${STARTUP_LIMIT}, so it was stopped.`),
+          ),
       }),
     );
     yield* Console.log(
@@ -318,7 +315,9 @@ const lineFor = (home: string, log: string, summary: Summary, uptime: number) =>
     `version ${summary.version}`,
     `protocol ${summary.hello.protocol}`,
     `as ${summary.hello.caller.who} at ${summary.hello.caller.level}${summary.hello.caller.fenced ? ", fenced" : ""}`,
-    `${plural(extensions.active.length, "extension")} active`,
+    summary.hello.starting === undefined
+      ? `${plural(extensions.active.length, "extension")} active`
+      : `starting, ${summary.hello.starting.loaded} of ${plural(summary.hello.starting.extensions, "extension")} loaded`,
     ...(extensions.failed.length === 0
       ? []
       : [
@@ -360,7 +359,7 @@ export const status = (json: boolean) =>
         const hello = yield* KernelClient.hello();
         const info = yield* kernel["kernel.status"]();
         const extensions = extensionsSummary(yield* kernel["extension.list"]());
-        const active = new Set<string>(extensions.active);
+        const active = new Set<string>(hello.starting === undefined ? extensions.active : []);
         const machines = active.has("machines") ? yield* machinesSummary : null;
         const threads = active.has("threads") ? yield* threadsSummary : null;
         return { ...info, hello, extensions, machines, threads };
@@ -378,6 +377,7 @@ export const status = (json: boolean) =>
             caller: summary.hello.caller,
             startedAt: new Date(summary.startedAt).toISOString(),
             uptimeSeconds: uptime,
+            ...(summary.hello.starting === undefined ? {} : { starting: summary.hello.starting }),
             extensions: summary.extensions,
             machines: summary.machines,
             threads: summary.threads,

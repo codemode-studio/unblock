@@ -224,7 +224,9 @@ export const serve = (options: { readonly version: string; readonly level: Level
     );
 
     yield* Effect.gen(function* () {
-      const host = Context.get(yield* Layer.build(kernel), Kernel.ExtensionHost.ExtensionHost);
+      const built = yield* Layer.build(kernel);
+      const host = Context.get(built, Kernel.ExtensionHost.ExtensionHost);
+      const start = Context.get(built, Kernel.Start.Start);
       const logging = yield* Effect.context<never>();
       yield* Effect.addFinalizer(() =>
         Effect.sync(() => {
@@ -235,7 +237,11 @@ export const serve = (options: { readonly version: string; readonly level: Level
           local.dropStalled();
         }),
       );
-      if (process.send !== undefined) {
+      const started = yield* Effect.raceFirst(
+        Effect.as(Effect.exit(start.started), true),
+        Effect.as(Deferred.await(stopping), false),
+      );
+      if (started && process.send !== undefined) {
         process.send(READY);
         process.disconnect();
       }

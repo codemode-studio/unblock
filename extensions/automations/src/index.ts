@@ -78,7 +78,13 @@ export default Extension.make({
     yield* Effect.gen(function* () {
       yield* started;
       const ready = yield* Engine.make({
-        threads: Threads.make(calls),
+        threads: Threads.make(
+          calls,
+          ExtensionPoint.watch(Command.point).pipe(
+            Stream.map((all) => all.some((each) => each.descriptor.id === "threads.wait")),
+            Stream.provideContext(context),
+          ),
+        ),
         commands: CommandAction.make(calls, commandNamed),
         kinds,
         maxRunning: Setting.get(MaxRunning).pipe(

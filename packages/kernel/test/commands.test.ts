@@ -30,6 +30,7 @@ import {
   Registry,
   RemoteListener,
   Settings,
+  Start,
   Streams,
 } from "../src/index.ts";
 
@@ -79,6 +80,12 @@ const withHttp = Http.layer.pipe(
       watch: Stream.empty,
       unloading: Effect.succeed([]),
     }),
+  ),
+  Layer.provideMerge(
+    Layer.effect(
+      Start.Start,
+      Effect.tap(Start.make, (start) => start.finish),
+    ),
   ),
   Layer.provideMerge(NodeHttpServer.layer(NodeHttp.createServer, { host: "127.0.0.1", port: 0 })),
 );

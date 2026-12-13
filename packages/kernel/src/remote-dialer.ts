@@ -1,6 +1,6 @@
 import type { Caller } from "@unblock/contracts/caller";
 import type { CommandError } from "@unblock/contracts/command";
-import type { ConnectionBusy } from "@unblock/contracts/kernel";
+import type { ConnectionBusy, KernelStopping } from "@unblock/contracts/kernel";
 import { type MachineId, type Open, RefusalReason, type Reply } from "@unblock/contracts/machine";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
@@ -65,7 +65,10 @@ export interface Dialed {
     id: string,
     input: unknown,
     caller: Caller,
-  ) => Effect.Effect<unknown, CommandError | ConnectionBusy | DialLost | DialAnswerTooLarge>;
+  ) => Effect.Effect<
+    unknown,
+    CommandError | ConnectionBusy | KernelStopping | DialLost | DialAnswerTooLarge
+  >;
 }
 
 /**
