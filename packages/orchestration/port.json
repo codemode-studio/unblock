@@ -1195,6 +1195,11 @@
       "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
     },
     {
+      "upstream": "apps/server/src/orchestration-v2/story/regressions/selection-restart.story.ts",
+      "local": "src/orchestration-v2/story/regressions/selection-restart.story.ts",
+      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
+    },
+    {
       "upstream": "apps/server/src/orchestration-v2/story/regressions/steering-and-stop.story.ts",
       "local": "src/orchestration-v2/story/regressions/steering-and-stop.story.ts",
       "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
@@ -1215,6 +1220,11 @@
       "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
     },
     {
+      "upstream": "apps/server/src/orchestration-v2/story/specs/provider-sessions.story.ts",
+      "local": "src/orchestration-v2/story/specs/provider-sessions.story.ts",
+      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
+    },
+    {
       "upstream": "apps/server/src/orchestration-v2/story/specs/provider-switch.story.ts",
       "local": "src/orchestration-v2/story/specs/provider-switch.story.ts",
       "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
@@ -1223,6 +1233,11 @@
       "upstream": "apps/server/src/orchestration-v2/story/specs/provider-turn-start.story.ts",
       "local": "src/orchestration-v2/story/specs/provider-turn-start.story.ts",
       "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/story/specs/queue-and-holds.story.ts",
+      "local": "src/orchestration-v2/story/specs/queue-and-holds.story.ts",
+      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
     },
     {
       "upstream": "apps/server/src/orchestration-v2/story/specs/restart-continuation.story.ts",
@@ -1240,6 +1255,11 @@
       "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
     },
     {
+      "upstream": "apps/server/src/orchestration-v2/story/specs/selection-restart.story.ts",
+      "local": "src/orchestration-v2/story/specs/selection-restart.story.ts",
+      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
+    },
+    {
       "upstream": "apps/server/src/orchestration-v2/story/specs/steering-completion.story.ts",
       "local": "src/orchestration-v2/story/specs/steering-completion.story.ts",
       "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
@@ -1248,6 +1268,11 @@
       "upstream": "apps/server/src/orchestration-v2/story/specs/thread-fork-and-merge-back.story.ts",
       "local": "src/orchestration-v2/story/specs/thread-fork-and-merge-back.story.ts",
       "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/story/specs/thread-lifecycle.story.ts",
+      "local": "src/orchestration-v2/story/specs/thread-lifecycle.story.ts",
+      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
     },
     {
       "upstream": "apps/server/src/orchestration-v2/story/specs/thread-stop.story.ts",
