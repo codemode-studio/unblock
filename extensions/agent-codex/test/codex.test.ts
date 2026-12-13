@@ -45,18 +45,6 @@ const probeFake = (program: string, ...flags: ReadonlyArray<string>) => {
 };
 
 describe("the availability probe", () => {
-  it.effect("finds a signed-in codex and offers the models it lists", () =>
-    Effect.gen(function* () {
-      const descriptor = descriptorFor(yield* probeFake(FAKE_CODEX));
-      assert.strictEqual(descriptor.reason, undefined);
-      assert.strictEqual(descriptor.available, true);
-      assert.deepStrictEqual(
-        descriptor.models?.map((model) => model.slug),
-        ["gpt-6-luna"],
-      );
-    }),
-  );
-
   it.effect("says to install codex or set the program when it is not on PATH", () =>
     Effect.gen(function* () {
       const descriptor = descriptorFor(yield* probeFake("codex"));

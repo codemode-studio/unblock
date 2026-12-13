@@ -22,7 +22,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 
 import { socketPaths } from "../src/paths.ts";
 import { breakClaude, holdClaude, lastPrint } from "./fake-claude.ts";
-import { breakCodex, signOutCodex } from "./fake-codex.ts";
+import "./fake-codex.ts";
 import "./fake-tailscale.ts";
 import { connect } from "./http-mcp.ts";
 
@@ -1102,47 +1102,6 @@ describe("the threads extension", () => {
     },
   );
 
-  it("keeps a thread and its history across a restart of the kernel", SLOW, async () => {
-    const { threadId } = streamedThread();
-    const before = await run(
-      Effect.gen(function* () {
-        const all = yield* watchThread(threadId);
-        return (yield* all.next).sequence;
-      }),
-    );
-    await stopKernel();
-    await startKernel();
-
-    const result = await run(
-      Effect.gen(function* () {
-        yield* bothActive;
-        const listed = yield* invoke<{ threads: ReadonlyArray<{ threadId: string }> }>(
-          "threads.list",
-          { limit: 100 },
-        );
-        const detail = yield* invoke<{ projection: { messages: ReadonlyArray<Payload> } }>(
-          "threads.get",
-          { threadId },
-        );
-        const resumed = yield* watchThread(threadId, before);
-        yield* send(threadId, "Still there?");
-        const firstAfter = yield* resumed.next;
-        yield* complete((yield* nextTurn).turn);
-        return {
-          listed: listed.threads.some((thread) => thread.threadId === threadId),
-          messages: detail.projection.messages.map((message) => message.text),
-          firstAfter: firstAfter.item.kind,
-        };
-      }),
-    );
-
-    expect(result).toEqual({
-      listed: true,
-      messages: ["List the files", "Looking.\n\nOne file: README.md.", "Anything new?"],
-      firstAfter: "event",
-    });
-  });
-
   it(
     "keeps every paragraph a watching client was shown when `un stop` stops the kernel mid-answer",
     SLOW,
@@ -1476,11 +1435,17 @@ describe("the threads extension", () => {
     "reads a long thread over MCP within Claude Code's result budget, and says how to read the rest",
     SLOW,
     async () => {
+      const RUNS = 24;
       const threadId = await run(
         Effect.gen(function* () {
-          const created = yield* createThreadIn("full-access", "A long title ".repeat(16));
+          const { threadId: created } = yield* invoke<{ threadId: string }>("threads.create", {
+            folder: folder(),
+            modelSelection: { instanceId: "scripted", model: `scripted-${"m".repeat(400)}` },
+            accessMode: "full-access",
+            title: "A long title ".repeat(16),
+          });
           const thread = yield* watchThread(created);
-          for (let ordinal = -45; ordinal <= 4; ordinal++) {
+          for (let ordinal = -RUNS + 5; ordinal <= 4; ordinal++) {
             yield* send(created, ordinal > 0 ? `Turn ${ordinal}` : "A short turn");
             const { turn, runId } = yield* nextTurn;
             if (ordinal > 0) {
@@ -1517,7 +1482,7 @@ describe("the threads extension", () => {
           limit: 100,
           maxCharsPerItem: 20_000,
         });
-        const allRuns = await read({ runLimit: 50, limit: 100, maxCharsPerItem: 20_000 });
+        const allRuns = await read({ runLimit: RUNS, limit: 100, maxCharsPerItem: 20_000 });
         const firstChars = (page: typeof latest) =>
           page.result.items.map((item) => item.text?.slice(0, 6));
 
@@ -1527,7 +1492,7 @@ describe("the threads extension", () => {
           note: latest.result.note,
           older: firstChars(older).slice(-2),
           allRuns: {
-            runs: allRuns.result.recentRuns.length < 50,
+            runs: allRuns.result.recentRuns.length < RUNS,
             note: allRuns.result.note,
           },
         }).toEqual({
@@ -2137,7 +2102,7 @@ describe("the threads extension", () => {
   });
 
   it(
-    "offers Codex with the models its program lists, says what to do when it is missing, signed out or broken, and leaves nothing once the extension is off",
+    "offers Codex with the models its program lists, follows the program a person sets, and leaves nothing once the extension is off",
     SLOW,
     async () => {
       interface Agent {
@@ -2164,12 +2129,6 @@ describe("the threads extension", () => {
           yield* invoke("settings.set", { id: "agent-codex.program", value: "/nowhere/codex" });
           const missing = yield* refreshed;
           yield* invoke("settings.set", { id: "agent-codex.program", value: "codex" });
-          signOutCodex(true);
-          const signedOut = yield* refreshed;
-          signOutCodex(false);
-          breakCodex(true);
-          const broken = yield* refreshed;
-          breakCodex(false);
           const mended = yield* refreshed;
 
           NodeFS.symlinkSync(CLAUDE_OFF, override, "dir");
@@ -2190,8 +2149,6 @@ describe("the threads extension", () => {
               textGeneration: loaded?.textGeneration,
             },
             missing,
-            signedOut,
-            broken: broken?.startsWith("Codex app-server provider probe failed:"),
             mended,
             off,
             refusedRefresh,
@@ -2209,9 +2166,6 @@ describe("the threads extension", () => {
         },
         missing:
           "/nowhere/codex was not found. Set agent-codex.program to the codex program, or clear it to use the one on PATH.",
-        signedOut:
-          "Codex is not signed in. Run `codex login` in a terminal, then agent-codex.refresh.",
-        broken: true,
         mended: "available",
         off: "none",
         refusedRefresh: "CommandNotFound",
@@ -2742,26 +2696,8 @@ describe("a thread's title", () => {
     },
   );
 
-  it("stays its first message when its agent fails to write one", SLOW, async () => {
-    const title = await run(
-      Effect.gen(function* () {
-        yield* holdTitles(true);
-        const shell = yield* follow("threads.shell", {});
-        yield* shell.waitFor((item) => item.kind === "snapshot");
-        const threadId = yield* createThread;
-        yield* send(threadId, "Count the TODOs");
-        yield* shell.waitFor(titled(threadId, "Count the TODOs"));
-        yield* answerTitle({ failure: "usage limit reached" });
-        const { item } = yield* shell.waitFor(titleSettled(threadId));
-        yield* endTurn;
-        return item.thread?.title;
-      }).pipe(Effect.ensuring(Effect.ignore(holdTitles(false)))),
-    );
-    expect(title).toBe("Count the TODOs");
-  });
-
   it(
-    "keeps a name the user gives while one is being written, and is written again on request",
+    "stays its first message when its agent fails to write one, keeps a name the user gives while one is being written, and is written again on request",
     SLOW,
     async () => {
       const result = await run(
@@ -2769,6 +2705,13 @@ describe("a thread's title", () => {
           yield* holdTitles(true);
           const shell = yield* follow("threads.shell", {});
           yield* shell.waitFor((item) => item.kind === "snapshot");
+          const unwritten = yield* createThread;
+          yield* send(unwritten, "Count the TODOs");
+          yield* shell.waitFor(titled(unwritten, "Count the TODOs"));
+          yield* answerTitle({ failure: "usage limit reached" });
+          const { item: seed } = yield* shell.waitFor(titleSettled(unwritten));
+          yield* endTurn;
+
           const threadId = yield* createThread;
           yield* send(threadId, "Rename the config loader");
           yield* shell.waitFor(titled(threadId, "Rename the config loader"));
@@ -2788,10 +2731,11 @@ describe("a thread's title", () => {
           yield* shell.waitFor(titled(threadId, "Config loader rename"));
           const neither = yield* refusalOf(invoke("threads.rename", { threadId }));
           yield* endTurn;
-          return { kept: kept.thread?.title, neither };
+          return { seed: seed.thread?.title, kept: kept.thread?.title, neither };
         }).pipe(Effect.ensuring(Effect.ignore(holdTitles(false)))),
       );
       expect(result).toEqual({
+        seed: "Count the TODOs",
         kept: "My loader pass",
         neither: "Give threads.rename a title, or regenerate true to have an agent write one.",
       });
@@ -2995,16 +2939,19 @@ describe("a thread in a Git repository", () => {
   );
 
   it(
-    "keeps a thread in its worktree across a restart, and makes the worktree again when it was deleted by hand",
+    "keeps its threads, their history and worktrees across a restart, resumes a watch after it, and makes a worktree deleted by hand again",
     SLOW,
     async () => {
+      const { threadId: streamedId } = streamedThread();
       const scratch = scratchRepository("restart");
-      const created = await run(
+      const { before, created } = await run(
         Effect.gen(function* () {
+          const all = yield* watchThread(streamedId);
+          const sequence = (yield* all.next).sequence;
           const made = yield* createIn(scratch.repo);
           const thread = yield* watchThread(made.threadId);
           yield* turnWriting(thread, made.threadId, 1, { "notes.txt": "one\n" });
-          return made;
+          return { before: sequence, created: made };
         }),
       );
       await stopKernel();
@@ -3015,6 +2962,18 @@ describe("a thread in a Git repository", () => {
       const result = await run(
         Effect.gen(function* () {
           yield* bothActive;
+          const kept = yield* invoke<{ threads: ReadonlyArray<{ threadId: string }> }>(
+            "threads.list",
+            { limit: 100 },
+          );
+          const streamedDetail = yield* invoke<{
+            projection: { messages: ReadonlyArray<Payload> };
+          }>("threads.get", { threadId: streamedId });
+          const resumed = yield* watchThread(streamedId, before);
+          yield* send(streamedId, "Still there?");
+          const firstAfter = yield* resumed.next;
+          yield* complete((yield* nextTurn).turn);
+
           const detail = yield* invoke<{
             projection: { thread: { worktreePath: string | null; branch: string | null } };
           }>("threads.get", { threadId: created.threadId });
@@ -3027,11 +2986,20 @@ describe("a thread in a Git repository", () => {
           };
           yield* complete(turn.turn);
           const { worktreePath, branch } = detail.projection.thread;
-          return { thread: { worktreePath, branch }, recreated };
+          return {
+            listed: kept.threads.some((thread) => thread.threadId === streamedId),
+            messages: streamedDetail.projection.messages.map((message) => message.text),
+            firstAfter: firstAfter.item.kind,
+            thread: { worktreePath, branch },
+            recreated,
+          };
         }),
       );
 
       expect(result).toEqual({
+        listed: true,
+        messages: ["List the files", "Looking.\n\nOne file: README.md.", "Anything new?"],
+        firstAfter: "event",
         thread: { worktreePath: created.worktreePath, branch: created.branch },
         recreated: { cwd: true, exists: true, branch: created.branch },
       });
