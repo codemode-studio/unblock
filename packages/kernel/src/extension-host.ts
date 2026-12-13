@@ -19,6 +19,7 @@ import {
   Store,
 } from "@unblock/sdk";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -134,7 +135,7 @@ const make = Effect.gen(function* () {
   const hostScope = yield* Effect.scope;
 
   const loaded = new Map<ExtensionId, Loaded>();
-  const filesAtLoad = new Map<ExtensionId, string>();
+  const filesAtLoad = new Map<ExtensionId, string | undefined>();
   let loads = 0;
   const changes = yield* PubSub.unbounded<ExtensionEvent>();
   const oneAtATime = yield* Semaphore.make(1);
@@ -154,8 +155,15 @@ const make = Effect.gen(function* () {
     return undefined;
   });
 
-  /** Each of an extension's own files with its size, time and inode, as one string. */
-  const filesOf = (root: string) => {
+  /**
+   * Each of an extension's own files with its size, time and inode, as one
+   * string. Undefined, which equals no other, when a file changed in the
+   * millisecond the walk began or later, since a write after it in that
+   * millisecond could leave all three the same.
+   */
+  const filesOf = Effect.fnUntraced(function* (root: string) {
+    const began = yield* Clock.currentTimeMillis;
+    let racy = false;
     const walk = (directory: string): Effect.Effect<ReadonlyArray<string>> =>
       fs.readDirectoryEntries(directory).pipe(
         Effect.catch(() => Effect.succeed([])),
@@ -166,9 +174,13 @@ const make = Effect.gen(function* () {
               const file = path.join(directory, entry.name);
               if (entry.type === "Directory") return walk(file);
               return fs.stat(file).pipe(
-                Effect.map(({ size, mtime, ino }) => [
-                  `${path.relative(root, file)} ${size} ${Option.getOrUndefined(mtime)?.getTime()} ${Option.getOrUndefined(ino)}`,
-                ]),
+                Effect.map(({ size, mtime, ino }) => {
+                  const time = Option.getOrUndefined(mtime)?.getTime();
+                  if (time !== undefined && time >= began) racy = true;
+                  return [
+                    `${path.relative(root, file)} ${size} ${time} ${Option.getOrUndefined(ino)}`,
+                  ];
+                }),
                 Effect.catch(() => Effect.succeed([])),
               );
             },
@@ -177,8 +189,9 @@ const make = Effect.gen(function* () {
         ),
         Effect.map((lists) => lists.flat()),
       );
-    return Effect.map(walk(root), (files) => `${root}\n${files.toSorted().join("\n")}`);
-  };
+    const files = yield* walk(root);
+    return racy ? undefined : `${root}\n${files.toSorted().join("\n")}`;
+  });
 
   const entryOf = (root: string, manifest: ExtensionManifest) =>
     path.resolve(root, manifest.entry ?? "src/index.ts");
@@ -363,7 +376,9 @@ const make = Effect.gen(function* () {
     }
 
     const files = yield* filesOf(location.root);
-    if (current !== undefined && filesAtLoad.get(id) === files) return false;
+    if (current !== undefined && files !== undefined && filesAtLoad.get(id) === files) {
+      return false;
+    }
     filesAtLoad.set(id, files);
     yield* reload(id, current, location);
     return true;

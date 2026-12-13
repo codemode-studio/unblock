@@ -19,6 +19,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeSocket from "@effect/platform-node/NodeSocket";
 import * as NodeSocketServer from "@effect/platform-node/NodeSocketServer";
 import * as SqliteClient from "@effect/sql-sqlite-node/SqliteClient";
+import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -291,6 +292,9 @@ const whileSnapshotting = <A, E, R>(subscription: Effect.Effect<A, E, R>) =>
     reading = undefined;
     return fiber;
   });
+/** The modification time `stat` reports for a path instead of its own. */
+let mtimes = new Map<string, Date>();
+
 const fileSystem = Layer.effect(
   FileSystem.FileSystem,
   Effect.gen(function* () {
@@ -305,6 +309,11 @@ const fileSystem = Layer.effect(
           }),
           fs.exists(path),
         ),
+      stat: (path) =>
+        Effect.map(fs.stat(path), (info) => {
+          const mtime = mtimes.get(path);
+          return mtime === undefined ? info : { ...info, mtime: Option.some(mtime) };
+        }),
       watch: (path, options) => {
         const events = Stream.merge(fs.watch(path, options), extraEvents(path));
         if (broken.has(path)) return events;
@@ -434,6 +443,32 @@ const run = <A, E>(
 const startedAt = <A, E>(millis: number, effect: Parameters<typeof run<A, E>>[0]) =>
   run(Effect.andThen(TestClock.setTime(millis), effect).pipe(Effect.provide(TestClock.layer())));
 
+/** What the kernel's clock reads instead of the time, until set back to undefined. */
+let stoppedAt: number | undefined;
+
+/** Runs `effect` on a kernel whose clock reads `stoppedAt` while it is set. */
+const runStopped = <A, E>(effect: Parameters<typeof run<A, E>>[0]) =>
+  Effect.runPromise(
+    effect.pipe(
+      Effect.provide(kernel()),
+      Effect.scoped,
+      Effect.provideServiceEffect(
+        Clock.Clock,
+        Clock.clockWith((live) =>
+          Effect.succeed<Clock.Clock>({
+            currentTimeMillisUnsafe: () => stoppedAt ?? live.currentTimeMillisUnsafe(),
+            currentTimeMillis: Effect.sync(() => stoppedAt ?? live.currentTimeMillisUnsafe()),
+            currentTimeNanosUnsafe: () => live.currentTimeNanosUnsafe(),
+            currentTimeNanos: live.currentTimeNanos,
+            monotonicTimeNanosUnsafe: () => live.monotonicTimeNanosUnsafe(),
+            monotonicTimeNanos: live.monotonicTimeNanos,
+            sleep: (duration) => live.sleep(duration),
+          }),
+        ),
+      ),
+    ),
+  );
+
 type Extensions = ReadonlyMap<string, ExtensionStatus>;
 const Extensions = { none: (): Extensions => new Map() };
 
@@ -470,6 +505,8 @@ const setup = () => {
   NodeFS.mkdirSync(builtin());
   breakWatchers = Deferred.makeUnsafe<void>();
   replayed = new Map();
+  mtimes = new Map();
+  stoppedAt = undefined;
   seenHost = undefined;
   holding = undefined;
 };
@@ -613,6 +650,40 @@ describe("ExtensionHost", () => {
     );
 
     expect(result).toEqual({ afterTools: 1, afterSource: "v2" });
+  });
+
+  it("reloads an extension one of whose files changed in the millisecond its files were read, though nothing looks different", async () => {
+    setup();
+    write(space(), "racy", "v1");
+    write(space(), "settled", "v1");
+    write(space(), "other", "v1");
+    const now = Date.now() - 60_000;
+    stoppedAt = now;
+    for (const [id, behavior] of [
+      ["racy", now],
+      ["settled", now - 1],
+    ] as const) {
+      mtimes.set(NodePath.join(space(), id, "extension.json"), new Date(now - 1));
+      mtimes.set(NodePath.join(space(), id, "behavior"), new Date(behavior));
+    }
+
+    const result = await runStopped(
+      Effect.gen(function* () {
+        const host = yield* ExtensionHost.ExtensionHost;
+        stoppedAt = undefined;
+        changed(space(), "racy");
+        changed(space(), "settled");
+        write(space(), "other", "v2");
+        changed(space(), "other");
+        yield* until((extensions) => extensions.get("other")?.generation === 2);
+        const generations = new Map(
+          (yield* host.list).map((status) => [status.id, status.generation]),
+        );
+        return { racy: generations.get("racy"), settled: generations.get("settled") };
+      }),
+    );
+
+    expect(result).toEqual({ racy: 2, settled: 1 });
   });
 
   it("reports an extension that never loaded without stopping the others", async () => {
