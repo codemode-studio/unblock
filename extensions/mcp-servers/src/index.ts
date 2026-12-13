@@ -447,7 +447,13 @@ export default Extension.make({
       Stream.runForEach((threadId) =>
         store
           .forgetThread(threadId)
-          .pipe(Effect.ignore, Effect.andThen(whenLoaded((live) => live.stopThread(threadId)))),
+          .pipe(
+            Effect.ignore,
+            Effect.andThen(whenLoaded((live) => live.stopThread(threadId))),
+            Effect.andThen(
+              Effect.logDebug(`Stopped the MCP servers of deleted thread ${threadId}`),
+            ),
+          ),
       ),
       Effect.provideService(Registry, registry),
       Effect.forkScoped,

@@ -934,7 +934,7 @@ describe("mcp servers", () => {
 
   it("stops a thread's server when the thread is deleted", SLOW, async () => {
     const notes = fake("deleted");
-    const pid = await kernel.run(
+    const { pid, threadId } = await kernel.run(
       Effect.gen(function* () {
         yield* add("tidy", notes.folder, { enabled: true });
         const agent = yield* agentIn(at("vorea"));
@@ -943,16 +943,18 @@ describe("mcp servers", () => {
         yield* invoke("threads.wait", { threadId: agent.threadId, timeoutSeconds: 60 });
         const [started] = notes.started();
         yield* invoke("threads.delete", { threadId: agent.threadId });
-        return started ?? -1;
+        return { pid: started ?? -1, threadId: agent.threadId };
       }),
     );
-    await notes.exit(pid);
+    await kernel.logged(`Stopped the MCP servers of deleted thread ${threadId}`);
+    const exited = notes.exited().includes(pid);
     const listed = await kernel.run(invoke<Listed>("mcp-servers.list", {}));
     await kernel.run(invoke("mcp-servers.remove", { name: "tidy" }));
 
-    expect(listed.servers.map(({ name, running }) => ({ name, running }))).toEqual([
-      { name: "tidy", running: 0 },
-    ]);
+    expect({
+      exited,
+      listed: listed.servers.map(({ name, running }) => ({ name, running })),
+    }).toEqual({ exited: true, listed: [{ name: "tidy", running: 0 }] });
   });
 
   it("stops every server when the extension unloads", SLOW, async () => {
@@ -1325,7 +1327,7 @@ describe("mcp servers", () => {
 
   it("ends a thread's HTTP session when the thread is deleted", SLOW, async () => {
     const remote = await httpFake("http-deleted");
-    await kernel.run(
+    const threadId = await kernel.run(
       Effect.gen(function* () {
         yield* addHttp("tidy-remote", remote.url, { enabled: true });
         const agent = yield* agentIn(at("vorea"));
@@ -1337,15 +1339,18 @@ describe("mcp servers", () => {
         yield* finish(agent.turn);
         yield* invoke("threads.wait", { threadId: agent.threadId, timeoutSeconds: 60 });
         yield* invoke("threads.delete", { threadId: agent.threadId });
+        return agent.threadId;
       }),
     );
-    await remote.logged("end session-1");
+    await kernel.logged(`Stopped the MCP servers of deleted thread ${threadId}`);
+    const ended = remote.log().includes("end session-1");
     const listed = await kernel.run(invoke<Listed>("mcp-servers.list", {}));
     await kernel.run(invoke("mcp-servers.remove", { name: "tidy-remote" }));
 
-    expect(listed.servers.map(({ name, running }) => ({ name, running }))).toEqual([
-      { name: "tidy-remote", running: 0 },
-    ]);
+    expect({
+      ended,
+      listed: listed.servers.map(({ name, running }) => ({ name, running })),
+    }).toEqual({ ended: true, listed: [{ name: "tidy-remote", running: 0 }] });
   });
 
   it("ends every HTTP session when the extension unloads", SLOW, async () => {

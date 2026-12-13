@@ -36,6 +36,8 @@ export interface ScriptedKernel {
   readonly pid: number | undefined;
   /** The lines the kernel printed, which a kernel started at `debug` logs every command in. */
   readonly log: ReadonlyArray<string>;
+  /** Resolves with the first line the kernel printed, or prints next, that has every one of `parts`. */
+  readonly logged: (...parts: ReadonlyArray<string>) => Promise<string>;
   readonly run: <A, E>(effect: Effect.Effect<A, E, Client>) => Promise<A>;
   readonly fork: <A, E>(
     effect: Effect.Effect<A, E, Client>,
@@ -63,6 +65,7 @@ export const start = async (
   );
   let kernel: NodeChildProcess.ChildProcess | undefined;
   const log: Array<string> = [];
+  const logWaiters = new Set<(line: string) => void>();
   /** Stops the current kernel with SIGTERM and answers its exit code. */
   const halt = async () => {
     const child = kernel;
@@ -95,6 +98,7 @@ export const start = async (
     await new Promise<void>((resolve, reject) => {
       lines.on("line", (line) => {
         log.push(line);
+        for (const waiter of logWaiters) waiter(line);
         if (line.includes("Kernel listening")) resolve();
       });
       child.once("exit", (code) => reject(new Error(`The kernel exited with code ${code}.`)));
@@ -127,6 +131,18 @@ export const start = async (
   const handle: ScriptedKernel = {
     home,
     log,
+    logged: (...parts) =>
+      new Promise((resolve) => {
+        const matches = (line: string) => parts.every((part) => line.includes(part));
+        const found = log.find(matches);
+        if (found !== undefined) return resolve(found);
+        const waiter = (line: string) => {
+          if (!matches(line)) return;
+          logWaiters.delete(waiter);
+          resolve(line);
+        };
+        logWaiters.add(waiter);
+      }),
     get pid() {
       return kernel?.pid;
     },
