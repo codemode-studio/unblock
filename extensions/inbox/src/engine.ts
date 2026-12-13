@@ -144,16 +144,25 @@ const marked = (item: Item, mark: Mark, now: string): Item => {
   }
 };
 
-/** Which items a full store gives up first: gone ones, oldest gone first, then the least recently updated. */
-export const overCap = (items: ReadonlyArray<Item>, cap = MAX_ITEMS) =>
-  items
+const markRank = (item: Item) =>
+  item.goneAt !== null
+    ? 0
+    : item.doneAt !== null || item.snoozedUntil !== null
+      ? 3
+      : item.seenAt !== null
+        ? 2
+        : 1;
+
+export const overCap = (all: ReadonlyArray<Item>, cap = MAX_ITEMS) =>
+  all
     .toSorted(
       (a, b) =>
-        (a.goneAt === null ? 1 : 0) - (b.goneAt === null ? 1 : 0) ||
+        markRank(a) - markRank(b) ||
         (a.goneAt ?? "").localeCompare(b.goneAt ?? "") ||
-        a.updatedAt.localeCompare(b.updatedAt),
+        at(a.updatedAt) - at(b.updatedAt) ||
+        a.id.localeCompare(b.id),
     )
-    .slice(0, Math.max(0, items.length - cap));
+    .slice(0, Math.max(0, all.length - cap));
 
 const closedOut = (item: Item, now: string): Item | undefined =>
   item.doneAt === null && item.snoozedUntil === null
@@ -221,22 +230,28 @@ export const make = Effect.fnUntraced(function* (options: Options) {
       ? Effect.void
       : items.put(next);
 
-  const keepCap = Effect.gen(function* () {
-    const all = yield* items.query();
-    yield* Effect.forEach(overCap(all), (item) => items.delete(item.id), { discard: true });
-  });
-
   const applyRead = (source: string, read: Source.Read) =>
     serially(
       Effect.gen(function* () {
         const now = iso(yield* Clock.currentTimeMillis);
-        const held = yield* items.query({ source });
-        const next = afterRead(held, source, read, now);
-        for (const item of held) {
-          if (!next.has(item.id)) yield* items.delete(item.id);
+        const stored = yield* items.query();
+        const next = afterRead(
+          stored.filter((item) => item.source === source),
+          source,
+          read,
+          now,
+        );
+        const after = [...stored.filter((item) => item.source !== source), ...next.values()];
+        const evicted = new Set(overCap(after).map((item) => item.id));
+        const before = new Map(stored.map((item) => [item.id, item]));
+        for (const item of stored) {
+          if (evicted.has(item.id) || (item.source === source && !next.has(item.id))) {
+            yield* items.delete(item.id);
+          }
         }
-        const before = new Map(held.map((item) => [item.id, item]));
-        for (const item of next.values()) yield* put(before.get(item.id), item);
+        for (const item of next.values()) {
+          if (!evicted.has(item.id)) yield* put(before.get(item.id), item);
+        }
         const known = yield* statuses.query();
         const reported = new Set<string>();
         const report = (name: string, change: Pick<SourceStatus, "error" | "unread"> & { readonly readAt?: string }) => {
@@ -274,7 +289,6 @@ export const make = Effect.fnUntraced(function* (options: Options) {
             yield* statuses.delete(status.id);
           }
         }
-        yield* keepCap;
         yield* Queue.offer(snoozes, undefined);
       }),
     );

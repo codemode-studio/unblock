@@ -301,6 +301,57 @@ describe("inbox engine", () => {
       }),
     ));
 
+  it("gives up gone, then unmarked, then seen items before done or snoozed ones, never writing one it gives up", () =>
+    run(
+      Effect.gen(function* () {
+        const storage = memoryStorage();
+        const writes: Array<string> = [];
+        const counted: Store.Storage["Service"] = {
+          ...storage,
+          put: (name, key, version, document) => {
+            if (name === "items") writes.push(`put ${key}`);
+            return storage.put(name, key, version, document);
+          },
+          delete: (name, key) => {
+            if (name === "items") writes.push(`delete ${key}`);
+            return storage.delete(name, key);
+          },
+        };
+        const source = fakeSource("source-control");
+        const oldest = found(1, "2025-01-01T00:00:00.000Z");
+        const older = found(2, "2025-01-02T00:00:00.000Z");
+        source.lists([oldest, older]);
+        const { engine, all } = yield* setup({
+          sources: [source.contribution],
+          background: 0,
+          storage: counted,
+        });
+        yield* TestClock.setTime(Date.parse("2026-02-01T00:00:00.000Z"));
+        yield* engine.refresh(true);
+        const ids = (yield* all).map((item) => item.id).toSorted();
+        yield* engine.mark([ids[0]!], { _tag: "done" });
+        yield* engine.mark([ids[1]!], { _tag: "seen" });
+        const newer = Array.from({ length: MAX_ITEMS }, (_, index) =>
+          found(100 + index, new Date(Date.UTC(2026, 0, 1, 0, index)).toISOString()),
+        );
+        source.lists([oldest, older, ...newer]);
+        yield* advance(MINUTE);
+        writes.length = 0;
+        yield* engine.refresh(true);
+        const firstWrites = [...writes];
+        const kept = new Set((yield* all).map((item) => item.number));
+        writes.length = 0;
+        yield* advance(MINUTE);
+        yield* engine.refresh(true);
+
+        expect(kept.size).toBe(MAX_ITEMS);
+        expect([...kept].filter((number) => number < 102).toSorted()).toEqual([1, 2]);
+        expect(firstWrites.filter((write) => write.startsWith("delete"))).toEqual([]);
+        expect(firstWrites).toHaveLength(MAX_ITEMS - 2);
+        expect(writes).toEqual([]);
+      }),
+    ));
+
   it("stores one source's items while another hangs, then reports the hung one and keeps what it had", () =>
     run(
       Effect.gen(function* () {
