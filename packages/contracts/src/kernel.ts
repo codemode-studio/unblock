@@ -61,7 +61,7 @@ export class ProtocolUnsupported extends Schema.TaggedError<ProtocolUnsupported>
 export const KernelStop = Schema.Struct({ caller: Schema.optional(Caller) });
 export type KernelStop = typeof KernelStop.Type;
 
-/** One remote connection asked for more than it may have at once; nothing was run or opened. */
+/** A connection, or every connection together while the kernel starts, asked for more than it may have at once; nothing was run or opened. */
 export class ConnectionBusy extends Schema.TaggedError<ConnectionBusy>()("ConnectionBusy", {
   limit: Schema.Literals(["waiting", "streams", "starting"]),
   count: Schema.Int,

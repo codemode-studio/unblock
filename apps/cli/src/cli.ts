@@ -124,7 +124,7 @@ const invoke = <A>(id: string, input: unknown, output: Schema.Codec<A, unknown>)
 const serveCommand = Command.make("serve", {
   detach: Flag.Boolean("detach").pipe(
     Flag.withDescription(
-      "Run the kernel in the background, logging to the home's logs/kernel.log, and return once it answers, printing its pid, home, socket and log as JSON.",
+      "Run the kernel in the background, logging to the home's logs/kernel.log, and return once it has started, printing its pid, home, socket and log as JSON.",
     ),
     Flag.withDefault(false),
   ),

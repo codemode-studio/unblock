@@ -108,11 +108,6 @@ const lastLineAfter = (log: string, offset: number) => {
   return message === undefined ? last : (JSON.parse(`"${message}"`) as string);
 };
 
-/**
- * Starts this home's kernel as a process of its own that outlives the
- * command, writing to the log under the home, and returns once it answers
- * on its socket, printing one line of JSON about it.
- */
 export const detach = (options: { readonly level: Level; readonly version: string }) =>
   Effect.gen(function* () {
     const paths = resolvePaths();
@@ -154,7 +149,9 @@ export const detach = (options: { readonly level: Level; readonly version: strin
       Effect.timeoutOrElse({
         duration: STARTUP_LIMIT,
         orElse: () =>
-          Effect.fail(failed(`it didn't answer within ${STARTUP_LIMIT}, so it was stopped.`)),
+          Effect.fail(
+            failed(`it didn't finish starting within ${STARTUP_LIMIT}, so it was stopped.`),
+          ),
       }),
     );
     yield* Console.log(
