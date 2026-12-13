@@ -210,7 +210,6 @@ export default defineConfig({
       ...(PORT_TESTS ? [] : PORT_ONLY),
     ],
     retry: 0,
-    passWithNoTests: true,
     // Ported tests run real git and SQLite; upstream gives them two minutes under parallel load.
     testTimeout: 120_000,
     hookTimeout: 120_000,
