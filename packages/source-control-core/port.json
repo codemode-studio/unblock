@@ -180,5 +180,12 @@
       "local": "src/shared/definition.ts",
       "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     }
+  ],
+  "portOnly": [
+    "src/server/SourceControlProvider.test.ts",
+    "src/server/SourceControlRateLimit.test.ts",
+    "src/server/diffFileRevisions.test.ts",
+    "src/server/mergeMessage.test.ts",
+    "src/server/pullRequestChecks.test.ts"
   ]
 }

@@ -568,5 +568,25 @@
       "local": "src/worktreeSetup.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     }
+  ],
+  "portOnly": [
+    "src/acpRegistry.test.ts",
+    "src/baseSchemas.test.ts",
+    "src/chatAttachment.test.ts",
+    "src/composerContext.test.ts",
+    "src/device.test.ts",
+    "src/environment.test.ts",
+    "src/keybindings.test.ts",
+    "src/modelSelection.test.ts",
+    "src/orchestrationV2IdTable.test.ts",
+    "src/orchestrationV2ShellWire.test.ts",
+    "src/project.test.ts",
+    "src/providerInstance.test.ts",
+    "src/providerSetup.test.ts",
+    "src/scheduledTask.test.ts",
+    "src/secretRequest.test.ts",
+    "src/server.test.ts",
+    "src/settings.test.ts",
+    "src/speech.test.ts"
   ]
 }

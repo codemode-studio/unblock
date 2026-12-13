@@ -21,6 +21,7 @@ interface Manifest {
   renames?: Rename[];
   files: Entry[];
   standins?: Omit<Entry, "patch">[];
+  portOnly?: string[];
 }
 
 interface Loaded {
@@ -35,7 +36,8 @@ const USAGE = `Usage: vp run port <command>
   add <upstream path>... [--to <local dir>] [--at <commit>]
                                               copy, transform and record files at <commit> (default: the clone's HEAD;
                                               data files are copied unchanged)
-  verify                                      check every ported file against upstream, and that stand-ins exist
+  verify                                      check every ported file against upstream, that stand-ins exist, and
+                                              that "portOnly" names only ported tests
   status --against <commit>                   list ported files and stand-in sources that changed upstream since their commit
   update <file>... --to <commit>              re-copy files at a newer commit and re-apply their patches; for a
                                               stand-in, only record that it was reviewed against <commit>
@@ -68,6 +70,7 @@ const localPath = (l: Loaded, e: { local: string }) => path.join(l.dir, e.local)
 const patchPath = (l: Loaded, e: Entry) => path.join(l.dir, "patches", `${e.local}.patch`);
 const isBarrel = (e: Entry) => e.upstream.endsWith("/index.ts");
 const isSource = (e: Entry) => /\.[cm]?[jt]sx?$/.test(e.upstream);
+const isTest = (local: string) => /\.test\.[cm]?[jt]sx?$/.test(local);
 
 /** The main checkout, when this is one of its Git worktrees. */
 const mainCheckout = () => {
@@ -121,6 +124,7 @@ const loadManifests = (): Loaded[] =>
 const saveManifest = (l: Loaded) => {
   l.manifest.files.sort((a, b) => (a.local < b.local ? -1 : 1));
   l.manifest.standins?.sort((a, b) => (a.local < b.local ? -1 : 1));
+  l.manifest.portOnly?.sort();
   fs.writeFileSync(l.file, `${JSON.stringify(l.manifest, null, 2)}\n`);
 };
 
@@ -357,12 +361,25 @@ const verify = () => {
         console.log(`drifted ${rel(localPath(l, s))}: missing stand-in for ${s.upstream}`);
       }
     }
+    for (const local of l.manifest.portOnly ?? []) {
+      checked += 1;
+      if (!isTest(local) || !l.manifest.files.some((e) => e.local === local)) {
+        drifted += 1;
+        console.log(
+          `drifted ${rel(l.file)}: "portOnly" names ${local}, which is not a ported test`,
+        );
+      }
+    }
   }
   if (drifted > 0) {
-    console.log(`port verify: ${drifted} of ${checked} ported files and stand-ins drifted.`);
+    console.log(
+      `port verify: ${drifted} of ${checked} ported files, stand-ins and port-only marks drifted.`,
+    );
     process.exitCode = 1;
   } else if (checked > 0) {
-    console.log(`port verify: ${checked} ported files and stand-ins match upstream.`);
+    console.log(
+      `port verify: ${checked} ported files, stand-ins and port-only marks match upstream.`,
+    );
   }
 };
 
@@ -445,6 +462,9 @@ const update = (files: string[], to: string | undefined) => {
         fs.mkdirSync(path.dirname(patchPath(l, moved)), { recursive: true });
         fs.renameSync(patchPath(l, e), patchPath(l, moved));
       }
+      l.manifest.portOnly = l.manifest.portOnly?.map((marked) =>
+        marked === e.local ? local : marked,
+      );
       e.local = local;
     }
     fs.mkdirSync(path.dirname(localPath(l, e)), { recursive: true });
@@ -466,6 +486,7 @@ const remove = (files: string[]) => {
   for (const { l, e, standin } of removed) {
     if (standin) l.manifest.standins = (l.manifest.standins ?? []).filter((s) => s !== e);
     else l.manifest.files = l.manifest.files.filter((f) => f !== e);
+    l.manifest.portOnly = l.manifest.portOnly?.filter((local) => local !== e.local);
   }
   const touched = new Set(removed.map((r) => r.l));
   const barrels = [...touched].flatMap((l) =>

@@ -3,10 +3,11 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "check": "vp check && vp run typecheck && vp run test && vp run tear && vp run port verify",
+    "check": "vp check && vp run typecheck && vp run test && node scripts/port-tests.ts && vp run tear && vp run port verify",
     "fmt": "vp fmt",
     "lint": "vp lint",
     "test": "vp run -r --cache test",
+    "test:port": "UNBLOCK_PORT_TESTS=1 vp test run",
     "tear": "tear test packages/kernel/test/Devices.tear.ts --runs 300 --schedule random && tear test packages/kernel/test/Links.tear.ts --runs 300 --schedule random && tear test packages/orchestration/test/ThreadMoves.tear.ts --runs 300 --schedule random",
     "typecheck": "vp run -r --cache typecheck",
     "un": "UNBLOCK_HOME=${UNBLOCK_HOME:-$PWD/.scratch/home} node apps/cli/src/main.ts",

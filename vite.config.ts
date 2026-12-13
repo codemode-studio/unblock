@@ -27,18 +27,28 @@ const IGNORED = [
 
 interface PortManifest {
   files: { local: string }[];
+  portOnly?: string[];
 }
 
-const PORTED = fs.globSync("packages/*/port.json", { cwd: import.meta.dirname }).flatMap((file) => {
+const MANIFESTS = fs.globSync("packages/*/port.json", { cwd: import.meta.dirname }).map((file) => {
   const manifest: PortManifest = JSON.parse(
     fs.readFileSync(path.join(import.meta.dirname, file), "utf8"),
   );
-  return manifest.files.map((entry) => path.posix.join(path.posix.dirname(file), entry.local));
+  return { dir: path.posix.dirname(file), manifest };
 });
+
+const PORTED = MANIFESTS.flatMap(({ dir, manifest }) =>
+  manifest.files.map((entry) => path.posix.join(dir, entry.local)),
+);
+
+const PORT_ONLY = MANIFESTS.flatMap(({ dir, manifest }) =>
+  (manifest.portOnly ?? []).map((local) => path.join(import.meta.dirname, dir, local)),
+);
+const PORT_TESTS = process.env.UNBLOCK_PORT_TESTS === "1";
 
 export default defineConfig({
   fmt: {
-    ignorePatterns: [...IGNORED, ...PORTED],
+    ignorePatterns: [...IGNORED, ...PORTED, "packages/*/port.json"],
     sortPackageJson: {},
   },
   lint: {
@@ -195,8 +205,15 @@ export default defineConfig({
       path.join(import.meta.dirname, "apps/cli/test/loopbackOnly.ts"),
       path.join(import.meta.dirname, "scripts/fakeAcpCheck.ts"),
     ],
-    include: ["**/*.{test,spec,story}.?(c|m)[jt]s?(x)"],
-    exclude: ["**/node_modules/**", "**/dist/**", "refs/**", ".claude/**", ".scratch/**"],
+    include: PORT_TESTS ? PORT_ONLY : ["**/*.{test,spec,story}.?(c|m)[jt]s?(x)"],
+    exclude: [
+      "**/node_modules/**",
+      "**/dist/**",
+      "refs/**",
+      ".claude/**",
+      ".scratch/**",
+      ...(PORT_TESTS ? [] : PORT_ONLY),
+    ],
     retry: 0,
     // Ported tests run real git and SQLite; upstream gives them two minutes under parallel load.
     testTimeout: 120_000,
