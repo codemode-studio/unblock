@@ -295,6 +295,17 @@ pub fn spec() -> AppSpec<Window> {
         }
         changed
     });
+    spec.on_key = Some(|s, event, tx| {
+        if tx.key_repeat() {
+            return false;
+        }
+        let found = s.rows.shortcut(event).or_else(|| s.shell.shortcut(event));
+        let Some((press, index)) = found else {
+            return false;
+        };
+        press.run(s, tx, vec![("index", Data::Number(index as f64))]);
+        true
+    });
     spec.setup = Some(|s, w| {
         s.shell.script.set_waker(w.clone());
         s.rows.script.set_waker(w);
@@ -326,6 +337,7 @@ mod tests {
         let spec = spec();
         let mut rt = Runtime::new(window, spec.view, spec.size, Env::new(true, 1.));
         rt.poll = spec.poll;
+        rt.on_key = spec.on_key;
         rt.frame(0.);
         rt
     }
@@ -1529,6 +1541,59 @@ mod tests {
             .find(|e| e.key.as_deref() == Some("access"))
             .and_then(|e| e.label);
         assert_eq!(access.as_deref(), Some("Access: Full access"));
+    }
+
+    #[test]
+    fn presets_follow_their_shortcuts_through_a_reorder_and_carry_their_mode() {
+        let mut rt = gallery();
+        rt.click("thread-003");
+        rt.frame(0.5);
+        let model = |rt: &Runtime<Window>| {
+            rt.elements()
+                .into_iter()
+                .find(|e| e.key.as_deref() == Some("model") && !e.exiting)
+                .and_then(|e| e.label)
+                .unwrap_or_default()
+        };
+        let chord = |rt: &mut Runtime<Window>, c: char| {
+            let event = rune::KeyEvent {
+                key: rune::Key::Command(c),
+                mods: rune::Mods {
+                    ctrl: true,
+                    ..Default::default()
+                },
+            };
+            rt.key(event.clone());
+            rt.key_up(event);
+            rt.frame(0.3);
+        };
+        chord(&mut rt, '2');
+        assert_eq!(model(&rt), "Model: Fable 5.2, Max · Ultracode");
+        rt.click("model");
+        rt.frame(0.3);
+        rt.click("presets-edit");
+        rt.frame(0.3);
+        let (x, y) = rt.find("preset-1-grip").unwrap();
+        rt.pointer_down(x, y);
+        for step in 1..=8 {
+            rt.pointer_move(x, y + step as f32 * 10.);
+            rt.frame(0.016);
+        }
+        rt.pointer_up(x, y + 80.);
+        rt.frame(0.3);
+        rt.click("presets-done");
+        rt.frame(0.3);
+        chord(&mut rt, '1');
+        assert_eq!(model(&rt), "Model: Fable 5.2, Max · Ultracode", "the dragged preset moved down");
+        chord(&mut rt, '3');
+        assert_eq!(model(&rt), "Model: Opus 5.5, High", "and keeps its own options");
+        assert!(rt.find("model-menu").is_some(), "Done goes back to the picker");
+        rt.click("mode");
+        rt.frame(0.3);
+        rt.click("mode-menu-fast");
+        rt.frame(0.3);
+        assert_eq!(model(&rt), "Model: Opus 5.5, High · Fast");
+        assert!(rt.find("mode-menu").is_none());
     }
 
     #[test]

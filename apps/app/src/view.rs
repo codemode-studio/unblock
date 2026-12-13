@@ -14,6 +14,7 @@ use std::{
 pub struct View {
     pub script: Script,
     pub(crate) motion: Rc<Motion>,
+    shortcuts: Shortcuts,
     drawings: RefCell<HashMap<String, Drawing>>,
     generation: Cell<u64>,
 }
@@ -531,6 +532,88 @@ fn hide_on_hover() -> HostNode {
     })
 }
 
+struct Shortcut {
+    keys: Vec<char>,
+    press: Press,
+    mounted: Weak<()>,
+}
+
+type Shortcuts = Rc<RefCell<Vec<Shortcut>>>;
+
+fn shortcuts(registry: Shortcuts) -> HostNode {
+    HostNode::new("shortcuts", move |args| {
+        let [child]: [El; 1] = std::mem::take(&mut args.children)
+            .try_into()
+            .map_err(|_| "Expected one child")?;
+        let Some(press) = args.press_later("onPress") else {
+            return Ok(child);
+        };
+        let keys = match args.data("keys") {
+            Some(Data::List(keys)) => keys
+                .iter()
+                .map(|key| match key {
+                    Data::String(key) => key
+                        .strip_prefix("mod+")
+                        .and_then(|rest| rest.chars().next().filter(|_| rest.chars().count() == 1))
+                        .ok_or_else(|| format!("Invalid shortcut {key}")),
+                    _ => Err("Invalid shortcut".to_owned()),
+                })
+                .collect::<Result<Vec<_>, _>>()?,
+            _ => return Err("Missing keys".into()),
+        };
+        let mounted = Arc::new(());
+        let mut registry = registry.borrow_mut();
+        registry.retain(|s| s.mounted.strong_count() > 0 && s.keys != keys);
+        registry.push(Shortcut {
+            keys,
+            press,
+            mounted: Arc::downgrade(&mounted),
+        });
+        Ok(child.data(mounted))
+    })
+    .props(|p| matches!(p, "keys" | "onPress"))
+}
+
+fn drag_handle() -> HostNode {
+    HostNode::new("dragHandle", |args| {
+        let [child]: [El; 1] = std::mem::take(&mut args.children)
+            .try_into()
+            .map_err(|_| "Expected one child")?;
+        let pitch = args
+            .number("pitch")
+            .filter(|p| p.is_finite() && *p > 0.)
+            .ok_or("Missing pitch")? as f32;
+        let Some(on_move) = args.press_later("onMove") else {
+            return Ok(child);
+        };
+        let by_key = on_move.clone();
+        Ok(child
+            .on_drag(move |window: &mut Window, drag: &mut rune::Drag, tx| {
+                let applied = drag.data;
+                let target = match drag.phase {
+                    rune::Phase::Down => return tx.live_only(),
+                    rune::Phase::Up if drag.cancelled() => 0.,
+                    _ => (drag.dy / pitch).round(),
+                };
+                if target == applied {
+                    return tx.live_only();
+                }
+                drag.data = target;
+                on_move.run(window, tx, vec![("by", Data::Number(f64::from(target - applied)))]);
+            })
+            .on_key(move |window: &mut Window, event, tx| {
+                let by = match event.key {
+                    rune::Key::Up if event.mods.alt => -1.,
+                    rune::Key::Down if event.mods.alt => 1.,
+                    _ => return false,
+                };
+                by_key.run(window, tx, vec![("by", Data::Number(by))]);
+                true
+            }))
+    })
+    .props(|p| matches!(p, "pitch" | "onMove"))
+}
+
 #[derive(Default)]
 struct TextField {
     region: rune::RetainedRegion,
@@ -718,6 +801,7 @@ impl View {
         let animations = Rc::new(Motion::default());
         let state = animations.clone();
         let fields = TextFields::default();
+        let keys = Shortcuts::default();
         let mut options = ScriptOptions::new()
             .setup(move |host| {
                 state.lists.borrow_mut().clear();
@@ -766,6 +850,8 @@ impl View {
             .node(hide_on_hover())
             .node(text_field(fields.clone()))
             .node(submit_field(fields))
+            .node(shortcuts(keys.clone()))
+            .node(drag_handle())
             .node(icons::node());
         if let Some(node) = slot {
             options = options.node(node);
@@ -781,10 +867,26 @@ impl View {
             );
         Self {
             motion: animations,
+            shortcuts: keys,
             script: Script::with_options(name, sources, options),
             drawings: RefCell::default(),
             generation: Cell::default(),
         }
+    }
+
+    pub(crate) fn shortcut(&self, event: &rune::KeyEvent) -> Option<(Press, usize)> {
+        if event.mods.shift || event.mods.alt {
+            return None;
+        }
+        self.shortcuts
+            .borrow()
+            .iter()
+            .rev()
+            .filter(|s| s.mounted.strong_count() > 0)
+            .find_map(|s| {
+                let index = s.keys.iter().position(|c| event.is_command(*c))?;
+                Some((s.press.clone(), index))
+            })
     }
 
     pub fn begin_frame(&self) {

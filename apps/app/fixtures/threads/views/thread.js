@@ -424,6 +424,7 @@ function composer(thread, detail, providers) {
       ]),
     ]),
     picked.overlay,
+    picked.floating,
   ]);
 }
 

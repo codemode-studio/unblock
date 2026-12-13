@@ -119,6 +119,8 @@ function menuItem({
   key,
   symbol,
   title,
+  detail,
+  leading,
   trailing,
   danger,
   warning,
@@ -136,32 +138,47 @@ function menuItem({
       label: title,
       ...action(disabled ? undefined : (onPress ?? (() => {}))),
       w: "full",
-      h: height,
+      ...(detail ? { py: 7 } : { h: height }),
       shrink: false,
       px: 10,
       gap: 10,
-      align: "center",
+      align: detail ? "start" : "center",
       radius: radius.md,
       hover: disabled ? undefined : "surface-hover",
     },
     [
-      marked === undefined
-        ? null
-        : ui.box({
-            w: 6,
-            h: 6,
-            radius: 3,
-            shrink: false,
-            fill: marked ? "text-strong" : undefined,
+      ...[
+        marked === undefined
+          ? null
+          : ui.box({
+              w: 6,
+              h: 6,
+              radius: 3,
+              shrink: false,
+              fill: marked ? "text-strong" : undefined,
+            }),
+        leading ??
+          (symbol
+            ? icon(
+                symbol,
+                tone ?? (marked ? "text-strong" : disabled ? "text-weaker" : "text-weak"),
+                15,
+              )
+            : null),
+      ].map((glyph) =>
+        detail && glyph ? ui.row({ h: 16, center: true, shrink: false }, [glyph]) : glyph,
+      ),
+      detail
+        ? ui.col({ grow: 1, minW: 0, gap: 2 }, [
+            label(title, "control", { truncate: true, color: ink, weight: marked ? 500 : 400 }),
+            label(detail, "meta", { truncate: true }),
+          ])
+        : label(title, "control", {
+            grow: 1,
+            truncate: true,
+            color: ink,
+            weight: marked ? 500 : 400,
           }),
-      symbol
-        ? icon(
-            symbol,
-            tone ?? (marked ? "text-strong" : disabled ? "text-weaker" : "text-weak"),
-            15,
-          )
-        : null,
-      label(title, "control", { grow: 1, truncate: true, color: ink, weight: marked ? 500 : 400 }),
       ...(trailing ?? []),
     ],
   );
@@ -521,6 +538,8 @@ module.exports = {
   menuItem,
   menuDivider,
   submitField: ui.submitField,
+  shortcuts: ui.shortcuts,
+  dragHandle: ui.dragHandle,
   col: ui.col,
   box: ui.box,
   slot: ui.slot,

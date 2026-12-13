@@ -7,8 +7,11 @@ static ICONS: &[Icon] = &[
     Icon::svg("check", include_str!("../icons/check.svg")),
     Icon::svg("full-access", include_str!("../icons/full-access.svg")),
     Icon::svg("mode", include_str!("../icons/mode.svg")),
-    Icon::svg("star", include_str!("../icons/star.svg")),
-    Icon::svg("starred", include_str!("../icons/starred.svg")),
+    Icon::svg("preset", include_str!("../icons/preset.svg")),
+    Icon::svg("fast", include_str!("../icons/fast.svg")),
+    Icon::svg("ultrafast", include_str!("../icons/ultrafast.svg")),
+    Icon::svg("ultracode", include_str!("../icons/ultracode.svg")),
+    Icon::svg("grip", include_str!("../icons/grip.svg")),
     Icon::svg("codex", include_str!("../../../assets/providers/codex.svg")),
     Icon::svg(
         "grokBuild",
