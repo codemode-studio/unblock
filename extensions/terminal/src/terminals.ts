@@ -148,6 +148,9 @@ const launch = (shell: string) => {
     : { program: shell, args: [], env: { [SOCKET_DIR_ENV]: own } };
 };
 
+// The daemon reads a terminal's foreground process from /proc, so only on Linux.
+const DAEMON_KNOWS_FOREGROUND = process.platform === "linux";
+
 const shellOf = (process: Daemon.ProcessInfo) => NodePath.basename(process.command.at(-1) ?? "");
 
 const fail = (reason: string) => Effect.fail(new Command.Failure({ reason }));
@@ -636,7 +639,8 @@ export const make = (options: { readonly data: string; readonly shell: Effect.Ef
             let foreground = attached.process.pty?.foreground_process ?? null;
             let printed = attached.replay_base64 !== "";
             let held = false;
-            const ready = () => !openedHere || (foreground === shell && printed);
+            const ready = () =>
+              !openedHere || (printed && (!DAEMON_KNOWS_FOREGROUND || foreground === shell));
             const type = Effect.gen(function* () {
               if (foreground && foreground !== shell) {
                 return yield* fail(
