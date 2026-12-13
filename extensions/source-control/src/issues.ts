@@ -1,0 +1,364 @@
+import type { Caller } from "@unblock/contracts/caller";
+import {
+  IssueInvolvement,
+  IssueListSort,
+  IssueListState,
+  IssueState,
+  TrimmedNonEmptyString,
+} from "@unblock/orchestration-contracts";
+import type {
+  IssueTrackerApi,
+  IssueTrackerError,
+  TrackerIssueSummary,
+} from "@unblock/source-control-core/server/IssueTracker";
+import * as ThreadIssues from "@unblock/extension-threads/issues";
+import { Command, ExtensionPoint } from "@unblock/sdk";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+
+import type * as Provider from "./provider.ts";
+
+const Folder = TrimmedNonEmptyString.annotate({
+  description: "An absolute path: a project folder, a thread's worktree, or a folder inside one.",
+});
+const IssueName = TrimmedNonEmptyString.check(Schema.isMaxLength(2_048)).annotate({
+  description: "The issue's key, such as 12, or its URL.",
+});
+const Text = Schema.String.check(Schema.isPattern(/\S/), Schema.isMaxLength(65_536));
+const agents = ["palette", "cli", "agent"] as const;
+
+const Identity = {
+  tracker: Schema.String,
+  host: Schema.String,
+  scope: Schema.String,
+  key: Schema.String,
+};
+
+const Entry = Schema.Struct({
+  ...Identity,
+  displayKey: Schema.String,
+  title: Schema.String,
+  url: Schema.String,
+  state: IssueState,
+  author: Schema.NullOr(Schema.String),
+  assignees: Schema.Array(Schema.String),
+  labels: Schema.Array(Schema.String),
+  updatedAt: Schema.String,
+  commentCount: Schema.Int,
+});
+type Entry = typeof Entry.Type;
+
+const Detail = Schema.Struct({
+  ...Entry.fields,
+  states: Schema.Array(IssueState),
+  createdAt: Schema.String,
+  closedAt: Schema.NullOr(Schema.String),
+  body: Schema.String,
+  comments: Schema.Array(
+    Schema.Struct({
+      id: Schema.String,
+      author: Schema.NullOr(Schema.String),
+      body: Schema.String,
+      createdAt: Schema.String,
+    }),
+  ),
+  commentsTruncated: Schema.Boolean,
+  linkedPullRequests: Schema.Array(
+    Schema.Struct({
+      url: Schema.String,
+      title: Schema.String,
+      state: Schema.String,
+      closesIssue: Schema.Boolean,
+    }),
+  ),
+});
+
+const Written = Schema.Struct(Identity);
+
+const List = Command.make("source-control.issues", {
+  title: "List issues",
+  description:
+    "The issues of folder's repository, recently updated first; query searches them. Page with cursor.",
+  access: "read",
+  expose: agents,
+  input: Schema.Struct({
+    folder: Folder,
+    state: Schema.optional(IssueListState),
+    query: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(200))),
+    labels: Schema.optional(
+      Schema.Array(TrimmedNonEmptyString.check(Schema.isMaxLength(200))).check(
+        Schema.isMaxLength(20),
+      ),
+    ),
+    assignee: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(320))),
+    involvement: Schema.optional(IssueInvolvement),
+    sort: Schema.optional(IssueListSort),
+    limit: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 }))),
+    cursor: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(4_096))),
+  }),
+  output: Schema.Struct({ issues: Schema.Array(Entry), nextCursor: Schema.NullOr(Schema.String) }),
+});
+
+const Read = Command.make("source-control.issue", {
+  title: "Read an issue",
+  description:
+    "An issue of folder's repository with its body, recent comments, linked pull requests and the states it can move to.",
+  access: "read",
+  expose: agents,
+  input: Schema.Struct({ folder: Folder, issue: IssueName }),
+  output: Detail,
+});
+
+const Create = Command.make("source-control.createIssue", {
+  title: "Open an issue",
+  description: "Opens an issue in folder's repository.",
+  access: "destructive",
+  expose: agents,
+  input: Schema.Struct({
+    folder: Folder,
+    title: TrimmedNonEmptyString.check(Schema.isMaxLength(1_024)),
+    body: Schema.optional(Schema.String.check(Schema.isMaxLength(65_536))),
+    labels: Schema.optional(Schema.Array(TrimmedNonEmptyString).check(Schema.isMaxLength(50))),
+    assignees: Schema.optional(Schema.Array(TrimmedNonEmptyString).check(Schema.isMaxLength(25))),
+  }),
+  output: Schema.Struct({ ...Identity, displayKey: Schema.String, url: Schema.String }),
+});
+
+const Comment = Command.make("source-control.commentIssue", {
+  title: "Comment on an issue",
+  description: "Posts a comment on an issue of folder's repository.",
+  access: "destructive",
+  expose: agents,
+  input: Schema.Struct({ folder: Folder, issue: IssueName, body: Text }),
+  output: Written,
+});
+
+const SetState = Command.make("source-control.setIssueState", {
+  title: "Close or reopen an issue",
+  description:
+    "Moves an issue of folder's repository to one of its states, by name from source-control.issue's states.",
+  access: "destructive",
+  expose: agents,
+  input: Schema.Struct({ folder: Folder, issue: IssueName, state: TrimmedNonEmptyString }),
+  output: Written,
+});
+
+/** A repository as the source-control commands resolve it for a folder. */
+export interface Repository {
+  readonly root: string;
+  readonly host: string;
+  readonly repository: string;
+  readonly provider: { readonly implementation: Pick<Provider.Implementation, "issueUrl"> };
+  readonly issues: IssueTrackerApi | undefined;
+}
+
+const explain = (error: IssueTrackerError) =>
+  new Command.Failure({ reason: error.detail.trim() || error.message });
+
+const actorName = (actor: { readonly login: string } | null) => actor?.login ?? null;
+
+const trackerOf = (repository: Repository) =>
+  repository.issues === undefined
+    ? Effect.fail(
+        new Command.Failure({
+          reason: `Unblock reaches no issue tracker on ${repository.host}.`,
+        }),
+      )
+    : Effect.succeed(repository.issues);
+
+const isUrl = (issue: string) => /^[a-z][a-z0-9+.-]*:\/\//i.test(issue);
+
+const issueUrl = (repository: Repository, issue: string) =>
+  repository.provider.implementation.issueUrl?.(issue) ?? Effect.succeed(null);
+
+/**
+ * Where `issue` lives in the folder's repository: a key there, or a URL into it. An issue
+ * elsewhere is refused, so a command reads exactly the repositories Git commands could.
+ */
+const locate = Effect.fnUntraced(function* (repository: Repository, issue: string) {
+  const where = { cwd: repository.root, host: repository.host, scope: repository.repository };
+  if (!isUrl(issue)) return { ...where, key: issue.replace(/^#/, "") };
+  const parsed = yield* issueUrl(repository, issue);
+  return parsed !== null &&
+    parsed.host === repository.host &&
+    parsed.scope.toLowerCase() === repository.repository.toLowerCase()
+    ? { ...where, key: parsed.key }
+    : yield* new Command.Failure({
+        reason: `${issue} is not an issue of ${repository.repository}, the repository at ${repository.root}. Name it from a checkout of its own repository.`,
+      });
+});
+
+const unable = (tracker: IssueTrackerApi, what: string) =>
+  new Command.Failure({ reason: `The ${tracker.kind} tracker cannot ${what}.` });
+
+const entryOf = (
+  tracker: IssueTrackerApi,
+  where: { readonly host: string; readonly scope: string },
+  issue: TrackerIssueSummary,
+): Entry => ({
+  tracker: tracker.kind,
+  host: where.host,
+  scope: where.scope,
+  key: issue.key,
+  displayKey: issue.displayKey,
+  title: issue.title,
+  url: issue.url,
+  state: issue.state,
+  author: actorName(issue.author),
+  assignees: issue.assignees.map((each) => each.login),
+  labels: issue.labels.map((each) => each.name),
+  updatedAt: issue.updatedAt,
+  commentCount: issue.commentCount,
+});
+
+export const register = Effect.fnUntraced(function* (resolve: {
+  /** The folder's repository, when `caller` may read it. */
+  readonly at: (folder: string, caller: Caller) => Effect.Effect<Repository, Command.Failure>;
+  /** The repository a thread works in, without a caller: the thread already reaches it. */
+  readonly forThread: (folder: string) => Effect.Effect<Repository, Command.Failure>;
+}) {
+  const open = Effect.fnUntraced(function* (folder: string, caller: Caller) {
+    const repository = yield* resolve.at(folder, caller);
+    return { repository, tracker: yield* trackerOf(repository) };
+  });
+
+  yield* Command.handle(
+    List,
+    ({ folder, state, query, labels, assignee, involvement, sort, limit, cursor }, caller) =>
+      Effect.gen(function* () {
+        const { repository, tracker } = yield* open(folder, caller);
+        const where = { cwd: repository.root, host: repository.host, scope: repository.repository };
+        const filter =
+          involvement === undefined || involvement === "all"
+            ? { involvement: "all" as const }
+            : {
+                involvement,
+                viewer: yield* tracker
+                  .getViewer({ cwd: repository.root, host: repository.host })
+                  .pipe(Effect.mapError(explain)),
+              };
+        const page = yield* tracker
+          .listIssues({
+            ...where,
+            ...filter,
+            state: state ?? "open",
+            limit: limit ?? 30,
+            sort: sort ?? "updated",
+            ...(query === undefined ? {} : { query }),
+            ...(labels === undefined ? {} : { labels }),
+            ...(assignee === undefined ? {} : { assignee }),
+            ...(cursor === undefined ? {} : { cursor }),
+          })
+          .pipe(Effect.mapError(explain));
+        return {
+          issues: page.items.map((issue) => entryOf(tracker, where, issue)),
+          nextCursor: page.nextCursor,
+        };
+      }),
+  );
+
+  yield* Command.handle(Read, ({ folder, issue }, caller) =>
+    Effect.gen(function* () {
+      const { repository, tracker } = yield* open(folder, caller);
+      const target = yield* locate(repository, issue);
+      const detail = yield* tracker.getIssue(target).pipe(Effect.mapError(explain));
+      return {
+        ...entryOf(tracker, target, detail),
+        states: detail.states,
+        createdAt: detail.createdAt,
+        closedAt: detail.closedAt,
+        body: detail.body,
+        comments: detail.comments.map((comment) => ({
+          id: comment.id,
+          author: actorName(comment.author),
+          body: comment.body,
+          createdAt: comment.createdAt,
+        })),
+        commentsTruncated: detail.commentsCursor !== null || detail.commentsUnavailable === true,
+        linkedPullRequests: detail.linkedPullRequests.map((pullRequest) => ({
+          url: pullRequest.url,
+          title: pullRequest.title,
+          state: pullRequest.state,
+          closesIssue: pullRequest.closesIssue,
+        })),
+      };
+    }),
+  );
+
+  yield* Command.handle(Create, ({ folder, title, body, labels, assignees }, caller) =>
+    Effect.gen(function* () {
+      const { repository, tracker } = yield* open(folder, caller);
+      const create = tracker.capabilities.create ? tracker.create : undefined;
+      if (create === undefined) return yield* unable(tracker, "open issues");
+      const scope = repository.repository;
+      const created = yield* create({
+        cwd: repository.root,
+        host: repository.host,
+        scope,
+        title,
+        body: body ?? "",
+        labels: labels ?? [],
+        assignees: assignees ?? [],
+      }).pipe(Effect.mapError(explain));
+      return {
+        tracker: tracker.kind,
+        host: repository.host,
+        scope,
+        key: created.key,
+        displayKey: created.displayKey,
+        url: created.url,
+      };
+    }),
+  );
+
+  yield* Command.handle(Comment, ({ folder, issue, body }, caller) =>
+    Effect.gen(function* () {
+      const { repository, tracker } = yield* open(folder, caller);
+      const comment = tracker.capabilities.comment ? tracker.comment : undefined;
+      if (comment === undefined) return yield* unable(tracker, "take comments");
+      const target = yield* locate(repository, issue);
+      yield* comment({ ...target, body }).pipe(Effect.mapError(explain));
+      return { tracker: tracker.kind, host: target.host, scope: target.scope, key: target.key };
+    }),
+  );
+
+  yield* Command.handle(SetState, ({ folder, issue, state }, caller) =>
+    Effect.gen(function* () {
+      const { repository, tracker } = yield* open(folder, caller);
+      const setState = tracker.setState;
+      if (setState === undefined) return yield* unable(tracker, "change an issue's state");
+      const target = yield* locate(repository, issue);
+      yield* setState({ ...target, state }).pipe(Effect.mapError(explain));
+      return { tracker: tracker.kind, host: target.host, scope: target.scope, key: target.key };
+    }),
+  );
+
+  yield* ExtensionPoint.contribute(ThreadIssues.point, {
+    descriptor: { title: "Code host issues" },
+    implementation: {
+      name: ({ folder, issue }) =>
+        Effect.gen(function* () {
+          const repository = yield* resolve.forThread(folder);
+          if (isUrl(issue) && (yield* issueUrl(repository, issue)) === null) return null;
+          const tracker = yield* trackerOf(repository);
+          const target = yield* locate(repository, issue);
+          const named = yield* (
+            tracker.getIssueLink === undefined
+              ? tracker.getIssue(target)
+              : tracker.getIssueLink(target)
+          ).pipe(Effect.mapError(explain));
+          return {
+            tracker: tracker.kind,
+            host: target.host,
+            scope: target.scope,
+            key: target.key,
+            url: named.url,
+            displayKey: named.displayKey,
+            title: named.title,
+          };
+        }).pipe(
+          Effect.mapError((refused) => new ThreadIssues.Unavailable({ reason: refused.reason })),
+        ),
+    },
+  });
+});

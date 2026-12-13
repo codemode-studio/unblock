@@ -7,6 +7,7 @@ import * as SourceControlHost from "@unblock/source-control-core/server/SourceCo
 import * as SourceControlRateLimit from "@unblock/source-control-core/server/SourceControlRateLimit";
 import * as GitHubAppAccess from "@unblock/source-control-github/server/GitHubAppAccess";
 import * as GitHubAppSignIn from "@unblock/source-control-github/server/GitHubAppSignIn";
+import * as GitHubIssueTracker from "@unblock/source-control-github/server/GitHubIssueTracker";
 import * as GitHubCredentials from "@unblock/source-control-github/server/GitHubCredentials";
 import * as GitHubPullRequestApi from "@unblock/source-control-github/server/GitHubPullRequestApi";
 import * as GitHubPullRequestProvider from "@unblock/source-control-github/server/GitHubPullRequestProvider";
@@ -135,5 +136,6 @@ export const connect = (account: Provider.Account, apiUrl: string) =>
     return yield* Effect.all({
       sourceControl: GitHubSourceControlProvider.make,
       pullRequests: GitHubPullRequestProvider.make,
+      issues: GitHubIssueTracker.make,
     }).pipe(Effect.provide(context), Effect.provideService(HostProcess.Environment, {}));
   });

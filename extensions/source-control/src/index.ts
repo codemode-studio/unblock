@@ -44,6 +44,7 @@ import * as EffectStream from "effect/Stream";
 import * as Accounts from "./accounts.ts";
 import * as AgentDeadline from "./agent-deadline.ts";
 import * as Follower from "./follower.ts";
+import * as Issues from "./issues.ts";
 import * as Provider from "./provider.ts";
 import * as PullRequestReads from "./pull-request-reads.ts";
 import { Detail, detailOf, Entry, entryOf } from "./schemas.ts";
@@ -653,6 +654,7 @@ export default Extension.make({
           [identity.owner, identity.name].filter((part) => part !== undefined).join("/"),
         account,
         connection,
+        issues: connection.issues,
         ...(context === undefined ? {} : { context }),
       };
     });
@@ -857,6 +859,16 @@ export default Extension.make({
           }).pipe(Effect.provideService(Registry, registry), Effect.mapError(unavailable)),
         changes: EffectStream.fromPubSub(changes),
       },
+    });
+
+    yield* Issues.register({
+      at: (folder, caller) =>
+        repositoryAt(folder, caller).pipe(Effect.provideService(Registry, registry)),
+      forThread: (folder) =>
+        identityAt(folder).pipe(
+          Effect.flatMap(repositoryOf),
+          Effect.provideService(Registry, registry),
+        ),
     });
 
     yield* Command.handle(Hosts, () =>

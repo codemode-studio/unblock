@@ -81,6 +81,13 @@ export default Extension.make({
                 const value = Redacted.value(token);
                 return { GH_TOKEN: value, GITHUB_TOKEN: value };
               }),
+        issueUrl: (url) =>
+          Effect.promise(() => import("@unblock/source-control-github/shared/definition")).pipe(
+            Effect.map(({ definition }) => {
+              const parsed = URL.parse(url);
+              return parsed === null ? null : (definition.parseIssueUrl?.(parsed, false) ?? null);
+            }),
+          ),
         connect: (account) =>
           Effect.gen(function* () {
             const { connect } = yield* Effect.promise(() => import("./connection.ts"));

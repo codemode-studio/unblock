@@ -7,6 +7,7 @@
     "@unblock/extension-threads/provider",
     "@unblock/extension-threads/environment",
     "@unblock/extension-threads/pull-requests",
+    "@unblock/extension-threads/issues",
     "@unblock/extension-threads/workspaces",
     "@unblock/orchestration-contracts",
     "@unblock/provider-core",

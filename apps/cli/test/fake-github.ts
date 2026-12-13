@@ -2,7 +2,7 @@ import * as NodeHttp from "node:http";
 
 /**
  * A stand-in for GitHub's API on 127.0.0.1: the REST endpoints and the
- * GraphQL fields Unblock's pull request commands read, answered from the
+ * GraphQL fields Unblock's pull request and issue commands read, answered from the
  * repositories a test puts in it. GraphQL is evaluated over that data, so a
  * query batched under aliases or spread over fragments gets the answer GitHub
  * would give; a field the data lacks reads as null.
@@ -52,11 +52,34 @@ export interface FakePull {
   threads: Array<FakeThread>;
 }
 
+export interface FakeIssueComment {
+  readonly id: string;
+  readonly author: string;
+  readonly body: string;
+  readonly createdAt: string;
+}
+
+export interface FakeIssue {
+  readonly number: number;
+  title: string;
+  body: string;
+  state: "OPEN" | "CLOSED";
+  stateReason: "COMPLETED" | "NOT_PLANNED" | "DUPLICATE" | "REOPENED" | null;
+  readonly author: string;
+  labels: Array<string>;
+  assignees: Array<string>;
+  comments: Array<FakeIssueComment>;
+  readonly createdAt: string;
+  updatedAt: string;
+  closedAt: string | null;
+}
+
 export interface FakeRepository {
   readonly owner: string;
   readonly name: string;
   readonly defaultBranch: string;
   readonly pulls: Array<FakePull>;
+  readonly issues: Array<FakeIssue>;
   /** The only logins that can see a private repository; everyone else gets it as missing. */
   readonly members?: ReadonlyArray<string>;
 }
@@ -368,6 +391,25 @@ const connection = <A>(nodes: ReadonlyArray<A>) => ({
   pageInfo: { hasNextPage: false, endCursor: null },
 });
 
+const page = <A>(nodes: ReadonlyArray<A>, args: Record<string, unknown>) => {
+  const start = typeof args.after === "string" ? Number(args.after) : 0;
+  const first = typeof args.first === "number" ? args.first : 100;
+  const end = start + first;
+  return {
+    nodes: nodes.slice(start, end),
+    totalCount: nodes.length,
+    pageInfo: {
+      hasNextPage: end < nodes.length,
+      endCursor: end < nodes.length ? String(end) : null,
+      hasPreviousPage: false,
+      startCursor: null,
+    },
+  };
+};
+
+/** A search term's value, without the quotes GitHub's search syntax may put around it. */
+const unquote = (value: string) => (value.startsWith('"') ? String(JSON.parse(value)) : value);
+
 const user = (login: string) => ({
   __typename: "User",
   login,
@@ -544,6 +586,90 @@ export const makeFakeGitHub = async () => {
     ),
   });
 
+  const issueUrl = (repository: FakeRepository, issue: FakeIssue) =>
+    `https://github.com/${repository.owner}/${repository.name}/issues/${issue.number}`;
+
+  const issueNode = (repository: FakeRepository, issue: FakeIssue) => ({
+    __typename: "Issue",
+    id: `I_${repository.name}_${issue.number}`,
+    number: issue.number,
+    title: issue.title,
+    url: issueUrl(repository, issue),
+    state: issue.state,
+    stateReason: issue.stateReason,
+    createdAt: issue.createdAt,
+    updatedAt: issue.updatedAt,
+    closedAt: issue.closedAt,
+    author: user(issue.author),
+    body: issue.body,
+    viewerCanUpdate: true,
+    viewerCanClose: true,
+    viewerCanReopen: true,
+    viewerCanSetStatus: false,
+    status: null,
+    reactionGroups: noReactions,
+    assignees: (args: Node) => page(issue.assignees.map(user), args),
+    labels: (args: Node) =>
+      page(
+        issue.labels.map((name) => ({ __typename: "Label", name, color: "ededed" })),
+        args,
+      ),
+    comments: (args: Node) =>
+      page(
+        issue.comments.map((comment) => ({
+          __typename: "IssueComment",
+          id: comment.id,
+          author: user(comment.author),
+          body: comment.body,
+          createdAt: comment.createdAt,
+          url: `${issueUrl(repository, issue)}#issuecomment-${comment.id}`,
+          reactionGroups: noReactions,
+        })),
+        args,
+      ),
+    closedByPullRequestsReferences: connection([]),
+    timelineItems: connection([]),
+  });
+
+  /** GitHub's issue search over one repository: states, involvement, labels and quoted words. */
+  const searchIssues = (viewer: string, terms: ReadonlyArray<string>, args: Node) => {
+    const [owner, name] = (terms.find((term) => term.startsWith("repo:")) ?? "repo:")
+      .slice(5)
+      .split("/");
+    const repository = repositoryOf(owner, name, viewer);
+    if (repository === undefined) {
+      throw new Error(
+        "The listed users and repositories cannot be searched either because the resources do not exist or you do not have permission to view them.",
+      );
+    }
+    const qualifier = (prefix: string) =>
+      terms
+        .filter((term) => term.startsWith(prefix))
+        .map((term) => unquote(term.slice(prefix.length)));
+    const words = terms.filter((term) => term.startsWith('"')).map(unquote);
+    const issues = repository.issues
+      .filter((issue) =>
+        terms.includes("is:open")
+          ? issue.state === "OPEN"
+          : terms.includes("is:closed")
+            ? issue.state === "CLOSED"
+            : true,
+      )
+      .filter((issue) => qualifier("label:").every((label) => issue.labels.includes(label)))
+      .filter((issue) => qualifier("assignee:").every((login) => issue.assignees.includes(login)))
+      .filter((issue) => qualifier("author:").every((login) => issue.author === login))
+      .filter((issue) =>
+        words.every((word) =>
+          `${issue.title}\n${issue.body}`.toLowerCase().includes(word.toLowerCase()),
+        ),
+      )
+      .toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt) || b.number - a.number);
+    return page(
+      issues.map((issue) => issueNode(repository, issue)),
+      args,
+    );
+  };
+
   /** The pull request a GraphQL node id names, among those `viewer` can see. */
   const pullById = (id: unknown, viewer: string) => {
     for (const repository of repositories.values()) {
@@ -604,8 +730,11 @@ export const makeFakeGitHub = async () => {
     },
   });
 
-  const search = (viewer: string, { q, first }: Node) => {
-    const terms = String(q ?? "").split(/\s+/);
+  const search = (viewer: string, args: Node) => {
+    const { first } = args;
+    const terms: ReadonlyArray<string> =
+      String(args.query ?? args.q ?? "").match(/(?:[^\s"]+|"(?:\\.|[^"\\])*")+/g) ?? [];
+    if (terms.includes("is:issue")) return searchIssues(viewer, terms, args);
     const [owner, name] = (terms.find((term) => term.startsWith("repo:")) ?? "repo:")
       .slice(5)
       .split("/");
@@ -665,6 +794,11 @@ export const makeFakeGitHub = async () => {
         autoMergeAllowed: false,
         viewerPermission: "WRITE",
         defaultBranchRef: { name: repository.defaultBranch },
+        planningStatuses: connection([]),
+        issue: ({ number }: Node) => {
+          const issue = repository.issues.find((each) => each.number === number);
+          return issue === undefined ? null : issueNode(repository, issue);
+        },
         pullRequest: ({ number }: Node) => {
           const pull = repository.pulls.find((each) => each.number === number);
           return pull === undefined ? null : pullNode(repository, pull, viewer);
@@ -742,6 +876,65 @@ export const makeFakeGitHub = async () => {
       return json(response, 201, {
         number: pull.number,
         html_url: `https://github.com/${repository.owner}/${repository.name}/pull/${pull.number}`,
+      });
+    }
+    if (method === "POST" && below === "/issues") {
+      const now = new Date().toISOString();
+      const issue: FakeIssue = {
+        number: nextNumber++,
+        title: String(body.title),
+        body: String(body.body ?? ""),
+        state: "OPEN",
+        stateReason: null,
+        author: viewer,
+        labels: Array.isArray(body.labels) ? body.labels.map(String) : [],
+        assignees: Array.isArray(body.assignees) ? body.assignees.map(String) : [],
+        comments: [],
+        createdAt: now,
+        updatedAt: now,
+        closedAt: null,
+      };
+      repository.issues.push(issue);
+      return json(response, 201, {
+        number: issue.number,
+        html_url: issueUrl(repository, issue),
+      });
+    }
+    const issuePath = /^\/issues\/(\d+)(\/comments)?$/.exec(below);
+    const issue = repository.issues.find((each) => String(each.number) === issuePath?.[1]);
+    if (issuePath !== null && issue === undefined) {
+      return json(response, 404, { message: "Not Found" });
+    }
+    if (method === "POST" && issue !== undefined && issuePath?.[2] !== undefined) {
+      const comment = {
+        id: `IC_${nextNumber++}`,
+        author: viewer,
+        body: String(body.body),
+        createdAt: new Date().toISOString(),
+      };
+      issue.comments.push(comment);
+      issue.updatedAt = comment.createdAt;
+      return json(response, 201, { id: comment.id });
+    }
+    if (method === "PATCH" && issue !== undefined && issuePath?.[2] === undefined) {
+      const now = new Date().toISOString();
+      if (body.state === "closed") {
+        issue.state = "CLOSED";
+        issue.stateReason =
+          typeof body.state_reason === "string"
+            ? (body.state_reason.toUpperCase() as FakeIssue["stateReason"])
+            : "COMPLETED";
+        issue.closedAt = now;
+      } else if (body.state === "open") {
+        issue.state = "OPEN";
+        issue.stateReason = "REOPENED";
+        issue.closedAt = null;
+      }
+      issue.updatedAt = now;
+      return json(response, 200, {
+        number: issue.number,
+        labels: issue.labels.map((name) => ({ name })),
+        assignees: issue.assignees.map((login) => ({ login })),
       });
     }
     if (method === "GET" && below === "/actions/runs") {
@@ -867,6 +1060,7 @@ export const makeFakeGitHub = async () => {
         name,
         defaultBranch,
         pulls: [],
+        issues: [],
         ...(members === undefined ? {} : { members }),
       };
       repositories.set(`${owner}/${name}`.toLowerCase(), repository);
@@ -892,6 +1086,27 @@ export const makeFakeGitHub = async () => {
         ...pull,
       };
       repository.pulls.push(made);
+      return made;
+    },
+    issue: (
+      repository: FakeRepository,
+      issue: Partial<FakeIssue> & Pick<FakeIssue, "title" | "author">,
+    ) => {
+      const now = new Date().toISOString();
+      const made: FakeIssue = {
+        number: nextNumber++,
+        body: "",
+        state: "OPEN",
+        stateReason: null,
+        labels: [],
+        assignees: [],
+        comments: [],
+        createdAt: now,
+        updatedAt: now,
+        closedAt: null,
+        ...issue,
+      };
+      repository.issues.push(made);
       return made;
     },
     close: () =>

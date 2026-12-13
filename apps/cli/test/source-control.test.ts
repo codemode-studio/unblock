@@ -116,16 +116,19 @@ const invoke = (id: string, input: unknown, caller?: Caller) =>
 const refusal = (id: string, input: unknown, caller?: Caller) =>
   Effect.map(Effect.flip(invoke(id, input, caller)), (error) => error.message);
 
-const startKernel = async (name: string) => {
+/** Starts a kernel on a new home, or again on `again`'s home. */
+const startKernel = async (name: string, again?: string) => {
   NodeFS.mkdirSync(SCRATCH, { recursive: true });
-  const home = NodeFS.mkdtempSync(NodePath.join(SCRATCH, `source-control-${name}-`));
-  homes.push(home);
-  install(home, "git-folders");
-  install(home, "scripted");
-  install(home, "agent-variables");
-  signInGh(home, SIGNED_IN);
+  const home = again ?? NodeFS.mkdtempSync(NodePath.join(SCRATCH, `source-control-${name}-`));
+  if (again === undefined) {
+    homes.push(home);
+    install(home, "git-folders");
+    install(home, "scripted");
+    install(home, "agent-variables");
+    signInGh(home, SIGNED_IN);
+  }
   const ssh = NodePath.join(home, "fake-ssh");
-  NodeFS.mkdirSync(ssh);
+  NodeFS.mkdirSync(ssh, { recursive: true });
   NodeFS.writeFileSync(
     NodePath.join(ssh, "ssh"),
     `#!/bin/sh\n[ "$1" = "-G" ] || exit 255\ncase "$2" in *@github.com-personal) echo "hostname github.com" ;; *) echo "hostname \${2#*@}" ;; esac\n`,
@@ -1413,6 +1416,336 @@ export default Extension.make({
     expect(NodeFS.existsSync(NodePath.join(work, "walk.ts"))).toBe(true);
   });
 
+  interface IssueRead {
+    readonly tracker: string;
+    readonly host: string;
+    readonly scope: string;
+    readonly key: string;
+    readonly displayKey: string;
+    readonly title: string;
+    readonly url: string;
+    readonly state: { readonly category: string; readonly name: string };
+    readonly states: ReadonlyArray<{ readonly name: string }>;
+    readonly labels: ReadonlyArray<string>;
+    readonly comments: ReadonlyArray<{ readonly author: string | null; readonly body: string }>;
+  }
+  interface IssueList {
+    readonly issues: ReadonlyArray<{ readonly key: string; readonly title: string }>;
+    readonly nextCursor: string | null;
+  }
+  const titles = (listed: unknown) => (listed as IssueList).issues.map((issue) => issue.title);
+
+  it("lists, searches, reads, opens, comments on, closes and reopens an issue as the repository's account", async () => {
+    const repository = github.repository("donnes-personal", "fsearch");
+    const watcher = github.issue(repository, {
+      title: "Watcher misses renamed folders",
+      body: "A renamed folder keeps its old entries.",
+      author: "donnes-work",
+      labels: ["bug"],
+      comments: [
+        {
+          id: "IC_seed",
+          author: "donnes-work",
+          body: "Seen on Linux too.",
+          createdAt: "2026-12-01T10:00:00Z",
+        },
+      ],
+      updatedAt: "2026-12-01T10:00:00Z",
+    });
+    github.issue(repository, {
+      title: "Index hidden files",
+      author: "donnes-personal",
+      updatedAt: "2026-12-02T10:00:00Z",
+    });
+    github.issue(repository, {
+      title: "Old crash on start",
+      author: "donnes-personal",
+      state: "CLOSED",
+      stateReason: "COMPLETED",
+      closedAt: "2026-11-01T10:00:00Z",
+    });
+    const work = await checkout(kernel, "donnes-personal", "fsearch");
+    const from = github.requests.length;
+
+    const result = await kernel.run(
+      Effect.gen(function* () {
+        const open = yield* invoke("source-control.issues", { folder: work });
+        const searched = yield* invoke("source-control.issues", { folder: work, query: "renamed" });
+        const labelled = yield* invoke("source-control.issues", {
+          folder: work,
+          labels: ["bug"],
+          state: "all",
+        });
+        const paged = (yield* invoke("source-control.issues", {
+          folder: work,
+          limit: 1,
+        })) as IssueList;
+        const nextPage = yield* invoke("source-control.issues", {
+          folder: work,
+          limit: 1,
+          cursor: paged.nextCursor,
+        });
+        const read = (yield* invoke("source-control.issue", {
+          folder: work,
+          issue: String(watcher.number),
+        })) as IssueRead;
+        const byUrl = (yield* invoke("source-control.issue", {
+          folder: work,
+          issue: read.url,
+        })) as IssueRead;
+        const created = (yield* invoke("source-control.createIssue", {
+          folder: work,
+          title: "Search inside archives",
+          body: "Zip files first.",
+          labels: ["feature"],
+        })) as { key: string; displayKey: string; url: string };
+        const commented = yield* invoke("source-control.commentIssue", {
+          folder: work,
+          issue: created.key,
+          body: "Starting on zip.",
+        });
+        const closed = yield* invoke("source-control.setIssueState", {
+          folder: work,
+          issue: created.url,
+          state: "Completed",
+        });
+        const afterClose = (yield* invoke("source-control.issue", {
+          folder: work,
+          issue: created.key,
+        })) as IssueRead;
+        const closedList = yield* invoke("source-control.issues", {
+          folder: work,
+          state: "closed",
+        });
+        yield* invoke("source-control.setIssueState", {
+          folder: work,
+          issue: created.key,
+          state: "Open",
+        });
+        const reopened = (yield* invoke("source-control.issue", {
+          folder: work,
+          issue: `#${created.key}`,
+        })) as IssueRead;
+        return {
+          open,
+          searched,
+          labelled,
+          pages: [paged, nextPage].flatMap(titles),
+          read,
+          byUrl,
+          created,
+          commented,
+          closed,
+          afterClose,
+          closedList,
+          reopened,
+        };
+      }),
+    );
+
+    expect(titles(result.open)).toEqual(["Index hidden files", "Watcher misses renamed folders"]);
+    expect(titles(result.searched)).toEqual(["Watcher misses renamed folders"]);
+    expect(titles(result.labelled)).toEqual(["Watcher misses renamed folders"]);
+    expect(result.pages).toEqual(["Index hidden files", "Watcher misses renamed folders"]);
+    expect(result.read).toMatchObject({
+      tracker: "github",
+      host: "github.com",
+      scope: "donnes-personal/fsearch",
+      key: String(watcher.number),
+      displayKey: `#${watcher.number}`,
+      body: "A renamed folder keeps its old entries.",
+      state: { category: "open", name: "Open" },
+      labels: ["bug"],
+      comments: [{ author: "donnes-work", body: "Seen on Linux too." }],
+    });
+    expect(result.read.states.map((state) => state.name)).toContain("Completed");
+    expect(result.byUrl).toEqual(result.read);
+    expect(result.created.url).toBe(
+      `https://github.com/donnes-personal/fsearch/issues/${result.created.key}`,
+    );
+    expect(result.commented).toEqual({
+      tracker: "github",
+      host: "github.com",
+      scope: "donnes-personal/fsearch",
+      key: result.created.key,
+    });
+    expect(result.afterClose).toMatchObject({
+      title: "Search inside archives",
+      state: { category: "closed", name: "Completed" },
+      labels: ["feature"],
+      comments: [{ author: "donnes-personal", body: "Starting on zip." }],
+    });
+    expect(titles(result.closedList)).toEqual(["Search inside archives", "Old crash on start"]);
+    expect(result.reopened.state).toMatchObject({ category: "open" });
+    expect(tokensSeen(from)).toEqual(new Set([PERSONAL]));
+  });
+
+  it("refuses an issue that does not exist, one of another repository, and a host no extension reaches", async () => {
+    github.repository("donnes-personal", "configs");
+    const work = await checkout(kernel, "donnes-personal", "configs");
+    const gitlab = await checkout(
+      kernel,
+      "donnes-personal",
+      "monodrive-mirror",
+      "main",
+      "https://gitlab.com/donnes-personal/monodrive-mirror.git",
+    );
+    const reasons = await kernel.run(
+      Effect.all({
+        missing: refusal("source-control.issue", { folder: work, issue: "999" }),
+        elsewhere: refusal("source-control.commentIssue", {
+          folder: work,
+          issue: "https://github.com/donnes-personal/fsearch/issues/1",
+          body: "Wrong place.",
+        }),
+        host: refusal("source-control.issues", { folder: gitlab }),
+      }),
+    );
+    expect(reasons).toEqual({
+      missing: expect.stringContaining("GitHub could not find the requested issue."),
+      elsewhere: expect.stringContaining("is not an issue of donnes-personal/configs"),
+      host: expect.stringContaining("gitlab.com is not a code host Unblock can reach"),
+    });
+  });
+
+  it("reads a private repository's issues only as an account that can see it, and refuses with no account", async () => {
+    const repository = github.repository("donnes-work", "bot-box-issues", {
+      members: ["donnes-work"],
+    });
+    const issue = github.issue(repository, { title: "Mute at night", author: "donnes-work" });
+    const work = await checkout(kernel, "donnes-work", "bot-box-issues");
+    const target = { folder: work, issue: String(issue.number) };
+
+    const refused = await kernel.run(refusal("source-control.issue", target));
+    const unlisted = await kernel.run(refusal("source-control.issues", { folder: work }));
+    await kernel.run(
+      invoke("source-control.chooseAccount", {
+        host: "github.com",
+        login: "donnes-work",
+        folder: work,
+      }),
+    );
+    const from = github.requests.length;
+    const read = await kernel.run(invoke("source-control.issue", target));
+    const listed = await kernel.run(invoke("source-control.issues", { folder: work }));
+    const tokens = [...tokensSeen(from)];
+    await kernel.run(
+      invoke("source-control.chooseAccount", { host: "github.com", login: null, folder: work }),
+    );
+    signInGh(
+      kernel.home,
+      SIGNED_IN.map(({ login, token }) => ({ login, token })),
+    );
+    const signedOut = await kernel.run(refusal("source-control.issue", target));
+    signInGh(kernel.home, SIGNED_IN);
+
+    expect(refused).toContain("GitHub could not find the requested issue.");
+    expect(unlisted).toContain("GitHub");
+    expect(read).toMatchObject({ title: "Mute at night" });
+    expect(titles(listed)).toEqual(["Mute at night"]);
+    expect(tokens).toEqual([WORK]);
+    expect(signedOut).toContain("No account is signed in on github.com.");
+  });
+
+  it("lets a thread's agent act on issues only in its own thread's folder, as its repository's account", async () => {
+    const repository = github.repository("donnes-personal", "vorea-held");
+    const issue = github.issue(repository, {
+      title: "Tile cache grows",
+      author: "donnes-personal",
+    });
+    const work = await checkout(kernel, "donnes-personal", "vorea-held");
+    const other = await checkout(kernel, "donnes-personal", "configs-held-issues");
+    const actions = (folder: string) =>
+      [
+        ["source-control.issue", { folder, issue: String(issue.number) }],
+        ["source-control.commentIssue", { folder, issue: String(issue.number), body: "Held." }],
+        [
+          "source-control.setIssueState",
+          { folder, issue: String(issue.number), state: "Completed" },
+        ],
+        ["source-control.createIssue", { folder, title: "From the agent" }],
+      ] as const;
+    const seen = await kernel.run(
+      Effect.gen(function* () {
+        yield* invoke("settings.set", {
+          id: "git-folders.folders",
+          value: [
+            { path: work, kind: "project" },
+            { path: other, kind: "project" },
+          ],
+        });
+        yield* invoke("source-control.chooseAccount", {
+          host: "github.com",
+          login: "donnes-work",
+          folder: work,
+        });
+        const worktreeOf = (threadId: string) =>
+          Effect.map(
+            invoke("threads.read", { threadId }),
+            (read) => (read as { thread: { worktreePath: string } }).thread.worktreePath,
+          );
+        const create = Effect.map(
+          invoke("threads.create", {
+            folder: work,
+            modelSelection: { instanceId: "scripted", model: "scripted-model" },
+            accessMode: "auto",
+          }),
+          (created) => (created as { threadId: string }).threadId,
+        );
+        const own = yield* create;
+        const neighbour = yield* create;
+        yield* invoke("threads.send", { threadId: own, text: "Look at the tile cache issue." });
+        const turn = (yield* invoke("scripted.next-turn", { threadId: own })) as {
+          turn: number;
+          mcp: { url: string; authorization: string };
+        };
+        const agent = { who: "agent", thread: own, level: "auto" } as const;
+        const refusedIn = (folder: string) =>
+          Effect.forEach(actions(folder), ([id, input]) => refusal(id, input, agent));
+        const neighbours = yield* refusedIn(yield* worktreeOf(neighbour));
+        const project = yield* refusedIn(other);
+        const ownFolder = yield* worktreeOf(own);
+        const from = github.requests.length;
+        const reached = yield* Effect.forEach(actions(ownFolder), ([id, input]) =>
+          invoke(id, input, agent),
+        );
+        const mcp = yield* Effect.promise(() => connect(turn.mcp.url, turn.mcp.authorization));
+        const overMcp = JSON.parse(
+          (yield* Effect.promise(() =>
+            mcp.call("source-control_issue", { folder: ownFolder, issue: String(issue.number) }),
+          )).text,
+        ) as IssueRead;
+        const tokens = [...tokensSeen(from)];
+        yield* invoke("scripted.complete", { turn: turn.turn });
+        yield* invoke("source-control.chooseAccount", {
+          host: "github.com",
+          login: null,
+          folder: work,
+        });
+        return { neighbours, project, reached, overMcp, tokens };
+      }),
+    );
+
+    for (const reason of [...seen.neighbours, ...seen.project]) {
+      expect(reason).toContain("runs Git only in its own thread's folder");
+    }
+    expect(seen.neighbours).toHaveLength(4);
+    expect(seen.project).toHaveLength(4);
+    expect(seen.reached).toMatchObject([
+      { title: "Tile cache grows" },
+      { key: String(issue.number) },
+      { key: String(issue.number) },
+      { displayKey: expect.stringMatching(/^#\d+$/) },
+    ]);
+    expect(issue.state).toBe("CLOSED");
+    expect(issue.comments.map((comment) => comment.author)).toEqual(["donnes-work"]);
+    expect(seen.overMcp).toMatchObject({
+      title: "Tile cache grows",
+      state: { category: "closed" },
+    });
+    expect(seen.tokens).toEqual([WORK]);
+  });
+
   it("never writes a token to the home or the debug log", async () => {
     const leaks = filesHolding(
       kernel.home,
@@ -1424,7 +1757,149 @@ export default Extension.make({
       leaks,
       logged: log.includes(PERSONAL) || log.includes(WORK),
       followed: log.includes("command=source-control.read"),
+      issues: log.includes("command=source-control.commentIssue"),
       agentsStarted: log.includes("command=scripted.next-turn"),
-    }).toEqual({ leaks: [], logged: false, followed: true, agentsStarted: true });
+    }).toEqual({ leaks: [], logged: false, followed: true, issues: true, agentsStarted: true });
+  });
+});
+
+const stopKernel = (home: string) =>
+  new Promise<void>((resolve, reject) =>
+    NodeChildProcess.execFile(
+      process.execPath,
+      [MAIN, "stop"],
+      { env: { ...process.env, UNBLOCK_HOME: home } },
+      (error) => (error === null ? resolve() : reject(error)),
+    ),
+  );
+
+const issuesOf = (threadId: string) =>
+  Effect.map(
+    invoke("threads.read", { threadId }),
+    (read) =>
+      (read as { thread: { issues?: ReadonlyArray<{ key: string; source: string }> } }).thread
+        .issues ?? [],
+  );
+
+describe("issues on threads", () => {
+  it("ties an issue to a thread, shows it there, finds the thread from the issue, and keeps the tie across a restart", async () => {
+    const first = await startKernel("issue-links");
+    const repository = github.repository("donnes-personal", "bot-box");
+    const cache = github.issue(repository, {
+      title: "Retry lost messages",
+      author: "donnes-personal",
+    });
+    const quiet = github.issue(repository, { title: "Quiet hours", author: "donnes-personal" });
+    const work = await checkout(first, "donnes-personal", "bot-box");
+    const key = {
+      tracker: "github",
+      host: "github.com",
+      scope: "donnes-personal/bot-box",
+      key: String(cache.number),
+    };
+    const listedFor = (issue: typeof key) =>
+      Effect.map(
+        invoke("threads.list", { issue }),
+        (listed) => (listed as { threads: ReadonlyArray<{ threadId: string }> }).threads,
+      );
+    const before = await first.run(
+      Effect.gen(function* () {
+        const create = Effect.map(
+          invoke("threads.create", {
+            folder: work,
+            modelSelection: { instanceId: "scripted", model: "scripted-model" },
+            accessMode: "auto",
+          }),
+          (created) => (created as { threadId: string }).threadId,
+        );
+        const linked = yield* create;
+        const other = yield* create;
+        const link = yield* invoke("threads.linkIssue", {
+          threadId: linked,
+          issue: String(cache.number),
+        });
+        const again = yield* invoke("threads.linkIssue", {
+          threadId: linked,
+          issue: `https://github.com/donnes-personal/bot-box/issues/${cache.number}`,
+        });
+        const agent = { who: "agent", thread: linked, level: "auto" } as const;
+        const byAgent = yield* invoke("threads.linkIssue", { issue: String(quiet.number) }, agent);
+        const notOwn = yield* refusal(
+          "threads.linkIssue",
+          { threadId: other, issue: String(quiet.number) },
+          agent,
+        );
+        const missing = yield* refusal("threads.linkIssue", { threadId: other, issue: "999" });
+        return {
+          linked,
+          other,
+          link,
+          again,
+          byAgent,
+          notOwn,
+          missing,
+          found: (yield* listedFor(key)).map((thread) => thread.threadId),
+          shown: yield* issuesOf(linked),
+          unlinked: yield* issuesOf(other),
+        };
+      }),
+    );
+    await stopKernel(first.home);
+    const second = await startKernel("issue-links", first.home);
+    const after = await second.run(
+      Effect.gen(function* () {
+        const found = (yield* listedFor(key)).map((thread) => thread.threadId);
+        const shown = yield* issuesOf(before.linked);
+        const unlink = yield* invoke("threads.unlinkIssue", {
+          threadId: before.linked,
+          issue: `#${cache.number}`,
+        });
+        const unlinkAgain = yield* invoke("threads.unlinkIssue", {
+          threadId: before.linked,
+          issue: String(cache.number),
+        });
+        return {
+          found,
+          shown,
+          unlink,
+          unlinkAgain,
+          foundAfterUnlink: yield* listedFor(key),
+          left: yield* issuesOf(before.linked),
+        };
+      }),
+    );
+    await stopKernel(second.home);
+
+    expect(before.link).toEqual({
+      issue: {
+        ...key,
+        url: `https://github.com/donnes-personal/bot-box/issues/${cache.number}`,
+        displayKey: `#${cache.number}`,
+        title: "Retry lost messages",
+      },
+      alreadyLinked: false,
+    });
+    expect(before.again).toMatchObject({ alreadyLinked: true });
+    expect(before.byAgent).toMatchObject({
+      issue: { key: String(quiet.number) },
+      alreadyLinked: false,
+    });
+    expect(before.notOwn).toContain("can act only on its own thread");
+    expect(before.missing).toContain("GitHub could not find the requested issue.");
+    expect(before.found).toEqual([before.linked]);
+    expect(before.shown).toMatchObject([
+      { key: String(cache.number), source: "manual" },
+      { key: String(quiet.number), source: "agent" },
+    ]);
+    expect(before.unlinked).toEqual([]);
+    expect(after.found).toEqual([before.linked]);
+    expect(after.shown).toEqual(before.shown);
+    expect(after.unlink).toEqual({ wasLinked: true });
+    expect(after.unlinkAgain).toEqual({ wasLinked: false });
+    expect(after.foundAfterUnlink).toEqual([]);
+    expect(after.left).toMatchObject([{ key: String(quiet.number) }]);
+    expect(
+      filesHolding(first.home, [PERSONAL, WORK], [NodePath.join(first.home, "fake-gh", "tokens")]),
+    ).toEqual([]);
   });
 });

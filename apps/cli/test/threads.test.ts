@@ -1292,6 +1292,7 @@ describe("the threads extension", () => {
             "threads_handoffOptions",
             "threads_history",
             "threads_interrupt",
+            "threads_linkIssue",
             "threads_list",
             "threads_moveQueued",
             "threads_olderSettled",
@@ -1316,6 +1317,7 @@ describe("the threads extension", () => {
             "threads_submitOutput",
             "threads_taskCancel",
             "threads_taskStatus",
+            "threads_unlinkIssue",
             "threads_unpin",
             "threads_unsettle",
             "threads_unsnooze",
@@ -1705,7 +1707,7 @@ describe("the threads extension", () => {
           ),
         },
       }).toEqual({
-        tools: { threads: 45, search: [] },
+        tools: { threads: 47, search: [] },
         shortTools: [
           "callTool",
           "searchTools",
