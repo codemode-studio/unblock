@@ -1,8 +1,8 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/shared/src/symlink.ts
-// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// at commit fc9d1b57cf517bac7375d82b9d6fffec1985aef0.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration-shared/LICENSE-T3CODE.
 
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- FileSystem.realPath uses callback fs.realpath, which folds `..` before following links; only the native promise form resolves it like the kernel.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- FileSystem.realPath uses callback fs.realpath, which folds `..` before following links; only the native promise form resolves it like the kernel.
 import * as NodeFS from "node:fs";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";

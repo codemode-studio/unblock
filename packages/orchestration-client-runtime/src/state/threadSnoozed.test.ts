@@ -1,8 +1,8 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/client-runtime/src/state/threadSnoozed.test.ts
-// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// at commit fc9d1b57cf517bac7375d82b9d6fffec1985aef0.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration-client-runtime/LICENSE-T3CODE.
 
-// @effect-diagnostics globalDate:off -- Tests exercise local calendar snooze boundaries.
+// oxlint-disable effecttsgo/global-date -- Tests exercise local calendar snooze boundaries.
 import * as DateTime from "effect/DateTime";
 import { RunId, RuntimeRequestId } from "@unblock/orchestration-contracts";
 import { ThreadId } from "@unblock/orchestration-contracts";

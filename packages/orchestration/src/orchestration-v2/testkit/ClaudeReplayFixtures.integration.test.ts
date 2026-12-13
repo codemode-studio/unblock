@@ -1,7 +1,8 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/orchestration-v2/testkit/ClaudeReplayFixtures.integration.test.ts
-// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// at commit fc9d1b57cf517bac7375d82b9d6fffec1985aef0.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import {
@@ -44,7 +45,9 @@ function readClaudeTranscriptFixture(path: string) {
 }
 
 function runClaudeReplayFixture(input: ReplayFixtureCase) {
-  return runReplayFixture({ ...input, harness: ClaudeOrchestratorReplayHarness });
+  return runReplayFixture({ ...input, harness: ClaudeOrchestratorReplayHarness }).pipe(
+    Effect.provide(NodeCrypto.layerSecureRandom),
+  );
 }
 
 describe("Claude Agent SDK replay fixtures", () => {
@@ -123,7 +126,7 @@ describe("Claude Agent SDK replay fixtures", () => {
         provideDeterministicTestRuntime,
         Effect.scoped,
       );
-    }),
+    }).pipe(Effect.provide(NodeCrypto.layerSecureRandom)),
   );
 
   const afterRootFixture = findReplayFixture("claude_background_subagent_after_root");

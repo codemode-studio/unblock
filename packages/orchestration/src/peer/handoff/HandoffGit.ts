@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/peer/handoff/HandoffGit.ts
-// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// at commit fc9d1b57cf517bac7375d82b9d6fffec1985aef0.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
 import {
@@ -149,7 +149,7 @@ export class HandoffProtectedPathError extends Schema.TaggedError<HandoffProtect
   }
 }
 
-/** The branch is checked out in another worktree here, at another commit. */
+/** A carried subagent branch is checked out in another worktree here, at another commit. */
 export class HandoffBranchCheckedOutError extends Schema.TaggedError<HandoffBranchCheckedOutError>()(
   "HandoffBranchCheckedOutError",
   { branch: Schema.String },
@@ -2371,7 +2371,8 @@ const make = Effect.gen(function* () {
         resolvedCommonDir,
         Effect.gen(function* () {
           // A returning subagent branch follows the same fast-forward and rollback rules
-          // as the thread's own branch. A matching branch already checked out stays there.
+          // as the thread's own branch. The thread's branch stays with a checkout that already
+          // has it, whatever its commit there, and the moved work arrives detached.
           let targetBranch = input.branch;
           const branches = [
             ...extras,
@@ -2401,16 +2402,18 @@ const make = Effect.gen(function* () {
                 detail: `${name} already exists here, and work from a limited link lands only on a new branch.`,
               });
             }
-            if (previous === commit) {
-              if (name === targetBranch && !(yield* branchAvailable)) targetBranch = null;
-              continue;
+            if (!(yield* branchAvailable)) {
+              if (name === targetBranch) {
+                targetBranch = null;
+                continue;
+              }
+              if (previous === commit) continue;
+              return yield* new HandoffBranchCheckedOutError({ branch: name });
             }
+            if (previous === commit) continue;
             const canAdvance =
               previous === null ||
               (yield* ok(repoRoot, ["merge-base", "--is-ancestor", previous, commit]));
-            if (!(yield* branchAvailable)) {
-              return yield* new HandoffBranchCheckedOutError({ branch: name });
-            }
             if (!canAdvance) {
               return yield* new HandoffBranchDivergedError({ branch: name });
             }

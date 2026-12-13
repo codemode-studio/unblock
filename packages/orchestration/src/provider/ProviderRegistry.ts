@@ -1,4 +1,4 @@
-// Stand-in for T3 Code's apps/server/src/provider/ProviderRegistry.ts at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
+// Stand-in for T3 Code's apps/server/src/provider/ProviderRegistry.ts at commit fc9d1b57cf517bac7375d82b9d6fffec1985aef0.
 // Provider status probing is not in this build; the registry has no methods yet.
 
 import * as Context from "effect/Context";

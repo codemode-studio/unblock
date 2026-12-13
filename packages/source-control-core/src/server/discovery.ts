@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/source-control-core/src/server/discovery.ts
-// at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
+// at commit fc9d1b57cf517bac7375d82b9d6fffec1985aef0.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/source-control-core/LICENSE-T3CODE.
 
 import * as NodeUtil from "node:util";
@@ -326,8 +326,8 @@ export function probeSourceControlProvider(input: {
     auth: unknownAuth(item.installHint),
   });
   // A CLI that is not installed is never spawned. Version and auth run together because a slow
-  // version command (`az --version` takes seconds) would otherwise hold the whole answer. A `gt`
-  // on PATH may be Graphite, so its auth waits until the version probe says which CLI it is.
+  // version command would otherwise hold the whole answer. A `gt` on PATH may be Graphite, so
+  // its auth waits until the version probe says which CLI it is.
   return isExecutableOnPath(spec.executable).pipe(
     Effect.flatMap((found): Effect.Effect<SourceControlProviderDiscoveryItem> => {
       if (!found) {
@@ -474,6 +474,8 @@ function refineWithSpec(input: {
         ? Effect.fail(new UnknownRemoteUnanswered())
         : Effect.succeed(provider);
     }),
+    Effect.when(isExecutableOnPath(spec.executable)),
+    Effect.map(Option.getOrNull),
   );
 }
 

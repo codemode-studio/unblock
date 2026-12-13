@@ -1,8 +1,8 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/provider-acp/src/server/AcpSessionRuntime.ts
-// at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
+// at commit fc9d1b57cf517bac7375d82b9d6fffec1985aef0.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/provider-acp/LICENSE-T3CODE.
 
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- manages cgroup v2 directories and executable probes synchronously, with randomUUID cgroup names
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
@@ -2530,6 +2530,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
         } else {
           return yield* new EffectAcpErrors.AcpRequestError({
             code: -32601,
+            method: options.resumeMethod === "resume" ? "session/resume" : "session/load",
             errorMessage: "ACP agent does not advertise session/load or session/resume support",
           });
         }

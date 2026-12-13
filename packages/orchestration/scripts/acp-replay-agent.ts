@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/scripts/acp-replay-agent.ts
-// at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
+// at commit fc9d1b57cf517bac7375d82b9d6fffec1985aef0.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import
 import * as NodeFS from "node:fs";
 import * as NodeReadline from "node:readline";
 

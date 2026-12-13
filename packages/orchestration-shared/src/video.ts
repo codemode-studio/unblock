@@ -1,11 +1,13 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/shared/src/video.ts
-// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// at commit fc9d1b57cf517bac7375d82b9d6fffec1985aef0.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration-shared/LICENSE-T3CODE.
 
 import { GENERIC_MIME_TYPES } from "./image.ts";
 
 const VIDEO_MIME_TYPE_BY_EXTENSION = new Map([
   ["avi", "video/x-msvideo"],
+  ["m2t", "video/mp2t"],
+  ["m2ts", "video/mp2t"],
   ["m4v", "video/mp4"],
   ["mkv", "video/x-matroska"],
   ["mov", "video/quicktime"],

@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/orchestration-v2/ShellChangeLog.test.ts
-// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// at commit fc9d1b57cf517bac7375d82b9d6fffec1985aef0.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
 import { describe, expect, it } from "@effect/vitest";
@@ -8,6 +8,7 @@ import * as Effect from "effect/Effect";
 
 import { makeShellChangeLog, shellReplayFromChanges } from "./ShellChangeLog.ts";
 import {
+  SHELL_EVENT_BATCH_SIZE,
   coalesceShellApplicationEvents,
   planShellResume,
   shouldPublishShellApplicationEvent,
@@ -121,7 +122,7 @@ describe("planShellResume", () => {
       head,
     );
 
-  it.effect("replays changed rows across a long gap with few keys", () =>
+  it.effect("replays changed rows across short and long gaps with few keys", () =>
     Effect.gen(function* () {
       // A reconstructed 89-minute gap: mostly subagent transcript, over few chats.
       const log = makeShellChangeLog();
@@ -145,8 +146,11 @@ describe("planShellResume", () => {
       expect(resume.throughSequence).toBe(head);
       expect(resume.changes).toHaveLength(45);
 
-      // Small gaps keep replaying their events.
-      expect((yield* plan(log, head - 1_000, head)).kind).toBe("events");
+      const after = head - SHELL_EVENT_BATCH_SIZE;
+      expect((yield* plan(log, after, head)).kind).toBe("changes");
+      // Preserve parent updates across batch boundaries and commits the log has not seen.
+      expect((yield* plan(log, after - 1, head)).kind).toBe("events");
+      expect((yield* plan(log, after + 1, head + 1)).kind).toBe("events");
     }),
   );
 

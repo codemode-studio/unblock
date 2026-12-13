@@ -42,3 +42,9 @@ export const lastPrint = () => ({
   env: printed("env"),
   cwd: printed("cwd").trim(),
 });
+
+/** The environment of the last Claude Code session a kernel started, or undefined when none did. */
+export const lastSessionEnvironment = () => {
+  const file = NodePath.join(folder, "session-env");
+  return NodeFS.existsSync(file) ? NodeFS.readFileSync(file, "utf8") : undefined;
+};

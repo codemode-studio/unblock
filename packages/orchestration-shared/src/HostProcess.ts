@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/shared/src/HostProcess.ts
-// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// at commit fc9d1b57cf517bac7375d82b9d6fffec1985aef0.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration-shared/LICENSE-T3CODE.
 
 import * as Context from "effect/Context";
@@ -27,19 +27,32 @@ export const KernelRelease = Context.Reference<string>(
   },
 );
 
+// Both defaults need the same process report. A failed read can be transient.
+let cachedGlibcVersionRuntime: string | undefined;
+
+// Without excludeNetwork, getReport() does a synchronous reverse DNS lookup per open socket.
+function readGlibcVersionRuntime(): string | undefined {
+  if (cachedGlibcVersionRuntime !== undefined) return cachedGlibcVersionRuntime;
+  const report = process.report as (NodeJS.ProcessReport & { excludeNetwork: boolean }) | undefined;
+  if (!report) return undefined;
+  const excludeNetwork = report.excludeNetwork;
+  try {
+    report.excludeNetwork = true;
+    const header = (report.getReport() as { header?: { glibcVersionRuntime?: unknown } }).header;
+    if (typeof header?.glibcVersionRuntime !== "string") return undefined;
+    cachedGlibcVersionRuntime = header.glibcVersionRuntime;
+    return cachedGlibcVersionRuntime;
+  } catch {
+    return undefined;
+  } finally {
+    report.excludeNetwork = excludeNetwork;
+  }
+}
+
 export const LinuxLibc = Context.Reference<"gnu" | "musl">(
   "@unblock/orchestration-shared/HostProcess/LinuxLibc",
   {
-    defaultValue: () => {
-      try {
-        const report = process.report?.getReport() as
-          | { header?: { glibcVersionRuntime?: unknown } }
-          | undefined;
-        return typeof report?.header?.glibcVersionRuntime === "string" ? "gnu" : "musl";
-      } catch {
-        return "musl";
-      }
-    },
+    defaultValue: () => (readGlibcVersionRuntime() === undefined ? "musl" : "gnu"),
   },
 );
 
@@ -47,17 +60,7 @@ export const LinuxLibc = Context.Reference<"gnu" | "musl">(
 export const GlibcVersion = Context.Reference<string | undefined>(
   "@unblock/orchestration-shared/HostProcess/GlibcVersion",
   {
-    defaultValue: () => {
-      try {
-        const report = process.report?.getReport() as
-          | { header?: { glibcVersionRuntime?: unknown } }
-          | undefined;
-        const version = report?.header?.glibcVersionRuntime;
-        return typeof version === "string" ? version : undefined;
-      } catch {
-        return undefined;
-      }
-    },
+    defaultValue: readGlibcVersionRuntime,
   },
 );
 

@@ -1,13 +1,30 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/shared/src/orchestrationV2Timeline.ts
-// at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
+// at commit fc9d1b57cf517bac7375d82b9d6fffec1985aef0.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration-shared/LICENSE-T3CODE.
 
 import type {
+  OrchestrationV2ProviderTurn,
   OrchestrationV2Run,
   OrchestrationV2RunAttempt,
   OrchestrationV2TurnItem,
   OrchestrationV2UserMessageInputIntent,
 } from "@unblock/orchestration-contracts";
+
+export function withPreviousProviderTurnUsage(
+  turns: ReadonlyArray<OrchestrationV2ProviderTurn>,
+  next: OrchestrationV2ProviderTurn,
+): OrchestrationV2ProviderTurn {
+  if (next.tokenUsage !== undefined) return next;
+  // OpenCode's final step report omits the context size if the session compacted after that step.
+  if (
+    next.nativeTurnRef?.driver === "opencode" &&
+    next.completedAt !== null &&
+    next.turnTokenUsage !== undefined
+  )
+    return next;
+  const tokenUsage = turns.find((turn) => turn.id === next.id)?.tokenUsage;
+  return tokenUsage === undefined ? next : { ...next, tokenUsage };
+}
 
 type TimelineRun = Pick<OrchestrationV2Run, "id" | "status"> &
   Partial<Pick<OrchestrationV2Run, "startedAt">>;

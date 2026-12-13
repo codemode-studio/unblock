@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/orchestration-v2/RunFinalizationService.ts
-// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// at commit fc9d1b57cf517bac7375d82b9d6fffec1985aef0.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
 import { CheckpointScopeId, ProjectId, RunId, ThreadId } from "@unblock/orchestration-contracts";
@@ -114,6 +114,19 @@ const make = Effect.gen(function* () {
 
 export const layer = Layer.effect(RunFinalizationService, make);
 
+export function shouldRefreshPullRequestStatus(input: {
+  readonly refName: string | null;
+  readonly isDefaultRef: boolean;
+  readonly threadBranch: string | null;
+  readonly activeRunId: RunId | null;
+  readonly completedRunId: RunId;
+}): boolean {
+  if (input.refName === null || input.isDefaultRef) return false;
+  if (input.threadBranch !== input.refName) return false;
+  if (input.activeRunId !== null && input.activeRunId !== input.completedRunId) return false;
+  return true;
+}
+
 export const layerObserver = Layer.effect(
   RunFinalizationObserver,
   Effect.gen(function* () {
@@ -183,9 +196,17 @@ export const layerObserver = Layer.effect(
           yield* refreshMissingRepositoryIdentity(thread.projectId).pipe(
             FiberMap.run(identityRefreshes, thread.projectId),
           );
-          if (local.refName === null || local.isDefaultRef) return;
-          if (thread.branch !== local.refName) return;
-          if (thread.activeRunId !== null && thread.activeRunId !== runId) return;
+          if (
+            !shouldRefreshPullRequestStatus({
+              refName: local.refName,
+              isDefaultRef: local.isDefaultRef,
+              threadBranch: thread.branch,
+              activeRunId: thread.activeRunId,
+              completedRunId: runId,
+            })
+          ) {
+            return;
+          }
           // The forge CLI can take minutes, so the next turn must not wait for it. A newer
           // turn's lookup replaces a running one instead of queueing behind the cwd's lock.
           yield* vcsStatus.refreshPullRequestStatus(cwd).pipe(

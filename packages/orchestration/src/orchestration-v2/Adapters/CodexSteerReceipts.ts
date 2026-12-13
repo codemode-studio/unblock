@@ -1,0 +1,49 @@
+// Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/orchestration-v2/Adapters/CodexSteerReceipts.ts
+// at commit fc9d1b57cf517bac7375d82b9d6fffec1985aef0.
+// Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
+
+import { ProviderDriverKind } from "@unblock/orchestration-contracts";
+import type * as ProviderAdapter from "@unblock/provider-core/server/ProviderAdapter";
+
+export type CodexSteerUpdate = Extract<
+  ProviderAdapter.ProviderAdapterV2Event,
+  { readonly type: "steer.updated" }
+>;
+
+export interface CodexSteerState {
+  // Stop can drop a steer after acknowledgement. Only its recorded user message proves delivery.
+  pendingSteers?: Map<string, CodexSteerUpdate>;
+  carriedSteersRecorded?: true;
+}
+
+type Turn = Pick<ProviderAdapter.ProviderAdapterV2TurnInput, "threadId" | "runId" | "message">;
+
+export function recordCodexSteers(
+  context: CodexSteerState & { readonly input: Turn; readonly subagent: unknown },
+  clientId: string | null | undefined,
+): ReadonlyArray<CodexSteerUpdate> {
+  if (clientId == null) return [];
+  const steer = context.pendingSteers?.get(clientId);
+  if (steer !== undefined) {
+    context.pendingSteers?.delete(clientId);
+    return [{ ...steer, status: "completed", atPromptStart: true }];
+  }
+  // Both item/started and item/completed can report this prompt. A subagent shares its parent's input.
+  const { message, threadId, runId } = context.input;
+  if (
+    context.subagent !== null ||
+    context.carriedSteersRecorded ||
+    message.carriedSteerMessageIds === undefined ||
+    clientId !== message.messageId
+  )
+    return [];
+  context.carriedSteersRecorded = true;
+  return message.carriedSteerMessageIds.map((messageId) => ({
+    type: "steer.updated",
+    driver: ProviderDriverKind.make("codex"),
+    threadId,
+    runId,
+    messageId,
+    status: "completed",
+  }));
+}

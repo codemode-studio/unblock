@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/contracts/src/git.ts
-// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// at commit fc9d1b57cf517bac7375d82b9d6fffec1985aef0.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration-contracts/LICENSE-T3CODE.
 
 import * as Effect from "effect/Effect";
@@ -439,9 +439,28 @@ export class TextGenerationError extends Schema.TaggedError<TextGenerationError>
   }
 }
 
+/** Why GitManager, not the host, refused to open a pull request. Reported in analytics. */
+export const GitManagerFailureReason = Schema.Literals([
+  "branch-missing",
+  "branch-not-checked-out",
+  "worktree-stale",
+  "head-moved",
+  "detached-head",
+  "head-is-base",
+  "not-pushed",
+  "unpushed-commits",
+  "push-failed",
+  "upstream-not-recorded",
+  "push-hooks-unreadable",
+  "private-unsupported",
+  "body-not-written",
+]);
+export type GitManagerFailureReason = typeof GitManagerFailureReason.Type;
+
 export class GitManagerError extends Schema.TaggedError<GitManagerError>()("GitManagerError", {
   operation: Schema.String,
   cwd: Schema.String,
+  reason: ForwardCompatibleOptional(GitManagerFailureReason),
   detail: Schema.String,
   cause: Schema.optional(Schema.Defect()),
 }) {

@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/shared/src/markdownLinks.ts
-// at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
+// at commit fc9d1b57cf517bac7375d82b9d6fffec1985aef0.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration-shared/LICENSE-T3CODE.
 
 import type { mediaKindFromPath } from "./mediaPreview.ts";
@@ -501,6 +501,11 @@ export function parseMarkdownSandboxFileLink(href: string): FilePathPosition | n
   return ELIDED_PATH_SEGMENT_PATTERN.test(position.path) ? null : position;
 }
 
+// Models sometimes emit a zero-width character before an absolute path. Only a single `/` or a
+// drive root may follow, so `//host` shares and every other destination keep their spelling.
+const STRAY_INVISIBLE_ABSOLUTE_PATH_PREFIX =
+  /^[\u200B-\u200D\u2060\uFEFF]+(?=\/(?![\\/])|[A-Za-z]:[\\/])/;
+
 export function parseMarkdownFileLink(href: string): FilePathPosition | null {
   const normalized = normalizeMarkdownLinkDestination(href);
   if (normalized.length === 0 || normalized.startsWith("#") || normalized.startsWith("//")) {
@@ -514,7 +519,12 @@ export function parseMarkdownFileLink(href: string): FilePathPosition | null {
     ? parseFileUrlHref(normalized)
     : null;
   const source = fileUrl ?? splitMarkdownLinkSearchAndHash(normalized);
-  const path = stripSlashPrefixedWindowsDrive(safeDecodeURIComponent(trimAscii(source.path)));
+  const path = stripSlashPrefixedWindowsDrive(
+    safeDecodeURIComponent(trimAscii(source.path)).replace(
+      STRAY_INVISIBLE_ABSOLUTE_PATH_PREFIX,
+      "",
+    ),
+  );
   const hash = safeDecodeURIComponent(trimAscii(source.hash));
   if (path.length === 0 || hasExternalScheme(path)) return null;
 

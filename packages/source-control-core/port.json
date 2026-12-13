@@ -108,7 +108,7 @@
     {
       "upstream": "packages/source-control-core/src/server/PullRequestProvider.ts",
       "local": "src/server/PullRequestProvider.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
     },
     {
       "upstream": "packages/source-control-core/src/server/SourceControlHost.ts",
@@ -148,7 +148,7 @@
     {
       "upstream": "packages/source-control-core/src/server/discovery.ts",
       "local": "src/server/discovery.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
     },
     {
       "upstream": "packages/source-control-core/src/server/mergeMessage.test.ts",

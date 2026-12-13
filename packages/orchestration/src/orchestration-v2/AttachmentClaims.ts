@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/orchestration-v2/AttachmentClaims.ts
-// at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
+// at commit fc9d1b57cf517bac7375d82b9d6fffec1985aef0.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
 import * as FileSystem from "effect/FileSystem";
@@ -12,6 +12,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { isSvgAttachment } from "@unblock/orchestration-shared/image";
 
+import { attachmentStoragePaths, extractedTextPath } from "../attachmentPaths.ts";
 import {
   parseThreadSegmentFromAttachmentId,
   PENDING_ATTACHMENT_THREAD_SEGMENT,
@@ -51,14 +52,8 @@ export const releaseClaimedAttachments = Effect.fn("AttachmentClaims.releaseClai
     if (claimedPaths.length === 0) return;
     const fileSystem = yield* FileSystem.FileSystem;
     yield* Effect.forEach(
-      claimedPaths,
-      (path) =>
-        fileSystem
-          .remove(path)
-          .pipe(
-            Effect.ignore,
-            Effect.andThen(fileSystem.remove(`${path}.txt`, { force: true }).pipe(Effect.ignore)),
-          ),
+      claimedPaths.flatMap(attachmentStoragePaths),
+      (path) => fileSystem.remove(path, { force: true }).pipe(Effect.ignore),
       {
         concurrency: 1,
         discard: true,
@@ -153,12 +148,13 @@ export const claimPendingAttachments = Effect.fn("AttachmentClaims.claimPendingA
             Effect.andThen(Effect.sync(() => claimedPaths.push(claim.finalPath))),
             Effect.uninterruptible,
           );
-          const sidecar = `${claim.currentPath}.txt`;
+          const sidecar = extractedTextPath(claim.currentPath);
           if (yield* fileSystem.exists(sidecar).pipe(Effect.orElseSucceed(() => false))) {
-            yield* fileSystem.copyFile(sidecar, `${claim.finalPath}.txt`).pipe(
-              Effect.andThen(Effect.sync(() => claimedPaths.push(`${claim.finalPath}.txt`))),
+            const finalSidecar = extractedTextPath(claim.finalPath);
+            yield* fileSystem.copyFile(sidecar, finalSidecar).pipe(
+              Effect.andThen(Effect.sync(() => claimedPaths.push(finalSidecar))),
               Effect.onError(() =>
-                fileSystem.remove(`${claim.finalPath}.txt`, { force: true }).pipe(Effect.ignore),
+                fileSystem.remove(finalSidecar, { force: true }).pipe(Effect.ignore),
               ),
               Effect.uninterruptible,
               Effect.ignore,

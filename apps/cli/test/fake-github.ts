@@ -434,6 +434,8 @@ export const makeFakeGitHub = async () => {
     mergeable: "MERGEABLE",
     mergeStateStatus: "CLEAN",
     isMergeQueueEnabled: false,
+    isInMergeQueue: false,
+    mergeQueueEntry: null,
     reviewDecision: pull.reviews.some((review) => review.state === "CHANGES_REQUESTED")
       ? "CHANGES_REQUESTED"
       : pull.reviews.some((review) => review.state === "APPROVED")

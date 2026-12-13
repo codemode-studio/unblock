@@ -1,8 +1,8 @@
 --- a/src/server/adapter.ts
 +++ b/src/server/adapter.ts
-@@ -64,7 +64,7 @@ const KIRO_STEER_METHOD = "_session/steer";
+@@ -63,7 +63,7 @@ const KIRO_COMPACT_METHOD = "_kiro/session/compact";
+ const KIRO_STEER_METHOD = "_session/steer";
  const KIRO_FALLBACK_DEFAULT_MODEL = "auto";
- const DEFAULT_KIRO_SETTINGS = Schema.decodeSync(KiroSettings)({});
  
 -const KiroProviderCapabilitiesV2 = {
 +export const KiroProviderCapabilitiesV2 = {

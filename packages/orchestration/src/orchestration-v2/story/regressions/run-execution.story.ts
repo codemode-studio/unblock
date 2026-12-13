@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/orchestration-v2/story/regressions/run-execution.story.ts
-// at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
+// at commit fc9d1b57cf517bac7375d82b9d6fffec1985aef0.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
 import { assert, describe, it } from "@effect/vitest";
@@ -42,6 +42,23 @@ describe("Regressions: Run Execution", () => {
       );
     },
   );
+
+  it.effect("[#54037] a failed first turn keeps its checkpoint and the thread baseline", () => {
+    const t1 = Thread.ref("failed-turn-checkpoint");
+    return story(
+      Story.runningTurn(t1, "first"),
+      Story.emit(Provider.turnFailed(t1, { message: "model overloaded" })),
+      Story.runs(t1, ["failed"]),
+      Story.projection(t1, (p) => {
+        const run = p.runs[0]!;
+        assert.isNotNull(run.checkpointId);
+        assert.deepEqual(
+          p.checkpoints.map((checkpoint) => checkpoint.ordinalWithinScope).toSorted(),
+          [0, 1],
+        );
+      }),
+    );
+  });
 
   it.effect(
     "[#23019] records a provider's input rejection at turn start as the run's failure",

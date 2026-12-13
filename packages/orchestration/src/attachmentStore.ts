@@ -1,11 +1,13 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/attachmentStore.ts
-// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// at commit fc9d1b57cf517bac7375d82b9d6fffec1985aef0.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- attachment ids and lookups are synchronous helpers: sha256 and randomUUID ids plus existsSync probes
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
+import * as Effect from "effect/Effect";
+import type * as FileSystem from "effect/FileSystem";
 
 import type { ChatAttachment } from "@unblock/orchestration-contracts";
 import {
@@ -15,6 +17,7 @@ import {
 } from "@unblock/orchestration-shared/toolOutput";
 
 import {
+  attachmentStoragePaths,
   normalizeAttachmentRelativePath,
   resolveAttachmentRelativePath,
 } from "./attachmentPaths.ts";
@@ -180,6 +183,17 @@ export function resolveAttachmentPath(input: {
     relativePath,
   });
 }
+
+export const removeAttachmentFiles = Effect.fn("AttachmentStore.removeAttachmentFiles")(function (
+  fileSystem: FileSystem.FileSystem,
+  path: string,
+) {
+  return Effect.forEach(
+    attachmentStoragePaths(path),
+    (stored) => fileSystem.remove(stored, { force: true }),
+    { discard: true },
+  );
+});
 
 export function resolveAttachmentPathById(input: {
   readonly attachmentsDir: string;
