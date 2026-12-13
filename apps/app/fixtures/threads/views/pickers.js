@@ -192,7 +192,6 @@ function apply(pick, chosen, providers) {
 function close() {
   open = null;
   sub = null;
-  query = "";
 }
 
 function toggle(name) {
@@ -453,7 +452,6 @@ function modelMenu(pick, providers) {
           onPress() {
             open = "presets";
             sub = null;
-            query = "";
           },
           w: "full",
           h: 30,
@@ -521,6 +519,7 @@ function modelMenu(pick, providers) {
             col({ grow: 1, minW: 0 }, [
               textField({
                 id: "model-search",
+                autoFocus: true,
                 placeholder: "Search all models",
                 onChange: ({ text }) => {
                   query = text;
@@ -895,6 +894,16 @@ function controls(thread, providers) {
             ? popover("access", "start", accessMenu(pick))
             : null,
     floating,
+    selection: () => ({
+      modelSelection: {
+        instanceId: pick.provider,
+        model: pick.slug,
+        options: Object.entries(pick.options)
+          .filter(([, value]) => value !== undefined)
+          .map(([id, value]) => ({ id, value })),
+      },
+      runtimeMode: pick.mode,
+    }),
   };
 }
 

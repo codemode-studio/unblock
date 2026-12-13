@@ -11,11 +11,14 @@ const {
   menuItem,
   radius,
   row,
+  textField,
   tile,
 } = require("./view");
-const { git, usage } = require("./thread");
+const { git, patch, usage } = require("./thread");
 
 let open = null;
+let renaming = null;
+const pinnedFrom = new Map();
 
 function tokens(count) {
   return count >= 1000 ? (count / 1000).toFixed(1).replace(/\.0$/, "") + "K" : String(count);
@@ -134,9 +137,20 @@ function detailsMenu(machine, repo) {
   ]);
 }
 
+function act(run) {
+  return () => {
+    run();
+    close();
+  };
+}
+
 function options(thread) {
-  const item = (key, symbol, title, more = false) =>
-    menuItem({ key: "options-" + key, symbol, title, trailing: more ? [chevron()] : [] });
+  const threadId = thread.threadId;
+  const pinned = thread.section === "pinned";
+  const item = (key, symbol, title, onPress) =>
+    menuItem({ key: "options-" + key, symbol, title, onPress });
+  const more = (key, symbol, title) =>
+    menuItem({ key: "options-" + key, symbol, title, trailing: [chevron()] });
   return menu({ key: "thread-options-menu", width: 280, label: "Thread options" }, [
     menuItem({
       key: "options-find",
@@ -145,20 +159,70 @@ function options(thread) {
       trailing: [label("Ctrl F", "reference", { size: 11, lineHeight: 14 })],
     }),
     menuDivider(),
-    item("pin", "pin", "Pin thread"),
-    item("unread", "unread", thread.unread ? "Mark as read" : "Mark as unread"),
-    item("snooze", "snoozed", "Snooze", true),
-    item("settle", "settled", "Settle thread"),
-    item("auto-settle", "clock", "Auto-settle behavior", true),
+    item(
+      "pin",
+      "pin",
+      pinned ? "Unpin thread" : "Pin thread",
+      act(() => {
+        if (pinned) patch(threadId, { section: pinnedFrom.get(threadId) ?? "active" });
+        else {
+          pinnedFrom.set(threadId, thread.section);
+          patch(threadId, { section: "pinned" });
+        }
+      }),
+    ),
+    item(
+      "unread",
+      "unread",
+      thread.unread ? "Mark as read" : "Mark as unread",
+      act(() => patch(threadId, { unread: !thread.unread })),
+    ),
+    more("snooze", "snoozed", "Snooze"),
+    item(
+      "settle",
+      "settled",
+      "Settle thread",
+      thread.section === "settled" ? undefined : act(() => patch(threadId, { section: "settled" })),
+    ),
+    more("auto-settle", "clock", "Auto-settle behavior"),
     menuDivider(),
-    item("rename", "rename", "Rename title"),
+    item(
+      "rename",
+      "rename",
+      "Rename title",
+      act(() => {
+        renaming = threadId;
+      }),
+    ),
     item("regenerate", "regenerate", "Regenerate title"),
     item("move", "move", "Move to project"),
     menuDivider(),
     item("handoff", "handoff", "Continue on another machine"),
-    item("copy", "copy", "Copy", true),
+    more("copy", "copy", "Copy"),
     menuDivider(),
     menuItem({ key: "options-delete", symbol: "delete", title: "Delete", danger: true }),
+  ]);
+}
+
+function threadTitle(thread) {
+  const threadId = thread.threadId;
+  if (renaming !== threadId)
+    return label(thread.title, "card", { minW: 0, shrink: true, truncate: true });
+  const stop = () => {
+    renaming = null;
+  };
+  return col({ key: "rename-" + threadId + "-frame", grow: 1, minW: 0, maxW: 420 }, [
+    textField({
+      id: "rename-" + threadId,
+      placeholder: thread.title,
+      autoFocus: true,
+      onSubmit: ({ text }) => {
+        patch(threadId, { title: text.trim() });
+        stop();
+      },
+      onSubmitBlank: stop,
+      onEscape: stop,
+    }),
   ]);
 }
 
@@ -182,7 +246,7 @@ module.exports = function header(view, { thread, project }, machine) {
       tile(project, 16),
       label(project.title, "body", { color: "text-weaker", maxW: 160, truncate: true }),
       label("/", "body", { color: "icon-weaker", shrink: false }),
-      label(thread.title, "card", { minW: 0, shrink: true, truncate: true }),
+      threadTitle(thread),
       iconButton({
         key: "thread-options",
         title: "Thread options",

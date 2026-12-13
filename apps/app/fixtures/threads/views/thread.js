@@ -21,7 +21,31 @@ let transcripts = {};
 const opened = new Set();
 const answers = new Map();
 const choices = new Map();
-let revision = 0;
+const local = new Map();
+const patches = new Map();
+let patched = 0;
+
+function patch(threadId, fields) {
+  patches.set(threadId, { ...patches.get(threadId), ...fields });
+  patched++;
+}
+
+function stateOf(threadId) {
+  let state = local.get(threadId);
+  if (!state) {
+    state = { version: 0, sent: 0, derived: null };
+    local.set(threadId, state);
+  }
+  return state;
+}
+
+function waitsOn(item) {
+  return item.status === "waiting" && !(item.requestId && answers.has(item.requestId));
+}
+
+function isLive(item) {
+  return item.streaming || item.status === "running" || waitsOn(item);
+}
 
 function seconds(from, to) {
   return Math.max(0, Math.round((Date.parse(to) - Date.parse(from)) / 1000));
@@ -55,7 +79,7 @@ function toolRow(item) {
     (item.type === "command_execution" && item.exitCode !== undefined && item.exitCode !== 0);
   const resolution = item.requestId ? answers.get(item.requestId) : undefined;
   const declined = resolution && ["decline", "cancel", "skip"].includes(resolution.decision);
-  const waiting = item.status === "waiting" && !resolution;
+  const waiting = waitsOn(item);
   const glyph = declined
     ? icon("failed", "text-weaker", 14)
     : resolution
@@ -194,7 +218,7 @@ function workBlocks(items) {
   };
   for (const item of items) {
     if (hidden.has(item.type)) continue;
-    if (item.status === "waiting" && item.requestId && !answers.has(item.requestId)) continue;
+    if (item.requestId && waitsOn(item)) continue;
     if (item.type === "assistant_message") {
       flush();
       blocks.push({ message: item });
@@ -228,9 +252,7 @@ function timeline(detail) {
     const answerAt = rest.findLastIndex(
       (item) => item.type === "assistant_message" && item.phase === "final_answer",
     );
-    const live = rest.some(
-      (item) => item.streaming || item.status === "running" || item.status === "waiting",
-    );
+    const live = rest.some(isLive);
     if (!live && answerAt >= 0) {
       const work = rest.slice(0, answerAt);
       const timed = work.filter((item) => item.startedAt);
@@ -299,7 +321,6 @@ function drawRow(entry, first, last, threadId) {
       onPress() {
         if (open) opened.delete(entry.key);
         else opened.add(entry.key);
-        revision++;
       },
     },
     [
@@ -353,28 +374,71 @@ function composerFrame(children, props = {}) {
   ]);
 }
 
-function settle(request, resolution) {
+function derive(threadId) {
+  const state = stateOf(threadId);
+  if (state.derived?.version === state.version) return state.derived;
+  const detail = transcripts[threadId];
+  const items = detail?.visibleTurnItems.map(({ item }) => item) ?? [];
+  state.derived = {
+    version: state.version,
+    rows: detail ? timeline(detail) : [],
+    live: items.some(isLive),
+    request: pending(items, answers),
+  };
+  return state.derived;
+}
+
+function settle(threadId, request, resolution) {
   answers.set(request.requestId, resolution);
-  revision++;
+  stateOf(threadId).version++;
+  if (!derive(threadId).request) patch(threadId, { needsYou: null });
+}
+
+function send(thread, message, selection) {
+  const threadId = thread.threadId;
+  const detail = (transcripts[threadId] ??= { visibleTurnItems: [] });
+  const state = stateOf(threadId);
+  state.sent++;
+  const id = "sent-" + threadId + "-" + state.sent;
+  detail.visibleTurnItems.push({
+    position: detail.visibleTurnItems.length,
+    item: {
+      id,
+      threadId,
+      runId: "run-" + id,
+      type: "user_message",
+      text: message,
+      status: "completed",
+      ...selection,
+    },
+  });
+  state.version++;
 }
 
 function requestComposer(threadId, request) {
-  const answer = (decision, note) => settle(request, { decision, note });
+  const answer = (decision, note) => settle(threadId, request, { decision, note });
+  const field = "request-" + request.requestId;
   const card =
     request.type === "approval_request"
       ? approval(request, answer)
-      : question(request, answer, choices.get(request.requestId) ?? 0, (i) => {
-          choices.set(request.requestId, i);
-        });
+      : question(
+          request,
+          answer,
+          choices.get(request.requestId) ?? 0,
+          (i) => {
+            choices.set(request.requestId, i);
+          },
+          field,
+        );
   return composerFrame(
     [
       ...card.body,
       textField({
-        id: "request-" + request.requestId,
+        id: field,
         placeholder: card.placeholder,
         maxLines: 8,
         autoFocus: true,
-        onSubmit: ({ text: note }) => answer("decline", note),
+        onSubmit: ({ text: note }) => card.reply(note),
         onSubmitBlank: card.primary,
         onEscape: card.dismiss,
       }),
@@ -384,14 +448,8 @@ function requestComposer(threadId, request) {
   );
 }
 
-function composer(thread, detail, providers) {
+function composer(thread, request, providers) {
   const threadId = thread.threadId;
-  const request =
-    detail &&
-    pending(
-      detail.visibleTurnItems.map(({ item }) => item),
-      answers,
-    );
   if (request) return requestComposer(threadId, request);
   const field = "composer-" + threadId;
   const picked = controls(thread, providers);
@@ -400,6 +458,7 @@ function composer(thread, detail, providers) {
       id: field,
       placeholder: "Ask anything, @ files, $ skills, / commands",
       maxLines: 8,
+      onSubmit: ({ text: message }) => send(thread, message, picked.selection()),
     }),
     row({ w: "full", align: "center", gap: 4 }, [
       iconButton({ key: "attach", title: "Attach files", symbol: "attach", color: "text-weak" }),
@@ -412,6 +471,10 @@ function composer(thread, detail, providers) {
             key: "send",
             role: "button",
             label: "Send",
+            focusable: true,
+            hover: "surface-inverse-hover",
+            press: "surface-inverse-hover",
+            pressScale: 0.94,
             w: 28,
             h: 28,
             center: true,
@@ -438,30 +501,32 @@ module.exports = {
   initialize(fixture) {
     transcripts = fixture?.threads ?? {};
   },
+  patch,
+  changes() {
+    return { version: patched, patches: Object.fromEntries(patches) };
+  },
   render(view, { thread }, providers) {
-    const detail = transcripts[thread.threadId];
-    const rows = detail ? timeline(detail) : [];
-    const live = detail?.visibleTurnItems.some(
-      ({ item }) => item.streaming || item.status === "running" || item.status === "waiting",
-    );
-    const list = "transcript-" + thread.threadId;
+    const threadId = thread.threadId;
+    const { rows, live, request } = derive(threadId);
+    const list = "transcript-" + threadId;
     const body = virtualRows(
-      { stickBottom: Boolean(live), grow: 1, minH: 0, w: "full" },
+      { stickBottom: live || stateOf(threadId).sent > 0, grow: 1, minH: 0, w: "full" },
       {
         key: list,
         scrollY: false,
         count: rows.length,
         estimatedRowHeight: 60,
-        version: [thread.threadId, revision],
+        version: [threadId, stateOf(threadId).version],
+        rowVersions: rows.map((entry) => (opened.has(entry.key) ? 1 : 0)),
         rowKey: (index) => "row-" + rows[index].key,
         renderRow(index) {
-          return drawRow(rows[index], index === 0, index === rows.length - 1, thread.threadId);
+          return drawRow(rows[index], index === 0, index === rows.length - 1, threadId);
         },
       },
     );
-    return col({ key: "thread-" + thread.threadId, w: "full", grow: 1, minH: 0 }, [
+    return col({ key: "thread-" + threadId, w: "full", grow: 1, minH: 0 }, [
       body,
-      composer(thread, detail, providers),
+      composer(thread, request, providers),
     ]);
   },
 };

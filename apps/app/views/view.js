@@ -129,14 +129,15 @@ function menuItem({
   height = 32,
   onPress,
 }) {
-  const tone = danger ? "status-danger" : warning ? "status-warning" : null;
-  const ink = tone ?? (disabled ? "text-weaker" : "text-strong");
+  const inert = disabled || !onPress;
+  const tone = inert ? null : danger ? "status-danger" : warning ? "status-warning" : null;
+  const ink = tone ?? (inert ? "text-weaker" : "text-strong");
   return ui.row(
     {
       key,
       role: "menuitem",
       label: title,
-      ...action(disabled ? undefined : (onPress ?? (() => {}))),
+      ...action(inert ? undefined : onPress),
       w: "full",
       ...(detail ? { py: 7 } : { h: height }),
       shrink: false,
@@ -144,7 +145,7 @@ function menuItem({
       gap: 10,
       align: detail ? "start" : "center",
       radius: radius.md,
-      hover: disabled ? undefined : "surface-hover",
+      hover: inert ? undefined : "surface-hover",
     },
     [
       ...[
@@ -161,7 +162,7 @@ function menuItem({
           (symbol
             ? icon(
                 symbol,
-                tone ?? (marked ? "text-strong" : disabled ? "text-weaker" : "text-weak"),
+                tone ?? (marked ? "text-strong" : inert ? "text-weaker" : "text-weak"),
                 15,
               )
             : null),

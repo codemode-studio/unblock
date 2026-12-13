@@ -1,4 +1,4 @@
-const { button, col, icon, label, radius, rich, row } = require("./view");
+const { button, col, icon, label, radius, rich, row, submitField } = require("./view");
 
 function prose(content, props = {}) {
   const parts = content.split("`");
@@ -36,6 +36,7 @@ function approval(item, answer) {
       { decision: "accept", label: "Allow once" },
     ]
   ).toSorted((a, b) => (order[a.decision] ?? 1) - (order[b.decision] ?? 1));
+  const refusal = options.find((o) => o.decision === "decline" || o.decision === "cancel");
   return {
     body: [
       heading(command ? "Run this command?" : (item.prompt ?? "Allow this?")),
@@ -47,9 +48,9 @@ function approval(item, answer) {
       item.reason ? label(item.reason, "control", { color: "text-weaker", wrap: true }) : null,
     ],
     placeholder: "Or tell the agent what to do instead",
-    primary: () =>
-      answer((options.find((o) => o.decision === "accept") ?? options.at(-1)).decision),
-    dismiss: () => answer((options.find((o) => o.decision === "decline") ?? options[0]).decision),
+    primary: options.some((o) => o.decision === "accept") ? () => answer("accept") : undefined,
+    dismiss: refusal ? () => answer(refusal.decision) : undefined,
+    reply: (note) => answer("decline", note),
     actions: options.map((option) =>
       button({
         key: "decide-" + option.decision,
@@ -63,7 +64,7 @@ function approval(item, answer) {
   };
 }
 
-function question(item, answer, choice, choose) {
+function question(item, answer, choice, choose, field) {
   const asked = item.questions[0];
   return {
     body: [
@@ -109,6 +110,7 @@ function question(item, answer, choice, choose) {
     placeholder: "Or write your own answer",
     primary: () => answer(asked.options[choice]?.label ?? "skip"),
     dismiss: () => answer("skip"),
+    reply: (note) => answer("answer", note),
     actions: [
       button({
         key: "skip",
@@ -117,13 +119,15 @@ function question(item, answer, choice, choose) {
         compact: true,
         onPress: () => answer("skip"),
       }),
-      button({
-        key: "answer",
-        title: "Answer",
-        primary: true,
-        compact: true,
-        onPress: () => answer(asked.options[choice]?.label ?? "skip"),
-      }),
+      submitField({ field }, [
+        button({
+          key: "answer",
+          title: "Answer",
+          primary: true,
+          compact: true,
+          onPress: () => answer(asked.options[choice]?.label ?? "skip"),
+        }),
+      ]),
     ],
   };
 }

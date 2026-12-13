@@ -2,6 +2,7 @@ const ui = require("./view");
 const { label, icon, button, radius, tile } = ui;
 const sidebarView = require("./sidebar");
 let snapshot = sidebarView.indexSidebar({ rows: [], projects: [], olderSettled: [] }, []);
+let source;
 let selection;
 let showSidebar = true;
 let layout = "by-status";
@@ -15,7 +16,19 @@ function strip(children, gap = 16) {
 
 module.exports = {
   initialize(data, agents, bots, spaces) {
+    source = { data, agents, bots, spaces };
     snapshot = sidebarView.indexSidebar(data, agents, bots, spaces);
+  },
+  patch(patches) {
+    const rows = source.data.rows.map((thread) =>
+      patches[thread.threadId] ? { ...thread, ...patches[thread.threadId] } : thread,
+    );
+    snapshot = sidebarView.indexSidebar(
+      { ...source.data, rows },
+      source.agents,
+      source.bots,
+      source.spaces,
+    );
   },
   adjacentRow(id, direction) {
     const order = snapshot.list.focusOrder;
@@ -29,6 +42,10 @@ module.exports = {
   render(view, chrome) {
     selection ??= snapshot.rows[0]?.threadId ?? "Inbox";
     const current = snapshot.threads.get(selection);
+    const bot = snapshot.bots.find((candidate) => candidate.id === selection);
+    const glyph = (size) =>
+      bot ? ui.avatar(bot.name, bot.avatar.color, size) : icon(selection.toLowerCase());
+    const title = bot ? bot.name : selection;
     function toggleSidebar() {
       showSidebar = !showSidebar;
     }
@@ -65,14 +82,13 @@ module.exports = {
               input: { thread: current, project },
             })
           : ui.row({ enter: "none", exit: "none", grow: 1, align: "center", gap: 8 }, [
-              icon(selection.toLowerCase(), "icon-base"),
-              label(selection, "card"),
+              glyph(20),
+              label(title, "card"),
             ]),
       ],
     );
-    const gallery = ui.col(
-      { key: "gallery", w: "full", grow: 1, minH: 0, pad: 32, gap: 24, scrollY: true },
-      [
+    const gallery = () =>
+      ui.col({ key: "gallery", w: "full", grow: 1, minH: 0, pad: 32, gap: 24, scrollY: true }, [
         strip([
           label("Sidebar components", "title", { grow: 1 }),
           ui.segments(
@@ -187,8 +203,8 @@ module.exports = {
               [
                 current
                   ? ui.providerIcon(current, snapshot.drivers.get(current.providerInstanceId))
-                  : icon(selection.toLowerCase()),
-                label(current ? current.title : selection, "body", {
+                  : glyph(16),
+                label(current ? current.title : title, "body", {
                   key: "selected-" + selection,
                   enter: "none",
                   exit: "none",
@@ -200,8 +216,7 @@ module.exports = {
             ),
           ]),
         ]),
-      ],
-    );
+      ]);
     return ui.row({ w: "full", h: "full", fill: "bg-weak", py: 8, pr: 8 }, [
       ui.motion(
         {
@@ -235,7 +250,7 @@ module.exports = {
                 id: "thread-" + current.threadId,
                 input: { thread: current, project },
               })
-            : gallery,
+            : gallery(),
         ],
       ),
       ui.row({ raise: true, pin: { left: toggleLeft, top: 18 } }, [

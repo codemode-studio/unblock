@@ -9,6 +9,7 @@ pub struct Window {
     hover: Hover,
     focused_row: Option<String>,
     pub(crate) text_fields: std::collections::HashMap<String, rune::TextEdit>,
+    patched: std::cell::Cell<(u64, f64)>,
 }
 
 #[derive(Default)]
@@ -49,6 +50,30 @@ impl Window {
         tx.scroll_into_view(key.clone());
         tx.focus_when_shown(key, true);
         true
+    }
+
+    fn patch_sidebar(&self) {
+        let (seen, applied) = self.patched.get();
+        if self.rows.script.version() == seen {
+            return;
+        }
+        let mut now = applied;
+        if let Ok(Data::Map(mut changes)) = self.rows.script.query("changes", []) {
+            let version = match changes.get("version") {
+                Some(Data::Integer(version)) => *version as f64,
+                Some(Data::Number(version)) => *version,
+                _ => 0.,
+            };
+            if version != applied {
+                if let Some(patches) = changes.remove("patches")
+                    && let Err(error) = self.shell.script.query("patch", [patches])
+                {
+                    eprintln!("patch: {}", error.message);
+                }
+                now = version;
+            }
+        }
+        self.patched.set((self.rows.script.version(), now));
     }
 
     pub(crate) fn origin_moved(&mut self, key: &str, y: f32) -> bool {
@@ -196,6 +221,7 @@ impl Window {
             hover: Hover::default(),
             focused_row: None,
             text_fields: Default::default(),
+            patched: Default::default(),
         }
     }
 }
@@ -213,7 +239,9 @@ fn view(state: &Window, cx: &mut Cx<Window>) -> El {
     state.shell.script.set_reduced_motion(reduced);
     state.rows.script.set_reduced_motion(reduced);
     state.rows.begin_frame();
+    state.patch_sidebar();
     state.shell.motion.set_viewport(height, reduced);
+    state.rows.motion.set_viewport(height, reduced);
     let window = memo(
         "window",
         (
@@ -223,6 +251,7 @@ fn view(state: &Window, cx: &mut Cx<Window>) -> El {
             inset.to_bits(),
             height.to_bits(),
             state.shell.motion.revision(),
+            state.rows.motion.revision(),
         ),
         || {
             let chrome =
@@ -283,11 +312,14 @@ pub fn spec() -> AppSpec<Window> {
             s.hover.shown = s.hover.target.clone();
             s.hover.due = None;
         }
-        let motion = &s.shell.motion;
-        let before = motion.revision();
-        motion.poll(t, tx);
+        let mut moved = false;
+        for motion in [&s.shell.motion, &s.rows.motion] {
+            let before = motion.revision();
+            motion.poll(t, tx);
+            moved |= motion.revision() != before;
+        }
         let changed = due
-            | (motion.revision() != before)
+            | moved
             | s.shell.script.poll(t, tx)
             | s.rows.script.poll(t, tx);
         if changed {
@@ -364,6 +396,17 @@ mod tests {
         assert!(rt.find("thread-002").is_none());
         rt.click("toggle");
         assert!(rt.find("thread-002").is_some());
+        if rt.find("bot-chief").is_none() {
+            rt.click("bots");
+            rt.frame(0.5);
+        }
+        rt.click("bot-chief");
+        rt.frame(0.5);
+        assert!(rt.find("selection-bot-chief").is_some());
+        let titled = rt.elements().into_iter().any(|e| {
+            e.text.as_deref() == Some("Chief of Staff") && e.rect[1] < 60. && !e.exiting
+        });
+        assert!(titled, "the page header names the bot");
     }
 
     #[test]
@@ -1393,6 +1436,15 @@ mod tests {
         write(&mut rt, "Check the fold");
         rt.click("send");
         assert_eq!(draft(&rt).as_deref(), Some(""));
+        rt.frame(0.5);
+        for sent in ["Port the sidebar", "Check the fold"] {
+            assert!(
+                rt.elements()
+                    .into_iter()
+                    .any(|e| e.text.as_deref() == Some(sent) && !e.exiting),
+                "{sent} shows in the transcript"
+            );
+        }
         write(&mut rt, "Unsent");
         rt.click("thread-002");
         rt.frame(0.5);
@@ -1409,23 +1461,34 @@ mod tests {
         rt.frame(0.5);
         assert!(rt.find("send").is_none());
         assert!(rt.find("decide-accept").is_some());
+        assert!(rt.find("needs-you-thread-001").is_some());
         rt.click("decide-acceptForSession");
         rt.frame(0.5);
         assert!(rt.find("decide-accept").is_none());
         assert!(rt.find("send").is_some());
+        assert!(
+            rt.find("needs-you-thread-001").is_none(),
+            "the sidebar stops asking for the answered thread"
+        );
 
+        let shows = |rt: &Runtime<Window>, text: &str| {
+            rt.elements()
+                .into_iter()
+                .any(|e| e.text.as_deref() == Some(text) && !e.exiting)
+        };
         rt.click("thread-002");
         rt.frame(0.5);
         rt.click("choice-1");
+        rt.click("request-request-002-016");
+        for c in "Both themes".chars() {
+            press(&mut rt, rune::Key::Text(c.into()));
+        }
         rt.click("answer");
         rt.frame(0.5);
         assert!(rt.find("answer").is_none());
         assert!(rt.find("send").is_some());
-        let shown = rt
-            .elements()
-            .into_iter()
-            .any(|e| e.text.as_deref() == Some("Daylight") && !e.exiting);
-        assert!(shown, "the answer shows on its row");
+        assert!(shows(&rt, "Both themes"), "a typed answer wins over the choice");
+        assert!(!shows(&rt, "Daylight"));
     }
 
     #[test]
@@ -1455,14 +1518,11 @@ mod tests {
                 && !elements[at].raised
         });
         assert!(!covered, "something paints over the menu");
+        let (x, y) = rt.find("options-pin").unwrap();
         let topmost = rt
-            .element_at_with(
-                menu[0] + 20.,
-                menu[1] + 20.,
-                rune::Pick::default().interactive(true),
-            )
+            .element_at_with(x, y, rune::Pick::default().interactive(true))
             .and_then(|e| e.key().map(str::to_owned));
-        assert_eq!(topmost.as_deref(), Some("options-find"));
+        assert_eq!(topmost.as_deref(), Some("options-pin"));
         press(&mut rt, rune::Key::Escape);
         rt.frame(0.3);
         assert!(rt.find("options-delete").is_none());
@@ -1476,6 +1536,31 @@ mod tests {
         rt.frame(0.3);
         assert!(rt.find("details-commit").is_none());
         assert_eq!(rt.find("selection-thread-001"), before);
+
+        rt.click("thread-003");
+        rt.frame(0.5);
+        assert!(rt.find("pinned").is_none());
+        rt.click("thread-options");
+        rt.frame(0.3);
+        rt.click("options-pin");
+        rt.frame(0.5);
+        assert!(rt.find("options-pin").is_none(), "the menu closes");
+        assert!(rt.find("pinned").is_some(), "the thread moves to Pinned");
+        rt.click("thread-options");
+        rt.frame(0.3);
+        rt.click("options-rename");
+        rt.frame(0.3);
+        for c in "Ship it".chars() {
+            press(&mut rt, rune::Key::Text(c.into()));
+        }
+        press(&mut rt, rune::Key::Enter);
+        rt.frame(0.5);
+        let titles = rt
+            .elements()
+            .into_iter()
+            .filter(|e| e.text.as_deref() == Some("Ship it") && !e.exiting)
+            .count();
+        assert_eq!(titles, 2, "the header and the sidebar row take the new title");
     }
 
     #[test]
@@ -1484,6 +1569,14 @@ mod tests {
         rt.click("thread-001");
         rt.frame(0.5);
         rt.click("request-request-001-012");
+        for key in [rune::Key::Enter, rune::Key::Escape] {
+            rt.repeat_key(rune::KeyEvent {
+                key,
+                mods: rune::Mods::default(),
+            });
+            rt.frame(0.3);
+        }
+        assert!(rt.find("decide-accept").is_some(), "a held key answers nothing");
         press(&mut rt, rune::Key::Enter);
         rt.frame(0.3);
         assert!(rt.find("decide-accept").is_none(), "Return allowed");
@@ -1517,19 +1610,25 @@ mod tests {
         };
         rt.click("model");
         rt.frame(0.3);
+        let focused = rt.elements().into_iter().find(|e| e.focused).and_then(|e| e.key);
+        assert_eq!(focused.as_deref(), Some("model-search"), "search takes focus");
         rt.click("rail-codex");
         rt.frame(0.3);
         assert!(rt.find("model-gpt-6.1-sol").is_some());
         rt.click("model-search");
-        for c in "astra".chars() {
-            press(&mut rt, rune::Key::Text(c.into()));
-        }
+        rt.paste("astra");
         rt.frame(0.3);
-        assert!(rt.find("model-gpt-6.1-sol").is_none(), "search filters");
+        assert!(rt.find("model-gpt-6.1-sol").is_none(), "a pasted search filters");
         rt.click("model-gpt-6.3-astra");
         rt.frame(0.3);
         assert!(rt.find("model-menu").is_none());
         assert!(shows(&rt, "GPT-6.3 Astra"));
+        rt.click("model");
+        rt.frame(0.3);
+        assert!(shows(&rt, "astra"), "the search keeps its text");
+        assert!(rt.find("model-gpt-6.1-sol").is_none(), "and still filters by it");
+        press(&mut rt, rune::Key::Escape);
+        rt.frame(0.3);
         rt.click("access");
         rt.frame(0.3);
         rt.click("access-full-access");
