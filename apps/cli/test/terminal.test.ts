@@ -18,6 +18,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 import { socketPaths } from "../src/paths.ts";
 import { invoke, invokeAs, start, scripted, why } from "./scripted-kernel.ts";
 import { withShortFolder } from "./short-folder.ts";
+import { SYSTEM_SHELL } from "./system-shell.ts";
 
 const MAIN = NodeURL.fileURLToPath(new URL("../src/main.ts", import.meta.url));
 const SLOW = { timeout: 120_000 };
@@ -82,7 +83,7 @@ const until = (predicate: (all: ReadonlyMap<string, ExtensionStatus>) => boolean
 const ready = async (prefix: string) => {
   const started = await start(prefix);
   await started.run(until(activeTerminal));
-  await started.run(invoke("settings.set", { id: "terminal.shell", value: "/bin/sh" }));
+  await started.run(invoke("settings.set", { id: "terminal.shell", value: SYSTEM_SHELL }));
   return started;
 };
 
@@ -544,6 +545,33 @@ describe("a thread's terminal", () => {
       listed: [],
     });
   });
+
+  it(
+    "tells the watcher in control that its terminal's shell exited, with the exit code, instead of that it lost control",
+    SLOW,
+    async () => {
+      const result = await kernel.run(
+        Effect.gen(function* () {
+          const { threadId } = yield* createThread(kernel.home, "vorea-exited");
+          const opened = yield* invoke<Terminal>("terminal.open", { threadId });
+          const key = { threadId, terminalId: opened.terminalId };
+          const person = yield* watch(key);
+          const attachmentId = yield* person.attachment;
+          yield* invoke("terminal.control", { ...key, attachmentId, cols: 80, rows: 24 });
+          yield* invoke("terminal.write", { ...key, data: "exit 3\n", attachmentId });
+          yield* person.waitFor(({ item }) => item.type === "exited");
+          return {
+            terminalId: opened.terminalId,
+            refused: yield* why(invoke("terminal.write", { ...key, data: "true\n", attachmentId })),
+          };
+        }),
+      );
+
+      expect(result.refused).toBe(
+        `terminal.write failed: Terminal ${result.terminalId}'s shell exited with code 3.`,
+      );
+    },
+  );
 
   it("stops accepting an agent's terminal credential once its shell exits", SLOW, async () => {
     const opened = await kernel.run(

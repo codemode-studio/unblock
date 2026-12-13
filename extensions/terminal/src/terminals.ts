@@ -155,6 +155,20 @@ const shellOf = (process: Daemon.ProcessInfo) => NodePath.basename(process.comma
 
 const fail = (reason: string) => Effect.fail(new Command.Failure({ reason }));
 
+const ended = (process: Daemon.ProcessInfo) => {
+  const { lifecycle } = process;
+  if (lifecycle.status === "running") return undefined;
+  if (lifecycle.status === "failed")
+    return `Terminal ${process.id}'s shell failed: ${lifecycle.message}`;
+  const how =
+    lifecycle.exit_code !== null
+      ? ` with code ${lifecycle.exit_code}`
+      : lifecycle.signal
+        ? ` on ${lifecycle.signal}`
+        : "";
+  return `Terminal ${process.id}'s shell exited${how}.`;
+};
+
 const explain = (error: Daemon.DaemonError) =>
   new Command.Failure({
     reason:
@@ -456,25 +470,31 @@ export const make = (options: { readonly data: string; readonly shell: Effect.Ef
       Effect.gen(function* () {
         yield* reach(caller, input.threadId);
         const process = yield* find(input.threadId, input.terminalId);
+        const watcher = input.attachmentId;
+        if (watcher !== undefined) yield* yours(caller, input.terminalId, watcher);
+        const endedBefore = ended(process);
+        if (endedBefore !== undefined) return yield* fail(endedBefore);
         const data = Buffer.from(input.data).toString("base64");
-        if (input.attachmentId !== undefined) {
-          yield* yours(caller, input.terminalId, input.attachmentId);
+        if (watcher !== undefined) {
           return yield* daemon
             .request({
               op: "write",
               id: input.terminalId,
-              attachment_id: input.attachmentId,
+              attachment_id: watcher,
               data_base64: data,
             })
             .pipe(
-              Effect.mapError((error) =>
-                error.message.includes("is not the terminal controller")
-                  ? new Command.Failure({
-                      reason: `${input.attachmentId} does not control terminal ${input.terminalId}. Take control with terminal.control first.`,
-                    })
-                  : explain(error),
-              ),
               Effect.asVoid,
+              Effect.catch((error) =>
+                error.message.includes("is not the terminal controller")
+                  ? Effect.flatMap(find(input.threadId, input.terminalId), (now) =>
+                      fail(
+                        ended(now) ??
+                          `${watcher} does not control terminal ${input.terminalId}. Take control with terminal.control first.`,
+                      ),
+                    )
+                  : Effect.fail(explain(error)),
+              ),
             );
         }
         const controlled = yield* daemon
