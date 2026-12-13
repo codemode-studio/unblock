@@ -15,7 +15,8 @@
     "@unblock/orchestration-shared": "workspace:*",
     "@unblock/provider-core": "workspace:*",
     "@unblock/source-control-core": "workspace:*",
-    "effect": "catalog:"
+    "effect": "catalog:",
+    "yaml": "catalog:"
   },
   "devDependencies": {
     "@effect/vitest": "catalog:",
