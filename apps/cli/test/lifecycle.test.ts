@@ -296,6 +296,52 @@ export default Extension.make({
     });
   });
 
+  it("ends the type checker of an extensions.check whose caller left, though it ignores SIGTERM, and still serves and stops", async () => {
+    const home = newHome("check-left");
+    const root = NodePath.join(home, "spaces", "default", "extensions", "stuck");
+    NodeFS.mkdirSync(NodePath.join(root, "src"), { recursive: true });
+    const types = NodePath.join(root, "src", "types.ts");
+    NodeChildProcess.execFileSync("mkfifo", [types]);
+    NodeFS.writeFileSync(
+      NodePath.join(root, "src", "index.ts"),
+      `import { Extension } from "@unblock/sdk";
+import * as Effect from "effect/Effect";
+import type { Stuck } from "./types.ts";
+
+export const stuck: Stuck | undefined = undefined;
+export default Extension.make({ activate: Effect.void });
+`,
+    );
+    NodeFS.writeFileSync(
+      NodePath.join(root, "extension.json"),
+      JSON.stringify({ name: "stuck", version: "0.1.0" }),
+    );
+    await detach(home);
+
+    const check = spawnUn(home, ["run", "extensions.check", "--input", '{"id":"stuck"}']);
+    const checkExited = new Promise((resolve) => check.once("close", resolve));
+    const writer = await NodeFS.promises.open(types, "w");
+    try {
+      process.kill(check.pid!, "SIGTERM");
+      await checkExited;
+      const after = await un(home, "run", "themes.list");
+      const stopped = await un(home, "stop");
+      const reader = await writer.write("export type Stuck = never;\n").then(
+        () => "still reading",
+        (error: NodeJS.ErrnoException) => error.code,
+      );
+
+      expect({ after: after.code, stopped: stopped.code, stderr: stopped.stderr, reader }).toEqual({
+        after: 0,
+        stopped: 0,
+        stderr: "",
+        reader: "EPIPE",
+      });
+    } finally {
+      await writer.close();
+    }
+  });
+
   it("keeps on disk the lines it logs last, as it stops and as it crashes", async () => {
     const home = newHome("last-words");
     const log = NodePath.join(home, "logs", "kernel.log");

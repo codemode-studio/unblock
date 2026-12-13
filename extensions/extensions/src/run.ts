@@ -28,6 +28,7 @@ export const run = (
         cwd: options.cwd,
         env: options.env,
         extendEnv: options.env === undefined,
+        forceKillAfter: "1 second",
       }),
     );
     const [stdout, stderr, exitCode] = yield* Effect.all(
