@@ -1555,7 +1555,12 @@ describe("work from a link", () => {
       );
       const kept =
         "32 threads started through bot-box-kept's link are kept on the machine this ran on, settled ones included, so nothing was started. Its owner can delete them there.";
-      expect(result).toEqual({ thirtyThird: kept, fork: kept, afterSettle: kept, afterDelete: true });
+      expect(result).toEqual({
+        thirtyThird: kept,
+        fork: kept,
+        afterSettle: kept,
+        afterDelete: true,
+      });
     },
   );
 });

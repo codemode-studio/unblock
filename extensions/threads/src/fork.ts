@@ -156,9 +156,7 @@ export const register = Effect.fnUntraced(function* (drive: Drive) {
       const projectFolder = yield* workspaces
         .agentFolder({ projectId: source.projectId, worktreePath: null })
         .pipe(Effect.mapError(explain));
-      const folder = fenced(caller)
-        ? yield* drive.linkRepository(projectFolder)
-        : projectFolder;
+      const folder = fenced(caller) ? yield* drive.linkRepository(projectFolder) : projectFolder;
       const checkpoint = checkpoints.find(
         (each) => each.id === run.checkpointId && each.status === "ready",
       );
