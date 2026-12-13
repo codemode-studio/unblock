@@ -90,6 +90,7 @@ const RELOAD_DEBOUNCE = "100 millis";
 const TRIAL_LIMIT = "10 seconds";
 const WATCH_RESTART_DELAY = 100;
 const WATCH_RETRY_LIMIT = 5_000;
+const WALK_CONCURRENCY = 16;
 const isExtensionId = Schema.is(ExtensionId);
 const decodeManifest = Schema.decodeUnknownEffect(Schema.fromJsonString(ExtensionManifest));
 
@@ -139,6 +140,7 @@ const make = Effect.gen(function* () {
   let loads = 0;
   const changes = yield* PubSub.unbounded<ExtensionEvent>();
   const oneAtATime = yield* Semaphore.make(1);
+  const walking = yield* Semaphore.make(WALK_CONCURRENCY);
   const loadedAtStart = yield* Deferred.make<void>();
 
   const isDirectory = (directory: string) =>
@@ -165,7 +167,7 @@ const make = Effect.gen(function* () {
     const began = yield* Clock.currentTimeMillis;
     let racy = false;
     const walk = (directory: string): Effect.Effect<ReadonlyArray<string>> =>
-      fs.readDirectoryEntries(directory).pipe(
+      walking.withPermit(fs.readDirectoryEntries(directory)).pipe(
         Effect.catch(() => Effect.succeed([])),
         Effect.flatMap((entries) =>
           Effect.forEach(
@@ -173,7 +175,7 @@ const make = Effect.gen(function* () {
             (entry) => {
               const file = path.join(directory, entry.name);
               if (entry.type === "Directory") return walk(file);
-              return fs.stat(file).pipe(
+              return walking.withPermit(fs.stat(file)).pipe(
                 Effect.flatMap(({ type, size, mtime, ino }) => {
                   if (entry.type === "Unknown" && type === "Directory") return walk(file);
                   const time = Option.getOrUndefined(mtime)?.getTime();
@@ -185,7 +187,7 @@ const make = Effect.gen(function* () {
                 Effect.catch(() => Effect.succeed([])),
               );
             },
-            { concurrency: 8 },
+            { concurrency: "unbounded" },
           ),
         ),
         Effect.map((lists) => lists.flat()),
@@ -193,6 +195,16 @@ const make = Effect.gen(function* () {
     const files = yield* walk(root);
     return racy ? undefined : `${root}\n${files.toSorted().join("\n")}`;
   });
+
+  /** Each extension's files read before the first loads, by folder, each taken once. */
+  const filesAtStart = new Map<string, string | undefined>();
+  const filesBeforeLoad = (root: string) =>
+    Effect.suspend(() => {
+      if (!filesAtStart.has(root)) return filesOf(root);
+      const files = filesAtStart.get(root);
+      filesAtStart.delete(root);
+      return Effect.succeed(files);
+    });
 
   const entryOf = (root: string, manifest: ExtensionManifest) =>
     path.resolve(root, manifest.entry ?? "src/index.ts");
@@ -376,7 +388,7 @@ const make = Effect.gen(function* () {
       return true;
     }
 
-    const files = yield* filesOf(location.root);
+    const files = yield* filesBeforeLoad(location.root);
     if (current !== undefined && files !== undefined && filesAtLoad.get(id) === files) {
       return false;
     }
@@ -552,7 +564,20 @@ const make = Effect.gen(function* () {
   for (const { directory } of watched) {
     for (const id of yield* idsIn(directory)) initial.add(id);
   }
+  yield* Effect.forEach(
+    initial,
+    (id) =>
+      Effect.flatMap(locate(id), (location) =>
+        location === undefined
+          ? Effect.void
+          : Effect.map(filesOf(location.root), (files) => {
+              filesAtStart.set(location.root, files);
+            }),
+      ),
+    { concurrency: "unbounded", discard: true },
+  );
   yield* Effect.forEach(initial, syncQueued, { discard: true });
+  filesAtStart.clear();
   yield* Deferred.succeed(loadedAtStart, undefined);
 
   return ExtensionHost.of({
