@@ -1129,13 +1129,16 @@ describe("mcp servers", () => {
   );
 
   it(
-    "keeps an HTTP server's secret header out of every read, the debug log and the home but its own secret file",
+    "keeps an HTTP server's secret header, and the token after its scheme, out of every read, the debug log and the home but its own secret file",
     SLOW,
     async () => {
       const remote = await httpFake("http-secret");
       const result = await kernel.run(
         Effect.gen(function* () {
-          yield* addHttp("remote-secret", remote.url, { enabled: true });
+          yield* addHttp("remote-secret", remote.url, {
+            headers: { Authorization: { secret: `Bearer ${TOKEN}` } },
+            enabled: true,
+          });
           const agent = yield* agentIn(at("monodrive"));
           const listing = yield* agent.call("mcp-servers_tools", { server: "remote-secret" });
           const echoed = yield* agent.call("mcp-servers_call", {
@@ -1150,7 +1153,7 @@ describe("mcp servers", () => {
           const changed = yield* invoke("mcp-servers.set", {
             name: "remote-secret",
             url: remote.url,
-            headers: { "x-notes-token": { secret: "stored" } },
+            headers: { authorization: { secret: "stored" } },
             enabled: true,
           });
           const read = yield* invoke("threads.read", { threadId: agent.threadId });
@@ -1182,7 +1185,7 @@ describe("mcp servers", () => {
         },
         failed: { isError: true, text: expect.stringContaining("bad token [secret]") },
         logged: [],
-        holding: ["spaces/default/secrets/mcp-servers/remote-secret.header.x-notes-token"],
+        holding: ["spaces/default/secrets/mcp-servers/remote-secret.header.authorization"],
       });
       await kernel.run(invoke("mcp-servers.remove", { name: "remote-secret" }));
       expect(

@@ -91,7 +91,8 @@ const answer = (request, response, message) => {
   const mode = modes();
   if (mode.includes("hang")) return;
   if (mode.includes("big")) return result(text("x".repeat(1_500_000)));
-  const token = request.headers["x-notes-token"] ?? "";
+  const token =
+    request.headers["x-notes-token"] ?? request.headers.authorization?.split(" ")[1] ?? "";
   if (params.name === "echo") return result(text(String(params.arguments?.text)));
   if (params.name === "config") return result(text(`token ${token}`));
   if (params.name === "fail_config") {

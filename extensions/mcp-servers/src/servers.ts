@@ -138,6 +138,14 @@ export const fail = (reason: string) => new Command.Failure({ reason });
 export const scrub = (text: string, secrets: ReadonlyArray<string>) =>
   secrets.reduce((current, secret) => current.replaceAll(secret, "[secret]"), text);
 
+const SCRUBBED_PART_LEAST = 8;
+
+const credentialOf = (headerValue: string) => {
+  const space = headerValue.indexOf(" ");
+  const credential = space === -1 ? "" : headerValue.slice(space + 1);
+  return credential.length >= SCRUBBED_PART_LEAST ? [credential] : [];
+};
+
 /** The name a variable's secret is kept under. */
 const secretName = (server: string, variable: string) => `${server}.env.${variable}`;
 const headerSecretName = (server: string, header: string) => `${server}.header.${header}`;
@@ -445,7 +453,7 @@ export const make = Effect.gen(function* () {
         }
         const secret = yield* reveal(server.name, headerSecretName(server.name, header), header);
         sent[header] = secret;
-        secretValues.push(secret);
+        secretValues.push(secret, ...credentialOf(secret));
       }
       return { headers: sent, secrets: secretValues };
     });
