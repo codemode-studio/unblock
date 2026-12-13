@@ -53,7 +53,7 @@ export const start = async (prefix: string, env: Record<string, string> = {}) =>
   const connected = <A, E>(effect: Effect.Effect<A, E, Client>) =>
     effect.pipe(
       Effect.provide(
-        KernelClient.layerSocket.pipe(
+        KernelClient.layerLocalSocket.pipe(
           Layer.provide(NodeSocket.layerNet({ path: socketPaths(home).socket })),
         ),
       ),

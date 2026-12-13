@@ -88,6 +88,16 @@ export default Extension.make({
               return parsed === null ? null : (definition.parseIssueUrl?.(parsed, false) ?? null);
             }),
           ),
+        changeRequestUrl: (url) =>
+          Effect.promise(() => import("@unblock/source-control-github/shared/definition")).pipe(
+            Effect.map(({ definition }) => {
+              const parsed = URL.parse(url);
+              const found = parsed === null ? null : definition.parseChangeRequestUrl(parsed);
+              return found === null
+                ? null
+                : { host: found.host, repository: found.repository, number: found.number };
+            }),
+          ),
         isIssueKey: (key) => /^[1-9]\d*$/.test(key) && Number(key) <= 2_147_483_647,
         connect: (account) =>
           Effect.gen(function* () {

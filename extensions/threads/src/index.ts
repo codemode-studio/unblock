@@ -49,6 +49,7 @@ import * as Composer from "./composer.ts";
 import * as GitFolders from "./git-folders.ts";
 import * as Handoff from "./handoff.ts";
 import * as IssueLinks from "./issue-links.ts";
+import * as PullRequestLinks from "./pull-request-links.ts";
 import * as Lifecycle from "./lifecycle.ts";
 import * as Pickers from "./pickers.ts";
 import * as Projects from "./projects.ts";
@@ -389,6 +390,7 @@ export default Extension.make({
     );
     yield* Lifecycle.register(drive);
     yield* IssueLinks.register(drive).pipe(Effect.provideContext(services));
+    yield* PullRequestLinks.register(drive).pipe(Effect.provideContext(services));
     yield* Attachments.register.pipe(Effect.provideContext(services));
     yield* Composer.register(drive, agents.list).pipe(Effect.provideContext(services));
     yield* Pickers.register(drive, linkFolders).pipe(Effect.provideContext(services));

@@ -4,12 +4,17 @@ import * as NodePath from "node:path";
 
 import { approvesShell, type Caller } from "@unblock/contracts/caller";
 import {
+  type PullRequestComment,
   PullRequestListState,
   PullRequestMergeMethod,
+  type PullRequestReviewCommentDraft,
+  PullRequestReviewVerdict,
   TrimmedNonEmptyString,
 } from "@unblock/orchestration-contracts";
+import { reviewPositionInPatch } from "@unblock/orchestration/pullRequest/pullRequestReviewPosition";
 import { sourceControlDefinitions } from "@unblock/orchestration/sourceControl/sourceControlDefinitions";
 import type {
+  ProviderChangeRequestActivity,
   ProviderChangeRequestDetail,
   ProviderCheckReference,
 } from "@unblock/source-control-core/server/PullRequestProvider";
@@ -30,6 +35,7 @@ import {
   Setting,
   Stream,
 } from "@unblock/sdk";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import type * as FileSystem from "effect/FileSystem";
@@ -57,6 +63,7 @@ const Folder = TrimmedNonEmptyString.annotate({
 const Number = Schema.Int.check(Schema.isGreaterThan(0));
 const Branch = TrimmedNonEmptyString;
 const human = ["palette", "cli"] as const;
+const REVIEW_DIFF_PAGES = 10;
 const agents = ["palette", "cli", "agent"] as const;
 
 const Summary = Schema.Struct({
@@ -269,6 +276,53 @@ const RerunChecks = Command.make("source-control.rerunChecks", {
   ),
 });
 
+const ReviewComment = Schema.Struct({
+  path: TrimmedNonEmptyString.check(Schema.isMaxLength(4_096)),
+  line: Number,
+  startLine: Schema.optional(Number),
+  side: Schema.optional(
+    Schema.Literals(["new", "old"]).annotate({
+      description: "Default new. old: line numbers in the base, for removed lines.",
+    }),
+  ),
+  body: TrimmedNonEmptyString.check(Schema.isMaxLength(65_536)),
+});
+type ReviewComment = typeof ReviewComment.Type;
+
+const Review = Command.make("source-control.review", {
+  title: "Review a pull request",
+  description:
+    "Submits a review (approve, request changes or comment) with comments on diff lines. Approving needs expectedHeadSha (headSha in source-control.read).",
+  access: "destructive",
+  expose: agents,
+  input: Schema.Struct({
+    folder: Folder,
+    number: Schema.optional(Number),
+    verdict: PullRequestReviewVerdict,
+    expectedHeadSha: Schema.optional(TrimmedNonEmptyString),
+    body: Schema.optional(Schema.String.check(Schema.isMaxLength(65_536))),
+    comments: Schema.optional(Schema.Array(ReviewComment).check(Schema.isMaxLength(50))),
+  }),
+  output: Schema.Struct({ number: Schema.Int, url: Schema.optional(Schema.String) }),
+});
+
+const Update = Command.make("source-control.update", {
+  title: "Edit a pull request",
+  description:
+    "Changes a pull request's title, body or base, or with ready leaves draft (false: back to draft).",
+  access: "destructive",
+  expose: agents,
+  input: Schema.Struct({
+    folder: Folder,
+    number: Schema.optional(Number),
+    title: Schema.optional(TrimmedNonEmptyString),
+    body: Schema.optional(Schema.String.check(Schema.isMaxLength(65_536))),
+    base: Schema.optional(Branch),
+    ready: Schema.optional(Schema.Boolean),
+  }),
+  output: Summary,
+});
+
 const Checkout = Command.make("source-control.checkout", {
   title: "Check out a pull request",
   description:
@@ -282,7 +336,7 @@ const Checkout = Command.make("source-control.checkout", {
 const Refresh = Command.make("source-control.refresh", {
   title: "Read a pull request again",
   description:
-    "Reads a followed pull request now, so its source-control.pullRequest streams get any change.",
+    "Reads a pull request now, so its source-control.pullRequest streams and the threads tied to it get any change.",
   access: "read",
   expose: human,
   acceptsAutomations: true,
@@ -304,6 +358,30 @@ const PullRequest = Stream.make("source-control.pullRequest", {
   item: Followed,
   access: "read",
 });
+
+interface Watched {
+  readonly number: number;
+  readonly readAt: number;
+  readonly state: "open" | "closed" | "merged";
+  readonly updatedAt: string;
+  readonly closedAt: string | null;
+  readonly read: PullRequests.WatchRead;
+}
+
+interface Tail {
+  readonly count: number;
+  readonly comments: ReadonlyArray<PullRequestComment>;
+}
+
+const SIGNED_OUT = "The account Unblock reads this repository as was refused:";
+
+const repositoryNameOf = (identity: {
+  readonly displayName?: string | undefined;
+  readonly owner?: string | undefined;
+  readonly name?: string | undefined;
+}) =>
+  identity.displayName ??
+  [identity.owner, identity.name].filter((part) => part !== undefined).join("/");
 
 const explain = (error: { readonly message: string; readonly detail?: unknown }) =>
   new Command.Failure({
@@ -655,12 +733,15 @@ export default Extension.make({
       Effect.forkIn(scope),
     );
 
-    const repositoryOf = Effect.fnUntraced(function* (
-      found: Effect.Success<ReturnType<typeof identityAt>>,
+    type Found = Effect.Success<ReturnType<typeof identityAt>>;
+    const accountFor = (found: Found, provider: Provided) =>
+      withSettings(Accounts.choose(provider, found.host, found.identity.canonicalKey));
+    const repositoryWith = Effect.fnUntraced(function* (
+      found: Found,
+      provider: Provided,
+      account: Provider.Account,
     ) {
       const { root, identity, host, info } = found;
-      const provider = yield* providerFor(info?.kind, host);
-      const account = yield* withSettings(Accounts.choose(provider, host, identity.canonicalKey));
       const connection = yield* connectionFor(provider, account);
       const context: SourceControlProviderContext | undefined =
         info === null
@@ -684,9 +765,13 @@ export default Extension.make({
         ...(context === undefined ? {} : { context }),
       };
     });
+    const repositoryOf = Effect.fnUntraced(function* (found: Found) {
+      const provider = yield* providerFor(found.info?.kind, found.host);
+      return yield* repositoryWith(found, provider, yield* accountFor(found, provider));
+    });
     const repositoryAt = (folder: string, caller: Caller) =>
       Effect.flatMap(identityOf(folder, caller), repositoryOf);
-    type Repository = Effect.Success<ReturnType<typeof repositoryOf>>;
+    type Repository = Effect.Success<ReturnType<typeof repositoryWith>>;
 
     const ref = (repository: Repository) => ({
       cwd: repository.root,
@@ -769,7 +854,9 @@ export default Extension.make({
         Effect.mapError(explain),
       );
 
-    const reads = yield* PullRequestReads.make<PullRequests.PullRequest>();
+    const accounts = PullRequestReads.makeAccounts();
+    const reads = yield* PullRequestReads.make<PullRequests.PullRequest>(accounts);
+    const watchReads = yield* PullRequestReads.make<Watched>(accounts);
     const branchNumbers = new Map<string, number>();
     const changes = yield* PubSub.unbounded<PullRequests.Change>();
     const accountOf = (repository: Repository) => `${repository.host}/${repository.account.login}`;
@@ -828,6 +915,175 @@ export default Extension.make({
           : Effect.succeed(known),
       );
 
+    /** The checkout at `cwd`, when it is one of the repository `name` names. */
+    const checkoutOf = Effect.fnUntraced(function* (cwd: string, name: string, number: number) {
+      const found = yield* threadIdentity(cwd);
+      if (
+        Option.isNone(found) ||
+        repositoryNameOf(found.value.identity).toLowerCase() !== name.toLowerCase()
+      ) {
+        return yield* new Command.Failure({
+          reason: `${cwd} is not a checkout of ${name}, so Unblock cannot read its pull request ${number}.`,
+        });
+      }
+      return found.value;
+    });
+
+    /**
+     * The number `pullRequest` names in the folder's repository: a number, or a URL into it. Null
+     * for a URL of another host, which another extension may know; a URL of another repository on
+     * this host is refused, so a thread is tied only to what its own checkout reads.
+     */
+    const numberNamed = Effect.fnUntraced(function* (repository: Repository, pullRequest: string) {
+      const key = /^#?([1-9]\d{0,9})$/.exec(pullRequest)?.[1];
+      if (key !== undefined) return globalThis.Number(key);
+      const parsed = yield* (
+        repository.provider.implementation.changeRequestUrl?.(pullRequest) ?? Effect.succeed(null)
+      );
+      if (parsed === null || parsed.host.toLowerCase() !== repository.host) return null;
+      if (parsed.repository.toLowerCase() !== repository.repository.toLowerCase()) {
+        return yield* new Command.Failure({
+          reason: `${pullRequest} is not a pull request of ${repository.repository}, the repository at ${repository.root}. Tie it to a thread working in a checkout of its own repository.`,
+        });
+      }
+      return parsed.number;
+    });
+
+    const tails = new Map<string, ReadonlyMap<string, Tail>>();
+
+    /** A review thread's comments past its first page, or null when they could not all be read. */
+    const tailOf = Effect.fnUntraced(function* (
+      repository: Repository,
+      number: number,
+      thread: ProviderChangeRequestActivity["reviewThreads"][number],
+    ) {
+      const readPage = repository.connection.pullRequests.getReviewThreadComments;
+      if (readPage === undefined) return null;
+      const count = thread.commentCount ?? 0;
+      const comments = new Map<string, PullRequestComment>();
+      const cursors = new Set<string>();
+      let cursor = thread.nextCommentsCursor ?? null;
+      let hidden = 0;
+      while (cursor !== null) {
+        if (cursors.has(cursor) || !(yield* watchReads.spend(accountOf(repository)))) return null;
+        cursors.add(cursor);
+        const page = yield* readPage({ ...ref(repository), number, threadId: thread.id, cursor });
+        for (const comment of page.comments) {
+          comments.set(comment.id, {
+            ...comment,
+            kind: "review-comment",
+            path: thread.path,
+            reviewState: null,
+          });
+        }
+        hidden += page.hiddenCount ?? 0;
+        cursor = page.nextCursor;
+      }
+      if (thread.comments.length + comments.size + hidden < count) return null;
+      return { count, comments: [...comments.values()] } satisfies Tail;
+    });
+
+    /**
+     * Every comment and review on the pull request, reading the rest of each review thread longer
+     * than the host's first page again only when its count changed; null when some may be missing.
+     */
+    const remarksOf = Effect.fnUntraced(
+      function* (repository: Repository, number: number, activity: ProviderChangeRequestActivity) {
+        if (activity.commentsTruncated && activity.reviewThreadsTruncated !== false) return null;
+        const key = `${repository.key}#${number}`;
+        const kept = tails.get(key);
+        const next = new Map<string, Tail>();
+        const remarks = [...activity.comments];
+        for (const thread of activity.reviewThreads) {
+          if (thread.nextCommentsCursor == null) continue;
+          const known = kept?.get(thread.id);
+          const tail =
+            known !== undefined && known.count === (thread.commentCount ?? 0)
+              ? known
+              : yield* tailOf(repository, number, thread);
+          if (tail === null) return null;
+          next.set(thread.id, tail);
+          remarks.push(...tail.comments);
+        }
+        tails.set(key, next);
+        return remarks.toSorted((left, right) => left.createdAt.localeCompare(right.createdAt));
+      },
+      (effect) =>
+        effect.pipe(
+          Effect.catch((error) =>
+            Effect.logDebug("Could not read a review thread's later comments", error).pipe(
+              Effect.as(null),
+            ),
+          ),
+        ),
+    );
+
+    const readWatched = (repository: Repository, number: number) =>
+      Effect.all(
+        [
+          repository.connection.pullRequests.getChangeRequest({ ...ref(repository), number }),
+          repository.connection.pullRequests.getChangeRequestActivity({
+            ...ref(repository),
+            number,
+          }),
+        ],
+        { concurrency: 2 },
+      ).pipe(
+        Effect.tap(([detail]) =>
+          reads.remember(repository.key, accountOf(repository), pullRequestOf(repository, detail)),
+        ),
+        Effect.flatMap(([detail, activity]) =>
+          Effect.all({
+            detail: Effect.succeed(detail),
+            activity: Effect.succeed(activity),
+            remarks: remarksOf(repository, number, activity),
+            readAt: Clock.currentTimeMillis,
+          }),
+        ),
+        Effect.tap(({ detail }) =>
+          Effect.sync(() => {
+            if (detail.state !== "open") tails.delete(`${repository.key}#${number}`);
+          }),
+        ),
+        Effect.map(({ detail, activity, remarks, readAt }): Watched => ({
+          number: detail.number,
+          readAt,
+          state: detail.state,
+          updatedAt: detail.updatedAt,
+          closedAt: detail.closedAt ?? null,
+          read: {
+            detail: {
+              capabilities: repository.connection.pullRequests.capabilities,
+              ...(detail.headSha == null ? {} : { headSha: detail.headSha }),
+              checks: detailOf(detail, activity).checks,
+              mergeability: detail.mergeability,
+              viewer: repository.account.login,
+              author: detail.author,
+              ...(detail.rebaseRequired === undefined
+                ? {}
+                : { rebaseRequired: detail.rebaseRequired }),
+              ...(detail.mergeQueueRemoval === undefined
+                ? {}
+                : { mergeQueueRemoval: detail.mergeQueueRemoval }),
+              state: detail.state,
+              baseBranch: detail.baseBranch,
+              ...(detail.mergeCommitSha == null ? {} : { mergeCommitSha: detail.mergeCommitSha }),
+              ...(detail.mergedBy == null ? {} : { mergedBy: detail.mergedBy }),
+            },
+            remarks,
+            readAt,
+          },
+        })),
+        Effect.mapError((error) => ({
+          reason: error.reason,
+          message:
+            error.reason === "unauthenticated"
+              ? `${SIGNED_OUT} ${explain(error).reason}`
+              : explain(error).reason,
+          retryAt: error.retryAt,
+        })),
+      );
+
     yield* ExtensionPoint.contribute(PullRequests.point, {
       descriptor: { title: "Code host pull requests" },
       implementation: {
@@ -864,25 +1120,65 @@ export default Extension.make({
           }).pipe(Effect.provideService(Registry, registry), Effect.mapError(unavailable)),
         read: ({ cwd, repository: name, number, fresh }) =>
           Effect.gen(function* () {
-            const found = yield* threadIdentity(cwd);
-            const repositoryName = Option.map(
-              found,
-              ({ identity }) =>
-                identity.displayName ??
-                [identity.owner, identity.name].filter((part) => part !== undefined).join("/"),
-            );
-            if (
-              Option.isNone(found) ||
-              Option.getOrElse(repositoryName, () => "").toLowerCase() !== name.toLowerCase()
-            ) {
-              return yield* new Command.Failure({
-                reason: `${cwd} is not a checkout of ${name}, so Unblock cannot read its pull request ${number}.`,
-              });
-            }
-            const cached = yield* cachedOrFail(found.value.identity.canonicalKey, number, fresh);
+            const found = yield* checkoutOf(cwd, name, number);
+            const cached = yield* cachedOrFail(found.identity.canonicalKey, number, fresh);
             if (cached !== undefined) return cached;
-            return yield* readForThread(yield* repositoryOf(found.value), number, fresh);
+            return yield* readForThread(yield* repositoryOf(found), number, fresh);
           }).pipe(Effect.provideService(Registry, registry), Effect.mapError(unavailable)),
+        name: ({ cwd, pullRequest }) =>
+          Effect.gen(function* () {
+            const found = yield* threadIdentity(cwd);
+            if (Option.isNone(found)) return null;
+            const repository = yield* repositoryOf(found.value);
+            const number = yield* numberNamed(repository, pullRequest);
+            if (number === null) return null;
+            const read = yield* readForThread(repository, number, true);
+            return {
+              host: repository.host,
+              repository: repository.repository,
+              number: read.number,
+              url: read.url,
+              title: read.title,
+              state: read.state,
+            };
+          }).pipe(Effect.provideService(Registry, registry), Effect.mapError(unavailable)),
+        watchRead: ({ cwd, repository: name, number, fresh }) =>
+          Effect.gen(function* () {
+            const found = yield* checkoutOf(cwd, name, number).pipe(Effect.mapError(unavailable));
+            const provider = yield* providerFor(found.info?.kind, found.host).pipe(
+              Effect.mapError(unavailable),
+            );
+            const account = yield* accountFor(found, provider).pipe(
+              Effect.mapError(
+                (refused) =>
+                  new PullRequests.Unavailable({
+                    detail: refused.reason,
+                    ...(refused.reason.startsWith(Accounts.NO_ACCOUNT) ? { signedOut: true } : {}),
+                  }),
+              ),
+            );
+            const repository = yield* repositoryWith(found, provider, account).pipe(
+              Effect.mapError(unavailable),
+            );
+            const watched = yield* watchReads
+              .read({
+                repository: repository.key,
+                number,
+                account: accountOf(repository),
+                fresh,
+                read: readWatched(repository, number),
+              })
+              .pipe(
+                Effect.mapError(
+                  (unread) =>
+                    new PullRequests.Unavailable({
+                      detail: unread.reason,
+                      ...(unread.reason.startsWith(SIGNED_OUT) ? { signedOut: true } : {}),
+                    }),
+                ),
+              );
+            return watched.read;
+          }).pipe(Effect.provideService(Registry, registry)),
         changes: EffectStream.fromPubSub(changes),
       },
     });
@@ -1338,6 +1634,133 @@ export default Extension.make({
       }),
     );
 
+    const placed = Effect.fnUntraced(function* (
+      repository: Repository,
+      number: number,
+      comments: ReadonlyArray<ReviewComment>,
+    ) {
+      const drafts = new Map<ReviewComment, PullRequestReviewCommentDraft>();
+      const unplaced = () => comments.filter((comment) => !drafts.has(comment));
+      let cursor: string | undefined;
+      for (let page = 0; page < REVIEW_DIFF_PAGES && unplaced().length > 0; page += 1) {
+        const diff = yield* repository.connection.pullRequests
+          .getDiff({ ...ref(repository), number, ...(cursor === undefined ? {} : { cursor }) })
+          .pipe(Effect.mapError(explain));
+        for (const comment of unplaced()) {
+          const side = comment.side ?? "new";
+          const end = reviewPositionInPatch(diff.patch, comment.path, comment.line, side);
+          const start =
+            comment.startLine === undefined
+              ? undefined
+              : reviewPositionInPatch(diff.patch, comment.path, comment.startLine, side);
+          if (end === null || start === null) continue;
+          drafts.set(comment, {
+            path: comment.path,
+            ...(end.oldPath === undefined ? {} : { oldPath: end.oldPath }),
+            position: end.position,
+            ...(start === undefined ? {} : { startPosition: start.position }),
+            body: comment.body,
+          });
+        }
+        if (diff.nextCursor === null) break;
+        cursor = diff.nextCursor;
+      }
+      const missing = unplaced()[0];
+      if (missing !== undefined) {
+        return yield* new Command.Failure({
+          reason: `${missing.path} line ${missing.startLine ?? missing.line} (${missing.side ?? "new"} side) is not in this pull request's diff. Comment on a changed line or one shown around it.`,
+        });
+      }
+      return comments.flatMap((comment) => drafts.get(comment) ?? []);
+    });
+
+    yield* Command.handle(
+      Review,
+      ({ folder, number, verdict, expectedHeadSha, body, comments }, caller) =>
+        Effect.gen(function* () {
+          if (verdict === "approve" && expectedHeadSha === undefined) {
+            return yield* new Command.Failure({
+              reason:
+                "Approving needs expectedHeadSha: the headSha source-control.read reported for the commits you reviewed.",
+            });
+          }
+          const repository = yield* repositoryAt(folder, caller);
+          const target = yield* numberFor(repository, number);
+          const drafts = yield* placed(repository, target, comments ?? []);
+          yield* repository.connection.pullRequests
+            .submitReview({
+              ...ref(repository),
+              number: target,
+              verdict,
+              body: body ?? "",
+              comments: drafts,
+              ...(expectedHeadSha === undefined ? {} : { expectedHeadSha }),
+            })
+            .pipe(Effect.mapError(explain));
+          const after = yield* acted(repository, target);
+          return { number: target, ...(after === undefined ? {} : { url: after.url }) };
+        }),
+    );
+
+    yield* Command.handle(Update, ({ folder, number, title, body, base, ready }, caller) =>
+      Effect.gen(function* () {
+        if (
+          title === undefined &&
+          body === undefined &&
+          base === undefined &&
+          ready === undefined
+        ) {
+          return yield* new Command.Failure({ reason: "Pass title, body, base or ready." });
+        }
+        const repository = yield* repositoryAt(folder, caller);
+        const target = yield* numberFor(repository, number);
+        const pullRequests = repository.connection.pullRequests;
+        if (title !== undefined || body !== undefined || base !== undefined) {
+          const update = pullRequests.updateChangeRequest;
+          if (update === undefined) {
+            return yield* new Command.Failure({
+              reason: `${repository.host} does not let Unblock edit pull requests.`,
+            });
+          }
+          yield* update({
+            ...ref(repository),
+            number: target,
+            ...(title === undefined ? {} : { title }),
+            ...(body === undefined ? {} : { body }),
+            ...(base === undefined ? {} : { baseBranch: base }),
+          }).pipe(Effect.mapError(explain));
+        }
+        if (ready !== undefined) {
+          yield* pullRequests
+            .runAction({ ...ref(repository), number: target, action: ready ? "ready" : "draft" })
+            .pipe(
+              Effect.mapError((error) =>
+                title === undefined && body === undefined && base === undefined
+                  ? explain(error)
+                  : new Command.Failure({
+                      reason: `The edit was made, but ${ready ? "marking it ready" : "moving it back to draft"} failed: ${explain(error).reason} Retry with only ready.`,
+                    }),
+              ),
+            );
+        }
+        const after = yield* acted(repository, target);
+        if (after === undefined) {
+          return yield* new Command.Failure({
+            reason: `${repository.host} accepted the edit, but reading the pull request afterwards failed. source-control.read shows it.`,
+          });
+        }
+        return {
+          number: after.number,
+          title: after.title,
+          url: after.url,
+          state: after.state,
+          isDraft: after.isDraft,
+          headBranch: after.headBranch,
+          baseBranch: after.baseBranch,
+        };
+      }),
+    );
+
     yield* Command.handle(Checkout, ({ folder, number }, caller) =>
       Effect.gen(function* () {
         const repository = yield* repositoryAt(folder, caller);
@@ -1369,7 +1792,17 @@ export default Extension.make({
     yield* Command.handle(Refresh, ({ folder, number }, caller) =>
       Effect.gen(function* () {
         const repository = yield* repositoryAt(folder, caller);
+        if (ownsWork(caller) && !(yield* reads.spend(accountOf(repository)))) {
+          return yield* new Command.Failure({
+            reason: `${repository.account.login} has read its share of pull requests for now. Refresh it again in a minute.`,
+          });
+        }
         yield* follower.refresh(followKey(repository, number));
+        yield* PubSub.publish(changes, {
+          host: repository.host,
+          repository: repository.repository,
+          number,
+        });
         return {};
       }),
     );

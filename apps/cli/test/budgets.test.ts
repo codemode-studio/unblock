@@ -56,12 +56,12 @@ const CEILINGS = {
   "threads.history page": { bytes: 145_200 },
   "big tool output in the lists": { bytes: 0 },
   "big tool output on the thread": { items: 24, bytes: 31_150 },
-  "agent's MCP tools": { bytes: 68_400, tools: 118 },
+  "agent's MCP tools": { bytes: 72_250, tools: 124 },
   "agent's short MCP tools": { bytes: 8_935, tools: 7 },
   "agent's tool search page": { bytes: 8_060, tools: 8 },
   "kernel.hello": { bytes: 184 },
-  "command.list": { bytes: 50_300 },
-  "command.list with input schemas": { bytes: 104_500 },
+  "command.list": { bytes: 50_400 },
+  "command.list with input schemas": { bytes: 105_650 },
   "threads.search of a common word": { bytes: 8_750 },
   "threads.queue of long messages": { bytes: 45_000 },
   "threads.queue of one long message": { bytes: 16_500 },
@@ -130,7 +130,7 @@ const run = <A, E>(effect: Effect.Effect<A, E, KernelClient.KernelClient | Scope
   Effect.runPromise(
     effect.pipe(
       Effect.provide(
-        KernelClient.layerSocket.pipe(
+        KernelClient.layerLocalSocket.pipe(
           Layer.provide(NodeSocket.layerNet({ path: socketPaths(home).socket })),
         ),
       ),

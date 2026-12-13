@@ -93,6 +93,7 @@ import * as SecretValues from "./secret-values.ts";
 import * as PullRequestHost from "./pull-request-host.ts";
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as PullRequestSyncReactor from "../orchestration-v2/PullRequestSyncReactor.ts";
+import * as PullRequestWatchReactor from "../orchestration-v2/PullRequestWatchReactor.ts";
 import * as ThreadPullRequestService from "../orchestration-v2/ThreadPullRequestService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
@@ -791,6 +792,7 @@ export const layer = <E>(options: OrchestrationRuntimeOptions<E>) => {
       Effect.flatMap(ThreadPullRequestService.make, (service) => service.start()),
     ),
     Layer.effectDiscard(Effect.flatMap(PullRequestSyncReactor.make, (sync) => sync.start())),
+    Layer.effectDiscard(Effect.flatMap(PullRequestWatchReactor.make, (watches) => watches.start())),
   ).pipe(
     Layer.provide(
       Layer.mergeAll(

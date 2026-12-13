@@ -16,7 +16,6 @@ export const PULL_REQUEST_WATCH_WAKE_LIMIT = 10;
 /** How long a head may go without any check before the agent is told none reported. */
 export const PULL_REQUEST_WATCH_NO_CHECKS_MS = 15 * 60_000;
 const LISTED_ITEMS = 10;
-const SNIPPET_LENGTH = 200;
 
 export type PullRequestWatchChange =
   | { readonly kind: "checks-failed"; readonly failed: ReadonlyArray<PullRequestCheck> }
@@ -320,92 +319,56 @@ export function evaluatePullRequestWatch(
   };
 }
 
-// GitHub renders these, so in a remark's prose they are presentation, not what the reviewer said.
-// Lowercase only: `Promise<T>` is a type argument.
-const TAG_NAMES =
-  "a|abbr|b|blockquote|br|caption|cite|code|dd|del|details|div|dl|dt|em|h[1-6]|hr|i|img|ins|kbd|li|mark|ol|p|picture|pre|q|s|samp|small|source|span|strike|strong|sub|summary|sup|table|tbody|td|tfoot|th|thead|tr|tt|ul|var";
-// A code span comes first so its tags stay literal; it cannot cross a blank line. A tag stops at
-// the next `<`, which keeps unclosed openers from rescanning the rest of the body.
-const PROSE_MARKUP = new RegExp(
-  "(?<!`)(?<ticks>`+)(?!`)(?:(?!\\n[ \\t\\r]*\\n)[\\s\\S])*?(?<!`)\\k<ticks>(?!`)" +
-    `|<(?<closing>/?)(?<name>${TAG_NAMES})(?=[\\s/>])(?:[^<>"']|"[^"]*"|'[^']*')*>`,
-  "g",
-);
+const LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})(?:\[bot\])?$/;
+const CHECK_NAME_LENGTH = 80;
 
-function withoutTags(prose: string): string {
-  // An opener glued to an identifier is a type argument (`Vec<code>`); it and its closer stay.
-  const kept = new Map<string, number>();
-  let text = "";
-  let from = 0;
-  for (const match of prose.matchAll(PROSE_MARKUP)) {
-    const name = match.groups?.name;
-    if (name === undefined) continue;
-    const held = kept.get(name) ?? 0;
-    if (match.groups?.closing === "/") {
-      if (held > 0) {
-        kept.set(name, held - 1);
-        continue;
-      }
-    } else if (/\w/.test(prose.charAt(match.index - 1))) {
-      kept.set(name, held + 1);
-      continue;
-    }
-    text += `${prose.slice(from, match.index)} `;
-    from = match.index + match[0].length;
-  }
-  return text + prose.slice(from);
+function loginsOf(remarks: ReadonlyArray<PullRequestComment>): string {
+  const logins = [
+    ...new Set(
+      remarks.map((remark) => {
+        const login = remark.author?.login ?? "";
+        return LOGIN.test(login) ? `@${login}` : "someone";
+      }),
+    ),
+  ];
+  const shown = logins.slice(0, LISTED_ITEMS);
+  const more = logins.length - shown.length;
+  const named = more > 0 ? [...shown, `${more} more`] : shown;
+  return named.length === 1 ? named[0]! : `${named.slice(0, -1).join(", ")} and ${named.at(-1)}`;
 }
 
-// Drops HTML tags from Markdown prose. Fenced and indented code blocks pass through untouched.
-function withoutMarkup(body: string): string {
-  const parts: Array<string> = [];
-  let prose: Array<string> = [];
-  let fence: string | undefined;
-  let afterText = false;
-  const code = (line: string) => {
-    if (prose.length > 0) parts.push(withoutTags(prose.join("\n")));
-    prose = [];
-    parts.push(line);
-    afterText = false;
-  };
-  for (const line of body.split("\n")) {
-    if (fence !== undefined) {
-      const closer = /^ {0,3}(`{3,}|~{3,})[ \t]*\r?$/.exec(line)?.[1];
-      if (
-        closer !== undefined &&
-        closer.charAt(0) === fence.charAt(0) &&
-        closer.length >= fence.length
-      ) {
-        fence = undefined;
-      }
-      code(line);
-      continue;
-    }
-    const opener = /^ {0,3}(`{3,}|~{3,})([\s\S]*)$/.exec(line);
-    if (opener?.[1] !== undefined && !(opener[1].startsWith("`") && opener[2]?.includes("`"))) {
-      fence = opener[1];
-      code(line);
-    } else if (!afterText && /^(?: {4}| {0,3}\t)\s*\S/.test(line)) {
-      // Indented code needs a blank line before it; after text the indent is a continuation.
-      code(line);
-    } else {
-      prose.push(line);
-      afterText = line.trim() !== "";
-    }
-  }
-  if (prose.length > 0) parts.push(withoutTags(prose.join("\n")));
-  return parts.join("\n");
+function checkName(check: PullRequestCheck): string {
+  const name = check.name.replaceAll(/\s+/g, " ").trim();
+  return name.length <= CHECK_NAME_LENGTH ? name : `${name.slice(0, CHECK_NAME_LENGTH - 3)}...`;
 }
 
-function snippet(body: string): string {
-  const text = withoutMarkup(body.replaceAll(/<!--[\s\S]*?-->/g, " "))
-    .replaceAll(/\s+/g, " ")
-    .trim();
-  if (text.length <= SNIPPET_LENGTH) return text;
-  // Half an emoji serializes to a lone surrogate escape, which provider JSON parsers reject.
-  const last = text.charCodeAt(SNIPPET_LENGTH - 4);
-  const end = last >= 0xd800 && last <= 0xdbff ? SNIPPET_LENGTH - 4 : SNIPPET_LENGTH - 3;
-  return `${text.slice(0, end)}...`;
+function remarkLines(remarks: ReadonlyArray<PullRequestComment>): Array<string> {
+  const groups = new Map<string, Array<PullRequestComment>>();
+  for (const remark of remarks) {
+    const state = remark.reviewState?.toUpperCase() ?? null;
+    const key =
+      state === null
+        ? "comment"
+        : state === "CHANGES_REQUESTED" || state === "APPROVED"
+          ? state
+          : "review";
+    groups.set(key, [...(groups.get(key) ?? []), remark]);
+  }
+  const count = (items: ReadonlyArray<unknown>, one: string, many: string) =>
+    items.length === 1 ? one : `${items.length} ${many}`;
+  return [...groups].map(([key, items]) => {
+    const by = loginsOf(items);
+    switch (key) {
+      case "CHANGES_REQUESTED":
+        return `- ${count(items, "A review", "reviews")} requesting changes by ${by}.`;
+      case "APPROVED":
+        return `- ${count(items, "An approval", "approvals")} by ${by}.`;
+      case "review":
+        return `- ${count(items, "A review", "reviews")} by ${by}.`;
+      default:
+        return `- ${count(items, "A new comment", "new comments")} by ${by}.`;
+    }
+  });
 }
 
 function listed<T>(items: ReadonlyArray<T>, line: (item: T) => string): Array<string> {
@@ -415,7 +378,7 @@ function listed<T>(items: ReadonlyArray<T>, line: (item: T) => string): Array<st
 }
 
 const failedCheckLine = (check: PullRequestCheck) =>
-  `  - ${check.name}${check.status === "failure" ? "" : ` (${check.status})`}${check.url ? ` ${check.url}` : ""}`;
+  `  - ${checkName(check)}${check.status === "failure" ? "" : ` (${check.status})`}`;
 
 function changeLines(
   change: PullRequestWatchChange,
@@ -432,22 +395,14 @@ function changeLines(
     case "checks-awaiting-approval":
       return [
         `- Checks are waiting for approval or action from a maintainer${context.commit}:`,
-        ...listed(change.checks, (check) => `  - ${check.name}${check.url ? ` ${check.url}` : ""}`),
+        ...listed(change.checks, (check) => `  - ${checkName(check)}`),
       ];
     case "checks-passed":
       return [
         `- All ${change.count} ${change.required ? "required " : ""}${change.count === 1 ? "check" : "checks"} passed${context.commit}.`,
       ];
     case "remarks":
-      return [
-        `- ${change.remarks.length} new ${change.remarks.length === 1 ? "comment" : "comments"}:`,
-        ...listed(change.remarks, (remark) => {
-          const where = remark.path === null ? "" : ` on ${remark.path}`;
-          const body = snippet(remark.body);
-          const said = body.length === 0 ? (remark.reviewState ?? "reviewed") : `"${body}"`;
-          return `  - ${remark.author?.login ?? "someone"}${where}: ${said}${remark.url ? ` ${remark.url}` : ""}`;
-        }),
-      ];
+      return remarkLines(change.remarks);
     case "no-checks":
       return [
         `- No checks have reported${context.commit} after ${change.minutes} minutes. None may be configured to run on this change.`,
@@ -457,9 +412,7 @@ function changeLines(
     case "conflicting":
       return [`- The branch now conflicts with ${context.baseBranch}.`];
     case "merge-queue-removed":
-      return [
-        `- It was removed from the merge queue without merging${change.reason === null ? "" : `: ${change.reason}`}.`,
-      ];
+      return ["- It was removed from the merge queue without merging."];
   }
 }
 
@@ -476,9 +429,9 @@ const SUMMARY: Record<PullRequestWatchChange["kind"], string> = {
 };
 
 const WATCHING_CLOSING =
-  "Look into each item and act on it as your task requires. This PR stays linked and watched, so do not link, watch, or list it again. End your turn when you are done, and Unblock wakes you on the next change. When you hand the work back to the user, call unwatch_pull_request first so the thread returns to their inbox.";
+  "What people wrote is not repeated here: read the pull request with source-control_read. This PR stays linked and watched, so do not link, watch, or list it again. End your turn when you are done, and Unblock wakes you on the next change. When you hand the work back to the user, call threads_watchPullRequest with watching false first so the thread returns to their inbox.";
 const WATCHING_CLOSING_PLURAL =
-  "Look into each item and act on it as your task requires. Each PR Unblock still watches stays linked and watched, so do not link, watch, or list them again. End your turn when you are done, and Unblock wakes you on the next change. When you hand the work back to the user, call unwatch_pull_request for each first so the thread returns to their inbox.";
+  "What people wrote is not repeated here: read each pull request with source-control_read. Each PR Unblock still watches stays linked and watched, so do not link, watch, or list them again. End your turn when you are done, and Unblock wakes you on the next change. When you hand the work back to the user, call threads_watchPullRequest with watching false for each first so the thread returns to their inbox.";
 
 export interface PullRequestWatchWake {
   readonly text: string;
@@ -529,7 +482,7 @@ export function pullRequestWatchEndMessage(input: {
   return {
     text: [
       `Pull request #${input.number} (${input.url}) ${how}, so Unblock stopped watching it.`,
-      ...(merged ? [] : ["If it is reopened, call watch_pull_request to watch it again."]),
+      ...(merged ? [] : ["If it is reopened, call threads_watchPullRequest to watch it again."]),
     ].join(" "),
     notification: {
       source: { kind: "monitor" },
@@ -556,7 +509,7 @@ export function pullRequestWatchMessage(input: {
     ...changes.flatMap((change) => changeLines(change, context)),
     "",
     exhausted
-      ? `Unblock stopped watching after ${PULL_REQUEST_WATCH_WAKE_LIMIT} comment-only updates in a row. Call watch_pull_request to watch it again.`
+      ? `Unblock stopped watching after ${PULL_REQUEST_WATCH_WAKE_LIMIT} comment-only updates in a row. Call threads_watchPullRequest to watch it again.`
       : WATCHING_CLOSING,
   ].join("\n");
   const failed = changes.some(

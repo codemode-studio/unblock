@@ -610,6 +610,8 @@ export interface PullRequestProviderApi {
       readonly number: number;
       readonly title?: string | undefined;
       readonly body?: string | undefined;
+      /** The branch it merges into; a host that cannot move it ignores this. */
+      readonly baseBranch?: string | undefined;
     },
   ) => Effect.Effect<void, PullRequestProviderError>;
 
