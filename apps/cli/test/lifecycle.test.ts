@@ -77,14 +77,27 @@ const unWith = (home: string, input: string | undefined, ...args: ReadonlyArray<
     child.once("close", (code) => resolve({ code, stdout, stderr }));
   });
 
-const stopAll = () =>
-  Promise.all(
+/** Kernels a test started as its own children, each with the promise of its exit code. */
+const attachedKernels: Array<{
+  readonly kernel: NodeChildProcess.ChildProcess;
+  readonly exited: Promise<number | null>;
+}> = [];
+
+const stopAll = async () => {
+  await Promise.all(
+    attachedKernels.splice(0).map(({ kernel, exited }) => {
+      if (kernel.exitCode === null && kernel.signalCode === null) kernel.kill("SIGKILL");
+      return exited;
+    }),
+  );
+  await Promise.all(
     homes.splice(0).map(async (home) => {
       const stopped = await un(home, "stop");
       expect(stopped.code, stopped.stderr).toBe(0);
       NodeFS.rmSync(home, { recursive: true, force: true });
     }),
   );
+};
 
 interface Detached {
   readonly pid: number;
@@ -97,6 +110,22 @@ const detach = async (home: string, ...flags: ReadonlyArray<string>) => {
   const started = await un(home, "serve", "--detach", ...flags);
   expect(started.code, started.stderr).toBe(0);
   return JSON.parse(started.stdout) as Detached;
+};
+
+/** `home`'s kernel as a child of this process, writing to its log, once it answers. */
+const attached = async (home: string) => {
+  const log = NodePath.join(home, "logs", "kernel.log");
+  NodeFS.mkdirSync(NodePath.dirname(log), { recursive: true });
+  const fd = NodeFS.openSync(log, "a", 0o600);
+  const kernel = NodeChildProcess.spawn(process.execPath, [MAIN, "serve"], {
+    env: { ...process.env, UNBLOCK_HOME: home, UNBLOCK_LOG_FILE: log, UNBLOCK_LOG_LEVEL: "" },
+    stdio: ["ignore", fd, fd, "ipc"],
+  });
+  NodeFS.closeSync(fd);
+  const exited = new Promise<number | null>((resolve) => kernel.once("exit", resolve));
+  await new Promise<void>((resolve) => kernel.once("message", () => resolve()));
+  attachedKernels.push({ kernel, exited });
+  return { exited };
 };
 
 /** A socket file whose kernel died: the process that listened on it was killed. */
@@ -349,27 +378,15 @@ export default Extension.make({
 });
 `,
     );
-    const serve = async () => {
-      NodeFS.mkdirSync(NodePath.dirname(log), { recursive: true });
-      const fd = NodeFS.openSync(log, "a", 0o600);
-      const kernel = NodeChildProcess.spawn(process.execPath, [MAIN, "serve"], {
-        env: { ...process.env, UNBLOCK_HOME: home, UNBLOCK_LOG_FILE: log, UNBLOCK_LOG_LEVEL: "" },
-        stdio: ["ignore", fd, fd, "ipc"],
-      });
-      NodeFS.closeSync(fd);
-      const exited = new Promise<number | null>((resolve) => kernel.once("exit", resolve));
-      await new Promise<void>((resolve) => kernel.once("message", () => resolve()));
-      return { exited };
-    };
     const has = (prefix: string) =>
       NodeFS.readFileSync(log, "utf8").includes(`message="${prefix} 499"`);
 
-    const stopped = await serve();
+    const stopped = await attached(home);
     await un(home, "stop");
     const stopCode = await stopped.exited;
     const stoppingOnDisk = has("Stopping line");
 
-    const crashed = await serve();
+    const crashed = await attached(home);
     await un(home, "run", "parting.crash");
     const crashCode = await crashed.exited;
 
@@ -759,7 +776,7 @@ describe("the kernel's socket", () => {
           yield* Deferred.await(reading);
           yield* Fiber.interrupt(serving);
           return yield* Fiber.join(afterClose);
-        }).pipe(Effect.provide(LocalSocketServer.layer(path)), Effect.scoped),
+        }).pipe(Effect.provide(LocalSocketServer.make(path).layer), Effect.scoped),
       );
     });
 
@@ -868,5 +885,52 @@ describe("a kernel stopping with an agent's request in flight", () => {
       outcome: /outcome=(\w+)/.exec(ended)?.[1],
       ranOnForTheGrace: Number(/durationMs=(\d+)/.exec(ended)?.[1]) >= HTTP_GRACE_MS,
     }).toEqual({ stopped: 0, outcome: "interrupted", ranOnForTheGrace: false });
+  });
+});
+
+describe("a kernel stopping while a client holds a connection", () => {
+  afterEach(stopAll);
+
+  it("exits once stopped while a local client that stopped reading has an answer waiting", async () => {
+    const home = newHome("unread");
+    writeExtension(
+      home,
+      "flood",
+      `import { Command, Extension } from "@unblock/sdk";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+
+const Flood = Command.make("flood.answer", {
+  title: "Flood",
+  access: "read",
+  expose: ["cli"],
+  input: Schema.Struct({}),
+  output: Schema.String,
+});
+
+export default Extension.make({
+  activate: Command.handle(Flood, () => Effect.succeed("x".repeat(16 * 1024 * 1024))),
+});
+`,
+    );
+    const kernel = await attached(home);
+    const client = NodeNet.connect(socketPaths(home).socket);
+    client.on("error", () => undefined);
+    const answering = new Promise<void>((resolve) =>
+      client.once("data", () => {
+        client.pause();
+        resolve();
+      }),
+    );
+    client.write(
+      `${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "command.invoke", params: { id: "flood.answer", input: {} } })}\n`,
+    );
+    await answering;
+    const stopped = await un(home, "stop");
+
+    expect({ stopped: stopped.code, exited: await kernel.exited }).toEqual({
+      stopped: 0,
+      exited: 0,
+    });
   });
 });

@@ -47,12 +47,22 @@ const opened = (connection: NodeNet.Socket, failedWith: () => Error | undefined)
 
 /**
  * The kernel's Unix socket, as `NodeSocketServer.make` serves one except for
- * the order it stops in: it stops listening, which removes the socket file,
- * before it closes a single connection. A client whose connection the kernel
- * closed as it stopped therefore finds nothing answering on the socket.
+ * how it stops. It stops listening, which removes the socket file, before it
+ * closes a single connection, so a client whose connection the kernel closed
+ * as it stopped finds nothing answering on the socket. And a client that
+ * stopped reading cannot keep it from stopping: `dropStalled`, which the kernel
+ * runs as a stop begins, destroys each connection whose writes wait for the
+ * client to read, since the protocol's shutdown waits for those writes, and the
+ * connections still open at the end are destroyed instead of flushed.
  */
-export const layer = (path: string) =>
-  Layer.effect(
+export const make = (path: string) => {
+  const open = new Set<NodeNet.Socket>();
+  const dropStalled = () => {
+    for (const connection of open) {
+      if (connection.writableNeedDrain) connection.destroy();
+    }
+  };
+  const layer = Layer.effect(
     SocketServer.SocketServer,
     Effect.gen(function* () {
       const server = NodeNet.createServer({ pauseOnConnect: true });
@@ -63,16 +73,20 @@ export const layer = (path: string) =>
         connection.once("close", forget);
         connection.once("error", forget);
       };
-      server.on("connection", (connection: NodeNet.Socket) => accept(connection));
+      server.on("connection", (connection: NodeNet.Socket) => {
+        open.add(connection);
+        connection.once("close", () => open.delete(connection));
+        accept(connection);
+      });
       const gone = yield* Deferred.make<void>();
       server.once("close", () => Deferred.doneUnsafe(gone, Exit.void));
-      const stopListening = () => {
+      const closeAll = () => {
         if (server.listening) server.close();
+        for (const connection of open) connection.destroy();
       };
       yield* Effect.addFinalizer(() =>
         Effect.suspend(() => {
-          stopListening();
-          for (const connection of waiting) connection.destroy();
+          closeAll();
           return Deferred.await(gone);
         }),
       );
@@ -129,7 +143,7 @@ export const layer = (path: string) =>
         }
         return yield* Effect.callback<never>(() =>
           Effect.suspend(() => {
-            stopListening();
+            closeAll();
             return Scope.close(connections, Exit.void);
           }),
         );
@@ -138,3 +152,5 @@ export const layer = (path: string) =>
       return SocketServer.SocketServer.of({ address: NetAddress.unixPathAddress(path), run });
     }),
   );
+  return { layer, dropStalled };
+};

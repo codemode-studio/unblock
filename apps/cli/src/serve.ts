@@ -117,6 +117,7 @@ export const serve = (options: { readonly version: string; readonly level: Level
     const key = yield* Identity.load(paths.kernelKey);
     const stopping = yield* Deferred.make<void>();
     const startedAt = Date.now();
+    const local = LocalSocketServer.make(paths.socket);
 
     const kernel = Kernel.layer.pipe(
       Layer.provide(Layer.succeed(Kernel.Rpc.TransportCaller, Kernel.Rpc.localUser)),
@@ -167,11 +168,12 @@ export const serve = (options: { readonly version: string; readonly level: Level
       Layer.provide(RecursiveWatch.layer),
       Layer.provide(RpcServer.layerProtocolSocketServer),
       Layer.provide(serialization),
-      Layer.provide(LocalSocketServer.layer(paths.socket)),
+      Layer.provide(local.layer),
     );
 
     yield* Effect.gen(function* () {
       yield* Layer.build(kernel);
+      yield* Effect.addFinalizer(() => Effect.sync(local.dropStalled));
       if (process.send !== undefined) {
         process.send(READY);
         process.disconnect();
