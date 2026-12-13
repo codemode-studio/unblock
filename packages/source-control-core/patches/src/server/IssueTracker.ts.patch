@@ -1,13 +1,13 @@
 --- a/src/server/IssueTracker.ts
 +++ b/src/server/IssueTracker.ts
-@@ -140,6 +140,24 @@ export interface IssueTrackerApi {
+@@ -140,6 +140,27 @@ export interface IssueTrackerApi {
        },
    ) => Effect.Effect<TrackerIssuePage, IssueTrackerError>;
  
 +  /**
 +   * The newest `limit` issues across several scopes on one host in one read, each naming its
-+   * scope. Absent on a tracker that cannot search across scopes; the caller reads each with
-+   * `listIssues` instead.
++   * scope, and whether more matched than were returned. Absent on a tracker that cannot search
++   * across scopes; the caller reads each with `listIssues` instead.
 +   */
 +  readonly listIssuesAcross?: (
 +    input: IssueInvolvementFilter & {
@@ -18,7 +18,10 @@
 +      readonly limit: number;
 +    },
 +  ) => Effect.Effect<
-+    ReadonlyArray<TrackerIssueSummary & { readonly scope: string }>,
++    {
++      readonly items: ReadonlyArray<TrackerIssueSummary & { readonly scope: string }>;
++      readonly truncated: boolean;
++    },
 +    IssueTrackerError
 +  >;
 +

@@ -41,14 +41,26 @@ const items = (count: number): ReadonlyArray<Source.Found> =>
 
 export default Extension.make({
   activate: Effect.gen(function* () {
-    let answer: ReadonlyArray<Source.AccountRead> = [];
+    let answer: Source.Read = { accounts: [], unplaced: [] };
     yield* Command.handle(Set, ({ count, error }) =>
       Effect.sync(() => {
-        answer = [
-          error === undefined
-            ? { account: ACCOUNT, items: items(count) }
-            : { account: ACCOUNT, error },
-        ];
+        const listed = items(count);
+        answer = {
+          accounts: [
+            error === undefined
+              ? {
+                  account: ACCOUNT,
+                  repositories: REPOSITORIES.map((repository) => ({
+                    repository,
+                    projects: [`project-${repository.split("/")[1]}`],
+                    items: listed.filter((item) => item.repository === repository),
+                    reachedBack: null,
+                  })),
+                }
+              : { account: ACCOUNT, error },
+          ],
+          unplaced: [],
+        };
         return {};
       }),
     );

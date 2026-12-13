@@ -285,14 +285,15 @@ export const make = Effect.gen(function* () {
               )
             : legacy;
         }),
-        Effect.map((page) =>
-          page.items.flatMap((item) => {
+        Effect.map((page) => ({
+          items: page.items.flatMap((item) => {
             const [owner, name] = new URL(item.url).pathname.split("/").slice(1, 3);
             return owner === undefined || name === undefined
               ? []
               : [{ ...item, scope: `${owner}/${name}` }];
           }),
-        ),
+          truncated: page.nextCursor !== null,
+        })),
       ),
 
     getIssue: Effect.fn("GitHubIssueTracker.getIssue")(function* (input) {

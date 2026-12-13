@@ -38,22 +38,57 @@ export interface Project {
   readonly folder: string;
 }
 
-/** One account's read: everything that needs the user now, or why it could not be read. */
+/** One repository's part of an account's read: what it lists, or why it could not be read. */
+export type RepositoryRead =
+  | {
+      /** As the repository's items name it. */
+      readonly repository: string;
+      /** The projects whose folder is a checkout of it. */
+      readonly projects: ReadonlyArray<string>;
+      readonly items: ReadonlyArray<Found>;
+      /**
+       * The oldest change a search that was cut at its newest rows reached, as an ISO time, or
+       * null when nothing was cut. An item that last changed before it may be missing.
+       */
+      readonly reachedBack: string | null;
+    }
+  | {
+      readonly repository: string;
+      readonly projects: ReadonlyArray<string>;
+      readonly error: string;
+    };
+
+/** One account's read: each repository it read, or why none was read. */
 export type AccountRead =
-  | { readonly account: string; readonly items: ReadonlyArray<Found> }
+  | { readonly account: string; readonly repositories: ReadonlyArray<RepositoryRead> }
   | { readonly account: string; readonly error: string };
+
+/** A project, folder or host a source could not place under an account, and why. */
+export interface Unplaced {
+  readonly name: string;
+  readonly error: string;
+}
+
+export interface Read {
+  readonly accounts: ReadonlyArray<AccountRead>;
+  /**
+   * While anything is unplaced, items of the accounts and repositories missing from `accounts`
+   * are kept as they are; once nothing is, they are closed out.
+   */
+  readonly unplaced: ReadonlyArray<Unplaced>;
+}
 
 export interface Implementation {
   /**
-   * Reads, for each account the source reads `projects` with, every item that
-   * needs the user. `fresh` when a person asked, so a read the source would
-   * otherwise leave for later is made now. An account with no sign-in is
-   * reported with its error and not read.
+   * Reads, for each account the source reads `projects` with, every item that needs the user,
+   * per repository. `fresh` when a person asked, so a read the source would otherwise leave for
+   * later is made now. An account, repository or project that could not be read is reported
+   * with why, never left out.
    */
   readonly read: (input: {
     readonly projects: ReadonlyArray<Project>;
     readonly fresh: boolean;
-  }) => Effect.Effect<ReadonlyArray<AccountRead>>;
+  }) => Effect.Effect<Read>;
 }
 
 export const point = ExtensionPoint.make<Descriptor, Implementation>("inbox/source");

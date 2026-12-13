@@ -566,6 +566,66 @@ describe("the inbox across restarts and failures", () => {
   );
 
   it(
+    "keeps the issues a search past its newest hundred no longer reaches, and closes out a newer one that left",
+    SLOW,
+    async () => {
+      let kernel = await startKernel("hundred");
+      const repository = github.repository("donnes-personal", "bot-box");
+      const hoursAgo = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString();
+      const written = Array.from({ length: 100 }, (_, index) =>
+        github.issue(repository, {
+          title: `Reply to command ${index}`,
+          author: "donnes-personal",
+          updatedAt: hoursAgo(200 - index),
+        }),
+      );
+      await project(kernel, "donnes-personal", "bot-box");
+      const numbers = Effect.gen(function* () {
+        const all: Array<number> = [];
+        let cursor: string | null | undefined;
+        do {
+          const page: Listed & { readonly next: string | null } = yield* listed({
+            limit: 100,
+            ...(cursor ? { cursor } : {}),
+          });
+          all.push(...page.items.map((item) => item.number));
+          cursor = page.next;
+        } while (cursor !== null);
+        return all.toSorted((a, b) => a - b);
+      });
+      const first = await kernel.run(
+        Effect.gen(function* () {
+          yield* invoke("inbox.refresh", {});
+          return yield* numbers;
+        }),
+      );
+      await kernel.stop();
+      const newer = [2, 1].map((hours) =>
+        github.issue(repository, {
+          title: `Reply in threads ${hours}`,
+          author: "donnes-personal",
+          updatedAt: hoursAgo(hours),
+        }),
+      );
+      written[99]!.state = "CLOSED";
+      written[99]!.updatedAt = hoursAgo(0);
+      kernel = await startKernel("hundred", kernel.home);
+      const afterCut = await kernel.run(
+        Effect.gen(function* () {
+          yield* invoke("inbox.refresh", {});
+          return yield* numbers;
+        }),
+      );
+      await kernel.stop();
+
+      expect(first).toEqual(written.map((issue) => issue.number));
+      expect(afterCut).toEqual(
+        [...written.slice(0, 99), ...newer].map((issue) => issue.number).toSorted((a, b) => a - b),
+      );
+    },
+  );
+
+  it(
     "keeps an account's items and says why when GitHub rate limits it",
     SLOW,
     async () => {

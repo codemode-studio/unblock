@@ -61,11 +61,29 @@ const found = (
   ...extra,
 });
 
+const REPOSITORIES = ["donnes/unblock", "donnes/fsearch"];
+
+/** Every repository of `repositories` read well, listing `items`. */
+const goodRead = (
+  account: string,
+  items: ReadonlyArray<Source.Found>,
+  repositories = REPOSITORIES,
+): Source.AccountRead => ({
+  account,
+  repositories: repositories.map((repository) => ({
+    repository,
+    projects: [`project-${repository.split("/")[1]}`],
+    items: items.filter((item) => item.repository === repository),
+    reachedBack: null,
+  })),
+});
+
 /** A source whose answer the test sets, and that counts its reads. */
 const fakeSource = (id: string, account = "github.com/donnes") => {
-  let answer: Effect.Effect<ReadonlyArray<Source.AccountRead>> = Effect.succeed([
-    { account, items: [] },
-  ]);
+  let answer: Effect.Effect<Source.Read> = Effect.succeed({
+    accounts: [goodRead(account, [])],
+    unplaced: [],
+  });
   const reads: Array<{ readonly fresh: boolean }> = [];
   const contribution: Engine.Contribution = {
     extensionId: ExtensionId.make(id),
@@ -82,9 +100,9 @@ const fakeSource = (id: string, account = "github.com/donnes") => {
     contribution,
     reads,
     lists: (items: ReadonlyArray<Source.Found>) => {
-      answer = Effect.succeed([{ account, items }]);
+      answer = Effect.succeed({ accounts: [goodRead(account, items)], unplaced: [] });
     },
-    answers: (next: Effect.Effect<ReadonlyArray<Source.AccountRead>>) => {
+    answers: (next: Effect.Effect<Source.Read>) => {
       answer = next;
     },
   };
@@ -355,6 +373,122 @@ describe("inbox engine", () => {
       }),
     ));
 
+  it("closes out an item only when a good read of its own repository no longer lists it", () =>
+    run(
+      Effect.gen(function* () {
+        const source = fakeSource("source-control");
+        const other = "github.com/donnes-work";
+        source.answers(
+          Effect.succeed({
+            accounts: [
+              goodRead("github.com/donnes", [
+                found(1, "2026-01-01T00:00:00.000Z"),
+                found(2, "2026-01-01T00:00:00.000Z", { repository: "donnes/fsearch" }),
+              ]),
+              goodRead(other, [found(3, "2026-01-01T00:00:00.000Z")]),
+            ],
+            unplaced: [],
+          }),
+        );
+        const { engine, all } = yield* setup({ sources: [source.contribution], background: 0 });
+        yield* engine.refresh(true);
+        const numbers = Effect.map(all, (items) => items.map((item) => item.number).toSorted());
+        expect(yield* numbers).toEqual([1, 2, 3]);
+
+        source.answers(
+          Effect.succeed({
+            accounts: [
+              {
+                account: "github.com/donnes",
+                repositories: [
+                  { repository: "donnes/unblock", projects: [], error: "GitHub refused it." },
+                ],
+              },
+            ],
+            unplaced: [{ name: "github.com", error: "gh did not answer in time." }],
+          }),
+        );
+        yield* advance(MINUTE);
+        const partial = yield* engine.refresh(true);
+        const afterPartial = yield* numbers;
+
+        source.answers(
+          Effect.succeed({ accounts: [goodRead("github.com/donnes", [])], unplaced: [] }),
+        );
+        yield* advance(MINUTE);
+        yield* engine.refresh(true);
+
+        expect(afterPartial).toEqual([1, 2, 3]);
+        expect(
+          partial.sources.map(({ account, error, unread }) => ({ account, error, unread })),
+        ).toEqual([
+          { account: "github.com", error: "gh did not answer in time.", unread: [] },
+          {
+            account: "github.com/donnes",
+            error: null,
+            unread: [{ repository: "donnes/unblock", error: "GitHub refused it." }],
+          },
+        ]);
+        expect(yield* numbers).toEqual([]);
+      }),
+    ));
+
+  it("keeps an item a cut search could not reach, and closes out one it could", () =>
+    run(
+      Effect.gen(function* () {
+        const source = fakeSource("source-control");
+        source.lists([
+          found(1, "2026-01-01T00:00:00.000Z"),
+          found(2, "2026-01-05T00:00:00.000Z"),
+          found(3, "2026-01-09T00:00:00.000Z"),
+        ]);
+        const { engine, all } = yield* setup({ sources: [source.contribution], background: 0 });
+        yield* engine.refresh(true);
+        source.answers(
+          Effect.succeed({
+            accounts: [
+              {
+                account: "github.com/donnes",
+                repositories: [
+                  {
+                    repository: "donnes/unblock",
+                    projects: [],
+                    items: [found(3, "2026-01-09T00:00:00.000Z")],
+                    reachedBack: "2026-01-05T00:00:00Z",
+                  },
+                ],
+              },
+            ],
+            unplaced: [],
+          }),
+        );
+        yield* advance(MINUTE);
+        yield* engine.refresh(true);
+        expect((yield* all).map((item) => item.number).toSorted()).toEqual([1, 2, 3]);
+        source.answers(
+          Effect.succeed({
+            accounts: [
+              {
+                account: "github.com/donnes",
+                repositories: [
+                  {
+                    repository: "donnes/unblock",
+                    projects: [],
+                    items: [found(2, "2026-01-05T00:00:00.000Z")],
+                    reachedBack: "2026-01-05T00:00:00Z",
+                  },
+                ],
+              },
+            ],
+            unplaced: [],
+          }),
+        );
+        yield* advance(MINUTE);
+        yield* engine.refresh(true);
+        expect((yield* all).map((item) => item.number).toSorted()).toEqual([1, 2]);
+      }),
+    ));
+
   it("keeps an account's items when its read fails, and says why", () =>
     run(
       Effect.gen(function* () {
@@ -363,9 +497,10 @@ describe("inbox engine", () => {
         const { engine, all } = yield* setup({ sources: [source.contribution], background: 0 });
         yield* engine.refresh(true);
         source.answers(
-          Effect.succeed([
-            { account: "github.com/donnes", error: "GitHub API rate limit exceeded." },
-          ]),
+          Effect.succeed({
+            accounts: [{ account: "github.com/donnes", error: "GitHub API rate limit exceeded." }],
+            unplaced: [],
+          }),
         );
         yield* advance(MINUTE);
         const { sources } = yield* engine.refresh(true);

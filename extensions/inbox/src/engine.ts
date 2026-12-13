@@ -155,6 +155,54 @@ export const overCap = (items: ReadonlyArray<Item>, cap = MAX_ITEMS) =>
     )
     .slice(0, Math.max(0, items.length - cap));
 
+const closedOut = (item: Item, now: string): Item | undefined =>
+  item.doneAt === null && item.snoozedUntil === null
+    ? undefined
+    : { ...item, goneAt: item.goneAt ?? now };
+
+const repositoryKey = (account: string, repository: string) =>
+  `${account}\n${repository.toLowerCase()}`;
+
+export const afterRead = (
+  held: ReadonlyArray<Item>,
+  source: string,
+  read: Source.Read,
+  now: string,
+): ReadonlyMap<string, Item> => {
+  const failedAccounts = new Set<string>();
+  const repositories = new Map<string, Source.RepositoryRead>();
+  const next = new Map<string, Item>();
+  const before = new Map(held.map((item) => [item.id, item]));
+  for (const account of read.accounts) {
+    if ("error" in account) {
+      failedAccounts.add(account.account);
+      continue;
+    }
+    for (const repository of account.repositories) {
+      repositories.set(repositoryKey(account.account, repository.repository), repository);
+      if ("error" in repository) continue;
+      for (const found of repository.items) {
+        const id = idOf(source, account.account, found);
+        if (!next.has(id)) next.set(id, merged(before.get(id), source, account.account, found));
+      }
+    }
+  }
+  const unchanged = (item: Item) => {
+    const repository = repositories.get(repositoryKey(item.account, item.repository));
+    if (repository === undefined) {
+      return failedAccounts.has(item.account) || read.unplaced.length > 0;
+    }
+    if ("error" in repository) return true;
+    return repository.reachedBack !== null && at(item.updatedAt) <= at(repository.reachedBack);
+  };
+  for (const item of held) {
+    if (next.has(item.id)) continue;
+    const kept = unchanged(item) ? item : closedOut(item, now);
+    if (kept !== undefined) next.set(item.id, kept);
+  }
+  return next;
+};
+
 export const make = Effect.fnUntraced(function* (options: Options) {
   const scope = yield* Scope.Scope;
   const items = yield* Store.collection(Items);
@@ -173,65 +221,56 @@ export const make = Effect.fnUntraced(function* (options: Options) {
       ? Effect.void
       : items.put(next);
 
-  /** An item its source no longer lists: kept as gone while done or snoozed, otherwise removed. */
-  const closeOut = (item: Item, now: string) =>
-    item.doneAt === null && item.snoozedUntil === null
-      ? items.delete(item.id)
-      : item.goneAt === null
-        ? items.put({ ...item, goneAt: now })
-        : Effect.void;
-
   const keepCap = Effect.gen(function* () {
     const all = yield* items.query();
     yield* Effect.forEach(overCap(all), (item) => items.delete(item.id), { discard: true });
   });
 
-  const applyRead = (source: string, reads: ReadonlyArray<Source.AccountRead>) =>
+  const applyRead = (source: string, read: Source.Read) =>
     serially(
       Effect.gen(function* () {
         const now = iso(yield* Clock.currentTimeMillis);
         const held = yield* items.query({ source });
+        const next = afterRead(held, source, read, now);
+        for (const item of held) {
+          if (!next.has(item.id)) yield* items.delete(item.id);
+        }
+        const before = new Map(held.map((item) => [item.id, item]));
+        for (const item of next.values()) yield* put(before.get(item.id), item);
         const known = yield* statuses.query();
-        const accounts = new Set(reads.map((read) => read.account));
-        for (const read of reads) {
-          const id = `${source}:${read.account}`;
+        const reported = new Set<string>();
+        const report = (name: string, change: Pick<SourceStatus, "error" | "unread"> & { readonly readAt?: string }) => {
+          const id = `${source}:${name}`;
+          reported.add(id);
           const previous = known.find((each) => each.id === id);
-          if ("error" in read) {
-            yield* statuses.put({
-              id,
-              source,
-              account: read.account,
-              readAt: previous?.readAt ?? null,
-              error: read.error,
-              triedAt: now,
-            });
-            continue;
-          }
-          const listed = new Set<string>();
-          for (const found of read.items) {
-            const itemId = idOf(source, read.account, found);
-            if (listed.has(itemId)) continue;
-            listed.add(itemId);
-            const before = held.find((each) => each.id === itemId);
-            yield* put(before, merged(before, source, read.account, found));
-          }
-          for (const item of held) {
-            if (item.account === read.account && !listed.has(item.id)) yield* closeOut(item, now);
-          }
-          yield* statuses.put({
+          return statuses.put({
             id,
             source,
-            account: read.account,
-            readAt: now,
-            error: null,
+            account: name,
+            readAt: change.readAt ?? previous?.readAt ?? null,
+            error: change.error,
             triedAt: now,
+            unread: change.unread ?? [],
           });
+        };
+        for (const account of read.accounts) {
+          yield* "error" in account
+            ? report(account.account, { error: account.error })
+            : report(account.account, {
+                readAt: now,
+                error: null,
+                unread: account.repositories.flatMap((repository) =>
+                  "error" in repository
+                    ? [{ repository: repository.repository, error: repository.error }]
+                    : [],
+                ),
+              });
         }
-        for (const item of held) {
-          if (!accounts.has(item.account)) yield* closeOut(item, now);
+        for (const unplaced of read.unplaced) {
+          yield* report(unplaced.name, { error: unplaced.error });
         }
         for (const status of known) {
-          if (status.source === source && !accounts.has(status.account)) {
+          if (status.source === source && !reported.has(status.id)) {
             yield* statuses.delete(status.id);
           }
         }
@@ -250,10 +289,9 @@ export const make = Effect.fnUntraced(function* (options: Options) {
           failed,
           (status) =>
             statuses.put({
+              ...status,
               id: `${source}:${status.account}`,
               source,
-              account: status.account,
-              readAt: status.readAt,
               error: reason,
               triedAt: now,
             }),

@@ -40,6 +40,10 @@ export const SourceStatus = Schema.Struct({
   /** Why the last read failed; its items stay as they were. */
   error: Schema.NullOr(Schema.String),
   triedAt: Schema.String,
+  /** The repositories the last read could not read, and why; their items stay as they were. */
+  unread: Schema.optional(
+    Schema.Array(Schema.Struct({ repository: Schema.String, error: Schema.String })),
+  ),
 });
 export type SourceStatus = typeof SourceStatus.Type;
 

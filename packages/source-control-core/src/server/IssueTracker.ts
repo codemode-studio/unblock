@@ -142,8 +142,8 @@ export interface IssueTrackerApi {
 
   /**
    * The newest `limit` issues across several scopes on one host in one read, each naming its
-   * scope. Absent on a tracker that cannot search across scopes; the caller reads each with
-   * `listIssues` instead.
+   * scope, and whether more matched than were returned. Absent on a tracker that cannot search
+   * across scopes; the caller reads each with `listIssues` instead.
    */
   readonly listIssuesAcross?: (
     input: IssueInvolvementFilter & {
@@ -154,7 +154,10 @@ export interface IssueTrackerApi {
       readonly limit: number;
     },
   ) => Effect.Effect<
-    ReadonlyArray<TrackerIssueSummary & { readonly scope: string }>,
+    {
+      readonly items: ReadonlyArray<TrackerIssueSummary & { readonly scope: string }>;
+      readonly truncated: boolean;
+    },
     IssueTrackerError
   >;
 
