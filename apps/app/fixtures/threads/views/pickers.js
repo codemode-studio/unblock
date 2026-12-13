@@ -78,9 +78,7 @@ function descriptorsOf(model) {
 function effortsOf(model) {
   const effort = descriptorsOf(model).find((d) => d.id === "effort");
   const injected = new Set(effort?.promptInjectedValues ?? []);
-  return (effort?.options ?? []).filter(
-    (option) => !injected.has(option.id) && option.id !== "xhigh",
-  );
+  return (effort?.options ?? []).filter((option) => !injected.has(option.id));
 }
 
 function speedsOf(model) {
@@ -134,13 +132,15 @@ function modeOf(model, options) {
   const speeds = speedsOf(model);
   const speed = speeds.find((s) => s.on(options));
   const ultracode = ultracodeOf(model);
-  const words = [
-    speed && !speed.standard ? speed.title : null,
-    ultracode && options.ultracode ? ultracode.label : null,
+  const on = [
+    speed && !speed.standard ? { word: speed.title, symbol: speedSymbol(speed) } : null,
+    ultracode && options.ultracode ? { word: ultracode.label, symbol: "ultracode" } : null,
   ].filter(Boolean);
-  const symbol =
-    speed && !speed.standard ? speedSymbol(speed) : words.length ? "ultracode" : "mode";
-  return { words, symbol, offered: speeds.length > 0 || Boolean(ultracode) };
+  return {
+    words: on.map((mode) => mode.word),
+    symbols: on.length ? on.map((mode) => mode.symbol) : ["mode"],
+    offered: speeds.length > 0 || Boolean(ultracode),
+  };
 }
 
 function fit(model, options) {
@@ -351,6 +351,7 @@ function effortControl(model, pick) {
           },
           grow: 1,
           h: 24,
+          px: 8,
           center: true,
           radius: radius.md,
           fill: selected ? "surface-2" : undefined,
@@ -502,7 +503,7 @@ function modelMenu(pick, providers) {
       key: "model-menu",
       role: "dialog",
       label: "Model",
-      w: 380,
+      w: 412,
       fill: "surface-floating",
       radius: radius.panel,
       shadow: "floating",
@@ -574,8 +575,8 @@ function modelMenu(pick, providers) {
                 hover: "surface-2",
               },
               [
-                icon(mode.symbol, "text-weak", 12),
-                label(words, "meta", { color: "text-weak" }),
+                ...mode.symbols.map((symbol) => icon(symbol, "text-weak", 12)),
+                mode.words.length > 1 ? null : label(words, "meta", { color: "text-weak" }),
                 chevron(),
               ],
             )
