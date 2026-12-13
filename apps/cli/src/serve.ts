@@ -28,6 +28,7 @@ import * as NodeRemoteDialer from "./node-remote-dialer.ts";
 import * as NodeRemoteListener from "./node-remote-listener.ts";
 import { resolvePaths, runDirectoryExists, socketFits } from "./paths.ts";
 import * as RecursiveWatch from "./recursive-watch.ts";
+import * as WorkerWatch from "./worker-watch.ts";
 import {
   gaveUp,
   isListening,
@@ -199,6 +200,7 @@ export const serve = (options: { readonly version: string; readonly level: Level
           typechecker: NodeExtensionLoader.typechecker(),
           dataDirectory: paths.spaceData,
           home: paths.home,
+          ...(process.platform === "darwin" ? { watcher: WorkerWatch.watch } : {}),
         }),
       ),
       Layer.provide(NodeExtensionLoader.layer(paths.builtinExtensions)),

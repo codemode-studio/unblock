@@ -1,0 +1,99 @@
+/**
+ * On macOS, Node's recursive `fs.watch` goes through FSEvents, and libuv keeps
+ * one FSEvents stream per event loop, which it recreates whenever any watcher
+ * on that loop starts or stops; a write in that gap is never reported. A
+ * worker thread has its own loop, so a watch held there loses nothing to the
+ * other watchers in the kernel.
+ */
+import { Worker } from "node:worker_threads";
+
+import * as Cause from "effect/Cause";
+import * as Effect from "effect/Effect";
+import type * as FileSystem from "effect/FileSystem";
+import * as PlatformError from "effect/PlatformError";
+import * as Queue from "effect/Queue";
+import * as Stream from "effect/Stream";
+
+type WatchMessage =
+  | { readonly _tag: "Ready" }
+  | { readonly _tag: "Create" | "Update" | "Remove"; readonly path: string }
+  | { readonly _tag: "Failed"; readonly message: string };
+
+const TERMINATE_LIMIT = "1 second";
+
+const watchInWorker = () => {
+  const NodeFS = process.getBuiltinModule("node:fs");
+  const NodePath = process.getBuiltinModule("node:path");
+  const { parentPort } = process.getBuiltinModule("node:worker_threads");
+  const root = process.argv[2];
+  if (root === undefined || parentPort === null) {
+    throw new Error("The watch worker runs in a worker thread, given the folder to watch.");
+  }
+  const post = (message: WatchMessage) =>
+    // oxlint-disable-next-line unicorn/require-post-message-target-origin -- Node workers do not accept a target origin.
+    parentPort.postMessage(message);
+  const fail = (error: unknown) => {
+    post({ _tag: "Failed", message: error instanceof Error ? error.message : String(error) });
+    process.exit(1);
+  };
+  const folder = () => {
+    const stats = NodeFS.lstatSync(root, { throwIfNoEntry: false });
+    return stats?.isDirectory() ? stats.ino : undefined;
+  };
+  try {
+    const ino = folder();
+    if (ino === undefined) throw new Error(`${root} is not a folder.`);
+    const watcher = NodeFS.watch(root, { recursive: true }, (event, name) => {
+      try {
+        if (folder() !== ino) throw new Error(`${root} was removed or replaced.`);
+        if (!name) return;
+        if (event === "change") return post({ _tag: "Update", path: name });
+        const exists = NodeFS.lstatSync(NodePath.join(root, name), { throwIfNoEntry: false });
+        post({ _tag: exists === undefined ? "Remove" : "Create", path: name });
+      } catch (error) {
+        fail(error);
+      }
+    });
+    watcher.on("error", fail);
+    post({ _tag: "Ready" });
+  } catch (error) {
+    fail(error);
+  }
+};
+
+/** Run from its text, the worker loads no module of ours, so never Node's TypeScript stripper, which doubles a worker's memory. */
+const workerSource = `(${String(watchInWorker)})();`;
+
+export const watch = (directory: string, options?: FileSystem.WatchOptions) =>
+  Stream.callback<FileSystem.WatchEvent, PlatformError.PlatformError>((queue) =>
+    Effect.acquireRelease(
+      Effect.sync(() => {
+        const fail = (description: string, cause?: unknown) =>
+          Queue.failCauseUnsafe(
+            queue,
+            Cause.fail(
+              PlatformError.systemError({
+                module: "FileSystem",
+                _tag: "Unknown",
+                method: "watch",
+                pathOrDescriptor: directory,
+                description,
+                cause,
+              }),
+            ),
+          );
+        const worker = new Worker(workerSource, { eval: true, argv: [directory] });
+        worker.unref();
+        worker.on("message", (message: WatchMessage) => {
+          if (message._tag === "Ready") options?.onReady?.();
+          else if (message._tag === "Failed") fail(message.message);
+          else Queue.offerUnsafe(queue, message);
+        });
+        worker.on("error", (error) => fail(error.message, error));
+        worker.on("exit", (code) => fail(`The watch worker exited with code ${code}.`));
+        return worker;
+      }),
+      (worker) =>
+        Effect.promise(() => worker.terminate()).pipe(Effect.timeoutOption(TERMINATE_LIMIT)),
+    ),
+  );
