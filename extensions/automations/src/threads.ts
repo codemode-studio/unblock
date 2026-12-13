@@ -1,5 +1,6 @@
 import { rank } from "@unblock/contracts/caller";
 import type { Calls } from "@unblock/sdk";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -33,29 +34,27 @@ const Recent = Schema.Struct({
 const ENDED_WELL = new Set(["completed"]);
 const ENDED_BADLY = new Set(["failed", "interrupted", "cancelled", "rolled_back"]);
 const WAIT_SECONDS = 300;
+const THREADS_BACK_WITHIN = Duration.seconds(60);
 
-const ended = (status: string) =>
+const endedAs = (status: string) =>
   ENDED_WELL.has(status)
-    ? Effect.succeed(true)
-    : ENDED_BADLY.has(status)
-      ? Effect.fail(new RunFailed({ message: `The thread's run ended ${status}.` }))
-      : Effect.succeed(false);
+    ? Effect.succeed("succeeded" as const)
+    : Effect.fail(new RunFailed({ message: `The thread's run ended ${status}.` }));
 
-/**
- * `threadsListed` says, now and at each change, whether `threads.wait` is
- * registered: a run being followed when `threads` goes away, as it does
- * before `automations` when the kernel stops, waits for it to come back
- * instead of ending.
- */
 export const make = (
   calls: Calls.Calls["Service"],
-  threadsListed: Stream.Stream<boolean>,
+  threadsWaitListed: Stream.Stream<boolean>,
 ): Threads => {
-  const threadsListedNow = Effect.map(
-    Stream.runHead(threadsListed),
+  const threadsWaitListedNow = Effect.map(
+    Stream.runHead(threadsWaitListed),
     Option.getOrElse(() => false),
   );
-  const threadsBack = threadsListed.pipe(Stream.filter(Boolean), Stream.runHead);
+  const threadsBack = threadsWaitListed.pipe(
+    Stream.filter(Boolean),
+    Stream.runHead,
+    Effect.timeoutOption(THREADS_BACK_WITHIN),
+    Effect.map(Option.flatten),
+  );
 
   const reach = (automation: Automation, command: string, input: unknown) =>
     calls.run(command, input, { who: "automation", level: runLevel(automation.accessMode) });
@@ -64,13 +63,18 @@ export const make = (
     automation: Automation,
     command: string,
     input: unknown,
+    retriedListed = false,
   ): Effect.Effect<unknown, Calls.CallsNotAllowed | Calls.CallFailed> =>
     reach(automation, command, input).pipe(
       Effect.catchTag("CallFailed", (failed) =>
-        Effect.flatMap(threadsListedNow, (listed) =>
-          listed
+        Effect.flatMap(threadsWaitListedNow, (listed) =>
+          listed && (retriedListed || failed.error !== "CommandNotFound")
             ? Effect.fail(failed)
-            : Effect.andThen(threadsBack, reachAcrossReloads(automation, command, input)),
+            : Effect.flatMap(threadsBack, (back) =>
+                Option.isNone(back)
+                  ? Effect.fail(failed)
+                  : reachAcrossReloads(automation, command, input, listed),
+              ),
         ),
       ),
     );
@@ -134,23 +138,6 @@ export const make = (
       (sent) => ({ threadId, runId: sent.runId, sequence: sent.sequence }),
     );
 
-  /** How the run that answers for `started` ended, following the runs a restart continues it as. */
-  const outcomeOf = (automation: Automation, started: Started) =>
-    Effect.gen(function* () {
-      while (true) {
-        const followed = yield* call(
-          automation,
-          "threads.wait",
-          { threadId: started.threadId, runId: started.runId, timeoutSeconds: WAIT_SECONDS },
-          Followed,
-          "reloads",
-        );
-        if (followed.resultRun !== undefined && (yield* ended(followed.resultRun.status))) {
-          return "succeeded" as const;
-        }
-      }
-    });
-
   /** How `started`'s run stands when the thread has moved past it, or null while it is still to come. */
   const statusOf = (automation: Automation, started: Started) =>
     Effect.map(
@@ -183,6 +170,7 @@ export const make = (
     finish: (automation: Automation, started: Started) =>
       Effect.gen(function* () {
         let after = started.sequence;
+        let runEnded = false;
         while (true) {
           const waited = yield* call(
             automation,
@@ -192,13 +180,23 @@ export const make = (
             "reloads",
           );
           after = waited.sequence;
-          if (waited.timedOut) continue;
-          const ours = waited.runId === started.runId;
-          if (ours && waited.pendingRequestIds.length > 0) return "waiting" as const;
-          const status = ours ? waited.status : yield* statusOf(automation, started);
-          if (status !== null && (ENDED_WELL.has(status) || ENDED_BADLY.has(status))) {
-            return yield* outcomeOf(automation, started);
+          if (!runEnded) {
+            if (waited.timedOut) continue;
+            const ours = waited.runId === started.runId;
+            if (ours && waited.pendingRequestIds.length > 0) return "waiting" as const;
+            const status = ours ? waited.status : yield* statusOf(automation, started);
+            runEnded = status !== null && (ENDED_WELL.has(status) || ENDED_BADLY.has(status));
+            if (!runEnded) continue;
           }
+          const followed = yield* call(
+            automation,
+            "threads.wait",
+            { threadId: started.threadId, runId: started.runId, timeoutSeconds: 0 },
+            Followed,
+            "reloads",
+          );
+          if (followed.resultRun !== undefined) return yield* endedAs(followed.resultRun.status);
+          if (waited.pendingRequestIds.length > 0) return "waiting" as const;
         }
       }),
   };

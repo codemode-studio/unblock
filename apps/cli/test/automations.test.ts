@@ -163,7 +163,6 @@ const turnOfRun = (automationId: string, which: (run: Run) => boolean) =>
     return yield* nextTurnOf(found?.lastRun?.threadId ?? "");
   });
 
-/** Waits until the thread's provider turn is stored as running, which a restart continues. */
 const turnRunning = (threadId: string) =>
   Effect.flatMap(KernelClient.KernelClient, (client) =>
     client["stream.subscribe"]({ id: "threads.thread", input: { threadId } }).pipe(
@@ -265,6 +264,27 @@ const writeRaised = (access: string, version: string) => {
 };
 const raisedLoaded = (version: string) =>
   until((all) => all.get("raised")?.state === "active" && all.get("raised")?.version === version);
+
+const continuedAfterRestart = async (name: string) => {
+  const { automationId, threadId } = await run(
+    Effect.gen(function* () {
+      yield* continueAfterRestart(true);
+      const { automation: created } = yield* automation({ name });
+      const { run: started } = yield* invoke<{ run: Run }>("automations.run", {
+        automationId: created.id,
+      });
+      yield* turnOfRun(created.id, (each) => each.id === started.id);
+      const [taken] = yield* runsOf(created.id);
+      yield* turnRunning(taken?.threadId ?? "");
+      return { automationId: created.id, threadId: taken?.threadId ?? "" };
+    }),
+  );
+  await stopKernel();
+  await startKernel();
+  const continued = await run(Effect.andThen(ready, nextTurnOf(threadId)));
+  return { automationId, threadId, continued };
+};
+
 describe("automations", () => {
   beforeAll(async () => {
     const scratch = NodePath.join(REPO, ".scratch", "tmp");
@@ -909,40 +929,49 @@ describe("automations", () => {
   });
 
   it(
-    "keeps a run the kernel stopped during going while threads continues its thread's run, and ends it as the continuation ends",
+    "ends a run the kernel stopped during as threads' continuation of its thread's run ends",
     SLOW,
     async () => {
-      const { automationId, threadId } = await run(
+      const { automationId, threadId, continued } = await continuedAfterRestart("Continued");
+      const after = await run(
         Effect.gen(function* () {
-          yield* continueAfterRestart(true);
-          const { automation: created } = yield* automation({ name: "Continued" });
-          const { run: started } = yield* invoke<{ run: Run }>("automations.run", {
-            automationId: created.id,
-          });
-          yield* turnOfRun(created.id, (each) => each.id === started.id);
-          const [taken] = yield* runsOf(created.id);
-          yield* turnRunning(taken?.threadId ?? "");
-          return { automationId: created.id, threadId: taken?.threadId ?? "" };
-        }),
-      );
-      await stopKernel();
-      await startKernel();
-      const result = await run(
-        Effect.gen(function* () {
-          yield* ready;
-          const continued = yield* nextTurnOf(threadId);
-          const during = (yield* runsOf(automationId)).map((each) => each.error ?? each.status);
           yield* complete(continued.turn);
           yield* untilAutomation(automationId, (each) => each.lastRun?.status !== "running");
-          return { continued: continued.text, during, after: yield* runsOf(automationId) };
+          return yield* runsOf(automationId);
         }),
       );
 
-      expect(result.continued).toMatch(/^Continue where you left off\./);
-      expect(result.during).toEqual(["running"]);
-      expect(result.after).toEqual([
+      expect(continued.text).toMatch(/^Continue where you left off\./);
+      expect(after).toEqual([
         expect.objectContaining({ status: "succeeded", error: null, threadId }),
       ]);
+    },
+  );
+
+  it(
+    "ends a run the kernel stopped during waiting when threads' continuation asks a person, and lets its automation run again",
+    SLOW,
+    async () => {
+      const { automationId, threadId, continued } = await continuedAfterRestart("Asks after");
+      const result = await run(
+        Effect.gen(function* () {
+          yield* invoke("scripted.approval", { turn: continued.turn, nativeId: "approve-rm" });
+          yield* untilAutomation(automationId, (each) => each.lastRun?.status !== "running");
+          const waited = yield* runsOf(automationId);
+          const { run: again } = yield* invoke<{ run: Run }>("automations.run", { automationId });
+          yield* complete((yield* turnOfRun(automationId, (each) => each.id === again.id)).turn);
+          yield* untilAutomation(
+            automationId,
+            (each) => each.lastRun?.id === again.id && each.lastRun.status !== "running",
+          );
+          return { waited, after: yield* runsOf(automationId) };
+        }),
+      );
+
+      expect(result.waited).toEqual([
+        expect.objectContaining({ status: "waiting", error: null, threadId }),
+      ]);
+      expect(result.after.map((each) => each.status)).toEqual(["waiting", "succeeded"]);
     },
   );
 });
