@@ -1,6 +1,8 @@
 use crate::{icons, images, theme::Theme, window::Window};
 use rune::{Align, Anim, El, Shadow, Side, Spring, Transition, el};
-use rune_psychoscript::{Data, HostCtx, HostNode, JsFn, Script, ScriptOptions, Sources, Val};
+use rune_psychoscript::{
+    Data, HostCtx, HostNode, JsFn, Press, Script, ScriptOptions, Sources, Val,
+};
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
@@ -514,6 +516,102 @@ fn hide_on_hover() -> HostNode {
     })
 }
 
+#[derive(Default)]
+struct TextField {
+    region: rune::RetainedRegion,
+    on_submit: Option<Press>,
+}
+
+type TextFields = Rc<RefCell<HashMap<String, TextField>>>;
+
+fn submit(fields: &TextFields, id: &str, window: &mut Window, tx: &mut rune::Tx) {
+    let Some(edit) = window
+        .text_fields
+        .get_mut(id)
+        .filter(|edit| !edit.text.trim().is_empty())
+    else {
+        return tx.live_only();
+    };
+    let text = edit.text.clone();
+    edit.clear();
+    let on_submit = fields.borrow().get(id).and_then(|f| f.on_submit.clone());
+    if let Some(on_submit) = on_submit {
+        on_submit.run(window, tx, vec![("text", Data::String(text))]);
+    }
+}
+
+fn text_field(fields: TextFields) -> HostNode {
+    HostNode::new("textField", move |args| {
+        let id = args
+            .string("id")
+            .filter(|id| !id.is_empty())
+            .ok_or("Missing text field id")?
+            .to_owned();
+        let placeholder = args.string("placeholder").unwrap_or_default().to_owned();
+        let max_lines = match args.number("maxLines") {
+            Some(n) if n >= 1. && n.fract() == 0. => Some(n as usize),
+            Some(_) => return Err("Invalid maxLines".into()),
+            None => None,
+        };
+        let [text, hint] = ["text-strong", "text-weaker"].map(|name| args.palette(name));
+        let (Some(text), Some(hint)) = (text, hint) else {
+            return Err("Missing text colors".into());
+        };
+        let style = rune::TextStyle::new(14., 400.).lh(22.);
+        let mut registry = fields.borrow_mut();
+        let field = registry.entry(id.clone()).or_default();
+        field.on_submit = args.press_later("onSubmit");
+        let fields = fields.clone();
+        let blank = rune::TextEdit::default();
+        let container = rune::col().key(format!("{id}-field")).w_full();
+        Ok(
+            container.retained(&field.region, move |window: &Window, _| {
+                let edit = window.text_fields.get(&id).unwrap_or(&blank);
+                let [editing, submitting] = [id.clone(), id.clone()];
+                let fields = fields.clone();
+                let input = rune::text_input(edit, style)
+                    .key(&id)
+                    .w_full()
+                    .color(text)
+                    .label(&placeholder)
+                    .placeholder(placeholder.clone(), hint)
+                    .on_edit(move |window: &mut Window| {
+                        window.text_fields.entry(editing.clone()).or_default()
+                    })
+                    .on_submit(move |window: &mut Window, tx: &mut rune::Tx| {
+                        submit(&fields, &submitting, window, tx);
+                    });
+                match max_lines {
+                    Some(lines) => rune::auto_grow(input, 1, lines),
+                    None => input,
+                }
+            }),
+        )
+    })
+    .props(|p| matches!(p, "id" | "placeholder" | "onSubmit" | "maxLines"))
+}
+
+fn submit_field(fields: TextFields) -> HostNode {
+    HostNode::new("submitField", move |args| {
+        let [child]: [El; 1] = std::mem::take(&mut args.children)
+            .try_into()
+            .map_err(|_| "Expected one child")?;
+        let id = args
+            .string("field")
+            .filter(|id| !id.is_empty())
+            .ok_or("Missing field")?
+            .to_owned();
+        let fields = fields.clone();
+        Ok(
+            child.on_press(move |window: &mut Window, tx: &mut rune::Tx| {
+                submit(&fields, &id, window, tx);
+                tx.focus(id.clone(), false);
+            }),
+        )
+    })
+    .props(|p| p == "field")
+}
+
 impl View {
     pub fn load(name: &str, sources: Sources, theme: &Theme, slot: Option<HostNode>) -> Self {
         let colors = theme.palette();
@@ -522,6 +620,7 @@ impl View {
         let shade = colors["bg-weak"].alpha(0.3);
         let animations = Rc::new(Motion::default());
         let state = animations.clone();
+        let fields = TextFields::default();
         let mut options = ScriptOptions::new()
             .setup(move |host| {
                 state.lists.borrow_mut().clear();
@@ -568,6 +667,8 @@ impl View {
             .node(window_drag())
             .node(image())
             .node(hide_on_hover())
+            .node(text_field(fields.clone()))
+            .node(submit_field(fields))
             .node(icons::node());
         if let Some(node) = slot {
             options = options.node(node);

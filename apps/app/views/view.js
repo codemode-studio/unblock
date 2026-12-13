@@ -105,7 +105,17 @@ function action(onPress) {
     : { disabled: true };
 }
 
-function button({ key, title, symbol, primary = false, selected = false, onPress }) {
+function button({
+  key,
+  title,
+  symbol,
+  primary = false,
+  quiet = false,
+  compact = false,
+  selected = false,
+  onPress,
+}) {
+  const ink = primary ? "text-on-inverse" : quiet ? "text-weak" : "text-strong";
   return ui.row(
     {
       key,
@@ -114,21 +124,18 @@ function button({ key, title, symbol, primary = false, selected = false, onPress
       selected,
       ...action(onPress),
       center: true,
-      ...(symbol ? { w: 28 } : { px: 12 }),
-      shadow: "raised",
-      h: symbol ? 28 : 32,
+      ...(symbol ? { w: 28 } : { px: compact ? 10 : 12 }),
+      shadow: quiet ? undefined : "raised",
+      h: symbol || compact ? 28 : 32,
       radius: radius.lg,
-      fill: primary ? "surface-inverse" : "surface-hover",
-      hover: primary ? "surface-inverse-hover" : "surface-2",
+      fill: primary ? "surface-inverse" : quiet ? undefined : "surface-hover",
+      hover: primary ? "surface-inverse-hover" : quiet ? "surface-hover" : "surface-2",
       press: primary ? "surface-inverse-hover" : "surface-press",
     },
     [
       symbol
-        ? icon(symbol, primary ? "text-on-inverse" : "text-strong")
-        : label(title, "control", {
-            weight: 500,
-            color: primary ? "text-on-inverse" : "text-strong",
-          }),
+        ? icon(symbol, ink)
+        : label(title, "control", { weight: quiet ? 400 : 500, color: ink }),
     ],
   );
 }
@@ -428,6 +435,8 @@ module.exports = {
   hoverIntent: ui.hoverIntent,
   row: ui.row,
   rich: ui.rich,
+  textField: ui.textField,
+  submitField: ui.submitField,
   col: ui.col,
   box: ui.box,
   slot: ui.slot,

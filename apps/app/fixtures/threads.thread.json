@@ -432,7 +432,11 @@
             ]
           }
         }
-      ]
+      ],
+      "contextUsage": {
+        "usedTokens": 33931,
+        "maxTokens": 200000
+      }
     },
     "thread-002": {
       "messages": [
@@ -1009,7 +1013,11 @@
             ]
           }
         }
-      ]
+      ],
+      "contextUsage": {
+        "usedTokens": 42954,
+        "maxTokens": 200000
+      }
     },
     "thread-003": {
       "messages": [
@@ -1254,7 +1262,11 @@
             "streaming": false
           }
         }
-      ]
+      ],
+      "contextUsage": {
+        "usedTokens": 22504,
+        "maxTokens": 200000
+      }
     },
     "thread-004": {
       "messages": [
@@ -1469,7 +1481,11 @@
             "streaming": false
           }
         }
-      ]
+      ],
+      "contextUsage": {
+        "usedTokens": 20466,
+        "maxTokens": 200000
+      }
     },
     "thread-005": {
       "messages": [
@@ -1743,7 +1759,11 @@
             "streaming": false
           }
         }
-      ]
+      ],
+      "contextUsage": {
+        "usedTokens": 22149,
+        "maxTokens": 200000
+      }
     },
     "thread-006": {
       "messages": [
@@ -2192,7 +2212,11 @@
             "streaming": true
           }
         }
-      ]
+      ],
+      "contextUsage": {
+        "usedTokens": 35974,
+        "maxTokens": 200000
+      }
     },
     "thread-007": {
       "messages": [
@@ -3618,7 +3642,11 @@
             "streaming": true
           }
         }
-      ]
+      ],
+      "contextUsage": {
+        "usedTokens": 101140,
+        "maxTokens": 200000
+      }
     },
     "thread-018": {
       "messages": [
@@ -3937,7 +3965,11 @@
             "streaming": false
           }
         }
-      ]
+      ],
+      "contextUsage": {
+        "usedTokens": 29548,
+        "maxTokens": 200000
+      }
     }
   }
 }

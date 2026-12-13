@@ -117,3 +117,23 @@ export const ViewHoverIntent = Schema.Struct({
   pressOnDown: Schema.optionalKey(Schema.Boolean),
 });
 export type ViewHoverIntent = typeof ViewHoverIntent.Type;
+
+/**
+ * A text field the host keeps under `id`, so what is typed in it outlives a render and the view
+ * that showed it. It is one line tall and grows a line at a time with its text, up to `maxLines`
+ * when given, then scrolls. Return sends it and Shift+Return starts a new line: `onSubmit` is
+ * called with an event whose `text` is what was typed, and the field empties. A blank field sends
+ * nothing.
+ */
+export const ViewTextField = Schema.Struct({
+  id: Schema.NonEmptyString,
+  placeholder: Schema.String,
+  maxLines: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))),
+});
+export type ViewTextField = typeof ViewTextField.Type;
+
+/** Sends the text field `field` when its single child is pressed, as Return in it does, and focuses the field. */
+export const ViewSubmitField = Schema.Struct({
+  field: Schema.NonEmptyString,
+});
+export type ViewSubmitField = typeof ViewSubmitField.Type;

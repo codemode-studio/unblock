@@ -8,13 +8,18 @@ const {
   radius,
   rich,
   row,
+  submitField,
+  textField,
   virtualRows,
 } = require("./view");
+const { approval, pending, question } = require("./request");
 
 const column = 744;
 const itemGap = 20;
 let transcripts = {};
 const opened = new Set();
+const answers = new Map();
+const choices = new Map();
 let revision = 0;
 
 function seconds(from, to) {
@@ -47,14 +52,20 @@ function toolRow(item) {
     item.status === "failed" ||
     item.type === "error" ||
     (item.type === "command_execution" && item.exitCode !== undefined && item.exitCode !== 0);
-  const waiting = item.status === "waiting";
-  const glyph = waiting
-    ? icon("attention", "status-warning", 14)
-    : running
-      ? icon("working", "text-interactive", 14)
-      : failed
-        ? icon("failed", "status-danger", 14)
-        : icon("done", "status-success", 14);
+  const resolution = item.requestId ? answers.get(item.requestId) : undefined;
+  const declined = resolution && ["decline", "cancel", "skip"].includes(resolution.decision);
+  const waiting = item.status === "waiting" && !resolution;
+  const glyph = declined
+    ? icon("failed", "text-weaker", 14)
+    : resolution
+      ? icon("done", "status-success", 14)
+      : waiting
+        ? icon("attention", "status-warning", 14)
+        : running
+          ? icon("working", "text-interactive", 14)
+          : failed
+            ? icon("failed", "status-danger", 14)
+            : icon("done", "status-success", 14);
   let title = item.title;
   let meta = null;
   switch (item.type) {
@@ -79,13 +90,21 @@ function toolRow(item) {
       break;
     }
     case "approval_request":
-      title = item.prompt ?? item.title ?? "Approval";
+      title = item.prompt?.match(/`([^`]+)`/)?.[1] ?? item.prompt ?? item.title ?? "Approval";
+      if (resolution)
+        meta = resolution.note
+          ? "Redirected"
+          : (item.options?.find((option) => option.decision === resolution.decision)?.label ??
+            resolution.decision);
       break;
     case "error":
       title = item.failure?.message ?? title ?? "Error";
       break;
     case "user_input_request":
       title = item.questions[0]?.question ?? item.title ?? "Question";
+      if (resolution)
+        meta =
+          resolution.note ?? (resolution.decision === "skip" ? "Skipped" : resolution.decision);
       break;
     default:
       title ??= item.type.replaceAll("_", " ");
@@ -110,8 +129,10 @@ function toolRow(item) {
       label(title, "control", {
         grow: 1,
         truncate: true,
-        mono: item.type === "command_execution" && !item.title,
-        color: failed || waiting ? "text-strong" : "text-weak",
+        mono:
+          (item.type === "command_execution" && !item.title) ||
+          (item.type === "approval_request" && item.prompt?.includes("`")),
+        color: (failed || waiting) && !resolution ? "text-strong" : "text-weak",
       }),
       changes ?? (meta ? label(meta, "reference") : null),
     ],
@@ -172,6 +193,7 @@ function workBlocks(items) {
   };
   for (const item of items) {
     if (hidden.has(item.type)) continue;
+    if (item.status === "waiting" && item.requestId && !answers.has(item.requestId)) continue;
     if (item.type === "assistant_message") {
       flush();
       blocks.push({ message: item });
@@ -308,7 +330,7 @@ function drawRow(entry, first, last, threadId) {
   );
 }
 
-function composer() {
+function composerFrame(children, props = {}) {
   return col({ key: "composer-area", w: "full", shrink: false, align: "center", px: 24, pb: 16 }, [
     col(
       {
@@ -323,58 +345,103 @@ function composer() {
         pr: 10,
         pb: 10,
         gap: 12,
+        ...props,
       },
-      [
-        label("Ask anything, @ files, $ skills, / commands", "body", { color: "text-weaker" }),
-        row({ w: "full", align: "center", gap: 4 }, [
-          iconButton({
-            key: "attach",
-            title: "Attach files",
-            symbol: "attach",
-            color: "text-weak",
-          }),
-          iconButton({ key: "access", title: "Access", symbol: "access", color: "text-weak" }),
-          box({ grow: 1 }),
-          row(
-            {
-              key: "model",
-              role: "button",
-              label: "Model",
-              focusable: true,
-              h: 28,
-              px: 8,
-              gap: 6,
-              radius: radius.md,
-              align: "center",
-              hover: "surface-hover",
-            },
-            [
-              icon("claude", "icon-strong", 15),
-              label("Opus 5.5", "control"),
-              label("High", "control", { color: "text-weaker" }),
-            ],
-          ),
-          row(
-            {
-              key: "send",
-              role: "button",
-              label: "Send",
-              w: 28,
-              h: 28,
-              center: true,
-              radius: radius.lg,
-              fill: "surface-inverse",
-              shadow: "raised",
-            },
-            [icon("send", "text-on-inverse", 14)],
-          ),
-        ]),
-      ],
+      children,
     ),
   ]);
 }
 
+function settle(request, resolution) {
+  answers.set(request.requestId, resolution);
+  revision++;
+}
+
+function requestComposer(threadId, request) {
+  const answer = (decision, note) => settle(request, { decision, note });
+  const card =
+    request.type === "approval_request"
+      ? approval(request, answer)
+      : question(request, answer, choices.get(request.requestId) ?? 0, (i) => {
+          choices.set(request.requestId, i);
+        });
+  return composerFrame(
+    [
+      ...card.body,
+      textField({
+        id: "composer-" + threadId,
+        placeholder: card.placeholder,
+        maxLines: 8,
+        onSubmit: ({ text: note }) => answer("decline", note),
+      }),
+      row({ w: "full", align: "center", gap: 8, justify: "end" }, card.actions),
+    ],
+    { key: "request-" + request.requestId, enter: "fade scale:0.98 spring:0.18" },
+  );
+}
+
+function composer(threadId, detail) {
+  const request =
+    detail &&
+    pending(
+      detail.visibleTurnItems.map(({ item }) => item),
+      answers,
+    );
+  if (request) return requestComposer(threadId, request);
+  const field = "composer-" + threadId;
+  return composerFrame([
+    textField({
+      id: field,
+      placeholder: "Ask anything, @ files, $ skills, / commands",
+      maxLines: 8,
+    }),
+    row({ w: "full", align: "center", gap: 4 }, [
+      iconButton({ key: "attach", title: "Attach files", symbol: "attach", color: "text-weak" }),
+      iconButton({ key: "access", title: "Access", symbol: "access", color: "text-weak" }),
+      box({ grow: 1 }),
+      row(
+        {
+          key: "model",
+          role: "button",
+          label: "Model",
+          focusable: true,
+          h: 28,
+          px: 8,
+          gap: 6,
+          radius: radius.md,
+          align: "center",
+          hover: "surface-hover",
+        },
+        [
+          icon("claude", "icon-strong", 15),
+          label("Opus 5.5", "control"),
+          label("High", "control", { color: "text-weaker" }),
+        ],
+      ),
+      submitField({ field }, [
+        row(
+          {
+            key: "send",
+            role: "button",
+            label: "Send",
+            w: 28,
+            h: 28,
+            center: true,
+            radius: radius.lg,
+            fill: "surface-inverse",
+            shadow: "raised",
+          },
+          [icon("send", "text-on-inverse", 14)],
+        ),
+      ]),
+    ]),
+  ]);
+}
+
 module.exports = {
+  usage(threadId) {
+    return transcripts[threadId]?.contextUsage ?? null;
+  },
   initialize(fixture) {
     transcripts = fixture?.threads ?? {};
   },
@@ -400,7 +467,7 @@ module.exports = {
     );
     return col({ key: "thread-" + thread.threadId, w: "full", grow: 1, minH: 0 }, [
       body,
-      composer(),
+      composer(thread.threadId, detail),
     ]);
   },
 };

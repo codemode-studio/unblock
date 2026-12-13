@@ -1,6 +1,12 @@
-const { box, iconButton, label, row, tile } = require("./view");
+const { box, icon, iconButton, label, row, tile } = require("./view");
+const { usage } = require("./thread");
+
+function tokens(count) {
+  return count >= 1000 ? (count / 1000).toFixed(1).replace(/\.0$/, "") + "K" : String(count);
+}
 
 module.exports = function header(view, { thread, project }) {
+  const context = usage(thread.threadId);
   return row(
     {
       key: "header-" + thread.threadId,
@@ -24,6 +30,21 @@ module.exports = function header(view, { thread, project }) {
         color: "text-weak",
       }),
       box({ grow: 1 }),
+      context
+        ? row(
+            {
+              key: "context",
+              role: "button",
+              label: "Context used: " + context.usedTokens + " of " + context.maxTokens + " tokens",
+              h: 28,
+              px: 8,
+              gap: 6,
+              align: "center",
+              shrink: false,
+            },
+            [icon("context", "text-weak", 14), label(tokens(context.usedTokens), "reference")],
+          )
+        : null,
       row({ shrink: false }, [
         iconButton({
           key: "thread-details",

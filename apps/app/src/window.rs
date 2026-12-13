@@ -8,6 +8,7 @@ pub struct Window {
     rows: Rc<View>,
     hover: Hover,
     focused_row: Option<String>,
+    pub(crate) text_fields: std::collections::HashMap<String, rune::TextEdit>,
 }
 
 #[derive(Default)]
@@ -121,6 +122,10 @@ impl Window {
                 .with(
                     "thread.js",
                     include_str!("../fixtures/threads/views/thread.js"),
+                )
+                .with(
+                    "request.js",
+                    include_str!("../fixtures/threads/views/request.js"),
                 ),
             theme,
             None,
@@ -182,6 +187,7 @@ impl Window {
             rows,
             hover: Hover::default(),
             focused_row: None,
+            text_fields: Default::default(),
         }
     }
 }
@@ -1341,5 +1347,64 @@ mod tests {
             }
         })
         .check();
+    }
+
+    #[test]
+    fn composer_keeps_each_threads_draft_until_it_is_sent() {
+        let mut rt = gallery();
+        rt.click("thread-007");
+        rt.frame(0.5);
+        let draft = |rt: &Runtime<Window>| {
+            rt.elements()
+                .into_iter()
+                .find(|e| e.role == "textbox" && !e.exiting)
+                .map(|e| e.text.unwrap_or_default())
+        };
+        let write = |rt: &mut Runtime<Window>, text: &str| {
+            for c in text.chars() {
+                press(rt, rune::Key::Text(c.into()));
+            }
+        };
+        rt.click("composer-thread-007");
+        write(&mut rt, "Port the sidebar");
+        assert_eq!(draft(&rt).as_deref(), Some("Port the sidebar"));
+        press(&mut rt, rune::Key::Enter);
+        assert_eq!(draft(&rt).as_deref(), Some(""));
+        write(&mut rt, "Check the fold");
+        rt.click("send");
+        assert_eq!(draft(&rt).as_deref(), Some(""));
+        write(&mut rt, "Unsent");
+        rt.click("thread-002");
+        rt.frame(0.5);
+        assert_eq!(draft(&rt).as_deref(), Some(""));
+        rt.click("thread-007");
+        rt.frame(0.5);
+        assert_eq!(draft(&rt).as_deref(), Some("Unsent"));
+    }
+
+    #[test]
+    fn the_composer_asks_what_the_agent_waits_on_until_it_is_answered() {
+        let mut rt = gallery();
+        rt.click("thread-001");
+        rt.frame(0.5);
+        assert!(rt.find("send").is_none());
+        assert!(rt.find("decide-accept").is_some());
+        rt.click("decide-acceptForSession");
+        rt.frame(0.5);
+        assert!(rt.find("decide-accept").is_none());
+        assert!(rt.find("send").is_some());
+
+        rt.click("thread-002");
+        rt.frame(0.5);
+        rt.click("choice-1");
+        rt.click("answer");
+        rt.frame(0.5);
+        assert!(rt.find("answer").is_none());
+        assert!(rt.find("send").is_some());
+        let shown = rt
+            .elements()
+            .into_iter()
+            .any(|e| e.text.as_deref() == Some("Daylight") && !e.exiting);
+        assert!(shown, "the answer shows on its row");
     }
 }
