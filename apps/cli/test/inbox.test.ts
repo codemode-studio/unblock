@@ -566,7 +566,7 @@ describe("the inbox across restarts and failures", () => {
   );
 
   it(
-    "keeps an account's items and says why when GitHub rate limits it, and reads at most once in ten seconds",
+    "keeps an account's items and says why when GitHub rate limits it",
     SLOW,
     async () => {
       let kernel = await startKernel("limits");
@@ -581,8 +581,7 @@ describe("the inbox across restarts and failures", () => {
       const first = await kernel.run(
         Effect.gen(function* () {
           yield* invoke("inbox.refresh", {});
-          const again = yield* invoke<{ read: boolean }>("inbox.refresh", {});
-          return { items: (yield* listed()).items.length, again: again.read };
+          return (yield* listed()).items.length;
         }),
       );
       await kernel.stop();
@@ -600,7 +599,7 @@ describe("the inbox across restarts and failures", () => {
       github.rateLimit("donnes-personal", false);
       await kernel.stop();
 
-      expect(first).toEqual({ items: 1, again: false });
+      expect(first).toBe(1);
       expect(limited.refreshed.read).toBe(true);
       expect(limited.refreshed.sources).toMatchObject([
         {

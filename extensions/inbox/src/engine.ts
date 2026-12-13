@@ -422,16 +422,16 @@ export const make = Effect.fnUntraced(function* (options: Options) {
         yield* Queue.take(wake);
         continue;
       }
-      const last = Option.getOrUndefined(
-        yield* lastRead.get.pipe(Effect.orElseSucceed(Option.none)),
-      );
-      const due = followed
-        ? (last ?? Number.NEGATIVE_INFINITY) + FOLLOWED_MS
-        : Math.max(
-            (last ?? Number.NEGATIVE_INFINITY) + seconds * 1_000,
-            startedAt + FIRST_BACKGROUND_MS,
-          );
       const now = yield* Clock.currentTimeMillis;
+      const stored = Option.getOrElse(
+        yield* lastRead.get.pipe(Effect.orElseSucceed(Option.none)),
+        () => Number.NEGATIVE_INFINITY,
+      );
+      if (stored > now) yield* lastRead.set(now).pipe(Effect.ignore);
+      const last = Math.min(stored, now);
+      const due = followed
+        ? last + FOLLOWED_MS
+        : Math.max(last + seconds * 1_000, startedAt + FIRST_BACKGROUND_MS);
       if (now >= due) {
         yield* read(false).pipe(
           Effect.catchTag("InboxUnread", (unread) => Effect.logWarning(unread.reason)),

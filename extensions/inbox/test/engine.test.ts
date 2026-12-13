@@ -326,6 +326,35 @@ describe("inbox engine", () => {
       }),
     ));
 
+  it("counts a stored last read in the future, as after the clock moved back, as made now", () =>
+    run(
+      Effect.gen(function* () {
+        const source = fakeSource("source-control");
+        const storage = memoryStorage();
+        yield* storage.setValue("lastRead", Date.parse("2026-12-14T00:00:00.000Z"));
+        yield* TestClock.setTime(Date.parse("2026-12-13T00:00:00.000Z"));
+        yield* setup({ sources: [source.contribution], storage });
+        yield* advance(5 * MINUTE - 1);
+        expect(source.reads).toHaveLength(0);
+        yield* advance(1);
+        expect(source.reads).toHaveLength(1);
+      }),
+    ));
+
+  it("reads on a refresh only when the last read began ten seconds ago or more", () =>
+    run(
+      Effect.gen(function* () {
+        const source = fakeSource("source-control");
+        const { engine } = yield* setup({ sources: [source.contribution], background: 0 });
+        expect((yield* engine.refresh(true)).read).toBe(true);
+        yield* advance(Engine.REFRESH_SPACING_MS - 1);
+        expect((yield* engine.refresh(true)).read).toBe(false);
+        yield* advance(1);
+        expect((yield* engine.refresh(true)).read).toBe(true);
+        expect(source.reads).toHaveLength(2);
+      }),
+    ));
+
   it("keeps an account's items when its read fails, and says why", () =>
     run(
       Effect.gen(function* () {
