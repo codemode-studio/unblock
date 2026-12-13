@@ -1620,7 +1620,7 @@ mod tests {
     }
 
     #[test]
-    fn the_thread_menu_copies_snoozes_and_deletes_through_its_submenus() {
+    fn the_thread_menu_copies_moves_snoozes_and_deletes() {
         let mut rt = gallery();
         rt.click("thread-003");
         rt.frame(0.5);
@@ -1636,6 +1636,23 @@ mod tests {
         let copied = rt.take_copy_request().map(|w| w.content().text().to_owned());
         assert_eq!(copied.as_deref(), Some("thread-003"));
         assert!(rt.find("options-copy").is_none(), "copying closes the menu");
+
+        let shows = |rt: &Runtime<Window>, text: &str| {
+            rt.elements()
+                .iter()
+                .any(|e| e.text.as_deref() == Some(text) && !e.exiting)
+        };
+        assert!(!shows(&rt, "vorea"));
+        open(&mut rt, "options-move");
+        rt.click("move-project-vorea");
+        rt.frame(0.5);
+        assert!(shows(&rt, "vorea"), "the header names the new project");
+
+        open(&mut rt, "options-handoff");
+        rt.click("handoff-move");
+        rt.frame(0.5);
+        assert!(rt.find("moved").is_some(), "the composer points to bot-box");
+        assert!(rt.find("composer").is_none());
 
         open(&mut rt, "options-snooze");
         rt.click("snooze-tomorrow");

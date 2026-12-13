@@ -21,6 +21,7 @@ const { git, patch, usage } = require("./thread");
 let open = null;
 let sub = null;
 let renaming = null;
+let target = null;
 const pinnedFrom = new Map();
 const neverSettles = new Set();
 const fixtureNow = Date.parse("2026-12-11T15:00:00.000Z");
@@ -67,6 +68,19 @@ function snoozeTimes() {
     time("tomorrow", "Tomorrow", at(1, 9)),
     time("next-week", "Next week", at(untilMonday, 9)),
   ].filter((entry) => entry.until.getTime() > fixtureNow);
+}
+
+function links(project) {
+  return [
+    { machine: "bot-box", label: "bot-box", symbol: "machines", usable: true },
+    {
+      machine: "donnes-mac",
+      label: "donnes-mac",
+      symbol: "laptop",
+      usable: false,
+      reason: "donnes-mac has no checkout of " + project.title + ".",
+    },
+  ];
 }
 
 function waitsOnYou(thread) {
@@ -256,9 +270,20 @@ function options(thread) {
       }),
     ),
     item("regenerate", "regenerate", "Regenerate title"),
-    item("move", "move", "Move to project"),
+    more("move", "move", "Move to project", thread.working),
     menuDivider(),
-    item("handoff", "handoff", "Continue on another machine"),
+    item(
+      "handoff",
+      "handoff",
+      "Continue on another machine",
+      thread.working || thread.movedTo
+        ? undefined
+        : () => {
+            open = "handoff";
+            sub = null;
+            target = null;
+          },
+    ),
     more("copy", "copy", "Copy"),
     menuDivider(),
     menuItem({
@@ -276,7 +301,7 @@ function options(thread) {
   ]);
 }
 
-function submenu(thread) {
+function submenu(thread, projects) {
   const threadId = thread.threadId;
   const key = "options-" + sub + "-menu";
   if (sub === "snooze")
@@ -310,6 +335,21 @@ function submenu(thread) {
       menuItem({ key: "auto-settle-never", title: "Never", marked: never, onPress: choose(false) }),
     ]);
   }
+  if (sub === "move")
+    return menu(
+      { key, width: 220, label: "Move to project" },
+      projects.map((project) =>
+        menuItem({
+          key: "move-" + project.id,
+          leading: tile(project, 16),
+          title: project.title,
+          marked: project.id === thread.projectId,
+          onPress: act(() => {
+            if (project.id !== thread.projectId) patch(threadId, { projectId: project.id });
+          }),
+        }),
+      ),
+    );
   if (sub === "copy") {
     const copy = (id, symbol, title, text) =>
       text
@@ -364,6 +404,76 @@ function confirmDelete(thread) {
   );
 }
 
+function handoff(thread, project) {
+  const machines = links(project);
+  const chosen =
+    machines.find((link) => link.usable && link.machine === target) ??
+    machines.find((link) => link.usable);
+  return col(
+    {
+      key: "handoff",
+      role: "dialog",
+      label: "Continue on another machine",
+      w: 320,
+      pad: 8,
+      gap: 8,
+      fill: "surface-floating",
+      radius: radius.panel,
+      shadow: "floating",
+    },
+    [
+      col({ w: "full", px: 10, pt: 6 }, [
+        label("Continue on another machine", "control", { color: "text-strong", weight: 500 }),
+      ]),
+      col(
+        { w: "full", gap: 2 },
+        machines.map((link) =>
+          menuItem({
+            key: "handoff-" + link.machine,
+            symbol: link.symbol,
+            title: link.label,
+            detail: link.reason,
+            wrapDetail: true,
+            marked: link === chosen,
+            onPress: link.usable
+              ? () => {
+                  target = link.machine;
+                }
+              : undefined,
+          }),
+        ),
+      ),
+      chosen
+        ? col({ w: "full", px: 10 }, [
+            label(
+              "Moving sends " +
+                chosen.label +
+                " this thread's conversation and its work in " +
+                project.title +
+                ", committed or not, and " +
+                chosen.label +
+                "'s owner can read all of it. This copy becomes read-only.",
+              "meta",
+              { wrap: true },
+            ),
+          ])
+        : null,
+      row({ w: "full", gap: 8, justify: "end", px: 6, pb: 6 }, [
+        button({ key: "handoff-cancel", title: "Cancel", compact: true, onPress: close }),
+        button({
+          key: "handoff-move",
+          title: chosen ? "Move to " + chosen.label : "Move thread",
+          primary: true,
+          compact: true,
+          onPress: chosen
+            ? act(() => patch(thread.threadId, { movedTo: chosen.label }))
+            : undefined,
+        }),
+      ]),
+    ],
+  );
+}
+
 function threadTitle(thread) {
   const threadId = thread.threadId;
   if (renaming !== threadId)
@@ -392,7 +502,7 @@ function popover(anchor, align, child) {
   return anchored({ anchor, side: "bottom", align, gap: 4, onDismiss: close }, [child]);
 }
 
-module.exports = function header(view, { thread, project }, machine) {
+module.exports = function header(view, { thread, project, projects }, machine) {
   if (renaming !== thread.threadId) renaming = null;
   const context = usage(thread.threadId);
   return row(
@@ -459,10 +569,11 @@ module.exports = function header(view, { thread, project }, machine) {
                 sub = null;
               },
             },
-            [submenu(thread)],
+            [submenu(thread, projects)],
           )
         : null,
       open === "delete" ? popover("thread-options", "start", confirmDelete(thread)) : null,
+      open === "handoff" ? popover("thread-options", "start", handoff(thread, project)) : null,
       open === "details" && machine
         ? popover("thread-details", "end", detailsMenu(machine, git(thread.threadId)))
         : null,

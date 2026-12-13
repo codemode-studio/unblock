@@ -128,6 +128,7 @@ function menuItem({
   symbol,
   title,
   detail,
+  wrapDetail,
   leading,
   trailing,
   danger,
@@ -167,7 +168,7 @@ function menuItem({
       detail
         ? ui.col({ grow: 1, minW: 0, gap: 2 }, [
             label(title, "control", { truncate: true, color: ink, weight: marked ? 500 : 400 }),
-            label(detail, "meta", { truncate: true }),
+            label(detail, "meta", wrapDetail ? { wrap: true } : { truncate: true }),
           ])
         : label(title, "control", {
             grow: 1,

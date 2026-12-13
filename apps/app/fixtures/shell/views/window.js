@@ -89,7 +89,7 @@ module.exports = {
           ? ui.slot({
               name: "thread.header",
               id: "header-" + current.threadId,
-              input: { thread: current, project },
+              input: { thread: current, project, projects: snapshot.projects },
             })
           : ui.row({ enter: "none", exit: "none", grow: 1, align: "center", gap: 8 }, [
               glyph(20),

@@ -484,8 +484,26 @@ function requestComposer(threadId, request) {
   );
 }
 
+function movedNotice(thread) {
+  return composerFrame(
+    [
+      row({ w: "full", align: "center", gap: 10 }, [
+        icon("handoff", "text-weak", 15),
+        label("This thread continues on " + thread.movedTo, "control", {
+          grow: 1,
+          minW: 0,
+          truncate: true,
+          color: "text-strong",
+        }),
+      ]),
+    ],
+    { key: "moved", pb: 14 },
+  );
+}
+
 function composer(thread, request, providers) {
   const threadId = thread.threadId;
+  if (thread.movedTo) return movedNotice(thread);
   if (request) return requestComposer(threadId, request);
   const field = "composer-" + threadId;
   const picked = controls(thread, providers);
