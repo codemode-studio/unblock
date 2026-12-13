@@ -1,8 +1,8 @@
 --- a/src/server/adapter.ts
 +++ b/src/server/adapter.ts
-@@ -55,7 +55,7 @@ export { FX_DRIVER_KIND } from "./acpSupport.ts";
+@@ -53,7 +53,7 @@ import type { AcpToolCallState } from "@unblock/provider-acp/server/runtimeModel
  
- const DEFAULT_FX_SETTINGS = Schema.decodeSync(FxSettings)({});
+ export { FX_DRIVER_KIND } from "./acpSupport.ts";
  
 -const FxProviderCapabilitiesV2 = {
 +export const FxProviderCapabilitiesV2 = {

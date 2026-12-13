@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/effect-acp/src/protocol.ts
-// at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
+// at commit fc9d1b57cf517bac7375d82b9d6fffec1985aef0.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/effect-acp/LICENSE-T3CODE.
 
 import type * as AcpCompat from "./compat.ts";
@@ -172,6 +172,17 @@ interface AcpOutgoingWriterState {
   readonly terminalError?: AcpError.AcpError;
 }
 
+// ACP v2 lists work that outlives foreground work on every state update; alpha.3 omits that
+// field. Items stay loose so one the client cannot read does not drop the state update.
+const backgroundSnapshot = Schema.optionalKey(
+  Schema.NullOr(
+    Schema.Array(
+      Schema.StructWithRest(Schema.Struct({ type: Schema.String }), [
+        Schema.Record(Schema.String, Schema.Json),
+      ]),
+    ),
+  ),
+);
 const decodeSessionUpdate = Schema.decodeUnknownEffect(
   Schema.Union([
     // Claude ACP v2 reports prompt failures on idle; alpha.3 omits that field.
@@ -183,6 +194,16 @@ const decodeSessionUpdate = Schema.decodeUnknownEffect(
         stopReason: Schema.optionalKey(Schema.NullOr(AcpSchema.StopReason)),
         usage: Schema.optionalKey(Schema.NullOr(AcpSchema.Usage)),
         error: Schema.optionalKey(Schema.NullOr(AcpSchema.Error)),
+        background: backgroundSnapshot,
+        _meta: AcpSchema.UpdateSessionNotification.fields._meta,
+      }),
+    }),
+    Schema.Struct({
+      ...AcpSchema.UpdateSessionNotification.fields,
+      update: Schema.Struct({
+        sessionUpdate: Schema.Literal("state_update"),
+        state: Schema.Literals(["running", "requires_action"]),
+        background: backgroundSnapshot,
         _meta: AcpSchema.UpdateSessionNotification.fields._meta,
       }),
     }),

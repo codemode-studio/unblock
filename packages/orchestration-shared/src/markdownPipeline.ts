@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/shared/src/markdownPipeline.ts
-// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// at commit fc9d1b57cf517bac7375d82b9d6fffec1985aef0.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration-shared/LICENSE-T3CODE.
 
 import type { Paragraph, PhrasingContent, Root, RootContent } from "mdast";
@@ -56,6 +56,13 @@ function scanRawHtmlAnchors(rawType: "raw" | "html") {
     const anchorAt = new Map<MarkdownImageHastNode, MarkdownImageHastNode | null>();
     // A bare `<a>` opened in an attributed anchor closes it only if the bare one closes too.
     const nested = new Set<MarkdownImageHastNode>();
+    const bare = new Set<MarkdownImageHastNode>();
+    // An attributed anchor closes the open attributed one; bare anchors inside it stay text.
+    const closeAttributed = () => {
+      const outer = anchors.lastIndexOf(null);
+      if (outer < 0) return;
+      for (const anchor of anchors.splice(outer)) if (anchor) bare.add(anchor);
+    };
     let rawTextTag: string | undefined;
     const visit = (node: MarkdownImageHastNode) => {
       if (node.type === rawType && typeof node.value === "string") {
@@ -82,12 +89,10 @@ function scanRawHtmlAnchors(rawType: "raw" | "html") {
           ) {
             rawTextTag = opening;
           } else if (opening === "a") {
-            const bare = node.value === tag && /^<a\s*\/?>$/i.test(tag);
-            if (anchors.at(-1) === null) {
-              if (bare) nested.add(node);
-              else anchors.pop();
-            }
-            anchors.push(bare ? node : null);
+            const isBare = node.value === tag && /^<a\s*\/?>$/i.test(tag);
+            if (!isBare) closeAttributed();
+            else if (anchors.at(-1) === null) nested.add(node);
+            anchors.push(isBare ? node : null);
           } else if (closing === "a") {
             const anchor = anchors.pop();
             if (anchor && nested.has(anchor)) anchors.pop();
@@ -96,13 +101,21 @@ function scanRawHtmlAnchors(rawType: "raw" | "html") {
       } else if (rawType === "html" && node.type === "text" && (rawTextTag || anchors.length > 0)) {
         anchorAt.set(node, rawTextTag || anchors.includes(null) ? null : anchors.at(-1)!);
       }
-      // Like the linker, stay out of Markdown link labels: the browser closes raw anchors there.
-      if (rawType === "html" && (node.type === "link" || node.type === "linkReference")) return;
+      // Markdown links render as anchors: they close raw ones, including any opened in their label.
+      // The linker skips their labels.
+      const link =
+        node.type === "link" ||
+        node.type === "linkReference" ||
+        node.type === "footnoteReference" ||
+        node.tagName === "a";
+      if (link && !rawTextTag) closeAttributed();
+      if (link && rawType === "html") return;
       node.children?.forEach(visit);
+      if (link && !rawTextTag) closeAttributed();
     };
 
     visit(tree);
-    const bare = new Set(anchors.filter((anchor) => anchor !== null));
+    for (const anchor of anchors) if (anchor) bare.add(anchor);
     return {
       bare,
       insideAnchor: (node: MarkdownImageHastNode) =>
@@ -461,8 +474,7 @@ export function remarkAssistantInsights(this: Processor) {
           node.type === "code" ||
           node.type === "html" ||
           (node.type === "inlineCode" && node.position?.start.line !== node.position?.end.line);
-        if (code || node.type === "list" || node.type === "blockquote")
-          protectedRanges.push({ start, end, code });
+        if (code || node.type === "blockquote") protectedRanges.push({ start, end, code });
       }
       if ("children" in node) node.children.forEach(inspect);
     };
@@ -543,6 +555,8 @@ interface ImageSourceNode {
  * Collect the fallback and every theme variant so images are available to all viewers.
  */
 export function chatMarkdownImageSources(markdown: string): Array<string> {
+  // Every image starts as `![` or raw HTML; no plugin in this pipeline synthesizes one.
+  if (!markdown.includes("!") && !markdown.includes("<")) return [];
   const sources: Array<string> = [];
   const visit = (node: ImageSourceNode) => {
     if (node.type === "element" && node.tagName === "img") {

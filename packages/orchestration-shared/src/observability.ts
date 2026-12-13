@@ -1,8 +1,8 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/shared/src/observability.ts
-// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// at commit fc9d1b57cf517bac7375d82b9d6fffec1985aef0.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration-shared/LICENSE-T3CODE.
 
-// @effect-diagnostics-next-line nodeBuiltinImport:off - flushSync must write before the process exits.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- flushSync must write before the process exits.
 import * as NodeFS from "node:fs";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -56,7 +56,7 @@ export const processServiceInstanceId = (
   operatorAttributes: Readonly<Record<string, string>> = {},
 ): string => {
   if (operatorAttributes["service.instance.id"]) return operatorAttributes["service.instance.id"];
-  // @effect-diagnostics-next-line cryptoRandomUUID:off -- Resources are built synchronously, outside any Effect.
+  // oxlint-disable-next-line effecttsgo/crypto-random-uuid -- Resources are built synchronously, outside any Effect.
   generatedServiceInstanceId ??= crypto.randomUUID();
   return generatedServiceInstanceId;
 };

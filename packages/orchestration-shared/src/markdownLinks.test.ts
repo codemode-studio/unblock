@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/shared/src/markdownLinks.test.ts
-// at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
+// at commit fc9d1b57cf517bac7375d82b9d6fffec1985aef0.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration-shared/LICENSE-T3CODE.
 
 import { describe, expect, it } from "vite-plus/test";
@@ -132,6 +132,13 @@ describe("parseMarkdownFileLink", () => {
     expect(parseMarkdownFileLink("Résumé%20final.pdf")?.path).toBe("Résumé final.pdf");
     expect(parseMarkdownFileLink("資料.備份")?.path).toBe("資料.備份");
   });
+
+  it.each(["\u200C/home/user/reports/cases.zip", "%E2%80%8C/home/user/reports/cases.zip"])(
+    "ignores a stray zero-width prefix before an absolute path in %s",
+    (href) => {
+      expect(resolveMarkdownFileLinkTarget(href, "/repo")).toBe("/home/user/reports/cases.zip");
+    },
+  );
 
   it("reads line ranges and opens them at their first line", () => {
     expect(parseMarkdownFileLink("/repo/src/http.ts:42-64")).toEqual({

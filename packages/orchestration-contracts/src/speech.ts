@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/contracts/src/speech.ts
-// at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
+// at commit fc9d1b57cf517bac7375d82b9d6fffec1985aef0.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration-contracts/LICENSE-T3CODE.
 
 import * as Effect from "effect/Effect";
@@ -293,6 +293,13 @@ const SupportedSpeechStatus = Schema.Struct({
   supportsStreaming: Schema.Boolean,
   supportsBufferedStreaming: Schema.optionalKey(Schema.Boolean),
   supportsModelLinking: Schema.optionalKey(Schema.Boolean),
+  /**
+   * The live `SPEECH_STREAM_PATH` socket reads `audioEncoding: "pcm16"` and `partialText: false` in
+   * its start message. Uploads are separate: the environment's `voicePcm16` capability covers them.
+   */
+  supportsStreamPcm16: Schema.optionalKey(Schema.Boolean),
+  /** Preparing the selected model can share its load with a recording that starts meanwhile. */
+  supportsConcurrentPreparation: Schema.optionalKey(Schema.Boolean),
   supportsTranslation: Schema.Boolean,
   languages: Schema.optionalKey(Schema.Array(Schema.String)),
   supportsLanguageDetection: Schema.optionalKey(Schema.Boolean),
@@ -407,8 +414,20 @@ export const SPEECH_STREAM_PATH = "/ws/voice";
 const SPEECH_SAMPLE_RATE = 16_000;
 export const SPEECH_STREAM_MAX_CHUNK_BYTES = SPEECH_SAMPLE_RATE * 4;
 
+/** 16 kHz mono little-endian samples. Float32 is the default every server accepts. */
+export const SpeechAudioEncoding = Schema.Literals(["float32", "pcm16"]);
+export type SpeechAudioEncoding = typeof SpeechAudioEncoding.Type;
+
 export const SpeechStreamCommand = Schema.Union([
-  Schema.Struct({ type: Schema.Literal("start"), options: SpeechTranscriptionOptions }),
+  Schema.Struct({
+    type: Schema.Literal("start"),
+    options: SpeechTranscriptionOptions,
+    audioEncoding: SpeechAudioEncoding.pipe(
+      Schema.withDecodingDefault(Effect.succeed("float32" as const)),
+    ),
+    /** False acknowledges each chunk with `text: null`, for clients that show no live text. */
+    partialText: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  }),
   Schema.Struct({ type: Schema.Literal("finish") }),
 ]);
 

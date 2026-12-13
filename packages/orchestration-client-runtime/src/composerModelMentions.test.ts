@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/client-runtime/src/composerModelMentions.test.ts
-// at commit c3c0c17bf48d490379badcf65b8960048fc29136.
+// at commit fc9d1b57cf517bac7375d82b9d6fffec1985aef0.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration-client-runtime/LICENSE-T3CODE.
 
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -45,6 +45,18 @@ describe("rankComposerModelMentions", () => {
 
   it("finds a model under every provider that serves it", () => {
     expect(rank("gpt").toSorted()).toEqual(["opencode:traex-gpt", "traex:gpt"]);
+  });
+
+  it("finds a model by its provider-qualified slug even when the display name omits it", () => {
+    const candidate = {
+      name: "Kimi K2.5",
+      slug: "moonshotai/kimi-k2.5",
+      driverKind: "pi",
+      providerDisplayName: "Pi",
+    };
+    expect(rankComposerModelMentions([candidate], candidate.slug, (model) => model)).toEqual([
+      candidate,
+    ]);
   });
 
   it("matches accents by meaning, not encoding, and keeps marks inside words", () => {

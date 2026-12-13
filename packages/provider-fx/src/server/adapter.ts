@@ -1,11 +1,11 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/provider-fx/src/server/adapter.ts
-// at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
+// at commit fc9d1b57cf517bac7375d82b9d6fffec1985aef0.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/provider-fx/LICENSE-T3CODE.
 
 import * as HostProcess from "@unblock/orchestration-shared/HostProcess";
 import { resolveSelfInvocation, type SelfInvocation } from "@unblock/orchestration-shared/nodeRuntime";
 import { type OrchestrationV2ProviderCapabilities } from "@unblock/orchestration-contracts";
-import { FxSettings } from "../settings.ts";
+import type { FxSettings } from "../settings.ts";
 import type * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";
@@ -52,8 +52,6 @@ import {
 import type { AcpToolCallState } from "@unblock/provider-acp/server/runtimeModel";
 
 export { FX_DRIVER_KIND } from "./acpSupport.ts";
-
-const DEFAULT_FX_SETTINGS = Schema.decodeSync(FxSettings)({});
 
 export const FxProviderCapabilitiesV2 = {
   ...AcpProviderCapabilitiesV2,
@@ -277,9 +275,6 @@ export type FxAdapterV2DriverEnv =
 export const makeFxAdapterV2Driver = (
   defaultChoice: (cwd: string) => Effect.Effect<FxModelChoice | undefined>,
 ): ProviderAdapterDriver<FxSettings, FxAdapterV2DriverEnv> => ({
-  driverKind: FX_DRIVER_KIND,
-  configSchema: FxSettings,
-  defaultConfig: (): FxSettings => DEFAULT_FX_SETTINGS,
   create: Effect.fn("FxAdapterV2Driver.create")(
     function* (input: ProviderAdapterDriverCreateInput<FxSettings>) {
       const hostEnvironment = yield* HostProcess.Environment;

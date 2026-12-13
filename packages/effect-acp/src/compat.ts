@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/effect-acp/src/compat.ts
-// at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
+// at commit fc9d1b57cf517bac7375d82b9d6fffec1985aef0.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/effect-acp/LICENSE-T3CODE.
 
 import * as Schema from "effect/Schema";
@@ -301,6 +301,9 @@ type MessageUpdate = {
   readonly _meta?: Meta;
 };
 
+/** One entry of a `state_update` background snapshot: `terminal`, `tool_call`, `subagent`, or a future type. */
+export type BackgroundWork = { readonly type: string; readonly [key: string]: Schema.Json };
+
 export type SessionUpdate =
   | (MessageChunkUpdate & { readonly sessionUpdate: "user_message_chunk" })
   | (MessageChunkUpdate & { readonly sessionUpdate: "agent_message_chunk" })
@@ -319,6 +322,7 @@ export type SessionUpdate =
   | {
       readonly sessionUpdate: "state_update";
       readonly state: "running";
+      readonly background?: ReadonlyArray<BackgroundWork> | null;
       readonly _meta?: Meta;
     }
   | {
@@ -327,11 +331,13 @@ export type SessionUpdate =
       readonly stopReason?: StopReason | null;
       readonly usage?: Usage | null;
       readonly error?: V2.Error | null;
+      readonly background?: ReadonlyArray<BackgroundWork> | null;
       readonly _meta?: Meta;
     }
   | {
       readonly sessionUpdate: "state_update";
       readonly state: "requires_action";
+      readonly background?: ReadonlyArray<BackgroundWork> | null;
       readonly _meta?: Meta;
     }
   | Extract<V2.SessionUpdate, { readonly sessionUpdate: "terminal_update" }>

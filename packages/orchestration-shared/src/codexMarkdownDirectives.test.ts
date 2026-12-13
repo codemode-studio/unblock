@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/shared/src/codexMarkdownDirectives.test.ts
-// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// at commit fc9d1b57cf517bac7375d82b9d6fffec1985aef0.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration-shared/LICENSE-T3CODE.
 
 import { describe, expect, it } from "vite-plus/test";
@@ -105,6 +105,21 @@ describe("native Markdown adapters", () => {
         `- ${FOLLOW_UP}\n- :codex-followup[Review **document**]{prompt="Review it."}`,
       ),
     ).toBe("- Prepare print version\n- Review **document**");
+  });
+
+  it("renders citations where chat does with gfm, and as written in native footnote code", () => {
+    const citation = ':codex-file-citation{path="src/app.ts" line_range_start="12"}';
+    const link = "[app.ts](<src/app.ts#L12>)";
+    const gfm = (markdown: string) =>
+      renderCodexInlineDirectivesAsMarkdown(markdown, { gfm: true });
+    const footnote = `[^1]: Summary\n\n    Updated ${citation}.`;
+    expect(gfm(footnote)).toBe(`[^1]: Summary\n\n    Updated ${link}.`);
+    expect(renderCodexInlineDirectivesAsMarkdown(footnote)).toBe(footnote);
+    expect(gfm(`\uFEFF参考 https://example.com。${citation}`)).toBe(
+      `\uFEFF参考 https://example.com。${link}`,
+    );
+    const code = `[^1]: Summary\n\n        code ${citation}`;
+    expect(gfm(code)).toBe(code);
   });
 
   it("splits artifact cards from surrounding native Markdown", () => {

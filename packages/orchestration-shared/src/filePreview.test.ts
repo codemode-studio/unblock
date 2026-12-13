@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/shared/src/filePreview.test.ts
-// at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
+// at commit fc9d1b57cf517bac7375d82b9d6fffec1985aef0.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration-shared/LICENSE-T3CODE.
 
 import { describe, expect, it } from "vite-plus/test";
@@ -64,6 +64,15 @@ describe("workspace file previews", () => {
     expect(filePreviewKind({ name: `sample.${extension}`, mimeType: "application/zip" })).toBe(
       "archive",
     );
+  });
+  it("previews a .woff font that Chromium labels application/font-woff", () => {
+    expect(filePreviewKind({ name: "Inter.woff", mimeType: "application/font-woff" })).toBe("font");
+    expect(
+      filePreviewKind(
+        { name: "Inter.woff", mimeType: "application/font-woff" },
+        { richDocuments: false },
+      ),
+    ).toBe("unsupported");
   });
   it.each([
     [
@@ -138,14 +147,35 @@ describe("attachment preview classification", () => {
     ["Thread-0123456789abcdef.jsonl", "application/x-ndjson", "text"],
     ["build.bat", "application/x-bat", "text"],
     ["episode.srt", "application/x-subrip", "text"],
+    ["episode.srt", "", "text"],
     ["episode.sami", "application/x-sami", "text"],
     ["app.coffee", "application/vnd.coffeescript", "text"],
     ["renovate.json5", "application/json5", "text"],
     ["renovate.json5", "application/octet-stream", "text"],
+    ["schema.dtd", "application/xml-dtd", "text"],
+    ["chars.ent", "application/xml-external-parsed-entity", "text"],
+    ["unblock.desktop", "application/x-desktop", "text"],
+    ["api.raml", "application/raml+yaml", "text"],
     ["install.cmd", "", "text"],
+    [".gitignore", "application/octet-stream", "text"],
+    [".dockerignore", "application/octet-stream", "text"],
+    [".npmignore", "", "text"],
+    [".npmrc", "", "text"],
+    [".prettierrc", "application/octet-stream", "text"],
+    ["Containerfile", "", "text"],
+    ["Jenkinsfile", "application/octet-stream", "text"],
+    ["Procfile", "", "text"],
+    ["go.mod", "audio/x-mod", "text"],
+    ["go.sum", "", "text"],
+    ["tracker.mod", "audio/x-mod", "audio"],
+    ["Vagrantfile", "application/octet-stream", "text"],
+    ["LICENSE-MIT", "", "text"],
+    ["LICENCE", "", "text"],
+    ["COPYING", "application/octet-stream", "text"],
     ["App.tsx", "application/x-tiled-tsx", "text"],
     ["report.CSV", "application/vnd.ms-excel", "text"],
     ["report.xls", "application/vnd.ms-excel", "unsupported"],
+    ["report.csv", "application/csv", "text"],
     ["image.bmp", "application/octet-stream", "image"],
     ["recording.mp3", "", "audio"],
     ["archive.zip", "application/zip", "archive"],

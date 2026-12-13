@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/shared/src/markdownPipeline.test.ts
-// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// at commit fc9d1b57cf517bac7375d82b9d6fffec1985aef0.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration-shared/LICENSE-T3CODE.
 
 import { expect, it } from "vite-plus/test";
@@ -690,6 +690,13 @@ it.each([["default", CHAT_MARKDOWN_REMARK_PLUGINS]] as const)(
       "/tmp/b.ts",
     ]);
     expect(links("<a x>see <a> /tmp/a.ts")).toEqual([]);
+    expect(links('<a href="x">outer [inner](https://other.com) /Users/me/app.ts:42')).toEqual([
+      "https://other.com",
+      "/Users/me/app.ts:42",
+    ]);
+    expect(links('<a href="x">outer[^1] /Users/me/app.ts:42\n\n[^1]: note')).toEqual([
+      "/Users/me/app.ts:42",
+    ]);
     expect(links("Use <textarea><a></textarea> and /Users/me/app.ts:42")).toEqual([
       "/Users/me/app.ts:42",
     ]);

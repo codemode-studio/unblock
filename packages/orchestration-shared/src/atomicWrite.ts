@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/shared/src/atomicWrite.ts
-// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// at commit fc9d1b57cf517bac7375d82b9d6fffec1985aef0.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration-shared/LICENSE-T3CODE.
 
 import * as Effect from "effect/Effect";
@@ -31,11 +31,6 @@ const replacedMode = (fs: FileSystem.FileSystem, targetPath: string) =>
       () => Effect.succeed(0o600),
     ),
   );
-
-const isUnsupportedSync = (error: PlatformError.PlatformError) => {
-  const code = (error.reason.cause as NodeJS.ErrnoException | undefined)?.code;
-  return code === "EINVAL" || code === "ENOTSUP" || code === "ENOSYS";
-};
 
 /** Resolves symlink targets before renaming so writes preserve the link. Iterable contents stream in bounded batches. */
 export const writeFileStringAtomically = (input: {
@@ -92,15 +87,12 @@ export const writeFileStringAtomically = (input: {
       );
       if (platform !== "win32") {
         yield* fs.rename(tempPath, targetPath);
-        // Persists the rename. A directory without read access cannot be opened to sync, and
-        // replacing in one needs only write and search access, so that save stands.
+        // Persists the rename. The file has already been replaced, so a failure here must not
+        // report the write as failed: callers undo their other changes when a write fails.
         return yield* fs.open(targetDirectory, { flag: "r" }).pipe(
           Effect.flatMap((directory) => directory.sync),
           Effect.scoped,
-          Effect.catchIf(
-            (error) => error.reason._tag === "PermissionDenied" || isUnsupportedSync(error),
-            (error) => Effect.logWarning(error),
-          ),
+          Effect.catch((error) => Effect.logWarning(error)),
         );
       }
 
