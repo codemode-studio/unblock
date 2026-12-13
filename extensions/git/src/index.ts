@@ -29,6 +29,9 @@ import {
 import type { Caller } from "@unblock/contracts/caller";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import type * as FileSystem from "effect/FileSystem";
+import type * as Path from "effect/Path";
+import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as EffectStream from "effect/Stream";
@@ -232,10 +235,15 @@ export default Extension.make({
     );
     const { path: dataFolder } = yield* DataDirectory;
     const outer = yield* Effect.scope;
+    const platform = yield* Effect.context<
+      ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem | Path.Path
+    >();
     const git = yield* Effect.cached(
       Effect.gen(function* () {
         const Runtime = yield* Effect.promise(() => import("./runtime.ts"));
-        const services = yield* Runtime.make({ folder: dataFolder, fetchInterval });
+        const services = yield* Runtime.make({ folder: dataFolder, fetchInterval }).pipe(
+          Effect.provide(platform),
+        );
         const watches = yield* Watch.makeWatches(services.driver, (cwd) =>
           services.broadcaster.refreshLocalStatus(cwd).pipe(Effect.ignore),
         );

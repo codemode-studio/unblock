@@ -30,7 +30,10 @@ import {
 } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import type * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
+import type * as Path from "effect/Path";
+import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as PubSub from "effect/PubSub";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
@@ -334,10 +337,14 @@ export default Extension.make({
     const settings = yield* Setting.Settings;
     const scope = yield* Effect.scope;
     const { path: dataFolder } = yield* DataDirectory;
+    const platform = yield* Effect.context<
+      ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem | Path.Path
+    >();
     const services = yield* Effect.cached(
       Effect.promise(() => import("./runtime.ts")).pipe(
         Effect.flatMap((runtime) => runtime.make(dataFolder)),
         Effect.provideService(Scope.Scope, scope),
+        Effect.provide(platform),
         Effect.mapError(
           (error) =>
             new Command.Failure({

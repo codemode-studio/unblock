@@ -23,7 +23,6 @@ import type {
   ThreadTitleGenerationResult,
 } from "@unblock/provider-core/server/textGeneration";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Context from "effect/Context";
 import type * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -427,7 +426,7 @@ class LiveAdapters extends Context.Service<LiveAdapters, Effect.Success<typeof m
 ) {}
 
 export const layer = <E>(options: OrchestrationRuntimeOptions<E>) => {
-  const layerPlatform = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
+  const layerPlatform = NodeCrypto.layer;
   const layerConfig = ServerConfig.layer(options.cwd, options.baseDir);
   const layerDatabase = Layer.unwrap(
     Effect.gen(function* () {
