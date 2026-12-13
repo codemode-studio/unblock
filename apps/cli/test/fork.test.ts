@@ -503,8 +503,15 @@ describe("forks", () => {
           yield* checkpointed(linked.threadId, 1);
           const refused = yield* why(link.call("threads.fork", { threadId: local.threadId }));
           const fork = yield* link.call<Forked>("threads.fork", { threadId: linked.threadId });
+          const full = yield* linkAs(listen.url ?? "", "bot-box", "full-access");
+          const fullRefused = yield* why(full.call("threads.fork", { threadId: local.threadId }));
+          yield* invoke("settings.set", { id: "threads.linkFolders", value: [] });
+          const unlisted = yield* why(link.call("threads.fork", { threadId: linked.threadId }));
+          yield* invoke("settings.set", { id: "threads.linkFolders", value: [repos()] });
           return {
             refused,
+            fullRefused,
+            unlisted,
             forkOrigin: (yield* originOf(fork.threadId)) === (yield* originOf(linked.threadId)),
             linkedOrigin: (yield* originOf(linked.threadId)) !== null,
           };
@@ -513,6 +520,8 @@ describe("forks", () => {
 
       expect(result).toEqual({
         refused: expect.stringContaining("wasn't started through fsearch's link"),
+        fullRefused: expect.stringContaining("wasn't started through bot-box's link"),
+        unlisted: expect.stringContaining("doesn't let linked machines start work in"),
         forkOrigin: true,
         linkedOrigin: true,
       });

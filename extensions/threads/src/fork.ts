@@ -1,4 +1,4 @@
-import type { Caller } from "@unblock/contracts/caller";
+import { type Caller, fenced } from "@unblock/contracts/caller";
 import {
   CommandId,
   isDelegatedAppThread,
@@ -141,9 +141,12 @@ export const register = Effect.fnUntraced(function* (drive: Drive) {
           `Run ${run.id} of thread ${threadId} is ${run.status}; only a run that ended is forked.`,
         );
       }
-      const folder = yield* workspaces
+      const projectFolder = yield* workspaces
         .agentFolder({ projectId: source.projectId, worktreePath: null })
         .pipe(Effect.mapError(explain));
+      const folder = fenced(caller)
+        ? yield* drive.linkRepository(projectFolder)
+        : projectFolder;
       const checkpoint = checkpoints.find(
         (each) => each.id === run.checkpointId && each.status === "ready",
       );
