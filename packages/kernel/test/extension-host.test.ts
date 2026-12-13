@@ -33,6 +33,8 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 
+import { withShortFolder } from "../../../apps/cli/test/short-folder.ts";
+
 import {
   Commands,
   Credentials,
@@ -760,45 +762,47 @@ describe("ExtensionHost", () => {
   it("lets a client narrow its transport's caller but never widen it or take another name", async () => {
     setup();
     write(space(), "echo", "caller");
-    const socket = NodePath.join(home, "kernel.sock");
     const transport: Caller = { who: "bot", level: "auto", thread: "t1" };
-    const served = Rpc.layer.pipe(
-      Layer.provide(Layer.succeed(Rpc.TransportCaller, transport)),
-      Layer.provide(
-        Layer.succeed(MachineIdentity.MachineIdentity, {
-          id: Schema.decodeSync(MachineId)(`ed25519:${"A".repeat(43)}`),
-        }),
-      ),
-      Layer.provide(
-        Layer.succeed(KernelProcess.KernelProcess, {
-          info: Effect.succeed({ version: "0.0.0", pid: 1, startedAt: 0 }),
-          stop: Effect.void,
-        }),
-      ),
-      Layer.provide(RpcServer.layerProtocolSocketServer),
-      Layer.provide(serialization),
-      Layer.provide(NodeSocketServer.layer({ path: socket })),
-    );
-    const connection = RpcClient.layerProtocolSocket().pipe(
-      Layer.provide(serialization),
-      Layer.provide(NodeSocket.layerNet({ path: socket })),
-    );
+    const result = await withShortFolder((folder) => {
+      const socket = NodePath.join(folder, "kernel.sock");
+      const served = Rpc.layer.pipe(
+        Layer.provide(Layer.succeed(Rpc.TransportCaller, transport)),
+        Layer.provide(
+          Layer.succeed(MachineIdentity.MachineIdentity, {
+            id: Schema.decodeSync(MachineId)(`ed25519:${"A".repeat(43)}`),
+          }),
+        ),
+        Layer.provide(
+          Layer.succeed(KernelProcess.KernelProcess, {
+            info: Effect.succeed({ version: "0.0.0", pid: 1, startedAt: 0 }),
+            stop: Effect.void,
+          }),
+        ),
+        Layer.provide(RpcServer.layerProtocolSocketServer),
+        Layer.provide(serialization),
+        Layer.provide(NodeSocketServer.layer({ path: socket })),
+      );
+      const connection = RpcClient.layerProtocolSocket().pipe(
+        Layer.provide(serialization),
+        Layer.provide(NodeSocket.layerNet({ path: socket })),
+      );
 
-    const result = await run(
-      Effect.gen(function* () {
-        const client = yield* RpcClient.make(KernelRpcs);
-        const as = (caller?: Caller) =>
-          Effect.map(
-            client["command.invoke"]({ id: "echo.say", input: {}, ...(caller && { caller }) }),
-            (output) => JSON.parse(String(output)) as unknown,
-          );
-        return {
-          unnamed: yield* as(),
-          wider: yield* as({ who: "person", level: "full-access", thread: "t2" }),
-          narrower: yield* as({ who: "person", level: "read-only" }),
-        };
-      }).pipe(Effect.provide(connection), Effect.provide(served)),
-    );
+      return run(
+        Effect.gen(function* () {
+          const client = yield* RpcClient.make(KernelRpcs);
+          const as = (caller?: Caller) =>
+            Effect.map(
+              client["command.invoke"]({ id: "echo.say", input: {}, ...(caller && { caller }) }),
+              (output) => JSON.parse(String(output)) as unknown,
+            );
+          return {
+            unnamed: yield* as(),
+            wider: yield* as({ who: "person", level: "full-access", thread: "t2" }),
+            narrower: yield* as({ who: "person", level: "read-only" }),
+          };
+        }).pipe(Effect.provide(connection), Effect.provide(served)),
+      );
+    });
 
     expect(result).toEqual({
       unnamed: transport,
