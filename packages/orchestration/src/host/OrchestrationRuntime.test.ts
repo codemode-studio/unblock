@@ -41,6 +41,7 @@ import { threadStreamEventItem } from "../orchestration-v2/WireProjection.ts";
 import * as AssistantTextHub from "./assistant-text-hub.ts";
 import * as OrchestrationRuntime from "./OrchestrationRuntime.ts";
 import * as ScriptedProvider from "./testing/scripted-provider.ts";
+import * as TextWriter from "./text-writer.ts";
 import { unservedMcp } from "./testing/unserved-mcp.ts";
 import * as ThreadWorkspaces from "./thread-workspaces.ts";
 
@@ -973,11 +974,12 @@ const writing = (
       Schema.decodeUnknownEffect(request.outputSchema)({ title }).pipe(Effect.orDie),
     ),
   );
+  const written = TextWriter.withDefaultModel(writer, modelSelection);
   return {
-    ...writer,
+    ...written,
     generateThreadTitle: (input) => {
       given.push(input.modelSelection);
-      return writer.generateThreadTitle({ ...input, modelSelection });
+      return written.generateThreadTitle(input);
     },
   };
 };
@@ -1014,28 +1016,31 @@ it.effect.each([
     own: undefined,
     helper: "Helper title",
   },
-])("a new thread is titled from its seed, then by the agent: $case", ({ own, helper }) => {
-  const given: Array<ModelSelection | undefined> = [];
-  return withRuntime(
-    (_provider, thread) =>
-      Effect.gen(function* () {
-        yield* sendFirstMessage("Name the files in this folder", "Name the files in this folder");
-        const seeded = yield* thread.until(
-          "thread.metadata-updated",
-          (event) => event.payload.titleRegeneration != null,
-        );
-        assert.strictEqual(seeded.payload.title, "Name the files in this folder");
-        const generated = yield* titleSettles(thread);
-        assert.strictEqual(generated.payload.title, own ?? helper);
-        assert.deepStrictEqual(given, [own === undefined ? undefined : modelSelection]);
-      }),
-    {
-      title: "New thread",
-      ...(own === undefined ? {} : { writer: titled(own, given) }),
-      helperWriter: titled(helper, given),
-    },
-  );
-});
+])(
+  "a new thread is titled from its seed, then by the agent on a model it picks: $case",
+  ({ own, helper }) => {
+    const given: Array<ModelSelection | undefined> = [];
+    return withRuntime(
+      (_provider, thread) =>
+        Effect.gen(function* () {
+          yield* sendFirstMessage("Name the files in this folder", "Name the files in this folder");
+          const seeded = yield* thread.until(
+            "thread.metadata-updated",
+            (event) => event.payload.titleRegeneration != null,
+          );
+          assert.strictEqual(seeded.payload.title, "Name the files in this folder");
+          const generated = yield* titleSettles(thread);
+          assert.strictEqual(generated.payload.title, own ?? helper);
+          assert.deepStrictEqual(given, [undefined]);
+        }),
+      {
+        title: "New thread",
+        ...(own === undefined ? {} : { writer: titled(own, given) }),
+        helperWriter: titled(helper, given),
+      },
+    );
+  },
+);
 
 it.effect("with no agent that writes, regenerating a title fails and keeps it", () =>
   withRuntime(

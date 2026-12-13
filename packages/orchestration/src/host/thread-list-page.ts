@@ -45,6 +45,10 @@ export const listThreadPage = Effect.fn("listThreadPage")(function* (input: {
   readonly issue?: ThreadIssueKey;
   /** Only threads this pull request is linked to. */
   readonly pullRequest?: ThreadPullRequestKey;
+  /** Only the threads in the group with this id. */
+  readonly group?: string;
+  /** Only threads with this tag, spelled exactly. */
+  readonly tag?: string;
 }) {
   const sql = yield* SqlClient.SqlClient;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -102,13 +106,26 @@ export const listThreadPage = Effect.fn("listThreadPage")(function* (input: {
             AND lower(json_extract(link.value, '$.host')) = ${input.pullRequest.host.trim().toLowerCase()}
             AND lower(json_extract(link.value, '$.repository')) = ${input.pullRequest.repository.trim().toLowerCase()}
         )`;
+  const grouped =
+    input.group === undefined
+      ? sql``
+      : sql` AND ${sql.literal(field("$.group.id"))} = ${input.group}`;
+  const tagged =
+    input.tag === undefined
+      ? sql``
+      : sql` AND EXISTS (
+          SELECT 1 FROM json_each(
+            CASE WHEN json_valid(t.payload_json) THEN t.payload_json END, '$.tags'
+          ) tag
+          WHERE tag.value = ${input.tag}
+        )`;
   const listed = sql`t.deleted_at IS NULL AND t.archived_at IS NULL${
     input.settled === undefined
       ? sql``
       : input.settled
         ? sql` AND (${settledOverride} IS 'settled' OR ${settledAt} IS NOT NULL)`
         : sql` AND ${settledOverride} IS NOT 'settled' AND ${settledAt} IS NULL`
-  }${owned}${waiting}${forks}${linked}${pullRequest}`;
+  }${owned}${waiting}${forks}${linked}${pullRequest}${grouped}${tagged}`;
   const rows = yield* sql<{ readonly thread_id: string }>`
     SELECT t.thread_id FROM orchestration_v2_projection_threads t
     WHERE ${listed}${

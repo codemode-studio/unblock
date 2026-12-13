@@ -48,3 +48,56 @@ export const lastSessionEnvironment = () => {
   const file = NodePath.join(folder, "session-env");
   return NodeFS.existsSync(file) ? NodeFS.readFileSync(file, "utf8") : undefined;
 };
+
+/** The prompt the last `claude -p` read on its standard input. */
+export const lastPrompt = () => printed("prompt");
+
+/** What every later `claude -p` prints as its structured output, or the default title again with undefined. */
+export const replyFromClaude = (output: unknown) => {
+  const file = NodePath.join(folder, "print-reply");
+  if (output === undefined) NodeFS.rmSync(file, { force: true });
+  else NodeFS.writeFileSync(file, JSON.stringify({ structured_output: output }));
+};
+
+/** Makes every later `claude -p` fail with `message` on its standard error, or answer again with undefined. */
+export const failClaudePrints = (message: string | undefined) => {
+  const file = NodePath.join(folder, "print-fail");
+  if (message === undefined) NodeFS.rmSync(file, { force: true });
+  else NodeFS.writeFileSync(file, `${message}\n`);
+};
+
+const unhold = (fifo: string) => {
+  const unheld = NodeFS.openSync(fifo, "r+");
+  NodeFS.writeSync(unheld, "go\n");
+  NodeFS.closeSync(unheld);
+  NodeFS.rmSync(fifo, { force: true });
+};
+
+/**
+ * Holds the next `claude -p` once it has read its prompt, as a model that never answers does, and
+ * with `child` has it start a program of its own that waits too. `pid` is the held program's once
+ * it starts, and `ended` settles once it and every program it started have exited, which close
+ * the pipe they hold open.
+ */
+export const holdClaudePrint = ({ child = false } = {}) => {
+  const started = NodePath.join(folder, "print-started");
+  const hold = NodePath.join(folder, "print-hold");
+  const childHold = NodePath.join(folder, "print-child-hold");
+  NodeChildProcess.execFileSync("mkfifo", [started, hold, ...(child ? [childHold] : [])]);
+  let text = "";
+  const stream = NodeFS.createReadStream(started, { encoding: "utf8" });
+  const pid = new Promise<number>((resolve) =>
+    stream.on("data", (chunk) => {
+      text += chunk;
+      if (text.includes("\n")) resolve(Number(text.trim().split("\n")[0]));
+    }),
+  );
+  const ended = new Promise<void>((resolve) => stream.on("close", () => resolve()));
+  const release = () => {
+    unhold(hold);
+    if (child) unhold(childHold);
+    NodeFS.closeSync(NodeFS.openSync(started, "r+"));
+    NodeFS.rmSync(started, { force: true });
+  };
+  return { pid, ended, release };
+};

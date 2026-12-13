@@ -3,7 +3,6 @@
 
 import {
   type EnvironmentId,
-  type ModelSelection,
   type ProviderDriverKind,
   type ProviderInstanceId,
   type RuntimeMode,
@@ -17,11 +16,6 @@ import * as ProviderContinuationRequests from "@unblock/provider-core/server/Pro
 import * as McpProviderSessions from "@unblock/provider-core/server/McpProviderSessions";
 import type * as ProviderAdapter from "@unblock/provider-core/server/ProviderAdapter";
 import * as ProviderEventLoggers from "@unblock/provider-core/server/ProviderEventLoggers";
-import type {
-  ProviderTextGeneration,
-  ThreadTitleGenerationInput,
-  ThreadTitleGenerationResult,
-} from "@unblock/provider-core/server/textGeneration";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Context from "effect/Context";
 import type * as SecureRandom from "effect/crypto/SecureRandom";
@@ -106,6 +100,7 @@ import * as TerminalManager from "../terminal/Manager.ts";
 import * as AttachmentCleanup from "./attachment-cleanup.ts";
 import * as AssistantTextHub from "./assistant-text-hub.ts";
 import * as RepositoryClones from "./repository-clones.ts";
+import type { TextWriter } from "./text-writer.ts";
 import * as ThreadWorkspaces from "./thread-workspaces.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
@@ -134,16 +129,13 @@ type Adapter = ProviderAdapter.ProviderAdapterV2["Service"];
 type SessionRuntime = ProviderAdapter.ProviderAdapterV2SessionRuntime;
 type RuntimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy;
 
-export type TitleInput = Omit<ThreadTitleGenerationInput, "modelSelection"> & {
-  readonly modelSelection?: ModelSelection | undefined;
-};
+export type { TextWriter, TitleInput } from "./text-writer.ts";
 
-/** How an agent writes short text. A writer given no modelSelection chooses its own model. */
-export type TextWriter = Omit<ProviderTextGeneration, "generateThreadTitle"> & {
-  readonly generateThreadTitle: (
-    input: TitleInput,
-  ) => Effect.Effect<ThreadTitleGenerationResult, TextGenerationError>;
-};
+/** The writers of the agents offered now, by their instance id, in the order they were offered. */
+export class Writers extends Context.Service<
+  Writers,
+  { readonly get: (instanceId: ProviderInstanceId) => TextWriter | undefined }
+>()("un/orchestration/host/Writers") {}
 
 /** The adapters threads can run, which a host may add to and take from while the runtime runs. */
 export class Adapters extends Context.Service<
@@ -233,7 +225,7 @@ const makeAdapters = Effect.sync(() => {
                 detail: "No available agent can write a title.",
               }),
             )
-          : writer.generateThreadTitle(own === undefined ? withoutModel : input).pipe(
+          : writer.generateThreadTitle(withoutModel).pipe(
               Effect.timeoutOrElse({
                 duration: TEXT_GENERATION_TIMEOUT,
                 orElse: () =>
@@ -280,7 +272,8 @@ const makeAdapters = Effect.sync(() => {
     },
   });
   const supportedRuntimeModes = (instanceId: ProviderInstanceId) => modes.get(instanceId);
-  return { adapters, registry, hostSettings, supportedRuntimeModes, textGeneration };
+  const written = Writers.of({ get: (instanceId) => writers.get(instanceId) });
+  return { adapters, registry, hostSettings, supportedRuntimeModes, textGeneration, written };
 });
 
 /**
@@ -473,6 +466,10 @@ export const layer = <E>(options: OrchestrationRuntimeOptions<E>) => {
   const layerTextGeneration = Layer.effect(
     TextGeneration.TextGeneration,
     Effect.map(LiveAdapters, ({ textGeneration }) => textGeneration),
+  ).pipe(Layer.provide(layerLiveAdapters));
+  const layerWriters = Layer.effect(
+    Writers,
+    Effect.map(LiveAdapters, ({ written }) => written),
   ).pipe(Layer.provide(layerLiveAdapters));
   const layerSettings = Layer.effect(
     ServerSettings.ServerSettingsService,
@@ -819,6 +816,7 @@ export const layer = <E>(options: OrchestrationRuntimeOptions<E>) => {
   );
   const layerServices = Layer.mergeAll(
     AssistantTextHub.layer,
+    layerWriters,
     layerThreadWorkspaces,
     layerHandoff,
     RepositoryClones.layer.pipe(

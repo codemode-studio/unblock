@@ -35,6 +35,7 @@ interface Measured {
 
 const FLEET = { settled: 40, active: 8 };
 const MAX_THREAD_ISSUES = 20;
+const MAX_THREAD_TAGS = 8;
 const SIDEBAR_SNAPSHOT_ROWS = FLEET.active + 25;
 const BIG_TOOL_OUTPUT_BYTES = 200 * 1024;
 const LONG_THREAD_TURNS = [30, 60] as const;
@@ -43,6 +44,7 @@ const CEILINGS = {
   "sidebar cold": { bytes: 21_500 },
   "sidebar one change": { bytes: 530 },
   "sidebar one change, a thread at its issue cap": { bytes: 4_900 },
+  "sidebar one change, a grouped thread at its tag cap": { bytes: 1_300 },
   "sidebar, nothing changed": { bytes: 19, rows: 0 },
   "thread during a plain turn": { items: 25, bytes: 32_050 },
   "thread during a 200-delta turn": { items: 26, bytes: 35_850 },
@@ -56,12 +58,12 @@ const CEILINGS = {
   "threads.history page": { bytes: 145_200 },
   "big tool output in the lists": { bytes: 0 },
   "big tool output on the thread": { items: 24, bytes: 31_150 },
-  "agent's MCP tools": { bytes: 72_250, tools: 124 },
+  "agent's MCP tools": { bytes: 73_000, tools: 125 },
   "agent's short MCP tools": { bytes: 8_935, tools: 7 },
   "agent's tool search page": { bytes: 8_060, tools: 8 },
   "kernel.hello": { bytes: 184 },
-  "command.list": { bytes: 51_550 },
-  "command.list with input schemas": { bytes: 106_800 },
+  "command.list": { bytes: 53_600 },
+  "command.list with input schemas": { bytes: 111_000 },
   "threads.search of a common word": { bytes: 8_750 },
   "threads.queue of long messages": { bytes: 45_000 },
   "threads.queue of one long message": { bytes: 16_500 },
@@ -161,6 +163,7 @@ const Row = Schema.Struct({
   threadId: Schema.String,
   title: Schema.String,
   working: Schema.Boolean,
+  tags: Schema.optional(Schema.Array(Schema.String)),
 });
 const Item = Schema.Struct({
   kind: Schema.String,
@@ -431,6 +434,20 @@ describe("what the kernel sends stays within its budget", () => {
           const resume = yield* resumed.until(
             (item) => item.kind === "resumed" || isSnapshot(item),
           );
+          const grouped = threadIds.at(-3);
+          yield* invokeRaw("threads.group", { threadId: grouped, group: { name: "g".repeat(80) } });
+          for (let n = 1; n <= MAX_THREAD_TAGS; n++) {
+            yield* invokeRaw("threads.tag", {
+              threadId: grouped,
+              tag: `${n}`.padEnd(64, "t"),
+              tagged: true,
+            });
+          }
+          yield* sidebar.until(({ row }) => row?.tags?.length === MAX_THREAD_TAGS);
+          yield* invokeRaw("threads.rename", { threadId: grouped, title: "Fleet thread grouped" });
+          const groupedChange = yield* sidebar.until(
+            ({ row }) => row?.title === "Fleet thread grouped",
+          );
           return {
             rows: snapshot?.item.rows?.length,
             change: change.map(({ item }) => item.kind),
@@ -438,6 +455,10 @@ describe("what the kernel sends stays within its budget", () => {
               ...violations("sidebar cold", { bytes: snapshot?.bytes ?? 0 }),
               ...violations("sidebar one change", total(change)),
               ...violations("sidebar one change, a thread at its issue cap", total(capped)),
+              ...violations(
+                "sidebar one change, a grouped thread at its tag cap",
+                total(groupedChange),
+              ),
               ...violations("sidebar, nothing changed", {
                 bytes: total(resume).bytes,
                 rows: resume.reduce(

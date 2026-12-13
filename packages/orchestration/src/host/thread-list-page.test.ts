@@ -16,6 +16,7 @@ import * as Tracer from "effect/Tracer";
 
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ThreadGroups from "./thread-groups.ts";
 import { listThreadPage, type ThreadListPosition } from "./thread-list-page.ts";
 
 const layer = ProjectionStore.layer.pipe(
@@ -170,6 +171,11 @@ const planOf = (statement: string) =>
       .join("\n");
   });
 
+const pageIds = (filter: { group?: string; tag?: string }) =>
+  listThreadPage({ settled: false, after: undefined, limit: 10, ...filter }).pipe(
+    Effect.map((page) => page.threads.map((shell): string => shell.id)),
+  );
+
 it.layer(layer)("threads.list's pages", (test) => {
   test.effect(
     "equal the pages of every active thread decoded, sorted and cut, for fleets with ties, settled, archived and deleted threads",
@@ -233,6 +239,94 @@ it.layer(layer)("threads.list's pages", (test) => {
         ["thread:linked"],
       );
     }),
+  );
+
+  test.effect(
+    "leave a thread that moved to another machine out of its group's members and of the groups counted",
+    () =>
+      Effect.gen(function* () {
+        const store = yield* ProjectionStore.ProjectionStoreV2;
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`DELETE FROM orchestration_v2_projection_threads`;
+        for (const id of ["thread:stays", "thread:moved", "thread:moved-alone"]) {
+          yield* create(store, {
+            id: ThreadId.make(id),
+            updatedAt: 1,
+            settledOverride: null,
+            settledAt: null,
+            archived: false,
+            deleted: false,
+          });
+        }
+        yield* sql`UPDATE orchestration_v2_projection_threads
+          SET payload_json = json_set(payload_json, '$.group', json('{"id":"g1","name":"Search"}'))
+          WHERE thread_id IN ('thread:stays', 'thread:moved')`;
+        yield* sql`UPDATE orchestration_v2_projection_threads
+          SET payload_json = json_set(payload_json, '$.group', json('{"id":"g2","name":"Gone"}'))
+          WHERE thread_id = 'thread:moved-alone'`;
+        yield* sql`UPDATE orchestration_v2_projection_threads
+          SET payload_json = json_set(payload_json, '$.handoff', json('{"state":"departed"}'))
+          WHERE thread_id IN ('thread:moved', 'thread:moved-alone')`;
+        const found = {
+          g1: (yield* ThreadGroups.members("g1")).map((member): string => member.threadId),
+          g2: (yield* ThreadGroups.members("g2")).map((member): string => member.threadId),
+          groups: yield* ThreadGroups.count,
+        };
+        yield* sql`DELETE FROM orchestration_v2_projection_threads`;
+        assert.deepStrictEqual(found, { g1: ["thread:stays"], g2: [], groups: 1 });
+      }),
+  );
+
+  test.effect(
+    "find a group's and a tag's threads past a thread whose stored payload is not JSON, from the default page's index",
+    () =>
+      Effect.gen(function* () {
+        const store = yield* ProjectionStore.ProjectionStoreV2;
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`DELETE FROM orchestration_v2_projection_threads`;
+        for (const id of ["thread:grouped", "thread:tagged", "thread:broken"]) {
+          yield* create(store, {
+            id: ThreadId.make(id),
+            updatedAt: 1,
+            settledOverride: null,
+            settledAt: null,
+            archived: false,
+            deleted: false,
+          });
+        }
+        yield* sql`UPDATE orchestration_v2_projection_threads
+          SET payload_json = json_set(payload_json, '$.group', json('{"id":"g1","name":"Search"}'))
+          WHERE thread_id = 'thread:grouped'`;
+        yield* sql`UPDATE orchestration_v2_projection_threads
+          SET payload_json = json_set(payload_json, '$.tags', json('["nightly","Nightly"]'))
+          WHERE thread_id = 'thread:tagged'`;
+        yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json = '{'
+          WHERE thread_id = 'thread:broken'`;
+        const found = {
+          group: yield* pageIds({ group: "g1" }),
+          tag: yield* pageIds({ tag: "nightly" }),
+          otherCase: yield* pageIds({ tag: "NIGHTLY" }),
+        };
+        const statements = (yield* statementsOf(
+          Effect.all([pageIds({ group: "g1" }), pageIds({ tag: "nightly" })]),
+        )).filter(
+          (statement) =>
+            statement.includes("AS total") ||
+            statement.includes("ORDER BY t.updated_at DESC, t.thread_id DESC"),
+        );
+        yield* sql`DELETE FROM orchestration_v2_projection_threads`;
+        assert.deepStrictEqual(found, {
+          group: ["thread:grouped"],
+          tag: ["thread:tagged"],
+          otherCase: [],
+        });
+        assert.lengthOf(statements, 4);
+        for (const statement of statements) {
+          const plan = yield* planOf(statement);
+          assert.isTrue(plan.includes("unblock_projection_threads_listed_idx"), plan);
+          assert.isFalse(plan.includes("TEMP B-TREE"), plan);
+        }
+      }),
   );
 
   test.effect(

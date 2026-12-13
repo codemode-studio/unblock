@@ -48,6 +48,7 @@ import * as Clone from "./clone.ts";
 import * as Composer from "./composer.ts";
 import * as GitFolders from "./git-folders.ts";
 import * as Handoff from "./handoff.ts";
+import * as Groups from "./groups.ts";
 import * as IssueLinks from "./issue-links.ts";
 import * as PullRequestLinks from "./pull-request-links.ts";
 import * as Lifecycle from "./lifecycle.ts";
@@ -63,6 +64,7 @@ import * as Sidebar from "./sidebar.ts";
 import * as Storage from "./storage.ts";
 import * as ThreadStream from "./thread-stream.ts";
 import { agentCaller, register as offerWorkspaces } from "./workspace-offer.ts";
+import * as Writing from "./writing.ts";
 
 const ResponseStreaming = Setting.make("threads.responseStreaming", {
   title: "How an agent's answer streams in",
@@ -320,6 +322,7 @@ export default Extension.make({
     yield* Setting.declare(SettleOnMerge);
     yield* Setting.declare(LinkFolders);
     yield* Setting.declare(CloneFolder);
+    yield* Setting.declare(Writing.WriterSetting);
     const settings = yield* Setting.Settings;
     const registry = yield* Registry;
     const { path: folder } = yield* DataDirectory;
@@ -346,6 +349,7 @@ export default Extension.make({
           ...chosen,
           sidebarAutoSettleAfterDays: autoSettleAfterDays === 0 ? null : autoSettleAfterDays,
           sidebarAutoSettleOnMerge: settleOnMerge,
+          threadGroupsEnabled: true,
         })),
         Effect.provideService(Setting.Settings, settings),
         Effect.mapError(
@@ -389,6 +393,7 @@ export default Extension.make({
     );
     yield* Lifecycle.register(drive);
     yield* IssueLinks.register(drive).pipe(Effect.provideContext(services));
+    yield* Groups.register(drive).pipe(Effect.provideContext(services));
     yield* PullRequestLinks.register(drive).pipe(Effect.provideContext(services));
     yield* Attachments.register.pipe(Effect.provideContext(services));
     yield* Composer.register(drive, agents.list).pipe(Effect.provideContext(services));
@@ -417,6 +422,7 @@ export default Extension.make({
       ),
     }).pipe(Effect.provideContext(services));
     yield* Storage.register.pipe(Effect.provideContext(services));
+    yield* Writing.register(agents.list, folder).pipe(Effect.provideContext(services));
     yield* ShellStream.register.pipe(Effect.provideContext(services));
     yield* Stream.handle(Shell, (input, { after }) => ShellStream.subscribe(input, after)).pipe(
       Effect.provideContext(services),

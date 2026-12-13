@@ -1,5 +1,9 @@
 #!/bin/sh
 state="${FAKE_CLAUDE_STATE:-}"
+if [ -n "$state" ] && [ "$1" = "-p" ] && [ -p "$state/print-started" ]; then
+  exec 9> "$state/print-started"
+  echo $$ >&9
+fi
 if [ -n "$state" ] && [ -p "$state/held" ]; then read _ < "$state/held"; fi
 if [ -n "$state" ] && [ -f "$state/broken" ]; then echo "claude is broken" >&2; exit 1; fi
 case "$1" in
@@ -14,7 +18,14 @@ case "$1" in
     else
       cat > /dev/null
     fi
-    echo '{"structured_output": {"title": "Fake Claude title"}}'
+    if [ -n "$state" ] && [ -p "$state/print-child-hold" ]; then (read _ < "$state/print-child-hold") & fi
+    if [ -n "$state" ] && [ -p "$state/print-hold" ]; then read _ < "$state/print-hold"; fi
+    if [ -n "$state" ] && [ -f "$state/print-fail" ]; then cat "$state/print-fail" >&2; exit 1; fi
+    if [ -n "$state" ] && [ -f "$state/print-reply" ]; then
+      cat "$state/print-reply"
+    else
+      echo '{"structured_output": {"title": "Fake Claude title"}}'
+    fi
     ;;
   *)
     if [ -n "$state" ]; then env > "$state/session-env"; fi

@@ -1808,6 +1808,60 @@ from the first:
   `threads.autoSettleAfterDays` idle days. Settling when its pull request
   merges or closes waits for code hosts, and running a project's settle
   script in its worktree waits until the fence covers it.
+- **Groups and tags** are upstream's, stored on the thread as its projection
+  keeps them (`group: { id, name }` and `tags`), with Thread groups, a Labs
+  beta upstream (`threadGroupsEnabled`), always on. A group is a label, not a
+  record: the threads that carry one id form it, across projects and
+  machines, a thread is in at most one, groups do not nest, and a group whose
+  last thread leaves is gone. People make groups; upstream also makes one by
+  itself when a thread is forked, so a fork joins its source's group, and a
+  source with none gets a new one named after it. Tasks and a run's steps
+  take no group, as they list under what started them. Tags are exact
+  strings, at most 64 characters. A group's name and a tag also hold a
+  visible character and no bidirectional control character, as views show
+  them. A thread that moved to another machine is in no group here.
+  `threads.group` puts a thread in a group,
+  by an id from `threads.list` (taking the group's name) or a new one by its
+  name alone, or takes it out; `threads.editGroup` renames or dissolves a
+  group across every thread in it, refused unless the caller may change each
+  one; `threads.tag` adds or removes a tag. `threads.group` and
+  `threads.editGroup` run one at a time, so a check and its writes are one
+  step, and a rename or dissolve that fails partway names the threads it left.
+  A thread holds at most 8 tags, a group at most 50 threads and Unblock at
+  most 100 groups, each refused before anything is stored. A fork joins its
+  source's group, or makes one for both, outside those caps, as upstream's
+  fork is never refused: each fork is one `threads.fork` that makes a thread
+  and its worktree, so a group grows past 50 or the groups past 100 only one
+  fork at a time. Each is `write`
+  and held as pin and rename are: at the thread's access mode, and from a
+  link only on threads it started. Only `threads.group` reaches agents, as
+  upstream's own thread-group tool alone does (its tool kit has no tag tool): a
+  thread's agent groups and ungroups only its own thread, as our agents act
+  only on their own threads where upstream's may organize any thread within
+  their access, and never moves it from one group to another without
+  ungrouping it first, upstream's rule that moving is the person's call, nor
+  into a group whose unsettled threads are all snoozed, which upstream's
+  orchestrator would snooze it with, so an agent never hides its own work.
+  `threads.pin` and `threads.reorder` take an `orderKey` of letters and
+  digits, as clients make them, so no key sorts inside a group's block.
+  Work from a link reaches the kernel as agents, so it too can only group.
+  `threads.list` filters by `group` (its id) and `tag` in SQL on the default
+  page's index, and its items and `threads.read` carry `group` and `tags`
+  when the thread has them. In the sidebar, a row carries `tags` only when it
+  has some and `group` as before; the kernel puts upstream's client order
+  into `orderKey`, so a client needs none of it: a pinned member keeps its
+  group's active threads in Pinned, a grouped thread never moves to Working,
+  and a group's rows list together in their own order, before every
+  ungrouped row in Active, Working and Snoozed and at their first member's
+  place in Pinned and Settled, ties going by thread id as upstream's sorters
+  break them. A row's `orderKey` depends on stored data alone, so a restart
+  gives the same keys: where upstream's client remembers when a group's first
+  thread returned before the group formed, the kernel places the group as a
+  client that never saw that return does. A view draws a group's heading above its first
+  row and counts the rows that follow with its id. Which groups are collapsed
+  stays the view's, as upstream keeps it in the client's local storage, and
+  so do upstream's hidden tags (`hideTaggedThreads`), a client setting.
+  Upstream's server has no saved searches or smart groups.
 - **Budgets** are T3 Code's: bounded snapshots and history pages, no raw tool
   output in snapshots, live command output on its own stream.
 
@@ -1906,6 +1960,46 @@ Instances belong to a space, so Personal and Work keep separate sign-ins.
 - **The composer's menus** are assembled, not hard-coded: `/` offers Unblock's
   commands, the agent's commands and its skills; `@` offers threads, machines,
   models, projects and files; `#` offers pull requests.
+- **Writing text for a person.** An agent whose descriptor on
+  `threads/provider` says `textGeneration` hands `threads` a writer
+  (`OrchestrationRuntime.TextWriter`, built beside its adapter and kept in the
+  runtime's `Writers`), which writes a thread's title, and, when the
+  descriptor also says `textFromCode`, a commit message, a pull request's
+  title and body and a branch name, with upstream's prompts
+  (`textGenerationOperations.fromRunner`). Only an agent whose writer runs no
+  command and reads no file declares `textFromCode`: Claude Code does (its
+  writer runs with `--tools ""`); Codex writes titles only, since its writer
+  runs `codex exec` read-only, which may still run commands that read any of
+  the user's files, and stays out until a run with no command execution can be
+  proven. The ACP agents cannot write yet (upstream writes only through Codex,
+  Claude, OpenCode and Antigravity, whose writers we have not ported). A title
+  comes from the thread's own agent when it can write and any agent otherwise,
+  always on the small model the writer picks itself. Everything else is
+  written only when a person asks for it, by `git.writeCommitMessage`,
+  `source-control.writePullRequest` and `threads.writeBranchName`. Each returns
+  text and changes nothing: `git.commit`, `source-control.create` and
+  `git.createBranch` take the text, after the person has read and edited it,
+  as upstream's flows do not (they write and commit or open in one call). The
+  `threads.writer` setting names the agent and optionally its model, Claude
+  Code by default; no other agent, a space extension's included, writes unless
+  the setting names it. A setting that names an agent that cannot write from
+  code, is off, not installed or signed out, or lacks the model is refused with
+  the agents that can. Every writer runs in one empty folder, `writer` in
+  `threads`' data folder, never in the repository or a thread's worktree, so
+  the agent's program loads none of a repository's own instructions or
+  settings; the prompt carries all it needs. At most four writers run at once
+  across the kernel; a fifth is refused. `timeoutSeconds` (default 120, at
+  most 170, under the 180 seconds after which upstream's writers stop
+  themselves) bounds reading the changes and the writing together; past it, or
+  when the caller leaves, the agent's program is stopped with its process
+  group. Empty output is a failure, not upstream's placeholder ("Update
+  project files"), and what is returned is cut to what the command that takes
+  it accepts: a commit message at 10,000 characters, a pull request's title at
+  256 and body at 65,536. Upstream's other generated texts, review guides and
+  transcript cleanup, are not reached by any command. `threads` contributes
+  the writer to `git/writer`, which `git` defines and refuses to use while
+  more than one extension contributes to it, naming them, and offers it as
+  `threads/writer`, which only `threads` can supply and `source-control` reads.
 - **Prompt suggestions are off** until a client shows them: the host turns
   off upstream's `promptSuggestionsEnabled`, which asks the agent to predict
   the next prompt after every completed turn and spends the user's tokens.
@@ -2017,6 +2111,17 @@ decode no thread. No `git` command
 or stream accepts a link below full access; a full-access link's agent reaches
 them as any full-access agent does, in listed folders.
 
+- **A commit message** comes from `git.writeCommitMessage`, which reads what
+  `git.commit` would commit (every change, or `files`, staged into a
+  temporary index as upstream's `prepareCommitContext` does, so files Git
+  ignores are never read and a binary file is one "Binary files differ" line),
+  the branch, the 20 latest commit subjects and the repository's `AGENTS.md`
+  (a regular file, not a link, of at most 20 KB), and has the one writer on
+  `git/writer` write it. It reaches a folder as `git.diff` does, at the level
+  `git.commit` needs, and is open to people and to an extension's bots
+  through `Calls`; an automation's command action cannot run it (it declares
+  no `acceptsAutomations`), and neither can a thread's agent, which writes its
+  own, nor a link below full access.
 - **A worktree per thread.** It lives outside the project, on a branch named
   by the thread, and starts from the remote's branch after a fetch, not from
   whatever is checked out. The worktree is always of the whole repository; a
@@ -2095,6 +2200,15 @@ code hosts, Linear and Jira, come later.
 - **Every action is a command,** so agents get them as tools: read a pull
   request, create one, answer a review, merge, read failing check logs, re-run
   checks, and the same for issues.
+- **A pull request's title and body** come from
+  `source-control.writePullRequest`, for the checked-out branch into `base`
+  or the repository's default branch: the branch's commits, diff stat and
+  patch against base's remote-tracking commit (or base itself without one),
+  the repository's pull request template read from base's tree, its recent
+  commit subjects and `AGENTS.md`, written by `threads/writer`. It needs the
+  level `git.commit` does and is a person's, as `git.writeCommitMessage` is:
+  upstream's agent tool for opening one takes the title and body its agent
+  wrote, and so does `source-control.create`.
 
 The first slice is built. `packages/source-control-github` ports upstream's
 GitHub pull request and source control providers and the REST and GraphQL
@@ -4288,6 +4402,38 @@ code".
   commands an agent could not call directly and threads other than the
   starter's, never an admin command. The ceiling bounds what goes through
   commands; the definition's own code runs as the user.
+
+- **Writing text sends code to an agent.** What our prompt carries:
+  `git.writeCommitMessage` the changes it would commit (every change, or the
+  named `files`), `source-control.writePullRequest` the branch's commits, diff
+  stat, patch and the pull request template, both with the branch name, the 20
+  latest commit subjects and the repository's `AGENTS.md` when it is a regular
+  file of at most 20 KB, and `threads.writeBranchName` the thread's first
+  message. The patch is cut at 50,000 characters for a commit and 60,000 for a
+  pull request, then upstream's prompt cuts it to 40,000, the file list at
+  8,000 then 6,000 and a branch's commits and diff stat at 20,000 then 12,000.
+  Files Git ignores are not read and binary files send no content, but a
+  committed or changed file is sent whatever it holds, a secret included. The
+  prompt goes, on the standard input, to the program of the agent
+  `threads.writer` names (Claude Code unless it names another that declares
+  `textFromCode`), run as the user with the user's sign-in, which sends it to
+  that agent's service. That program adds what it loads by itself: the user's
+  own global instructions and settings under their home (for Claude Code,
+  `~/.claude`), which go to the same company anyway. It runs in an empty
+  folder of `threads`' own, so no repository's `CLAUDE.md`, `.claude/`
+  settings, hooks or tool servers are loaded, and with no tools (Claude Code
+  with `--tools ""` and no MCP servers), so it can read no other file and run
+  no command. Codex may write only titles: its writer, `codex exec` in a
+  read-only sandbox, blocks writes and the network but can run commands that
+  read any file the user can, which a diff saying so could turn into a
+  pull request body carrying them; it stays out until a run with no command
+  execution can be proven. Nothing is written unless a command asks: no
+  startup, timer or status change writes. A diff or a message can carry
+  instructions: upstream's prompts are kept as they are (the branch name's
+  tells the model not to act on the message, the pull request's not to carry
+  out requests in it), and the output is text a person reads and edits, which
+  the kernel never acts on. No thread's agent, no automation's command action
+  and no link below full access reaches these commands.
 
 ### The catalog
 
