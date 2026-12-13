@@ -214,13 +214,12 @@ const pinnedKeys = (
   return new Map(
     pinned.map((thread) => {
       const key = keyOf(thread);
-      if (key !== null) return [thread, `${key} ${thread.id}`];
-      const place = thread.group ? groupPlaces.get(thread.group.id)! : createdMs(thread);
+      if (key !== null) return [thread, key];
+      if (!thread.group)
+        return [thread, `${AFTER_EVERY_PIN_KEY}${activeOrderKeyAt(createdMs(thread))} `];
+      const place = activeOrderKeyAt(groupPlaces.get(thread.group.id)!);
       const created = String(Math.max(createdMs(thread), 0)).padStart(16, "0");
-      return [
-        thread,
-        `${AFTER_EVERY_PIN_KEY}${activeOrderKeyAt(place)} ${thread.group?.id ?? ""} ${created} ${thread.id}`,
-      ];
+      return [thread, `${AFTER_EVERY_PIN_KEY}${place} ${thread.group.id} ${created}`];
     }),
   );
 };
@@ -239,9 +238,9 @@ const keyOf = (
     case "snoozed":
       return thread.snoozedUntil ?? "";
     case "settled":
-      return `${activeOrderKeyAt(
+      return activeOrderKeyAt(
         toSortableTimestamp(resolveSettledThreadTimestamp(thread) ?? "") ?? 0,
-      )} ${thread.id}`;
+      );
   }
 };
 
@@ -279,6 +278,24 @@ const withPinnedGroups = (placed: ReadonlyArray<Placed>): ReadonlyArray<Placed> 
 };
 
 const GROUPS_FIRST: ReadonlySet<Section> = new Set(["active", "working", "snoozed"]);
+const TIES_BY_ID: ReadonlySet<Section> = new Set(["pinned", "settled"]);
+
+/** As upstream's pinned and settled sorters: rows with one key list by thread id, before a group. */
+const withTiesById = <T extends Placed & { readonly orderKey: string }>(
+  keyed: ReadonlyArray<T>,
+): ReadonlyArray<T> => {
+  const counts = new Map<string, number>();
+  const tieOf = ({ section, orderKey }: T) => `${section} ${orderKey}`;
+  for (const entry of keyed) {
+    if (TIES_BY_ID.has(entry.section))
+      counts.set(tieOf(entry), (counts.get(tieOf(entry)) ?? 0) + 1);
+  }
+  return keyed.map((entry) =>
+    (counts.get(tieOf(entry)) ?? 0) > 1
+      ? { ...entry, orderKey: `${entry.orderKey} ${entry.thread.id}` }
+      : entry,
+  );
+};
 
 /**
  * As upstream's adjacentGroupMembers, in the order keys: a group's members list together, in
@@ -404,11 +421,13 @@ export const rows = (
     ...activeSortKeys(inSection("active"), storedActiveOrder, threads),
     ...pinnedKeys(inSection("pinned")),
   ]);
-  const keyed = placed.map(({ thread, section }) => ({
-    thread,
-    section,
-    orderKey: keyOf(section, thread, sectionKeys),
-  }));
+  const keyed = withTiesById(
+    placed.map(({ thread, section }) => ({
+      thread,
+      section,
+      orderKey: keyOf(section, thread, sectionKeys),
+    })),
+  );
   const groupKeys = groupOrderKeys(keyed);
   return {
     rows: keyed.map(({ thread, section, orderKey }) =>
