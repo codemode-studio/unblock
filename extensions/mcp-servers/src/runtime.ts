@@ -63,7 +63,6 @@ export interface Spec {
   readonly secrets: ReadonlyArray<string>;
 }
 
-/** Where a server redirected a request, which is never followed. */
 export class Redirected {
   readonly origin: string;
   constructor(origin: string) {

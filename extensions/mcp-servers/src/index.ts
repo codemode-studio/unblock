@@ -266,7 +266,7 @@ export default Extension.make({
             },
           }));
         case "http":
-          return Effect.all([store.address(server, kind.url), store.headers(server)]).pipe(
+          return Effect.all([store.address(server, kind.url), store.headersToSend(server)]).pipe(
             Effect.map(([address, sent]) => ({
               server: server.name,
               threadId,

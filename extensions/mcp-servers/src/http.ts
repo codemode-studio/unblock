@@ -8,12 +8,7 @@ import { Redirected, type Remote } from "./runtime.ts";
 
 const notFollowing: RequestInit = { redirect: "manual" };
 
-/**
- * The client an HTTP server is reached through: a redirect fails the request instead of being
- * followed, so a header's secret goes only to the URL a person named, and no trace header
- * leaves the machine.
- */
-const client = Effect.map(HttpClient.HttpClient, (base) =>
+const unredirectedUntraced = Effect.map(HttpClient.HttpClient, (base) =>
   HttpClient.transform(base, (response, request) =>
     response.pipe(
       Effect.flatMap((answered) => {
@@ -37,7 +32,7 @@ const client = Effect.map(HttpClient.HttpClient, (base) =>
 ).pipe(Effect.provide(FetchHttpClient.layer));
 
 export const transport = (remote: Remote, maxMessageBytes: number) =>
-  Effect.flatMap(client, (http) =>
+  Effect.flatMap(unredirectedUntraced, (http) =>
     McpClient.http({
       url: remote.url,
       headers: remote.headers,
