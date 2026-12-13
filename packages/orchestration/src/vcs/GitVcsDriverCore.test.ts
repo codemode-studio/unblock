@@ -8192,6 +8192,87 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         assert.include(yield* git(cwd, ["worktree", "list", "--porcelain"]), worktreePath);
       }),
     );
+
+    it.effect("removes a worktree when git worktree remove emits over 1 MB of output", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        const { initialBranch } = yield* initRepoWithCommit(cwd);
+        const pathService = yield* Path.Path;
+        const worktreePath = pathService.join(yield* makeTmpDir("git-worktrees-"), "noisy-remove");
+        const realDriver = yield* GitVcsDriver.GitVcsDriver;
+        yield* realDriver.createWorktree({
+          cwd,
+          path: worktreePath,
+          refName: initialBranch,
+          newRefName: "feature/noisy-remove",
+        });
+
+        const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const spawner = ChildProcessSpawner.make((command) =>
+          ChildProcess.isStandardCommand(command) &&
+          command.args.includes("worktree") &&
+          command.args.includes("remove")
+            ? Effect.succeed(
+                ChildProcessSpawner.makeHandle({
+                  ...makeSuccessfulHandle("x".repeat(1_100_000)),
+                  stderr: Stream.encodeText(Stream.make("y".repeat(1_100_000))),
+                }),
+              )
+            : delegate.spawn(command),
+        );
+        const driver = yield* makeGitVcsDriverCore().pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          Effect.provide(layerServerConfig),
+        );
+
+        yield* driver.removeWorktree({ cwd, path: worktreePath, force: true });
+        assert.isFalse(NodeFS.existsSync(worktreePath));
+      }),
+    );
+
+    it.effect(
+      "refuses a dirty non-forced worktree cleanly when git status exceeds output cap",
+      () =>
+        Effect.gen(function* () {
+          const cwd = yield* makeTmpDir();
+          const { initialBranch } = yield* initRepoWithCommit(cwd);
+          const pathService = yield* Path.Path;
+          const worktreePath = pathService.join(yield* makeTmpDir("git-worktrees-"), "huge-status");
+          const realDriver = yield* GitVcsDriver.GitVcsDriver;
+          yield* realDriver.createWorktree({
+            cwd,
+            path: worktreePath,
+            refName: initialBranch,
+            newRefName: "feature/huge-status",
+          });
+
+          const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+          const megabyteChunk = new TextEncoder().encode("?? a\n".repeat(210_000));
+          const spawner = ChildProcessSpawner.make((command) =>
+            ChildProcess.isStandardCommand(command) &&
+            command.args.includes("status") &&
+            command.args.includes("--porcelain")
+              ? Effect.succeed(
+                  ChildProcessSpawner.makeHandle({
+                    ...makeSuccessfulHandle(""),
+                    stdout: Stream.fromIterable(Array.from({ length: 66 }, () => megabyteChunk)),
+                  }),
+                )
+              : delegate.spawn(command),
+          );
+          const driver = yield* makeGitVcsDriverCore().pipe(
+            Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+            Effect.provide(layerServerConfig),
+          );
+
+          const result = yield* Effect.result(driver.removeWorktree({ cwd, path: worktreePath }));
+          assert.isTrue(Result.isFailure(result));
+          if (Result.isFailure(result)) {
+            assert.include(result.failure.detail, "contains modified or untracked files");
+          }
+          assert.isTrue(NodeFS.existsSync(worktreePath));
+        }),
+    );
   });
 
   describe("remote operations", () => {
