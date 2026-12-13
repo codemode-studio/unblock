@@ -132,6 +132,11 @@ function menuItem({
   const inert = disabled || !onPress;
   const tone = inert ? null : danger ? "status-danger" : warning ? "status-warning" : null;
   const ink = tone ?? (inert ? "text-weaker" : "text-strong");
+  const glyph =
+    leading ??
+    (symbol
+      ? icon(symbol, tone ?? (marked ? "text-strong" : inert ? "text-weaker" : "text-weak"), 15)
+      : null);
   return ui.row(
     {
       key,
@@ -148,27 +153,7 @@ function menuItem({
       hover: inert ? undefined : "surface-hover",
     },
     [
-      ...[
-        marked === undefined
-          ? null
-          : ui.box({
-              w: 6,
-              h: 6,
-              radius: 3,
-              shrink: false,
-              fill: marked ? "text-strong" : undefined,
-            }),
-        leading ??
-          (symbol
-            ? icon(
-                symbol,
-                tone ?? (marked ? "text-strong" : inert ? "text-weaker" : "text-weak"),
-                15,
-              )
-            : null),
-      ].map((glyph) =>
-        detail && glyph ? ui.row({ h: 16, center: true, shrink: false }, [glyph]) : glyph,
-      ),
+      detail && glyph ? ui.row({ h: 16, center: true, shrink: false }, [glyph]) : glyph,
       detail
         ? ui.col({ grow: 1, minW: 0, gap: 2 }, [
             label(title, "control", { truncate: true, color: ink, weight: marked ? 500 : 400 }),
@@ -181,6 +166,7 @@ function menuItem({
             weight: marked ? 500 : 400,
           }),
       ...(trailing ?? []),
+      marked ? icon("check", "text-interactive", 13) : null,
     ],
   );
 }

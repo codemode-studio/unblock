@@ -386,7 +386,6 @@ function modeMenu(key, model, options, change) {
           key: key + "-ultracode",
           symbol: "ultracode",
           title: ultracode.label,
-          marked: speeds.length ? false : undefined,
           trailing: [toggleGlyph(options.ultracode === true)],
           onPress() {
             change(() => {
