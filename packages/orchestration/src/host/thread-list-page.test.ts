@@ -220,7 +220,12 @@ it.layer(layer)("threads.list's pages", (test) => {
           assert.deepStrictEqual(functions, [], statement);
         }
         const forks = yield* statementsOf(
-          listThreadPage({ settled: false, limit: 10, forksOf: ThreadId.make("thread:x") }),
+          listThreadPage({
+            settled: false,
+            after: undefined,
+            limit: 10,
+            forksOf: ThreadId.make("thread:x"),
+          }),
         );
         assert.lengthOf(forks, 2);
         for (const statement of forks) {
