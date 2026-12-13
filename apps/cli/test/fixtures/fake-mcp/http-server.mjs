@@ -30,6 +30,12 @@ const defaultTools = [
     annotations: { readOnlyHint: true },
   },
   {
+    name: "address",
+    description: "Says the path and query it was reached at.",
+    inputSchema: { type: "object" },
+    annotations: { readOnlyHint: true },
+  },
+  {
     name: "fail_config",
     description: "Fails with the token it was sent.",
     inputSchema: { type: "object" },
@@ -95,6 +101,7 @@ const answer = (request, response, message) => {
     request.headers["x-notes-token"] ?? request.headers.authorization?.split(" ")[1] ?? "";
   if (params.name === "echo") return result(text(String(params.arguments?.text)));
   if (params.name === "config") return result(text(`token ${token}`));
+  if (params.name === "address") return result(text(`address ${request.url}`));
   if (params.name === "fail_config") {
     return json(response, 200, {
       jsonrpc: "2.0",

@@ -26,7 +26,7 @@ const Listed = Schema.Struct({
   command: Schema.optional(Schema.String),
   args: Schema.Array(Schema.String),
   env: Servers.Server.fields.env,
-  url: Schema.optional(Schema.String),
+  url: Servers.Server.fields.url,
   headers: Servers.Server.fields.headers,
   readOnlyTools: Servers.Server.fields.readOnlyTools,
   enabled: Schema.Boolean,
@@ -51,7 +51,7 @@ const List = Command.make("mcp-servers.list", {
 const Save = Command.make("mcp-servers.set", {
   title: "Add or change an MCP server",
   description:
-    'Saves an MCP server for the threads you offer it to: a program (command, args, env) or an HTTP server (url, headers). Each variable is { "value" } or { "secret" }, each header a string or { "secret" }; { "secret": "stored" } keeps the saved one. readOnlyTools run below auto; enabled offers it to every thread.',
+    'Saves an MCP server for the threads you offer it to: a program (command, args, env) or an HTTP server (url, headers). Each variable is { "value" } or { "secret" }, each header a string or { "secret" }, the url too; { "secret": "stored" } keeps the saved one. Send a url that carries a token as a secret. readOnlyTools run below auto; enabled offers it to every thread.',
   input: Servers.ServerInput,
   output: Listed,
   access: "admin",
@@ -265,12 +265,14 @@ export default Extension.make({
               threadFolder,
             },
           }))
-        : Effect.map(store.headers(server), ({ headers, secrets }) => ({
-            server: server.name,
-            threadId,
-            secrets,
-            transport: { kind: "http", url, headers },
-          }));
+        : Effect.all([store.address(server, url), store.headers(server)]).pipe(
+            Effect.map(([address, sent]) => ({
+              server: server.name,
+              threadId,
+              secrets: [...address.secrets, ...sent.secrets],
+              transport: { kind: "http", url: address.url, headers: sent.headers },
+            })),
+          );
     };
 
     /** The servers offered to a thread, as each would be reached there. */

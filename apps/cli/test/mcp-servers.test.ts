@@ -19,6 +19,7 @@ const HTTP_SERVER = NodeURL.fileURLToPath(
   new URL("./fixtures/fake-mcp/http-server.mjs", import.meta.url),
 );
 const TOKEN = "notes-token-5f1c9a7e2b";
+const URL_TOKEN = "url-token-8d3b6e0a41";
 
 let kernel: Awaited<ReturnType<typeof start>>;
 
@@ -45,6 +46,7 @@ interface Listed {
     readonly name: string;
     readonly env: Record<string, unknown>;
     readonly running: number;
+    readonly url?: unknown;
     readonly offered?: boolean;
   }>;
 }
@@ -1110,7 +1112,7 @@ describe("mcp servers", () => {
           ...new Set(requests.slice(1).map((request) => request.headers["mcp-session-id"])),
         ],
       }).toEqual({
-        tools: [["echo", "config", "fail_config"]],
+        tools: [["echo", "config", "address", "fail_config"]],
         echoed: "hello over http",
         listed: [
           {
@@ -1201,6 +1203,64 @@ describe("mcp servers", () => {
       expect(
         filesHolding(kernel.home, TOKEN).filter((file) => !file.includes("/fake-mcp-")),
       ).toEqual([]);
+    },
+  );
+
+  it(
+    "keeps an HTTP server's secret URL in its own secret file only, lists its origin, reaches it, scrubs it, and drops the file when the URL is sent plain",
+    SLOW,
+    async () => {
+      const remote = await httpFake("http-secret-url");
+      const secretUrl = `${remote.url}?key=${URL_TOKEN}`;
+      const set = (url: string | object) =>
+        invoke("mcp-servers.set", { name: "hidden-url", url, enabled: true });
+      const result = await kernel.run(
+        Effect.gen(function* () {
+          yield* set(remote.url);
+          const changed = yield* set({ secret: secretUrl });
+          const agent = yield* agentIn(at("monodrive"));
+          const echoed = yield* agent.call("mcp-servers_call", {
+            server: "hidden-url",
+            tool: "address",
+          });
+          const kept = yield* set({ secret: "stored" });
+          const listed = yield* invoke<Listed>("mcp-servers.list", {});
+          yield* finish(agent.turn);
+          return { changed, echoed, kept, listed };
+        }),
+      );
+      const holding = filesHolding(kernel.home, URL_TOKEN).filter(
+        (file) => !file.includes("/fake-mcp-"),
+      );
+      const reached = remote.requests().filter((request) => request.url.includes(URL_TOKEN));
+      await kernel.run(set(remote.url));
+      const afterPlain = filesHolding(kernel.home, URL_TOKEN).filter(
+        (file) => !file.includes("/fake-mcp-"),
+      );
+      await kernel.run(invoke("mcp-servers.remove", { name: "hidden-url" }));
+
+      expect({
+        reads: [result.changed, result.kept, result.listed].filter((each) =>
+          JSON.stringify(each).includes(URL_TOKEN),
+        ),
+        listed: result.listed.servers.map(({ name, url }) => ({ name, url })),
+        echoed: result.echoed,
+        reached: reached.length > 0,
+        logged: kernel.log.filter((line) => line.includes(URL_TOKEN)),
+        holding: holding.map((file) => NodePath.relative(kernel.home, file)),
+        afterPlain,
+      }).toEqual({
+        reads: [],
+        listed: [{ name: "hidden-url", url: { secret: "stored", origin: remote.origin } }],
+        echoed: {
+          isError: false,
+          text: JSON.stringify({ isError: false, text: "address [secret]" }),
+        },
+        reached: true,
+        logged: [],
+        holding: ["spaces/default/secrets/mcp-servers/hidden-url.url"],
+        afterPlain: [],
+      });
     },
   );
 
