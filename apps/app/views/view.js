@@ -134,6 +134,7 @@ function menuItem({
   warning,
   disabled,
   marked,
+  active,
   height = 32,
   onPress,
 }) {
@@ -158,6 +159,7 @@ function menuItem({
       gap: 10,
       align: detail ? "start" : "center",
       radius: radius.md,
+      fill: active ? "surface-hover" : undefined,
       hover: inert ? undefined : "surface-hover",
     },
     [
@@ -199,9 +201,16 @@ function button({
   quiet = false,
   compact = false,
   selected = false,
+  danger = false,
   onPress,
 }) {
-  const ink = primary ? "text-on-inverse" : quiet ? "text-weak" : "text-strong";
+  const ink = primary
+    ? "text-on-inverse"
+    : danger
+      ? "status-danger"
+      : quiet
+        ? "text-weak"
+        : "text-strong";
   return ui.row(
     {
       key,
@@ -534,6 +543,7 @@ module.exports = {
   menuItem,
   menuDivider,
   submitField: ui.submitField,
+  copyText: ui.copyText,
   shortcuts: ui.shortcuts,
   dragHandle: ui.dragHandle,
   col: ui.col,

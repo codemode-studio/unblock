@@ -1620,6 +1620,49 @@ mod tests {
     }
 
     #[test]
+    fn the_thread_menu_copies_snoozes_and_deletes_through_its_submenus() {
+        let mut rt = gallery();
+        rt.click("thread-003");
+        rt.frame(0.5);
+        let open = |rt: &mut Runtime<Window>, item: &str| {
+            rt.click("thread-options");
+            rt.frame(0.3);
+            rt.click(item);
+            rt.frame(0.3);
+        };
+        open(&mut rt, "options-copy");
+        rt.click("copy-thread-id");
+        rt.frame(0.3);
+        let copied = rt.take_copy_request().map(|w| w.content().text().to_owned());
+        assert_eq!(copied.as_deref(), Some("thread-003"));
+        assert!(rt.find("options-copy").is_none(), "copying closes the menu");
+
+        open(&mut rt, "options-snooze");
+        rt.click("snooze-tomorrow");
+        rt.frame(0.5);
+        assert!(rt.find("thread-003").is_none(), "the row moves to the folded Snoozed");
+        open(&mut rt, "options-wake");
+        assert!(rt.find("thread-003").is_some(), "waking brings it back");
+
+        open(&mut rt, "options-delete");
+        rt.click("delete-cancel");
+        rt.frame(0.3);
+        assert!(rt.find("delete-confirm").is_none());
+        assert!(rt.find("thread-003").is_some(), "Cancel keeps the thread");
+        open(&mut rt, "options-delete");
+        rt.click("delete-confirmed");
+        rt.frame(0.5);
+        assert!(rt.find("thread-003").is_none(), "the row is gone");
+        assert!(rt.find("header-thread-003").is_none(), "another thread opens");
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| e.key.as_deref().is_some_and(|k| k.starts_with("header-thread-"))),
+            "a neighbouring thread opens"
+        );
+    }
+
+    #[test]
     fn requests_answer_to_return_and_escape() {
         let mut rt = gallery();
         rt.click("thread-001");

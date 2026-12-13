@@ -21,11 +21,18 @@ module.exports = {
     snapshot = sidebarView.indexSidebar(data, agents, bots, spaces);
   },
   patch(patches) {
+    if (patches[selection]?.deleted) {
+      const order = [...snapshot.threads.keys()];
+      const index = order.indexOf(selection);
+      selection = order[index + 1] ?? order[index - 1] ?? "Inbox";
+    }
     for (const [threadId, fields] of Object.entries(patches))
       applied.set(threadId, { ...applied.get(threadId), ...fields });
-    const rows = source.data.rows.map((thread) =>
-      applied.has(thread.threadId) ? { ...thread, ...applied.get(thread.threadId) } : thread,
-    );
+    const rows = source.data.rows
+      .map((thread) =>
+        applied.has(thread.threadId) ? { ...thread, ...applied.get(thread.threadId) } : thread,
+      )
+      .filter((thread) => !thread.deleted);
     snapshot = sidebarView.indexSidebar(
       { ...source.data, rows },
       source.agents,

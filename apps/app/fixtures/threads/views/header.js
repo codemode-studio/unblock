@@ -4,6 +4,7 @@ const {
   button,
   chord,
   col,
+  copyText,
   icon,
   iconButton,
   label,
@@ -18,8 +19,12 @@ const {
 const { git, patch, usage } = require("./thread");
 
 let open = null;
+let sub = null;
 let renaming = null;
 const pinnedFrom = new Map();
+const neverSettles = new Set();
+const fixtureNow = Date.parse("2026-12-11T15:00:00.000Z");
+const weekdays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
 function tokens(count) {
   return count >= 1000 ? (count / 1000).toFixed(1).replace(/\.0$/, "") + "K" : String(count);
@@ -27,10 +32,45 @@ function tokens(count) {
 
 function toggle(name) {
   open = open === name ? null : name;
+  sub = null;
 }
 
 function close() {
   open = null;
+  sub = null;
+}
+
+function clock(date) {
+  return date.getHours() + ":" + String(date.getMinutes()).padStart(2, "0");
+}
+
+function at(days, hour) {
+  const date = new Date(fixtureNow);
+  date.setDate(date.getDate() + days);
+  date.setHours(hour, 0, 0, 0);
+  return date;
+}
+
+function snoozeTimes() {
+  const today = new Date(fixtureNow).getDate();
+  const time = (id, title, until) => ({
+    id,
+    title,
+    until,
+    when: until.getDate() === today ? clock(until) : weekdays[until.getDay()] + " " + clock(until),
+  });
+  const untilMonday = (8 - new Date(fixtureNow).getDay()) % 7 || 7;
+  return [
+    time("1h", "In 1 hour", new Date(fixtureNow + 3600000)),
+    time("3h", "In 3 hours", new Date(fixtureNow + 3 * 3600000)),
+    time("evening", "This evening", at(0, 18)),
+    time("tomorrow", "Tomorrow", at(1, 9)),
+    time("next-week", "Next week", at(untilMonday, 9)),
+  ].filter((entry) => entry.until.getTime() > fixtureNow);
+}
+
+function waitsOnYou(thread) {
+  return ["approval", "input", "request"].includes(thread.needsYou);
 }
 
 function chevron(direction = "right") {
@@ -150,8 +190,19 @@ function options(thread) {
   const pinned = thread.section === "pinned";
   const item = (key, symbol, title, onPress) =>
     menuItem({ key: "options-" + key, symbol, title, onPress });
-  const more = (key, symbol, title) =>
-    menuItem({ key: "options-" + key, symbol, title, trailing: [chevron()] });
+  const more = (key, symbol, title, disabled) =>
+    menuItem({
+      key: "options-" + key,
+      symbol,
+      title,
+      active: sub === key,
+      trailing: [chevron()],
+      onPress: disabled
+        ? undefined
+        : () => {
+            sub = sub === key ? null : key;
+          },
+    });
   return menu({ key: "thread-options-menu", width: 280, label: "Thread options" }, [
     menuItem({
       key: "options-find",
@@ -178,14 +229,19 @@ function options(thread) {
       thread.unread ? "Mark as read" : "Mark as unread",
       act(() => patch(threadId, { unread: !thread.unread })),
     ),
-    more("snooze", "snoozed", "Snooze"),
+    thread.section === "snoozed"
+      ? item(
+          "wake",
+          "snoozed",
+          "Wake thread",
+          act(() => patch(threadId, { section: "active", wakesAt: null })),
+        )
+      : more("snooze", "snoozed", "Snooze", waitsOnYou(thread)),
     item(
       "settle",
       "settled",
       "Settle thread",
-      thread.section === "settled" ||
-        thread.working ||
-        ["approval", "input", "request"].includes(thread.needsYou)
+      thread.section === "settled" || thread.working || waitsOnYou(thread)
         ? undefined
         : act(() => patch(threadId, { section: "settled" })),
     ),
@@ -205,8 +261,107 @@ function options(thread) {
     item("handoff", "handoff", "Continue on another machine"),
     more("copy", "copy", "Copy"),
     menuDivider(),
-    menuItem({ key: "options-delete", symbol: "delete", title: "Delete", danger: true }),
+    menuItem({
+      key: "options-delete",
+      symbol: "delete",
+      title: "Delete",
+      danger: true,
+      onPress: thread.working
+        ? undefined
+        : () => {
+            open = "delete";
+            sub = null;
+          },
+    }),
   ]);
+}
+
+function submenu(thread) {
+  const threadId = thread.threadId;
+  const key = "options-" + sub + "-menu";
+  if (sub === "snooze")
+    return menu(
+      { key, width: 220, label: "Snooze" },
+      snoozeTimes().map((time) =>
+        menuItem({
+          key: "snooze-" + time.id,
+          title: time.title,
+          trailing: [label(time.when, "meta")],
+          onPress: act(() =>
+            patch(threadId, { section: "snoozed", wakesAt: time.until.toISOString() }),
+          ),
+        }),
+      ),
+    );
+  if (sub === "auto-settle") {
+    const never = neverSettles.has(threadId);
+    const choose = (on) =>
+      act(() => {
+        if (on) neverSettles.delete(threadId);
+        else neverSettles.add(threadId);
+      });
+    return menu({ key, width: 200, label: "Auto-settle behavior" }, [
+      menuItem({
+        key: "auto-settle-follow",
+        title: "Follow settings",
+        marked: !never,
+        onPress: choose(true),
+      }),
+      menuItem({ key: "auto-settle-never", title: "Never", marked: never, onPress: choose(false) }),
+    ]);
+  }
+  if (sub === "copy") {
+    const copy = (id, symbol, title, text) =>
+      text
+        ? copyText({ text }, [
+            menuItem({ key: "copy-" + id, symbol, title, onPress: act(() => {}) }),
+          ])
+        : null;
+    return menu({ key, width: 200, label: "Copy" }, [
+      copy("path", "folder", "Path", thread.worktreePath),
+      copy("branch", "branch", "Branch", thread.branch),
+      copy("thread-id", "hash", "Thread ID", threadId),
+    ]);
+  }
+  return null;
+}
+
+function confirmDelete(thread) {
+  return col(
+    {
+      key: "delete-confirm",
+      role: "alertdialog",
+      label: "Delete thread",
+      w: 300,
+      pad: 14,
+      gap: 12,
+      fill: "surface-floating",
+      radius: radius.panel,
+      shadow: "floating",
+    },
+    [
+      col({ w: "full", gap: 6 }, [
+        label("Delete “" + thread.title + "”?", "control", {
+          color: "text-strong",
+          weight: 500,
+          wrap: true,
+        }),
+        thread.worktreePath
+          ? label("Its worktree and branch are deleted too.", "meta", { wrap: true })
+          : null,
+      ]),
+      row({ w: "full", gap: 8, justify: "end" }, [
+        button({ key: "delete-cancel", title: "Cancel", compact: true, onPress: close }),
+        button({
+          key: "delete-confirmed",
+          title: "Delete",
+          danger: true,
+          compact: true,
+          onPress: act(() => patch(thread.threadId, { deleted: true })),
+        }),
+      ]),
+    ],
+  );
 }
 
 function threadTitle(thread) {
@@ -293,6 +448,21 @@ module.exports = function header(view, { thread, project }, machine) {
         }),
       ]),
       open === "options" ? popover("thread-options", "start", options(thread)) : null,
+      open === "options" && sub
+        ? anchored(
+            {
+              anchor: "options-" + sub,
+              side: "right",
+              align: "start",
+              gap: 4,
+              onDismiss: () => {
+                sub = null;
+              },
+            },
+            [submenu(thread)],
+          )
+        : null,
+      open === "delete" ? popover("thread-options", "start", confirmDelete(thread)) : null,
       open === "details" && machine
         ? popover("thread-details", "end", detailsMenu(machine, git(thread.threadId)))
         : null,

@@ -145,3 +145,29 @@ export const ViewSubmitField = Schema.Struct({
   field: Schema.NonEmptyString,
 });
 export type ViewSubmitField = typeof ViewSubmitField.Type;
+
+/** Copies `text` to the clipboard when its single child is pressed, after the child's own press. */
+export const ViewCopyText = Schema.Struct({
+  text: Schema.String,
+});
+export type ViewCopyText = typeof ViewCopyText.Type;
+
+/**
+ * Calls `onPress` with `{ index }` when the command chord of `keys[index]` is pressed while its
+ * single child is on screen and the focused control does not take the key. A key is `mod+` and
+ * one character: Command on macOS, Control elsewhere.
+ */
+export const ViewShortcuts = Schema.Struct({
+  keys: Schema.Array(Schema.String.check(Schema.isPattern(/^mod\+.$/u))),
+});
+export type ViewShortcuts = typeof ViewShortcuts.Type;
+
+/**
+ * Lets its single child be dragged up and down a list of rows `pitch` points apart, or moved a
+ * row at a time with Alt+Up and Alt+Down. `onMove` is called with `phase` `move` and the rows
+ * moved so far in `steps`, then `drop`, or `cancel` when Escape ends the drag.
+ */
+export const ViewDragHandle = Schema.Struct({
+  pitch: Schema.Finite.check(Schema.isGreaterThan(0)),
+});
+export type ViewDragHandle = typeof ViewDragHandle.Type;

@@ -589,6 +589,17 @@ fn shortcuts(registry: Shortcuts) -> HostNode {
     .props(|p| matches!(p, "keys" | "onPress"))
 }
 
+fn copy_text() -> HostNode {
+    HostNode::new("copyText", |args| {
+        let [child]: [El; 1] = std::mem::take(&mut args.children)
+            .try_into()
+            .map_err(|_| "Expected one child")?;
+        let text = args.string("text").ok_or("Missing text")?.to_owned();
+        Ok(child.chain_on_press(move |_: &mut Window, tx: &mut rune::Tx| tx.copy(text.clone())))
+    })
+    .props(|p| p == "text")
+}
+
 fn drag_handle() -> HostNode {
     HostNode::new("dragHandle", |args| {
         let [child]: [El; 1] = std::mem::take(&mut args.children)
@@ -897,6 +908,7 @@ impl View {
             .node(submit_field(fields))
             .node(shortcuts(keys.clone()))
             .node(drag_handle())
+            .node(copy_text())
             .node(icons::node());
         if let Some(node) = slot {
             options = options.node(node);

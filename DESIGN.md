@@ -168,6 +168,8 @@ Copy the artboard "Sidebar · one line" on the Components page, then mark the op
 - A menu is grouped by what its items act on, with a divider between groups: finding in the thread; its attention (pin, unread, snooze, settle); its name and place; where it goes (another machine, copy); delete last, in `status-danger`.
 - Every item leads with its 15 icon, and a label names the thing it acts on: "Pin thread", "Rename title". Delete is just "Delete".
 - No label ends with "…". An item that opens a submenu ends with a chevron; a shortcut sits at the right in mono.
+- A submenu opens to the right of its item, which stays highlighted while it shows. A snooze time shows when it wakes at the right.
+- Delete asks first, beside the menu, naming the thread and what goes with it; Cancel and Delete are its only actions.
 - The chosen item of a menu or dropdown carries a check at its right in `text-interactive`, never a dot before its icon.
 
 ## Thread
