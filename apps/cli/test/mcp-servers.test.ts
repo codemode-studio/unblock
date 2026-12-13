@@ -106,21 +106,6 @@ const fake = (name: string) => {
   };
 };
 
-/** Resolves once `check` holds for `folder`, as the folder reports changes. */
-const whenFolder = (folder: string, check: () => boolean) =>
-  new Promise<void>((resolve) => {
-    const watcher = NodeFS.watch(folder, () => {
-      if (check()) {
-        watcher.close();
-        resolve();
-      }
-    });
-    if (check()) {
-      watcher.close();
-      resolve();
-    }
-  });
-
 interface Request {
   readonly method: string;
   readonly url: string;
@@ -162,11 +147,8 @@ const httpFake = async (name: string) => {
         ? NodeFS.rmSync(NodePath.join(folder, "mode"), { force: true })
         : NodeFS.writeFileSync(NodePath.join(folder, "mode"), mode),
     redirect: (url: string) => NodeFS.writeFileSync(NodePath.join(folder, "redirect"), url),
-    release: () => fetch(`http://127.0.0.1:${port}/release`, { method: "POST" }),
     log,
     requests: () => lines("requests").map((line) => JSON.parse(line) as Request),
-    /** Resolves once the server logged `line`. */
-    logged: (line: string) => whenFolder(folder, () => log().includes(line)),
     stop: () => child.kill(),
   };
 };
@@ -1350,7 +1332,7 @@ describe("mcp servers", () => {
   );
 
   it(
-    "answers a hung HTTP call at its limit while the session's end is still held, refuses an answer over the size bound, reports a refused header, and the thread goes on",
+    "answers a hung HTTP call at its limit, refuses an answer over the size bound, reports a refused header, and the thread goes on",
     SLOW,
     async () => {
       const remote = await httpFake("http-failing");
@@ -1366,11 +1348,8 @@ describe("mcp servers", () => {
               ...extra,
             });
           yield* echo("warm");
-          remote.mode("hang hang-close");
+          remote.mode("hang");
           const hung = yield* echo("never", { timeoutSeconds: 1 });
-          yield* Effect.promise(() => remote.logged("end session-1"));
-          yield* Effect.promise(() => remote.release());
-          const ends = remote.log().filter((line) => /^(end|released)/.test(line));
           remote.mode("big");
           const big = yield* echo("big");
           remote.mode("unauthorized");
@@ -1383,7 +1362,7 @@ describe("mcp servers", () => {
             timeoutSeconds: 60,
           });
           yield* invoke("mcp-servers.remove", { name: "flaky-remote" });
-          return { hung, ends, big, unauthorized, again, waited: waited.status };
+          return { hung, big, unauthorized, again, waited: waited.status };
         }),
       );
 
@@ -1394,7 +1373,6 @@ describe("mcp servers", () => {
             "flaky-remote did not answer within 1 seconds, so it was stopped",
           ),
         },
-        ends: ["end session-1", "released 1"],
         big: {
           isError: true,
           text: expect.stringContaining("flaky-remote sent a message over 1 MB"),

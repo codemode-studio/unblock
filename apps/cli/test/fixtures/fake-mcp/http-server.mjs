@@ -1,10 +1,11 @@
 // An MCP server over streamable HTTP for tests, on 127.0.0.1 at a port the system picks, which it
 // prints as its first line. Its state folder, the first argument, says how it behaves (`mode`, in
-// words: hang on a call, answer a call with one message of 1.5 MB (big), unauthorized for every
-// message, redirect every message to the URL in `redirect`, or hang-close, holding a session's end
-// until a POST to /release; `tools.json`: the tools it lists) and gets what it saw (`requests`: each
-// request's method, URL, headers and body as a JSON line; `log`: each session's start, call and end,
-// an end dropped before its release, and each release with how many ends it answered).
+// words: hang on a call, hang-list on listing its tools, answer a call with one message of 1.5 MB
+// (big), unauthorized for every message, redirect every message to the URL in `redirect`, or
+// hang-close, holding a session's end until a POST to /release; `tools.json`: the tools it lists)
+// and gets what it saw (`requests`: each request's method, URL, headers and body as a JSON line;
+// `log`: each session's start, listing, call and end, and each release with how many ends it
+// answered).
 import * as fs from "node:fs";
 import * as http from "node:http";
 import * as path from "node:path";
@@ -83,8 +84,11 @@ const answer = (request, response, message) => {
       { "mcp-session-id": started },
     );
   }
-  if (method === "tools/list")
+  if (method === "tools/list") {
+    log(`list ${session}`);
+    if (modes().includes("hang-list")) return;
     return json(response, 200, { jsonrpc: "2.0", id, result: { tools: tools() } });
+  }
   if (method !== "tools/call") {
     return json(response, 200, {
       jsonrpc: "2.0",
@@ -138,9 +142,7 @@ const server = http.createServer((request, response) => {
       if (mode.includes("hang-close")) {
         held.push(response);
         response.on("close", () => {
-          if (response.writableFinished) return;
-          held.splice(held.indexOf(response), 1);
-          log(`end-dropped ${session}`);
+          if (!response.writableFinished) held.splice(held.indexOf(response), 1);
         });
         return;
       }
