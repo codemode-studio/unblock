@@ -18,6 +18,7 @@ import { gitIn, invoke, repository, scripted, start, why } from "./scripted-kern
 const SLOW = { timeout: 120_000 };
 
 let kernel: Awaited<ReturnType<typeof start>>;
+let gitConfigFolder: string | undefined;
 const repos = () => NodePath.join(kernel.home, "repos");
 let repoCount = 0;
 /** A repository of its own for each case, so one case's worktrees and branches never meet another's. */
@@ -214,12 +215,21 @@ const exists = (path: string) => NodeFS.existsSync(path);
 const branchesOf = (repo: string) => gitIn(repo, "branch", "--format=%(refname:short)");
 
 beforeAll(async () => {
-  kernel = await start("fork-");
+  const scratch = NodePath.join(import.meta.dirname, "..", "..", "..", ".scratch", "tmp");
+  NodeFS.mkdirSync(scratch, { recursive: true });
+  gitConfigFolder = NodeFS.mkdtempSync(NodePath.join(scratch, "fork-git-"));
+  const allowingLocalSubmodules = NodePath.join(gitConfigFolder, "gitconfig");
+  NodeFS.writeFileSync(
+    allowingLocalSubmodules,
+    `[include]\n\tpath = ${process.env.GIT_CONFIG_GLOBAL}\n[protocol "file"]\n\tallow = always\n`,
+  );
+  kernel = await start("fork-", { GIT_CONFIG_GLOBAL: allowingLocalSubmodules });
   NodeFS.mkdirSync(repos(), { recursive: true });
 }, SLOW.timeout);
 
 afterAll(async () => {
   await kernel?.stop();
+  if (gitConfigFolder !== undefined) NodeFS.rmSync(gitConfigFolder, { recursive: true });
 });
 
 describe("forks", () => {
@@ -393,6 +403,42 @@ describe("forks", () => {
       );
 
       expect(result).toEqual({ removed: true, files: "head", notes: false, readme: true });
+    },
+  );
+
+  it(
+    "checks out a fork's submodules as threads.worktreeSubmodules asks when it forks",
+    SLOW,
+    async () => {
+      const library = freshRepo();
+      const upstream = freshRepo();
+      gitIn(upstream, "-c", "protocol.file.allow=always", "submodule", "add", "-q", library, "lib");
+      gitIn(upstream, "commit", "-q", "-m", "a submodule");
+      const repo = NodePath.join(repos(), `bot-box-${repoCount}`);
+      gitIn(repos(), "clone", "-q", upstream, repo);
+      const result = await kernel.run(
+        Effect.gen(function* () {
+          const parent = yield* threadWith(repo, [["Start", "Started."]]);
+          yield* invoke("settings.set", { id: "threads.worktreeSubmodules", value: "top-level" });
+          const fork = yield* invoke<Forked & { submodules: { status: string } | null }>(
+            "threads.fork",
+            { threadId: parent.threadId },
+          ).pipe(
+            Effect.ensuring(
+              invoke("settings.set", { id: "threads.worktreeSubmodules", value: "none" }).pipe(
+                Effect.orDie,
+              ),
+            ),
+          );
+          return {
+            files: fork.files,
+            submodules: fork.submodules?.status,
+            lib: exists(NodePath.join(fork.agentFolder, "lib", "README.md")),
+          };
+        }),
+      );
+
+      expect(result).toEqual({ files: "checkpoint", submodules: "initialized", lib: true });
     },
   );
 

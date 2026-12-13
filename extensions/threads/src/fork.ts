@@ -46,6 +46,7 @@ const Fork = Command.make("threads.fork", {
     worktreePath: Schema.NullOr(Schema.String),
     branch: Schema.NullOr(Schema.String),
     agentFolder: Schema.String,
+    submodules: Schema.NullOr(ThreadWorkspaces.SubmodulesOutcome),
     files: Schema.optional(
       Schema.Literals(["checkpoint", "head"]).annotate({
         description:
@@ -196,6 +197,7 @@ export const register = Effect.fnUntraced(function* (drive: Drive) {
         worktreePath: prepared?.worktreePath ?? null,
         branch: prepared?.branch ?? null,
         agentFolder: prepared?.agentFolder ?? folder,
+        submodules: prepared?.submodules ?? null,
         ...(prepared === null ? {} : { files: prepared.files }),
         next: `Send the fork a message with threads.send; it continues from run ${run.id} of thread ${threadId}.`,
       };

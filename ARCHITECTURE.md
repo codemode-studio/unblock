@@ -1311,7 +1311,9 @@ Upstream's own tests for the ported files run beside it.
   kept no checkpoint, which `files` says. The worktree is made first and
   `thread.fork` carries it (`workspace`, a recorded patch of the ported
   command and `Orchestrator.ts`), so the fork is created in it and never
-  recorded in its source's. A thread in its project folder
+  recorded in its source's. Its submodules are checked out as
+  `threads.worktreeSubmodules` says when it forks, and `submodules` says how,
+  as `threads.create` does. A thread in its project folder
   forks into the same folder, as upstream's does. Deleting a fork removes its
   worktree and branch; deleting its source leaves each fork its own, as
   upstream deletes only subagents and side chats with a thread. Refused: a
