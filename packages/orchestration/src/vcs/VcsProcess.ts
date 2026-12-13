@@ -293,7 +293,11 @@ export const make = Effect.gen(function* () {
         command: "git",
         args: [
           ...(input.args[0] === "-C" ? input.args.slice(0, 2) : []),
-          ...["config", "--null", "--name-only", "--get-regexp", "^hook\\..+\\.command$"],
+          "config",
+          "--null",
+          "--name-only",
+          "--get-regexp",
+          "^hook\\..+\\.command$",
         ],
         cwd: input.cwd,
         ...(input.spawnCwd !== undefined ? { spawnCwd: input.spawnCwd } : {}),
