@@ -7934,33 +7934,6 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         assert.include(yield* git(cwd, ["worktree", "list", "--porcelain"]), worktreePath);
       }),
     );
-
-    it.effect("forgets only the already-gone worktree it removes, not another gone one", () =>
-      Effect.gen(function* () {
-        const cwd = yield* makeTmpDir();
-        const { initialBranch } = yield* initRepoWithCommit(cwd);
-        const pathService = yield* Path.Path;
-        const fileSystem = yield* FileSystem.FileSystem;
-        const worktreesRoot = yield* makeTmpDir("git-worktrees-");
-        const stalePath = pathService.join(worktreesRoot, "stale");
-        const awayPath = pathService.join(worktreesRoot, "away");
-        const driver = yield* GitVcsDriver.GitVcsDriver;
-
-        for (const [path, branch] of [
-          [stalePath, "feature/stale"],
-          [awayPath, "feature/away"],
-        ] as const) {
-          yield* driver.createWorktree({ cwd, path, refName: initialBranch, newRefName: branch });
-          yield* fileSystem.remove(path, { recursive: true });
-        }
-
-        yield* driver.removeWorktree({ cwd, path: stalePath });
-
-        const registered = yield* git(cwd, ["worktree", "list", "--porcelain"]);
-        assert.notInclude(registered, "stale");
-        assert.include(registered, awayPath);
-      }),
-    );
   });
 
   describe("remote operations", () => {

@@ -199,8 +199,11 @@ const stopAs = (caller: Caller) =>
 describe("a kernel in the background", () => {
   afterEach(stopAll);
 
-  it("starts, reports itself, stops in order through its extensions' scopes, and leaves the home free for the next", async () => {
+  it("starts, closes its home to other users, reports itself past a links.json it can't read, stops in order through its extensions' scopes, and leaves the home free for the next", async () => {
     const home = newHome("cycle");
+    NodeFS.chmodSync(home, 0o755);
+    NodeFS.mkdirSync(NodePath.join(home, "access"), { mode: 0o700 });
+    NodeFS.writeFileSync(NodePath.join(home, "access", "links.json"), "{", { mode: 0o600 });
     const unloaded = NodePath.join(home, "unloaded");
     writeExtension(
       home,
@@ -226,7 +229,9 @@ export default Extension.make({
       protocol: number;
       caller: unknown;
       extensions: { active: ReadonlyArray<string> };
+      machines: { devices?: unknown; links?: { problem?: string } } | null;
     };
+    const narrowed = modeOf(home);
     const line = await un(home, "status");
     const streams = await un(home, "watch");
     const hello = await run(home, KernelClient.hello());
@@ -235,6 +240,9 @@ export default Extension.make({
     const after = await un(home, "status", "--json");
     const stoppedAgain = await un(home, "stop");
     const restarted = await detach(home);
+    const fresh = NodePath.join(home, "nested", "home");
+    await detach(fresh);
+    const freshStopped = await un(fresh, "stop");
 
     expect({
       started: { home: started.home, socket: started.socket, log: started.log },
@@ -246,6 +254,8 @@ export default Extension.make({
         parting: report.extensions.active.includes("parting"),
         protocol: report.protocol,
         caller: report.caller,
+        devices: report.machines?.devices,
+        links: report.machines?.links,
         line: line.stdout.includes(", protocol 1, as person at full-access, "),
         settingsStream: streams.stdout
           .split("\n")
@@ -258,6 +268,7 @@ export default Extension.make({
       after: { code: after.code, report: JSON.parse(after.stdout) },
       stoppedAgain: { code: stoppedAgain.code, stdout: stoppedAgain.stdout },
       restartedElsewhere: restarted.pid !== started.pid,
+      modes: { narrowed, fresh: modeOf(fresh), freshStopped: freshStopped.code },
     }).toEqual({
       started: {
         home,
@@ -272,6 +283,8 @@ export default Extension.make({
         parting: true,
         protocol: 1,
         caller: { who: "person", level: "full-access", fenced: false },
+        devices: { paired: 0, connected: 0, waitingForApproval: 0 },
+        links: { problem: expect.stringContaining("links.json") },
         line: true,
         settingsStream: true,
       },
@@ -290,43 +303,7 @@ export default Extension.make({
       },
       stoppedAgain: { code: 0, stdout: `No kernel is running on ${home}.\n` },
       restartedElsewhere: true,
-    });
-  });
-
-  it("reports the rest of the machines summary when links.json can't be read", async () => {
-    const home = newHome("links");
-    NodeFS.mkdirSync(NodePath.join(home, "access"), { mode: 0o700 });
-    NodeFS.writeFileSync(NodePath.join(home, "access", "links.json"), "{", { mode: 0o600 });
-
-    await detach(home);
-    const running = await un(home, "status", "--json");
-    const { machines } = JSON.parse(running.stdout) as {
-      machines: { devices?: unknown; links?: { problem?: string } } | null;
-    };
-
-    expect({
-      code: running.code,
-      devices: machines?.devices,
-      links: machines?.links,
-    }).toEqual({
-      code: 0,
-      devices: { paired: 0, connected: 0, waitingForApproval: 0 },
-      links: { problem: expect.stringContaining("links.json") },
-    });
-  });
-
-  it("closes its home to other users: makes a new one 700, and narrows one it owns", async () => {
-    const open = newHome("open");
-    NodeFS.chmodSync(open, 0o755);
-    const fresh = NodePath.join(open, "nested", "home");
-    await detach(open);
-    await detach(fresh);
-    const stopped = await un(fresh, "stop");
-
-    expect({ stopped: stopped.code, open: modeOf(open), fresh: modeOf(fresh) }).toEqual({
-      stopped: 0,
-      open: 0o700,
-      fresh: 0o700,
+      modes: { narrowed: 0o700, fresh: 0o700, freshStopped: 0 },
     });
   });
 

@@ -15,12 +15,3 @@ process.env.FAKE_CODEX_STATE = folder;
 process.env.CODEX_HOME = NodePath.join(folder, "home");
 
 afterAll(() => NodeFS.rmSync(folder, { recursive: true, force: true }));
-
-const flag = (name: string, on: boolean) =>
-  on
-    ? NodeFS.writeFileSync(NodePath.join(folder, name), "")
-    : NodeFS.rmSync(NodePath.join(folder, name), { force: true });
-
-export const breakCodex = (isBroken: boolean) => flag("broken", isBroken);
-
-export const signOutCodex = (signedOut: boolean) => flag("signed-out", signedOut);

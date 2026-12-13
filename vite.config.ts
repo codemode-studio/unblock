@@ -2,16 +2,12 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { defineConfig } from "vite-plus";
 
-import {
-  COMPILE_CACHE_ENV,
-  GIT_ENV,
-  SCRATCH,
-  TEST_HOME_ENV,
-  writeGitConfig,
-} from "./scripts/git-isolation.ts";
+import { GIT_ENV, SCRATCH, TEST_HOME_ENV, writeGitConfig } from "./scripts/git-isolation.ts";
+import { TEST_SETUP_FILES } from "./scripts/port-test-triggers.ts";
 
 const TEST_TMP = path.join(SCRATCH, "tmp", "os");
 fs.mkdirSync(TEST_TMP, { recursive: true });
+const COMPILE_CACHE = path.join(import.meta.dirname, "node_modules", ".vitest-cache", "compile");
 const FAKE_ACP = path.join(import.meta.dirname, "apps/cli/test/fixtures/fake-acp");
 writeGitConfig();
 
@@ -27,18 +23,28 @@ const IGNORED = [
 
 interface PortManifest {
   files: { local: string }[];
+  portOnly?: string[];
 }
 
-const PORTED = fs.globSync("packages/*/port.json", { cwd: import.meta.dirname }).flatMap((file) => {
+const MANIFESTS = fs.globSync("packages/*/port.json", { cwd: import.meta.dirname }).map((file) => {
   const manifest: PortManifest = JSON.parse(
     fs.readFileSync(path.join(import.meta.dirname, file), "utf8"),
   );
-  return manifest.files.map((entry) => path.posix.join(path.posix.dirname(file), entry.local));
+  return { dir: path.posix.dirname(file), manifest };
 });
+
+const PORTED = MANIFESTS.flatMap(({ dir, manifest }) =>
+  manifest.files.map((entry) => path.posix.join(dir, entry.local)),
+);
+
+const PORT_ONLY = MANIFESTS.flatMap(({ dir, manifest }) =>
+  (manifest.portOnly ?? []).map((local) => path.join(import.meta.dirname, dir, local)),
+);
+const PORT_TESTS = process.env.UNBLOCK_PORT_TESTS === "1";
 
 export default defineConfig({
   fmt: {
-    ignorePatterns: [...IGNORED, ...PORTED],
+    ignorePatterns: [...IGNORED, ...PORTED, "packages/*/port.json"],
     sortPackageJson: {},
   },
   lint: {
@@ -188,15 +194,21 @@ export default defineConfig({
       UNBLOCK_THREAD_CREDENTIAL: "",
       ...TEST_HOME_ENV,
       ...GIT_ENV,
-      ...COMPILE_CACHE_ENV,
+      // `vp test` reports Vitest's cache folder as tool-managed, so a compile cache there is no
+      // task's input: under `.scratch` every `node -e` script, which Node caches under one name,
+      // made the other packages' test tasks miss `vp run`'s cache.
+      NODE_COMPILE_CACHE: COMPILE_CACHE,
     },
-    setupFiles: [
-      path.join(import.meta.dirname, "apps/cli/test/fake-gh.ts"),
-      path.join(import.meta.dirname, "apps/cli/test/loopback-only.ts"),
-      path.join(import.meta.dirname, "scripts/fake-acp-check.ts"),
+    setupFiles: TEST_SETUP_FILES.map((file) => path.join(import.meta.dirname, file)),
+    include: PORT_TESTS ? PORT_ONLY : ["**/*.{test,spec,story}.?(c|m)[jt]s?(x)"],
+    exclude: [
+      "**/node_modules/**",
+      "**/dist/**",
+      "refs/**",
+      ".claude/**",
+      ".scratch/**",
+      ...(PORT_TESTS ? [] : PORT_ONLY),
     ],
-    include: ["**/*.{test,spec,story}.?(c|m)[jt]s?(x)"],
-    exclude: ["**/node_modules/**", "**/dist/**", "refs/**", ".claude/**", ".scratch/**"],
     retry: 0,
     // Ported tests run real git and SQLite; upstream gives them two minutes under parallel load.
     testTimeout: 120_000,

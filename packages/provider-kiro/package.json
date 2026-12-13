@@ -5,12 +5,10 @@
   "exports": {
     "./client": "./src/client.ts",
     "./settings": "./src/settings.ts",
-    "./server": "./src/server.ts",
     "./testing": "./src/testing.ts",
     "./server/*": "./src/server/*.ts"
   },
   "scripts": {
-    "test": "vp test run --config ../../vite.config.ts --dir .",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

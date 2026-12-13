@@ -189,5 +189,9 @@
       "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     }
   ],
-  "standins": []
+  "standins": [],
+  "portOnly": [
+    "src/errors.test.ts",
+    "src/schema.test.ts"
+  ]
 }

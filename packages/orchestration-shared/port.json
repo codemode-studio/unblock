@@ -173,11 +173,6 @@
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
-      "upstream": "packages/shared/src/agentAwareness.test.ts",
-      "local": "src/agentAwareness.test.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
-    },
-    {
       "upstream": "packages/shared/src/agentAwareness.ts",
       "local": "src/agentAwareness.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
@@ -313,19 +308,9 @@
       "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
-      "upstream": "packages/shared/src/composerTrigger.test.ts",
-      "local": "src/composerTrigger.test.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
-    },
-    {
       "upstream": "packages/shared/src/composerTrigger.ts",
       "local": "src/composerTrigger.ts",
       "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
-    },
-    {
-      "upstream": "packages/shared/src/connectAuth.test.ts",
-      "local": "src/connectAuth.test.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
       "upstream": "packages/shared/src/connectAuth.ts",
@@ -403,19 +388,9 @@
       "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
-      "upstream": "packages/shared/src/hostClassification.test.ts",
-      "local": "src/hostClassification.test.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
-    },
-    {
       "upstream": "packages/shared/src/hostClassification.ts",
       "local": "src/hostClassification.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
-    },
-    {
-      "upstream": "packages/shared/src/htmlRender.test.ts",
-      "local": "src/htmlRender.test.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
       "upstream": "packages/shared/src/htmlRender.ts",
@@ -755,11 +730,6 @@
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
-      "upstream": "packages/shared/src/remote.test.ts",
-      "local": "src/remote.test.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
-    },
-    {
       "upstream": "packages/shared/src/remote.ts",
       "local": "src/remote.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
@@ -981,5 +951,60 @@
       "local": "src/windowsSystem.ts",
       "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     }
+  ],
+  "portOnly": [
+    "src/AgentScope.test.ts",
+    "src/String.test.ts",
+    "src/agentTools.test.ts",
+    "src/assistantCitations.test.ts",
+    "src/cliArgs.test.ts",
+    "src/cliRelease.test.ts",
+    "src/codexArtifactTemplates.test.ts",
+    "src/codexMarkdownDirectives.test.ts",
+    "src/composerContextReferences.test.ts",
+    "src/fileLinks.test.ts",
+    "src/filePreview.test.ts",
+    "src/git.test.ts",
+    "src/gitPatchPath.test.ts",
+    "src/grepOutput.test.ts",
+    "src/image.test.ts",
+    "src/inlineSkills.test.ts",
+    "src/keybindingMatching.test.ts",
+    "src/keybindings.test.ts",
+    "src/logging.rotation.test.ts",
+    "src/logging.test.ts",
+    "src/markdownGithubAlerts.test.ts",
+    "src/markdownLinks.test.ts",
+    "src/markdownListIndentation.test.ts",
+    "src/markdownPipeline.test.ts",
+    "src/markdownWindowsPaths.test.ts",
+    "src/mcpApp.test.ts",
+    "src/mcpResponsePayloads.test.ts",
+    "src/model.test.ts",
+    "src/nodeRuntime.test.ts",
+    "src/observability.test.ts",
+    "src/orchestrationV2BoundedSnapshot.test.ts",
+    "src/orchestrationV2DedupedBodies.test.ts",
+    "src/orchestrationV2ManualContinuation.test.ts",
+    "src/orchestrationV2PendingBackgroundWork.test.ts",
+    "src/orchestrationV2Timeline.test.ts",
+    "src/path.test.ts",
+    "src/projectMonogram.test.ts",
+    "src/projectSettings.test.ts",
+    "src/proposedPlanText.test.ts",
+    "src/relaySigning.test.ts",
+    "src/schemaJson.test.ts",
+    "src/searchRanking.test.ts",
+    "src/semver.test.ts",
+    "src/serverSettings.test.ts",
+    "src/shell.test.ts",
+    "src/sourceControl.test.ts",
+    "src/terminalOutput.test.ts",
+    "src/threadFindText.test.ts",
+    "src/threadSearch.test.ts",
+    "src/toolActivity.test.ts",
+    "src/toolOutput.test.ts",
+    "src/unblockProjectFile.test.ts",
+    "src/video.test.ts"
   ]
 }

@@ -16,6 +16,7 @@ import * as ProviderProcesses from "./providerProcesses.ts";
 const PACKAGE = NodeURL.fileURLToPath(new URL("../../", import.meta.url));
 const SCRATCH = NodeURL.fileURLToPath(new URL("../../../../.scratch/tmp/", import.meta.url));
 const HARMLESS = ["-e", "setTimeout(() => {}, 60_000)"];
+const OUTLIVES_THE_TEST = ["-e", "setTimeout(() => {}, 300_000)"];
 
 let base: string;
 beforeEach(() => {
@@ -43,7 +44,10 @@ const isRunning = (pid: number) => {
   return state !== "" && !state.startsWith("Z");
 };
 
-/** A kernel in its own process that records one harmless provider, and is then killed. */
+/**
+ * A kernel in its own process that records one harmless provider, and is then killed. The
+ * provider shares the kernel's stdout, so `gone` resolves once the provider has exited too.
+ */
 const deadKernelWithProvider = async () => {
   const owner = NodeChildProcess.spawn(
     process.execPath,
@@ -62,9 +66,9 @@ const base = ${JSON.stringify(base)};
 await Effect.runPromise(
   Effect.gen(function* () {
     const { register } = yield* ProviderProcesses.ProviderProcesses;
-    const provider = NodeChildProcess.spawn(process.execPath, ${JSON.stringify(HARMLESS)}, {
+    const provider = NodeChildProcess.spawn(process.execPath, ${JSON.stringify(OUTLIVES_THE_TEST)}, {
       detached: true,
-      stdio: "ignore",
+      stdio: ["ignore", "inherit", "ignore"],
     });
     register(provider.pid);
     console.log(\`provider \${provider.pid}\`);
@@ -83,6 +87,7 @@ await Effect.runPromise(
     ],
     { cwd: PACKAGE, stdio: ["ignore", "pipe", "inherit"] },
   );
+  const gone = new Promise<void>((resolve) => owner.stdout!.once("close", resolve));
   const provider = await new Promise<number>((resolve, reject) => {
     NodeReadline.createInterface({ input: owner.stdout! }).on("line", (line) => {
       const pid = /^provider (\d+)$/.exec(line)?.[1];
@@ -94,19 +99,17 @@ await Effect.runPromise(
   const exited = new Promise((resolve) => owner.once("exit", resolve));
   owner.kill("SIGKILL");
   await exited;
-  return provider;
+  return { provider, gone };
 };
 
 it("stops a provider that a killed kernel recorded when the next kernel starts", async () => {
-  const provider = await deadKernelWithProvider();
+  const { provider, gone } = await deadKernelWithProvider();
   const leftRunning = isRunning(provider);
 
   await startKernel();
+  await gone;
 
-  expect({ leftRunning, afterStart: isRunning(provider) }).toEqual({
-    leftRunning: true,
-    afterStart: false,
-  });
+  expect(leftRunning).toBe(true);
 });
 
 it("never signals a recorded PID whose process started at another time", async () => {

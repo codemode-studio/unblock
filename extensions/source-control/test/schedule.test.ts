@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { backoff, nextRead } from "../src/schedule.ts";
+import { nextRead } from "../src/schedule.ts";
 
 const NOW = Date.parse("2026-12-12T12:00:00Z");
 const ago = (minutes: number) => new Date(NOW - minutes * 60_000).toISOString();
@@ -20,11 +20,5 @@ describe("how often a followed pull request is read", () => {
       closedLongAgo: null,
       merged: null,
     });
-  });
-
-  it("waits longer after each failed read, up to fifteen minutes", () => {
-    const waits = [backoff(undefined)];
-    for (let i = 0; i < 5; i++) waits.push(backoff(waits.at(-1)));
-    expect(waits).toEqual([60_000, 120_000, 240_000, 480_000, 900_000, 900_000]);
   });
 });

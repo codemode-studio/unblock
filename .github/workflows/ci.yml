@@ -20,7 +20,7 @@ jobs:
   changes:
     name: Changed files
     if: github.event_name == 'pull_request'
-    runs-on: ubuntu-24.04
+    runs-on: blacksmith-2vcpu-ubuntu-2404
     permissions:
       pull-requests: read
     outputs:
@@ -47,9 +47,9 @@ jobs:
       matrix:
         include:
           - arch: x86_64
-            runner: ubuntu-24.04
+            runner: blacksmith-8vcpu-ubuntu-2404
           - arch: arm64
-            runner: ubuntu-24.04-arm
+            runner: blacksmith-8vcpu-ubuntu-2404-arm
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
@@ -83,6 +83,12 @@ jobs:
         run: vp run typecheck
       - name: Tests
         run: vp run test
+      - name: Port-only tests
+        env:
+          PORT_TESTS_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          git fetch -q --no-tags --depth=1 origin "$PORT_TESTS_BASE" || true
+          node scripts/port-tests.ts
       - name: Tear
         run: vp run tear
       - name: Port verify
@@ -95,7 +101,7 @@ jobs:
     needs: changes
     # Pushes to main skip `changes` and always run.
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
-    runs-on: namespace-profile-donnes
+    runs-on: blacksmith-6vcpu-macos-27
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
@@ -106,6 +112,12 @@ jobs:
         run: vp run typecheck
       - name: Tests
         run: vp run test
+      - name: Port-only tests
+        env:
+          PORT_TESTS_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          git fetch -q --no-tags --depth=1 origin "$PORT_TESTS_BASE" || true
+          node scripts/port-tests.ts
       - name: Tear
         run: vp run tear
       - name: Port verify
@@ -121,7 +133,7 @@ jobs:
     name: Benchmarks
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.code == 'true' }}
-    runs-on: namespace-profile-donnes
+    runs-on: blacksmith-6vcpu-macos-27
     timeout-minutes: 60
     permissions:
       contents: read

@@ -116,11 +116,6 @@
       "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
-      "upstream": "packages/provider-kiro/src/server.ts",
-      "local": "src/server.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
-    },
-    {
       "upstream": "packages/provider-kiro/src/server/acpSupport.ts",
       "local": "src/server/acpSupport.ts",
       "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
@@ -130,16 +125,6 @@
       "local": "src/server/adapter.ts",
       "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282",
       "patch": "Export Kiro's capabilities, which agent-acp declares before it builds an adapter."
-    },
-    {
-      "upstream": "packages/provider-kiro/src/server/driver.test.ts",
-      "local": "src/server/driver.test.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
-    },
-    {
-      "upstream": "packages/provider-kiro/src/server/driver.ts",
-      "local": "src/server/driver.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
       "upstream": "packages/provider-kiro/src/server/status.ts",

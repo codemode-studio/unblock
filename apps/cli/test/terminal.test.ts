@@ -1,6 +1,5 @@
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
-import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
@@ -170,6 +169,21 @@ const registration = (home: string) => {
 };
 
 const daemonPid = (home: string) => registration(home).pid;
+
+/** Resolves once `name` is gone from `parent`, as the folder reports changes. */
+const removed = (parent: string, name: string) =>
+  new Promise<void>((resolve) => {
+    const watcher = NodeFS.watch(parent, () => {
+      if (!NodeFS.existsSync(NodePath.join(parent, name))) {
+        watcher.close();
+        resolve();
+      }
+    });
+    if (!NodeFS.existsSync(NodePath.join(parent, name))) {
+      watcher.close();
+      resolve();
+    }
+  });
 
 const processState = (pid: number) =>
   NodeChildProcess.spawnSync("ps", ["-o", "stat=", "-p", String(pid)], {
@@ -604,22 +618,23 @@ describe("a thread's terminal", () => {
   it("leaves no daemon behind a kernel killed with SIGKILL", SLOW, async () => {
     const killed = await ready("terminal-killed-");
     try {
-      const { pid, socket } = await killed.run(
+      const { pid, folder } = await killed.run(
         Effect.gen(function* () {
           const { threadId } = yield* createThread(killed.home, "monodrive-killed");
           yield* invoke("terminal.open", { threadId });
-          return registration(killed.home);
+          const [name] = NodeFS.readdirSync(runtimeRoot(killed.home));
+          return { pid: daemonPid(killed.home), folder: name! };
         }),
       );
-      const connection = NodeNet.createConnection(socket);
-      await new Promise((resolve) => connection.once("connect", resolve));
-      const closed = new Promise((resolve) => connection.once("close", resolve));
-      connection.on("error", () => {});
+      const shutDown = removed(runtimeRoot(killed.home), folder);
       const running = alive(pid);
       process.kill(killed.pid!, "SIGKILL");
-      await closed;
+      await shutDown;
 
-      expect({ running, after: alive(pid) }).toEqual({ running: true, after: false });
+      expect({ running, registered: NodeFS.readdirSync(runtimeRoot(killed.home)) }).toEqual({
+        running: true,
+        registered: [],
+      });
     } finally {
       await killed.stop();
     }

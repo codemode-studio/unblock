@@ -206,5 +206,9 @@
       "local": "src/server/stderr.ts",
       "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     }
+  ],
+  "portOnly": [
+    "src/server/nativeLogging.test.ts",
+    "src/server/stderr.test.ts"
   ]
 }

@@ -943,6 +943,10 @@ name: the header, the license, upstream links and package names in
   which the tool re-applies when a file is updated. An agent carrying an
   upstream change over reads both and reconciles them where the patch no
   longer applies.
+- A ported test of upstream code we did not change in a way that matters is
+  listed under `portOnly` and runs only when the port changed
+  (`vp run test:port`, and `vp run check` and CI decide by the diff). A
+  patch of ours is proven by a test of our own that runs every time.
 
 **Catching up is routine.** Every ported file and stand-in is pinned to one
 upstream commit, now `ecc3ba72`, so `port status` is one diff per package.
@@ -4071,8 +4075,10 @@ Invariants we hold, each with the code that holds it:
   turns on Node's compile cache in `<home>/cache/compile` before it imports
   the CLI, so `un` and the kernel strip types and compile each module once,
   until its source changes. `NODE_COMPILE_CACHE` names another folder and
-  `NODE_DISABLE_COMPILE_CACHE` turns it off. Tests and scratch kernels share
-  `.scratch/cache/compile`, since each has a home of its own.
+  `NODE_DISABLE_COMPILE_CACHE` turns it off. Since each has a home of its own,
+  scratch kernels share `.scratch/cache/compile` and tests share
+  `node_modules/.vitest-cache/compile`, a folder `vp test` reports as its own,
+  so the cache is never an input of a test task's `vp run` cache.
 - **A command that only talks to a kernel loads no kernel code.** `un run`,
   `watch`, `status`, `stop`, `pair`, `connect`, `link` and the rest, and the
   `serve --detach` parent, import neither `@unblock/kernel`, the SQLite
@@ -4395,6 +4401,11 @@ that works is built first. Each is his to overturn:
   accept automations** (`acceptsAutomations`). A list of refused prefixes
   missed `machines.call` and every command that calls others; marking what is
   safe to run unattended fails closed.
+- **Upstream's tests of upstream code we did not change run only when the
+  port changes.** They are listed under `portOnly` in their `port.json`, and
+  `vp run check` and CI run them when the port, a dependency or the test setup
+  changed since the base. Each patch of ours that only they proved has a test
+  of our own that runs every time.
 
 Waiting on the user, about moving threads (each answered for now as
 recommended):

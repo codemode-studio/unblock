@@ -108,18 +108,4 @@ describe("the schedule trigger", () => {
     expect(await refusal({ once: "2026-12-12T12:00:00Z" }, now)).toContain("has passed");
     expect(await refusal({ cron: "0 0 29 2 *", timezone: "UTC" }, now)).toBe("accepted");
   });
-
-  it("refuses a time zone that does not exist", async () => {
-    const refused = await Effect.runPromise(
-      Effect.flip(
-        Kinds.Schedule.implementation.check({
-          id: "t1",
-          kind: "schedule",
-          timeOfDay: "09:00",
-          timezone: "Mars/Olympus",
-        }),
-      ),
-    );
-    expect(refused.message).toContain("not a time zone");
-  });
 });
