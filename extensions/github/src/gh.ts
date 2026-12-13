@@ -26,7 +26,12 @@ const environment = () => {
 
 const run = (args: ReadonlyArray<string>) =>
   Effect.callback<
-    { readonly code: number; readonly stdout: string; readonly missing: boolean },
+    {
+      readonly code: number;
+      readonly stdout: string;
+      readonly missing: boolean;
+      readonly timedOut: boolean;
+    },
     never
   >((resume) => {
     const child = NodeChildProcess.execFile(
@@ -42,7 +47,8 @@ const run = (args: ReadonlyArray<string>) =>
       (error, stdout) => {
         const missing = error !== null && "code" in error && error.code === "ENOENT";
         const code = error === null ? 0 : typeof error.code === "number" ? error.code : 1;
-        resume(Effect.succeed({ code, stdout: String(stdout), missing }));
+        const timedOut = error !== null && error.killed === true;
+        resume(Effect.succeed({ code, stdout: String(stdout), missing, timedOut }));
       },
     );
     return Effect.sync(() => child.kill("SIGKILL"));
@@ -52,6 +58,19 @@ const notInstalled = new Provider.Unavailable({
   reason:
     "GitHub's command gh is not installed. Install it from https://cli.github.com and run `gh auth login`, or save a token in source-control.token.",
 });
+
+/** gh's answer to `args`, failing when gh is missing or gave none within ten seconds. */
+const answer = (args: ReadonlyArray<string>) =>
+  Effect.gen(function* () {
+    const result = yield* run(args);
+    if (result.missing) return yield* notInstalled;
+    if (result.timedOut) {
+      return yield* new Provider.Unavailable({
+        reason: `gh did not answer within ten seconds. Run \`gh ${args.join(" ")}\` in a terminal to see why.`,
+      });
+    }
+    return result;
+  });
 
 const Status = Schema.fromJsonString(
   Schema.Struct({
@@ -76,8 +95,7 @@ const Status = Schema.fromJsonString(
  */
 export const signedIn = (host: string) =>
   Effect.gen(function* () {
-    const result = yield* run(["auth", "status", "--json", "hosts"]);
-    if (result.missing) return yield* notInstalled;
+    const result = yield* answer(["auth", "status", "--json", "hosts"]);
     const status = yield* Schema.decodeEffect(Status)(result.stdout).pipe(Effect.option);
     const accounts = (Option.isSome(status) ? (status.value.hosts[host] ?? []) : []).filter(
       (account) => LOGIN.test(account.login),
@@ -96,8 +114,7 @@ export const signedIn = (host: string) =>
 export const active = (host: string) =>
   Effect.gen(function* () {
     if (!HOST.test(host)) return null;
-    const result = yield* run(["config", "get", "user", "--host", host]);
-    if (result.missing) return yield* notInstalled;
+    const result = yield* answer(["config", "get", "user", "--host", host]);
     const login = result.stdout.trim();
     return result.code === 0 && LOGIN.test(login) ? login : null;
   });
@@ -110,8 +127,7 @@ export const token = (host: string, login: string) =>
         reason: `${login} on ${host} is not an account gh can name.`,
       });
     }
-    const result = yield* run(["auth", "token", "--hostname", host, "--user", login]);
-    if (result.missing) return yield* notInstalled;
+    const result = yield* answer(["auth", "token", "--hostname", host, "--user", login]);
     const value = result.stdout.trim();
     if (result.code !== 0 || value === "") {
       return yield* new Provider.Unavailable({
