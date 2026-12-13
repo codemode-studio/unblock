@@ -1580,6 +1580,30 @@ export default Extension.make({
     expect(tokensSeen(from)).toEqual(new Set([PERSONAL]));
   });
 
+  it("reads the newest hundred comments of an issue with more, and says older ones were left out", async () => {
+    const repository = github.repository("donnes-personal", "vorea-comments");
+    const issue = github.issue(repository, {
+      title: "Map tiles flicker",
+      author: "donnes-personal",
+      comments: Array.from({ length: 120 }, (_, n) => ({
+        id: `IC_${n + 1}`,
+        author: "donnes-work",
+        body: `Comment ${n + 1}`,
+        createdAt: new Date(Date.UTC(2026, 10, 1, 0, n)).toISOString(),
+      })),
+    });
+    const work = await checkout(kernel, "donnes-personal", "vorea-comments");
+    const read = (await kernel.run(
+      invoke("source-control.issue", { folder: work, issue: String(issue.number) }),
+    )) as IssueRead & { readonly commentsTruncated: boolean };
+    expect({
+      count: read.comments.length,
+      first: read.comments[0]?.body,
+      last: read.comments.at(-1)?.body,
+      truncated: read.commentsTruncated,
+    }).toEqual({ count: 100, first: "Comment 21", last: "Comment 120", truncated: true });
+  });
+
   it("refuses an issue that does not exist, one of another repository, and a host no extension reaches", async () => {
     github.repository("donnes-personal", "configs");
     const work = await checkout(kernel, "donnes-personal", "configs");

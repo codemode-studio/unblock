@@ -391,18 +391,31 @@ const connection = <A>(nodes: ReadonlyArray<A>) => ({
   pageInfo: { hasNextPage: false, endCursor: null },
 });
 
+/** One page of `nodes` as GitHub pages a connection: `first` after a cursor, or `last` before one. */
 const page = <A>(nodes: ReadonlyArray<A>, args: Record<string, unknown>) => {
-  const start = typeof args.after === "string" ? Number(args.after) : 0;
-  const first = typeof args.first === "number" ? args.first : 100;
-  const end = start + first;
+  const backward = typeof args.last === "number";
+  const end = backward
+    ? typeof args.before === "string"
+      ? Number(args.before)
+      : nodes.length
+    : Math.min(
+        nodes.length,
+        (typeof args.after === "string" ? Number(args.after) : 0) +
+          (typeof args.first === "number" ? args.first : 100),
+      );
+  const start = backward
+    ? Math.max(0, end - Number(args.last))
+    : typeof args.after === "string"
+      ? Number(args.after)
+      : 0;
   return {
     nodes: nodes.slice(start, end),
     totalCount: nodes.length,
     pageInfo: {
       hasNextPage: end < nodes.length,
       endCursor: end < nodes.length ? String(end) : null,
-      hasPreviousPage: false,
-      startCursor: null,
+      hasPreviousPage: start > 0,
+      startCursor: start > 0 ? String(start) : null,
     },
   };
 };
