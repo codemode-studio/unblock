@@ -161,6 +161,10 @@ export const serve = (options: { readonly version: string; readonly level: Level
     const startedAt = Date.now();
     const local = LocalSocketServer.make(paths.socket);
     const httpServer = NodeHttp.createServer();
+    const watcher =
+      process.platform === "darwin"
+        ? (yield* Effect.promise(() => import("./worker-watch.ts"))).watch
+        : undefined;
 
     const kernel = Kernel.layer.pipe(
       Layer.provide(Layer.succeed(Kernel.Rpc.TransportCaller, Kernel.Rpc.localUser)),
@@ -199,6 +203,7 @@ export const serve = (options: { readonly version: string; readonly level: Level
           typechecker: NodeExtensionLoader.typechecker(),
           dataDirectory: paths.spaceData,
           home: paths.home,
+          ...(watcher === undefined ? {} : { watcher }),
         }),
       ),
       Layer.provide(NodeExtensionLoader.layer(paths.builtinExtensions)),

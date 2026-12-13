@@ -28,6 +28,7 @@ import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
+import * as PlatformError from "effect/PlatformError";
 import * as Queue from "effect/Queue";
 import * as RpcClient from "effect/rpc/RpcClient";
 import * as RpcServer from "effect/rpc/RpcServer";
@@ -279,6 +280,9 @@ let replayed = new Map<string, ReadonlyArray<string>>();
 
 const reporters = new Set<(directory: string, path: string) => void>();
 
+/** The watcher the host is given in place of the file system's, when set. */
+let givenWatcher: ExtensionHost.ExtensionHostConfig["Service"]["watcher"];
+
 /**
  * Reports a change to the watchers on `directory`, since macOS's watcher can
  * lose one made while another watcher in the process starts or stops.
@@ -456,6 +460,7 @@ const kernel = () =>
         typechecker: { command: "tsc", args: [] },
         dataDirectory: NodePath.join(home, "data"),
         home,
+        ...(givenWatcher === undefined ? {} : { watcher: givenWatcher }),
       }),
     ),
     Layer.provide(loader),
@@ -548,6 +553,7 @@ const setup = () => {
   seenHost = undefined;
   holding = undefined;
   lingering = undefined;
+  givenWatcher = undefined;
 };
 
 describe("ExtensionHost", () => {
@@ -639,6 +645,83 @@ describe("ExtensionHost", () => {
       afterRefusal: { answer: "v1", state: "active" },
       afterFix: { answer: "v2", error: undefined },
     });
+  });
+
+  it("starts without waiting for a watcher it was given, and loads what changed before that watcher was ready", async () => {
+    setup();
+    write(space(), "notes", "v1");
+    const ready = Deferred.makeUnsafe<void>();
+    givenWatcher = (_directory, options) =>
+      Stream.unwrap(
+        Deferred.await(ready).pipe(
+          Effect.andThen(Effect.sync(() => options.onReady?.())),
+          Effect.as(Stream.never),
+        ),
+      );
+
+    const result = await run(
+      Effect.gen(function* () {
+        const atStart = yield* say("notes");
+        write(space(), "notes", "v2");
+        yield* Deferred.succeed(ready, undefined);
+        yield* until((extensions) => extensions.get("notes")?.generation === 2);
+        return { atStart, afterReady: yield* say("notes") };
+      }),
+    );
+
+    expect(result).toEqual({ atStart: "v1", afterReady: "v2" });
+  });
+
+  it("restarts a watcher it was given that fails once ready, and loads what changed before the restart", async () => {
+    setup();
+    write(space(), "notes", "v1");
+    let spaceWatches = 0;
+    const restart = Deferred.makeUnsafe<void>();
+    givenWatcher = (directory, options) => {
+      const ready = Effect.sync(() => options.onReady?.());
+      if (directory !== space()) return Stream.unwrap(Effect.as(ready, Stream.never));
+      spaceWatches += 1;
+      if (spaceWatches === 1) {
+        return Stream.unwrap(
+          Effect.as(
+            ready,
+            Stream.fail(
+              PlatformError.systemError({
+                module: "FileSystem",
+                _tag: "Unknown",
+                method: "watch",
+                pathOrDescriptor: directory,
+                description: "The watch worker exited.",
+              }),
+            ),
+          ),
+        );
+      }
+      return Stream.unwrap(
+        Deferred.await(restart).pipe(
+          Effect.andThen(Effect.sync(() => write(space(), "notes", "v2"))),
+          Effect.andThen(ready),
+          Effect.as(Stream.never),
+        ),
+      );
+    };
+
+    const result = await run(
+      Effect.gen(function* () {
+        const host = yield* ExtensionHost.ExtensionHost;
+        const generation = Effect.map(
+          host.list,
+          (all) => all.find((status) => status.id === "notes")?.generation,
+        );
+        const atStart = yield* generation;
+        yield* Deferred.succeed(restart, undefined);
+        yield* until((extensions) => extensions.get("notes")?.generation === 2);
+        const said = yield* say("notes");
+        return { atStart, said, afterRestart: yield* generation };
+      }),
+    );
+
+    expect(result).toEqual({ atStart: 1, said: "v2", afterRestart: 2 });
   });
 
   it("keeps noticing changes after its file watcher fails", async () => {

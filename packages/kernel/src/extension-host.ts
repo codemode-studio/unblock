@@ -30,6 +30,7 @@ import * as Latch from "effect/Latch";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
@@ -64,6 +65,15 @@ export class ExtensionHostConfig extends Context.Service<
     readonly home: string;
     /** How `Extensions.typechecker` runs the TypeScript compiler. */
     readonly typechecker: { readonly command: string; readonly args: ReadonlyArray<string> };
+    /**
+     * Watches a source folder in place of the file system's watcher. The host
+     * does not wait for it to be ready before the first scan, and scans again
+     * once it is.
+     */
+    readonly watcher?: (
+      directory: string,
+      options: FileSystem.WatchOptions,
+    ) => Stream.Stream<FileSystem.WatchEvent, PlatformError.PlatformError>;
   }
 >()("unblock/kernel/ExtensionHostConfig") {}
 
@@ -136,7 +146,7 @@ const make = Effect.gen(function* () {
   const commands = yield* Commands;
   const streams = yield* Streams;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  const { sources, typechecker, dataDirectory, home } = yield* ExtensionHostConfig;
+  const { sources, typechecker, dataDirectory, home, watcher } = yield* ExtensionHostConfig;
   const hostScope = yield* Effect.scope;
 
   const loaded = new Map<ExtensionId, Loaded>();
@@ -519,7 +529,7 @@ const make = Effect.gen(function* () {
       const installed = yield* Latch.make();
       let listened = false;
       yield* Effect.forkScoped(Effect.andThen(installed.await, afterInstall));
-      const fileEvents = fs.watch(directory, {
+      const fileEvents = (watcher ?? fs.watch)(directory, {
         recursive: true,
         onReady: () => {
           listened = true;
@@ -543,8 +553,10 @@ const make = Effect.gen(function* () {
 
   /**
    * Resolves once the first watcher is installed, so a scan after it misses
-   * nothing. A stopped watcher is replaced and the directory read again; one
-   * that cannot start is retried less and less often, and said once.
+   * nothing, or at once for a given watcher, which reads the directory again
+   * after the first loads once it is installed. A stopped watcher is replaced
+   * and the directory read again; one that cannot start is retried less and
+   * less often, and said once.
    */
   const watch = Effect.fnUntraced(function* (directory: string) {
     const started = yield* Latch.make();
@@ -569,7 +581,11 @@ const make = Effect.gen(function* () {
         ? Effect.void
         : Effect.logInfo(`Watching ${directory} for extension changes again.`),
     );
-    yield* attempt(started.open).pipe(
+    const afterFirstInstall =
+      watcher === undefined
+        ? started.open
+        : Effect.andThen(Deferred.await(loadedAtStart), rescan(directory));
+    yield* attempt(afterFirstInstall).pipe(
       Effect.ensuring(started.open),
       Effect.andThen(
         Effect.forever(
@@ -580,7 +596,7 @@ const make = Effect.gen(function* () {
       ),
       Effect.forkScoped,
     );
-    yield* started.await;
+    if (watcher === undefined) yield* started.await;
   });
 
   for (const { source, directory } of sources) {
