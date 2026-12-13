@@ -1,5 +1,4 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as ServerConfig from "@unblock/orchestration/config";
 import * as BackgroundPolicy from "@unblock/orchestration/background/BackgroundPolicy";
 import * as GitManager from "@unblock/orchestration/git/GitManager";
@@ -54,7 +53,7 @@ export const layer = (options: {
   );
   return Layer.mergeAll(broadcaster, VcsProvisioningService.layer).pipe(
     Layer.provideMerge(workflow),
-    Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+    Layer.provideMerge(NodeCrypto.layer),
   );
 };
 

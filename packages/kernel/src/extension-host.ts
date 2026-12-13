@@ -38,6 +38,7 @@ import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
+import * as BoundedSpawner from "./bounded-spawner.ts";
 import * as KernelCalls from "./calls.ts";
 import { Commands } from "./commands.ts";
 import { Credentials as KernelCredentials } from "./credentials.ts";
@@ -145,7 +146,7 @@ const make = Effect.gen(function* () {
   const links = yield* Links;
   const commands = yield* Commands;
   const streams = yield* Streams;
-  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const spawner = BoundedSpawner.bounded(yield* ChildProcessSpawner.ChildProcessSpawner);
   const { sources, typechecker, dataDirectory, home, watcher } = yield* ExtensionHostConfig;
   const hostScope = yield* Effect.scope;
 

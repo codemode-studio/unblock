@@ -17,6 +17,7 @@ import {
 } from "@unblock/orchestration-contracts";
 import * as HostProcess from "@unblock/orchestration-shared/HostProcess";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
@@ -190,6 +191,7 @@ const program = Effect.gen(function* () {
   Effect.timeout("4 minutes"),
   Effect.scoped,
   Effect.provide(runtime),
+  Effect.provide(NodeServices.layer),
   Effect.provideService(HostProcess.Environment, environment),
 );
 

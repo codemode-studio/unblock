@@ -20,6 +20,11 @@ const TypeId = "~unblock/sdk/Extension";
 /**
  * What the kernel gives every extension's `activate`. Files, paths and
  * processes are Effect's own services, so an extension needs no Node import.
+ *
+ * A process started through `ChildProcessSpawner` is killed, its whole group
+ * with it, two seconds after it is asked to stop, unless its command sets
+ * `forceKillAfter`: a longer grace is that option with a longer time, and
+ * `Duration.infinity` waits for it with no limit.
  */
 export type Services =
   | Scope.Scope

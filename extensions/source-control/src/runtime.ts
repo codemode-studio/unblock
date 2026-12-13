@@ -1,5 +1,4 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as ServerConfig from "@unblock/orchestration/config";
 import * as ProcessRunner from "@unblock/orchestration/processRunner";
 import * as RepositoryIdentityResolver from "@unblock/orchestration/project/RepositoryIdentityResolver";
@@ -71,10 +70,7 @@ const layer = (folder: string) => {
   return Layer.mergeAll(
     host.pipe(Layer.provide(ServerSettings.layer)),
     RepositoryIdentityResolver.layer.pipe(Layer.provide(ProcessRunner.layer)),
-  ).pipe(
-    Layer.provideMerge(vcs),
-    Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-  );
+  ).pipe(Layer.provideMerge(vcs), Layer.provideMerge(NodeCrypto.layer));
 };
 
 /** Git and repository identities for code hosts, built on first use into the caller's scope. */

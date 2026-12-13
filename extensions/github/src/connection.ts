@@ -1,5 +1,4 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import * as NodeServices from "@effect/platform-node/NodeServices";
 import type * as Provider from "@unblock/extension-source-control/provider";
 import { VcsProcessSpawnError } from "@unblock/orchestration-contracts";
 import * as HostProcess from "@unblock/orchestration-shared/HostProcess";
@@ -129,7 +128,7 @@ export const connect = (account: Provider.Account, apiUrl: string) =>
         ),
       ),
       Layer.provideMerge(http(apiUrl)),
-      Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+      Layer.provideMerge(NodeCrypto.layer),
       Layer.provideMerge(Layer.succeed(SourceControlHost.SourceControlHost, host)),
     );
     const context = yield* Layer.build(services);

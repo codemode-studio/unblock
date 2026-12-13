@@ -531,6 +531,159 @@ export default Extension.make({
   });
 });
 
+const STUBBORN = NodePath.join(REPO, "apps/cli/test/fixtures/stubborn");
+
+/** `home`'s kernel, started in the background with the stubborn extension active. */
+const withStubborn = async (home: string) => {
+  const root = NodePath.join(home, "spaces", "default", "extensions", "stubborn");
+  NodeFS.cpSync(NodePath.join(STUBBORN, "src"), NodePath.join(root, "src"), { recursive: true });
+  NodeFS.copyFileSync(
+    NodePath.join(STUBBORN, "extension.json"),
+    NodePath.join(root, "extension.json"),
+  );
+  await detach(home);
+  await run(
+    home,
+    Effect.gen(function* () {
+      const kernel = yield* KernelClient.KernelClient;
+      yield* kernel["extension.watch"]().pipe(
+        Stream.filter(
+          (event) =>
+            (event._tag === "Snapshot" &&
+              event.extensions.some((each) => each.id === "stubborn" && each.state === "active")) ||
+            (event._tag === "Updated" &&
+              event.status.id === "stubborn" &&
+              event.status.state === "active"),
+        ),
+        Stream.runHead,
+      );
+    }),
+  );
+  return root;
+};
+
+const heldPipes: Array<string> = [];
+
+/**
+ * A named pipe the stubborn program holds open for writing while it runs: `started` once it opened
+ * it, `gone` once every process that held it is gone. The program writes its pid beside it.
+ */
+const heldPipe = (home: string) => {
+  const fifo = NodePath.join(home, "held");
+  NodeChildProcess.execFileSync("mkfifo", [fifo]);
+  heldPipes.push(fifo);
+  const reader = NodeFS.createReadStream(fifo);
+  reader.resume();
+  return {
+    fifo,
+    started: new Promise<void>((resolve) => reader.once("open", () => resolve())),
+    gone: new Promise<void>((resolve) => reader.once("close", () => resolve())),
+  };
+};
+
+/** Kills the group of each stubborn program a test left running, by the pid it wrote itself. */
+const killHeldPrograms = () => {
+  for (const fifo of heldPipes.splice(0)) {
+    const pidFile = `${fifo}.pid`;
+    if (!NodeFS.existsSync(pidFile)) continue;
+    try {
+      process.kill(-Number(NodeFS.readFileSync(pidFile, "utf8")), "SIGKILL");
+    } catch (error) {
+      if (!(error instanceof Error && "code" in error && error.code === "ESRCH")) throw error;
+    }
+  }
+};
+
+/** Ten times the two seconds a stubborn program gets before SIGKILL. */
+const KILLED_WITHIN_MS = 20_000;
+
+const settlesWithin = (promise: Promise<void>, ms: number) =>
+  Promise.race([
+    promise.then(() => true),
+    new Promise<false>((resolve) => setTimeout(() => resolve(false), ms).unref()),
+  ]);
+
+describe("a kernel whose extension started a program that ignores SIGTERM", () => {
+  afterEach(async () => {
+    killHeldPrograms();
+    await stopAll();
+  });
+
+  it("kills the program of a command whose caller left", async () => {
+    const home = newHome("stubborn-left");
+    await withStubborn(home);
+    const held = heldPipe(home);
+    const hold = spawnUn(home, [
+      "run",
+      "stubborn.hold",
+      "--input",
+      JSON.stringify({ fifo: held.fifo, holder: "command" }),
+    ]);
+    const holdExited = new Promise((resolve) => hold.once("close", resolve));
+    await held.started;
+    process.kill(hold.pid!, "SIGTERM");
+    await holdExited;
+
+    expect(await settlesWithin(held.gone, KILLED_WITHIN_MS)).toBe(true);
+  });
+
+  it("finishes unloading an extension whose scope holds the program, and kills it", async () => {
+    const home = newHome("stubborn-unload");
+    const root = await withStubborn(home);
+    const held = heldPipe(home);
+    const hold = await un(
+      home,
+      "run",
+      "stubborn.hold",
+      "--input",
+      JSON.stringify({ fifo: held.fifo, holder: "extension" }),
+    );
+    await held.started;
+    const log = await followLog(home);
+    const slow = log.lineWith("Extension stubborn has been unloading for").then(() => "slow");
+    const removed = run(
+      home,
+      Effect.gen(function* () {
+        const kernel = yield* KernelClient.KernelClient;
+        yield* kernel["extension.watch"]().pipe(
+          Stream.tap((event) =>
+            Effect.sync(() => {
+              if (event._tag === "Snapshot") NodeFS.rmSync(root, { recursive: true });
+            }),
+          ),
+          Stream.filter((event) => event._tag === "Removed" && event.id === "stubborn"),
+          Stream.runHead,
+        );
+      }),
+    ).then(() => "removed");
+    const unload = await Promise.race([removed, slow]);
+    await log.stop();
+
+    expect(unload).toBe("removed");
+    await held.gone;
+    expect(hold.code, hold.stderr).toBe(0);
+  });
+
+  it("stops with exit 0 while a command waits on the program, and kills it", async () => {
+    const home = newHome("stubborn-stop");
+    await withStubborn(home);
+    const held = heldPipe(home);
+    const hold = spawnUn(home, [
+      "run",
+      "stubborn.hold",
+      "--input",
+      JSON.stringify({ fifo: held.fifo, holder: "command" }),
+    ]);
+    const holdExited = new Promise((resolve) => hold.once("close", resolve));
+    await held.started;
+    const stopped = await un(home, "stop");
+
+    expect({ code: stopped.code, stderr: stopped.stderr }).toEqual({ code: 0, stderr: "" });
+    await held.gone;
+    await holdExited;
+  });
+});
+
 describe("a kernel's log and who may stop it", () => {
   const SECRET = "vault-token-that-must-stay-out-of-logs";
   const GITHUB_TOKEN = "gho_savedGitHubTokenThatMustStayOutOfLogs";

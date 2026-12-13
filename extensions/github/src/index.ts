@@ -4,6 +4,9 @@ import * as NodePath from "node:path";
 import * as Provider from "@unblock/extension-source-control/provider";
 import { DataDirectory, Extension, ExtensionPoint, Setting } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
+import type * as FileSystem from "effect/FileSystem";
+import type * as Path from "effect/Path";
+import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 
@@ -41,6 +44,9 @@ export default Extension.make({
       Effect.provideService(Setting.Settings, settings),
     );
     const { path: dataFolder } = yield* DataDirectory;
+    const platform = yield* Effect.context<
+      ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem | Path.Path
+    >();
     const signedOut = NodePath.join(dataFolder, "signed-out");
     const emptyConfig = yield* Effect.cached(
       Effect.promise(async () => {
@@ -79,7 +85,7 @@ export default Extension.make({
           Effect.gen(function* () {
             const { connect } = yield* Effect.promise(() => import("./connection.ts"));
             return yield* connect(account, yield* apiUrl);
-          }),
+          }).pipe(Effect.provide(platform)),
       },
     });
   }),
