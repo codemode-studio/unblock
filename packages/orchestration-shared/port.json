@@ -173,11 +173,6 @@
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
-      "upstream": "packages/shared/src/agentAwareness.test.ts",
-      "local": "src/agentAwareness.test.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
-    },
-    {
       "upstream": "packages/shared/src/agentAwareness.ts",
       "local": "src/agentAwareness.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
@@ -313,19 +308,9 @@
       "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
-      "upstream": "packages/shared/src/composerTrigger.test.ts",
-      "local": "src/composerTrigger.test.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
-    },
-    {
       "upstream": "packages/shared/src/composerTrigger.ts",
       "local": "src/composerTrigger.ts",
       "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
-    },
-    {
-      "upstream": "packages/shared/src/connectAuth.test.ts",
-      "local": "src/connectAuth.test.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
       "upstream": "packages/shared/src/connectAuth.ts",
@@ -403,19 +388,9 @@
       "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
-      "upstream": "packages/shared/src/hostClassification.test.ts",
-      "local": "src/hostClassification.test.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
-    },
-    {
       "upstream": "packages/shared/src/hostClassification.ts",
       "local": "src/hostClassification.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
-    },
-    {
-      "upstream": "packages/shared/src/htmlRender.test.ts",
-      "local": "src/htmlRender.test.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
       "upstream": "packages/shared/src/htmlRender.ts",
@@ -752,11 +727,6 @@
     {
       "upstream": "packages/shared/src/relaySigning.ts",
       "local": "src/relaySigning.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
-    },
-    {
-      "upstream": "packages/shared/src/remote.test.ts",
-      "local": "src/remote.test.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
