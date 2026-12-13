@@ -197,6 +197,15 @@ Rules:
   stay on the main thread: `git`'s and an extension's own watch, so they still
   lose a change at such an instant.
 - One load queue for the whole host, so two loads never interleave.
+- **The extensions found at start load in the background.** The host is built
+  before any of them loads, so the protocol is served while they do (see
+  Protocol), and `Start` (`packages/kernel/src/start.ts`) counts them and says
+  when the last has loaded or failed: that is when the kernel has started,
+  `Extensions.started` resolves, then what waited for the start runs. A load
+  that dies still starts the kernel, logging why. A stop during the start
+  interrupts the load first, then unloads what had loaded.
+  `ExtensionHost.layer`, which tests and the benchmark build, returns once
+  started; the kernel builds `layerStarting`.
 - The user's extension folder, and each space's, is a Git repository. Edits
   are live as soon as they are saved; they become a change when they are
   recorded, one commit per change (see MCP and the `un` command). "Undo"
@@ -610,28 +619,28 @@ const Listing = Schema.Union([
 export class KernelRpcs extends RpcGroup.make(
   Rpc.make("kernel.hello", {
     payload: ClientHello, // { protocol: Int, caller?: Caller }
-    success: KernelHello, // { protocol, version, machine: { id, name? }, caller: CallerSummary }
+    success: KernelHello, // { protocol, version, machine: { id, name? }, caller: CallerSummary, starting? }
     error: Schema.Union([ProtocolUnsupported, LinkGone, CredentialInvalid]),
   }),
   Rpc.make("command.list", {
     payload: Listing,
     success: Schema.Array(CommandEntry), // CommandDescriptor with input and output optional
-    error: CredentialInvalid,
+    error: Schema.Union([CredentialInvalid, ConnectionBusy, KernelStopping]),
   }),
   Rpc.make("command.invoke", {
     payload: CommandInvocation, // { id, input, caller? }
     success: Schema.Unknown,
-    error: Schema.Union([CommandError, ConnectionBusy, CredentialInvalid]),
+    error: Schema.Union([CommandError, ConnectionBusy, CredentialInvalid, KernelStopping]),
   }),
   Rpc.make("stream.list", {
     payload: Listing,
     success: Schema.Array(StreamEntry), // StreamDescriptor with input and item optional
-    error: CredentialInvalid,
+    error: Schema.Union([CredentialInvalid, ConnectionBusy, KernelStopping]),
   }),
   Rpc.make("stream.subscribe", {
     payload: StreamSubscription, // { id, input, after?, caller? }
     success: StreamItem, // { sequence, item }
-    error: Schema.Union([StreamError, ConnectionBusy, CredentialInvalid]),
+    error: Schema.Union([StreamError, ConnectionBusy, CredentialInvalid, KernelStopping]),
     stream: true,
   }),
   Rpc.make("extension.list", {
@@ -726,6 +735,27 @@ export class KernelRpcs extends RpcGroup.make(
   streams from `stream.list` (`un watch` with no stream), and `un mcp` its
   tool list from `command.list` with `schemas: "input"`; a thread's agent's
   MCP server reads the kernel's commands directly.
+- **A kernel answers from the moment it accepts connections.** While it
+  starts, pings, `kernel.hello`, `kernel.status`, `kernel.stop`,
+  `extension.list` and `extension.watch` answer at once; `command.list`,
+  `command.invoke`, `stream.list`, `stream.subscribe` and MCP's tool list and
+  calls, on the socket, the WebSocket and `/mcp` alike, wait until it has
+  started and then run exactly as they would have, with the caller's level,
+  fence and credential checked then. A wait ends when the kernel has
+  started, when the caller leaves, or when the kernel stops first, which
+  fails it with `KernelStopping`. So a command that exists once loaded is
+  never refused as unknown, and one no extension has is refused once the
+  kernel has started. A client learns how far a start is from `kernel.hello`'s
+  `starting` (`{ extensions, loaded }`, absent once started), sees each
+  extension load on `extension.watch`, and waits for the start with any
+  waiting call, such as `command.list`. A waiting call holds no lock and no
+  place among its connection's running commands; 64 may wait per connection
+  (per thread over `/mcp`) and 1,024 in all, and the next one is refused with
+  `ConnectionBusy` (`limit: "starting"`). Once started, the gate is one
+  boolean read per call. `un serve --detach` still returns only once the
+  kernel has started, and `un status` says `starting, 9 of 16 extensions
+  loaded` (with `--json`, `starting`) and leaves out what needs commands;
+  `un ext list` puts the same line before the extensions loaded so far.
 - **`kernel.hello` is a client's first call** on any transport. The client
   sends the protocol it speaks (`PROTOCOL_VERSION`, now 1) and may send a
   caller, narrowed as for `command.list`. The kernel answers with its
@@ -818,8 +848,9 @@ export class KernelRpcs extends RpcGroup.make(
   so it never falls behind the app or MCP. No terminal interface is planned.
 - **A kernel is started, checked and stopped by its home, never by pid.**
   `un serve` runs it in the terminal. `un serve --detach` starts it as a
-  process of its own, waits until it answers on its socket (or prints the
-  kernel's own startup error and exits 1), and prints one line of JSON:
+  process of its own, waits until it has started, every extension found at
+  start loaded or failed (or prints the kernel's own startup error and exits
+  1), and prints one line of JSON:
   `pid`, `home`, `socket`, `log`, `version`. A second start on a home whose
   kernel runs exits 1 saying so. `un stop` calls `kernel.stop` and returns
   once the kernel closes a connection it holds open, which the kernel does
@@ -844,13 +875,13 @@ export class KernelRpcs extends RpcGroup.make(
   is an error naming its pid and log.
   `un status` prints one line, or with `--json` one object:
   `running`, `home`, `socket`, `log`, and when running `pid`, `version`,
-  `startedAt`, `uptimeSeconds`, `extensions` (`active` ids, and `failed`
+  `startedAt`, `uptimeSeconds`, `starting` while it starts, `extensions` (`active` ids, and `failed`
   with each error and whether its last good version still runs), `machines`
   (the listener, routes, devices paired, connected and waiting, and links
   with how many expired) and `threads` (runs in progress and threads waiting
   for input). Those two come from `machines.status`, `machines.devices`,
   `machines.links` and `threads.list`, and are
-  null when their extension is not loaded. These four act on this home only
+  null when their extension is not loaded or the kernel is starting. These four act on this home only
   and take no `--machine`.
 - **The home is closed to other local users.** It holds every space's
   database, with the threads' conversations, and the moves in flight. `un
@@ -3193,7 +3224,9 @@ later it carries delegation.
   "Nothing was sent" and why: unreachable, another machine at its
   addresses, expired, no longer linked there, busy, an input over 256 KiB,
   or a peer too old to know links. A refusal or failure there names the
-  machine and passes its message. Once written, a lost connection, 330
+  machine and passes its message. A request B answers with `KernelStopping`
+  (it stopped before it finished starting, so nothing ran) also says
+  "Nothing was sent". Once written, a lost connection, 330
   seconds without an answer (so `threads.wait`'s 300 fit) or an unlink in
   flight says the command may have run and to read there before repeating
   it; nothing is retried. An answer over 4 MiB is dropped. B refusing a link

@@ -25,7 +25,6 @@ export const isListening = (socket: string) =>
       }),
   );
 
-/** What `serve --detach` hears from the kernel it started once that kernel answers on its socket. */
 export const READY = "unblock-kernel-ready";
 
 /** The file a detached kernel logs to; `serve --detach` sets it for the kernel it starts. */

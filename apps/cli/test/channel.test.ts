@@ -481,6 +481,12 @@ describe("the listener", () => {
         }),
       ),
       Layer.provideMerge(
+        Layer.effect(
+          Kernel.Start.Start,
+          Effect.tap(Kernel.Start.make, (start) => start.finish),
+        ),
+      ),
+      Layer.provideMerge(
         Layer.succeed(Kernel.MachineIdentity.MachineIdentity, {
           id: Schema.decodeSync(MachineId)(kernelKey.id),
         }),

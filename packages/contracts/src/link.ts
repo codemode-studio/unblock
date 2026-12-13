@@ -102,6 +102,7 @@ export const NotSentReason = Schema.Literals([
   "refused",
   "too-large",
   "old-kernel",
+  "stopping",
 ]);
 export type NotSentReason = typeof NotSentReason.Type;
 
@@ -128,6 +129,8 @@ export class CallNotSent extends Schema.TaggedError<CallNotSent>()("CallNotSent"
         return `${to}: the input is over 256 KiB.`;
       case "old-kernel":
         return `${this.machine} paired this machine as a device, not a link, so it runs an older Unblock. Update it, forget this machine there, then link again.`;
+      case "stopping":
+        return `${to}: it stopped before it finished starting. Try again once it runs.`;
       case "refused":
         return `${to}: ${this.detail}`;
     }

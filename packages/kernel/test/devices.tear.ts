@@ -44,6 +44,7 @@ import {
   Remote,
   RemoteListener,
   Settings,
+  Start,
   Streams,
 } from "../src/index.ts";
 
@@ -172,6 +173,12 @@ class DevicesApp {
           watch: Stream.empty,
           unloading: Effect.succeed([]),
         }),
+      ),
+      Layer.provideMerge(
+        Layer.effect(
+          Start.Start,
+          Effect.tap(Start.make, (start) => start.finish),
+        ),
       ),
       Layer.provideMerge(Layer.succeed(MachineIdentity.MachineIdentity, { id: MACHINE })),
       Layer.provide(

@@ -51,7 +51,7 @@ const sized = Command.make("echo.sized", {
 });
 
 /** A kernel with `echo.sized` that listens on 127.0.0.1, with its key in `<home>/identity/<name>`. */
-const kernelAt = (name: string) => {
+const kernelAt = (name: string, { started = true } = {}) => {
   const key = keyAt(name);
   return {
     key,
@@ -72,6 +72,12 @@ const kernelAt = (name: string) => {
           watch: Stream.empty,
           unloading: Effect.succeed([]),
         }),
+      ),
+      Layer.provideMerge(
+        Layer.effect(
+          Kernel.Start.Start,
+          Effect.tap(Kernel.Start.make, (start) => (started ? start.finish : Effect.void)),
+        ),
       ),
       Layer.provideMerge(
         Layer.succeed(Kernel.MachineIdentity.MachineIdentity, {
@@ -125,7 +131,8 @@ const start = (kernel: ReturnType<typeof kernelAt>) =>
     const linkCode = devices
       .pair({ level: "full-access", by: owner, kind: "link" })
       .pipe(Effect.map(({ code }) => code));
-    return { url, id: kernel.id, devices, linkCode, ran: () => ran };
+    const { stop } = yield* Kernel.Start.Start.pipe(Effect.provideContext(context));
+    return { url, id: kernel.id, devices, linkCode, ran: () => ran, stop };
   });
 
 const dialer = (name = "client.key") =>
@@ -185,6 +192,41 @@ const links = Kernel.Links.layer.pipe(
   Layer.provide(Layer.unwrap(Effect.sync(() => NodeRemoteDialer.layer(keyAt("client.key"))))),
   Layer.provide(FileSecretStore.layer),
 );
+
+/** Saves the link `fsearch` to `machine`, reached at `url`. */
+const saveLink = (machine: MachineId, url: string) => {
+  const now = Date.now();
+  const saved: LinksFile = {
+    version: 1,
+    links: [
+      {
+        name: "fsearch",
+        machine,
+        label: "fsearch",
+        level: "full-access",
+        addresses: [{ url, route: "direct", order: 0 }],
+        linkedAt: now,
+        linkedBy: { who: "person" },
+        lastReachedAt: now,
+      },
+    ],
+  };
+  return Effect.flatMap(Kernel.Settings.SecretStore, (store) =>
+    store.write(NodePath.join(home, "links.json"), JSON.stringify(saved)),
+  ).pipe(Effect.provide(FileSecretStore.layer));
+};
+
+/** Calls `echo.sized` on the link `fsearch`, expecting a refusal: a not-sent call's reason, else its tag. */
+const callFsearch = Effect.gen(function* () {
+  const service = (yield* Kernel.Links.Links).forExtension({
+    id: Schema.decodeSync(ExtensionId)("machines"),
+    manifest: { name: "machines", version: "1", capabilities: ["links"] },
+  });
+  const refused = yield* Effect.flip(
+    service.call("fsearch", { command: "echo.sized", input: { bytes: 1 }, caller: owner }),
+  );
+  return refused._tag === "CallNotSent" ? refused.reason : refused._tag;
+}).pipe(Effect.provide(links));
 
 describe("the dialer", () => {
   it("links with a code, runs a command as the caller it is given, and leaves, which ends the key's other connection", async () => {
@@ -284,46 +326,28 @@ describe("the dialer", () => {
         const other = yield* start(kernelAt("other.key"));
         yield* linked(kernel);
         yield* linked(other);
-        const now = Date.now();
-        const saved: LinksFile = {
-          version: 1,
-          links: [
-            {
-              name: "fsearch",
-              machine: kernel.id,
-              label: "fsearch",
-              level: "full-access",
-              addresses: [{ url: other.url, route: "direct", order: 0 }],
-              linkedAt: now,
-              linkedBy: { who: "person" },
-              lastReachedAt: now,
-            },
-          ],
-        };
-        yield* Effect.flatMap(Kernel.Settings.SecretStore, (store) =>
-          store.write(NodePath.join(home, "links.json"), JSON.stringify(saved)),
-        ).pipe(Effect.provide(FileSecretStore.layer));
-        return yield* Effect.gen(function* () {
-          const service = (yield* Kernel.Links.Links).forExtension({
-            id: Schema.decodeSync(ExtensionId)("machines"),
-            manifest: { name: "machines", version: "1", capabilities: ["links"] },
-          });
-          const refused = yield* Effect.flip(
-            service.call("fsearch", {
-              command: "echo.sized",
-              input: { bytes: 1 },
-              caller: owner,
-            }),
-          );
-          return {
-            refused: refused._tag === "CallNotSent" ? refused.reason : refused._tag,
-            ran: [kernel.ran(), other.ran()],
-          };
-        }).pipe(Effect.provide(links));
+        yield* saveLink(kernel.id, other.url);
+        const refused = yield* callFsearch;
+        return { refused, ran: [kernel.ran(), other.ran()] };
       }),
     );
 
     expect(result).toEqual({ refused: "wrong-machine", ran: [0, 0] });
+  });
+
+  it("reports a link's call that a kernel stopping before it started refused as not sent", async () => {
+    const result = await run(
+      Effect.gen(function* () {
+        const kernel = yield* start(kernelAt("kernel.key", { started: false }));
+        yield* linked(kernel);
+        yield* saveLink(kernel.id, kernel.url);
+        yield* kernel.stop;
+        const refused = yield* callFsearch;
+        return { refused, ran: kernel.ran() };
+      }),
+    );
+
+    expect(result).toEqual({ refused: "stopping", ran: 0 });
   });
 
   it("moves to the next address only when one can't be reached", async () => {
