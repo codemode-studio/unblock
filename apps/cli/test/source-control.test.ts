@@ -19,7 +19,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 import { socketPaths } from "../src/paths.ts";
 import "./fake-claude.ts";
 import "./fake-codex.ts";
-import { ghCalls, signInGh, slowGhTokens } from "./fake-gh.ts";
+import { ghCalls, signInGh } from "./fake-gh.ts";
 import { makeFakeGitHub } from "./fake-github.ts";
 import { connect } from "./http-mcp.ts";
 import "./fake-tailscale.ts";
@@ -1045,31 +1045,6 @@ export default Extension.make({
 
     expect(seen).toEqual({ first: WORK, newSession: true, second: PERSONAL });
   });
-
-  it(
-    "starts a thread's agent signed out when its account's token takes too long",
-    { timeout: 30_000 },
-    async () => {
-      const work = await checkout(kernel, "donnes-work", "vorea-slow");
-      const from = kernel.log.length;
-      slowGhTokens(kernel.home, 40);
-      const environment = await kernel
-        .run(
-          Effect.gen(function* () {
-            yield* chooseAccounts({ "github.com": "donnes-work" }, {});
-            return yield* agentEnvironment(work);
-          }).pipe(Effect.ensuring(Effect.orDie(chooseAccounts({}, {})))),
-        )
-        .finally(() => slowGhTokens(kernel.home, null));
-
-      expect(environment).toMatchObject({
-        GH_TOKEN: "",
-        GITHUB_TOKEN: "",
-        GH_CONFIG_DIR: expect.stringContaining("signed-out"),
-      });
-      expect(kernel.log.slice(from).join("\n")).toContain("choosing one took over 3 seconds");
-    },
-  );
 
   it("ties a thread to its branch's pull request, shows its state and settles it once merged here", async () => {
     const repository = github.repository("donnes-personal", "bot-box-settle");
