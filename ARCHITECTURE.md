@@ -874,7 +874,10 @@ export class KernelRpcs extends RpcGroup.make(
 - **How an agent changes the app.** `create` makes a folder from a working
   template and returns its path. The agent edits files there with its own
   tools, and each save is live at once. `check` typechecks against the SDK,
-  refuses any file the compiler pulls in from outside the extension's folder,
+  for at most two minutes, with a type checker it kills once a caller leaves
+  (SIGTERM, then SIGKILL a second later: TypeScript 7's `tsc` ignores
+  SIGTERM, and one left with no reader would block the command's end and the
+  kernel's stop), refuses any file the compiler pulls in from outside the extension's folder,
   the SDK, the contracts, `effect`, the modules built-in extensions offer and
   TypeScript's own libraries, and tries
   an activation with its own registry, a store that keeps nothing and
@@ -3979,8 +3982,7 @@ from Linux:
   SQLite steps skip only that count there.
 - **The worktree checkout cache's five hit cases fail in the full parallel
   run** and pass when their file runs alone, there and from the package's
-  folder. The cause is not found. Under that load `threads.test.ts` (the
-  30-second `extensions.check`), `links`, `tailscale` and the
+  folder. The cause is not found. Under that load `links`, `tailscale` and the
   kernel's last-good-version case also failed once and pass alone.
 
 `vp run bench wire` compares bytes with T3 Code rather than timing: it builds

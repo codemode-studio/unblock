@@ -1154,17 +1154,13 @@ describe("the threads extension", () => {
     },
   );
 
-  it(
-    "checks the copied-in scripted agent without problems, through the modules threads offers",
-    SLOW,
-    async () => {
-      const checked = await run(
-        invoke<{ problems: ReadonlyArray<unknown> }>("extensions.check", { id: "scripted" }),
-      );
+  it("checks the copied-in scripted agent without problems, through the modules threads offers", async () => {
+    const checked = await run(
+      invoke<{ problems: ReadonlyArray<unknown> }>("extensions.check", { id: "scripted" }),
+    );
 
-      expect(checked.problems).toEqual([]);
-    },
-  );
+    expect(checked.problems).toEqual([]);
+  });
 
   it(
     "continues a run a restart cut short while threads.continueAfterRestart is on, and says it stopped when it is off",
