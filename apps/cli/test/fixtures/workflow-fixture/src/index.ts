@@ -1,6 +1,6 @@
 import * as NodeFS from "node:fs";
 
-import * as Workflow from "@unblock/extension-workflows/Workflow";
+import * as Workflow from "@unblock/extension-workflows/workflow";
 import { Extension } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";

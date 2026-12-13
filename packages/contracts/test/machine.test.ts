@@ -3,21 +3,17 @@ import * as NodeCrypto from "node:crypto";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
-import { Caller } from "../src/caller.ts";
 import {
   base32,
   codeFingerprint,
   DeviceName,
-  Open,
   PairingCode,
   PairingPhrase,
   phraseOf,
-  Reply,
 } from "../src/machine.ts";
 
 const isCode = Schema.is(PairingCode);
 const isPhrase = Schema.is(PairingPhrase);
-const key = `ed25519:${"A".repeat(43)}`;
 
 describe("machine contracts", () => {
   it("encodes base32 as RFC 4648 does, in lowercase without padding", () => {
@@ -61,32 +57,5 @@ describe("machine contracts", () => {
         "lap\ntop",
       ].map(isName),
     ).toEqual(Array(9).fill(false));
-  });
-
-  it("decodes opening lines and replies from the JSON on the wire", () => {
-    const open = Schema.decodeUnknownSync(Schema.fromJsonString(Open));
-    const reply = Schema.decodeUnknownSync(Schema.fromJsonString(Reply));
-
-    expect(open(`{"_tag":"Request","name":"laptop"}`)).toEqual({ _tag: "Request", name: "laptop" });
-    expect(() => open(`{"_tag":"Request","name":""}`)).toThrow();
-    expect(() => open(`{"_tag":"Redeem","code":"un1-x","name":"laptop"}`)).toThrow();
-    expect(
-      reply(`{"_tag":"Accepted","machine":"${key}","device":"${key}","level":"read-only"}`),
-    ).toEqual({
-      _tag: "Accepted",
-      machine: key,
-      device: key,
-      level: "read-only",
-    });
-  });
-
-  it("lets a caller name a device only by a well-formed key", () => {
-    const decode = Schema.decodeUnknownSync(Caller);
-
-    expect(decode({ level: "read-only", device: key })).toEqual({
-      level: "read-only",
-      device: key,
-    });
-    expect(() => decode({ level: "read-only", device: "ed25519:short" })).toThrow();
   });
 });

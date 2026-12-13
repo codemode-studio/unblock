@@ -14,10 +14,10 @@ import * as Stream from "effect/Stream";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 
 import { socketPaths } from "../src/paths.ts";
-import { acpCalls, acpInstructions, breakAcp, signOutAcp } from "./fakeAcp.ts";
-import "./fakeClaude.ts";
-import "./fakeCodex.ts";
-import "./fakeTailscale.ts";
+import { acpCalls, acpInstructions, acpLogs, breakAcp, holdAcp, signOutAcp } from "./fake-acp.ts";
+import "./fake-claude.ts";
+import "./fake-codex.ts";
+import "./fake-tailscale.ts";
 
 const REPO = NodeURL.fileURLToPath(new URL("../../../", import.meta.url));
 const MAIN = NodePath.join(REPO, "apps/cli/src/main.ts");
@@ -208,6 +208,20 @@ afterAll(async () => {
   NodeFS.rmSync(home, { recursive: true, force: true });
 });
 
+/** Sends a message that hangs, stops it once `reached`, lets a held agent go, and says how it ended. */
+const stopWhen = (threadId: string, reached: Promise<void>, held?: string) =>
+  Effect.gen(function* () {
+    yield* send(threadId, "hang until stopped");
+    yield* Effect.promise(() => reached);
+    const stopped = yield* invoke<{ status: string }>("threads.interrupt", { threadId });
+    if (held !== undefined) holdAcp(held, false);
+    const after = yield* invoke<Waited & { timedOut: boolean }>("threads.wait", {
+      threadId,
+      timeoutSeconds: 30,
+    });
+    return `${stopped.status} ${after.timedOut ? "timed out" : "ended"}`;
+  });
+
 describe("ACP agents", () => {
   it("lists each known agent its program is found for as off, and starts none until it is on", () => {
     expect({
@@ -379,24 +393,39 @@ describe("ACP agents", () => {
   );
 
   it(
-    "stops each of several messages as soon as it is sent, whichever state its run has reached",
-    { timeout: 200_000 },
+    "stops a message as soon as it is sent, while its agent starts the session, before it reads the prompt and mid-prompt",
+    SLOW,
     async () => {
-      const stopOnce = Effect.gen(function* () {
-        const threadId = yield* thread("opencode");
-        yield* send(threadId, "hello");
-        yield* wait(threadId);
-        yield* send(threadId, "hang until stopped");
-        const stopped = yield* invoke<{ status: string }>("threads.interrupt", { threadId });
-        const after = yield* invoke<Waited & { timedOut: boolean }>("threads.wait", {
-          threadId,
-          timeoutSeconds: 30,
-        });
-        return `${stopped.status} ${after.timedOut ? "timed out" : "ended"}`;
-      });
-      const result = await run(Effect.forEach([1, 2, 3, 4, 5], () => stopOnce));
+      const result = await run(
+        Effect.gen(function* () {
+          holdAcp("session/new", true);
+          const starting = yield* stopWhen(
+            yield* thread("opencode"),
+            acpLogs("held session/new"),
+            "session/new",
+          );
+          const ready = yield* thread("opencode");
+          yield* send(ready, "hello");
+          yield* wait(ready);
+          holdAcp("session/prompt", true);
+          const unread = yield* stopWhen(ready, acpLogs("held session/prompt"), "session/prompt");
+          const prompting = yield* stopWhen(ready, acpLogs("prompt hang"));
+          return { starting, unread, prompting };
+        }).pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              holdAcp("session/new", false);
+              holdAcp("session/prompt", false);
+            }),
+          ),
+        ),
+      );
 
-      expect(new Set(result)).toEqual(new Set(["interrupt_requested ended"]));
+      expect(result).toEqual({
+        starting: "interrupt_requested ended",
+        unread: "interrupt_requested ended",
+        prompting: "interrupt_requested ended",
+      });
     },
   );
 

@@ -15,9 +15,9 @@ import type {
 } from "@unblock/source-control-core/server/PullRequestProvider";
 import * as SourceControlHost from "@unblock/source-control-core/server/SourceControlHost";
 import type { SourceControlProviderContext } from "@unblock/source-control-core/server/SourceControlProvider";
-import * as Checkouts from "@unblock/extension-git/Checkouts";
-import * as Environment from "@unblock/extension-threads/Environment";
-import * as PullRequests from "@unblock/extension-threads/PullRequests";
+import * as Checkouts from "@unblock/extension-git/checkouts";
+import * as Environment from "@unblock/extension-threads/environment";
+import * as PullRequests from "@unblock/extension-threads/pull-requests";
 import { parseGitRemoteHost } from "@unblock/source-control-core/shared/definition";
 import {
   Command,
@@ -39,9 +39,10 @@ import * as Semaphore from "effect/Semaphore";
 import * as EffectStream from "effect/Stream";
 
 import * as Accounts from "./accounts.ts";
-import * as Follower from "./Follower.ts";
-import * as Provider from "./Provider.ts";
-import * as PullRequestReads from "./PullRequestReads.ts";
+import * as AgentDeadline from "./agent-deadline.ts";
+import * as Follower from "./follower.ts";
+import * as Provider from "./provider.ts";
+import * as PullRequestReads from "./pull-request-reads.ts";
 import { Detail, detailOf, Entry, entryOf } from "./schemas.ts";
 
 const Folder = TrimmedNonEmptyString.annotate({
@@ -50,7 +51,6 @@ const Folder = TrimmedNonEmptyString.annotate({
 const Number = Schema.Int.check(Schema.isGreaterThan(0));
 const Branch = TrimmedNonEmptyString;
 const human = ["palette", "cli"] as const;
-const AGENT_DEADLINE = "3 seconds";
 const agents = ["palette", "cli", "agent"] as const;
 
 const Summary = Schema.Struct({
@@ -587,21 +587,7 @@ export default Extension.make({
             return yield* merged(hosts, ({ host, variablesOf }) => variablesOf(host, null));
           }
           const fallback = yield* signedOutWhereChosen(hosts);
-          return yield* agentVariables(folder).pipe(
-            Effect.timeoutOrElse({
-              duration: AGENT_DEADLINE,
-              orElse: () =>
-                Effect.logWarning(
-                  `A thread's agent in ${folder} acts as no account: choosing one took over ${AGENT_DEADLINE}.`,
-                ).pipe(Effect.as(fallback)),
-            }),
-            Effect.catchCause((cause) =>
-              Effect.logWarning(
-                `A thread's agent in ${folder} acts as no account: choosing one failed.`,
-                cause,
-              ).pipe(Effect.as(fallback)),
-            ),
-          );
+          return yield* AgentDeadline.withinDeadline(folder, agentVariables(folder), fallback);
         }).pipe(Effect.provideService(Registry, registry)),
     };
     let declared: { readonly names: string; readonly scope: Scope.Closeable } | undefined;

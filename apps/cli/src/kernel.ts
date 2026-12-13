@@ -8,7 +8,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import * as Identity from "./identity.ts";
-import * as KnownMachines from "./knownMachines.ts";
+import * as KnownMachines from "./known-machines.ts";
 import { resolvePaths, runDirectoryExists, socketFits } from "./paths.ts";
 import { printable } from "./printable.ts";
 

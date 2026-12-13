@@ -35,7 +35,7 @@ import * as EffectStream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import * as Access from "./access.ts";
-import * as Checkouts from "./Checkouts.ts";
+import * as Checkouts from "./checkouts.ts";
 import * as Watch from "./watch.ts";
 
 const FetchInterval = Setting.make("git.fetchInterval", {

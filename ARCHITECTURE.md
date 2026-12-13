@@ -809,7 +809,7 @@ export class KernelRpcs extends RpcGroup.make(
   appends logfmt lines, and its own stdout and stderr, to
   `<home>/logs/kernel.log`; past 5 MB it is copied to `kernel.log.1` and
   emptied in place. The kernel's lines go to the file off its thread
-  (`logFile.ts`): one asynchronous write of up to 64 KiB at a time, the lines
+  (`log-file.ts`): one asynchronous write of up to 64 KiB at a time, the lines
   logged meanwhile waiting in memory for the next, so a slow disk never
   stalls the kernel. Stopping waits for every line; an exit that skips the
   stop (`process.exit`, an uncaught exception) writes what waits
@@ -992,7 +992,7 @@ URL on every machine.
   (`threadSettled`, `threadSort`, `threadInbox`, `threadStatus` and the
   `models` they read), with thin stand-ins for the client code `models`
   imports. The partition into sections that `threadList.ts` does is written
-  in `extensions/threads/src/sidebarRows.ts`, naming the upstream file and
+  in `extensions/threads/src/sidebar-rows.ts`, naming the upstream file and
   commit it follows, and its tests check each section's order against the
   ported sorters, so an upstream change to either shows.
 - **The database is upstream's.** All its migrations are ported unchanged
@@ -1049,7 +1049,7 @@ Upstream's own tests for the ported files run beside it.
 
 - A built-in extension can offer modules to every other extension through
   `offers` in its manifest; the loader resolves them to its own copies and
-  `check` allows them. `threads` offers `@unblock/extension-threads/Provider` and
+  `check` allows them. `threads` offers `@unblock/extension-threads/provider` and
   the packages its types name (`@unblock/orchestration-contracts`,
   `@unblock/provider-core`, `@unblock/orchestration`), so an agent in a space folder
   contributes as `agent-claude` does.
@@ -1129,8 +1129,8 @@ Upstream's own tests for the ported files run beside it.
   first and then by id as SQLite compares text; the order, the `settled`,
   `owner` and `waitingForPerson` filters and the cursor run in SQL over the
   active shell index of migration 98, or, for the default list without step
-  threads, over our own index (`threadListIndex.ts`)
-  (`packages/orchestration/src/host/threadListPage.ts`), and only the
+  threads, over our own index (`thread-list-index.ts`)
+  (`packages/orchestration/src/host/thread-list-page.ts`), and only the
   page's threads are decoded, so a page costs the same at 30 threads as at
   3,000. `threads.read` gives
   the thread, its recent runs and a page of its items cut to 30,000 bytes,
@@ -1173,7 +1173,7 @@ Upstream's own tests for the ported files run beside it.
   folder is recorded as a project, so a deleted worktree is made again before
   the next turn, from its branch. A folder that is not a repository, or
   workspace `folder`, runs in the folder itself, as upstream's root launch
-  does. The hand-written `host/ThreadWorkspaces.ts` follows upstream's launch
+  does. The hand-written `host/thread-workspaces.ts` follows upstream's launch
   service for this; branch names written by a model, setup scripts and task
   folders are not there yet.
 - A `folder` below a repository's root, such as a package of a monorepo, gets
@@ -1404,7 +1404,7 @@ orchestrator's completion delivery and upstream's continuation worker; mode
 ends without it makes the task wake the parent instead. `threads.taskStatus`
 reads a task and `threads.taskCancel` stops it and its own tasks and takes its
 queued messages away; a task that already ended keeps its result and stops
-reporting back. `packages/orchestration/src/host/DelegatedTasks.ts` follows
+reporting back. `packages/orchestration/src/host/delegated-tasks.ts` follows
 upstream's `OrchestratorMcpService` for these, and the commands are
 `extensions/threads/src/delegation.ts`. The rules:
 
@@ -1901,7 +1901,7 @@ starts refuses `fetch` beyond loopback.
 A thread knows its pull request through the `threads/pull-requests` point,
 which `threads` defines and `source-control` contributes to: it finds a
 branch's pull request and reads one, for the folders threads ask about.
-`source-control/src/PullRequestReads.ts` keeps what it read, keyed by
+`source-control/src/pull-request-reads.ts` keeps what it read, keyed by
 repository identity and number and looked at before an account is chosen:
 one read per pull request however many threads ask (a read in flight is
 shared), again when upstream's cadence says, or now when `fresh`; after a
@@ -1913,7 +1913,7 @@ commands to keep the rest), and each pull request's next read is spaced by
 how many the account follows, so 500 unsettled threads are each read about
 every 25 minutes; `fresh` reads, which follow a run's end or an action here,
 skip that budget but not the rest. The orchestrator reaches it as `PullRequestHost`
-(`packages/orchestration/src/host/PullRequestHost.ts`): `GitManager`'s
+(`packages/orchestration/src/host/pull-request-host.ts`): `GitManager`'s
 `branchPullRequest` and the pull request service's summary are stand-ins
 over it, upstream's `ThreadPullRequestService` is ported and finds a thread's
 branch pull request after each run and in a sweep each minute (patched to
@@ -2096,7 +2096,7 @@ address.
 ### Routes
 
 ```ts
-// @unblock/extension-machines/Route, contributed to `machines/route`
+// @unblock/extension-machines/route, contributed to `machines/route`
 export interface Descriptor {
   readonly id: RouteId; // "<extension id>" or "<extension id>.<name>", never "direct"
   readonly title: string; // "Tailscale"
@@ -2419,7 +2419,7 @@ later it carries delegation.
   the `SecretStore`; a file that doesn't decode or that others can reach
   refuses every link call and change and is never rewritten), at most 64
   links, and dials through the host's `RemoteDialer`, which `apps/cli`
-  implements on the channel (`NodeRemoteDialer.ts`) since the private key
+  implements on the channel (`node-remote-dialer.ts`) since the private key
   stays there. `machines` reaches it through the SDK's `Machine.Links`
   behind the `links` capability, and holds `machines.links`,
   `machines.call`, `machines.link` and `machines.unlink`. `machines.links`
@@ -2560,8 +2560,8 @@ receiving commands `threads.importTargets`, `uploadBegin`, `uploadChunk`,
 connection reaches (see Kernel links), `threads.adopt`, for a person at B,
 and `threads.clone` and `threads.cloneCancel`, which need full access.
 
-**The steps** (`packages/orchestration/src/host/ThreadMoves.ts` on A,
-`ThreadArrivals.ts` on B, `extensions/threads/src/handoff.ts` for both):
+**The steps** (`packages/orchestration/src/host/thread-moves.ts` on A,
+`thread-arrivals.ts` on B, `extensions/threads/src/handoff.ts` for both):
 
 1. **Options.** `threads.handoffOptions { threadId }` answers from A alone:
    each link, its level, and whether it and the thread can move at all.
@@ -2618,7 +2618,7 @@ and `threads.clone` and `threads.cloneCancel`, which need full access.
    to the agent's first, reported as `modelReplaced`), the attachments:
    at most 100, each passing the checks a local upload passes (1 byte up to
    its type's cap, the type decided by its MIME type, not by A) through
-   `attachmentRecord.ts`, and together the bytes uploaded, or the import is
+   `attachment-record.ts`, and together the bytes uploaded, or the import is
    refused. They are streamed from the upload into B's attachment store
    (mode 600) under new ids of the arriving thread whose ending is the
    stored file's extension, so deleting the thread finds them, and removed
@@ -2778,14 +2778,14 @@ are kept in `<threads data>/handoff/uploads/` (mode 700, their files 600).
 recorded patch for the fenced checks and our snapshot author),
 `ThreadImportService.ts`, `RepositoryIdentityResolver.ts`, `gitCloneProgress.ts`,
 contracts' `projectClone.ts`, shared `cloneUrl.ts` and `sourceControl.ts`, and
-`packages/source-control-core`. Hand-written: `ThreadMoves.ts` in place of
+`packages/source-control-core`. Hand-written: `thread-moves.ts` in place of
 upstream's `ThreadHandoff.ts`, which sits on its peer links, MCP toolkits and
-signed-URL uploads; `ThreadArrivals.ts` in place of `HandoffImport.ts`, whose
-attachment store we don't have; `RepositoryClones.ts` in place of upstream's
+signed-URL uploads; `thread-arrivals.ts` in place of `HandoffImport.ts`, whose
+attachment store we don't have; `repository-clones.ts` in place of upstream's
 clone in `SourceControlRepositoryService.ts` and `ProjectCloneTracker.ts`,
 which sit on its provider registry and Git driver; and the commands in
-`handoff.ts` and `clone.ts`. `RepositoryClones.test.ts` covers the clone. `ThreadMoves.test.ts` and `ThreadArrivals.test.ts` cover each
-side, `packages/orchestration/test/ThreadMoves.tear.ts` models moves against a
+`handoff.ts` and `clone.ts`. `repository-clones.test.ts` covers the clone. `thread-moves.test.ts` and `thread-arrivals.test.ts` cover each
+side, `packages/orchestration/test/thread-moves.tear.ts` models moves against a
 model of B, and `apps/cli/test/handoff.test.ts` moves threads between two real
 kernels through a relay that cuts and holds connections.
 
@@ -3372,7 +3372,7 @@ AutomationRun {
   agents, found through the tool search. `remove` is too, as upstream's
   `delete_scheduled_task` is, at the `auto` level.
 - **Triggers** contribute to `automations/trigger`, which the extension
-  defines and offers as `@unblock/extension-automations/Trigger`. A kind
+  defines and offers as `@unblock/extension-automations/trigger`. A kind
   `check`s a trigger as it is saved; a timed kind says when it is next due
   (`nextAfter`); a kind that fires on events `follow`s its armed triggers
   and fires them. The built-in three are contributions like any other. A
@@ -3497,7 +3497,7 @@ workflow is a space extension, and the built-in `workflows` extension
 (`extensions/workflows`) runs them on upstream's engine.
 
 ```ts
-import * as Workflow from "@unblock/extension-workflows/Workflow";
+import * as Workflow from "@unblock/extension-workflows/workflow";
 
 export default Extension.make({
   activate: Workflow.define(
@@ -4032,16 +4032,16 @@ Invariants we hold, each with the code that holds it:
   and `threads.sidebar` sends the difference from the rows that client held,
   which its journal kept (`sidebar.ts`), then `resumed`.
 - **A page decodes only its rows.** `threads.list` orders, filters and cuts
-  in SQL and decodes the page (`threadListPage.ts`); `threads.olderSettled`
+  in SQL and decodes the page (`thread-list-page.ts`); `threads.olderSettled`
   reads its ids in SQL batches of 50. The default list's page and count read
-  only `unblock_projection_threads_listed_idx` (`threadListIndex.ts`, made
+  only `unblock_projection_threads_listed_idx` (`thread-list-index.ts`, made
   after upstream's migrations by the `Sqlite.ts` stand-in), which holds the
   order and the settled fields of the threads that are no run's step, so
   hiding steps parses no JSON per row. Its `WHERE` names the step condition,
   which no query but the list's states, so the sidebar's reads keep
   upstream's active shell index of migration 98: an index the planner can
   pick for them (as a full index over the same order was, at 26 to 31% on
-  `fleet.sidebarMs`) is a regression. `threadListPage.test.ts` holds both
+  `fleet.sidebarMs`) is a regression. `thread-list-page.test.ts` holds both
   plans.
 - **No raw tool bodies on the wire.** Command output and file changes' bodies
   are left out of thread snapshots and events (`WireProjection.ts`); a client
@@ -4063,7 +4063,7 @@ Invariants we hold, each with the code that holds it:
   per project, and `threads.olderSettled` lists them.
 - **Asynchronous log writes.** The kernel's log file is written off its
   thread, one write at a time, with the lines in between batched
-  (`apps/cli/src/logFile.ts`); 100,000 lines cost the kernel 3.5 to 4 us each,
+  (`apps/cli/src/log-file.ts`); 100,000 lines cost the kernel 3.5 to 4 us each,
   most of it formatting, where a synchronous append and stat cost 8 to 9.
 - **Compiled modules are cached.** `apps/cli/src/main.ts` is a bootstrap that
   turns on Node's compile cache in `<home>/cache/compile` before it imports
@@ -4182,7 +4182,7 @@ not do before.
    uses the other, and neither changed what `gh` has active. The first slice
    is built: accounts per host and per repository, the point, `github`, and
    reading, finding, opening and following pull requests and reading check
-   logs, proven by `apps/cli/test/sourceControl.test.ts` against a fake `gh`
+   logs, proven by `apps/cli/test/source-control.test.ts` against a fake `gh`
    and a fake GitHub API. So are the agent's own account in its
    environment, a thread tied to its branch's pull request and settled when
    it merges, and merging, answering review threads, re-running checks and

@@ -6,8 +6,8 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 
-import { connect } from "./httpMcp.ts";
-import { gitIn, invoke, repository, scripted, start, why } from "./scriptedKernel.ts";
+import { connect } from "./http-mcp.ts";
+import { gitIn, invoke, repository, scripted, start, why } from "./scripted-kernel.ts";
 
 const SLOW = { timeout: 120_000 };
 

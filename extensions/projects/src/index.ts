@@ -13,14 +13,14 @@ import {
   TrimmedNonEmptyString,
 } from "@unblock/orchestration-contracts";
 import { type Caller, fenced } from "@unblock/contracts/caller";
-import * as Folders from "@unblock/extension-git/Folders";
+import * as Folders from "@unblock/extension-git/folders";
 import { Command, Extension, ExtensionPoint, KernelHome } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import * as Files from "./files.ts";
-import * as ProjectFile from "./projectFile.ts";
-import * as Store from "./Store.ts";
+import * as ProjectFile from "./project-file.ts";
+import * as Store from "./store.ts";
 
 const Folder = TrimmedNonEmptyString.annotate({ description: "An absolute path." });
 

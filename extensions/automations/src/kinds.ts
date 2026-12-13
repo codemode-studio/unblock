@@ -3,7 +3,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 
 import * as Cron from "./cron.ts";
-import * as Trigger from "./Trigger.ts";
+import * as Trigger from "./trigger.ts";
 
 const machineZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 

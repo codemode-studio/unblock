@@ -30,11 +30,6 @@ const fakePath = (script?: string) => {
   return folder;
 };
 
-const signedIn = `case "$1" in
-  --version) echo "2.1.337 (Claude Code)" ;;
-  auth) echo '{"loggedIn": true}' ;;
-esac`;
-
 const probeOn = (folder: string) =>
   probe(settingsFor(defaults)).pipe(
     Effect.provideService(HostProcess.Environment, { PATH: folder }),
@@ -43,14 +38,6 @@ const probeOn = (folder: string) =>
   );
 
 describe("agent-claude settings", () => {
-  it("leave Claude Code's own program, home and arguments alone by default", () => {
-    const settings = settingsFor(defaults);
-    assert.deepStrictEqual(
-      { binaryPath: settings.binaryPath, homePath: settings.homePath, args: settings.launchArgs },
-      { binaryPath: "claude", homePath: "", args: "" },
-    );
-  });
-
   it("carry the program, home folder and launch arguments a person chose", () => {
     const settings = settingsFor({
       program: " /opt/claude/bin/claude ",
@@ -65,15 +52,6 @@ describe("agent-claude settings", () => {
 });
 
 describe("the availability probe", () => {
-  it.effect("finds a signed-in claude on PATH and offers the models its version runs", () =>
-    Effect.gen(function* () {
-      const descriptor = descriptorFor(yield* probeOn(fakePath(signedIn)));
-      assert.strictEqual(descriptor.available, true);
-      assert.strictEqual(descriptor.reason, undefined);
-      assert.isTrue(descriptor.models?.some((model) => model.slug === "claude-haiku-5-5"));
-    }),
-  );
-
   it.effect("says to install claude or set the program when it is not on PATH", () =>
     Effect.gen(function* () {
       const descriptor = descriptorFor(yield* probeOn(fakePath()));

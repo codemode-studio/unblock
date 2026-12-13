@@ -12,8 +12,8 @@ import {
   ThreadId,
   TrimmedNonEmptyString,
 } from "@unblock/orchestration-contracts";
-import * as DelegatedTasks from "@unblock/orchestration/host/DelegatedTasks";
-import * as ThreadWorkspaces from "@unblock/orchestration/host/ThreadWorkspaces";
+import * as DelegatedTasks from "@unblock/orchestration/host/delegated-tasks";
+import * as ThreadWorkspaces from "@unblock/orchestration/host/thread-workspaces";
 import {
   providerOptionDescriptors,
   refuseAgentModePick,

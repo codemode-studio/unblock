@@ -35,10 +35,10 @@ import { Argument, Command, Flag } from "effect/cli";
 
 import * as Identity from "./identity.ts";
 import { chosenMachine, kernelClient, lost } from "./kernel.ts";
-import * as KnownMachines from "./knownMachines.ts";
+import * as KnownMachines from "./known-machines.ts";
 import * as Lifecycle from "./lifecycle.ts";
-import { chosenLevel, LEVELS } from "./logFile.ts";
-import { givenCode, typedCode } from "./pairingCode.ts";
+import { chosenLevel, LEVELS } from "./log-file.ts";
+import { givenCode, typedCode } from "./pairing-code.ts";
 import { resolvePaths } from "./paths.ts";
 import { oneLine, printable } from "./printable.ts";
 import type { Declined } from "./remote.ts";

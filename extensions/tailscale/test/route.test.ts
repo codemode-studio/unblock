@@ -9,7 +9,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as TestClock from "effect/testing/TestClock";
 import { ChildProcessSpawner } from "effect/process";
 
-import type * as Route from "@unblock/extension-machines/Route";
+import type * as Route from "@unblock/extension-machines/route";
 
 import * as Tailscale from "../src/route.ts";
 

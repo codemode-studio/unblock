@@ -11,7 +11,7 @@ import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
-import * as Provider from "./Provider.ts";
+import * as Provider from "./provider.ts";
 
 type Adapter = ProviderAdapter.ProviderAdapterV2["Service"];
 type Contribution = ExtensionPoint.Contribution<Provider.Descriptor, Provider.Implementation>;

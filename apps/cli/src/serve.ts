@@ -22,14 +22,14 @@ import * as RpcServer from "effect/rpc/RpcServer";
 import * as Socket from "effect/socket/Socket";
 import * as SocketServer from "effect/socket/SocketServer";
 
-import * as FileSecretStore from "./FileSecretStore.ts";
+import * as FileSecretStore from "./file-secret-store.ts";
 import * as Identity from "./identity.ts";
-import { fileLogger, type Level, toLogLevel } from "./logFile.ts";
-import * as NodeExtensionLoader from "./NodeExtensionLoader.ts";
-import * as NodeRemoteDialer from "./NodeRemoteDialer.ts";
-import * as NodeRemoteListener from "./NodeRemoteListener.ts";
+import { fileLogger, type Level, toLogLevel } from "./log-file.ts";
+import * as NodeExtensionLoader from "./node-extension-loader.ts";
+import * as NodeRemoteDialer from "./node-remote-dialer.ts";
+import * as NodeRemoteListener from "./node-remote-listener.ts";
 import { resolvePaths, runDirectoryExists, socketFits } from "./paths.ts";
-import * as RecursiveWatch from "./RecursiveWatch.ts";
+import * as RecursiveWatch from "./recursive-watch.ts";
 import { isListening, KernelAlreadyRunning, LOG_FILE_ENV, READY } from "./serving.ts";
 
 const KERNEL_SOCKET = /^[0-9a-f]{16}\.sock$/;

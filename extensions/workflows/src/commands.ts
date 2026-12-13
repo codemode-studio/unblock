@@ -13,7 +13,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as EffectStream from "effect/Stream";
 
 import type * as Runtime from "./runtime.ts";
-import * as Workflow from "./Workflow.ts";
+import * as Workflow from "./workflow.ts";
 
 const STEPS_LISTED = 100;
 const RESULT_CHARS = 4_000;

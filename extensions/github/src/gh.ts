@@ -1,6 +1,6 @@
 import * as NodeChildProcess from "node:child_process";
 
-import * as Provider from "@unblock/extension-source-control/Provider";
+import * as Provider from "@unblock/extension-source-control/provider";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";

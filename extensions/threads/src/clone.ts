@@ -1,5 +1,5 @@
 import { ProjectCloneStage } from "@unblock/orchestration-contracts";
-import * as RepositoryClones from "@unblock/orchestration/host/RepositoryClones";
+import * as RepositoryClones from "@unblock/orchestration/host/repository-clones";
 import { Command } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";

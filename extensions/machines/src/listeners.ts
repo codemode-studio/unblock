@@ -20,7 +20,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
-import * as Route from "./Route.ts";
+import * as Route from "./route.ts";
 
 type Contribution = ExtensionPoint.Contribution<Route.Descriptor, Route.Implementation>;
 

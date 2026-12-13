@@ -16,10 +16,10 @@ import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 import { WebSocket } from "ws";
 
 import { socketPaths } from "../src/paths.ts";
-import "./fakeClaude.ts";
-import "./fakeCodex.ts";
-import "./fakeTailscale.ts";
-import { connect } from "./httpMcp.ts";
+import "./fake-claude.ts";
+import "./fake-codex.ts";
+import "./fake-tailscale.ts";
+import { connect } from "./http-mcp.ts";
 import { relay } from "./relay.ts";
 
 const REPO = NodeURL.fileURLToPath(new URL("../../../", import.meta.url));
@@ -571,6 +571,7 @@ describe("moving a thread between two real kernels", () => {
               invoke("threads.setModel", { threadId, modelSelection: scripted }),
             ),
             resumeQueue: yield* why(invoke("threads.startQueued", { threadId })),
+            deletion: yield* why(invoke("threads.delete", { threadId })),
           };
         }),
       );
@@ -629,7 +630,9 @@ describe("moving a thread between two real kernels", () => {
         rename: expect.stringContaining(movedAway),
         setModel: expect.stringContaining(movedAway),
         resumeQueue: expect.stringContaining(movedAway),
+        deletion: expect.stringContaining("This thread moved to bot-box with its work"),
       });
+      expect(NodeFS.existsSync(worktree)).toBe(true);
 
       const said = ["Make search faster", "I cached the index", "Cache the index", "version ="];
       expect(leaked(fsearch, fromA, said)).toEqual([]);

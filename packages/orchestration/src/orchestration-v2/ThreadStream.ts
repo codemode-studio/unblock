@@ -19,7 +19,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
-import type { LiveText, LiveTextFrame } from "../host/AssistantTextHub.ts";
+import type { LiveText, LiveTextFrame } from "../host/assistant-text-hub.ts";
 import { omitLocalVisibleTurnItems } from "@unblock/orchestration-shared/orchestrationV2BoundedSnapshot";
 import { dedupeSnapshotBodies } from "@unblock/orchestration-shared/orchestrationV2DedupedBodies";
 

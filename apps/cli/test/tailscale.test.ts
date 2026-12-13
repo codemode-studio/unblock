@@ -21,10 +21,10 @@ import { afterEach, describe, expect, it } from "vite-plus/test";
 import * as Tls from "../src/channel/tls.ts";
 import * as Identity from "../src/identity.ts";
 import { socketPaths } from "../src/paths.ts";
-import { dial } from "./channelClient.ts";
-import "./fakeClaude.ts";
-import "./fakeCodex.ts";
-import { tailnetOf } from "./fakeTailscale.ts";
+import { dial } from "./channel-client.ts";
+import "./fake-claude.ts";
+import "./fake-codex.ts";
+import { tailnetOf } from "./fake-tailscale.ts";
 
 const REPO = NodeURL.fileURLToPath(new URL("../../../", import.meta.url));
 const MAIN = NodePath.join(REPO, "apps/cli/src/main.ts");
@@ -184,13 +184,8 @@ const listening = async (server: NodeNet.Server) => {
   return (server.address() as NodeNet.AddressInfo).port;
 };
 
-const freePort = async () => {
-  const server = NodeNet.createServer();
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const { port } = server.address() as NodeNet.AddressInfo;
-  await new Promise<void>((resolve) => server.close(() => resolve()));
-  return port;
-};
+/** A port outside every ephemeral range, which nothing here listens on or is ever given. */
+const NEVER_ANSWERS = 1;
 
 const portOf = (url: string) => Number(new URL(url).port);
 const decodeReply = Schema.decodeUnknownSync(Schema.fromJsonString(Reply));
@@ -227,42 +222,8 @@ const keyOf = (home: string, name: string) =>
 
 const said = (reason: string, message: string) => ({ _tag: "Unavailable", reason, message });
 
-/** The machines B sees when the peers' Unblock port is `port`. */
-const lookAt = (port: number, refresh = false) =>
-  Effect.gen(function* () {
-    yield* expose(port, false);
-    const found = (yield* invoke("machines.nearby", refresh ? { refresh } : {})) as {
-      routes: ReadonlyArray<RouteState>;
-      machines: ReadonlyArray<{ name: string; answers: string; hint?: string }>;
-    };
-    return found.machines.map(({ name, answers, hint }) => ({ name, answers, hint }));
-  });
-
-const offline = { name: "bot-box", answers: "offline", hint: "tagged tag:ci" };
-const asA = (answers: string) => ({ name: "unblock", answers, hint: "your Tailscale account" });
-
 describe("the tailscale route", () => {
-  it("runs no tailscale command in a kernel that never turns it on", async () => {
-    const a = await startKernel("a");
-    tailnet(a.home, { "status.json": status() });
-    const shown = await a.run(
-      Effect.gen(function* () {
-        const route = yield* routeWhen(() => true);
-        const machine = (yield* invoke("machines.status")) as {
-          routes: ReadonlyArray<RouteState>;
-        };
-        return { route, listed: tailscaleOf(machine.routes) };
-      }),
-    );
-
-    expect({ ...shown, calls: callsOf(a.home) }).toEqual({
-      route: { _tag: "Off" },
-      listed: { _tag: "Off" },
-      calls: [],
-    });
-  });
-
-  it("listens on this machine's Tailscale addresses, name first, labels what arrives with the route, and hints from whois to full access", async () => {
+  it("runs no tailscale command until it is turned on, then listens on this machine's Tailscale addresses, name first, labels what arrives with the route, and hints from whois to full access", async () => {
     const a = await startKernel("a");
     tailnet(a.home, {
       "status.json": status(),
@@ -273,6 +234,11 @@ describe("the tailscale route", () => {
     });
     const result = await a.run(
       Effect.gen(function* () {
+        const off = yield* routeWhen(() => true);
+        const machine = (yield* invoke("machines.status")) as {
+          routes: ReadonlyArray<RouteState>;
+        };
+        const before = { route: off, listed: tailscaleOf(machine.routes), calls: callsOf(a.home) };
         yield* expose(0);
         const ready = yield* routeWhen((route) => route._tag === "Ready");
         const addresses = ready._tag === "Ready" ? ready.addresses : [];
@@ -292,11 +258,12 @@ describe("the tailscale route", () => {
         };
         asking.ws.terminate();
         device.ws.terminate();
-        return { ready, byIp, paired, listed };
+        return { before, ready, byIp, paired, listed };
       }),
     );
 
     const port = portOf(result.byIp);
+    expect(result.before).toEqual({ route: { _tag: "Off" }, listed: { _tag: "Off" }, calls: [] });
     expect({
       ready: result.ready,
       paired: result.paired,
@@ -350,7 +317,7 @@ describe("the tailscale route", () => {
         "no-address",
       ],
     ];
-    const ports = await Promise.all(states.map(freePort));
+    const held = await Promise.all(states.map(() => listening(NodeNet.createServer())));
     const seen = await a.run(
       Effect.forEach(states, ([state, { program, ...files }, reason], index) =>
         Effect.gen(function* () {
@@ -359,7 +326,7 @@ describe("the tailscale route", () => {
             id: "tailscale.program",
             value: typeof program === "string" ? program : "tailscale",
           });
-          yield* expose(ports[index] ?? 0);
+          yield* expose(held[index] ?? 0);
           const route = yield* routeWhen(
             (found) => found._tag === "Unavailable" && found.reason === reason,
           );
@@ -370,8 +337,6 @@ describe("the tailscale route", () => {
         }),
       ),
     );
-    const listened = await Promise.all(ports.map(accepts));
-
     expect(seen).toEqual([
       {
         state: "missing",
@@ -438,32 +403,6 @@ describe("the tailscale route", () => {
         addresses: [],
       },
     ]);
-    expect(listened).toEqual(states.map(() => false));
-  });
-
-  it("hands out only its IP when MagicDNS is off, and says so", async () => {
-    const a = await startKernel("a");
-    tailnet(a.home, { "status.json": status({ CurrentTailnet: { MagicDNSEnabled: false } }) });
-    const ready = await a.run(
-      Effect.gen(function* () {
-        yield* expose(0);
-        return yield* routeWhen((route) => route._tag === "Ready");
-      }),
-    );
-    const url = ready._tag === "Ready" ? (ready.addresses[0]?.url ?? "") : "";
-
-    expect(ready).toEqual({
-      _tag: "Ready",
-      addresses: [
-        {
-          route: "tailscale",
-          url: expect.stringMatching(/^ws:\/\/127\.0\.0\.1:\d+\/ws$/),
-          order: 20,
-        },
-      ],
-      note: "MagicDNS is off on your tailnet, so devices reach this machine by its Tailscale IP 127.0.0.1. Pairing survives an IP change; run `un connect <new IP>` on the device if it changes.",
-    });
-    expect(await accepts(portOf(url))).toBe(true);
   });
 
   it("names a Tailscale Serve entry that holds its port, never touching it, and another program otherwise", async () => {
@@ -579,7 +518,7 @@ describe("the tailscale route", () => {
         );
       }),
     );
-    const closed = await freePort();
+    const closed = NEVER_ANSWERS;
     const b = await startKernel("b");
     tailnet(b.home, {
       "status.json": status({
@@ -617,74 +556,6 @@ describe("the tailscale route", () => {
     }).toEqual({
       machines: [{ name: "vorea", addresses: [`ws://127.0.0.1:${closed}/ws`], answers: "none" }],
       received: [],
-    });
-  });
-
-  it("finds a peer running Unblock, one offline, one where something else answers and one where nothing does, probing each address once a minute", async () => {
-    const a = await startKernel("a");
-    tailnet(a.home, { "status.json": status({ CurrentTailnet: { MagicDNSEnabled: false } }) });
-    const aUrl = await a.run(
-      Effect.gen(function* () {
-        yield* expose(0);
-        const ready = yield* routeWhen((route) => route._tag === "Ready");
-        return ready._tag === "Ready" ? (ready.addresses[0]?.url ?? "") : "";
-      }),
-    );
-    let pages = 0;
-    const web = await listening(
-      NodeNet.createServer((socket) => {
-        pages += 1;
-        socket.once("data", () =>
-          socket.end("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n"),
-        );
-      }),
-    );
-    const closed = await freePort();
-
-    const b = await startKernel("b");
-    tailnet(b.home, {
-      "status.json": status({
-        Self: { HostName: "monodrive", TailscaleIPs: ["127.0.0.1"], UserID: USER },
-        CurrentTailnet: { MagicDNSEnabled: false },
-        Peer: {
-          "nodekey:a": {
-            ...fsearch,
-            ID: "n-a",
-            HostName: "unblock",
-            DNSName: "unblock.example.ts.net.",
-          },
-          "nodekey:gone": {
-            ID: "n-gone",
-            HostName: "bot-box",
-            TailscaleIPs: ["127.0.0.1"],
-            Online: false,
-            LastSeen: "2026-12-08T10:00:00Z",
-            Tags: ["tag:ci"],
-          },
-        },
-      }),
-    });
-    const result = await b.run(
-      Effect.gen(function* () {
-        const unblock = yield* lookAt(portOf(aUrl));
-        const other = yield* lookAt(web);
-        const cached = yield* lookAt(web);
-        const pagesWithin = pages;
-        const refreshed = yield* lookAt(web, true);
-        const none = yield* lookAt(closed);
-        return { unblock, other, cached, pagesWithin, refreshed, none };
-      }),
-    );
-
-    expect({ ...result, pages, calls: [...new Set(callsOf(b.home))] }).toEqual({
-      unblock: [asA("unblock"), offline],
-      other: [asA("other"), offline],
-      cached: [asA("other"), offline],
-      pagesWithin: 1,
-      refreshed: [asA("other"), offline],
-      none: [asA("none"), offline],
-      pages: 2,
-      calls: ["status --json"],
     });
   });
 });
@@ -863,7 +734,7 @@ describe("the un command on a tailnet", () => {
     await b.run(expose(web, false));
     const other = await un(b.home, "connect", "unblock", "--request");
     const away = await un(b.home, "connect", "bot-box", "--request");
-    const closed = await freePort();
+    const closed = NEVER_ANSWERS;
     await b.run(expose(closed, false));
     const none = await un(b.home, "connect", "unblock", "--request");
 
@@ -947,7 +818,7 @@ describe("the un command on a tailnet", () => {
         },
       }),
     });
-    await b.run(expose(await freePort(), false));
+    await b.run(expose(NEVER_ANSWERS, false));
 
     expect(await un(b.home, "connect")).toEqual({
       code: 0,

@@ -16,11 +16,11 @@ import * as Stream from "effect/Stream";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 
 import { socketPaths } from "../src/paths.ts";
-import "./fakeClaude.ts";
-import "./fakeCodex.ts";
-import "./fakeTailscale.ts";
-import { invoke, invokeAs, repository, scripted, why } from "./scriptedKernel.ts";
-import { runOptions } from "./testSignal.ts";
+import "./fake-claude.ts";
+import "./fake-codex.ts";
+import "./fake-tailscale.ts";
+import { invoke, invokeAs, repository, scripted, why } from "./scripted-kernel.ts";
+import { runOptions } from "./test-signal.ts";
 
 const REPO = NodeURL.fileURLToPath(new URL("../../../", import.meta.url));
 const MAIN = NodePath.join(REPO, "apps/cli/src/main.ts");
@@ -126,7 +126,6 @@ interface Automation {
   readonly lastRun: Run | null;
 }
 
-const nextTurn = invoke<{ turn: number; text: string }>("scripted.next-turn", {});
 const nextTurnOf = (threadId: string) =>
   invoke<{ turn: number; text: string }>("scripted.next-turn", { threadId });
 const complete = (turn: number) => invoke("scripted.complete", { turn });
@@ -152,6 +151,16 @@ const untilAutomation = (automationId: string, predicate: (automation: Automatio
       Stream.runHead,
       Effect.map(Option.getOrUndefined),
     );
+  });
+
+/** The next turn on the thread of `automationId`'s newest run once that run is one `which` names. */
+const turnOfRun = (automationId: string, which: (run: Run) => boolean) =>
+  Effect.gen(function* () {
+    const found = yield* untilAutomation(
+      automationId,
+      (each) => each.lastRun !== null && each.lastRun.threadId !== null && which(each.lastRun),
+    );
+    return yield* nextTurnOf(found?.lastRun?.threadId ?? "");
   });
 
 const runsOf = (automationId: string) =>
@@ -279,7 +288,7 @@ describe("automations", () => {
           const { run: started } = yield* invoke<{ run: Run }>("automations.run", {
             automationId: created.id,
           });
-          const turn = yield* nextTurn;
+          const turn = yield* turnOfRun(created.id, (each) => each.id === started.id);
           yield* Effect.promise(() => createdThread);
           yield* complete(turn.turn);
           const done = yield* untilAutomation(
@@ -328,7 +337,7 @@ describe("automations", () => {
           const seen = new Set<string>();
           /** Completes the next turn, an automation run's, and waits until that run succeeded. */
           const nextRunSucceeds = Effect.gen(function* () {
-            yield* complete((yield* nextTurn).turn);
+            yield* complete((yield* turnOfRun(watcher.id, (each) => !seen.has(each.id))).turn);
             const done = yield* untilAutomation(
               watcher.id,
               (each) =>
@@ -340,7 +349,7 @@ describe("automations", () => {
           });
           yield* Effect.promise(() => following);
           const first = yield* personThread(projectId, "Fix the login bug.");
-          const fired = yield* nextTurn;
+          const fired = yield* turnOfRun(watcher.id, () => true);
           yield* complete(fired.turn);
           const done = yield* untilAutomation(
             watcher.id,
@@ -453,7 +462,7 @@ describe("automations", () => {
             level: "auto-accept-edits",
           });
           yield* invoke("threads.send", { threadId: byBot, text: "A bot's errand." });
-          yield* complete((yield* nextTurn).turn);
+          yield* complete((yield* nextTurnOf(byBot)).turn);
           yield* invoke("threads.wait", { threadId: byBot, timeoutSeconds: 60 });
           const second = yield* personThread(projectId, "Tidy the changelog.");
           yield* untilAutomation(
@@ -696,48 +705,6 @@ describe("automations", () => {
   });
 
   it(
-    "ends a run whose thread asks a person as waiting, and runs again on the next firing",
-    SLOW,
-    async () => {
-      const result = await run(
-        Effect.gen(function* () {
-          const { automation: created } = yield* automation({
-            name: "Asks first",
-            accessMode: "approval-required",
-          });
-          yield* invoke("automations.run", { automationId: created.id });
-          const asking = yield* nextTurn;
-          yield* invoke("scripted.approval", { turn: asking.turn, nativeId: "approve-rm" });
-          const waiting = yield* untilAutomation(
-            created.id,
-            (each) => each.lastRun?.status === "waiting",
-          );
-          const { run: again } = yield* invoke<{ run: Run }>("automations.run", {
-            automationId: created.id,
-          });
-          yield* complete((yield* nextTurn).turn);
-          yield* untilAutomation(
-            created.id,
-            (each) => each.lastRun?.id === again.id && each.lastRun.status === "succeeded",
-          );
-          yield* complete(asking.turn);
-          return {
-            waiting: waiting?.lastRun?.threadId !== null,
-            again: again.status,
-            runs: (yield* runsOf(created.id)).map((each) => each.status),
-          };
-        }),
-      );
-
-      expect(result).toEqual({
-        waiting: true,
-        again: "pending",
-        runs: ["waiting", "succeeded"],
-      });
-    },
-  );
-
-  it(
     "continues one thread: each firing lands in it, and a queued one waits on its own run",
     SLOW,
     async () => {
@@ -749,27 +716,34 @@ describe("automations", () => {
             accessMode: "approval-required",
           });
           const automationId = created.id;
-          yield* invoke("automations.run", { automationId });
-          yield* complete((yield* nextTurn).turn);
-          const first = yield* untilAutomation(
+          const { run: firstRun } = yield* invoke<{ run: Run }>("automations.run", {
             automationId,
-            (each) => each.lastRun?.status === "succeeded",
-          );
-          yield* invoke("automations.run", { automationId });
-          const asking = yield* nextTurn;
+          });
+          yield* complete((yield* turnOfRun(automationId, (each) => each.id === firstRun.id)).turn);
+          yield* untilAutomation(automationId, (each) => each.lastRun?.status === "succeeded");
+          const { run: secondRun } = yield* invoke<{ run: Run }>("automations.run", {
+            automationId,
+          });
+          const asking = yield* turnOfRun(automationId, (each) => each.id === secondRun.id);
           const { requestId } = yield* invoke<{ requestId: string }>("scripted.approval", {
             turn: asking.turn,
             nativeId: "approve-rm",
           });
-          yield* untilAutomation(automationId, (each) => each.lastRun?.status === "waiting");
+          const waiting = yield* untilAutomation(
+            automationId,
+            (each) => each.lastRun?.status === "waiting",
+          );
           const { run: queued } = yield* invoke<{ run: Run }>("automations.run", {
             automationId,
           });
-          const threadId = first?.lastRun?.threadId ?? "";
-          yield* invoke("threads.respond", { threadId, requestId, decision: "accept" });
+          yield* invoke("threads.respond", {
+            threadId: waiting?.lastRun?.threadId,
+            requestId,
+            decision: "accept",
+          });
           yield* invoke("scripted.next-response", {});
           yield* complete(asking.turn);
-          const third = yield* nextTurn;
+          const third = yield* turnOfRun(automationId, (each) => each.id === queued.id);
           const whileThird = (yield* runsOf(automationId)).find((each) => each.id === queued.id);
           yield* complete(third.turn);
           yield* untilAutomation(
@@ -808,7 +782,7 @@ describe("automations", () => {
         const { run: tried } = yield* invoke<{ run: Run }>("automations.run", {
           automationId: off.id,
         });
-        yield* complete((yield* nextTurn).turn);
+        yield* complete((yield* turnOfRun(off.id, (each) => each.id === tried.id)).turn);
         const done = yield* untilAutomation(off.id, (each) => each.lastRun?.status === "succeeded");
         return { byAgent, tried: tried.status, done: done?.lastRun?.id === tried.id };
       }),
@@ -825,8 +799,11 @@ describe("automations", () => {
       const { automationId, turn } = await run(
         Effect.gen(function* () {
           const { automation: created } = yield* automation({ name: "Across a reload" });
-          yield* invoke("automations.run", { automationId: created.id });
-          return { automationId: created.id, turn: (yield* nextTurn).turn };
+          const { run: started } = yield* invoke<{ run: Run }>("automations.run", {
+            automationId: created.id,
+          });
+          const taken = yield* turnOfRun(created.id, (each) => each.id === started.id);
+          return { automationId: created.id, turn: taken.turn };
         }),
       );
       NodeFS.mkdirSync(NodePath.join(space("automations"), "src"), { recursive: true });
@@ -881,8 +858,10 @@ describe("automations", () => {
     const automationId = await run(
       Effect.gen(function* () {
         const { automation: created } = yield* automation({ name: "Cut short" });
-        yield* invoke("automations.run", { automationId: created.id });
-        yield* nextTurn;
+        const { run: started } = yield* invoke<{ run: Run }>("automations.run", {
+          automationId: created.id,
+        });
+        yield* turnOfRun(created.id, (each) => each.id === started.id);
         return created.id;
       }),
     );

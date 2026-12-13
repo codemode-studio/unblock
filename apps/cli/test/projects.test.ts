@@ -9,7 +9,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 
 import * as Identity from "../src/identity.ts";
 import * as Remote from "../src/remote.ts";
-import { gitIn, invoke, invokeAs, repository, scripted, start, why } from "./scriptedKernel.ts";
+import { gitIn, invoke, invokeAs, repository, scripted, start, why } from "./scripted-kernel.ts";
 
 const SLOW = { timeout: 120_000 };
 

@@ -10,7 +10,7 @@ import {
   TEST_HOME_ENV,
   gitEnvWith,
   writeGitConfig,
-} from "./gitIsolation.ts";
+} from "./git-isolation.ts";
 
 const REPO = path.join(import.meta.dirname, "..");
 const ROOT = path.join(SCRATCH, "tmp");

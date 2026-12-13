@@ -31,7 +31,7 @@ import * as EffectStream from "effect/Stream";
 
 import * as Listeners from "./listeners.ts";
 import * as Probe from "./probe.ts";
-import * as Route from "./Route.ts";
+import * as Route from "./route.ts";
 
 const Listen = Setting.make("machines.listen", {
   title: "Listen for devices",

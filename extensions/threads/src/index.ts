@@ -14,7 +14,7 @@ import {
   type ThreadId,
   WorktreeSubmodules,
 } from "@unblock/orchestration-contracts";
-import * as AttachmentUploads from "@unblock/orchestration/host/AttachmentUploads";
+import * as AttachmentUploads from "@unblock/orchestration/host/attachment-uploads";
 import * as OrchestrationRuntime from "@unblock/orchestration/host/OrchestrationRuntime";
 import type { McpThreadInvocationScope } from "@unblock/orchestration/mcp/McpInvocationContext";
 import type * as McpSessionRegistry from "@unblock/orchestration/mcp/McpSessionRegistry";
@@ -42,23 +42,23 @@ import * as EffectStream from "effect/Stream";
 import * as Attachments from "./attachments.ts";
 import { register } from "./commands.ts";
 import * as Delegation from "./delegation.ts";
-import * as Environment from "./Environment.ts";
+import * as Environment from "./environment.ts";
 import * as Clone from "./clone.ts";
 import * as Composer from "./composer.ts";
-import * as GitFolders from "./gitFolders.ts";
+import * as GitFolders from "./git-folders.ts";
 import * as Handoff from "./handoff.ts";
 import * as Lifecycle from "./lifecycle.ts";
 import * as Pickers from "./pickers.ts";
 import * as Projects from "./projects.ts";
-import * as Provider from "./Provider.ts";
+import * as Provider from "./provider.ts";
 import * as Providers from "./providers.ts";
-import * as PullRequests from "./PullRequests.ts";
+import * as PullRequests from "./pull-requests.ts";
 import * as Queue from "./queue.ts";
 import * as Search from "./search.ts";
-import * as ShellStream from "./shellStream.ts";
+import * as ShellStream from "./shell-stream.ts";
 import * as Sidebar from "./sidebar.ts";
-import * as ThreadStream from "./threadStream.ts";
-import { agentCaller, register as offerWorkspaces } from "./workspaceOffer.ts";
+import * as ThreadStream from "./thread-stream.ts";
+import { agentCaller, register as offerWorkspaces } from "./workspace-offer.ts";
 
 const ResponseStreaming = Setting.make("threads.responseStreaming", {
   title: "How an agent's answer streams in",

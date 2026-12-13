@@ -10,7 +10,7 @@ import {
   ThreadId,
   TrimmedNonEmptyString,
 } from "@unblock/orchestration-contracts";
-import { findPositions } from "@unblock/orchestration/host/findPositions";
+import { findPositions } from "@unblock/orchestration/host/find-positions";
 import * as ThreadSearch from "@unblock/orchestration/orchestration-v2/ThreadSearch";
 import * as ThreadManagementService from "@unblock/orchestration/orchestration-v2/ThreadManagementService";
 import { Command } from "@unblock/sdk";

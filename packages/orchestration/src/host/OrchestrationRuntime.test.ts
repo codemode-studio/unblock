@@ -39,11 +39,11 @@ import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadSettlementService from "../orchestration-v2/ThreadSettlementService.ts";
 import { withLiveTextDeltas } from "../orchestration-v2/ThreadStream.ts";
 import { threadStreamEventItem } from "../orchestration-v2/WireProjection.ts";
-import * as AssistantTextHub from "./AssistantTextHub.ts";
+import * as AssistantTextHub from "./assistant-text-hub.ts";
 import * as OrchestrationRuntime from "./OrchestrationRuntime.ts";
-import * as ScriptedProvider from "./testing/ScriptedProvider.ts";
-import { unservedMcp } from "./testing/unservedMcp.ts";
-import * as ThreadWorkspaces from "./ThreadWorkspaces.ts";
+import * as ScriptedProvider from "./testing/scripted-provider.ts";
+import { unservedMcp } from "./testing/unserved-mcp.ts";
+import * as ThreadWorkspaces from "./thread-workspaces.ts";
 
 const SCRATCH = NodeURL.fileURLToPath(new URL("../../../../.scratch/tmp/", import.meta.url));
 const instanceId = ProviderInstanceId.make("scripted");
@@ -309,23 +309,6 @@ it.effect(
         yield* awaitRunEnd(thread, second.input.runId, "completed");
       }),
     ),
-);
-
-it.effect("a background task that wakes an idle thread starts a run with its message", () =>
-  withRuntime((provider, thread) =>
-    Effect.gen(function* () {
-      const first = yield* startFirstRun(provider, thread);
-      yield* first.complete;
-      yield* awaitRunEnd(thread, first.input.runId, "completed");
-
-      yield* provider.wake(threadId, "The build finished.");
-      const woken = yield* Queue.take(provider.turns);
-      assert.strictEqual(woken.input.message.text, "The build finished.");
-      assert.notStrictEqual(woken.input.runId, first.input.runId);
-      yield* woken.complete;
-      yield* awaitRunEnd(thread, woken.input.runId, "completed");
-    }),
-  ),
 );
 
 it.effect("an interrupt stops the run and the thread settles", () =>

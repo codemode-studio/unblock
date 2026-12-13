@@ -2,7 +2,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { defineConfig } from "vite-plus";
 
-import { GIT_ENV, SCRATCH, TEST_HOME_ENV, writeGitConfig } from "./scripts/gitIsolation.ts";
+import { GIT_ENV, SCRATCH, TEST_HOME_ENV, writeGitConfig } from "./scripts/git-isolation.ts";
 
 const TEST_TMP = path.join(SCRATCH, "tmp", "os");
 fs.mkdirSync(TEST_TMP, { recursive: true });
@@ -199,9 +199,9 @@ export default defineConfig({
       NODE_COMPILE_CACHE: COMPILE_CACHE,
     },
     setupFiles: [
-      path.join(import.meta.dirname, "apps/cli/test/fakeGh.ts"),
-      path.join(import.meta.dirname, "apps/cli/test/loopbackOnly.ts"),
-      path.join(import.meta.dirname, "scripts/fakeAcpCheck.ts"),
+      path.join(import.meta.dirname, "apps/cli/test/fake-gh.ts"),
+      path.join(import.meta.dirname, "apps/cli/test/loopback-only.ts"),
+      path.join(import.meta.dirname, "scripts/fake-acp-check.ts"),
     ],
     include: PORT_TESTS ? PORT_ONLY : ["**/*.{test,spec,story}.?(c|m)[jt]s?(x)"],
     exclude: [

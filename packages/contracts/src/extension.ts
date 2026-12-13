@@ -27,7 +27,7 @@ export const ExtensionManifest = Schema.Struct({
   ),
   /**
    * Modules a built-in extension lets every other extension import: a
-   * package, or one module of it such as `@unblock/extension-threads/Provider`.
+   * package, or one module of it such as `@unblock/extension-threads/provider`.
    * They resolve to the built-in extension's own copies.
    */
   offers: Schema.optional(Schema.Array(Schema.String)),

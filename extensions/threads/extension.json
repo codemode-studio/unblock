@@ -4,10 +4,10 @@
   "description": "Conversations with agents and their runs: start a thread, send it messages, steer, stop and answer it, and follow it live.",
   "capabilities": ["credentials", "links"],
   "offers": [
-    "@unblock/extension-threads/Provider",
-    "@unblock/extension-threads/Environment",
-    "@unblock/extension-threads/PullRequests",
-    "@unblock/extension-threads/Workspaces",
+    "@unblock/extension-threads/provider",
+    "@unblock/extension-threads/environment",
+    "@unblock/extension-threads/pull-requests",
+    "@unblock/extension-threads/workspaces",
     "@unblock/orchestration-contracts",
     "@unblock/provider-core",
     "@unblock/orchestration"

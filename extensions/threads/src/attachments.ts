@@ -4,7 +4,7 @@ import {
   ChatAttachmentId,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
 } from "@unblock/orchestration-contracts";
-import * as AttachmentUploads from "@unblock/orchestration/host/AttachmentUploads";
+import * as AttachmentUploads from "@unblock/orchestration/host/attachment-uploads";
 import { Command } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";

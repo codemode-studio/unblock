@@ -1,4 +1,4 @@
-import * as Provider from "@unblock/extension-threads/Provider";
+import * as Provider from "@unblock/extension-threads/provider";
 import {
   Command,
   DataDirectory,

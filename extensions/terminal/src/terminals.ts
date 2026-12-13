@@ -5,7 +5,7 @@ import * as NodePath from "node:path";
 
 import { type Caller, rank } from "@unblock/contracts/caller";
 import { THREAD_CREDENTIAL_ENV, THREAD_SOCKET_ENV } from "@unblock/contracts/kernel";
-import * as Workspaces from "@unblock/extension-threads/Workspaces";
+import * as Workspaces from "@unblock/extension-threads/workspaces";
 import { Command, Credentials, ExtensionPoint, Registry } from "@unblock/sdk";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";

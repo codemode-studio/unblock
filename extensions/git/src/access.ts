@@ -8,7 +8,7 @@ import { Command, ExtensionPoint } from "@unblock/sdk";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 
-import * as Folders from "./Folders.ts";
+import * as Folders from "./folders.ts";
 
 type Driver = GitVcsDriver.GitVcsDriver["Service"];
 

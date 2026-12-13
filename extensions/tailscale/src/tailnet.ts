@@ -1,7 +1,7 @@
 import * as NodeNet from "node:net";
 
 import type { RouteProblem, RouteStatus } from "@unblock/contracts/machine";
-import type * as Route from "@unblock/extension-machines/Route";
+import type * as Route from "@unblock/extension-machines/route";
 import type { TailscaleCommandError } from "@unblock/tailscale";
 
 export interface Problem {

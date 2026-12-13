@@ -1,7 +1,7 @@
-import type * as Folders from "@unblock/extension-git/Folders";
-import * as Store from "@unblock/extension-projects/Store";
-import * as ProjectRecords from "@unblock/orchestration/host/ProjectRecords";
-import * as ThreadWorkspaces from "@unblock/orchestration/host/ThreadWorkspaces";
+import type * as Folders from "@unblock/extension-git/folders";
+import * as Store from "@unblock/extension-projects/store";
+import * as ProjectRecords from "@unblock/orchestration/host/project-records";
+import * as ThreadWorkspaces from "@unblock/orchestration/host/thread-workspaces";
 import * as EventSink from "@unblock/orchestration/orchestration-v2/EventSink";
 import * as ProjectStore from "@unblock/orchestration/orchestration-v2/ProjectStore";
 import * as RepositoryIdentityResolver from "@unblock/orchestration/project/RepositoryIdentityResolver";

@@ -17,11 +17,11 @@ import * as Stream from "effect/Stream";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 
 import { socketPaths } from "../src/paths.ts";
-import "./fakeClaude.ts";
-import "./fakeCodex.ts";
-import "./fakeTailscale.ts";
-import { invoke, invokeAs, repository, why } from "./scriptedKernel.ts";
-import { runOptions } from "./testSignal.ts";
+import "./fake-claude.ts";
+import "./fake-codex.ts";
+import "./fake-tailscale.ts";
+import { invoke, invokeAs, repository, why } from "./scripted-kernel.ts";
+import { runOptions } from "./test-signal.ts";
 
 const REPO = NodeURL.fileURLToPath(new URL("../../../", import.meta.url));
 const MAIN = NodePath.join(REPO, "apps/cli/src/main.ts");
@@ -135,7 +135,7 @@ const writeDefinition = (id: string, version: string, body: string) => {
   NodeFS.writeFileSync(
     NodePath.join(space(id), "src", "index.ts"),
     [
-      'import * as Workflow from "@unblock/extension-workflows/Workflow";',
+      'import * as Workflow from "@unblock/extension-workflows/workflow";',
       'import { Extension } from "@unblock/sdk";',
       'import * as Effect from "effect/Effect";',
       'import * as Schema from "effect/Schema";',

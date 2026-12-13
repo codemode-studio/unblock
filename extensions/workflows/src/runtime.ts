@@ -42,7 +42,7 @@ import * as Stream from "effect/Stream";
 
 import * as Agents from "./agents.ts";
 import * as Reads from "./reads.ts";
-import * as Workflow from "./Workflow.ts";
+import * as Workflow from "./workflow.ts";
 
 export interface Defined {
   readonly descriptor: Workflow.Descriptor;

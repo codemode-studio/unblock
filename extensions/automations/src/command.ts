@@ -4,7 +4,7 @@ import type { Calls } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
-import { type Commands, RunFailed } from "./Engine.ts";
+import { type Commands, RunFailed } from "./engine.ts";
 import type { AccessMode, Automation } from "./model.ts";
 
 export type Named = (id: string) => Effect.Effect<CommandDescriptor | undefined>;
