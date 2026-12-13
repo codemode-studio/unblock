@@ -106,13 +106,32 @@ describe("WorkerWatch", () => {
     expect(event).toEqual(Option.some({ _tag: "Create", path: "extension.json" }));
   });
 
-  it("fails its stream when the folder it watches is removed", async () => {
-    setup();
+  it.runIf(process.platform === "linux")(
+    "fails its stream when the folder it watches is removed",
+    async () => {
+      setup();
 
-    const ended = await watchUntilEnd(() => NodeFS.rmSync(folder, { recursive: true }));
+      const ended = await watchUntilEnd(() => NodeFS.rmSync(folder, { recursive: true }));
 
-    expect(failureOf(ended)).toContain(`${folder} was removed or replaced.`);
-  });
+      expect(failureOf(ended)).toContain(`${folder} was removed or replaced.`);
+    },
+  );
+
+  it.runIf(process.platform === "darwin")(
+    "fails its stream at the next change in a folder that replaced the one it watches",
+    async () => {
+      setup();
+      const replacement = NodeFS.mkdtempSync(NodePath.join(SCRATCH, "worker-watch-next-"));
+
+      const ended = await watchUntilEnd(() => {
+        NodeFS.rmSync(folder, { recursive: true });
+        NodeFS.renameSync(replacement, folder);
+        NodeFS.writeFileSync(NodePath.join(folder, "extension.json"), "{}");
+      });
+
+      expect(failureOf(ended)).toContain(`${folder} was removed or replaced.`);
+    },
+  );
 
   it.runIf(process.platform === "linux")(
     "fails its stream when its worker crashes, and the process goes on",
