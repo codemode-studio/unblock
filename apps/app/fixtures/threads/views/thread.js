@@ -611,7 +611,7 @@ function draft(view, { project: asked, projects, template }, providers) {
     toolbarButton("draft-project", project.title, tile(project, 14), toggleMenu("draft-project")),
     toolbarButton(
       "draft-workspace",
-      drafting.worktree ? "New worktree" : "Project folder",
+      drafting.worktree ? "New worktree" : "Current checkout",
       icon(drafting.worktree ? "branch" : "folder", "text-weaker", 13),
       toggleMenu("draft-workspace"),
     ),
@@ -646,7 +646,7 @@ function draft(view, { project: asked, projects, template }, providers) {
             menuItem({
               key: "draft-folder",
               symbol: "folder",
-              title: "Project folder",
+              title: "Current checkout",
               marked: !drafting.worktree,
               onPress: choose(() => {
                 drafting.worktree = false;

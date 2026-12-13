@@ -6,6 +6,7 @@ const {
   virtualRows,
   box,
   button,
+  copyText,
   iconButton,
   row,
   windowDrag,
@@ -182,6 +183,51 @@ function botsHeading({ open, working }) {
 
 let spacesOpen = false;
 let currentSpace;
+let projectMenu = null;
+const pinnedProjects = new Set();
+
+function closeMenu() {
+  projectMenu = null;
+}
+
+function projectOptions(project, select) {
+  const pinned = pinnedProjects.has(project.id);
+  return anchored(
+    { anchor: "options-" + project.id, side: "bottom", align: "end", gap: 4, onDismiss: closeMenu },
+    [
+      menu({ key: "project-options-menu", width: 220, label: "Project options" }, [
+        menuItem({
+          key: "project-new-thread",
+          symbol: "compose",
+          title: "New thread",
+          onPress: () => {
+            closeMenu();
+            select("new:" + project.id);
+          },
+        }),
+        copyText({ text: project.workspaceRoot }, [
+          menuItem({
+            key: "project-copy-path",
+            symbol: "copy",
+            title: "Copy path",
+            onPress: closeMenu,
+          }),
+        ]),
+        menuItem({
+          key: "project-pin",
+          symbol: "pin",
+          title: pinned ? "Unpin project" : "Pin project",
+          onPress: () => {
+            if (pinned) pinnedProjects.delete(project.id);
+            else pinnedProjects.add(project.id);
+            generation++;
+            closeMenu();
+          },
+        }),
+      ]),
+    ],
+  );
+}
 
 function spacesMenu(spaces) {
   return anchored(
@@ -516,7 +562,10 @@ function buildList(snapshot, layout, height) {
   if (layout === "by-project") {
     push({ key: "projects", section: true, gap: entries.length ? 12 : 0 });
     gap = sidebarLayout.gap.projects;
-    snapshot.projectRows.forEach((rows, id) => {
+    const projectOrder = [...snapshot.projectRows].toSorted(
+      ([a], [b]) => Number(pinnedProjects.has(b)) - Number(pinnedProjects.has(a)),
+    );
+    projectOrder.forEach(([id, rows]) => {
       const project = header(id, rows, snapshot.projectById.get(id));
       push({ ...project, children: project.open ? threadsOf(rows, id) : [] });
     });
@@ -721,6 +770,9 @@ function render(snapshot, layout, selection, select, sidebarHeight, reducedMotio
             title: "Project options",
             symbol: "more",
             size: 22,
+            onPress: () => {
+              projectMenu = projectMenu === key ? null : key;
+            },
           }),
         ],
       ),
@@ -804,7 +856,14 @@ function render(snapshot, layout, selection, select, sidebarHeight, reducedMotio
       px: sidebarLayout.edge,
       pb: footerPad,
     },
-    [titlebar, body, footer(snapshot.spaces)],
+    [
+      titlebar,
+      body,
+      footer(snapshot.spaces),
+      projectMenu && layout === "by-project" && snapshot.projectById.has(projectMenu)
+        ? projectOptions(snapshot.projectById.get(projectMenu), select)
+        : null,
+    ],
   );
   return sidebar;
 }

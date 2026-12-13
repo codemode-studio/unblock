@@ -941,6 +941,37 @@ mod tests {
     }
 
     #[test]
+    fn the_project_menu_pins_and_starts_a_thread_there() {
+        let mut rt = gallery();
+        rt.click("Inbox");
+        rt.click("by-project");
+        rt.frame(0.5);
+        let top = |rt: &Runtime<Window>, key: &str| rt.find(key).map(|(_, y)| y).unwrap();
+        assert!(top(&rt, "project-monodrive") > top(&rt, "project-vorea"));
+        rt.click("options-project-monodrive");
+        rt.frame(0.3);
+        rt.click("project-pin");
+        rt.frame(0.5);
+        assert!(top(&rt, "project-monodrive") < top(&rt, "project-vorea"), "pinned first");
+        rt.click("options-project-monodrive");
+        rt.frame(0.3);
+        rt.click("project-new-thread");
+        rt.frame(0.5);
+        assert!(rt.find("project-options-menu").is_none());
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| e.key.as_deref() == Some("draft-project") && !e.exiting)
+        );
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| e.text.as_deref() == Some("monodrive") && e.rect[0] > 300. && !e.exiting),
+            "the draft starts in monodrive"
+        );
+    }
+
+    #[test]
     fn project_layout_moves_work_into_its_project() {
         let mut rt = gallery();
         rt.click("Inbox");
