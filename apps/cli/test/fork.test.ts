@@ -1,5 +1,6 @@
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
+import { DatabaseSync } from "node:sqlite";
 
 import * as KernelClient from "@unblock/client";
 import type { AccessLevel } from "@unblock/contracts/caller";
@@ -60,6 +61,30 @@ interface Read {
   };
   readonly items: ReadonlyArray<{ readonly text?: string }>;
 }
+
+/**
+ * Each worktree and branch the kernel's stored events give the thread, in order: every stream,
+ * projection and restart is built from them.
+ */
+const workspacesRecorded = (threadId: string) => {
+  const database = new DatabaseSync(
+    NodePath.join(kernel.home, "spaces/default/data/threads/userdata/statev2.sqlite"),
+  );
+  try {
+    return database
+      .prepare(
+        `SELECT json_extract(payload_json, '$.worktreePath') AS worktreePath,
+                json_extract(payload_json, '$.branch') AS branch
+         FROM orchestration_events
+         WHERE stream_id = ? AND json_type(payload_json, '$.worktreePath') IS NOT NULL
+         ORDER BY sequence`,
+      )
+      .all(threadId)
+      .map(({ worktreePath, branch }) => ({ worktreePath, branch }));
+  } finally {
+    database.close();
+  }
+};
 
 const nextTurn = (threadId: string) => invoke<Turn>("scripted.next-turn", { threadId });
 const answer = (turn: number, text: string) =>
@@ -289,6 +314,26 @@ describe("forks", () => {
         parentForkOf: null,
       });
       expect(result.forkRead.inherited).not.toContain("Wrote later.txt.");
+    },
+  );
+
+  it(
+    "records a fork in its own worktree from its first event, so nothing ever sees it in its source's",
+    SLOW,
+    async () => {
+      const repo = freshRepo();
+      const result = await kernel.run(
+        Effect.gen(function* () {
+          const parent = yield* threadWith(repo, [["Start", "Started."]]);
+          const fork = yield* invoke<Forked>("threads.fork", { threadId: parent.threadId });
+          return {
+            fork: { worktreePath: fork.worktreePath, branch: fork.branch },
+            recorded: workspacesRecorded(fork.threadId),
+          };
+        }),
+      );
+
+      expect(result.recorded).toEqual([result.fork]);
     },
   );
 

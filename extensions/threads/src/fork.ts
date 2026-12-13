@@ -183,30 +183,11 @@ export const register = Effect.fnUntraced(function* (drive: Drive) {
           targetThreadId,
           sourcePoint: { type: "run", runId: run.id },
           ...(title === undefined ? {} : { title }),
+          ...(prepared === null || prepared.worktreePath === null || prepared.branch === null
+            ? {}
+            : { workspace: { worktreePath: prepared.worktreePath, branch: prepared.branch } }),
         })
         .pipe(Effect.onError(() => discard));
-      if (prepared !== null) {
-        yield* drive
-          .dispatch({
-            type: "thread.metadata.update",
-            commandId: CommandId.make(newId("command")),
-            threadId: targetThreadId,
-            branch: prepared.branch,
-            worktreePath: prepared.worktreePath,
-            expectedWorktreePath: source.worktreePath,
-          })
-          .pipe(
-            Effect.onError(() =>
-              drive
-                .dispatch({
-                  type: "thread.delete",
-                  commandId: CommandId.make(newId("command")),
-                  threadId: targetThreadId,
-                })
-                .pipe(Effect.ignore, Effect.andThen(discard)),
-            ),
-          );
-      }
       const forkOf = { threadId, runId: run.id };
       return {
         threadId: targetThreadId,
