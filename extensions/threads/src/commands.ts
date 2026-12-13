@@ -37,9 +37,11 @@ import {
   RunId,
   RuntimeRequestId,
   type RuntimeMode,
+  ThreadGroup,
   ThreadId,
   ThreadIssueKey,
   ThreadPullRequestKey,
+  ThreadTag,
   TrimmedNonEmptyString,
 } from "@unblock/orchestration-contracts";
 import { deriveThreadTitleSeed } from "@unblock/orchestration-client-runtime/operations/threadTitle";
@@ -330,7 +332,7 @@ const Respond = Command.make("threads.respond", {
 const List = Command.make("threads.list", {
   title: "List threads",
   description:
-    "Lists the threads that are not settled, most recently updated first, with whether each waits for input; settled true lists the settled ones instead. waitingForPerson lists only those waiting for a person's answer or approval, the steps of other extensions' runs included; forksOf only a thread's forks. Page with cursor; read one with threads.read.",
+    "Lists the threads that are not settled, most recently updated first, with whether each waits for input; settled true lists the settled ones instead. waitingForPerson lists only those waiting for a person's answer or approval, the steps of other extensions' runs included; forksOf only a thread's forks; group and tag only a group's or a tag's. Page with cursor; read one with threads.read.",
   access: "read",
   expose: ["palette", "cli", "agent"],
   acceptsLinks: true,
@@ -363,6 +365,17 @@ const List = Command.make("threads.list", {
       ThreadPullRequestKey.annotate({
         description:
           "Only threads this pull request is linked to, settled ones too unless settled is given; repository is owner/name.",
+      }),
+    ),
+    group: Schema.optional(
+      ThreadGroup.fields.id.annotate({
+        description:
+          "Only the threads in the group with this id, settled ones too unless settled is given.",
+      }),
+    ),
+    tag: Schema.optional(
+      ThreadTag.annotate({
+        description: "Only threads with this tag, settled ones too unless settled is given.",
       }),
     ),
   }),
@@ -1202,13 +1215,21 @@ export const register = Effect.fnUntraced(function* (
       forksOf,
       issue,
       pullRequest,
+      group,
+      tag,
     }) =>
       Effect.gen(function* () {
         const after = cursor === undefined ? undefined : ThreadRead.decodeListCursor(cursor);
         if (after === null) return yield* refuse("That cursor is not one threads.list gave.");
         const page = yield* listThreadPage({
           settled:
-            settled ?? (issue === undefined && pullRequest === undefined ? false : undefined),
+            settled ??
+            (issue === undefined &&
+            pullRequest === undefined &&
+            group === undefined &&
+            tag === undefined
+              ? false
+              : undefined),
           after,
           limit,
           ...(owner === undefined ? {} : { owner }),
@@ -1216,6 +1237,8 @@ export const register = Effect.fnUntraced(function* (
           ...(forksOf === undefined ? {} : { forksOf }),
           ...(issue === undefined ? {} : { issue }),
           ...(pullRequest === undefined ? {} : { pullRequest }),
+          ...(group === undefined ? {} : { group }),
+          ...(tag === undefined ? {} : { tag }),
         }).pipe(Effect.mapError(failure));
         const last = page.threads.at(-1);
         return {

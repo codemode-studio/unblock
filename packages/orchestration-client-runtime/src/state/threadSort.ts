@@ -330,7 +330,7 @@ interface GroupedOrderRow {
  * members created before it and members moved before it was created, so a later move does not
  * drag it along. `context` adds members outside `threads`, so one that leaves does not move them.
  */
-function groupMemberKeys<T extends GroupedOrderRow>(
+export function groupMemberKeys<T extends GroupedOrderRow>(
   threads: readonly T[],
   context: readonly T[],
   /** `formedAt` is set for a group's first member: when its second member was created. */

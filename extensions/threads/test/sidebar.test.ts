@@ -1,4 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
+import { gen, property } from "@anomaly/tear/pbt";
+import { createVitestPropTest } from "@anomaly/tear/pbt/vitest";
 import {
   EnvironmentId,
   type OrchestrationProjectShell,
@@ -10,24 +12,31 @@ import {
   RuntimeRequestId,
   ThreadId,
 } from "@unblock/orchestration-contracts";
-import { presentThreadShell } from "@unblock/orchestration-client-runtime/state/models";
 import {
-  sortInboxThreadsByReturn,
+  type EnvironmentThreadShell,
+  presentThreadShell,
+} from "@unblock/orchestration-client-runtime/state/models";
+import {
+  inboxActiveOrder,
   sortWorkingThreadsBySend,
 } from "@unblock/orchestration-client-runtime/state/threadInbox";
 import {
+  sortActiveThreadsByOrderKey,
   sortPinnedThreadsByOrderKey,
   sortSettledThreads,
+  toSortableTimestamp,
 } from "@unblock/orchestration-client-runtime/state/threadSort";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
+import { expect, it as vitestIt } from "vite-plus/test";
 
 import * as Sidebar from "../src/sidebar.ts";
 import { type Row, rows } from "../src/sidebar-rows.ts";
 
+const propTest = createVitestPropTest(vitestIt);
 const environmentId = EnvironmentId.make("environment-1");
 const NOW = "2026-06-02T00:00:00.000Z";
 const nowMs = Date.parse(NOW);
@@ -154,6 +163,107 @@ describe("filterVisibleThreadListThreads, from upstream's case in one environmen
 
 const ids = (list: ReadonlyArray<{ readonly id: string }>) => list.map((thread) => thread.id);
 
+/**
+ * Upstream's active order for a client that never saw a group's first member return before the
+ * group formed: the rows' keys depend on stored data alone, so this is the order they follow.
+ */
+const activeOrder = {
+  ...inboxActiveOrder<EnvironmentThreadShell>(),
+  originAt: (thread: EnvironmentThreadShell, formedAt: number) => {
+    const run = [thread.latestRun?.requestedAt, thread.latestRun?.completedAt].map(
+      (moment) => toSortableTimestamp(moment ?? undefined) ?? 0,
+    );
+    return run.some((moment) => moment > formedAt) ? formedAt : Math.max(...run);
+  },
+};
+
+/** Upstream's adjacentGroupMembers (client-runtime/src/state/threadGroups.ts at fc9d1b57c). */
+const adjacentGroupMembers = <
+  T extends { readonly id: string; readonly group?: { readonly id: string } | null | undefined },
+>(
+  threads: ReadonlyArray<T>,
+  groupsFirst = false,
+): ReadonlyArray<T> => {
+  const groups = new Map<string, Array<T>>();
+  for (const thread of threads) {
+    if (thread.group) groups.set(thread.group.id, [...(groups.get(thread.group.id) ?? []), thread]);
+  }
+  if (groups.size === 0) return threads;
+  if (groupsFirst) return [...[...groups.values()].flat(), ...threads.filter((t) => !t.group)];
+  const result: Array<T> = [];
+  for (const thread of threads) {
+    if (!thread.group) result.push(thread);
+    else {
+      result.push(...(groups.get(thread.group.id) ?? []));
+      groups.delete(thread.group.id);
+    }
+  }
+  return result;
+};
+
+/** Upstream's sortSnoozedThreads: by wake, ties in the order the threads came. */
+const sortSnoozed = (threads: ReadonlyArray<EnvironmentThreadShell>) =>
+  threads.toSorted(
+    (left, right) =>
+      (toSortableTimestamp(left.snoozedUntil ?? undefined) ?? 0) -
+      (toSortableTimestamp(right.snoozedUntil ?? undefined) ?? 0),
+  );
+
+/** Every section in upstream's client order, over the sections our rows put the threads in. */
+const upstreamOrder = (
+  threads: ReadonlyArray<OrchestrationV2ThreadShell>,
+  all: ReadonlyMap<string, Row>,
+) => {
+  const presented = threads.map((thread) => presentThreadShell(environmentId, thread));
+  const inSection = (section: Row["section"]) =>
+    presented.filter((thread) => all.get(thread.id)?.section === section);
+  return {
+    pinned: ids(adjacentGroupMembers(sortPinnedThreadsByOrderKey(inSection("pinned")))),
+    active: ids(
+      adjacentGroupMembers(
+        sortActiveThreadsByOrderKey(inSection("active"), activeOrder, presented),
+        true,
+      ),
+    ),
+    working: ids(adjacentGroupMembers(sortWorkingThreadsBySend(inSection("working")), true)),
+    snoozed: ids(adjacentGroupMembers(sortSnoozed(inSection("snoozed")), true)),
+    settled: ids(adjacentGroupMembers(sortSettledThreads(inSection("settled")))),
+  };
+};
+
+const ourOrder = (all: ReadonlyMap<string, Row>) => ({
+  pinned: ordered(all, "pinned"),
+  active: ordered(all, "active"),
+  working: ordered(all, "working"),
+  snoozed: ordered(all, "snoozed"),
+  settled: ordered(all, "settled"),
+});
+
+const iso = (hours: number) =>
+  new Date(Date.parse("2026-06-01T00:00:00.000Z") + hours * 3_600_000).toISOString();
+const hour = (hours: number) => at(iso(hours));
+const GROUPS = [
+  "4d1c2a9e-0b7f-4c3e-9a51-2f6d8e1b7c40",
+  "9e3b5f21-6a8d-4f0c-b2e7-1c4a7d9e3f58",
+  "c07a1e64-3d2b-4e9f-8f15-6b0c2d4a8e93",
+];
+const fleet = gen.array(
+  gen.record({
+    rank: gen.int(0, 7),
+    created: gen.int(0, 4),
+    group: gen.constantFrom(null, null, 0, 1, 2),
+    kind: gen.constantFrom("active", "pinned", "working", "snoozed", "settled"),
+    pinKey: gen.constantFrom(null, null, "c", "m", "t"),
+    activeKey: gen.constantFrom(null, null, "b", "n"),
+    orderedAt: gen.int(0, 10),
+    run: gen.constantFrom(null, 0, 1, 3, 6),
+    settledAt: gen.constantFrom(null, 2, 5),
+    snooze: gen.constantFrom(30, 90),
+    unsettled: gen.constantFrom(null, null, 2, 7),
+  }),
+  { maxLength: 14 },
+);
+
 describe("orderKey", () => {
   it("lists each section in the order upstream's sorters give", () => {
     const threads = [
@@ -191,25 +301,68 @@ describe("orderKey", () => {
       }),
     ];
     const all = placed(threads);
-    const presented = threads.map((thread) => presentThreadShell(environmentId, thread));
-    const inSection = (section: Row["section"]) =>
-      presented.filter((thread) => all.get(thread.id)?.section === section);
-
-    assert.deepStrictEqual(
-      ordered(all, "pinned"),
-      ids(sortPinnedThreadsByOrderKey(inSection("pinned"))),
-    );
-    assert.deepStrictEqual(
-      ordered(all, "active"),
-      ids(sortInboxThreadsByReturn(inSection("active"), undefined, presented)),
-    );
-    assert.deepStrictEqual(
-      ordered(all, "working"),
-      ids(sortWorkingThreadsBySend(inSection("working"))),
-    );
+    assert.deepStrictEqual(ourOrder(all), upstreamOrder(threads, all));
     assert.deepStrictEqual(ordered(all, "snoozed"), ["snooze-soon", "snooze-late"]);
-    assert.deepStrictEqual(ordered(all, "settled"), ids(sortSettledThreads(inSection("settled"))));
   });
+
+  propTest(
+    "lists every section of a generated fleet as upstream's client does, groups and ties included",
+    property(fleet, (drawn) => {
+      const threads = drawn
+        .map((spec, index) => {
+          const id = `thread:${spec.rank.toString(16).padStart(4, "0")}-${index.toString(16).padStart(4, "0")}`;
+          const ran = spec.run === null ? null : spec.created + spec.run;
+          return shell(id, {
+            createdAt: hour(spec.created),
+            updatedAt: hour(spec.created),
+            group:
+              spec.group === null ? null : { id: GROUPS[spec.group]!, name: `Group ${spec.group}` },
+            ...(spec.activeKey === null
+              ? {}
+              : { activeOrderKey: spec.activeKey, activeOrderAt: hour(spec.orderedAt) }),
+            ...(spec.unsettled === null
+              ? {}
+              : { unsettledAt: hour(spec.created + spec.unsettled) }),
+            ...(ran === null || spec.kind === "working" ? {} : completedRun(iso(ran))),
+            ...(spec.kind === "pinned" ? { pinnedAt: at(NOW), pinOrderKey: spec.pinKey } : {}),
+            ...(spec.kind === "working"
+              ? {
+                  status: "running",
+                  latestRunId: RunId.make(`run-${id}`),
+                  activeRunId: RunId.make(`run-${id}`),
+                  latestRunRequestedAt: hour(ran ?? spec.created),
+                }
+              : {}),
+            ...(spec.kind === "snoozed"
+              ? { snoozedUntil: minutes(spec.snooze), snoozedAt: hour(spec.created) }
+              : {}),
+            ...(spec.kind === "settled"
+              ? {
+                  settledOverride: "settled",
+                  settledAt: spec.settledAt === null ? null : hour(spec.created + spec.settledAt),
+                }
+              : {}),
+          });
+        })
+        .toSorted((left, right) => (left.id < right.id ? -1 : 1));
+      const all = placed(threads);
+      expect(ourOrder(all)).toEqual(upstreamOrder(threads, all));
+    }).example([
+      ([0, null, 0, 2] as const).map((group, rank) => ({
+        rank,
+        created: rank,
+        group,
+        kind: "pinned" as const,
+        pinKey: null,
+        activeKey: null,
+        orderedAt: 0,
+        run: null,
+        settledAt: null,
+        snooze: 30,
+        unsettled: null,
+      })),
+    ]),
+  );
 });
 
 describe("a row", () => {

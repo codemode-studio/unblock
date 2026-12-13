@@ -25,6 +25,7 @@ import {
   RunId,
   RuntimeMode,
   RuntimeRequestId,
+  ThreadGroup,
   ThreadId,
   ThreadIssueLinkSource,
   type ThreadPullRequestLink,
@@ -220,6 +221,8 @@ export const ThreadListItem = Schema.Struct({
   issues: Schema.optional(Schema.Array(ThreadIssue)),
   owner: Schema.optional(ThreadOwner),
   forkOf: Schema.optional(ForkOf),
+  group: Schema.optional(ThreadGroup),
+  tags: Schema.optional(Schema.Array(Schema.String)),
 });
 export type ThreadListItem = typeof ThreadListItem.Type;
 
@@ -363,8 +366,14 @@ export const listItem = (shell: OrchestrationV2ThreadShell): ThreadListItem => {
     ...(issues === undefined ? {} : { issues }),
     ...(owner === undefined ? {} : { owner }),
     ...(fork === undefined ? {} : { forkOf: fork }),
+    ...(shell.group == null ? {} : { group: shell.group }),
+    ...tagsOf(shell),
   };
 };
+
+/** A thread's tags, or nothing while it has none. */
+export const tagsOf = (shell: Pick<OrchestrationV2ThreadShell, "tags">) =>
+  shell.tags === undefined || shell.tags.length === 0 ? {} : { tags: shell.tags };
 
 const ListCursor = Schema.fromJsonString(Schema.Tuple([Schema.Number, Schema.String]));
 
