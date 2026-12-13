@@ -2,11 +2,11 @@ import * as NodePath from "node:path";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { THREAD_CREDENTIAL_ENV, THREAD_SOCKET_ENV } from "@unblock/contracts/kernel";
-import type * as Provider from "@unblock/extension-threads/Provider";
+import type * as Provider from "@unblock/extension-threads/provider";
 import { ProviderInstanceId, type ServerProvider } from "@unblock/orchestration-contracts";
 import * as HostProcess from "@unblock/orchestration-shared/HostProcess";
 import { resolveSelfInvocation } from "@unblock/orchestration-shared/nodeRuntime";
-import * as ProviderHostFromConfig from "@unblock/orchestration/host/ProviderHostFromConfig";
+import * as ProviderHostFromConfig from "@unblock/orchestration/host/provider-host-from-config";
 import { makeAcpNativeLoggerFactory } from "@unblock/provider-acp/server/nativeLogging";
 import {
   ACP_REGISTRY_PROVIDER,

@@ -14,10 +14,10 @@ import * as Stream from "effect/Stream";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 
 import { socketPaths } from "../src/paths.ts";
-import { acpCalls, acpInstructions, breakAcp, signOutAcp } from "./fakeAcp.ts";
-import "./fakeClaude.ts";
-import "./fakeCodex.ts";
-import "./fakeTailscale.ts";
+import { acpCalls, acpInstructions, breakAcp, signOutAcp } from "./fake-acp.ts";
+import "./fake-claude.ts";
+import "./fake-codex.ts";
+import "./fake-tailscale.ts";
 
 const REPO = NodeURL.fileURLToPath(new URL("../../../", import.meta.url));
 const MAIN = NodePath.join(REPO, "apps/cli/src/main.ts");

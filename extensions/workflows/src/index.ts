@@ -13,7 +13,7 @@ import * as Stream from "effect/Stream";
 
 import * as Commands from "./commands.ts";
 import type * as Runtime from "./runtime.ts";
-import * as Workflow from "./Workflow.ts";
+import * as Workflow from "./workflow.ts";
 
 const MaxRunning = Setting.make("workflows.maxRunning", {
   title: "Workflow runs at once",

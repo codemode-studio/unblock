@@ -113,7 +113,7 @@ import { combinePullRequestWatchWakes, type PullRequestWatchWake } from "./pullR
 import { outputRequestProblem } from "./runOutput.ts";
 import { userFacingDispatchErrorMessage } from "./UserFacingErrors.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
-import * as AssistantTextHub from "../host/AssistantTextHub.ts";
+import * as AssistantTextHub from "../host/assistant-text-hub.ts";
 import { withoutParentSpan } from "../serverActivation.ts";
 import { recordThreadOpen } from "@unblock/orchestration-shared/paletteSearch";
 import { isSlashCommand } from "@unblock/orchestration-shared/composerTrigger";

@@ -15,11 +15,11 @@ import * as Stream from "effect/Stream";
 
 import * as CommandAction from "./command.ts";
 import * as Commands from "./commands.ts";
-import * as Engine from "./Engine.ts";
+import * as Engine from "./engine.ts";
 import * as Kinds from "./kinds.ts";
-import * as ThreadFinished from "./threadFinished.ts";
+import * as ThreadFinished from "./thread-finished.ts";
 import * as Threads from "./threads.ts";
-import * as Trigger from "./Trigger.ts";
+import * as Trigger from "./trigger.ts";
 
 /** A kind another extension adds is named after it, so two never claim one name. */
 const named = (kinds: ReadonlyArray<Engine.Kind>) =>

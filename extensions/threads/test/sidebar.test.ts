@@ -26,7 +26,7 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as Sidebar from "../src/sidebar.ts";
-import { type Row, rows } from "../src/sidebarRows.ts";
+import { type Row, rows } from "../src/sidebar-rows.ts";
 
 const environmentId = EnvironmentId.make("environment-1");
 const NOW = "2026-06-02T00:00:00.000Z";

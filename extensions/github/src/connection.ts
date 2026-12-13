@@ -1,6 +1,6 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import type * as Provider from "@unblock/extension-source-control/Provider";
+import type * as Provider from "@unblock/extension-source-control/provider";
 import { VcsProcessSpawnError } from "@unblock/orchestration-contracts";
 import * as HostProcess from "@unblock/orchestration-shared/HostProcess";
 import { normalizeHost } from "@unblock/source-control-core/server/pullRequestUtils";

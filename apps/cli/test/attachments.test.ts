@@ -5,7 +5,7 @@ import * as NodePath from "node:path";
 import * as Effect from "effect/Effect";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 
-import { invoke, invokeAs, start, why, scripted, type Client } from "./scriptedKernel.ts";
+import { invoke, invokeAs, start, why, scripted, type Client } from "./scripted-kernel.ts";
 
 const SLOW = { timeout: 120_000 };
 const CHUNK_BYTES = 160 * 1024;

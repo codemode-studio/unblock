@@ -19,10 +19,10 @@ import * as Stream from "effect/Stream";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 
 import { capLines } from "../src/channel/lines.ts";
-import * as FileSecretStore from "../src/FileSecretStore.ts";
+import * as FileSecretStore from "../src/file-secret-store.ts";
 import * as Identity from "../src/identity.ts";
-import * as NodeRemoteDialer from "../src/NodeRemoteDialer.ts";
-import * as NodeRemoteListener from "../src/NodeRemoteListener.ts";
+import * as NodeRemoteDialer from "../src/node-remote-dialer.ts";
+import * as NodeRemoteListener from "../src/node-remote-listener.ts";
 
 const SCRATCH = NodeURL.fileURLToPath(new URL("../../../.scratch/tmp/", import.meta.url));
 const { ANSWER_LIMIT } = Kernel.RemoteDialer;

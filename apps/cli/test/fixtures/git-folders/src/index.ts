@@ -1,6 +1,6 @@
 import * as NodePath from "node:path";
 
-import * as Folders from "@unblock/extension-git/Folders";
+import * as Folders from "@unblock/extension-git/folders";
 import { Extension, ExtensionPoint, Setting } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";

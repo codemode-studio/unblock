@@ -1,4 +1,4 @@
-import type * as Provider from "@unblock/extension-threads/Provider";
+import type * as Provider from "@unblock/extension-threads/provider";
 import {
   CodexSettings,
   defaultInstanceIdForDriver,

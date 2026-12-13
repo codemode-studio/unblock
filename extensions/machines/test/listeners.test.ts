@@ -18,7 +18,7 @@ import * as TestClock from "effect/testing/TestClock";
 import { describe, expect, it } from "vite-plus/test";
 
 import * as Listeners from "../src/listeners.ts";
-import * as Route from "../src/Route.ts";
+import * as Route from "../src/route.ts";
 
 /**
  * A machine that records each listener asked for, as "host:port route", and

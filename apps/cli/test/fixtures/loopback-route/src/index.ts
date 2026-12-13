@@ -1,4 +1,4 @@
-import * as Route from "@unblock/extension-machines/Route";
+import * as Route from "@unblock/extension-machines/route";
 import { Extension, ExtensionPoint, Setting } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";

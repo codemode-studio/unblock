@@ -18,7 +18,7 @@ import * as Option from "effect/Option";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
-import * as PullRequestHost from "../host/PullRequestHost.ts";
+import * as PullRequestHost from "../host/pull-request-host.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 

@@ -24,7 +24,7 @@ import * as Schedule from "effect/Schedule";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
-import * as PullRequestHost from "../host/PullRequestHost.ts";
+import * as PullRequestHost from "../host/pull-request-host.ts";
 import { forkParked } from "../serverActivation.ts";
 import {
   legacyThreadPullRequestKey,

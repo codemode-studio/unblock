@@ -8,7 +8,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { ensureThreadListIndex } from "../host/threadListIndex.ts";
+import { ensureThreadListIndex } from "../host/thread-list-index.ts";
 import { runMigrations } from "./Migrations.ts";
 
 const WAL_SIZE_LIMIT_BYTES = 128 * 1024 * 1024;

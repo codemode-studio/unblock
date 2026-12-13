@@ -15,9 +15,9 @@ import type {
 } from "@unblock/source-control-core/server/PullRequestProvider";
 import * as SourceControlHost from "@unblock/source-control-core/server/SourceControlHost";
 import type { SourceControlProviderContext } from "@unblock/source-control-core/server/SourceControlProvider";
-import * as Checkouts from "@unblock/extension-git/Checkouts";
-import * as Environment from "@unblock/extension-threads/Environment";
-import * as PullRequests from "@unblock/extension-threads/PullRequests";
+import * as Checkouts from "@unblock/extension-git/checkouts";
+import * as Environment from "@unblock/extension-threads/environment";
+import * as PullRequests from "@unblock/extension-threads/pull-requests";
 import { parseGitRemoteHost } from "@unblock/source-control-core/shared/definition";
 import {
   Command,
@@ -39,9 +39,9 @@ import * as Semaphore from "effect/Semaphore";
 import * as EffectStream from "effect/Stream";
 
 import * as Accounts from "./accounts.ts";
-import * as Follower from "./Follower.ts";
-import * as Provider from "./Provider.ts";
-import * as PullRequestReads from "./PullRequestReads.ts";
+import * as Follower from "./follower.ts";
+import * as Provider from "./provider.ts";
+import * as PullRequestReads from "./pull-request-reads.ts";
 import { Detail, detailOf, Entry, entryOf } from "./schemas.ts";
 
 const Folder = TrimmedNonEmptyString.annotate({

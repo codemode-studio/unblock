@@ -1,4 +1,4 @@
-import * as Environment from "@unblock/extension-threads/Environment";
+import * as Environment from "@unblock/extension-threads/environment";
 import { Extension, ExtensionPoint } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
 

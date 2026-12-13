@@ -14,7 +14,7 @@ import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
 import * as KernelClient from "../../packages/client/src/index.ts";
-import { GIT_ENV, TEST_HOME_ENV, writeGitConfig } from "../gitIsolation.ts";
+import { GIT_ENV, TEST_HOME_ENV, writeGitConfig } from "../git-isolation.ts";
 import { median, percentile } from "./report.ts";
 import {
   indexes,

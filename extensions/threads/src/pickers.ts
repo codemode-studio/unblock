@@ -4,7 +4,7 @@ import * as NodePath from "node:path";
 
 import { fenced } from "@unblock/contracts/caller";
 import { ProjectId, TrimmedNonEmptyString } from "@unblock/orchestration-contracts";
-import * as ThreadWorkspaces from "@unblock/orchestration/host/ThreadWorkspaces";
+import * as ThreadWorkspaces from "@unblock/orchestration/host/thread-workspaces";
 import * as ProjectStore from "@unblock/orchestration/orchestration-v2/ProjectStore";
 import * as ThreadManagementService from "@unblock/orchestration/orchestration-v2/ThreadManagementService";
 import { Command } from "@unblock/sdk";

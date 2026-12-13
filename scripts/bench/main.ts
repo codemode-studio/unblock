@@ -5,7 +5,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { parseArgs } from "node:util";
 
-import { SCRATCH } from "../gitIsolation.ts";
+import { SCRATCH } from "../git-isolation.ts";
 import { RUN_MARKER, watchMachine } from "./machine.ts";
 import type { ProbeInput, ProbeOutput } from "./probe.ts";
 import {

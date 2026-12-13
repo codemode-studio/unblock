@@ -2,10 +2,10 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
-import * as Provider from "@unblock/extension-threads/Provider";
+import * as Provider from "@unblock/extension-threads/provider";
 import { CodexProviderCapabilitiesV2 } from "@unblock/orchestration/orchestration-v2/Adapters/CodexAdapterV2";
 import type * as OrchestrationRuntime from "@unblock/orchestration/host/OrchestrationRuntime";
-import * as ScriptedProvider from "@unblock/orchestration/host/testing/ScriptedProvider";
+import * as ScriptedProvider from "@unblock/orchestration/host/testing/scripted-provider";
 import {
   NodeId,
   ProviderDriverKind,

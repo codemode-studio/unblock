@@ -41,12 +41,12 @@ import {
   TrimmedNonEmptyString,
 } from "@unblock/orchestration-contracts";
 import { deriveThreadTitleSeed } from "@unblock/orchestration-client-runtime/operations/threadTitle";
-import * as AttachmentUploads from "@unblock/orchestration/host/AttachmentUploads";
+import * as AttachmentUploads from "@unblock/orchestration/host/attachment-uploads";
 import * as CheckpointDiffQuery from "@unblock/orchestration/checkpointing/CheckpointDiffQuery";
-import type * as ThreadMoves from "@unblock/orchestration/host/ThreadMoves";
-import * as TaskList from "@unblock/orchestration/host/taskList";
-import { listThreadPage } from "@unblock/orchestration/host/threadListPage";
-import * as ThreadWorkspaces from "@unblock/orchestration/host/ThreadWorkspaces";
+import type * as ThreadMoves from "@unblock/orchestration/host/thread-moves";
+import * as TaskList from "@unblock/orchestration/host/task-list";
+import { listThreadPage } from "@unblock/orchestration/host/thread-list-page";
+import * as ThreadWorkspaces from "@unblock/orchestration/host/thread-workspaces";
 import * as ProjectionStore from "@unblock/orchestration/orchestration-v2/ProjectionStore";
 import * as ThreadManagementService from "@unblock/orchestration/orchestration-v2/ThreadManagementService";
 import { THREAD_HISTORY_SNAPSHOT_ROW_LIMIT } from "@unblock/orchestration/orchestration-v2/threadHistoryPaging";
@@ -64,8 +64,8 @@ import * as Stream from "effect/Stream";
 
 import { ownerOf } from "./attachments.ts";
 import * as Fence from "./fence.ts";
-import * as Provider from "./Provider.ts";
-import * as ThreadRead from "./threadRead.ts";
+import * as Provider from "./provider.ts";
+import * as ThreadRead from "./thread-read.ts";
 
 type Member = (typeof OrchestrationV2Command.members)[number];
 type MemberOf<T extends string> = Extract<

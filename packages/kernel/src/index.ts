@@ -1,36 +1,36 @@
 import * as Layer from "effect/Layer";
 
-import * as Commands from "./Commands.ts";
-import * as Credentials from "./Credentials.ts";
-import * as Devices from "./Devices.ts";
-import * as ExtensionHost from "./ExtensionHost.ts";
-import * as Http from "./Http.ts";
-import * as Links from "./Links.ts";
-import * as Registry from "./Registry.ts";
-import * as Remote from "./Remote.ts";
-import * as Rpc from "./Rpc.ts";
-import * as Settings from "./Settings.ts";
-import * as Store from "./Store.ts";
-import * as Streams from "./Streams.ts";
+import * as Commands from "./commands.ts";
+import * as Credentials from "./credentials.ts";
+import * as Devices from "./devices.ts";
+import * as ExtensionHost from "./extension-host.ts";
+import * as Http from "./http.ts";
+import * as Links from "./links.ts";
+import * as Registry from "./registry.ts";
+import * as Remote from "./remote.ts";
+import * as Rpc from "./rpc.ts";
+import * as Settings from "./settings.ts";
+import * as Store from "./store.ts";
+import * as Streams from "./streams.ts";
 
-export * as Commands from "./Commands.ts";
-export * as Credentials from "./Credentials.ts";
-export * as Devices from "./Devices.ts";
-export * as ExtensionHost from "./ExtensionHost.ts";
-export * as ExtensionLoader from "./ExtensionLoader.ts";
-export * as Http from "./Http.ts";
-export * as KernelProcess from "./KernelProcess.ts";
-export * as Links from "./Links.ts";
-export * as MachineIdentity from "./MachineIdentity.ts";
-export * as McpTools from "./McpTools.ts";
-export * as Registry from "./Registry.ts";
-export * as Remote from "./Remote.ts";
-export * as RemoteDialer from "./RemoteDialer.ts";
-export * as RemoteListener from "./RemoteListener.ts";
-export * as Rpc from "./Rpc.ts";
-export * as Settings from "./Settings.ts";
-export * as Store from "./Store.ts";
-export * as Streams from "./Streams.ts";
+export * as Commands from "./commands.ts";
+export * as Credentials from "./credentials.ts";
+export * as Devices from "./devices.ts";
+export * as ExtensionHost from "./extension-host.ts";
+export * as ExtensionLoader from "./extension-loader.ts";
+export * as Http from "./http.ts";
+export * as KernelProcess from "./kernel-process.ts";
+export * as Links from "./links.ts";
+export * as MachineIdentity from "./machine-identity.ts";
+export * as McpTools from "./mcp-tools.ts";
+export * as Registry from "./registry.ts";
+export * as Remote from "./remote.ts";
+export * as RemoteDialer from "./remote-dialer.ts";
+export * as RemoteListener from "./remote-listener.ts";
+export * as Rpc from "./rpc.ts";
+export * as Settings from "./settings.ts";
+export * as Store from "./store.ts";
+export * as Streams from "./streams.ts";
 
 /**
  * The whole kernel. The caller provides how extensions are found and loaded,

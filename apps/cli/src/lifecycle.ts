@@ -17,7 +17,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import { kernelClient } from "./kernel.ts";
-import { atLeast, type Level } from "./logFile.ts";
+import { atLeast, type Level } from "./log-file.ts";
 import { resolvePaths, runDirectoryExists } from "./paths.ts";
 import { printable } from "./printable.ts";
 import { isListening, KernelAlreadyRunning, LOG_FILE_ENV, READY } from "./serving.ts";

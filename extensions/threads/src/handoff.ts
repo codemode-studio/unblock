@@ -25,9 +25,9 @@ import {
   type WorktreeSubmodules,
 } from "@unblock/orchestration-contracts";
 import * as ServerConfig from "@unblock/orchestration/config";
-import * as ThreadArrivals from "@unblock/orchestration/host/ThreadArrivals";
-import * as ThreadMoves from "@unblock/orchestration/host/ThreadMoves";
-import * as ThreadWorkspaces from "@unblock/orchestration/host/ThreadWorkspaces";
+import * as ThreadArrivals from "@unblock/orchestration/host/thread-arrivals";
+import * as ThreadMoves from "@unblock/orchestration/host/thread-moves";
+import * as ThreadWorkspaces from "@unblock/orchestration/host/thread-workspaces";
 import * as ProjectionStore from "@unblock/orchestration/orchestration-v2/ProjectionStore";
 import { providerRuntimeMode } from "@unblock/orchestration/orchestration-v2/RuntimePolicy";
 import * as ProjectStore from "@unblock/orchestration/orchestration-v2/ProjectStore";
@@ -40,7 +40,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import { atLeast, type Drive, realFolder, refuse } from "./commands.ts";
-import type * as Provider from "./Provider.ts";
+import type * as Provider from "./provider.ts";
 
 const hex = (length: number) =>
   Schema.String.check(Schema.isPattern(new RegExp(`^[0-9a-f]{${length}}$`)));

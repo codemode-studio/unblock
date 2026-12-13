@@ -1,0 +1,511 @@
+import { type Caller, localPerson } from "@unblock/contracts/caller";
+import type { ExtensionId, ExtensionManifest } from "@unblock/contracts/extension";
+import {
+  AnswerTooLarge,
+  CallFailed,
+  CallNotSent,
+  CallOutcomeUnknown,
+  CallRefused,
+  type Link,
+  LinkChainRefused,
+  LinkName,
+  LinkNameTaken,
+  LinkNotFound,
+  LinkOutcomeUnknown,
+  LinksFile,
+  LinksUnavailable,
+  type LinkState,
+  type NotSentReason,
+} from "@unblock/contracts/link";
+import {
+  codeFingerprint,
+  DeviceName,
+  LinkNeedsPerson,
+  type MachineId,
+} from "@unblock/contracts/machine";
+import { Machine } from "@unblock/sdk";
+import * as Clock from "effect/Clock";
+import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Base64Url from "effect/encoding/Base64Url";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
+
+import { MachineIdentity } from "./machine-identity.ts";
+import { type DialFailed, RemoteDialer } from "./remote-dialer.ts";
+import { SecretStore } from "./settings.ts";
+
+const HOUR = 60 * 60_000;
+const DAY = 24 * HOUR;
+const UNUSED_LIMIT = 30 * DAY;
+/** Connections open to one linked machine at once. */
+export const OPEN_PER_LINK = 8;
+export const INPUT_LIMIT = 256 * 1024;
+const LINKS_LIMIT = 64;
+const CANDIDATES_LIMIT = 8;
+/** From writing a request to its answer: `threads.wait`'s 300 seconds fit. */
+export const CALL_DEADLINE = "330 seconds";
+const LEAVE_DEADLINE = "10 seconds";
+const STATUS_DEADLINE = "10 seconds";
+
+export class LinksConfig extends Context.Service<
+  LinksConfig,
+  {
+    /** The machines this one links to, kept through the `SecretStore`. */
+    readonly file: string;
+  }
+>()("unblock/kernel/LinksConfig") {}
+
+interface ExtensionIdentity {
+  readonly id: ExtensionId;
+  readonly manifest: ExtensionManifest;
+}
+
+/**
+ * The machines this one links to, kept in `LinksConfig.file`, and the calls
+ * to them, each on its own connection dialed through `RemoteDialer`.
+ */
+export class Links extends Context.Service<
+  Links,
+  {
+    /** The SDK service one extension gets: everything needs the `links` capability. */
+    readonly forExtension: (extension: ExtensionIdentity) => Machine.Links["Service"];
+    /** For a trial activation: it lists nothing and dials nothing. */
+    readonly forTrial: (extension: ExtensionIdentity) => Machine.Links["Service"];
+  }
+>()("unblock/kernel/Links") {}
+
+const ADDRESS = /^wss?:\/\/(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9.-]+):[0-9]{1,5}\/ws$/;
+const decodeFile = Schema.decodeUnknownEffect(Schema.fromJsonString(LinksFile));
+const decodeStatus = Schema.decodeUnknownOption(Schema.Struct({ name: DeviceName }));
+const isLinkName = Schema.is(LinkName);
+const isDeviceName = Schema.is(DeviceName);
+
+const fingerprintOf = (key: string) =>
+  Effect.promise(() =>
+    crypto.subtle.digest(
+      "SHA-256",
+      Uint8Array.from(
+        Result.getOrElse(Base64Url.decode(key.slice("ed25519:".length)), () => Uint8Array.of()),
+      ),
+    ),
+  ).pipe(Effect.map((digest) => codeFingerprint(new Uint8Array(digest))));
+
+const nameFrom = (label: string) => {
+  const slug = label
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 63);
+  return isLinkName(slug) ? slug : "machine";
+};
+
+const hostOf = (url: string) => {
+  const host = new URL(url).hostname;
+  return isDeviceName(host) ? host : "machine";
+};
+
+const inputSize = (input: unknown) => {
+  const text = JSON.stringify(input);
+  return text === undefined ? 0 : new TextEncoder().encode(text).length;
+};
+
+const allows = (extension: ExtensionIdentity) =>
+  extension.manifest.capabilities?.includes("links") === true;
+
+const HELD_AS_AGENTS = new Set<Caller["who"]>(["agent", "automation", "bot"]);
+
+/**
+ * What a caller here is, said to the other machine, which holds it to the
+ * link's level there: an agent, an automation or a bot is an agent there.
+ */
+const sentAs = (caller: Caller): Caller => ({
+  level: caller.level,
+  ...(HELD_AS_AGENTS.has(caller.who) ? { who: "agent" } : {}),
+});
+
+const expired = (link: Link, now: number) =>
+  link.ended !== undefined || now - link.lastReachedAt > UNUSED_LIMIT;
+
+const stateOf = (link: Link, now: number): LinkState =>
+  expired(link, now)
+    ? {
+        ...link,
+        status: "expired",
+        problem:
+          link.ended?.reason === "unpaired"
+            ? `${link.name} no longer has this link. Link again with a code from \`un pair --link\` there.`
+            : `The link to ${link.name} expired after thirty days unused. Link again with a code from \`un pair --link\` there.`,
+      }
+    : link;
+
+const forbidden = (extension: ExtensionIdentity): Machine.Links["Service"] => {
+  const no = Effect.fail(new Machine.MachineNotAllowed({ id: extension.id, capability: "links" }));
+  return { list: no, link: () => no, call: () => no, unlink: () => no };
+};
+
+const make = Effect.gen(function* () {
+  const { id: self } = yield* MachineIdentity;
+  const { file } = yield* LinksConfig;
+  const store = yield* SecretStore;
+  const dialer = yield* RemoteDialer;
+  const writing = yield* Semaphore.make(1);
+  const ownFingerprint = yield* fingerprintOf(self);
+
+  const unavailable = (reason: string) => new LinksUnavailable({ file, reason });
+  const loaded = yield* store.read(file).pipe(
+    Effect.mapError((error) => unavailable(error.reason)),
+    Effect.flatMap((text) =>
+      text === undefined
+        ? Effect.succeed<LinksFile>({ version: 1, links: [] })
+        : decodeFile(text).pipe(Effect.mapError((error) => unavailable(error.message))),
+    ),
+    Effect.result,
+  );
+  const broken = Result.isFailure(loaded) ? loaded.failure : undefined;
+  if (broken !== undefined) {
+    yield* Effect.logError(`Refusing every link call and change. ${broken.message}`);
+  }
+  const ready = broken === undefined ? Effect.void : Effect.fail(broken);
+  let records: ReadonlyArray<Link> = Result.isSuccess(loaded) ? loaded.success.links : [];
+
+  /** Each link's calls in flight, by its key: what tells each one its link was removed. */
+  const calls = new Map<MachineId, Set<Deferred.Deferred<void>>>();
+
+  /** Writes the links `change` makes, one change at a time; `check` sees them under the same lock. */
+  const save = <E = never>(
+    change: (links: ReadonlyArray<Link>) => ReadonlyArray<Link>,
+    check?: (current: ReadonlyArray<Link>) => Effect.Effect<void, E>,
+  ) =>
+    writing.withPermit(
+      Effect.gen(function* () {
+        yield* ready;
+        if (check !== undefined) yield* check(records);
+        const next = change(records);
+        const contents: LinksFile = { version: 1, links: next };
+        yield* store
+          .write(file, `${JSON.stringify(contents, null, 2)}\n`)
+          .pipe(Effect.mapError((error) => unavailable(error.reason)));
+        records = next;
+      }),
+    );
+
+  const update = (machine: MachineId, change: (link: Link) => Link) =>
+    Effect.suspend(() =>
+      records.some((link) => link.machine === machine)
+        ? save((links) => links.map((link) => (link.machine === machine ? change(link) : link)))
+        : Effect.void,
+    ).pipe(Effect.catch((error) => Effect.logWarning(error.message)));
+
+  const find = (name: string) =>
+    records.find((link) => link.name === name || link.machine === name);
+
+  /**
+   * Counts a call against its link's open connections, refusing past
+   * `OPEN_PER_LINK`, and gives the link as it stands now: one removed,
+   * ended or expired is not dialed.
+   */
+  const register = (name: string, machine: MachineId) =>
+    Effect.acquireRelease(
+      Effect.gen(function* () {
+        const current = records.find((link) => link.machine === machine);
+        if (current === undefined) return yield* new LinkNotFound({ name });
+        const notSent = (reason: NotSentReason) =>
+          new CallNotSent({ machine: current.name, reason, detail: "" });
+        if (current.ended !== undefined) return yield* notSent(current.ended.reason);
+        if (expired(current, yield* Clock.currentTimeMillis)) return yield* notSent("expired");
+        const open = calls.get(machine) ?? new Set();
+        if (open.size >= OPEN_PER_LINK) return yield* notSent("busy");
+        const removed = Deferred.makeUnsafe<void>();
+        open.add(removed);
+        calls.set(machine, open);
+        return { link: current, removed };
+      }),
+      ({ removed }) =>
+        Effect.sync(() => {
+          const open = calls.get(machine);
+          open?.delete(removed);
+          if (open?.size === 0) calls.delete(machine);
+        }),
+    );
+
+  const notDialed = (link: Pick<Link, "name" | "machine">, failure: DialFailed) => {
+    const notSent = (reason: NotSentReason, detail: string) =>
+      new CallNotSent({ machine: link.name, reason, detail });
+    return Effect.gen(function* () {
+      switch (failure.reason) {
+        case "wrong-machine":
+          return yield* notSent("wrong-machine", failure.detail);
+        case "refused": {
+          const refusal = failure.refusal;
+          if (refusal === "expired" || refusal === "unpaired") {
+            const at = yield* Clock.currentTimeMillis;
+            yield* update(link.machine, (current) => ({
+              ...current,
+              ended: { reason: refusal, at },
+            }));
+            return yield* notSent(refusal, failure.detail);
+          }
+          return yield* notSent("refused", failure.detail);
+        }
+        default:
+          return yield* notSent("unreachable", failure.urls.join(", "));
+      }
+    });
+  };
+
+  const reached = (link: Link) =>
+    Effect.gen(function* () {
+      const now = yield* Clock.currentTimeMillis;
+      if (now - link.lastReachedAt < HOUR) return;
+      yield* update(link.machine, (current) => ({ ...current, lastReachedAt: now }));
+    });
+
+  const call: Machine.Links["Service"]["call"] = (name, { command, input, caller }) =>
+    Effect.gen(function* () {
+      if (caller.origin !== undefined) return yield* new LinkChainRefused({ via: "link" });
+      if (caller.device !== undefined) return yield* new LinkChainRefused({ via: "device" });
+      yield* ready;
+      const link = find(name);
+      if (link === undefined) return yield* new LinkNotFound({ name });
+      const notSent = (reason: NotSentReason, detail = "") =>
+        new CallNotSent({ machine: link.name, reason, detail });
+      if (inputSize(input) > INPUT_LIMIT) return yield* notSent("too-large");
+      const unknown = (why: CallOutcomeUnknown["why"]) =>
+        new CallOutcomeUnknown({ machine: link.name, command, why });
+      return yield* Effect.gen(function* () {
+        const { link: current, removed } = yield* register(name, link.machine);
+        return yield* Effect.gen(function* () {
+          const dialed = yield* dialer
+            .dial({
+              urls: current.addresses.map((address) => address.url),
+              pin: { _tag: "Key", id: current.machine },
+              open: { _tag: "Connect" },
+            })
+            .pipe(Effect.catch((failure) => notDialed(current, failure)));
+          if (dialed.accepted.kind !== "link") return yield* notSent("old-kernel");
+          yield* reached(current);
+          return yield* dialed.invoke(command, input, sentAs(caller)).pipe(
+            Effect.timeoutOrElse({
+              duration: CALL_DEADLINE,
+              orElse: () => Effect.fail(unknown("deadline")),
+            }),
+            Effect.mapError(
+              (error): CallOutcomeUnknown | AnswerTooLarge | CallFailed | CallRefused => {
+                switch (error._tag) {
+                  case "DialLost":
+                    return unknown("lost");
+                  case "DialAnswerTooLarge":
+                    return new AnswerTooLarge({ machine: link.name, command });
+                  case "CommandFailed":
+                    return new CallFailed({ machine: link.name, command, detail: error.reason });
+                  case "CallOutcomeUnknown":
+                    return error;
+                  default:
+                    return new CallRefused({ machine: link.name, command, detail: error.message });
+                }
+              },
+            ),
+          );
+        }).pipe(
+          Effect.raceFirst(
+            Effect.andThen(Deferred.await(removed), Effect.fail(unknown("unlinked"))),
+          ),
+        );
+      }).pipe(
+        Effect.scoped,
+        Effect.onExit((exit) =>
+          Effect.logDebug("Link call ended").pipe(
+            Effect.annotateLogs({
+              link: link.name,
+              command,
+              outcome: Exit.isSuccess(exit)
+                ? "ok"
+                : (exit.cause.reasons.find((reason) => reason._tag === "Fail")?.error._tag ??
+                  "interrupted"),
+            }),
+          ),
+        ),
+      );
+    });
+
+  const link: Machine.Links["Service"]["link"] = (options) =>
+    Effect.gen(function* () {
+      if (!localPerson(options.by)) return yield* new LinkNeedsPerson({ action: "link" });
+      yield* ready;
+      const candidates = options.candidates
+        .filter(
+          (candidate, index, all) =>
+            ADDRESS.test(candidate.url) &&
+            all.findIndex((other) => other.url === candidate.url) === index,
+        )
+        .slice(0, CANDIDATES_LIMIT);
+      const first = options.candidates[0]?.url;
+      const target =
+        options.name ?? (first !== undefined && URL.canParse(first) ? hostOf(first) : "machine");
+      const notSent = (reason: NotSentReason, detail: string) =>
+        new CallNotSent({ machine: target, reason, detail });
+      if (candidates.length === 0) {
+        return yield* notSent(
+          "refused",
+          "none of its addresses is ws://host:port/ws or wss://host:port/ws.",
+        );
+      }
+      const fingerprint = options.code.split("-")[1] ?? "";
+      if (fingerprint === ownFingerprint) {
+        return yield* notSent("refused", "that is this machine. A machine can't link to itself.");
+      }
+      const room = (
+        current: ReadonlyArray<Link>,
+        same: (link: Link) => boolean,
+        name: string | undefined,
+      ): Effect.Effect<void, LinkNameTaken | CallNotSent> =>
+        name !== undefined && current.some((each) => each.name === name && !same(each))
+          ? Effect.fail(new LinkNameTaken({ name }))
+          : !current.some(same) && current.length >= LINKS_LIMIT
+            ? Effect.fail(
+                notSent(
+                  "refused",
+                  `this machine already links to ${LINKS_LIMIT} machines. Unlink one first.`,
+                ),
+              )
+            : Effect.void;
+      const fingerprints = yield* Effect.forEach(records, (each) =>
+        Effect.map(fingerprintOf(each.machine), (print) => ({ link: each, print })),
+      );
+      const same = fingerprints.find((each) => each.print === fingerprint)?.link;
+      yield* room(records, (each) => each === same, options.name);
+      return yield* Effect.gen(function* () {
+        const dialed = yield* dialer
+          .dial({
+            urls: candidates.map((candidate) => candidate.url),
+            pin: { _tag: "Code", fingerprint },
+            open: { _tag: "Redeem", code: options.code, name: options.as },
+          })
+          .pipe(
+            Effect.catch((failure): Effect.Effect<never, CallNotSent | LinkOutcomeUnknown> =>
+              failure.reason === "lost" || failure.reason === "no-answer"
+                ? Effect.fail(new LinkOutcomeUnknown({ machine: target }))
+                : notDialed({ name: target, machine: self }, failure),
+            ),
+          );
+        if (dialed.machine === self) {
+          return yield* notSent("refused", "that is this machine. A machine can't link to itself.");
+        }
+        if (dialed.accepted.kind !== "link") return yield* notSent("old-kernel", "");
+        const status = yield* dialed
+          .invoke("machines.status", {}, { level: dialed.accepted.level })
+          .pipe(
+            Effect.timeoutOption(STATUS_DEADLINE),
+            Effect.map(Option.flatMap(decodeStatus)),
+            Effect.orElseSucceed(() => Option.none()),
+          );
+        const label = Option.match(status, {
+          onNone: () => hostOf(dialed.url),
+          onSome: ({ name }) => name,
+        });
+        const before = records.find((each) => each.machine === dialed.machine);
+        const name = options.name ?? before?.name ?? nameFrom(label);
+        const now = yield* Clock.currentTimeMillis;
+        const answered = candidates.find((candidate) => candidate.url === dialed.url);
+        const ordered = [
+          ...(answered === undefined ? [] : [answered]),
+          ...candidates.filter((candidate) => candidate !== answered),
+        ];
+        const record: Link = {
+          name,
+          machine: dialed.machine,
+          label,
+          level: dialed.accepted.level,
+          addresses: ordered.map((candidate, order) => ({
+            url: candidate.url,
+            route: candidate.route,
+            order,
+          })),
+          linkedAt: now,
+          linkedBy: options.by.who === undefined ? {} : { who: options.by.who },
+          lastReachedAt: now,
+        };
+        yield* save(
+          (links) =>
+            links.some((each) => each.machine === record.machine)
+              ? links.map((each) => (each.machine === record.machine ? record : each))
+              : [...links, record],
+          (current) => room(current, (each) => each.machine === record.machine, name),
+        ).pipe(
+          Effect.tapError(() =>
+            records.some((each) => each.machine === record.machine)
+              ? Effect.void
+              : dialer
+                  .leave([dialed.url], dialed.machine)
+                  .pipe(Effect.timeoutOption(LEAVE_DEADLINE)),
+          ),
+        );
+        return {
+          link: stateOf(record, now),
+          again: before !== undefined,
+          ...(before === undefined ? {} : { was: before.level }),
+          replacedDevice: dialed.accepted.replaced === "client",
+        };
+      }).pipe(Effect.scoped);
+    });
+
+  const unlink: Machine.Links["Service"]["unlink"] = (name, by) =>
+    Effect.gen(function* () {
+      if (!localPerson(by)) return yield* new LinkNeedsPerson({ action: "unlink" });
+      yield* ready;
+      const found = find(name);
+      if (found === undefined) return yield* new LinkNotFound({ name });
+      yield* save((links) => links.filter((each) => each.machine !== found.machine));
+      for (const removed of calls.get(found.machine) ?? []) {
+        Deferred.doneUnsafe(removed, Effect.void);
+      }
+      const there = yield* dialer
+        .leave(
+          found.addresses.map((address) => address.url),
+          found.machine,
+        )
+        .pipe(
+          Effect.timeoutOrElse({
+            duration: LEAVE_DEADLINE,
+            orElse: () => Effect.succeed("unreachable" as const),
+          }),
+        );
+      return {
+        there: there === "left" ? "left" : there === "unpaired" ? "already-gone" : "unreachable",
+      } as const;
+    });
+
+  const list = Effect.andThen(ready, Clock.currentTimeMillis).pipe(
+    Effect.map((now) => records.map((each) => stateOf(each, now))),
+  );
+
+  const service: Machine.Links["Service"] = { list, link, call, unlink };
+
+  return Links.of({
+    forExtension: (extension) => (allows(extension) ? service : forbidden(extension)),
+    forTrial: (extension) =>
+      allows(extension)
+        ? {
+            list: Effect.succeed([]),
+            link: (options) =>
+              Effect.fail(
+                new CallNotSent({
+                  machine: options.name ?? "machine",
+                  reason: "refused",
+                  detail: "a trial activation links nothing.",
+                }),
+              ),
+            call: (name) => Effect.fail(new LinkNotFound({ name })),
+            unlink: (name) => Effect.fail(new LinkNotFound({ name })),
+          }
+        : forbidden(extension),
+  });
+});
+
+export const layer = Layer.effect(Links, make);

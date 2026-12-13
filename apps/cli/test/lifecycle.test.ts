@@ -16,14 +16,14 @@ import type * as Scope from "effect/Scope";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vite-plus/test";
 
 import * as Identity from "../src/identity.ts";
-import * as KnownMachines from "../src/knownMachines.ts";
+import * as KnownMachines from "../src/known-machines.ts";
 import { socketPaths } from "../src/paths.ts";
 import * as Remote from "../src/remote.ts";
-import "./fakeClaude.ts";
-import "./fakeCodex.ts";
-import { makeFakeGitHub } from "./fakeGitHub.ts";
-import "./fakeTailscale.ts";
-import { withShortFolder } from "./shortFolder.ts";
+import "./fake-claude.ts";
+import "./fake-codex.ts";
+import { makeFakeGitHub } from "./fake-github.ts";
+import "./fake-tailscale.ts";
+import { withShortFolder } from "./short-folder.ts";
 
 const REPO = NodeURL.fileURLToPath(new URL("../../../", import.meta.url));
 const MAIN = NodePath.join(REPO, "apps/cli/src/main.ts");

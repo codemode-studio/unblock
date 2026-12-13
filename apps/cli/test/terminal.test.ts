@@ -17,8 +17,8 @@ import * as Stream from "effect/Stream";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 
 import { socketPaths } from "../src/paths.ts";
-import { invoke, invokeAs, start, scripted, why } from "./scriptedKernel.ts";
-import { withShortFolder } from "./shortFolder.ts";
+import { invoke, invokeAs, start, scripted, why } from "./scripted-kernel.ts";
+import { withShortFolder } from "./short-folder.ts";
 
 const MAIN = NodeURL.fileURLToPath(new URL("../src/main.ts", import.meta.url));
 const SLOW = { timeout: 120_000 };

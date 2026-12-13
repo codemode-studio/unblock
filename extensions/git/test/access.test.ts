@@ -6,7 +6,7 @@ import * as TestClock from "effect/testing/TestClock";
 import { describe, expect, it } from "vite-plus/test";
 
 import * as Access from "../src/access.ts";
-import type * as Folders from "../src/Folders.ts";
+import type * as Folders from "../src/folders.ts";
 
 const AGENT = { who: "agent", level: "auto", thread: "thread-1" } as const;
 

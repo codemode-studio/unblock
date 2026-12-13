@@ -33,7 +33,7 @@ const save = () => fs.writeFileSync(input.out, `${JSON.stringify(output)}\n`);
 const inProcess = IN_PROCESS_SCENARIOS.filter((name) => input.scenarios.includes(name));
 if (inProcess.length > 0) {
   try {
-    const { IN_PROCESS } = await import("./inProcess.ts");
+    const { IN_PROCESS } = await import("./in-process.ts");
     await inSequence(inProcess, async (name) => {
       console.error(`  ${name}`);
       try {

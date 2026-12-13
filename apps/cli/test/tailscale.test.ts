@@ -21,10 +21,10 @@ import { afterEach, describe, expect, it } from "vite-plus/test";
 import * as Tls from "../src/channel/tls.ts";
 import * as Identity from "../src/identity.ts";
 import { socketPaths } from "../src/paths.ts";
-import { dial } from "./channelClient.ts";
-import "./fakeClaude.ts";
-import "./fakeCodex.ts";
-import { tailnetOf } from "./fakeTailscale.ts";
+import { dial } from "./channel-client.ts";
+import "./fake-claude.ts";
+import "./fake-codex.ts";
+import { tailnetOf } from "./fake-tailscale.ts";
 
 const REPO = NodeURL.fileURLToPath(new URL("../../../", import.meta.url));
 const MAIN = NodePath.join(REPO, "apps/cli/src/main.ts");

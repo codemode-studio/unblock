@@ -27,12 +27,12 @@ import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 
 import { certificate } from "../src/channel/certificate.ts";
 import * as Tls from "../src/channel/tls.ts";
-import * as FileSecretStore from "../src/FileSecretStore.ts";
+import * as FileSecretStore from "../src/file-secret-store.ts";
 import * as Identity from "../src/identity.ts";
-import * as NodeRemoteListener from "../src/NodeRemoteListener.ts";
+import * as NodeRemoteListener from "../src/node-remote-listener.ts";
 import * as Remote from "../src/remote.ts";
-import { dial } from "./channelClient.ts";
-import { foreignIdentity } from "./foreignCertificate.ts";
+import { dial } from "./channel-client.ts";
+import { foreignIdentity } from "./foreign-certificate.ts";
 
 const SCRATCH = NodeURL.fileURLToPath(new URL("../../../.scratch/tmp/", import.meta.url));
 

@@ -6,7 +6,7 @@ import * as Schema from "effect/Schema";
 import * as EffectStream from "effect/Stream";
 
 import * as CommandAction from "./command.ts";
-import * as Engine from "./Engine.ts";
+import * as Engine from "./engine.ts";
 import {
   AccessMode,
   Action,
@@ -19,7 +19,7 @@ import {
   TriggerInput,
   Workspace,
 } from "./model.ts";
-import * as Trigger from "./Trigger.ts";
+import * as Trigger from "./trigger.ts";
 
 const Id = Schema.Struct({ automationId: AutomationId });
 const One = Schema.Struct({ automation: Automation });

@@ -1,7 +1,7 @@
 import * as NodeFS from "node:fs/promises";
 import * as NodePath from "node:path";
 
-import * as Provider from "@unblock/extension-source-control/Provider";
+import * as Provider from "@unblock/extension-source-control/provider";
 import { DataDirectory, Extension, ExtensionPoint, Setting } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";

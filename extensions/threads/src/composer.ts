@@ -29,7 +29,7 @@ import {
   notOwnAgent,
   refuse,
 } from "./commands.ts";
-import type * as Provider from "./Provider.ts";
+import type * as Provider from "./provider.ts";
 
 export const HISTORY_PAGE_MAX_BYTES = 256 * 1024;
 

@@ -3,7 +3,7 @@ import type { Calls } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
-import { RunFailed, type Started, type Threads } from "./Engine.ts";
+import { RunFailed, type Started, type Threads } from "./engine.ts";
 import type { AccessMode, Automation, Run } from "./model.ts";
 
 /** Threads are started by a caller with write access, at the automation's level when it is higher. */

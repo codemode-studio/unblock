@@ -8,7 +8,7 @@ import {
   SCRATCH,
   TEST_HOME_ENV,
   writeGitConfig,
-} from "./scripts/gitIsolation.ts";
+} from "./scripts/git-isolation.ts";
 
 const TEST_TMP = path.join(SCRATCH, "tmp", "os");
 fs.mkdirSync(TEST_TMP, { recursive: true });
@@ -191,9 +191,9 @@ export default defineConfig({
       ...COMPILE_CACHE_ENV,
     },
     setupFiles: [
-      path.join(import.meta.dirname, "apps/cli/test/fakeGh.ts"),
-      path.join(import.meta.dirname, "apps/cli/test/loopbackOnly.ts"),
-      path.join(import.meta.dirname, "scripts/fakeAcpCheck.ts"),
+      path.join(import.meta.dirname, "apps/cli/test/fake-gh.ts"),
+      path.join(import.meta.dirname, "apps/cli/test/loopback-only.ts"),
+      path.join(import.meta.dirname, "scripts/fake-acp-check.ts"),
     ],
     include: ["**/*.{test,spec,story}.?(c|m)[jt]s?(x)"],
     exclude: ["**/node_modules/**", "**/dist/**", "refs/**", ".claude/**", ".scratch/**"],

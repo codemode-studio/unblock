@@ -1,4 +1,4 @@
-import * as Provider from "@unblock/extension-threads/Provider";
+import * as Provider from "@unblock/extension-threads/provider";
 import type { ClaudeSettings } from "@unblock/orchestration-contracts";
 import { Command, Extension, ExtensionPoint, Extensions, Setting } from "@unblock/sdk";
 import * as Effect from "effect/Effect";

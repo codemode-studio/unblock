@@ -1,5 +1,5 @@
 import { THREAD_CREDENTIAL_ENV, THREAD_SOCKET_ENV } from "@unblock/contracts/kernel";
-import type * as Provider from "@unblock/extension-threads/Provider";
+import type * as Provider from "@unblock/extension-threads/provider";
 import {
   ClaudeSettings,
   DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER,

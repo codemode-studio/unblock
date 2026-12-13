@@ -4,7 +4,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import * as Cron from "../src/cron.ts";
 import * as Kinds from "../src/kinds.ts";
-import type * as Trigger from "../src/Trigger.ts";
+import type * as Trigger from "../src/trigger.ts";
 
 const at = (iso: string) => Date.parse(iso);
 const iso = (millis: number | null) => (millis === null ? null : new Date(millis).toISOString());

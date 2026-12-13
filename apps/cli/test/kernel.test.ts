@@ -26,10 +26,10 @@ import * as Stream from "effect/Stream";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 
 import { socketPaths } from "../src/paths.ts";
-import "./fakeClaude.ts";
-import "./fakeCodex.ts";
-import "./fakeTailscale.ts";
-import { connect, post } from "./httpMcp.ts";
+import "./fake-claude.ts";
+import "./fake-codex.ts";
+import "./fake-tailscale.ts";
+import { connect, post } from "./http-mcp.ts";
 
 const REPO = NodeURL.fileURLToPath(new URL("../../../", import.meta.url));
 const MAIN = NodePath.join(REPO, "apps/cli/src/main.ts");
@@ -1852,7 +1852,7 @@ describe("the extensions extension", () => {
     const root = NodePath.join(extensions(), "broken");
     const kernelFile = NodePath.relative(
       NodePath.join(root, "src"),
-      NodePath.join(REPO, "packages", "kernel", "src", "Commands.ts"),
+      NodePath.join(REPO, "packages", "kernel", "src", "commands.ts"),
     );
     NodeFS.mkdirSync(NodePath.join(root, "src"), { recursive: true });
     NodeFS.writeFileSync(
@@ -2150,7 +2150,7 @@ describe("the command line", () => {
       process.execPath,
       [
         "--import",
-        NodePath.join(REPO, "apps/cli/test/fixtures/recordModules.ts"),
+        NodePath.join(REPO, "apps/cli/test/fixtures/record-modules.ts"),
         MAIN,
         "run",
         "themes.list",
