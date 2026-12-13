@@ -607,7 +607,8 @@ function select(key, title, props, children) {
   );
 }
 
-function reorder(id, { phase, steps }) {
+function reorder(id, { phase, steps, keyboard }) {
+  if (keyboard && dragging) return;
   dragging ??= { from: presets.findIndex((p) => p.id === id), order: presets };
   const { from, order } = dragging;
   if (phase === "move") {

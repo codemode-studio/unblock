@@ -634,8 +634,11 @@ fn drag_handle() -> HostNode {
                     rune::Key::Down if event.mods.alt => 1.,
                     _ => return false,
                 };
-                by_key.run(window, tx, step("move", steps));
-                by_key.run(window, tx, step("drop", steps));
+                for phase in ["move", "drop"] {
+                    let mut fields = step(phase, steps);
+                    fields.push(("keyboard", Data::Bool(true)));
+                    by_key.run(window, tx, fields);
+                }
                 true
             }))
     })
@@ -772,7 +775,8 @@ fn text_field(fields: TextFields, released: Released) -> HostNode {
                             && max_lines.is_none()
                             && let Some(down) = &down
                         {
-                            tx.focus(down.clone(), true);
+                            tx.scroll_into_view(down.clone());
+                            tx.focus_when_shown(down.clone(), true);
                             return true;
                         }
                         if key.key != rune::Key::Escape || tx.key_repeat() {

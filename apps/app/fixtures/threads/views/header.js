@@ -183,7 +183,9 @@ function options(thread) {
       "settle",
       "settled",
       "Settle thread",
-      thread.section === "settled" || thread.working || thread.needsYou
+      thread.section === "settled" ||
+        thread.working ||
+        ["approval", "input", "request"].includes(thread.needsYou)
         ? undefined
         : act(() => patch(threadId, { section: "settled" })),
     ),
@@ -236,6 +238,7 @@ function popover(anchor, align, child) {
 }
 
 module.exports = function header(view, { thread, project }, machine) {
+  if (renaming !== thread.threadId) renaming = null;
   const context = usage(thread.threadId);
   return row(
     {

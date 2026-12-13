@@ -22,18 +22,20 @@ const opened = new Set();
 const answers = new Map();
 const choices = new Map();
 const local = new Map();
-const patches = new Map();
+const unacknowledged = [];
 let patched = 0;
 
 function patch(threadId, fields) {
-  patches.set(threadId, { ...patches.get(threadId), ...fields });
   patched++;
+  unacknowledged.push({ version: patched, threadId, fields });
 }
 
 function patchesSince(since) {
-  if (since === patched) return null;
-  const dirty = Object.fromEntries(patches);
-  patches.clear();
+  while (unacknowledged.length && unacknowledged[0].version <= since) unacknowledged.shift();
+  if (!unacknowledged.length) return null;
+  const dirty = {};
+  for (const { threadId, fields } of unacknowledged)
+    dirty[threadId] = { ...dirty[threadId], ...fields };
   return { version: patched, patches: dirty };
 }
 
@@ -542,22 +544,23 @@ module.exports = {
     const { rows, live, request } = derive(threadId);
     const list = "transcript-" + threadId;
     const state = stateOf(threadId);
-    const body = view.Memo(list, [state.version, state.folds], () =>
-      virtualRows(
-        { stickBottom: live || state.sent > 0, grow: 1, minH: 96, w: "full" },
-        {
-          key: list,
-          scrollY: false,
-          count: rows.length,
-          estimatedRowHeight: 60,
-          version: [threadId, state.version],
-          rowVersions: rows.map((entry) => (opened.has(entry.key) ? 1 : 0)),
-          rowKey: (index) => "row-" + rows[index].key,
-          renderRow(index) {
-            return drawRow(rows[index], index === 0, index === rows.length - 1, threadId);
-          },
+    const at = state.version + ":" + state.folds;
+    if (state.folded?.at !== at)
+      state.folded = { at, versions: rows.map((entry) => (opened.has(entry.key) ? 1 : 0)) };
+    const body = virtualRows(
+      { stickBottom: live || state.sent > 0, grow: 1, minH: 96, w: "full" },
+      {
+        key: list,
+        scrollY: false,
+        count: rows.length,
+        estimatedRowHeight: 60,
+        version: [threadId, state.version],
+        rowVersions: state.folded.versions,
+        rowKey: (index) => "row-" + rows[index].key,
+        renderRow(index) {
+          return drawRow(rows[index], index === 0, index === rows.length - 1, threadId);
         },
-      ),
+      },
     );
     return col({ key: "thread-" + threadId, w: "full", grow: 1, minH: 0 }, [
       body,

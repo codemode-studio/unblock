@@ -61,16 +61,15 @@ impl Window {
         if let Ok(Data::Map(mut changes)) =
             self.rows.script.query("changes", [Data::Number(applied)])
         {
-            if let Some(Data::Number(version)) = changes.get("version").cloned().map(|v| match v {
-                Data::Integer(v) => Data::Number(v as f64),
-                v => v,
-            }) {
-                now = version;
-            }
-            if let Some(patches) = changes.remove("patches")
-                && let Err(error) = self.shell.script.query("patch", [patches])
-            {
-                eprintln!("patch: {}", error.message);
+            let version = match changes.get("version") {
+                Some(Data::Integer(version)) => *version as f64,
+                Some(Data::Number(version)) => *version,
+                _ => applied,
+            };
+            match changes.remove("patches").map(|p| self.shell.script.query("patch", [p])) {
+                Some(Ok(_)) => now = version,
+                Some(Err(error)) => eprintln!("patch: {}", error.message),
+                None => {}
             }
         }
         self.patched.set((self.rows.script.version(), now));
@@ -1608,6 +1607,16 @@ mod tests {
             .filter(|e| e.text.as_deref() == Some("Ship it") && !e.exiting)
             .count();
         assert_eq!(titles, 2, "the header and the sidebar row take the new title");
+        rt.click("thread-options");
+        rt.frame(0.3);
+        rt.click("options-rename");
+        rt.frame(0.3);
+        assert!(rt.find("rename-thread-003").is_some());
+        rt.click("thread-002");
+        rt.frame(0.5);
+        rt.click("thread-003");
+        rt.frame(0.5);
+        assert!(rt.find("rename-thread-003").is_none(), "leaving a thread ends its rename");
     }
 
     #[test]
@@ -1782,6 +1791,39 @@ mod tests {
         rt.click("thread-003");
         rt.frame(0.5);
         assert_eq!(model(&rt), "Model: Opus 5.5, High", "a hidden thread ignores shortcuts");
+    }
+
+    #[test]
+    fn a_thread_keeps_its_reading_position_across_visits() {
+        let spec = spec();
+        let mut rt = Runtime::new(init(), spec.view, (820., 640.), Env::new(true, 1.));
+        rt.poll = spec.poll;
+        rt.on_key = spec.on_key;
+        rt.frame(0.);
+        rt.click("thread-003");
+        rt.frame(0.5);
+        rt.click("fold-run-003-1");
+        rt.frame(1.);
+        let rows = |rt: &Runtime<Window>| {
+            rt.elements()
+                .into_iter()
+                .filter(|e| e.key.as_deref().is_some_and(|k| k.starts_with("row-")) && !e.exiting)
+                .map(|e| (e.key.unwrap(), e.rect[1].round()))
+                .collect::<Vec<_>>()
+        };
+        let before = rows(&rt);
+        rt.wheel(560., 300., -220.);
+        for _ in 0..30 {
+            rt.frame(0.016);
+        }
+        rt.frame(1.);
+        let read = rows(&rt);
+        assert_ne!(before, read, "the wheel scrolls the transcript");
+        rt.click("thread-002");
+        rt.frame(0.5);
+        rt.click("thread-003");
+        rt.frame(0.5);
+        assert_eq!(rows(&rt), read, "coming back keeps the place");
     }
 
     #[test]
