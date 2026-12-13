@@ -8,29 +8,34 @@ import { serialization } from "@unblock/contracts/rpc";
 import * as Kernel from "@unblock/kernel";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import * as NodeSocketServer from "@effect/platform-node/NodeSocketServer";
 import * as SqliteClient from "@effect/sql-sqlite-node/SqliteClient";
+import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
-import * as Predicate from "effect/Predicate";
 import * as References from "effect/References";
 import * as Schema from "effect/Schema";
 import * as RpcServer from "effect/rpc/RpcServer";
-import * as Socket from "effect/socket/Socket";
-import * as SocketServer from "effect/socket/SocketServer";
 
 import * as FileSecretStore from "./file-secret-store.ts";
 import * as Identity from "./identity.ts";
+import * as LocalSocketServer from "./local-socket-server.ts";
 import { fileLogger, type Level, toLogLevel } from "./log-file.ts";
 import * as NodeExtensionLoader from "./node-extension-loader.ts";
 import * as NodeRemoteDialer from "./node-remote-dialer.ts";
 import * as NodeRemoteListener from "./node-remote-listener.ts";
 import { resolvePaths, runDirectoryExists, socketFits } from "./paths.ts";
 import * as RecursiveWatch from "./recursive-watch.ts";
-import { isListening, KernelAlreadyRunning, LOG_FILE_ENV, READY } from "./serving.ts";
+import {
+  gaveUp,
+  isListening,
+  KernelAlreadyRunning,
+  LOG_FILE_ENV,
+  READY,
+  STOP_LIMIT_MS,
+} from "./serving.ts";
 
 const KERNEL_SOCKET = /^[0-9a-f]{16}\.sock$/;
 const SWEPT_MOST = 256;
@@ -93,39 +98,6 @@ const claimSocket = Effect.fnUntraced(function* (paths: ReturnType<typeof resolv
   yield* removeDeadSockets(paths);
 });
 
-const clientWentAway = (defect: unknown) => {
-  if (!Socket.isSocketError(defect)) return undefined;
-  const { reason } = defect;
-  if (reason._tag !== "SocketReadError" && reason._tag !== "SocketWriteError") return undefined;
-  const code = Predicate.hasProperty(reason.cause, "code") ? reason.cause.code : undefined;
-  return code === "ECONNRESET" || code === "EPIPE" ? code : undefined;
-};
-
-const localSocketServer = (path: string) =>
-  Layer.effect(
-    SocketServer.SocketServer,
-    Effect.gen(function* () {
-      const server = yield* NodeSocketServer.make({ path });
-      yield* Effect.logInfo(`Kernel listening on ${path}`);
-      return SocketServer.SocketServer.of({
-        ...server,
-        run: (handler) =>
-          server.run((socket) =>
-            handler(socket).pipe(
-              Effect.as("closed"),
-              Effect.catchDefect((defect) => {
-                const code = clientWentAway(defect);
-                return code === undefined ? Effect.die(defect) : Effect.succeed(code);
-              }),
-              Effect.flatMap((reason) =>
-                Effect.logDebug("Local connection ended").pipe(Effect.annotateLogs({ reason })),
-              ),
-            ),
-          ),
-      });
-    }),
-  );
-
 /** Closes the home to other local users when this user owns it: it holds the threads database. */
 const ownHomeClosed = (home: string) =>
   Effect.sync(() => {
@@ -134,6 +106,40 @@ const ownHomeClosed = (home: string) =>
       NodeFS.chmodSync(home, info.mode & 0o700);
     }
   });
+
+/**
+ * Makes a stop that has run for `STOP_LIMIT_MS`, or that a second signal
+ * cuts short, log one error naming the extensions still unloading and exit
+ * with code 1. It is a plain timer and listener, so nothing a stuck stop
+ * waits on can hold it, and the log's exit handler writes the line out
+ * before the process ends.
+ */
+const giveUpOnStop = (logLine: (line: string) => void, unloading: () => ReadonlyArray<string>) => {
+  const began = Date.now();
+  const giveUp = () => {
+    logLine(gaveUp(Date.now() - began, unloading()));
+    process.exit(1);
+  };
+  setTimeout(giveUp, STOP_LIMIT_MS).unref();
+  process.once("SIGTERM", giveUp);
+  process.once("SIGINT", giveUp);
+};
+
+/**
+ * Stops the HTTP server and closes every connection to it once the kernel
+ * above it has stopped. `close` alone closes only the connections idle at
+ * that moment, and a client that keeps sending on one that was busy keeps
+ * the server waiting for it forever.
+ */
+const httpConnectionsClosed = (server: NodeHttp.Server) =>
+  Layer.effectDiscard(
+    Effect.addFinalizer(() =>
+      Effect.sync(() => {
+        if (server.listening) server.close();
+        server.closeAllConnections();
+      }),
+    ),
+  );
 
 /**
  * Runs the kernel until it is asked to stop, through `kernel.stop` or a
@@ -153,6 +159,8 @@ export const serve = (options: { readonly version: string; readonly level: Level
     const key = yield* Identity.load(paths.kernelKey);
     const stopping = yield* Deferred.make<void>();
     const startedAt = Date.now();
+    const local = LocalSocketServer.make(paths.socket);
+    const httpServer = NodeHttp.createServer();
 
     const kernel = Kernel.layer.pipe(
       Layer.provide(Layer.succeed(Kernel.Rpc.TransportCaller, Kernel.Rpc.localUser)),
@@ -171,7 +179,17 @@ export const serve = (options: { readonly version: string; readonly level: Level
       Layer.provide(Layer.succeed(Kernel.Links.LinksConfig, { file: paths.links })),
       Layer.provide(NodeRemoteListener.layer(key)),
       Layer.provide(NodeRemoteDialer.layer(key)),
-      Layer.provide(NodeHttpServer.layer(NodeHttp.createServer, { host: "127.0.0.1", port: 0 })),
+      Layer.provide(
+        httpConnectionsClosed(httpServer).pipe(
+          Layer.provideMerge(
+            NodeHttpServer.layer(() => httpServer, {
+              host: "127.0.0.1",
+              port: 0,
+              disablePreemptiveShutdown: true,
+            }),
+          ),
+        ),
+      ),
       Layer.provide(
         Layer.succeed(Kernel.ExtensionHost.ExtensionHostConfig, {
           sources: [
@@ -197,16 +215,28 @@ export const serve = (options: { readonly version: string; readonly level: Level
       Layer.provide(RecursiveWatch.layer),
       Layer.provide(RpcServer.layerProtocolSocketServer),
       Layer.provide(serialization),
-      Layer.provide(localSocketServer(paths.socket)),
+      Layer.provide(local.layer),
     );
 
     yield* Effect.gen(function* () {
-      yield* Layer.build(kernel);
+      const host = Context.get(yield* Layer.build(kernel), Kernel.ExtensionHost.ExtensionHost);
+      const logging = yield* Effect.context<never>();
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          giveUpOnStop(
+            (line) => Effect.runSyncWith(logging)(Effect.logError(line)),
+            () => Effect.runSync(host.unloading),
+          );
+          local.dropStalled();
+        }),
+      );
       if (process.send !== undefined) {
         process.send(READY);
         process.disconnect();
       }
-      yield* Deferred.await(stopping);
+      yield* Deferred.await(stopping).pipe(
+        Effect.onInterrupt(() => Effect.logInfo("Kernel stopping on a signal")),
+      );
       yield* Effect.logInfo("Kernel stopping");
     }).pipe(Effect.scoped);
   }).pipe(

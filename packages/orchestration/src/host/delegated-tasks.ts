@@ -577,47 +577,90 @@ export const make = Effect.gen(function* () {
     }
     const parentNodeId = parentRun.rootNodeId;
     const commandId = commandIdFor(request.parentThreadId, request.requestKey, "delegate");
+    const dispatchTask = threads
+      .dispatch({
+        type: "delegated_task.request",
+        createdBy: "agent",
+        creationSource: "mcp",
+        commandId,
+        parentThreadId: request.parentThreadId,
+        parentRunId: parentRun.id,
+        parentNodeId,
+        task: request.task,
+        ...(request.title === undefined ? {} : { title: request.title }),
+        modelSelection: request.modelSelection,
+        runtimeMode: request.runtimeMode,
+        interactionMode: request.interactionMode,
+        ...(request.workspace === undefined
+          ? {}
+          : { workspaceStrategy: request.workspace.strategy }),
+        completionWake: request.mode === "wait" ? "settled_only" : "always",
+      })
+      .pipe(
+        Effect.mapError(
+          (error) =>
+            new DelegatedTaskError({
+              message: `Unable to delegate the task: ${errorMessage(error)}`,
+            }),
+        ),
+      );
+    const checkAndDispatch = Effect.gen(function* () {
+      const running = (yield* threads.hasReceipt(commandId))
+        ? 0
+        : yield* runningTasks(request.parentThreadId);
+      if (running >= MAX_RUNNING_TASKS) {
+        return yield* fail(
+          `This thread already has ${running} tasks running, the most it may. Wait for one to end, or cancel one with threads.taskCancel.`,
+        );
+      }
+      return yield* dispatchTask;
+    });
+    /** The child's run a fresh request created and left for its worktree to be made. */
+    const preparedRunOf = (result: Effect.Success<typeof dispatchTask>) => {
+      const taskEvent = result.storedEvents.find(
+        (stored) =>
+          stored.event.type === "subagent.updated" && stored.event.payload.origin === "app_owned",
+      );
+      if (taskEvent?.event.type !== "subagent.updated") return undefined;
+      const childThreadId = taskEvent.event.payload.childThreadId;
+      const childRunEvent = result.storedEvents.find(
+        (stored) => stored.event.type === "run.created" && stored.event.threadId === childThreadId,
+      );
+      return result.replayed !== true &&
+        request.workspace !== undefined &&
+        childThreadId !== null &&
+        childRunEvent?.event.type === "run.created" &&
+        childRunEvent.event.payload.workspacePreparation !== undefined
+        ? { childThreadId, childRunId: childRunEvent.event.payload.id }
+        : undefined;
+    };
+    const abandon = (prepared: ReturnType<typeof preparedRunOf>) =>
+      prepared === undefined
+        ? Effect.void
+        : failPrepared(
+            commandId,
+            prepared.childThreadId,
+            prepared.childRunId,
+            "The delegation was interrupted while the task's worktree was being made.",
+          );
     return yield* Effect.uninterruptibleMask((restore) =>
       Effect.gen(function* () {
-        const result = yield* alone(
-          request.parentThreadId,
-          Effect.gen(function* () {
-            const running = (yield* threads.hasReceipt(commandId))
-              ? 0
-              : yield* runningTasks(request.parentThreadId);
-            if (running >= MAX_RUNNING_TASKS) {
-              return yield* fail(
-                `This thread already has ${running} tasks running, the most it may. Wait for one to end, or cancel one with threads.taskCancel.`,
-              );
-            }
-            return yield* threads
-              .dispatch({
-                type: "delegated_task.request",
-                createdBy: "agent",
-                creationSource: "mcp",
-                commandId,
-                parentThreadId: request.parentThreadId,
-                parentRunId: parentRun.id,
-                parentNodeId,
-                task: request.task,
-                ...(request.title === undefined ? {} : { title: request.title }),
-                modelSelection: request.modelSelection,
-                runtimeMode: request.runtimeMode,
-                interactionMode: request.interactionMode,
-                ...(request.workspace === undefined
-                  ? {}
-                  : { workspaceStrategy: request.workspace.strategy }),
-                completionWake: request.mode === "wait" ? "settled_only" : "always",
-              })
-              .pipe(
-                Effect.mapError(
-                  (error) =>
-                    new DelegatedTaskError({
-                      message: `Unable to delegate the task: ${errorMessage(error)}`,
-                    }),
-                ),
-              );
-          }),
+        let dispatched: Effect.Success<typeof dispatchTask> | undefined;
+        const result = yield* restore(
+          alone(
+            request.parentThreadId,
+            Effect.uninterruptible(
+              Effect.tap(checkAndDispatch, (done) =>
+                Effect.sync(() => {
+                  dispatched = done;
+                }),
+              ),
+            ),
+          ),
+        ).pipe(
+          Effect.onInterrupt(() =>
+            dispatched === undefined ? Effect.void : abandon(preparedRunOf(dispatched)),
+          ),
         );
         const taskEvent = result.storedEvents.find(
           (stored) =>
@@ -627,20 +670,15 @@ export const make = Effect.gen(function* () {
           return yield* fail("The delegated task produced no task record.");
         }
         const found = taskEvent.event.payload.id;
-        const childThreadId = taskEvent.event.payload.childThreadId;
-        const childRunEvent = result.storedEvents.find(
-          (stored) =>
-            stored.event.type === "run.created" && stored.event.threadId === childThreadId,
-        );
-        if (
-          result.replayed !== true &&
-          request.workspace !== undefined &&
-          childThreadId !== null &&
-          childRunEvent?.event.type === "run.created" &&
-          childRunEvent.event.payload.workspacePreparation !== undefined
-        ) {
-          const childRunId = childRunEvent.event.payload.id;
-          yield* prepareChild(request, commandId, childThreadId, childRunId);
+        const prepared = preparedRunOf(result);
+        if (prepared !== undefined) {
+          yield* prepareChild(
+            request,
+            commandId,
+            prepared.childThreadId,
+            prepared.childRunId,
+            restore,
+          ).pipe(Effect.onInterrupt(() => abandon(prepared)));
         }
         return yield* request.mode === "wait"
           ? awaitTask(request.parentThreadId, found, request.requestKey, request.timeoutMs, restore)
@@ -668,34 +706,48 @@ export const make = Effect.gen(function* () {
       : read(input.parentThreadId, taskId);
   };
 
-  /** Makes the child's worktree, then starts its run there, or fails the run with why. */
+  /** Fails a child's run that was left for its worktree to be made, saying why. */
+  const failPrepared = (
+    commandId: CommandId,
+    childThreadId: ThreadId,
+    childRunId: RunId,
+    reason: string,
+  ) =>
+    threads
+      .dispatch({
+        type: "prepared-run.fail",
+        commandId: CommandId.make(`${commandId}:prepare-failed`),
+        threadId: childThreadId,
+        runId: childRunId,
+        failure: {
+          class: "unknown",
+          code: "workspace_preparation_failed",
+          message: reason,
+          retryable: false,
+        },
+      })
+      .pipe(Effect.ignore);
+
+  /**
+   * Makes the child's worktree, which `restore` lets a stop or a caller that
+   * went away interrupt, then starts its run there, or fails the run with why.
+   */
   const prepareChild = (
     request: TaskRequest,
     commandId: CommandId,
     childThreadId: ThreadId,
     childRunId: RunId,
+    restore: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>,
   ) =>
     Effect.gen(function* () {
-      const prepared = yield* Effect.exit(request.workspace!.prepare(childThreadId));
+      const prepared = yield* Effect.exit(restore(request.workspace!.prepare(childThreadId)));
+      if (Exit.hasInterrupts(prepared)) return yield* prepared;
       if (Exit.isFailure(prepared)) {
         const reason = Option.match(Exit.findErrorOption(prepared), {
           onNone: () => "The child's worktree could not be made.",
           onSome: (error) => error.message,
         });
-        yield* threads
-          .dispatch({
-            type: "prepared-run.fail",
-            commandId: CommandId.make(`${commandId}:prepare-failed`),
-            threadId: childThreadId,
-            runId: childRunId,
-            failure: {
-              class: "unknown",
-              code: "workspace_preparation_failed",
-              message: reason,
-              retryable: false,
-            },
-          })
-          .pipe(Effect.ignore);
+        yield* failPrepared(commandId, childThreadId, childRunId, reason);
         return yield* fail(`The task's worktree could not be made: ${reason}`);
       }
       yield* threads

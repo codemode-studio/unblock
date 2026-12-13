@@ -74,7 +74,11 @@ const withHttp = Http.layer.pipe(
   ),
   Layer.provideMerge(kernel),
   Layer.provide(
-    Layer.succeed(ExtensionHost.ExtensionHost, { list: Effect.succeed([]), watch: Stream.empty }),
+    Layer.succeed(ExtensionHost.ExtensionHost, {
+      list: Effect.succeed([]),
+      watch: Stream.empty,
+      unloading: Effect.succeed([]),
+    }),
   ),
   Layer.provideMerge(NodeHttpServer.layer(NodeHttp.createServer, { host: "127.0.0.1", port: 0 })),
 );

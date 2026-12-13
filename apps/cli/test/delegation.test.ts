@@ -1,13 +1,14 @@
+import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
 import { ORCHESTRATOR_MCP_RUNNING_TASK_NEXT } from "@unblock/orchestration-contracts";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
-import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
+import { afterAll, beforeAll, describe, expect, it, onTestFinished } from "vite-plus/test";
 
 import { connect } from "./http-mcp.ts";
-import { gitIn, invoke, repository, scripted, start, why } from "./scripted-kernel.ts";
+import { gitIn, invoke, invokeAs, repository, scripted, start, why } from "./scripted-kernel.ts";
 
 const SLOW = { timeout: 120_000 };
 
@@ -652,6 +653,101 @@ describe("delegation", () => {
         },
         toOwnChild: false,
         delegated: "A timeout in the config.",
+      });
+    },
+  );
+
+  it(
+    "ends a task's worktree setup when its agent's call goes away or the kernel stops, leaving no worktree or branch and the task failed",
+    SLOW,
+    async () => {
+      const scratch = NodeFS.mkdtempSync(NodePath.join(kernel.home, "..", "delegation-slow-"));
+      const reached = NodePath.join(scratch, "reached");
+      NodeChildProcess.execFileSync("mkfifo", [reached]);
+      const groups = NodePath.join(scratch, "groups");
+      const ssh = NodePath.join(scratch, "ssh");
+      NodeFS.writeFileSync(
+        ssh,
+        `#!/bin/sh\nps -o pgid= $$ >> '${groups}'\necho reached > '${reached}'\nexec cat > /dev/null\n`,
+        { mode: 0o755 },
+      );
+      const repo = repository(NodePath.join(scratch, "monodrive"));
+      const lib = repository(NodePath.join(scratch, "lib"));
+      gitIn(repo, "-c", "protocol.file.allow=always", "submodule", "add", "-q", lib, "lib");
+      gitIn(repo, "config", "-f", ".gitmodules", "submodule.lib.url", "ssh://slow.invalid/lib.git");
+      gitIn(repo, "config", "--remove-section", "submodule.lib");
+      NodeFS.rmSync(NodePath.join(repo, ".git", "modules"), { recursive: true });
+      gitIn(repo, "add", ".gitmodules");
+      gitIn(repo, "commit", "-q", "-m", "lib");
+      const own = await start("delegation-stop-", { GIT_SSH_COMMAND: ssh });
+      onTestFinished(() => {
+        own.kill();
+        const started = NodeFS.existsSync(groups) ? NodeFS.readFileSync(groups, "utf8") : "";
+        for (const group of started.split("\n").filter((line) => line.trim() !== "")) {
+          try {
+            process.kill(-Number(group), "SIGKILL");
+          } catch {}
+        }
+        NodeFS.rmSync(scratch, { recursive: true, force: true });
+      });
+      const setupReached = Effect.promise(() => NodeFS.promises.readFile(reached, "utf8"));
+      const left = () => ({
+        worktrees: gitIn(repo, "worktree", "list", "--porcelain")
+          .split("\n")
+          .filter((line) => line.startsWith("worktree ")).length,
+        branches: gitIn(repo, "for-each-ref", "--format=%(refname)", "refs/heads/un")
+          .split("\n")
+          .filter(Boolean),
+      });
+
+      const result = await own.run(
+        Effect.gen(function* () {
+          yield* invoke("settings.set", { id: "threads.worktreeSubmodules", value: "top-level" });
+          const { threadId } = yield* invoke<{ threadId: string }>("threads.create", {
+            folder: repo,
+            modelSelection: scripted,
+            accessMode: "full-access",
+            workspace: { type: "folder" },
+          });
+          yield* send(threadId, "Split the work");
+          const turn = yield* invoke<Turn>("scripted.next-turn", { threadId });
+          const session = yield* Effect.promise(() =>
+            connect(turn.mcp?.url ?? "", turn.mcp?.authorization ?? ""),
+          );
+          const abort = new AbortController();
+          const call = session
+            .call(
+              "threads_delegate",
+              { task: "Try the refactor", isolation: "worktree" },
+              {},
+              abort.signal,
+            )
+            .catch(() => undefined);
+          yield* setupReached;
+          abort.abort();
+          yield* Effect.promise(() => call);
+          const read = yield* invoke<{
+            thread: { tasks?: ReadonlyArray<{ childThreadId: string }> };
+          }>("threads.read", { threadId });
+          const tasks = read.thread.tasks ?? [];
+          const ended = yield* wait(tasks[0]?.childThreadId ?? "");
+          const afterCut = { tasks: tasks.length, child: ended.status, ...left() };
+          yield* Effect.forkChild(
+            invokeAs({ who: "agent", level: "full-access", thread: threadId }, "threads.delegate", {
+              task: "Try it another way",
+              isolation: "worktree",
+            }).pipe(Effect.ignore),
+          );
+          yield* setupReached;
+          const stopped = yield* Effect.promise(() => own.stop());
+          return { afterCut, stopped };
+        }),
+      );
+
+      expect({ ...result, afterStop: left() }).toEqual({
+        afterCut: { tasks: 1, child: "failed", worktrees: 1, branches: [] },
+        stopped: 130,
+        afterStop: { worktrees: 1, branches: [] },
       });
     },
   );

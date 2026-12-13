@@ -69,6 +69,7 @@ const kernel = Remote.layer.pipe(
     Layer.succeed(ExtensionHost.ExtensionHost, {
       list: Effect.succeed([]),
       watch: Stream.empty,
+      unloading: Effect.succeed([]),
     }),
   ),
   Layer.provideMerge(Layer.succeed(MachineIdentity.MachineIdentity, { id: MACHINE })),

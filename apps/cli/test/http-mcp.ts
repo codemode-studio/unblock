@@ -9,8 +9,14 @@ interface McpReply {
 }
 
 /** Posts one JSON-RPC message to an MCP server over HTTP, as an MCP client does. */
-export const post = (url: string, headers: Record<string, string>, body: object) =>
+export const post = (
+  url: string,
+  headers: Record<string, string>,
+  body: object,
+  signal?: AbortSignal,
+) =>
   fetch(url, {
+    ...(signal === undefined ? {} : { signal }),
     method: "POST",
     headers: {
       "content-type": "application/json",
@@ -65,13 +71,14 @@ export const connect = async (
   };
   await post(url, session, { jsonrpc: "2.0", method: "notifications/initialized" });
   let nextId = 0;
-  const request = async (method: string, params: object = {}) => {
+  const request = async (method: string, params: object = {}, signal?: AbortSignal) => {
     nextId += 1;
     const id = nextId;
-    return replyTo(await post(url, session, { jsonrpc: "2.0", id, method, params }), id);
+    return replyTo(await post(url, session, { jsonrpc: "2.0", id, method, params }, signal), id);
   };
-  const call = async (name: string, input: object, extra: object = {}) => {
-    const reply = await request("tools/call", { name, arguments: input, ...extra });
+  /** Calls tool `name`; aborting `signal` closes the request's connection, as a client that went away. */
+  const call = async (name: string, input: object, extra: object = {}, signal?: AbortSignal) => {
+    const reply = await request("tools/call", { name, arguments: input, ...extra }, signal);
     return { text: reply.result?.content?.[0]?.text ?? "", isError: reply.result?.isError };
   };
   return {

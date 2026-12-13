@@ -20,14 +20,21 @@ import { kernelClient } from "./kernel.ts";
 import { atLeast, type Level } from "./log-file.ts";
 import { resolvePaths, runDirectoryExists } from "./paths.ts";
 import { printable } from "./printable.ts";
-import { isListening, KernelAlreadyRunning, LOG_FILE_ENV, READY } from "./serving.ts";
+import {
+  GAVE_UP,
+  isListening,
+  KernelAlreadyRunning,
+  LOG_FILE_ENV,
+  READY,
+  STOP_LIMIT_MS,
+} from "./serving.ts";
 
 /** `un status` exits with this when no kernel runs on the home; 1 stays every other failure. */
 export const NOT_RUNNING = 3;
 
-/** How long `serve --detach` waits for the kernel to answer, and `un stop` for it to go. */
+/** How long `serve --detach` waits for the kernel to answer, and `un stop` for it to go: a little past the kernel's own limit. */
 const STARTUP_LIMIT = "60 seconds";
-const STOP_LIMIT = "30 seconds";
+const STOP_LIMIT = `${(STOP_LIMIT_MS + 5_000) / 1000} seconds` as const;
 
 const MAIN = NodeURL.fileURLToPath(new URL("./main.ts", import.meta.url));
 
@@ -42,10 +49,23 @@ export class KernelDidNotStart extends Schema.TaggedError<KernelDidNotStart>()(
 
 export class KernelStillRunning extends Schema.TaggedError<KernelStillRunning>()(
   "KernelStillRunning",
-  { pid: Schema.Int, socket: Schema.String, log: Schema.String },
+  { pid: Schema.Int, socket: Schema.String, log: Schema.String, waited: Schema.Boolean },
 ) {
   override get message() {
+    if (!this.waited) {
+      return `The kernel (pid ${this.pid}) closed this command's connection, yet something still answers on ${this.socket}. Run \`un status\` to see what.`;
+    }
     return `The kernel (pid ${this.pid}) still answers on ${this.socket} after ${STOP_LIMIT}; it may be unloading an extension. See ${this.log}, and run \`un stop\` again.`;
+  }
+}
+
+export class KernelGaveUp extends Schema.TaggedError<KernelGaveUp>()("KernelGaveUp", {
+  pid: Schema.Int,
+  said: Schema.String,
+  log: Schema.String,
+}) {
+  override get message() {
+    return `The kernel (pid ${this.pid}) did not finish stopping and exited: ${this.said} Its log is ${this.log}.`;
   }
 }
 
@@ -61,6 +81,20 @@ const running = Effect.gen(function* () {
 });
 
 const LOGFMT_MESSAGE = /(?:^|\s)message="((?:[^"\\]|\\.)*)"/;
+
+const logSize = (log: string) => NodeFS.statSync(log, { throwIfNoEntry: false })?.size ?? 0;
+
+/** What the kernel said as it gave up on a stop, in its log after `offset`. */
+const gaveUpAfter = (log: string, offset: number) => {
+  if (logSize(log) <= offset) return undefined;
+  const line = NodeFS.readFileSync(log)
+    .subarray(offset)
+    .toString("utf8")
+    .split("\n")
+    .findLast((each) => each.includes(`message="${GAVE_UP}`));
+  const message = line === undefined ? undefined : LOGFMT_MESSAGE.exec(line)?.[1];
+  return message === undefined ? undefined : (JSON.parse(`"${message}"`) as string);
+};
 
 /** The last line the kernel wrote to its log after `offset`: its startup error, as `un serve` prints it. */
 const lastLineAfter = (log: string, offset: number) => {
@@ -137,7 +171,7 @@ export const detach = (options: { readonly level: Level; readonly version: strin
 const onLocal = <A, E, R>(self: Effect.Effect<A, E, R>) =>
   self.pipe(Effect.provide(kernelClient(Option.none())), Effect.scoped);
 
-/** Completes when the kernel closes this connection, which it does last as it stops. */
+/** Completes when the kernel closes this connection, which it does last as it stops, once its socket no longer answers. */
 const closedBy = (socket: string) =>
   Effect.callback<void>((resume) => {
     const connection = NodeNet.connect(socket);
@@ -153,6 +187,7 @@ const closedBy = (socket: string) =>
 export const stop = Effect.gen(function* () {
   const paths = resolvePaths();
   if (!(yield* running)) return yield* Console.log(`No kernel is running on ${paths.home}.`);
+  const offset = logSize(paths.log);
   const closed = yield* Effect.forkScoped(closedBy(paths.socket));
   const { pid } = yield* onLocal(
     Effect.gen(function* () {
@@ -168,11 +203,14 @@ export const stop = Effect.gen(function* () {
       return info;
     }),
   );
-  const still = new KernelStillRunning({ pid, socket: paths.socket, log: paths.log });
+  const still = (waited: boolean) =>
+    new KernelStillRunning({ pid, socket: paths.socket, log: paths.log, waited });
   yield* Fiber.join(closed).pipe(
-    Effect.timeoutOrElse({ duration: STOP_LIMIT, orElse: () => Effect.fail(still) }),
+    Effect.timeoutOrElse({ duration: STOP_LIMIT, orElse: () => Effect.fail(still(true)) }),
   );
-  if (yield* isListening(paths.socket)) return yield* still;
+  if (yield* isListening(paths.socket)) return yield* still(false);
+  const said = gaveUpAfter(paths.log, offset);
+  if (said !== undefined) return yield* new KernelGaveUp({ pid, said, log: paths.log });
   yield* Console.log(`Stopped the kernel (pid ${pid}) on ${paths.home}.`);
 }).pipe(Effect.scoped);
 

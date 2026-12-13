@@ -23,6 +23,7 @@ import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Latch from "effect/Latch";
 import * as Layer from "effect/Layer";
@@ -70,6 +71,8 @@ export class ExtensionHost extends Context.Service<
     readonly list: Effect.Effect<ReadonlyArray<ExtensionStatus>>;
     /** A snapshot of every extension, then each change. Nothing is missed in between. */
     readonly watch: Stream.Stream<ExtensionEvent>;
+    /** The extensions that started unloading and have not finished. */
+    readonly unloading: Effect.Effect<ReadonlyArray<ExtensionId>>;
   }
 >()("unblock/kernel/ExtensionHost") {}
 
@@ -86,6 +89,7 @@ interface Loaded {
 
 const RELOAD_DEBOUNCE = "100 millis";
 const TRIAL_LIMIT = "10 seconds";
+const SLOW_UNLOAD = "10 seconds";
 const WATCH_RESTART_DELAY = 100;
 const WATCH_RETRY_LIMIT = 5_000;
 const isExtensionId = Schema.is(ExtensionId);
@@ -235,19 +239,45 @@ const make = Effect.gen(function* () {
       );
     });
 
+  /**
+   * The scope an extension's registrations go in, inside one the host closes:
+   * closing that says in the log when the extension starts and finishes
+   * unloading, and warns when it is slow, counting what the extension added
+   * to its scope after it activated.
+   */
+  const unloading = new Set<ExtensionId>();
+  const extensionScopes = Effect.fnUntraced(function* (id: ExtensionId) {
+    const outer = yield* Scope.fork(hostScope);
+    const inner = yield* Scope.fork(outer);
+    yield* Scope.addFinalizerExit(outer, (exit) =>
+      Effect.gen(function* () {
+        yield* Effect.logDebug("Unloading extension");
+        unloading.add(id);
+        const slow = yield* Effect.logWarning(
+          `Extension ${id} has been unloading for ${SLOW_UNLOAD}.`,
+        ).pipe(Effect.delay(SLOW_UNLOAD), Effect.forkDetach({ startImmediately: true }));
+        yield* Scope.close(inner, exit);
+        yield* Fiber.interrupt(slow);
+        unloading.delete(id);
+        yield* Effect.logDebug("Extension unloaded");
+      }).pipe(Effect.annotateLogs({ extension: id })),
+    );
+    return { outer, inner };
+  });
+
   const activate = Effect.fnUntraced(function* (
     id: ExtensionId,
     manifest: ExtensionManifest,
     extension: Extension.Extension,
   ) {
-    const scope = yield* Scope.fork(hostScope);
+    const { outer, inner } = yield* extensionScopes(id);
     const exit = yield* live(id, manifest).pipe(
       Effect.flatMap((services) => withServices(id, manifest, services, extension.activate)),
-      Scope.provide(scope),
+      Scope.provide(inner),
       Effect.exit,
     );
-    if (Exit.isSuccess(exit)) return { scope };
-    yield* Scope.close(scope, exit);
+    if (Exit.isSuccess(exit)) return { scope: outer };
+    yield* Scope.close(outer, exit);
     return { reason: `Activation failed: ${Cause.pretty(exit.cause)}` };
   });
 
@@ -491,6 +521,7 @@ const make = Effect.gen(function* () {
 
   return ExtensionHost.of({
     list: statuses,
+    unloading: Effect.sync(() => [...unloading]),
     watch: Stream.unwrap(
       Effect.gen(function* () {
         const subscription = yield* PubSub.subscribe(changes);

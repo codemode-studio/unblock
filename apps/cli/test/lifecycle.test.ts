@@ -10,24 +10,35 @@ import * as KernelClient from "@unblock/client";
 import type { Caller } from "@unblock/contracts/caller";
 import * as NodeSocket from "@effect/platform-node/NodeSocket";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import type * as Scope from "effect/Scope";
+import * as SocketServer from "effect/socket/SocketServer";
+import * as Stream from "effect/Stream";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vite-plus/test";
 
 import * as Identity from "../src/identity.ts";
 import * as KnownMachines from "../src/known-machines.ts";
+import * as LocalSocketServer from "../src/local-socket-server.ts";
 import { socketPaths } from "../src/paths.ts";
 import * as Remote from "../src/remote.ts";
+import { isListening } from "../src/serving.ts";
 import "./fake-claude.ts";
 import "./fake-codex.ts";
 import { makeFakeGitHub } from "./fake-github.ts";
+import { connect } from "./http-mcp.ts";
+import { repository } from "./scripted-kernel.ts";
 import "./fake-tailscale.ts";
 import { withShortFolder } from "./short-folder.ts";
 
 const REPO = NodeURL.fileURLToPath(new URL("../../../", import.meta.url));
 const MAIN = NodePath.join(REPO, "apps/cli/src/main.ts");
 const SCRATCH = NodePath.join(REPO, ".scratch", "tmp");
+const SCRIPTED = NodePath.join(REPO, "apps/cli/test/fixtures/scripted");
+/** How long `NodeHttpServer` lets requests in flight run on once it is asked to close, unless told not to. */
+const HTTP_GRACE_MS = 20_000;
 
 interface Ran {
   readonly code: number | null;
@@ -66,14 +77,27 @@ const unWith = (home: string, input: string | undefined, ...args: ReadonlyArray<
     child.once("close", (code) => resolve({ code, stdout, stderr }));
   });
 
-const stopAll = () =>
-  Promise.all(
+/** Kernels a test started as its own children, each with the promise of its exit code. */
+const attachedKernels: Array<{
+  readonly kernel: NodeChildProcess.ChildProcess;
+  readonly exited: Promise<number | null>;
+}> = [];
+
+const stopAll = async () => {
+  await Promise.all(
+    attachedKernels.splice(0).map(({ kernel, exited }) => {
+      if (kernel.exitCode === null && kernel.signalCode === null) kernel.kill("SIGKILL");
+      return exited;
+    }),
+  );
+  await Promise.all(
     homes.splice(0).map(async (home) => {
       const stopped = await un(home, "stop");
       expect(stopped.code, stopped.stderr).toBe(0);
       NodeFS.rmSync(home, { recursive: true, force: true });
     }),
   );
+};
 
 interface Detached {
   readonly pid: number;
@@ -86,6 +110,22 @@ const detach = async (home: string, ...flags: ReadonlyArray<string>) => {
   const started = await un(home, "serve", "--detach", ...flags);
   expect(started.code, started.stderr).toBe(0);
   return JSON.parse(started.stdout) as Detached;
+};
+
+/** `home`'s kernel as a child of this process, writing to its log, once it answers. */
+const attached = async (home: string) => {
+  const log = NodePath.join(home, "logs", "kernel.log");
+  NodeFS.mkdirSync(NodePath.dirname(log), { recursive: true });
+  const fd = NodeFS.openSync(log, "a", 0o600);
+  const kernel = NodeChildProcess.spawn(process.execPath, [MAIN, "serve"], {
+    env: { ...process.env, UNBLOCK_HOME: home, UNBLOCK_LOG_FILE: log, UNBLOCK_LOG_LEVEL: "" },
+    stdio: ["ignore", fd, fd, "ipc"],
+  });
+  NodeFS.closeSync(fd);
+  const exited = new Promise<number | null>((resolve) => kernel.once("exit", resolve));
+  await new Promise<void>((resolve) => kernel.once("message", () => resolve()));
+  attachedKernels.push({ kernel, exited });
+  return { exited };
 };
 
 /** A socket file whose kernel died: the process that listened on it was killed. */
@@ -384,27 +424,15 @@ export default Extension.make({
 });
 `,
     );
-    const serve = async () => {
-      NodeFS.mkdirSync(NodePath.dirname(log), { recursive: true });
-      const fd = NodeFS.openSync(log, "a", 0o600);
-      const kernel = NodeChildProcess.spawn(process.execPath, [MAIN, "serve"], {
-        env: { ...process.env, UNBLOCK_HOME: home, UNBLOCK_LOG_FILE: log, UNBLOCK_LOG_LEVEL: "" },
-        stdio: ["ignore", fd, fd, "ipc"],
-      });
-      NodeFS.closeSync(fd);
-      const exited = new Promise<number | null>((resolve) => kernel.once("exit", resolve));
-      await new Promise<void>((resolve) => kernel.once("message", () => resolve()));
-      return { exited };
-    };
     const has = (prefix: string) =>
       NodeFS.readFileSync(log, "utf8").includes(`message="${prefix} 499"`);
 
-    const stopped = await serve();
+    const stopped = await attached(home);
     await un(home, "stop");
     const stopCode = await stopped.exited;
     const stoppingOnDisk = has("Stopping line");
 
-    const crashed = await serve();
+    const crashed = await attached(home);
     await un(home, "run", "parting.crash");
     const crashCode = await crashed.exited;
 
@@ -761,6 +789,247 @@ export default Extension.make({
         "A paired device cannot stop this machine's kernel; run `un stop` on the machine itself.",
       stillRunning: 0,
       mcp: { stopTools: [], called: "refused" },
+    });
+  });
+});
+
+describe("the kernel's socket", () => {
+  it("stops answering before it closes a client's connection, so a client that saw its connection closed never finds the kernel still answering", async () => {
+    const answeredAfterClose = await withShortFolder((folder) => {
+      const path = NodePath.join(folder, "kernel.sock");
+      return Effect.runPromise(
+        Effect.gen(function* () {
+          const server = yield* SocketServer.SocketServer;
+          const reading = yield* Deferred.make<void>();
+          const serving = yield* Effect.forkScoped(
+            server.run((socket) =>
+              Effect.scoped(
+                Effect.gen(function* () {
+                  const { pull } = yield* socket.reader;
+                  yield* Deferred.succeed(reading, undefined);
+                  while (true) yield* pull;
+                }),
+              ).pipe(Effect.ignore),
+            ),
+          );
+          const afterClose = yield* Effect.forkScoped(
+            Effect.callback<boolean>((resume) => {
+              const connection = NodeNet.connect(path);
+              connection.once("close", () => resume(isListening(path)));
+              connection.once("error", () => undefined);
+            }),
+          );
+          yield* Deferred.await(reading);
+          yield* Fiber.interrupt(serving);
+          return yield* Fiber.join(afterClose);
+        }).pipe(Effect.provide(LocalSocketServer.make(path).layer), Effect.scoped),
+      );
+    });
+
+    expect(answeredAfterClose).toBe(false);
+  });
+});
+
+/**
+ * A kernel at debug on a new home with the scripted agent and two threads in
+ * a turn, the first one's agent connected over its MCP credential.
+ */
+const agentAtWork = async (name: string) => {
+  const home = newHome(name);
+  const scripted = NodePath.join(home, "spaces", "default", "extensions", "scripted");
+  NodeFS.cpSync(NodePath.join(SCRIPTED, "src"), NodePath.join(scripted, "src"), {
+    recursive: true,
+  });
+  NodeFS.copyFileSync(
+    NodePath.join(SCRIPTED, "extension.json"),
+    NodePath.join(scripted, "extension.json"),
+  );
+  const folder = repository(NodePath.join(home, "monodrive"));
+  await detach(home, "--log-level", "debug");
+  const { other, mcp } = await run(
+    home,
+    Effect.gen(function* () {
+      const kernel = yield* KernelClient.KernelClient;
+      yield* kernel["extension.watch"]().pipe(
+        Stream.filter(
+          (event) =>
+            (event._tag === "Snapshot" &&
+              event.extensions.some((each) => each.id === "scripted" && each.state === "active")) ||
+            (event._tag === "Updated" &&
+              event.status.id === "scripted" &&
+              event.status.state === "active"),
+        ),
+        Stream.runHead,
+      );
+      const working = Effect.gen(function* () {
+        const { threadId } = (yield* kernel["command.invoke"]({
+          id: "threads.create",
+          input: {
+            folder,
+            modelSelection: { instanceId: "scripted", model: "scripted-model" },
+            accessMode: "full-access",
+            workspace: { type: "folder" },
+          },
+        })) as { threadId: string };
+        yield* kernel["command.invoke"]({
+          id: "threads.send",
+          input: { threadId, text: "Plan the release" },
+        });
+        const turn = (yield* kernel["command.invoke"]({
+          id: "scripted.next-turn",
+          input: { threadId },
+        })) as { mcp?: { url: string; authorization: string } };
+        return { threadId, url: turn.mcp?.url ?? "", authorization: turn.mcp?.authorization ?? "" };
+      });
+      const first = yield* working;
+      const second = yield* working;
+      return { other: second.threadId, mcp: first };
+    }),
+  );
+  return { home, other, agent: await connect(mcp.url, mcp.authorization) };
+};
+
+/** Follows `home`'s kernel log from now, resolving each wait with the first new line that has every part. */
+const followLog = async (home: string) => {
+  const follow = spawnUn(home, ["logs", "--follow", "--lines", "1"]);
+  const exited = new Promise((resolve) => follow.once("close", resolve));
+  const lines = NodeReadline.createInterface({ input: follow.stdout! });
+  const following = new Promise((resolve) => lines.once("line", resolve));
+  await following;
+  return {
+    lineWith: (...parts: ReadonlyArray<string>) =>
+      new Promise<string>((resolve) =>
+        lines.on("line", (line) => {
+          if (parts.every((part) => line.includes(part))) resolve(line);
+        }),
+      ),
+    stop: async () => {
+      follow.kill("SIGINT");
+      await exited;
+    },
+  };
+};
+
+describe("a kernel stopping with an agent's request in flight", () => {
+  afterEach(stopAll);
+
+  it("interrupts a thread's agent's MCP request at once, instead of running on while the HTTP server waits for it", async () => {
+    const { home, other, agent } = await agentAtWork("agent-request");
+    const log = await followLog(home);
+    const waitStarted = log.lineWith('message="Command started" command=threads.wait caller=agent');
+    const waitEnded = log.lineWith('message="Command ended" command=threads.wait caller=agent');
+    const waiting = agent
+      .call("threads_wait", { threadId: other, timeoutSeconds: 300 })
+      .catch(() => null);
+    await waitStarted;
+    const stopped = await un(home, "stop");
+    const ended = await waitEnded;
+    await Promise.all([log.stop(), waiting]);
+
+    expect({
+      stopped: stopped.code,
+      outcome: /outcome=(\w+)/.exec(ended)?.[1],
+      ranOnForTheGrace: Number(/durationMs=(\d+)/.exec(ended)?.[1]) >= HTTP_GRACE_MS,
+    }).toEqual({ stopped: 0, outcome: "interrupted", ranOnForTheGrace: false });
+  });
+});
+
+describe("a kernel stopping while a client holds a connection", () => {
+  afterEach(stopAll);
+
+  it("exits once stopped while a local client that stopped reading has an answer waiting", async () => {
+    const home = newHome("unread");
+    writeExtension(
+      home,
+      "flood",
+      `import { Command, Extension } from "@unblock/sdk";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+
+const Flood = Command.make("flood.answer", {
+  title: "Flood",
+  access: "read",
+  expose: ["cli"],
+  input: Schema.Struct({}),
+  output: Schema.String,
+});
+
+export default Extension.make({
+  activate: Command.handle(Flood, () => Effect.succeed("x".repeat(16 * 1024 * 1024))),
+});
+`,
+    );
+    const kernel = await attached(home);
+    const client = NodeNet.connect(socketPaths(home).socket);
+    client.on("error", () => undefined);
+    const answering = new Promise<void>((resolve) =>
+      client.once("data", () => {
+        client.pause();
+        resolve();
+      }),
+    );
+    client.write(
+      `${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "command.invoke", params: { id: "flood.answer", input: {} } })}\n`,
+    );
+    await answering;
+    const stopped = await un(home, "stop");
+
+    expect({ stopped: stopped.code, exited: await kernel.exited }).toEqual({
+      stopped: 0,
+      exited: 0,
+    });
+  });
+
+  it("exits once stopped while an HTTP client sends each next request as soon as it is answered, always one request still arriving", async () => {
+    const home = newHome("arriving");
+    writeExtension(
+      home,
+      "address",
+      `import { Command, Credentials, Extension } from "@unblock/sdk";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+
+const Address = Command.make("address.mcp", {
+  title: "Address",
+  access: "read",
+  expose: ["cli"],
+  input: Schema.Struct({}),
+  output: Schema.String,
+});
+
+export default Extension.make({
+  activate: Effect.gen(function* () {
+    const credentials = yield* Credentials.Credentials;
+    const { url } = yield* credentials.issue({ who: "agent", level: "read-only" });
+    yield* Command.handle(Address, () => Effect.succeed(url));
+  }),
+});
+`,
+      ["credentials"],
+    );
+    const kernel = await attached(home);
+    const url = new URL(JSON.parse((await un(home, "run", "address.mcp")).stdout) as string);
+    const client = NodeNet.connect(Number(url.port), url.hostname);
+    client.on("error", () => undefined);
+    const request = `POST /mcp HTTP/1.1\r\nHost: ${url.host}\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{`;
+    let tail = "";
+    const answered = new Promise((resolve) =>
+      client.on("data", (chunk: Buffer) => {
+        const text = tail + chunk.toString("latin1");
+        tail = text.slice(-8);
+        for (let answers = text.split("HTTP/1.1 ").length - 1; answers > 0; answers -= 1) {
+          client.write(`}${request}`);
+        }
+        resolve(undefined);
+      }),
+    );
+    client.write(request);
+    await answered;
+    const stopped = await un(home, "stop");
+
+    expect({ stopped: stopped.code, exited: await kernel.exited }).toEqual({
+      stopped: 0,
+      exited: 0,
     });
   });
 });

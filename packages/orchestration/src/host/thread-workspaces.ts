@@ -486,36 +486,49 @@ export const make = Effect.gen(function* () {
       }
       const branch = yield* newBranchName(folder);
       let submodules: SubmodulesOutcome | null = null;
-      const { worktree } = yield* git.createWorktree(
-        {
-          cwd: folder,
-          refName: base.startRef,
-          newRefName: branch,
-          baseRefName: base.baseRefName,
-          path: null,
-        },
-        {
-          progress: {
-            onWorktreeClaimed: (claimed) =>
-              Effect.map(realOrResolved(claimed), (real) => {
-                folders.push(real);
-              }),
-            onSubmodulesDisabled: () =>
-              Effect.sync(() => {
-                submodules = SUBMODULES_OFF;
-              }),
-            onSubmodulesFinished: ({ ok, detail }) =>
-              Effect.sync(() => {
-                submodules = ok
-                  ? { status: "initialized", detail: "The submodules are checked out." }
-                  : {
-                      status: "failed",
-                      detail: `Checking out the submodules failed, so some may be empty: ${detail ?? "Git gave no reason."}`,
-                    };
-              }),
+      let claimed: string | undefined;
+      const { worktree } = yield* git
+        .createWorktree(
+          {
+            cwd: folder,
+            refName: base.startRef,
+            newRefName: branch,
+            baseRefName: base.baseRefName,
+            path: null,
           },
-        },
-      );
+          {
+            progress: {
+              onWorktreeClaimed: (worktreePath) =>
+                Effect.map(realOrResolved(worktreePath), (real) => {
+                  claimed = worktreePath;
+                  folders.push(real);
+                }),
+              onSubmodulesDisabled: () =>
+                Effect.sync(() => {
+                  submodules = SUBMODULES_OFF;
+                }),
+              onSubmodulesFinished: ({ ok, detail }) =>
+                Effect.sync(() => {
+                  submodules = ok
+                    ? { status: "initialized", detail: "The submodules are checked out." }
+                    : {
+                        status: "failed",
+                        detail: `Checking out the submodules failed, so some may be empty: ${detail ?? "Git gave no reason."}`,
+                      };
+                }),
+            },
+          },
+        )
+        .pipe(
+          Effect.onInterrupt(() =>
+            claimed === undefined
+              ? Effect.void
+              : discard({
+                  folder,
+                  prepared: { ...inFolder, worktreePath: claimed, branch, submodules },
+                }),
+          ),
+        );
       return {
         projectId,
         worktreePath: worktree.path,

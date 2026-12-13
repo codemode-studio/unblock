@@ -30,3 +30,15 @@ export const READY = "unblock-kernel-ready";
 
 /** The file a detached kernel logs to; `serve --detach` sets it for the kernel it starts. */
 export const LOG_FILE_ENV = "UNBLOCK_LOG_FILE";
+
+/** How long a stop may run before the kernel gives up on it and exits with code 1. */
+export const STOP_LIMIT_MS = 60_000;
+
+/** How the line a kernel logs as it gives up on a stop begins. */
+export const GAVE_UP = "Gave up stopping";
+
+/** The line a kernel logs as it gives up on a stop `elapsedMs` in, naming what was still unloading. */
+export const gaveUp = (elapsedMs: number, unloading: ReadonlyArray<string>) =>
+  `${GAVE_UP} after ${Math.round(elapsedMs / 1000)} seconds, with ${
+    unloading.length === 0 ? "no extension" : unloading.join(", ")
+  } still unloading.`;
