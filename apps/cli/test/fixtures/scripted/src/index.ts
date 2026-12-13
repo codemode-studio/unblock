@@ -214,8 +214,13 @@ export default Extension.make({
     yield* Command.handle(
       command("hold-titles", Schema.Struct({ held: Schema.Boolean }), Schema.Struct({})),
       (input) =>
-        Effect.sync(() => {
+        Effect.gen(function* () {
           held = input.held;
+          if (!held) {
+            for (const pending of yield* Queue.clear(titles)) {
+              yield* Deferred.succeed(pending.answer, "Scripted title");
+            }
+          }
           return {};
         }),
     );
