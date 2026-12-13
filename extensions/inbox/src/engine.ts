@@ -12,7 +12,7 @@ import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
-import { type Item, Items, MAX_ITEMS, type SourceStatus, Sources } from "./model.ts";
+import { type Item, Items, listed, MAX_ITEMS, type SourceStatus, Sources } from "./model.ts";
 import type * as Source from "./source.ts";
 
 /** How often the inbox is read while someone follows it. */
@@ -88,7 +88,6 @@ export const merged = (
     source,
     account,
     kind: found.kind,
-    ref: `${found.repository.split("/").at(-1) ?? found.repository}#${found.number}`,
     number: found.number,
     title: found.title,
     url: found.url,
@@ -399,14 +398,14 @@ export const make = Effect.fnUntraced(function* (options: Options) {
 
   const list = (filter: Filter) =>
     Effect.gen(function* () {
-      const listed = (yield* items.query())
+      const matching = (yield* items.query())
         .filter((item) => shown(item, filter))
         .toSorted(newestFirst)
         .filter(after(filter.cursor));
-      const page = listed.slice(0, filter.limit);
+      const page = matching.slice(0, filter.limit);
       return {
-        items: page,
-        next: listed.length > filter.limit && page.length > 0 ? cursorOf(page.at(-1)!) : null,
+        items: page.map(listed),
+        next: matching.length > filter.limit && page.length > 0 ? cursorOf(page.at(-1)!) : null,
         sources: yield* status,
       };
     });
@@ -428,7 +427,7 @@ export const make = Effect.fnUntraced(function* (options: Options) {
           changed.push(next);
         }
         yield* Queue.offer(snoozes, undefined);
-        return { items: changed, missing };
+        return { items: changed.map(listed), missing };
       }),
     );
 

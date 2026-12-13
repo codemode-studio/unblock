@@ -17,7 +17,7 @@ import * as Schema from "effect/Schema";
 import * as EffectStream from "effect/Stream";
 
 import * as Engine from "./engine.ts";
-import { Item, Items, SourceStatus } from "./model.ts";
+import { Item, Items, ListedItem, SourceStatus } from "./model.ts";
 import * as Source from "./source.ts";
 
 const PollInterval = Setting.make("inbox.pollInterval", {
@@ -36,7 +36,10 @@ const Ids = Schema.Array(Schema.String.check(Schema.isMaxLength(1_024))).check(
   Schema.isMinLength(1),
   Schema.isMaxLength(MAX_IDS),
 );
-const Marked = Schema.Struct({ items: Schema.Array(Item), missing: Schema.Array(Schema.String) });
+const Marked = Schema.Struct({
+  items: Schema.Array(ListedItem),
+  missing: Schema.Array(Schema.String),
+});
 
 const List = Command.make("inbox.list", {
   title: "List the inbox",
@@ -56,7 +59,7 @@ const List = Command.make("inbox.list", {
     cursor: Schema.optional(Schema.String),
   }),
   output: Schema.Struct({
-    items: Schema.Array(Item),
+    items: Schema.Array(ListedItem),
     next: Schema.NullOr(Schema.String),
     sources: Schema.Array(SourceStatus),
   }),

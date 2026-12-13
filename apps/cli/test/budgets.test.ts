@@ -39,7 +39,7 @@ const MAX_THREAD_TAGS = 8;
 const SIDEBAR_SNAPSHOT_ROWS = FLEET.active + 25;
 const BIG_TOOL_OUTPUT_BYTES = 200 * 1024;
 const LONG_THREAD_TURNS = [30, 60] as const;
-const INBOX_ITEMS = 60;
+const INBOX_CAP = 500;
 
 const CEILINGS = {
   "sidebar cold": { bytes: 21_500 },
@@ -73,8 +73,8 @@ const CEILINGS = {
   "terminal.output of 30 KB": { bytes: 41_500 },
   "workflows.get of a full-size run": { bytes: 9_130 },
   "workflows.all snapshot with a full-size run": { bytes: 1_600 },
-  "inbox.all snapshot of a busy week": { bytes: 30_000 },
-  "inbox.all one change": { bytes: 600 },
+  "inbox.all snapshot at the cap": { bytes: 243_500 },
+  "inbox.all one change": { bytes: 570 },
 } satisfies Record<string, Measured>;
 
 type Scenario = keyof typeof CEILINGS;
@@ -712,13 +712,13 @@ describe("what the kernel sends stays within its budget", () => {
   });
 
   it(
-    "sends a bounded inbox snapshot of a busy week, and one item for one change",
+    "sends a bounded inbox snapshot at the cap, and one item for one change",
     SLOW,
     async () => {
       const result = await run(
         Effect.gen(function* () {
           const client = yield* KernelClient.KernelClient;
-          yield* invokeRaw("inbox-fixture.set", { count: INBOX_ITEMS });
+          yield* invokeRaw("inbox-fixture.set", { count: INBOX_CAP });
           yield* invokeRaw("inbox.refresh", {});
           const received = yield* Queue.unbounded<StreamItem>();
           yield* client["stream.subscribe"]({ id: "inbox.all", input: {} }).pipe(
@@ -734,13 +734,13 @@ describe("what the kernel sends stays within its budget", () => {
           return {
             documents: (snapshot.item as { documents: ReadonlyArray<unknown> }).documents.length,
             violations: [
-              ...violations("inbox.all snapshot of a busy week", { bytes: bytesOf(snapshot) }),
+              ...violations("inbox.all snapshot at the cap", { bytes: bytesOf(snapshot) }),
               ...violations("inbox.all one change", { bytes: bytesOf(change) }),
             ],
           };
         }),
       );
-      expect(result.documents).toBe(INBOX_ITEMS);
+      expect(result.documents).toBe(INBOX_CAP);
       expect(result.violations).toEqual([]);
     },
   );

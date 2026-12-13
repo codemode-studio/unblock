@@ -12,8 +12,6 @@ export const Item = Schema.Struct({
   source: Schema.String,
   account: Schema.String,
   kind: Kind,
-  /** "unblock#21". */
-  ref: Schema.String,
   number: Schema.Int,
   title: Schema.String,
   url: Schema.String,
@@ -29,6 +27,14 @@ export const Item = Schema.Struct({
   goneAt: Time,
 });
 export type Item = typeof Item.Type;
+
+export const ListedItem = Schema.Struct({ ...Item.fields, ref: Schema.String });
+export type ListedItem = typeof ListedItem.Type;
+
+export const listed = (item: Item): ListedItem => ({
+  ...item,
+  ref: `${item.repository.split("/").at(-1) ?? item.repository}#${item.number}`,
+});
 
 /** One account of one source, as last read. */
 export const SourceStatus = Schema.Struct({
