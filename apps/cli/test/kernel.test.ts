@@ -115,7 +115,7 @@ const run = <A, E>(effect: Effect.Effect<A, E, KernelClient.KernelClient | Scope
   Effect.runPromise(
     effect.pipe(
       Effect.provide(
-        KernelClient.layerSocket.pipe(Layer.provide(NodeSocket.layerNet({ path: socket() }))),
+        KernelClient.layerLocalSocket.pipe(Layer.provide(NodeSocket.layerNet({ path: socket() }))),
       ),
       Effect.scoped,
     ),
