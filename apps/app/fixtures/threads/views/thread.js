@@ -724,7 +724,14 @@ function draft(view, { project: asked, group, projects, template }, providers) {
     ),
     overlay
       ? anchored(
-          { anchor: drafting.open, side: "top", align: "start", gap: 6, onDismiss: dismiss },
+          {
+            anchor: drafting.open,
+            side: "top",
+            align: "start",
+            gap: 6,
+            onDismiss: dismiss,
+            focusReturn: field,
+          },
           [overlay],
         )
       : null,

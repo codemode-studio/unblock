@@ -1745,11 +1745,16 @@ mod tests {
         rt.frame(0.5);
         rt.click("new-thread");
         rt.frame(0.5);
+        rt.click("draft-workspace");
+        rt.frame(0.3);
+        press(&mut rt, rune::Key::Escape);
+        rt.frame(0.3);
+        let focused = rt.elements().into_iter().find(|e| e.focused).and_then(|e| e.key);
+        assert_eq!(focused.as_deref(), Some("composer-draft"), "Escape returns to the field");
         rt.click("draft-project");
         rt.frame(0.3);
         rt.click("draft-project-project-vorea");
         rt.frame(0.3);
-        rt.click("composer-draft");
         rt.paste("Plan the sync engine");
         press(&mut rt, rune::Key::Enter);
         rt.frame(0.5);
@@ -1834,17 +1839,23 @@ mod tests {
         rt.frame(0.3);
         assert!(rt.find("model-menu").is_none());
         assert!(shows(&rt, "GPT-6.3 Astra"));
+        let field = |rt: &Runtime<Window>| {
+            rt.elements().into_iter().find(|e| e.focused).and_then(|e| e.key)
+        };
+        assert_eq!(field(&rt).as_deref(), Some("composer-thread-003"), "a choice returns to the field");
         rt.click("model");
         rt.frame(0.3);
         assert!(!shows(&rt, "astra"), "a closed picker forgets its search");
         assert!(rt.find("model-claude-sonnet-5-5").is_some(), "and its filter");
         press(&mut rt, rune::Key::Escape);
         rt.frame(0.3);
+        assert_eq!(field(&rt).as_deref(), Some("composer-thread-003"), "and so does Escape");
         rt.click("access");
         rt.frame(0.3);
         rt.click("access-full-access");
         rt.frame(0.3);
         assert!(rt.find("access-menu").is_none());
+        assert_eq!(field(&rt).as_deref(), Some("composer-thread-003"));
         let access = rt
             .elements()
             .into_iter()

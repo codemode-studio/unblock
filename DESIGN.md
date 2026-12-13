@@ -174,6 +174,7 @@ Copy the artboard "Sidebar · one line" on the Components page, then mark the op
 - Delete asks first, in place of the menu, naming the thread and what goes with it; Cancel and Delete are its only actions.
 - Move to project is a submenu of the projects, the current one checked. Continue on another machine replaces the menu like Delete: the linked machines, one that can't take the thread greyed with the reason under its name, what moving sends, and Cancel and Move to <machine>. A moved thread's composer becomes one line naming where it continues.
 - The chosen item of a menu or dropdown carries a check at its right in `text-interactive`, never a dot before its icon.
+- Closing a composer's menu, by a choice or Escape, puts focus back in its field, so typing goes on.
 
 ## Thread
 

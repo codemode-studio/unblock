@@ -856,8 +856,10 @@ function accessMenu(pick) {
   );
 }
 
-function popover(anchor, align, child) {
-  return anchored({ anchor, side: "top", align, gap: 6, onDismiss: close }, [child]);
+function popover(anchor, align, field, child) {
+  return anchored({ anchor, side: "top", align, gap: 6, onDismiss: close, focusReturn: field }, [
+    child,
+  ]);
 }
 
 function controls(thread, providers) {
@@ -868,6 +870,7 @@ function controls(thread, providers) {
   const name = short(entry?.model.name ?? pick.slug);
   const traits = traitsOf(entry?.model, pick.options);
   const picking = open === "model" || open === "presets";
+  const field = "composer-" + thread.threadId;
   return {
     access: row(
       {
@@ -916,11 +919,11 @@ function controls(thread, providers) {
     ),
     overlay:
       open === "model"
-        ? popover("model", "end", modelMenu(pick, providers))
+        ? popover("model", "end", field, modelMenu(pick, providers))
         : open === "presets"
-          ? popover("model", "end", presetsEditor(pick, providers))
+          ? popover("model", "end", field, presetsEditor(pick, providers))
           : open === "access"
-            ? popover("access", "start", accessMenu(pick))
+            ? popover("access", "start", field, accessMenu(pick))
             : null,
     floating,
     selection: () => ({

@@ -496,7 +496,10 @@ fn anchored() -> HostNode {
             Some("end") => Align::End,
             _ => return Err("Invalid anchor align".into()),
         };
-        let child = child.directional_focus().anchored_fit(anchor, side, align, gap);
+        let mut child = child.directional_focus().anchored_fit(anchor, side, align, gap);
+        if let Some(key) = args.string("focusReturn").filter(|key| !key.is_empty()) {
+            child = child.focus_return(key);
+        }
         Ok(match args.press_later("onDismiss") {
             Some(dismiss) => {
                 child
@@ -508,7 +511,7 @@ fn anchored() -> HostNode {
             None => child,
         })
     })
-    .props(|p| matches!(p, "anchor" | "side" | "gap" | "align" | "onDismiss"))
+    .props(|p| matches!(p, "anchor" | "side" | "gap" | "align" | "onDismiss" | "focusReturn"))
 }
 
 fn window_drag() -> HostNode {
