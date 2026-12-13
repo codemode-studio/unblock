@@ -1,0 +1,11 @@
+--- a/src/workflows/Workflows.ts
++++ b/src/workflows/Workflows.ts
+@@ -149,6 +149,8 @@ export class Workflows extends Context.Service<
+     >;
+     readonly list: (filter?: {
+       readonly status?: WorkflowStore.WorkflowRunStatus;
++      /** Only runs of this workflow, with `limit`. */
++      readonly workflow?: string;
+       /** Only runs their workflow tagged with this. */
+       readonly tag?: string;
+       /** Only runs about this: their subject's web address, or its key, such as a thread id. */

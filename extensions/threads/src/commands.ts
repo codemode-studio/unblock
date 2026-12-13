@@ -394,6 +394,12 @@ const Wait = Command.make("threads.wait", {
     threadId: ThreadId,
     timeoutSeconds: Schema.optional(Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))),
     afterSequence: Schema.optional(NonNegativeInt),
+    runId: Schema.optional(
+      RunId.annotate({
+        description:
+          "Wait for this run to end, following the run a restart continues it as. resultRun names the run that ended.",
+      }),
+    ),
     untilDelegatedWorkSettled: Schema.optional(
       Schema.Boolean.annotate({
         description:
@@ -1273,7 +1279,7 @@ export const register = Effect.fnUntraced(function* (
 
   yield* Command.handle(
     Wait,
-    ({ threadId, timeoutSeconds, afterSequence, untilDelegatedWorkSettled }, caller) =>
+    ({ threadId, timeoutSeconds, afterSequence, runId, untilDelegatedWorkSettled }, caller) =>
       Effect.gen(function* () {
         if (caller.thread === threadId) {
           return yield* refuse(
@@ -1293,6 +1299,53 @@ export const register = Effect.fnUntraced(function* (
         const first = yield* shellNow;
         const seconds = Math.min(WAIT_MAX_SECONDS, timeoutSeconds ?? WAIT_DEFAULT_SECONDS);
         const startedAt = yield* Clock.currentTimeMillis;
+        const pendingOf = (shell: OrchestrationV2ThreadShell) =>
+          ThreadRead.listItem(shell).waitingForInput
+            ? Effect.map(
+                threads
+                  .getProjectThreadRecords(
+                    { projectId: shell.projectId, threadId },
+                    ["runtimeRequests"],
+                    { runtimeRequestStatuses: ["pending"] },
+                  )
+                  .pipe(Effect.mapError(failure)),
+                (records) =>
+                  records.runtimeRequests
+                    .filter((request) => request.status === "pending")
+                    .map((request) => request.id),
+              )
+            : Effect.succeed([]);
+        if (runId !== undefined) {
+          const followed = yield* threads
+            .waitForThread({
+              projectId: first.projectId,
+              threadId,
+              runId,
+              timeoutMs: seconds * 1000,
+              ...(untilDelegatedWorkSettled === true ? { untilDelegatedWorkSettled } : {}),
+            })
+            .pipe(Effect.mapError(failure));
+          const shell = yield* shellNow;
+          const sequence = yield* sequenceNow;
+          const item = ThreadRead.listItem(shell);
+          const run = followed.timedOut ? null : (followed.resultRun ?? followed.run);
+          const output = run === null ? {} : ThreadRead.outputOf(run);
+          return {
+            threadId,
+            status: item.status,
+            timedOut: run === null,
+            runId: item.latestRunId,
+            pendingRequestIds: yield* pendingOf(shell),
+            sequence,
+            next:
+              run === null
+                ? `Run ${runId} has not ended. Call threads.wait again with runId ${runId}.`
+                : nextAfterWait({ ...item, ...output, timedOut: false, sequence }),
+            ...(item.move === undefined ? {} : { move: item.move }),
+            ...output,
+            ...(run === null ? {} : { resultRun: { runId: run.id, status: run.status } }),
+          };
+        }
         const waited =
           doneWaiting(first) && changedAfter(afterSequence, start)
             ? Option.some(first)
@@ -1349,17 +1402,7 @@ export const register = Effect.fnUntraced(function* (
                 })
                 .pipe(Effect.mapError(failure))).runs.find((run) => run.id === item.latestRunId);
         const output = latestRun === undefined ? {} : ThreadRead.outputOf(latestRun);
-        const pendingRequestIds = item.waitingForInput
-          ? (yield* threads
-              .getProjectThreadRecords(
-                { projectId: shell.projectId, threadId },
-                ["runtimeRequests"],
-                { runtimeRequestStatuses: ["pending"] },
-              )
-              .pipe(Effect.mapError(failure))).runtimeRequests
-              .filter((request) => request.status === "pending")
-              .map((request) => request.id)
-          : [];
+        const pendingRequestIds = yield* pendingOf(shell);
         return {
           threadId,
           status: item.status,

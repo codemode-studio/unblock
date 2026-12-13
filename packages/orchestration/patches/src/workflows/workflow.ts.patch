@@ -1,0 +1,14 @@
+--- a/src/workflows/workflow.ts
++++ b/src/workflows/workflow.ts
+@@ -579,6 +579,11 @@ const waitClaimed = Effect.fnUntraced(function* <A, I>(
+     while (true) {
+       const early = yield* run.store.mailNext(addresses, passed);
+       if (early === undefined) return;
++      if (question.request && early.sender?.answeredBy === undefined) {
++        if (sameAddress(early.address, here)) yield* run.store.mailDelete(early.signalId);
++        passed.add(early.signalId);
++        continue;
++      }
+       const sent = WorkflowStore.jsonValue(early.valueJson);
+       // An answer is its sender's as the server recorded on receiving it. One kept before signals
+       // kept that has no name, and its time is this one.

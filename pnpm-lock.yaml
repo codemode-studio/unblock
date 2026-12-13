@@ -367,6 +367,9 @@ importers:
       '@unblock/extension-threads':
         specifier: workspace:*
         version: link:../../extensions/threads
+      '@unblock/extension-workflows':
+        specifier: workspace:*
+        version: link:../../extensions/workflows
       '@unblock/orchestration':
         specifier: workspace:*
         version: link:../../packages/orchestration
@@ -862,6 +865,37 @@ importers:
       '@effect/vitest':
         specifier: 'catalog:'
         version: 4.2.1(effect@4.2.1)(vitest@5.1.2)
+      '@types/node':
+        specifier: 'catalog:'
+        version: 24.12.4
+      typescript:
+        specifier: 'catalog:'
+        version: 7.0.2
+
+  extensions/workflows:
+    dependencies:
+      '@effect/platform-node':
+        specifier: 'catalog:'
+        version: 4.2.1(effect@4.2.1)(redis@6.4.0)
+      '@unblock/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+      '@unblock/orchestration':
+        specifier: workspace:*
+        version: link:../../packages/orchestration
+      '@unblock/orchestration-contracts':
+        specifier: workspace:*
+        version: link:../../packages/orchestration-contracts
+      '@unblock/orchestration-shared':
+        specifier: workspace:*
+        version: link:../../packages/orchestration-shared
+      '@unblock/sdk':
+        specifier: workspace:*
+        version: link:../../packages/sdk
+      effect:
+        specifier: 'catalog:'
+        version: 4.2.1
+    devDependencies:
       '@types/node':
         specifier: 'catalog:'
         version: 24.12.4

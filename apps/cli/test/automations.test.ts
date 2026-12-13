@@ -20,6 +20,7 @@ import "./fakeClaude.ts";
 import "./fakeCodex.ts";
 import "./fakeTailscale.ts";
 import { invoke, invokeAs, repository, scripted, why } from "./scriptedKernel.ts";
+import { runOptions } from "./testSignal.ts";
 
 const REPO = NodeURL.fileURLToPath(new URL("../../../", import.meta.url));
 const MAIN = NodePath.join(REPO, "apps/cli/src/main.ts");
@@ -76,6 +77,7 @@ const run = <A, E>(effect: Effect.Effect<A, E, KernelClient.KernelClient | Scope
       ),
       Effect.scoped,
     ),
+    runOptions(),
   );
 
 const until = (predicate: (extensions: ReadonlyMap<string, ExtensionStatus>) => boolean) =>
@@ -125,6 +127,8 @@ interface Automation {
 }
 
 const nextTurn = invoke<{ turn: number; text: string }>("scripted.next-turn", {});
+const nextTurnOf = (threadId: string) =>
+  invoke<{ turn: number; text: string }>("scripted.next-turn", { threadId });
 const complete = (turn: number) => invoke("scripted.complete", { turn });
 
 /** Waits, on the automations' own stream, until `automationId` satisfies `predicate`. */
@@ -192,7 +196,7 @@ const personThread = (project: string, text: string) =>
       workspace: { type: "folder" },
     });
     yield* invoke("threads.send", { threadId, text });
-    yield* complete((yield* nextTurn).turn);
+    yield* complete((yield* nextTurnOf(threadId)).turn);
     return threadId;
   });
 
@@ -245,7 +249,10 @@ describe("automations", () => {
     [projectId, otherProjectId] = await run(
       Effect.gen(function* () {
         yield* ready;
-        return [yield* added("monodrive"), yield* added("fsearch")];
+        const first = yield* added("monodrive");
+        const second = yield* added("fsearch");
+        yield* personThread(first, "Warm up.");
+        return [first, second] as const;
       }),
     );
   }, 60_000);
@@ -361,7 +368,7 @@ describe("automations", () => {
             },
           );
           yield* invoke("threads.send", { threadId: byAgent, text: "A side task." });
-          yield* complete((yield* nextTurn).turn);
+          yield* complete((yield* nextTurnOf(byAgent)).turn);
           const second = yield* personThread(projectId, "Now the logout bug.");
           yield* nextRunSucceeds;
           yield* nextRunSucceeds;

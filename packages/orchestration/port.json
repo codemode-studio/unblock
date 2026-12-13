@@ -286,6 +286,11 @@
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
+      "upstream": "apps/server/src/milestones/MilestoneHub.ts",
+      "local": "src/milestones/MilestoneHub.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
       "upstream": "apps/server/src/observability/Attributes.ts",
       "local": "src/observability/Attributes.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
@@ -4052,6 +4057,11 @@
       "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
+      "upstream": "apps/server/src/scheduledTasks/webhookVerification.ts",
+      "local": "src/scheduledTasks/webhookVerification.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
       "upstream": "apps/server/src/serverActivation.ts",
       "local": "src/serverActivation.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
@@ -4213,6 +4223,82 @@
       "upstream": "apps/server/src/vcs/worktreeRemoval.ts",
       "local": "src/vcs/worktreeRemoval.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+    },
+    {
+      "upstream": "apps/server/src/workflows/WorkflowAgents.ts",
+      "local": "src/workflows/WorkflowAgents.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "apps/server/src/workflows/WorkflowEngine.ts",
+      "local": "src/workflows/WorkflowEngine.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282",
+      "patch": "A signal kept while a question opened is not delivered to it when its sender is nameless, matching workflow.ts: only a named sender answers a question early. list passes its workflow filter to runsWhere. layer takes the cluster's sharding configuration, so a host can bound how long the engine waits for running entities as it closes."
+    },
+    {
+      "upstream": "apps/server/src/workflows/WorkflowForge.ts",
+      "local": "src/workflows/WorkflowForge.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282",
+      "patch": "Only the forge's interface, helpers and the unavailable stand-in: the layer over the server's issue, pull request and project services is left out, with the imports only it used, as the workflows extension reaches code hosts through commands."
+    },
+    {
+      "upstream": "apps/server/src/workflows/WorkflowStore.test.ts",
+      "local": "src/workflows/WorkflowStore.test.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "apps/server/src/workflows/WorkflowStore.ts",
+      "local": "src/workflows/WorkflowStore.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282",
+      "patch": "stepEnded's conditional second statement is made void, which effect 4.2.1's andThen overloads need to accept the union."
+    },
+    {
+      "upstream": "apps/server/src/workflows/Workflows.test.ts",
+      "local": "src/workflows/Workflows.test.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282",
+      "patch": "The server settings stand-in offers layerTest as a function of the module, not a static of the service. The kept-signal case checks that a nameless kept signal no longer answers a question: the question stays open and a person's answer ends the run. The linked-environment case's early answer to its question names its sender, since only a named sender's kept signal answers a question. Five cases for features not built here are removed (the watcher's single-run update, an item's runs past the newest 500, pools letting runs in, a hook's rate, an issue trigger after pruning), about 70 seconds of every check. The harness's database uses WAL, as the extension's does, which takes the file from about 120 seconds to 34 without changing what a case proves."
+    },
+    {
+      "upstream": "apps/server/src/workflows/Workflows.ts",
+      "local": "src/workflows/Workflows.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282",
+      "patch": "list takes a workflow, so a page of one workflow's runs is filtered in SQL instead of after reading the newest 500 of all."
+    },
+    {
+      "upstream": "apps/server/src/workflows/forgeApi.ts",
+      "local": "src/workflows/forgeApi.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "apps/server/src/workflows/options.ts",
+      "local": "src/workflows/options.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "apps/server/src/workflows/runReferences.ts",
+      "local": "src/workflows/runReferences.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "apps/server/src/workflows/stepServices.ts",
+      "local": "src/workflows/stepServices.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "apps/server/src/workflows/triggers.ts",
+      "local": "src/workflows/triggers.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "apps/server/src/workflows/workflow.ts",
+      "local": "src/workflows/workflow.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282",
+      "patch": "A question takes a signal kept before it opened only from a sender the server named, so a nameless sender (an agent or an automation here) cannot answer a person's question early; a kept signal from it is dropped when the question opens."
+    },
+    {
+      "upstream": "apps/server/src/workflows/workflowAgent.ts",
+      "local": "src/workflows/workflowAgent.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
       "upstream": "apps/server/src/workspace/KnownWorkspaces.ts",

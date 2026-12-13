@@ -174,6 +174,7 @@ export const make = Effect.fnUntraced(function* (options: {
   const lock = yield* Semaphore.make(1);
   const cache = new Map<string, Automation>();
   const active = new Map<string, Fiber.Fiber<void>>();
+  const activeTurns = new Map<string, { readonly threadId: string; readonly runId: string }>();
   const waiting: Array<Run> = [];
   const armed = yield* SubscriptionRef.make<ReadonlyArray<Trigger.Armed>>([]);
   let timer: Fiber.Fiber<void> | undefined;
@@ -391,6 +392,11 @@ export const make = Effect.fnUntraced(function* (options: {
         ? options.threads.start(automation, run, text, (threadId) => setThread(run.id, threadId))
         : options.threads.resume(automation, { ...run, threadId: run.threadId }, text);
     return begin.pipe(
+      Effect.tap((begun) =>
+        Effect.sync(() => {
+          if (active.has(run.automationId)) activeTurns.set(run.automationId, begun);
+        }),
+      ),
       Effect.flatMap((begun) => options.threads.finish(automation, begun)),
       Effect.map((status) => ({ status, error: null })),
       Effect.catch((failure) => Effect.succeed(failedWith(failure.message))),
@@ -404,7 +410,10 @@ export const make = Effect.fnUntraced(function* (options: {
       const fiber = yield* execute(run.id).pipe(
         Effect.ensuring(
           Effect.suspend(() => {
-            if (active.get(run.automationId) === fiber) active.delete(run.automationId);
+            if (active.get(run.automationId) === fiber) {
+              active.delete(run.automationId);
+              activeTurns.delete(run.automationId);
+            }
             return Effect.forkIn(lock.withPermit(drain), scope);
           }),
         ),
@@ -556,7 +565,22 @@ export const make = Effect.fnUntraced(function* (options: {
       return known === 0 ? (1 as const) : undefined;
     });
 
-  const fire = (firing: Trigger.Firing) =>
+  const isTurn = Schema.is(Schema.Struct({ runId: Schema.String }));
+
+  /** The automation's active run, when `firing` is about that run's own turn ending. */
+  const ownTurnOf = (firing: Trigger.Firing) => {
+    const running = active.get(firing.automationId);
+    const turn = activeTurns.get(firing.automationId);
+    return running !== undefined &&
+      turn !== undefined &&
+      turn.threadId === firing.thread &&
+      isTurn(firing.data) &&
+      turn.runId === firing.data.runId
+      ? running
+      : undefined;
+  };
+
+  const fireNow = (firing: Trigger.Firing) =>
     lock.withPermit(
       Effect.gen(function* () {
         const automation = cache.get(firing.automationId);
@@ -566,6 +590,20 @@ export const make = Effect.fnUntraced(function* (options: {
         if (depth !== undefined) yield* fireLocked(automation, trigger, firing, depth);
       }),
     );
+
+  /**
+   * Fires `firing`. One about the active run's own turn waits for that run to end, off the
+   * caller's path, so a trigger's follower never waits on one automation to fire another's.
+   */
+  const fire = (firing: Trigger.Firing) =>
+    Effect.suspend(() => {
+      const running = ownTurnOf(firing);
+      return running === undefined
+        ? fireNow(firing)
+        : Effect.asVoid(
+            Effect.forkIn(Effect.andThen(Fiber.await(running), fireNow(firing)), scope),
+          );
+    });
 
   const follow = options.kindChanges.pipe(
     Stream.switchMap((kinds) =>

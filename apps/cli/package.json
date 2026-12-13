@@ -28,6 +28,7 @@
     "@unblock/extension-git": "workspace:*",
     "@unblock/extension-machines": "workspace:*",
     "@unblock/extension-threads": "workspace:*",
+    "@unblock/extension-workflows": "workspace:*",
     "@unblock/orchestration": "workspace:*",
     "@unblock/orchestration-contracts": "workspace:*",
     "@unblock/provider-core": "workspace:*",
