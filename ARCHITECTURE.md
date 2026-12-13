@@ -1699,6 +1699,43 @@ from the first:
   `threads.autoSettleAfterDays` idle days. Settling when its pull request
   merges or closes waits for code hosts, and running a project's settle
   script in its worktree waits until the fence covers it.
+- **Groups and tags** are upstream's, stored on the thread as its projection
+  keeps them (`group: { id, name }` and `tags`), with Thread groups, a Labs
+  beta upstream (`threadGroupsEnabled`), always on. A group is a label, not a
+  record: the threads that carry one id form it, across projects and
+  machines, a thread is in at most one, groups do not nest, and a group whose
+  last thread leaves is gone. People make groups; upstream also makes one by
+  itself when a thread is forked, so a fork joins its source's group, and a
+  source with none gets a new one named after it. Tasks and a run's steps
+  take no group, as they list under what started them. Tags are exact
+  strings, at most 64 characters. `threads.group` puts a thread in a group,
+  by an id from `threads.list` (taking the group's name) or a new one by its
+  name alone, or takes it out; `threads.editGroup` renames or dissolves a
+  group across every thread in it, refused unless the caller may change each
+  one; `threads.tag` adds or removes a tag. A thread holds at most 8 tags and
+  Unblock at most 100 groups, both refused before anything is stored (a fork's
+  new group is not refused, as upstream's fork never is). Each is `write`
+  and held as pin and rename are: at the thread's access mode, and from a
+  link only on threads it started. Only `threads.group` reaches agents, as
+  upstream's `t3_thread_group` alone does (its tool kit has no tag tool): a
+  thread's agent groups and ungroups only its own thread, as our agents act
+  only on their own threads where upstream's may organize any thread within
+  their access, and never moves it from one group to another without
+  ungrouping it first, upstream's rule that moving is the person's call.
+  Work from a link reaches the kernel as agents, so it too can only group.
+  `threads.list` filters by `group` (its id) and `tag` in SQL on the default
+  page's index, and its items and `threads.read` carry `group` and `tags`
+  when the thread has them. In the sidebar, a row carries `tags` only when it
+  has some and `group` as before; the kernel puts upstream's client order
+  into `orderKey`, so a client needs none of it: a pinned member keeps its
+  group's active threads in Pinned, a grouped thread never moves to Working,
+  and a group's rows list together in their own order, before every
+  ungrouped row in Active, Working and Snoozed and at their first member's
+  place in Pinned and Settled. A view draws a group's heading above its first
+  row and counts the rows that follow with its id. Which groups are collapsed
+  stays the view's, as upstream keeps it in the client's local storage, and
+  so do upstream's hidden tags (`hideTaggedThreads`), a client setting.
+  Upstream's server has no saved searches or smart groups.
 - **Budgets** are T3 Code's: bounded snapshots and history pages, no raw tool
   output in snapshots, live command output on its own stream.
 
