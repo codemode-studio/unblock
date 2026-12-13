@@ -1,4 +1,3 @@
-import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
@@ -11,8 +10,11 @@ import {
 } from "@unblock/orchestration-shared/searchRanking";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
+import * as Stream from "effect/Stream";
 
 export const INDEX_MAX_ENTRIES = 25_000;
 export const LIST_MAX_ENTRIES = 2_000;
@@ -113,33 +115,68 @@ interface Built {
   readonly truncated: boolean;
 }
 
+const GIT_LIMIT = "15 seconds";
+
+/** Runs `effect` on a git process, or `orElse` after logging what git did not finish within GIT_LIMIT. */
+const boundedGit = <A, E, R>(
+  root: string,
+  what: string,
+  effect: Effect.Effect<A, E, R>,
+  orElse: A,
+) =>
+  effect.pipe(
+    Effect.scoped,
+    Effect.timeoutOrElse({
+      duration: GIT_LIMIT,
+      orElse: () =>
+        Effect.as(
+          Effect.logWarning(
+            `${what} did not finish within ${GIT_LIMIT} in ${root}: a core.fsmonitor program or a slow file system may be holding it. Run it there in a terminal to see why.`,
+          ),
+          orElse,
+        ),
+    }),
+  );
+
+const nulSeparated = <E, R>(text: Stream.Stream<string, E, R>) =>
+  text.pipe(
+    Stream.mapAccum(
+      () => "",
+      (rest, chunk: string) => {
+        const parts = (rest + chunk).split("\0");
+        const next = parts.pop() ?? "";
+        return [next, parts] as const;
+      },
+    ),
+  );
+
 /** Files Git would track in `root`, ignored ones left out, or null when `root` is not in a repository. */
 const gitFiles = (root: string) =>
-  new Promise<{ files: Array<string>; truncated: boolean } | null>((resolve) => {
-    const child = NodeChildProcess.spawn(
-      "git",
-      ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--deduplicate"],
-      { cwd: root, stdio: ["ignore", "pipe", "ignore"] },
-    );
-    const files: Array<string> = [];
-    let rest = "";
-    let truncated = false;
-    child.stdout.setEncoding("utf8");
-    child.stdout.on("data", (chunk: string) => {
-      const parts = (rest + chunk).split("\0");
-      rest = parts.pop() ?? "";
-      for (const part of parts) {
-        if (files.length >= INDEX_MAX_ENTRIES) {
-          truncated = true;
-          child.kill();
-          return;
-        }
-        files.push(part);
+  boundedGit(
+    root,
+    "git ls-files",
+    Effect.gen(function* () {
+      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const handle = yield* spawner.spawn(
+        ChildProcess.make(
+          "git",
+          ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--deduplicate"],
+          { cwd: root, stdin: "ignore", stderr: "ignore" },
+        ),
+      );
+      const files = yield* handle.stdout.pipe(
+        Stream.decodeText(),
+        nulSeparated,
+        Stream.take(INDEX_MAX_ENTRIES + 1),
+        Stream.runCollect,
+      );
+      if (files.length > INDEX_MAX_ENTRIES) {
+        return { files: files.slice(0, INDEX_MAX_ENTRIES), truncated: true };
       }
-    });
-    child.on("error", () => resolve(null));
-    child.on("close", (code) => resolve(code === 0 || truncated ? { files, truncated } : null));
-  });
+      return (yield* handle.exitCode) === 0 ? { files, truncated: false } : null;
+    }).pipe(Effect.catch(() => Effect.succeed(null))),
+    null,
+  );
 
 /**
  * Files under `root` outside a repository, by a walk that follows no symbolic link, reads
@@ -184,8 +221,7 @@ const walkedFiles = (root: string) =>
 
 const build = (root: string) =>
   Effect.gen(function* () {
-    const { files, truncated } =
-      (yield* Effect.promise(() => gitFiles(root))) ?? (yield* walkedFiles(root));
+    const { files, truncated } = (yield* gitFiles(root)) ?? (yield* walkedFiles(root));
     const folders = new Set<string>();
     for (const file of files) {
       for (let slash = file.lastIndexOf("/"); slash > 0; slash = file.lastIndexOf("/", slash - 1)) {
@@ -295,32 +331,41 @@ export const makeIndexes = Effect.gen(function* () {
 
 /** Which of `paths`, relative to `root`, Git ignores; none outside a repository. */
 const ignoredOf = (root: string, paths: ReadonlyArray<string>) =>
-  new Promise<ReadonlySet<string>>((resolve) => {
-    if (paths.length === 0) return resolve(new Set());
-    const child = NodeChildProcess.spawn("git", ["check-ignore", "-z", "--stdin"], {
-      cwd: root,
-      stdio: ["pipe", "pipe", "ignore"],
-    });
-    let output = "";
-    child.stdout.setEncoding("utf8");
-    child.stdout.on("data", (chunk: string) => {
-      output += chunk;
-    });
-    child.on("error", () => resolve(new Set()));
-    child.on("close", () => resolve(new Set(output.split("\0").filter((path) => path !== ""))));
-    child.stdin.on("error", () => undefined);
-    child.stdin.end(paths.map((path) => `${path}\0`).join(""));
-  });
+  paths.length === 0
+    ? Effect.succeed<ReadonlySet<string>>(new Set())
+    : boundedGit(
+        root,
+        "git check-ignore",
+        Effect.gen(function* () {
+          const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+          const handle = yield* spawner.spawn(
+            ChildProcess.make("git", ["check-ignore", "-z", "--stdin"], {
+              cwd: root,
+              stdin: Stream.make(
+                new TextEncoder().encode(paths.map((path) => `${path}\0`).join("")),
+              ),
+              stderr: "ignore",
+            }),
+          );
+          const ignored = yield* handle.stdout.pipe(
+            Stream.decodeText(),
+            nulSeparated,
+            Stream.runCollect,
+          );
+          return new Set(ignored.filter((path) => path !== "")) as ReadonlySet<string>;
+        }).pipe(Effect.catch(() => Effect.succeed<ReadonlySet<string>>(new Set()))),
+        new Set(),
+      );
 
 /**
  * The entries of one folder inside `root`, folders first, each marked when Git ignores it,
  * leaving out the entry path `hidden`.
  */
 export const list = (root: string, folder: string, hidden?: string) =>
-  Effect.promise(async () => {
-    const children = (
-      await NodeFS.promises.readdir(folder, { withFileTypes: true }).catch(() => [])
-    )
+  Effect.gen(function* () {
+    const children = (yield* Effect.promise(() =>
+      NodeFS.promises.readdir(folder, { withFileTypes: true }).catch(() => []),
+    ))
       .filter(
         (child) =>
           child.name !== ".git" &&
@@ -333,7 +378,7 @@ export const list = (root: string, folder: string, hidden?: string) =>
     const paths = shown.map((child) =>
       toEntryPath(NodePath.relative(root, NodePath.join(folder, child.name))),
     );
-    const ignored = await ignoredOf(root, paths);
+    const ignored = yield* ignoredOf(root, paths);
     return {
       entries: shown.map((child, index): Entry => {
         const path = paths[index]!;

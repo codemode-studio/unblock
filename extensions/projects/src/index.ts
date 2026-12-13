@@ -1,4 +1,3 @@
-import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
@@ -16,7 +15,10 @@ import { type Caller, fenced } from "@unblock/contracts/caller";
 import * as Folders from "@unblock/extension-git/folders";
 import { Command, Extension, ExtensionPoint, KernelHome } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 
 import * as Files from "./files.ts";
 import * as ProjectFile from "./project-file.ts";
@@ -203,14 +205,24 @@ const realFolder = (folder: string) =>
       )
     : refuse(`Give the folder as an absolute path, not ${folder}.`);
 
-const git = (cwd: string, args: ReadonlyArray<string>) =>
-  Effect.promise(
-    () =>
-      new Promise<string | null>((resolve) => {
-        NodeChildProcess.execFile("git", args, { cwd }, (error, _stdout, stderr) =>
-          resolve(error === null ? null : stderr.trim() || error.message),
-        );
-      }),
+const GIT_LIMIT = "15 seconds";
+
+/** What git said when `args` failed, null when it succeeded, or `waited` when it ran past GIT_LIMIT. */
+const git = (cwd: string, args: ReadonlyArray<string>, waited: string) =>
+  Effect.gen(function* () {
+    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    const handle = yield* spawner.spawn(
+      ChildProcess.make("git", args, { cwd, stdin: "ignore", stdout: "ignore" }),
+    );
+    const [stderr, exitCode] = yield* Effect.all(
+      [handle.stderr.pipe(Stream.decodeText(), Stream.mkString), handle.exitCode],
+      { concurrency: "unbounded" },
+    );
+    return exitCode === 0 ? null : stderr.trim() || `git ${args[0]} exited with code ${exitCode}.`;
+  }).pipe(
+    Effect.scoped,
+    Effect.catch((error) => Effect.succeed(`git ${args[0]} could not run: ${error.message}`)),
+    Effect.timeoutOrElse({ duration: GIT_LIMIT, orElse: () => Effect.succeed(waited) }),
   );
 
 /** Makes `folder`, or takes it when it is an empty folder, under a parent that exists. */
@@ -354,17 +366,19 @@ export default Extension.make({
     yield* Command.handle(Create, ({ folder, title }) =>
       Effect.gen(function* () {
         const target = yield* newFolder(folder);
-        const initError = yield* git(target, ["init", "-q"]);
+        const initError = yield* git(
+          target,
+          ["init", "-q"],
+          `git init did not finish within ${GIT_LIMIT}. Run \`git init\` in ${target} yourself to see what it waits for, then add the folder with projects.add.`,
+        );
         if (initError !== null) {
           return yield* refuse(`Git could not make a repository in ${target}: ${initError}`);
         }
-        const commitError = yield* git(target, [
-          "commit",
-          "-q",
-          "--allow-empty",
-          "-m",
-          "Initial commit",
-        ]);
+        const commitError = yield* git(
+          target,
+          ["commit", "-q", "--allow-empty", "-m", "Initial commit"],
+          `git commit did not finish within ${GIT_LIMIT}, so the repository has no first commit: commit signing or a hook may be waiting for input. Make it in a terminal with \`git commit --allow-empty -m "Initial commit"\` in ${target}.`,
+        );
         const projectId = yield* (yield* store).add(target).pipe(Effect.mapError(explain));
         yield* named(projectId, title);
         return {
