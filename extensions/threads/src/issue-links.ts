@@ -14,6 +14,8 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { type Drive, newId, refuse, threadOf } from "./commands.ts";
 import * as Issues from "./issues.ts";
 
+const MAX_ISSUES = 20;
+
 const IssueName = TrimmedNonEmptyString.check(Schema.isMaxLength(2_048)).annotate({
   description: "The issue's key in the thread's repository, such as 12, or its URL.",
 });
@@ -79,6 +81,11 @@ export const register = Effect.fnUntraced(function* ({ mayDrive, dispatch }: Dri
     Effect.gen(function* () {
       const threadId = yield* threadOf(caller, input.threadId);
       const thread = yield* mayDrive(caller, threadId, "linking an issue to it");
+      if ((thread.issues?.length ?? 0) >= MAX_ISSUES) {
+        return yield* refuse(
+          `Thread ${threadId} is tied to ${MAX_ISSUES} issues, the most a thread can have. Unlink one first.`,
+        );
+      }
       const [folder] = yield* ThreadFolders.ofThread(threadId).pipe(
         Effect.provideService(SqlClient.SqlClient, sql),
         Effect.orElseSucceed((): ReadonlyArray<string> => []),

@@ -62,6 +62,8 @@ export type Section = typeof Section.Type;
 
 export const NeedsYou = Schema.Literals(["approval", "input", "request", "failed", "limited"]);
 
+const RowIssue = ThreadIssue.mapFields(({ url: _url, ...fields }) => fields);
+
 export const Row = Schema.Struct({
   threadId: ThreadId,
   projectId: ProjectId,
@@ -87,7 +89,7 @@ export const Row = Schema.Struct({
   move: Schema.optional(ThreadMove),
   pullRequest: Schema.optional(ThreadPullRequest),
   forkOf: Schema.optional(ForkOf),
-  issues: Schema.optional(Schema.Array(ThreadIssue)),
+  issues: Schema.optional(Schema.Array(RowIssue)),
   arrived: Schema.optional(
     Schema.Struct({
       from: Schema.String.annotate({ description: "The link the thread moved here over." }),
@@ -228,7 +230,7 @@ const rowOf = (
   const move = moveOf(thread.handoff);
   const fork = forkOf(thread);
   const pullRequest = pullRequestOf(thread);
-  const issues = issuesOf(thread);
+  const issues = issuesOf(thread)?.map(({ url: _url, ...issue }) => issue);
   return {
     threadId: thread.id,
     projectId: thread.projectId,

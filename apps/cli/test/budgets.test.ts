@@ -33,13 +33,14 @@ interface Measured {
 }
 
 const FLEET = { settled: 40, active: 8 };
+const MAX_THREAD_ISSUES = 20;
 const SIDEBAR_SNAPSHOT_ROWS = FLEET.active + 25;
 const BIG_TOOL_OUTPUT_BYTES = 200 * 1024;
 const LONG_THREAD_TURNS = [30, 60] as const;
 
 const CEILINGS = {
-  "sidebar cold": { bytes: 17_200 },
-  "sidebar one change": { bytes: 530 },
+  "sidebar cold": { bytes: 21_500 },
+  "sidebar one change": { bytes: 4_900 },
   "sidebar, nothing changed": { bytes: 19, rows: 0 },
   "thread during a plain turn": { items: 25, bytes: 32_050 },
   "thread during a 200-delta turn": { items: 26, bytes: 35_850 },
@@ -402,6 +403,12 @@ describe("what the kernel sends stays within its budget", () => {
           }
           for (const threadId of threadIds.slice(0, FLEET.settled)) {
             yield* invokeRaw("threads.settle", { threadId });
+          }
+          for (let n = 1; n <= MAX_THREAD_ISSUES; n++) {
+            yield* invokeRaw("threads.linkIssue", {
+              threadId: threadIds.at(-1),
+              issue: `SCR-${n}`,
+            });
           }
           const sidebar = yield* follow("threads.sidebar", {});
           const [snapshot] = yield* sidebar.until(isSnapshot);

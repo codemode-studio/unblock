@@ -1953,5 +1953,34 @@ describe("issues on threads", () => {
         failing: expect.stringContaining("SCR-0 was deleted."),
       });
     });
+
+    it("refuses a thread's twenty-first issue before reading it", async () => {
+      const repository = github.repository("donnes-personal", "monodrive-issues");
+      const issue = github.issue(repository, { title: "Sync stalls", author: "donnes-personal" });
+      const work = await checkout(kernel, "donnes-personal", "monodrive-issues");
+      const result = await kernel.run(
+        Effect.gen(function* () {
+          const threadId = yield* createThread(work);
+          for (let n = 1; n <= 20; n++) {
+            yield* invoke("threads.linkIssue", { threadId, issue: `SCR-${n}` });
+          }
+          const from = github.requests.length;
+          const overCap = yield* refusal("threads.linkIssue", {
+            threadId,
+            issue: String(issue.number),
+          });
+          return {
+            overCap,
+            requests: github.requests.length - from,
+            count: (yield* issuesOf(threadId)).length,
+          };
+        }),
+      );
+      expect(result).toEqual({
+        overCap: expect.stringContaining("Unlink one first."),
+        requests: 0,
+        count: 20,
+      });
+    });
   });
 });
