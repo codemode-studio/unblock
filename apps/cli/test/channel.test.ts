@@ -477,6 +477,7 @@ describe("the listener", () => {
         Layer.succeed(Kernel.ExtensionHost.ExtensionHost, {
           list: Effect.succeed([]),
           watch: Stream.empty,
+          unloading: Effect.succeed([]),
         }),
       ),
       Layer.provideMerge(

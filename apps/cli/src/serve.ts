@@ -9,6 +9,7 @@ import * as Kernel from "@unblock/kernel";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as SqliteClient from "@effect/sql-sqlite-node/SqliteClient";
+import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -27,7 +28,14 @@ import * as NodeRemoteDialer from "./node-remote-dialer.ts";
 import * as NodeRemoteListener from "./node-remote-listener.ts";
 import { resolvePaths, runDirectoryExists, socketFits } from "./paths.ts";
 import * as RecursiveWatch from "./recursive-watch.ts";
-import { isListening, KernelAlreadyRunning, LOG_FILE_ENV, READY } from "./serving.ts";
+import {
+  gaveUp,
+  isListening,
+  KernelAlreadyRunning,
+  LOG_FILE_ENV,
+  READY,
+  STOP_LIMIT_MS,
+} from "./serving.ts";
 
 const KERNEL_SOCKET = /^[0-9a-f]{16}\.sock$/;
 const SWEPT_MOST = 256;
@@ -98,6 +106,24 @@ const ownHomeClosed = (home: string) =>
       NodeFS.chmodSync(home, info.mode & 0o700);
     }
   });
+
+/**
+ * Makes a stop that has run for `STOP_LIMIT_MS`, or that a second signal
+ * cuts short, log one error naming the extensions still unloading and exit
+ * with code 1. It is a plain timer and listener, so nothing a stuck stop
+ * waits on can hold it, and the log's exit handler writes the line out
+ * before the process ends.
+ */
+const giveUpOnStop = (logLine: (line: string) => void, unloading: () => ReadonlyArray<string>) => {
+  const began = Date.now();
+  const giveUp = () => {
+    logLine(gaveUp(Date.now() - began, unloading()));
+    process.exit(1);
+  };
+  setTimeout(giveUp, STOP_LIMIT_MS).unref();
+  process.once("SIGTERM", giveUp);
+  process.once("SIGINT", giveUp);
+};
 
 /**
  * Stops the HTTP server and closes every connection to it once the kernel
@@ -193,8 +219,17 @@ export const serve = (options: { readonly version: string; readonly level: Level
     );
 
     yield* Effect.gen(function* () {
-      yield* Layer.build(kernel);
-      yield* Effect.addFinalizer(() => Effect.sync(local.dropStalled));
+      const host = Context.get(yield* Layer.build(kernel), Kernel.ExtensionHost.ExtensionHost);
+      const logging = yield* Effect.context<never>();
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          giveUpOnStop(
+            (line) => Effect.runSyncWith(logging)(Effect.logError(line)),
+            () => Effect.runSync(host.unloading),
+          );
+          local.dropStalled();
+        }),
+      );
       if (process.send !== undefined) {
         process.send(READY);
         process.disconnect();
