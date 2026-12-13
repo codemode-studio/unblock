@@ -462,9 +462,8 @@ const update = (files: string[], to: string | undefined) => {
         fs.mkdirSync(path.dirname(patchPath(l, moved)), { recursive: true });
         fs.renameSync(patchPath(l, e), patchPath(l, moved));
       }
-      l.manifest.portOnly = l.manifest.portOnly?.map((marked) =>
-        marked === e.local ? local : marked,
-      );
+      const marks = l.manifest.portOnly;
+      if (marks !== undefined) l.manifest.portOnly = marks.map((m) => (m === e.local ? local : m));
       e.local = local;
     }
     fs.mkdirSync(path.dirname(localPath(l, e)), { recursive: true });
@@ -486,7 +485,8 @@ const remove = (files: string[]) => {
   for (const { l, e, standin } of removed) {
     if (standin) l.manifest.standins = (l.manifest.standins ?? []).filter((s) => s !== e);
     else l.manifest.files = l.manifest.files.filter((f) => f !== e);
-    l.manifest.portOnly = l.manifest.portOnly?.filter((local) => local !== e.local);
+    const marks = l.manifest.portOnly;
+    if (marks !== undefined) l.manifest.portOnly = marks.filter((local) => local !== e.local);
   }
   const touched = new Set(removed.map((r) => r.l));
   const barrels = [...touched].flatMap((l) =>
