@@ -1287,12 +1287,14 @@ describe("the threads extension", () => {
             "threads_diff",
             "threads_editQueued",
             "threads_find",
+            "threads_fork",
             "threads_handoff",
             "threads_handoffCancel",
             "threads_handoffOptions",
             "threads_history",
             "threads_interrupt",
             "threads_list",
+            "threads_mergeBack",
             "threads_moveQueued",
             "threads_olderSettled",
             "threads_pin",
@@ -1705,7 +1707,7 @@ describe("the threads extension", () => {
           ),
         },
       }).toEqual({
-        tools: { threads: 45, search: [] },
+        tools: { threads: 47, search: [] },
         shortTools: [
           "callTool",
           "searchTools",

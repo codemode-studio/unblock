@@ -95,7 +95,7 @@ const RuntimeRequestRespond = fieldsOf(
 );
 
 /** Runs `effect` with the repository's hooks off for work whose shell commands a person approves. */
-const withoutHooksFor =
+export const withoutHooksFor =
   (caller: Caller) =>
   <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     approvesShell(caller)
@@ -328,7 +328,7 @@ const Respond = Command.make("threads.respond", {
 const List = Command.make("threads.list", {
   title: "List threads",
   description:
-    "Lists the threads that are not settled, most recently updated first, with whether each waits for input; settled true lists the settled ones instead. waitingForPerson lists only those waiting for a person's answer or approval, the steps of other extensions' runs included. Page with cursor; read one with threads.read.",
+    "Lists the threads that are not settled, most recently updated first, with whether each waits for input; settled true lists the settled ones instead. waitingForPerson lists only those waiting for a person's answer or approval, the steps of other extensions' runs included; forksOf only a thread's forks. Page with cursor; read one with threads.read.",
   access: "read",
   expose: ["palette", "cli", "agent"],
   acceptsLinks: true,
@@ -341,6 +341,7 @@ const List = Command.make("threads.list", {
       description: `Default ${ThreadRead.DEFAULT_LIST_LIMIT}, max 100.`,
     }),
     waitingForPerson: Schema.optional(Schema.Boolean),
+    forksOf: Schema.optional(ThreadId),
     owner: Schema.optional(
       Schema.Struct({
         extension: Schema.optional(ThreadRead.ThreadOwner.fields.extension),
@@ -503,7 +504,7 @@ export const newId = (prefix: string) => `${prefix}:${NodeCrypto.randomUUID()}`;
 const digest = (...parts: ReadonlyArray<string>) =>
   NodeCrypto.createHash("sha256").update(JSON.stringify(parts)).digest("base64url");
 
-const provenance = (caller: Caller) =>
+export const provenance = (caller: Caller) =>
   caller.who === "agent"
     ? ({ createdBy: "agent", creationSource: "mcp" } as const)
     : caller.who === undefined || caller.who === "person"
@@ -1178,7 +1179,14 @@ export const register = Effect.fnUntraced(function* (
 
   yield* Command.handle(
     List,
-    ({ settled = false, cursor, limit = ThreadRead.DEFAULT_LIST_LIMIT, owner, waitingForPerson }) =>
+    ({
+      settled = false,
+      cursor,
+      limit = ThreadRead.DEFAULT_LIST_LIMIT,
+      owner,
+      waitingForPerson,
+      forksOf,
+    }) =>
       Effect.gen(function* () {
         const after = cursor === undefined ? undefined : ThreadRead.decodeListCursor(cursor);
         if (after === null) return yield* refuse("That cursor is not one threads.list gave.");
@@ -1188,6 +1196,7 @@ export const register = Effect.fnUntraced(function* (
           limit,
           ...(owner === undefined ? {} : { owner }),
           ...(waitingForPerson === undefined ? {} : { waitingForPerson }),
+          ...(forksOf === undefined ? {} : { forksOf }),
         }).pipe(Effect.mapError(failure));
         const last = page.threads.at(-1);
         return {

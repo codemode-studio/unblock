@@ -1,0 +1,569 @@
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
+
+import * as KernelClient from "@unblock/client";
+import type { AccessLevel } from "@unblock/contracts/caller";
+import type { ExtensionStatus } from "@unblock/contracts/extension";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Stream from "effect/Stream";
+import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
+
+import * as Identity from "../src/identity.ts";
+import * as Remote from "../src/remote.ts";
+import { connect } from "./http-mcp.ts";
+import { gitIn, invoke, repository, scripted, start, why } from "./scripted-kernel.ts";
+
+const SLOW = { timeout: 120_000 };
+
+let kernel: Awaited<ReturnType<typeof start>>;
+const repos = () => NodePath.join(kernel.home, "repos");
+let repoCount = 0;
+/** A repository of its own for each case, so one case's worktrees and branches never meet another's. */
+const freshRepo = () => {
+  repoCount += 1;
+  return repository(NodePath.join(repos(), `vorea-${repoCount}`));
+};
+
+interface Turn {
+  readonly turn: number;
+  readonly threadId: string;
+  readonly runId: string;
+  readonly text: string;
+  readonly instanceId: string;
+  readonly model: string;
+  readonly cwd: string | null;
+  readonly forkedFrom: string | null;
+  readonly mcp?: { readonly url: string; readonly authorization: string };
+}
+interface Created {
+  readonly threadId: string;
+  readonly worktreePath: string | null;
+  readonly branch: string | null;
+  readonly agentFolder: string;
+}
+interface Forked extends Created {
+  readonly forkOf: { readonly threadId: string; readonly runId: string };
+  readonly files?: string;
+  readonly next: string;
+}
+interface Listed {
+  readonly threads: ReadonlyArray<{
+    readonly threadId: string;
+    readonly forkOf?: { readonly threadId: string; readonly runId: string | null };
+  }>;
+}
+interface Read {
+  readonly thread: {
+    readonly providerInstanceId: string;
+    readonly forkOf?: { readonly threadId: string; readonly runId: string | null };
+  };
+  readonly items: ReadonlyArray<{ readonly text?: string }>;
+}
+
+const nextTurn = (threadId: string) => invoke<Turn>("scripted.next-turn", { threadId });
+const answer = (turn: number, text: string) =>
+  invoke("scripted.text", { turn, itemId: `answer-${turn}`, text, completed: true }).pipe(
+    Effect.andThen(invoke("scripted.complete", { turn })),
+  );
+const send = (threadId: string, text: string) => invoke("threads.send", { threadId, text });
+const wait = (threadId: string) =>
+  invoke<{ status: string }>("threads.wait", { threadId, timeoutSeconds: 60 });
+const create = (folder: string, accessMode = "full-access") =>
+  invoke<Created>("threads.create", { folder, modelSelection: scripted, accessMode });
+const read = (threadId: string) => invoke<Read>("threads.read", { threadId, limit: 50 });
+const textsOf = (got: Read) =>
+  got.items.flatMap((item) => (item.text === undefined ? [] : [item.text]));
+
+interface StreamItem {
+  readonly kind: string;
+  readonly projection?: {
+    readonly checkpoints?: ReadonlyArray<{ appRunOrdinal: number | null; status: string }>;
+  };
+  readonly event?: {
+    readonly type: string;
+    readonly payload: { appRunOrdinal?: number | null; status?: string };
+  };
+}
+
+/** Waits until the checkpoint after the thread's `ordinal`th run is ready, as the snapshot or an event says. */
+const checkpointed = (threadId: string, ordinal: number) =>
+  Effect.gen(function* () {
+    const client = yield* KernelClient.KernelClient;
+    yield* client["stream.subscribe"]({ id: "threads.thread", input: { threadId } }).pipe(
+      Stream.filter(({ item }) => {
+        // `threads.thread` declares this item's Schema.
+        const { kind, projection, event } = item as StreamItem;
+        return kind === "snapshot"
+          ? (projection?.checkpoints ?? []).some(
+              (checkpoint) => checkpoint.appRunOrdinal === ordinal && checkpoint.status === "ready",
+            )
+          : event?.type === "checkpoint.captured" &&
+              event.payload.appRunOrdinal === ordinal &&
+              event.payload.status === "ready";
+      }),
+      Stream.runHead,
+    );
+  });
+
+/** A thread with `turns` answered runs, each checkpointed, and what each run was. */
+const threadWith = (folder: string, turns: ReadonlyArray<readonly [string, string]>) =>
+  Effect.gen(function* () {
+    const created = yield* create(folder);
+    const runs: Array<string> = [];
+    for (const [index, [message, reply]] of turns.entries()) {
+      yield* send(created.threadId, message);
+      const turn = yield* nextTurn(created.threadId);
+      yield* answer(turn.turn, reply);
+      yield* wait(created.threadId);
+      yield* checkpointed(created.threadId, index + 1);
+      runs.push(turn.runId);
+    }
+    return { ...created, runs };
+  });
+
+const agentOf = (turn: Turn) =>
+  Effect.promise(async () => {
+    const session = await connect(turn.mcp?.url ?? "", turn.mcp?.authorization ?? "");
+    return {
+      call: (name: string, input: object) => Effect.promise(() => session.call(name, input)),
+    };
+  });
+
+const waitForActive = (ids: ReadonlyArray<string>) =>
+  Effect.gen(function* () {
+    const client = yield* KernelClient.KernelClient;
+    yield* client["extension.watch"]().pipe(
+      Stream.scan(
+        (): ReadonlyMap<string, ExtensionStatus> => new Map(),
+        (current, event) => {
+          if (event._tag === "Snapshot") {
+            return new Map(event.extensions.map((status) => [status.id, status]));
+          }
+          const next = new Map(current);
+          if (event._tag === "Removed") next.delete(event.id);
+          else next.set(event.status.id, event.status);
+          return next;
+        },
+      ),
+      Stream.filter((all) => ids.every((id) => all.get(id)?.state === "active")),
+      Stream.runHead,
+    );
+  });
+
+/** A link at `level` redeemed over the channel; what it runs comes from that link, as `name`. */
+const linkAs = (url: string, name: string, level: AccessLevel) =>
+  Effect.gen(function* () {
+    const { code } = yield* invoke<{ code: string }>("machines.pair", { kind: "link", level });
+    const key = yield* Effect.orDie(
+      Identity.load(NodePath.join(kernel.home, "links", `${name}.key`)),
+    );
+    const linked = yield* Effect.orDie(
+      Remote.connect({
+        url,
+        key,
+        pin: { _tag: "Code", fingerprint: code.split("-")[1] ?? "" },
+        open: { _tag: "Redeem", code, name },
+      }),
+    );
+    const client = Context.get(linked.client, KernelClient.KernelClient);
+    const call = <A>(id: string, input: object) =>
+      // The command's output Schema decided this shape on the kernel's side.
+      client["command.invoke"]({ id, input }) as Effect.Effect<
+        A,
+        Effect.Error<ReturnType<(typeof client)["command.invoke"]>>
+      >;
+    return { id: key.id, call };
+  });
+
+/** The link a thread's work came through, as its record says; null for local work. */
+const originOf = (threadId: string) =>
+  Effect.map(
+    invoke<{
+      projection: { thread: { linkOrigin?: { sessionId: string } | null } };
+    }>("threads.get", { threadId }),
+    (got) => got.projection.thread.linkOrigin?.sessionId ?? null,
+  );
+
+const exists = (path: string) => NodeFS.existsSync(path);
+const branchesOf = (repo: string) => gitIn(repo, "branch", "--format=%(refname:short)");
+
+beforeAll(async () => {
+  kernel = await start("fork-");
+  NodeFS.mkdirSync(repos(), { recursive: true });
+}, SLOW.timeout);
+
+afterAll(async () => {
+  await kernel?.stop();
+});
+
+describe("forks", () => {
+  it(
+    "continues a thread's conversation from the run it forked, in a worktree of its own with that run's files, while the thread goes on",
+    SLOW,
+    async () => {
+      const repo = freshRepo();
+      const result = await kernel.run(
+        Effect.gen(function* () {
+          const parent = yield* create(repo);
+          yield* send(parent.threadId, "Remember the marker monodrive-17");
+          const first = yield* nextTurn(parent.threadId);
+          NodeFS.writeFileSync(NodePath.join(parent.agentFolder, "notes.txt"), "first\n");
+          yield* answer(first.turn, "Stored monodrive-17.");
+          yield* wait(parent.threadId);
+          yield* checkpointed(parent.threadId, 1);
+          yield* send(parent.threadId, "Now write later.txt");
+          const second = yield* nextTurn(parent.threadId);
+          NodeFS.writeFileSync(NodePath.join(parent.agentFolder, "later.txt"), "second\n");
+          yield* answer(second.turn, "Wrote later.txt.");
+          yield* wait(parent.threadId);
+          yield* checkpointed(parent.threadId, 2);
+
+          const fork = yield* invoke<Forked>("threads.fork", {
+            threadId: parent.threadId,
+            runId: first.runId,
+          });
+          const forkRead = yield* read(fork.threadId);
+          yield* send(fork.threadId, "What was the marker?");
+          const forkTurn = yield* nextTurn(fork.threadId);
+          yield* answer(forkTurn.turn, "It was monodrive-17.");
+          yield* send(parent.threadId, "Carry on");
+          const parentTurn = yield* nextTurn(parent.threadId);
+          yield* answer(parentTurn.turn, "Carried on.");
+          yield* wait(fork.threadId);
+          yield* wait(parent.threadId);
+          const forks = yield* invoke<Listed>("threads.list", { forksOf: parent.threadId });
+          return {
+            fork: {
+              forkOf: fork.forkOf,
+              files: fork.files,
+              ownWorktree: fork.worktreePath !== null && fork.worktreePath !== parent.worktreePath,
+              ownBranch: fork.branch !== null && fork.branch !== parent.branch,
+              notes: NodeFS.readFileSync(NodePath.join(fork.agentFolder, "notes.txt"), "utf8"),
+              later: exists(NodePath.join(fork.agentFolder, "later.txt")),
+            },
+            forkRead: {
+              forkOf: forkRead.thread.forkOf,
+              inherited: textsOf(forkRead),
+            },
+            forkTurn: {
+              forkedFrom: forkTurn.forkedFrom,
+              cwd: forkTurn.cwd === fork.agentFolder,
+              instanceId: forkTurn.instanceId,
+            },
+            parentTurn: {
+              cwd: parentTurn.cwd === parent.agentFolder,
+              forkedFrom: parentTurn.forkedFrom,
+            },
+            parentFiles: exists(NodePath.join(parent.agentFolder, "later.txt")),
+            listed: forks.threads.map((thread) => thread.threadId === fork.threadId),
+            parentForkOf: (yield* read(parent.threadId)).thread.forkOf ?? null,
+          };
+        }),
+      );
+
+      expect(result).toEqual({
+        fork: {
+          forkOf: { threadId: expect.any(String), runId: expect.any(String) },
+          files: "checkpoint",
+          ownWorktree: true,
+          ownBranch: true,
+          notes: "first\n",
+          later: false,
+        },
+        forkRead: {
+          forkOf: result.fork.forkOf,
+          inherited: expect.arrayContaining([
+            "Remember the marker monodrive-17",
+            "Stored monodrive-17.",
+          ]),
+        },
+        forkTurn: {
+          forkedFrom: expect.any(String),
+          cwd: true,
+          instanceId: "scripted",
+        },
+        parentTurn: { cwd: true, forkedFrom: null },
+        parentFiles: true,
+        listed: [true],
+        parentForkOf: null,
+      });
+      expect(result.forkRead.inherited).not.toContain("Wrote later.txt.");
+    },
+  );
+
+  it(
+    "merges a fork back as context for its parent's next turn, refused while the parent runs or for a thread that is no fork",
+    SLOW,
+    async () => {
+      const repo = freshRepo();
+      const result = await kernel.run(
+        Effect.gen(function* () {
+          const parent = yield* threadWith(repo, [["Plan the release", "Planned."]]);
+          const fork = yield* invoke<Forked>("threads.fork", { threadId: parent.threadId });
+          yield* send(fork.threadId, "Try the risky approach");
+          const forkTurn = yield* nextTurn(fork.threadId);
+          yield* answer(forkTurn.turn, "The risky approach works: use fsearch-cache.");
+          yield* wait(fork.threadId);
+          yield* checkpointed(fork.threadId, 1);
+
+          yield* send(parent.threadId, "Keep going");
+          const busy = yield* nextTurn(parent.threadId);
+          const whileRunning = yield* why(invoke("threads.mergeBack", { threadId: fork.threadId }));
+          yield* answer(busy.turn, "Kept going.");
+          yield* wait(parent.threadId);
+          yield* checkpointed(parent.threadId, 2);
+
+          const notAFork = yield* why(invoke("threads.mergeBack", { threadId: parent.threadId }));
+          const merged = yield* invoke<{ parentThreadId: string; next: string }>(
+            "threads.mergeBack",
+            { threadId: fork.threadId },
+          );
+          yield* send(parent.threadId, "What did the fork find?");
+          const after = yield* nextTurn(parent.threadId);
+          yield* answer(after.turn, "It found fsearch-cache.");
+          yield* wait(parent.threadId);
+          return {
+            whileRunning,
+            notAFork,
+            merged: merged.parentThreadId === parent.threadId,
+            next: merged.next,
+            carriesFork: after.text.includes("use fsearch-cache"),
+            askedFor: after.text.includes("What did the fork find?"),
+            forkFilesStay: exists(NodePath.join(parent.agentFolder, "fsearch-cache")),
+          };
+        }),
+      );
+
+      expect(result).toEqual({
+        whileRunning: expect.stringContaining("Finish or stop the target thread's active work"),
+        notAFork: expect.stringContaining("isn't a fork"),
+        merged: true,
+        next: expect.stringContaining("send it a message with threads.send"),
+        carriesFork: true,
+        askedFor: true,
+        forkFilesStay: false,
+      });
+    },
+  );
+
+  it(
+    "lets a thread's agent fork its own thread from its last completed run, and never another thread",
+    SLOW,
+    async () => {
+      const repo = freshRepo();
+      const result = await kernel.run(
+        Effect.gen(function* () {
+          const own = yield* threadWith(repo, [["Draft the notes", "Drafted."]]);
+          const other = yield* create(repo);
+          yield* send(own.threadId, "Fork yourself");
+          const turn = yield* nextTurn(own.threadId);
+          const agent = yield* agentOf(turn);
+          const forked = yield* agent.call("threads_fork", { threadId: own.threadId });
+          const refused = yield* agent.call("threads_fork", { threadId: other.threadId });
+          yield* answer(turn.turn, "Forked.");
+          yield* wait(own.threadId);
+          const fork = JSON.parse(forked.text) as Forked;
+          return {
+            forked: forked.isError === true ? forked.text : fork.forkOf,
+            refused: refused.isError === true ? refused.text : "allowed",
+          };
+        }),
+      );
+
+      expect(result.forked).toEqual({ threadId: expect.any(String), runId: expect.any(String) });
+      expect(result.refused).toContain("can act only on its own thread");
+    },
+  );
+
+  it(
+    "deletes a fork with its own worktree and branch, and a parent with forks leaves each fork its own",
+    SLOW,
+    async () => {
+      const repo = freshRepo();
+      const result = await kernel.run(
+        Effect.gen(function* () {
+          const parent = yield* threadWith(repo, [["Start", "Started."]]);
+          const kept = yield* invoke<Forked>("threads.fork", { threadId: parent.threadId });
+          const gone = yield* invoke<Forked>("threads.fork", { threadId: parent.threadId });
+          const goneDeleted = yield* invoke<{ worktree: { removed: boolean } | null }>(
+            "threads.delete",
+            { threadId: gone.threadId },
+          );
+          const parentDeleted = yield* invoke<{ worktree: { removed: boolean } | null }>(
+            "threads.delete",
+            { threadId: parent.threadId },
+          );
+          yield* send(kept.threadId, "Still here?");
+          const turn = yield* nextTurn(kept.threadId);
+          yield* answer(turn.turn, "Still here.");
+          yield* wait(kept.threadId);
+          const mergeIntoDeleted = yield* why(
+            invoke("threads.mergeBack", { threadId: kept.threadId }),
+          );
+          return {
+            gone: {
+              removed: goneDeleted.worktree?.removed,
+              folder: exists(gone.worktreePath ?? ""),
+              branch: branchesOf(repo)
+                .split("\n")
+                .includes(gone.branch ?? ""),
+            },
+            parent: {
+              removed: parentDeleted.worktree?.removed,
+              folder: exists(parent.worktreePath ?? ""),
+            },
+            kept: {
+              folder: exists(kept.worktreePath ?? ""),
+              branch: branchesOf(repo)
+                .split("\n")
+                .includes(kept.branch ?? ""),
+              ranIn: turn.cwd === kept.agentFolder,
+              forkOf: (yield* read(kept.threadId)).thread.forkOf?.threadId === parent.threadId,
+            },
+            mergeIntoDeleted,
+          };
+        }),
+      );
+
+      expect(result).toEqual({
+        gone: { removed: true, folder: false, branch: false },
+        parent: { removed: true, folder: false },
+        kept: { folder: true, branch: true, ranIn: true, forkOf: true },
+        mergeIntoDeleted: expect.stringContaining("was deleted"),
+      });
+    },
+  );
+
+  it("refuses forking a delegated task or a step of an extension's run", SLOW, async () => {
+    const repo = freshRepo();
+    const result = await kernel.run(
+      Effect.gen(function* () {
+        const step = yield* invoke<Created>("scripted.call", {
+          command: "threads.create",
+          input: {
+            folder: repo,
+            modelSelection: scripted,
+            accessMode: "auto-accept-edits",
+            owner: { extension: "scripted", reference: "release-run" },
+          },
+          who: "bot",
+          level: "auto-accept-edits",
+        });
+        const parent = yield* create(repo);
+        yield* send(parent.threadId, "Delegate the changelog");
+        const turn = yield* nextTurn(parent.threadId);
+        const agent = yield* agentOf(turn);
+        const delegated = JSON.parse(
+          (yield* agent.call("threads_delegate", { task: "Write the changelog" })).text,
+        ) as { childThreadId: string };
+        const refused = {
+          step: yield* why(invoke("threads.fork", { threadId: step.threadId })),
+          task: yield* why(invoke("threads.fork", { threadId: delegated.childThreadId })),
+        };
+        const taskTurn = yield* nextTurn(delegated.childThreadId);
+        yield* answer(taskTurn.turn, "Written.");
+        yield* answer(turn.turn, "Delegated.");
+        yield* wait(parent.threadId);
+        return refused;
+      }),
+    );
+
+    expect(result).toEqual({
+      step: expect.stringContaining("is a step of scripted's run release-run"),
+      task: expect.stringContaining("a task isn't forked"),
+    });
+  });
+
+  it(
+    "lets work from a link fork only a thread its link started, and the fork stays that link's",
+    SLOW,
+    async () => {
+      const repo = freshRepo();
+      const result = await kernel.run(
+        Effect.gen(function* () {
+          yield* waitForActive(["machines"]);
+          yield* invoke("settings.set", {
+            id: "machines.listen",
+            value: { enabled: true, host: "127.0.0.1", port: 0 },
+          });
+          yield* invoke("settings.set", { id: "threads.linkFolders", value: [repos()] });
+          const { listen } = yield* invoke<{ listen: { url?: string } }>("machines.status", {});
+          const link = yield* linkAs(listen.url ?? "", "fsearch", "auto-accept-edits");
+          const local = yield* threadWith(repo, [["Local work", "Done here."]]);
+          const linked = yield* link.call<Created>("threads.create", {
+            folder: repo,
+            modelSelection: scripted,
+            accessMode: "auto-accept-edits",
+          });
+          yield* send(linked.threadId, "Linked work");
+          const turn = yield* nextTurn(linked.threadId);
+          yield* answer(turn.turn, "Done there.");
+          yield* wait(linked.threadId);
+          yield* checkpointed(linked.threadId, 1);
+          const refused = yield* why(link.call("threads.fork", { threadId: local.threadId }));
+          const fork = yield* link.call<Forked>("threads.fork", { threadId: linked.threadId });
+          return {
+            refused,
+            forkOrigin: (yield* originOf(fork.threadId)) === (yield* originOf(linked.threadId)),
+            linkedOrigin: (yield* originOf(linked.threadId)) !== null,
+          };
+        }),
+      );
+
+      expect(result).toEqual({
+        refused: expect.stringContaining("wasn't started through fsearch's link"),
+        forkOrigin: true,
+        linkedOrigin: true,
+      });
+    },
+  );
+});
+
+describe("switching agents", () => {
+  it(
+    "runs a thread's next turn on another agent that is given the conversation, refused while a run is in progress or for an agent that is off",
+    SLOW,
+    async () => {
+      const repo = freshRepo();
+      const other = { instanceId: "scripted-other", model: "other-model" };
+      const result = await kernel.run(
+        Effect.gen(function* () {
+          yield* invoke("scripted.offer-other", { unavailable: "Turn on the other agent first." });
+          const thread = yield* threadWith(repo, [["Remember bot-box-42", "Stored bot-box-42."]]);
+          const off = yield* why(
+            invoke("threads.setModel", { threadId: thread.threadId, modelSelection: other }),
+          );
+          yield* invoke("scripted.offer-other", {});
+          yield* invoke("threads.setModel", { threadId: thread.threadId, modelSelection: other });
+          const switched = (yield* read(thread.threadId)).thread.providerInstanceId;
+          yield* send(thread.threadId, "What did you store?");
+          const turn = yield* nextTurn(thread.threadId);
+          const back = yield* why(
+            invoke("threads.setModel", { threadId: thread.threadId, modelSelection: scripted }),
+          );
+          yield* answer(turn.turn, "bot-box-42.");
+          yield* wait(thread.threadId);
+          return {
+            off,
+            switched,
+            turn: {
+              instanceId: turn.instanceId,
+              model: turn.model,
+              knows: turn.text.includes("Stored bot-box-42."),
+              asked: turn.text.includes("What did you store?"),
+            },
+            back,
+          };
+        }),
+      );
+
+      expect(result).toEqual({
+        off: expect.stringContaining("Turn on the other agent first."),
+        switched: "scripted-other",
+        turn: { instanceId: "scripted-other", model: "other-model", knows: true, asked: true },
+        back: expect.stringContaining("has an active turn"),
+      });
+    },
+  );
+});

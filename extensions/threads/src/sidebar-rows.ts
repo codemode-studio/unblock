@@ -46,7 +46,14 @@ import {
 } from "@unblock/orchestration-client-runtime/state/threadStatus";
 import * as Schema from "effect/Schema";
 
-import { moveOf, pullRequestOf, ThreadMove, ThreadPullRequest } from "./thread-read.ts";
+import {
+  ForkOf,
+  forkOf,
+  moveOf,
+  pullRequestOf,
+  ThreadMove,
+  ThreadPullRequest,
+} from "./thread-read.ts";
 
 export const Section = Schema.Literals(["pinned", "active", "working", "snoozed", "settled"]);
 export type Section = typeof Section.Type;
@@ -77,6 +84,7 @@ export const Row = Schema.Struct({
   group: Schema.NullOr(ThreadGroup),
   move: Schema.optional(ThreadMove),
   pullRequest: Schema.optional(ThreadPullRequest),
+  forkOf: Schema.optional(ForkOf),
   arrived: Schema.optional(
     Schema.Struct({
       from: Schema.String.annotate({ description: "The link the thread moved here over." }),
@@ -215,6 +223,7 @@ const rowOf = (
   const status = resolveThreadListRowStatus(thread);
   const working = WORKING.has(status);
   const move = moveOf(thread.handoff);
+  const fork = forkOf(thread);
   const pullRequest = pullRequestOf(thread);
   return {
     threadId: thread.id,
@@ -238,6 +247,7 @@ const rowOf = (
     group: thread.group ?? null,
     ...(move === undefined ? {} : { move }),
     ...(pullRequest === undefined ? {} : { pullRequest }),
+    ...(fork === undefined ? {} : { forkOf: fork }),
     ...(thread.linkOrigin != null && isMovedThreadId(thread.id)
       ? {
           arrived: {

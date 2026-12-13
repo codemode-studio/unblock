@@ -112,9 +112,11 @@ export const make = Effect.fn("ScriptedProvider.make")(function* (options: {
   readonly instanceId: ProviderInstanceId;
   readonly driver: ProviderDriverKind;
   readonly capabilities: OrchestrationV2ProviderCapabilities;
+  /** Where its turns go; another instance's queue, so one script takes the turns of both. */
+  readonly turns?: Queue.Queue<ScriptedTurn>;
 }) {
   const { instanceId, driver, capabilities } = options;
-  const turns = yield* Queue.unbounded<ScriptedTurn>();
+  const turns = options.turns ?? (yield* Queue.unbounded<ScriptedTurn>());
   const steers = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2SteerInput>();
   const responses =
     yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2RuntimeRequestResponseInput>();
@@ -400,13 +402,13 @@ export const make = Effect.fn("ScriptedProvider.make")(function* (options: {
         };
 
         const providerThreadFor = (threadId: ThreadId): OrchestrationV2ProviderThread => ({
-          id: providerThreadIdOf(threadId),
+          id: providerThreadIdOf(instanceId, threadId),
           driver,
           providerInstanceId: instanceId,
           providerSessionId: input.providerSessionId,
           appThreadId: threadId,
           ownerNodeId: null,
-          nativeThreadRef: nativeRef(`native-thread:${threadId}`),
+          nativeThreadRef: nativeRef(`native-thread:${instanceId}:${threadId}`),
           nativeConversationHeadRef: null,
           status: "idle",
           firstRunOrdinal: null,
@@ -462,7 +464,14 @@ export const make = Effect.fn("ScriptedProvider.make")(function* (options: {
           readThreadSnapshot: () => Effect.die("The scripted provider keeps no thread snapshots."),
           rollbackThread: ({ providerThread }) =>
             Effect.succeed({ providerThread, messages: [], runtimeRequests: [] }),
-          forkThread: () => Effect.die("The scripted provider cannot fork."),
+          forkThread: ({ sourceProviderThread, providerTurnId, targetThreadId }) =>
+            Effect.succeed({
+              ...providerThreadFor(targetThreadId),
+              forkedFrom: {
+                providerThreadId: sourceProviderThread.id,
+                ...(providerTurnId === undefined ? {} : { providerTurnId }),
+              },
+            }),
         } satisfies ProviderAdapter.ProviderAdapterV2SessionRuntime;
       });
 
@@ -484,8 +493,8 @@ export const make = Effect.fn("ScriptedProvider.make")(function* (options: {
   } satisfies ScriptedProvider;
 });
 
-const providerThreadIdOf = (threadId: ThreadId) =>
-  ProviderThreadId.make(`provider-thread:${threadId}`);
+const providerThreadIdOf = (instanceId: ProviderInstanceId, threadId: ThreadId) =>
+  ProviderThreadId.make(`provider-thread:${instanceId}:${threadId}`);
 
 const providerTurnIdOf = (turn: TurnInput) =>
   ProviderTurnId.make(`provider-turn:${turn.attemptId}`);
