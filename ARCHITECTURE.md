@@ -1708,20 +1708,33 @@ from the first:
   itself when a thread is forked, so a fork joins its source's group, and a
   source with none gets a new one named after it. Tasks and a run's steps
   take no group, as they list under what started them. Tags are exact
-  strings, at most 64 characters. `threads.group` puts a thread in a group,
+  strings, at most 64 characters. A group's name and a tag also hold a
+  visible character and no bidirectional control character, as views show
+  them. A thread that moved to another machine is in no group here.
+  `threads.group` puts a thread in a group,
   by an id from `threads.list` (taking the group's name) or a new one by its
   name alone, or takes it out; `threads.editGroup` renames or dissolves a
   group across every thread in it, refused unless the caller may change each
-  one; `threads.tag` adds or removes a tag. A thread holds at most 8 tags and
-  Unblock at most 100 groups, both refused before anything is stored (a fork's
-  new group is not refused, as upstream's fork never is). Each is `write`
+  one; `threads.tag` adds or removes a tag. `threads.group` and
+  `threads.editGroup` run one at a time, so a check and its writes are one
+  step, and a rename or dissolve that fails partway names the threads it left.
+  A thread holds at most 8 tags, a group at most 50 threads and Unblock at
+  most 100 groups, each refused before anything is stored. A fork joins its
+  source's group, or makes one for both, outside those caps, as upstream's
+  fork is never refused: each fork is one `threads.fork` that makes a thread
+  and its worktree, so a group grows past 50 or the groups past 100 only one
+  fork at a time. Each is `write`
   and held as pin and rename are: at the thread's access mode, and from a
   link only on threads it started. Only `threads.group` reaches agents, as
   upstream's `t3_thread_group` alone does (its tool kit has no tag tool): a
   thread's agent groups and ungroups only its own thread, as our agents act
   only on their own threads where upstream's may organize any thread within
   their access, and never moves it from one group to another without
-  ungrouping it first, upstream's rule that moving is the person's call.
+  ungrouping it first, upstream's rule that moving is the person's call, nor
+  into a group whose unsettled threads are all snoozed, which upstream's
+  orchestrator would snooze it with, so an agent never hides its own work.
+  `threads.pin` and `threads.reorder` take an `orderKey` of letters and
+  digits, as clients make them, so no key sorts inside a group's block.
   Work from a link reaches the kernel as agents, so it too can only group.
   `threads.list` filters by `group` (its id) and `tag` in SQL on the default
   page's index, and its items and `threads.read` carry `group` and `tags`

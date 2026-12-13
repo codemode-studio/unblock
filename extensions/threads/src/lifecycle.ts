@@ -17,6 +17,12 @@ type Upstream = Parameters<Drive["dispatch"]>[0];
 
 const OnThread = Schema.Struct({ threadId: ThreadId });
 
+const OrderKey = TrimmedNonEmptyString.check(
+  Schema.makeFilter((value: string) =>
+    /^[0-9A-Za-z]+$/.test(value) ? true : "An orderKey is letters and digits, as clients make it.",
+  ),
+);
+
 const lifecycleCommand = <Input extends { readonly threadId: ThreadId }>(
   id: string,
   options: {
@@ -60,7 +66,7 @@ const Pin = lifecycleCommand("threads.pin", {
   title: "Pin a thread",
   description:
     "Pins a thread to the top of the list, bringing it back from settled or snoozed. orderKey places it among the pinned threads; threads.reorder moves it later.",
-  input: Schema.Struct({ threadId: ThreadId, orderKey: Schema.optional(TrimmedNonEmptyString) }),
+  input: Schema.Struct({ threadId: ThreadId, orderKey: Schema.optional(OrderKey) }),
 });
 
 const Unpin = lifecycleCommand("threads.unpin", {
@@ -76,7 +82,7 @@ const Reorder = lifecycleCommand("threads.reorder", {
   input: Schema.Struct({
     threadId: ThreadId,
     section: Schema.Literals(["pinned", "active"]),
-    orderKey: TrimmedNonEmptyString,
+    orderKey: OrderKey,
   }),
 });
 

@@ -282,6 +282,12 @@ describe("thread groups and tags", () => {
           const own = yield* create("fsearch agent");
           const other = yield* create("monodrive other");
           const elsewhere = (yield* group(other, { name: "Elsewhere" }))!;
+          const sleeper = yield* create("vorea sleeper");
+          const sleeping = (yield* group(sleeper, { name: "Sleeping" }))!;
+          yield* invoke("threads.snooze", {
+            threadId: sleeper,
+            until: new Date(Date.now() + 86_400_000).toISOString(),
+          });
           yield* invoke("threads.send", { threadId: own, text: "Group yourself" });
           const turn = yield* invoke<{
             turn: number;
@@ -297,6 +303,7 @@ describe("thread groups and tags", () => {
           const moved = yield* call("threads_group", { group: { id: elsewhere.id } });
           const onOther = yield* call("threads_group", { threadId: other, group: null });
           const ungrouped = yield* call("threads_group", { group: null });
+          const intoSnoozed = yield* call("threads_group", { group: { id: sleeping.id } });
           yield* invoke("scripted.complete", { turn: turn.turn });
           yield* invoke("threads.wait", { threadId: own, timeoutSeconds: 60 });
 
@@ -309,11 +316,25 @@ describe("thread groups and tags", () => {
               group: { name: "Below" },
             }),
           );
+          const edits = yield* create("vorea edits", "auto-accept-edits");
           const atLevel = yield* invokeAs<{ tags: ReadonlyArray<string> }>(
             person("auto-accept-edits"),
             "threads.tag",
-            { threadId: yield* create("vorea edits", "auto-accept-edits"), tag: "x", tagged: true },
+            { threadId: edits, tag: "x", tagged: true },
           );
+          const mixed = (yield* group(edits, { name: "Mixed" }))!;
+          const full = yield* create("vorea full");
+          yield* group(full, { id: mixed.id });
+          const renameBelow = yield* why(
+            invokeAs(person("auto-accept-edits"), "threads.editGroup", {
+              groupId: mixed.id,
+              name: "Renamed",
+            }),
+          );
+          const mixedNames = [
+            (yield* read(edits)).thread.group?.name,
+            (yield* read(full)).thread.group?.name,
+          ];
 
           yield* waitForActive(["machines"]);
           yield* invoke("settings.set", {
@@ -339,6 +360,8 @@ describe("thread groups and tags", () => {
           const linkEdit = yield* why(
             link("threads.editGroup", { groupId: elsewhere.id, name: "Taken" }),
           );
+          const ownGroup = (yield* read(own)).thread.group ?? null;
+          const personJoins = (yield* group(own, { id: sleeping.id }))?.id === sleeping.id;
           return {
             listsGroup: tools.includes("threads_group"),
             listsTag: tools.includes("threads_tag") || tools.includes("threads_editGroup"),
@@ -346,10 +369,14 @@ describe("thread groups and tags", () => {
             moved: moved.text,
             onOther: onOther.text,
             ungrouped: ungrouped.isError ?? false,
-            ownGroup: (yield* read(own)).thread.group ?? null,
+            intoSnoozed: intoSnoozed.text,
+            ownGroup,
+            personJoins,
             readOnly,
             below,
             atLevel: atLevel.tags,
+            renameBelow,
+            mixedNames,
             linkOwn: linkOwn.group?.name,
             linkOther,
             linkEdit,
@@ -364,10 +391,14 @@ describe("thread groups and tags", () => {
         moved: expect.stringContaining("Moving it to another group is the person's call"),
         onOther: expect.stringContaining("can act only on its own thread"),
         ungrouped: false,
+        intoSnoozed: expect.stringContaining("A person can put this thread there"),
         ownGroup: null,
+        personJoins: true,
         readOnly: expect.any(String),
         below: expect.stringContaining("runs at full-access"),
         atLevel: ["x"],
+        renameBelow: expect.stringContaining("runs at full-access"),
+        mixedNames: ["Mixed", "Mixed"],
         linkOwn: "Linked",
         linkOther: expect.stringContaining("wasn't started through bot-box's link"),
         linkEdit: expect.stringContaining("not available to agents"),
@@ -375,6 +406,80 @@ describe("thread groups and tags", () => {
       });
     },
   );
+  it(
+    "gives a delegated task and a run's step no group, puts a fork in its source's group, and makes one for both when the source has none",
+    SLOW,
+    async () => {
+      const result = await kernel.run(
+        Effect.gen(function* () {
+          const parent = yield* create("bot-box parent");
+          yield* invoke("threads.send", { threadId: parent, text: "Delegate the docs" });
+          const turn = yield* invoke<{
+            turn: number;
+            mcp?: { url: string; authorization: string };
+          }>("scripted.next-turn", { threadId: parent });
+          const session = yield* Effect.promise(() =>
+            connect(turn.mcp?.url ?? "", turn.mcp?.authorization ?? ""),
+          );
+          const delegated = yield* Effect.promise(() =>
+            session.call("threads_delegate", { task: "Write the docs", title: "Docs" }),
+          );
+          const { childThreadId } = JSON.parse(delegated.text) as { childThreadId: string };
+          const task = yield* why(group(childThreadId, { name: "Tasks" }));
+          const child = yield* invoke<{ turn: number }>("scripted.next-turn", {
+            threadId: childThreadId,
+          });
+          yield* invoke("scripted.complete", { turn: child.turn });
+          yield* invoke("scripted.complete", { turn: turn.turn });
+          yield* invoke("threads.wait", { threadId: parent, timeoutSeconds: 60 });
+
+          const { threadId: step } = yield* invoke<{ threadId: string }>("scripted.call", {
+            command: "threads.create",
+            input: {
+              folder: repo(),
+              modelSelection: scripted,
+              accessMode: "auto-accept-edits",
+              workspace: { type: "folder" },
+              owner: { extension: "scripted", reference: "run-1/review" },
+            },
+            who: "bot",
+            level: "auto-accept-edits",
+          });
+          const ofStep = yield* why(group(step, { name: "Steps" }));
+
+          const grouped = yield* create("fsearch grouped source");
+          const joined = (yield* group(grouped, { name: "Forks" }))!;
+          yield* runTurn(grouped);
+          const forkOfGrouped = yield* invoke<{ threadId: string }>("threads.fork", {
+            threadId: grouped,
+          });
+          const alone = yield* create("fsearch lone source");
+          yield* runTurn(alone);
+          const forkOfAlone = yield* invoke<{ threadId: string }>("threads.fork", {
+            threadId: alone,
+          });
+          return {
+            task,
+            ofStep,
+            joined: (yield* read(forkOfGrouped.threadId)).thread.group,
+            source: (yield* read(grouped)).thread.group,
+            alone: (yield* read(alone)).thread.group,
+            aloneFork: (yield* read(forkOfAlone.threadId)).thread.group,
+            joinedId: joined.id,
+          };
+        }),
+      );
+      expect(result).toMatchObject({
+        task: expect.stringContaining("is a task or a step of a run"),
+        ofStep: expect.stringContaining("is a task or a step of a run"),
+        joined: { id: result.joinedId, name: "Forks" },
+        source: { id: result.joinedId, name: "Forks" },
+        alone: { name: expect.any(String) },
+      });
+      expect(result.aloneFork).toEqual(result.alone);
+    },
+  );
+
   it("refuses past the caps before storing anything", SLOW, async () => {
     const result = await kernel.run(
       Effect.gen(function* () {
@@ -383,6 +488,13 @@ describe("thread groups and tags", () => {
         const ninth = yield* why(tag(threadId, "tag-9"));
         const longTag = yield* why(tag(threadId, "t".repeat(65)));
         const longName = yield* why(group(threadId, { name: "n".repeat(81) }));
+        const bidiName = yield* why(group(threadId, { name: "Search \u202Eevil" }));
+        const blankName = yield* why(group(threadId, { name: "\u200B \u200B" }));
+        const bidiTag = yield* why(tag(threadId, "\u2066x"));
+        const spacedPin = yield* why(invoke("threads.pin", { threadId, orderKey: "m n" }));
+        const lowReorder = yield* why(
+          invoke("threads.reorder", { threadId, section: "active", orderKey: "!" }),
+        );
         const tags = (yield* read(threadId)).thread.tags;
         const existing = (yield* invoke<Listed>("threads.list", { limit: 100 })).threads.flatMap(
           (thread) => (thread.group === undefined ? [] : [thread.group.id]),
@@ -396,17 +508,43 @@ describe("thread groups and tags", () => {
         }
         const extra = yield* create("unblock extra", "full-access", plain());
         const past = yield* why(group(extra, { name: "One too many" }));
-        const joinsOne = yield* group(extra, { id: existing[0] ?? "" });
-        return { ninth, longTag, longName, tags, past, joins: joinsOne?.id === existing[0] };
+        const crowd = (yield* invoke<Listed>("threads.list", { limit: 100 })).threads.find(
+          (thread) => thread.group?.name === "Group 99",
+        )!.group!;
+        for (let n = 1; n < 50; n++) {
+          yield* group(yield* create(`configs ${n}`, "full-access", plain()), { id: crowd.id });
+        }
+        const fiftyFirst = yield* why(group(extra, { id: crowd.id }));
+        const crowdSize = (yield* listed({ group: crowd.id })).total;
+        return {
+          ninth,
+          longTag,
+          longName,
+          bidiName,
+          blankName,
+          bidiTag,
+          spacedPin,
+          lowReorder,
+          tags,
+          past,
+          fiftyFirst,
+          crowdSize,
+        };
       }),
     );
     expect(result).toEqual({
       ninth: expect.stringContaining("has 8 tags, the most"),
       longTag: expect.any(String),
       longName: expect.any(String),
+      bidiName: expect.stringContaining("cannot hold bidirectional control characters"),
+      blankName: expect.stringContaining("needs a visible character"),
+      bidiTag: expect.stringContaining("cannot hold bidirectional control characters"),
+      spacedPin: expect.stringContaining("letters and digits"),
+      lowReorder: expect.stringContaining("letters and digits"),
       tags: Array.from({ length: 8 }, (_, n) => `tag-${n + 1}`),
       past: expect.stringContaining("There are 100 groups"),
-      joins: true,
+      fiftyFirst: expect.stringContaining("holds 50 threads"),
+      crowdSize: 50,
     });
   });
 });

@@ -10,17 +10,32 @@ import {
 } from "@unblock/orchestration-contracts";
 import * as ThreadGroups from "@unblock/orchestration/host/thread-groups";
 import { Command } from "@unblock/sdk";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { type Drive, newId, notMoved, refuse, threadOf } from "./commands.ts";
 
 export const MAX_GROUPS = 100;
+export const MAX_MEMBERS = 50;
 export const MAX_TAGS = 8;
 
+const BIDI_CONTROLS = /[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/u;
+
+const shown = (what: string) =>
+  Schema.makeFilter((value: string) =>
+    BIDI_CONTROLS.test(value)
+      ? `${what} cannot hold bidirectional control characters.`
+      : /[^\s\p{Cf}]/u.test(value)
+        ? true
+        : `${what} needs a visible character.`,
+  );
+
 const GroupId = ThreadGroup.fields.id;
-const GroupName = ThreadGroup.fields.name;
+const GroupName = ThreadGroup.fields.name.check(shown("A group's name"));
+const TagText = ThreadTag.check(shown("A tag"));
 
 const Group = Command.make("threads.group", {
   title: "Put a thread in a group",
@@ -56,7 +71,7 @@ const Tag = Command.make("threads.tag", {
   access: "write",
   expose: ["palette", "cli"],
   acceptsLinks: true,
-  input: Schema.Struct({ threadId: ThreadId, tag: ThreadTag, tagged: Schema.Boolean }),
+  input: Schema.Struct({ threadId: ThreadId, tag: TagText, tagged: Schema.Boolean }),
   output: Schema.Struct({ tags: Schema.Array(Schema.String) }),
 });
 
@@ -74,6 +89,7 @@ const sameGroup = (left: ThreadGroup | null, right: ThreadGroup | null) =>
 
 export const register = Effect.fnUntraced(function* ({ mayDrive, dispatch }: Drive) {
   const sql = yield* SqlClient.SqlClient;
+  const lock = yield* Semaphore.make(1);
   const members = (groupId: string) =>
     ThreadGroups.members(groupId).pipe(
       Effect.provideService(SqlClient.SqlClient, sql),
@@ -96,7 +112,7 @@ export const register = Effect.fnUntraced(function* ({ mayDrive, dispatch }: Dri
       expectedGroup,
     });
 
-  /** The group `asked` names for a thread now in `current`: one that exists, or a new one. */
+  /** The group `asked` names for a thread: one that exists with its other threads, or a new one. */
   const resolve = Effect.fnUntraced(function* (
     threadId: ThreadId,
     asked: { readonly id?: string | undefined; readonly name?: string | undefined },
@@ -105,21 +121,23 @@ export const register = Effect.fnUntraced(function* ({ mayDrive, dispatch }: Dri
       if (asked.name === undefined) {
         return yield* refuse("Give the new group a name, or the id of a group to join.");
       }
-      return { group: { id: NodeCrypto.randomUUID(), name: asked.name }, isNew: true };
+      const group = { id: NodeCrypto.randomUUID(), name: asked.name };
+      return { group, others: [] };
     }
-    const existing = (yield* members(asked.id)).find((member) => member.threadId !== threadId);
+    const others = (yield* members(asked.id)).filter((member) => member.threadId !== threadId);
+    const existing = others[0];
     if (existing !== undefined) {
       if (asked.name !== undefined && asked.name !== existing.name) {
         return yield* refuse(
           `Group ${asked.id} is named "${existing.name}". Leave name out to join it, or rename the group with threads.editGroup.`,
         );
       }
-      return { group: { id: asked.id, name: existing.name }, isNew: false };
+      return { group: { id: asked.id, name: existing.name }, others };
     }
     if (asked.name === undefined) {
       return yield* refuse(`No thread is in group ${asked.id}. Give a name to start it.`);
     }
-    return { group: { id: asked.id, name: asked.name }, isNew: true };
+    return { group: { id: asked.id, name: asked.name }, others };
   });
 
   yield* Command.handle(Group, (input, caller) =>
@@ -133,21 +151,39 @@ export const register = Effect.fnUntraced(function* ({ mayDrive, dispatch }: Dri
         return { group: null };
       }
       yield* groupable(thread);
-      const { group, isNew } = yield* resolve(threadId, input.group);
+      const { group, others } = yield* resolve(threadId, input.group);
       if (caller.thread !== undefined && current !== null && current.id !== group.id) {
         return yield* refuse(
           `Thread ${threadId} is in the group "${current.name}" (${current.id}). Moving it to another group is the person's call; take it out with group null first.`,
         );
       }
       if (sameGroup(current, group)) return { group };
-      if (isNew && (yield* groups) >= MAX_GROUPS) {
+      if (others.length === 0 && (yield* groups) >= MAX_GROUPS) {
         return yield* refuse(
           `There are ${MAX_GROUPS} groups, the most Unblock keeps. Join one of them, or dissolve one with threads.editGroup.`,
         );
       }
+      if (others.length >= MAX_MEMBERS) {
+        return yield* refuse(
+          `The group "${group.name}" holds ${MAX_MEMBERS} threads, the most a group can. Take one out first, or start another group.`,
+        );
+      }
+      if (caller.thread !== undefined) {
+        const now = yield* Clock.currentTimeMillis;
+        const awake = others.filter(
+          (member) =>
+            !member.settled &&
+            (member.snoozedUntil === null || Date.parse(member.snoozedUntil) <= now),
+        );
+        if (others.some((member) => !member.settled) && awake.length === 0) {
+          return yield* refuse(
+            `Every unsettled thread in the group "${group.name}" is snoozed, and a thread that joins it is snoozed with them. A person can put this thread there.`,
+          );
+        }
+      }
       yield* setGroup(threadId, group, current);
       return { group };
-    }),
+    }).pipe(Semaphore.withPermit(lock)),
   );
 
   yield* Command.handle(EditGroup, (input, caller) =>
@@ -161,12 +197,21 @@ export const register = Effect.fnUntraced(function* ({ mayDrive, dispatch }: Dri
           Effect.map((thread) => ({ threadId, current: thread.group ?? null })),
         ),
       );
+      const group = input.name === null ? null : { id: input.groupId, name: input.name };
+      const left: Array<ThreadId> = [];
       for (const { threadId, current } of changing) {
-        const group = input.name === null ? null : { id: input.groupId, name: input.name };
-        if (!sameGroup(current, group)) yield* setGroup(threadId, group, current);
+        if (sameGroup(current, group)) continue;
+        yield* setGroup(threadId, group, current).pipe(
+          Effect.catch(() => Effect.sync(() => left.push(threadId))),
+        );
+      }
+      if (left.length > 0) {
+        return yield* refuse(
+          `${group === null ? "Dissolving" : "Renaming"} group ${input.groupId} changed every thread but ${left.join(", ")}, which ${group === null ? "are still in it" : "keep its old name"}. Run threads.editGroup again to finish.`,
+        );
       }
       return { threadIds: changing.map(({ threadId }) => threadId) };
-    }),
+    }).pipe(Semaphore.withPermit(lock)),
   );
 
   yield* Command.handle(Tag, (input, caller) =>
