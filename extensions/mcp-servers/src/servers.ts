@@ -137,6 +137,13 @@ export const Server = Schema.Struct({
 });
 export type Server = typeof Server.Type;
 
+export const kindOf = (server: Server) =>
+  server.url !== undefined
+    ? { kind: "http" as const, url: server.url }
+    : server.command !== undefined
+      ? { kind: "program" as const, command: server.command }
+      : undefined;
+
 export const ThreadSwitches = Schema.Struct({
   threadId: Schema.String,
   servers: Schema.Record(Schema.String, Schema.Boolean),
@@ -510,7 +517,7 @@ export const make = Effect.gen(function* () {
       return { headers: sent, secrets: secretValues };
     });
 
-  const address = (server: Server, url: Exclude<Server["url"], undefined>) =>
+  const address = (server: Server, url: NonNullable<Server["url"]>) =>
     typeof url === "string"
       ? Effect.succeed({ url, secrets: [] })
       : Effect.map(reveal(server.name, urlSecretName(server.name), "url"), (secret) => {

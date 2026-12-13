@@ -244,28 +244,29 @@ export default Extension.make({
       ...(offered === undefined ? {} : { offered }),
     });
 
-    /** How a thread reaches `server`: its process, or its URL with its headers and nothing about the thread. */
     const specOf = (
       server: Servers.Server,
       threadId: string,
       threadFolder: string,
     ): Effect.Effect<Runtime.Spec, Command.Failure> => {
-      const url = server.url;
-      return url === undefined
-        ? Effect.map(store.environment(server), ({ env, secrets }) => ({
+      const kind = Servers.kindOf(server);
+      switch (kind?.kind) {
+        case "program":
+          return Effect.map(store.environment(server), ({ env, secrets }) => ({
             server: server.name,
             threadId,
             secrets,
             transport: {
               kind: "program",
-              command: server.command ?? "",
+              command: kind.command,
               args: server.args,
               env,
               folder: folderOf(server.name),
               threadFolder,
             },
-          }))
-        : Effect.all([store.address(server, url), store.headers(server)]).pipe(
+          }));
+        case "http":
+          return Effect.all([store.address(server, kind.url), store.headers(server)]).pipe(
             Effect.map(([address, sent]) => ({
               server: server.name,
               threadId,
@@ -273,6 +274,13 @@ export default Extension.make({
               transport: { kind: "http", url: address.url, headers: sent.headers },
             })),
           );
+        case undefined:
+          return Effect.fail(
+            fail(
+              `${server.name} has neither a command nor a url. A person can set it again with mcp-servers.set.`,
+            ),
+          );
+      }
     };
 
     /** The servers offered to a thread, as each would be reached there. */
