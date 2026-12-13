@@ -140,6 +140,24 @@ export interface IssueTrackerApi {
       },
   ) => Effect.Effect<TrackerIssuePage, IssueTrackerError>;
 
+  /**
+   * The newest `limit` issues across several scopes on one host in one read, each naming its
+   * scope. Absent on a tracker that cannot search across scopes; the caller reads each with
+   * `listIssues` instead.
+   */
+  readonly listIssuesAcross?: (
+    input: IssueInvolvementFilter & {
+      readonly cwd: string;
+      readonly host: string;
+      readonly scopes: ReadonlyArray<string>;
+      readonly state: IssueListState;
+      readonly limit: number;
+    },
+  ) => Effect.Effect<
+    ReadonlyArray<TrackerIssueSummary & { readonly scope: string }>,
+    IssueTrackerError
+  >;
+
   /** Summaries for the requested keys only. Omit issues the viewer cannot read. */
   readonly getIssueSummaries?: (
     input: IssueScopeTarget & { readonly keys: ReadonlyArray<string> },

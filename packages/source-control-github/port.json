@@ -130,7 +130,8 @@
     {
       "upstream": "packages/source-control-github/src/server/GitHubIssueTracker.ts",
       "local": "src/server/GitHubIssueTracker.ts",
-      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
+      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0",
+      "patch": "Implements listIssuesAcross with one search over every repository's repo: qualifier, naming each issue's repository from its URL; searchQuery takes the scopes as a list for it."
     },
     {
       "upstream": "packages/source-control-github/src/server/GitHubPullRequestApi.ts",

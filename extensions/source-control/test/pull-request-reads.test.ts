@@ -250,4 +250,56 @@ describe("reading threads' pull requests", () => {
       "other account",
     ]);
   });
+
+  it("counts the inbox's reads in the budget threads' reads spend, and refuses them past it or while paused", async () => {
+    const outcome = await run(
+      Effect.gen(function* () {
+        const accounts = PullRequestReads.makeAccounts();
+        const links = yield* PullRequestReads.make<Pull>(accounts);
+        const account = "github.com/donnes";
+        const take = (count: number, fresh = false) =>
+          PullRequestReads.take(accounts, account, count, fresh);
+        const inboxFirst = yield* take(5);
+        const asked: Array<number> = [];
+        for (let number = 1; number <= PullRequestReads.READS_PER_MINUTE; number++) {
+          yield* links
+            .read({
+              repository: REPOSITORY,
+              number,
+              account,
+              fresh: false,
+              read: Effect.suspend(() => {
+                asked.push(number);
+                return open(number);
+              }),
+            })
+            .pipe(Effect.result);
+        }
+        const threadReads = asked.length;
+        const inboxOver = yield* take(5);
+        const inboxFresh = yield* take(5, true);
+        yield* TestClock.adjust("1 minute");
+        const nextMinute = yield* take(5);
+        yield* PullRequestReads.pause(accounts, account, 2 * 60_000 + 30_000);
+        const paused = yield* take(1, true);
+        const otherAccount = yield* PullRequestReads.take(
+          accounts,
+          "github.com/donnes-work",
+          1,
+          false,
+        );
+        return { inboxFirst, threadReads, inboxOver, inboxFresh, nextMinute, paused, otherAccount };
+      }),
+    );
+
+    expect(outcome).toMatchObject({
+      inboxFirst: undefined,
+      threadReads: PullRequestReads.READS_PER_MINUTE - 5,
+      inboxFresh: undefined,
+      nextMinute: undefined,
+      otherAccount: undefined,
+    });
+    expect(outcome.inboxOver).toContain("has read its share");
+    expect(outcome.paused).toContain("rate limited until");
+  });
 });

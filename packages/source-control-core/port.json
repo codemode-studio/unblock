@@ -108,7 +108,8 @@
     {
       "upstream": "packages/source-control-core/src/server/IssueTracker.ts",
       "local": "src/server/IssueTracker.ts",
-      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
+      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0",
+      "patch": "Adds listIssuesAcross, the issues of several scopes in one read, which the inbox lists a host's repositories with; upstream lists one scope at a time."
     },
     {
       "upstream": "packages/source-control-core/src/server/PullRequestProvider.ts",
