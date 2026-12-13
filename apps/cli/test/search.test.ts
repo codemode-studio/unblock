@@ -17,6 +17,7 @@ import { socketPaths } from "../src/paths.ts";
 import "./fake-claude.ts";
 import "./fake-codex.ts";
 import "./fake-tailscale.ts";
+import { runOptions } from "./test-signal.ts";
 
 const REPO = NodeURL.fileURLToPath(new URL("../../../", import.meta.url));
 const MAIN = NodePath.join(REPO, "apps/cli/src/main.ts");
@@ -38,6 +39,7 @@ const run = <A, E>(effect: Effect.Effect<A, E, KernelClient.KernelClient | Scope
       ),
       Effect.scoped,
     ),
+    runOptions(),
   );
 
 const active = Effect.gen(function* () {
@@ -95,7 +97,7 @@ const turn = (threadId: string, text: string, answer: string) =>
       threadId,
       text,
     });
-    const next = yield* invoke<{ turn: number }>("scripted.next-turn", {});
+    const next = yield* invoke<{ turn: number }>("scripted.next-turn", { threadId });
     yield* invoke("scripted.text", {
       turn: next.turn,
       itemId: `answer-${next.turn}`,
@@ -183,7 +185,9 @@ describe("searching threads", () => {
           );
           const streaming = yield* createIn(NodePath.join(home, "configs"), "Streaming");
           yield* invoke("threads.send", { threadId: streaming.threadId, text: "Explain it" });
-          const live = yield* invoke<{ turn: number }>("scripted.next-turn", {});
+          const live = yield* invoke<{ turn: number }>("scripted.next-turn", {
+            threadId: streaming.threadId,
+          });
           yield* invoke("scripted.text", {
             turn: live.turn,
             itemId: "live",

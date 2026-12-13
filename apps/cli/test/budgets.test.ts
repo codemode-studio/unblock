@@ -23,6 +23,7 @@ import "./fake-claude.ts";
 import "./fake-codex.ts";
 import "./fake-tailscale.ts";
 import { connect, post } from "./http-mcp.ts";
+import { runOptions } from "./test-signal.ts";
 
 interface Measured {
   readonly bytes?: number;
@@ -132,6 +133,7 @@ const run = <A, E>(effect: Effect.Effect<A, E, KernelClient.KernelClient | Scope
       ),
       Effect.scoped,
     ),
+    runOptions(),
   );
 
 const invoke = <A>(id: string, input: object, output: Schema.Codec<A, unknown>) =>
@@ -262,7 +264,7 @@ const turnEnded =
 const turnOn = (thread: Follower, threadId: string, play: Play = answer, alsoOn?: Follower) =>
   Effect.gen(function* () {
     const { runId } = yield* invoke("threads.send", { threadId, text: "Go on." }, Sent);
-    const next = yield* invoke("scripted.next-turn", {}, NextTurn);
+    const next = yield* invoke("scripted.next-turn", { threadId }, NextTurn);
     yield* play(next);
     yield* invoke("scripted.complete", { turn: next.turn }, Empty);
     const received = yield* thread.until(turnEnded(runId));
@@ -477,7 +479,7 @@ describe("what the kernel sends stays within its budget", () => {
         const found = yield* invokeRaw("threads.search", { query: "Bounded search", limit: 50 });
         const threadId = yield* createIn("queue", "Queue");
         yield* invoke("threads.send", { threadId, text: "Go on." }, Sent);
-        yield* invoke("scripted.next-turn", {}, NextTurn);
+        yield* invoke("scripted.next-turn", { threadId }, NextTurn);
         for (let n = 0; n < 25; n++) {
           yield* invoke(
             "threads.send",
@@ -574,7 +576,7 @@ describe("what the kernel sends stays within its budget", () => {
             properties: { text: { type: "string" } },
           };
           yield* invoke("threads.send", { threadId, text: "Report.", outputSchema }, Sent);
-          const next = yield* invoke("scripted.next-turn", {}, NextTurn);
+          const next = yield* invoke("scripted.next-turn", { threadId }, NextTurn);
           if (next.mcp === undefined) throw new Error("No MCP session.");
           const agent = yield* Effect.promise(() =>
             connect(next.mcp!.url, next.mcp!.authorization),

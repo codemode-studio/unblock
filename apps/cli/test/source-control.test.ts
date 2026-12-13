@@ -23,6 +23,7 @@ import { ghCalls, signInGh } from "./fake-gh.ts";
 import { makeFakeGitHub } from "./fake-github.ts";
 import { connect } from "./http-mcp.ts";
 import "./fake-tailscale.ts";
+import { runOptions } from "./test-signal.ts";
 
 const REPO = NodeURL.fileURLToPath(new URL("../../../", import.meta.url));
 const MAIN = NodePath.join(REPO, "apps/cli/src/main.ts");
@@ -170,7 +171,7 @@ const startKernel = async (name: string) => {
       Effect.scoped,
     );
   const run = <A, E>(effect: Effect.Effect<A, E, KernelClient.KernelClient | Scope.Scope>) =>
-    Effect.runPromise(connected(effect));
+    Effect.runPromise(connected(effect), runOptions());
   await run(
     until(
       (all) =>
@@ -227,7 +228,7 @@ const agentEnvironment = (folder: string) =>
       accessMode: "full-access",
     })) as { threadId: string };
     yield* invoke("threads.send", { threadId, text: "Push your branch." });
-    const turn = (yield* invoke("scripted.next-turn", {})) as {
+    const turn = (yield* invoke("scripted.next-turn", { threadId })) as {
       turn: number;
       environment: Record<string, string>;
     };
@@ -809,7 +810,7 @@ export default Extension.make({
             accessMode: "full-access",
           })) as { threadId: string };
           yield* invoke("threads.send", { threadId, text: "Push your branch." });
-          const turn = (yield* invoke("scripted.next-turn", {})) as {
+          const turn = (yield* invoke("scripted.next-turn", { threadId })) as {
             turn: number;
             environment: Record<string, string>;
           };
@@ -879,7 +880,7 @@ export default Extension.make({
           accessMode: "full-access",
         })) as { threadId: string };
         yield* invoke("threads.send", { threadId, text: "Print your environment." });
-        const turn = (yield* invoke("scripted.next-turn", {})) as {
+        const turn = (yield* invoke("scripted.next-turn", { threadId })) as {
           turn: number;
           environment: Record<string, string>;
         };
@@ -984,7 +985,7 @@ export default Extension.make({
           accessMode: "full-access",
         })) as { threadId: string };
         yield* invoke("threads.send", { threadId, text: "Split the release." });
-        const parent = (yield* invoke("scripted.next-turn", {})) as Turn;
+        const parent = (yield* invoke("scripted.next-turn", { threadId })) as Turn;
         const agent = yield* Effect.promise(() =>
           connect(parent.mcp?.url ?? "", parent.mcp?.authorization ?? ""),
         );
@@ -993,7 +994,7 @@ export default Extension.make({
             agent.call("threads_delegate", { task: "Push the docs.", mode: "wait" }),
           ),
         );
-        const child = (yield* invoke("scripted.next-turn", {})) as Turn;
+        const child = (yield* invoke("scripted.next-turn", { parentThreadId: threadId })) as Turn;
         yield* invoke("scripted.complete", { turn: child.turn });
         yield* Fiber.join(delegated);
         yield* invoke("scripted.complete", { turn: parent.turn });
@@ -1020,7 +1021,7 @@ export default Extension.make({
         const turn = () =>
           Effect.gen(function* () {
             yield* invoke("threads.send", { threadId, text: "Push your branch." });
-            const next = (yield* invoke("scripted.next-turn", {})) as {
+            const next = (yield* invoke("scripted.next-turn", { threadId })) as {
               turn: number;
               environment: Record<string, string>;
             };
@@ -1080,7 +1081,9 @@ export default Extension.make({
         const turn = () =>
           Effect.gen(function* () {
             yield* invoke("threads.send", { threadId: created.threadId, text: "Keep going." });
-            return (yield* invoke("scripted.next-turn", {})) as { turn: number };
+            return (yield* invoke("scripted.next-turn", { threadId: created.threadId })) as {
+              turn: number;
+            };
           });
         const pull = github.pull(repository, {
           title: "Answer faster",
@@ -1160,7 +1163,9 @@ export default Extension.make({
           author: "donnes-personal",
         });
         yield* invoke("threads.send", { threadId: created.threadId, text: "Open it." });
-        const turn = (yield* invoke("scripted.next-turn", {})) as { turn: number };
+        const turn = (yield* invoke("scripted.next-turn", { threadId: created.threadId })) as {
+          turn: number;
+        };
         yield* invoke("scripted.complete", { turn: turn.turn });
         yield* rowWhere((row) => row.pullRequest?.state === "open");
         yield* invoke("threads.wait", { threadId: created.threadId, timeoutSeconds: 60 });
