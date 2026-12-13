@@ -694,10 +694,9 @@ describe("ExtensionHost", () => {
         write(space(), "other", "v2");
         changed(space(), "other");
         yield* until((extensions) => extensions.get("other")?.generation === 2);
-        const generations = new Map(
-          (yield* host.list).map((status) => [status.id, status.generation]),
-        );
-        return { racy: generations.get("racy"), settled: generations.get("settled") };
+        const all = yield* host.list;
+        const generation = (id: string) => all.find((status) => status.id === id)?.generation;
+        return { racy: generation("racy"), settled: generation("settled") };
       }),
     );
 
