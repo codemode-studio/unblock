@@ -496,6 +496,27 @@ describe("work from a link", () => {
     },
   );
 
+  it("keeps a link below full access off the inbox", SLOW, async () => {
+    const reasons = await run(
+      Effect.gen(function* () {
+        const below = yield* linkAs("inbox-below", "auto-accept-edits");
+        return yield* Effect.all([
+          why(below.call("inbox.list", {})),
+          why(
+            below.call("inbox.markSeen", {
+              ids: ["source-control:github.com/donnes:pr:donnes/unblock#1"],
+            }),
+          ),
+        ]);
+      }),
+    );
+
+    expect(reasons).toEqual([
+      "inbox.list isn't open to work that came from inbox-below through a link below full access. Its owner can run it on the machine this ran on.",
+      "inbox.markSeen is not available to agents.",
+    ]);
+  });
+
   it(
     "keeps a link below full access from having this machine's agents write commit messages, pull requests or branch names",
     SLOW,

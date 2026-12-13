@@ -1,0 +1,333 @@
+import { ExtensionId } from "@unblock/contracts/extension";
+import { Store } from "@unblock/sdk";
+import * as Clock from "effect/Clock";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Queue from "effect/Queue";
+import type * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
+import { describe, expect, it } from "vite-plus/test";
+
+import * as Engine from "../src/engine.ts";
+import { MAX_ITEMS } from "../src/model.ts";
+import type * as Source from "../src/source.ts";
+
+const MINUTE = 60_000;
+
+const memoryStorage = (): Store.Storage["Service"] => {
+  const collections = new Map<string, Map<string, unknown>>();
+  const values = new Map<string, unknown>();
+  const of = (name: string) => {
+    const found = collections.get(name) ?? new Map<string, unknown>();
+    collections.set(name, found);
+    return found;
+  };
+  return {
+    declare: () => Effect.void,
+    get: (name, key) => Effect.sync(() => of(name).get(key)),
+    put: (name, key, _version, document) => Effect.sync(() => void of(name).set(key, document)),
+    delete: (name, key) => Effect.sync(() => void of(name).delete(key)),
+    query: (name, where) =>
+      Effect.sync(() =>
+        [...of(name).values()].filter((document) =>
+          Object.entries(where).every(
+            ([field, value]) => (document as Record<string, unknown>)[field] === value,
+          ),
+        ),
+      ),
+    watch: () => Stream.die("not used"),
+    getValue: (key) => Effect.sync(() => values.get(key)),
+    setValue: (key, value) => Effect.sync(() => void values.set(key, value)),
+    deleteValue: (key) => Effect.sync(() => void values.delete(key)),
+  };
+};
+
+const found = (
+  number: number,
+  updatedAt: string,
+  extra: Partial<Source.Found> = {},
+): Source.Found => ({
+  kind: "pull_request",
+  repository: "donnes/unblock",
+  number,
+  title: `Pull request ${number}`,
+  url: `https://github.com/donnes/unblock/pull/${number}`,
+  state: "open",
+  reason: "review_requested",
+  updatedAt,
+  project: "project-unblock",
+  ...extra,
+});
+
+/** A source whose answer the test sets, and that counts its reads. */
+const fakeSource = (id: string, account = "github.com/donnes") => {
+  let answer: Effect.Effect<ReadonlyArray<Source.AccountRead>> = Effect.succeed([
+    { account, items: [] },
+  ]);
+  const reads: Array<{ readonly fresh: boolean }> = [];
+  const contribution: Engine.Contribution = {
+    extensionId: ExtensionId.make(id),
+    descriptor: { title: id },
+    implementation: {
+      read: ({ fresh }) =>
+        Effect.suspend(() => {
+          reads.push({ fresh });
+          return answer;
+        }),
+    },
+  };
+  return {
+    contribution,
+    reads,
+    lists: (items: ReadonlyArray<Source.Found>) => {
+      answer = Effect.succeed([{ account, items }]);
+    },
+    answers: (next: Effect.Effect<ReadonlyArray<Source.AccountRead>>) => {
+      answer = next;
+    },
+  };
+};
+
+const setup = (options: {
+  readonly sources: ReadonlyArray<Engine.Contribution>;
+  readonly background?: number;
+  readonly storage?: Store.Storage["Service"];
+}) =>
+  Effect.gen(function* () {
+    let background = options.background ?? 300;
+    const changes = yield* Queue.unbounded<void>();
+    const started = yield* Deferred.make<void>();
+    const engine = yield* Engine.make({
+      sources: Effect.sync(() => options.sources),
+      projects: Effect.succeed([{ projectId: "project-unblock", folder: "/work/unblock" }]),
+      background: Effect.sync(() => background),
+      backgroundChanges: Stream.fromQueue(changes),
+      started: Deferred.await(started),
+    }).pipe(Effect.provideService(Store.Storage, options.storage ?? memoryStorage()));
+    yield* engine.start;
+    yield* Deferred.succeed(started, undefined);
+    yield* TestClock.adjust(0);
+    return {
+      engine,
+      setBackground: (seconds: number) => {
+        background = seconds;
+        return Queue.offer(changes, undefined);
+      },
+      all: engine
+        .list({ limit: 10 * MAX_ITEMS, done: true, snoozed: true })
+        .pipe(Effect.map(({ items }) => items)),
+      follow: Effect.gen(function* () {
+        const following = yield* Deferred.make<void>();
+        return yield* engine
+          .followed(Stream.fromEffect(Deferred.await(following)))
+          .pipe(Stream.runDrain, Effect.forkScoped);
+      }),
+    };
+  });
+
+const run = <A, E>(effect: Effect.Effect<A, E, Scope.Scope>) =>
+  Effect.runPromise(effect.pipe(Effect.scoped, Effect.provide(TestClock.layer())));
+
+const advance = (millis: number) => TestClock.adjust(millis);
+
+describe("inbox engine", () => {
+  it("reads a minute after start, then every five minutes, every two while followed, and five again once nobody follows", () =>
+    run(
+      Effect.gen(function* () {
+        const source = fakeSource("source-control");
+        const { follow } = yield* setup({ sources: [source.contribution] });
+        expect(source.reads).toHaveLength(0);
+        yield* advance(MINUTE);
+        expect(source.reads).toHaveLength(1);
+        yield* advance(5 * MINUTE - 1);
+        expect(source.reads).toHaveLength(1);
+        yield* advance(1);
+        expect(source.reads).toHaveLength(2);
+        const follower = yield* follow;
+        yield* advance(0);
+        expect(source.reads).toHaveLength(2);
+        yield* advance(2 * MINUTE);
+        expect(source.reads).toHaveLength(3);
+        yield* advance(2 * MINUTE);
+        expect(source.reads).toHaveLength(4);
+        yield* Fiber.interrupt(follower);
+        yield* advance(2 * MINUTE);
+        expect(source.reads).toHaveLength(4);
+        yield* advance(3 * MINUTE);
+        expect(source.reads).toHaveLength(5);
+        expect(source.reads.every((each) => !each.fresh)).toBe(true);
+      }),
+    ));
+
+  it("reads nothing in the background with polling off, while a follower and a refresh still read", () =>
+    run(
+      Effect.gen(function* () {
+        const source = fakeSource("source-control");
+        const { engine, follow, setBackground } = yield* setup({
+          sources: [source.contribution],
+          background: 0,
+        });
+        yield* advance(60 * MINUTE);
+        expect(source.reads).toHaveLength(0);
+        const follower = yield* follow;
+        yield* advance(0);
+        expect(source.reads).toHaveLength(1);
+        yield* advance(2 * MINUTE);
+        expect(source.reads).toHaveLength(2);
+        yield* Fiber.interrupt(follower);
+        yield* advance(60 * MINUTE);
+        expect(source.reads).toHaveLength(2);
+        yield* engine.refresh(true);
+        expect(source.reads.at(-1)).toEqual({ fresh: true });
+        expect((yield* engine.refresh(true)).read).toBe(false);
+        expect(source.reads).toHaveLength(3);
+        yield* setBackground(300);
+        yield* advance(0);
+        expect(source.reads).toHaveLength(3);
+        yield* advance(5 * MINUTE);
+        expect(source.reads).toHaveLength(4);
+      }),
+    ));
+
+  it("brings a snoozed item back unseen when its time comes, and drops a snoozed one its source no longer lists", () =>
+    run(
+      Effect.gen(function* () {
+        const source = fakeSource("source-control");
+        source.lists([found(1, "2026-01-01T00:00:00.000Z"), found(2, "2026-01-01T00:00:00.000Z")]);
+        const { engine, all } = yield* setup({ sources: [source.contribution], background: 0 });
+        yield* TestClock.setTime(Date.parse("2026-02-01T00:00:00.000Z"));
+        yield* engine.refresh(true);
+        const ids = (yield* all).map((item) => item.id).toSorted();
+        yield* engine.mark(ids, { _tag: "seen" });
+        const now = yield* Clock.currentTimeMillis;
+        yield* engine.mark(ids, {
+          _tag: "snooze",
+          until: new Date(now + 30 * MINUTE).toISOString(),
+        });
+        expect((yield* engine.list({ limit: 10 })).items).toEqual([]);
+        source.lists([found(1, "2026-01-01T00:00:00.000Z")]);
+        yield* advance(MINUTE);
+        yield* engine.refresh(true);
+        yield* advance(29 * MINUTE - 1);
+        expect((yield* engine.list({ limit: 10 })).items).toEqual([]);
+        yield* advance(1);
+        const back = (yield* all).map(({ number, seenAt, snoozedUntil }) => ({
+          number,
+          seenAt,
+          snoozedUntil,
+        }));
+        expect(back).toEqual([{ number: 1, seenAt: null, snoozedUntil: null }]);
+      }),
+    ));
+
+  it("brings a done item back unseen when it changes upstream, keeps a done one that left its source, and drops the rest", () =>
+    run(
+      Effect.gen(function* () {
+        const source = fakeSource("source-control");
+        source.lists([
+          found(1, "2026-01-01T00:00:00.000Z"),
+          found(2, "2026-01-01T00:00:00.000Z"),
+          found(3, "2026-01-01T00:00:00.000Z"),
+        ]);
+        const { engine, all } = yield* setup({ sources: [source.contribution], background: 0 });
+        yield* TestClock.setTime(Date.parse("2026-02-01T00:00:00.000Z"));
+        yield* engine.refresh(true);
+        const byNumber = new Map((yield* all).map((item) => [item.number, item.id]));
+        yield* engine.mark([byNumber.get(1)!, byNumber.get(2)!], { _tag: "done" });
+        source.lists([found(1, "2026-03-01T00:00:00.000Z")]);
+        yield* advance(MINUTE);
+        yield* engine.refresh(true);
+        const after = (yield* all).map(({ number, doneAt, seenAt, goneAt }) => ({
+          number,
+          done: doneAt !== null,
+          seenAt,
+          gone: goneAt !== null,
+        }));
+        expect(after.toSorted((a, b) => a.number - b.number)).toEqual([
+          { number: 1, done: false, seenAt: null, gone: false },
+          { number: 2, done: true, seenAt: null, gone: true },
+        ]);
+      }),
+    ));
+
+  it("keeps at most the cap, giving up gone items first and then the least recently updated", () =>
+    run(
+      Effect.gen(function* () {
+        const source = fakeSource("source-control");
+        source.lists([found(1, "2026-06-01T00:00:00.000Z")]);
+        const { engine, all } = yield* setup({ sources: [source.contribution], background: 0 });
+        yield* engine.refresh(true);
+        yield* engine.mark([(yield* all)[0]!.id], { _tag: "done" });
+        source.lists(
+          Array.from({ length: MAX_ITEMS }, (_, index) =>
+            found(100 + index, new Date(Date.UTC(2026, 0, 1, 0, index)).toISOString()),
+          ),
+        );
+        yield* advance(MINUTE);
+        yield* engine.refresh(true);
+        const kept = yield* all;
+        expect(kept).toHaveLength(MAX_ITEMS);
+        expect(kept.some((item) => item.number === 1)).toBe(false);
+        source.lists(
+          Array.from({ length: MAX_ITEMS + 1 }, (_, index) =>
+            found(100 + index, new Date(Date.UTC(2026, 0, 1, 0, index)).toISOString()),
+          ),
+        );
+        yield* advance(MINUTE);
+        yield* engine.refresh(true);
+        const numbers = (yield* all).map((item) => item.number);
+        expect(numbers).toHaveLength(MAX_ITEMS);
+        expect(numbers).not.toContain(100);
+      }),
+    ));
+
+  it("stores one source's items while another hangs, then reports the hung one and keeps what it had", () =>
+    run(
+      Effect.gen(function* () {
+        const hung = fakeSource("slow-host", "slow.example/donnes");
+        hung.lists([found(7, "2026-01-01T00:00:00.000Z", { repository: "donnes/fsearch" })]);
+        const quick = fakeSource("source-control");
+        const { engine, all } = yield* setup({
+          sources: [hung.contribution, quick.contribution],
+          background: 0,
+        });
+        yield* engine.refresh(true);
+        hung.answers(Effect.never);
+        quick.lists([found(1, "2026-01-02T00:00:00.000Z")]);
+        yield* advance(MINUTE);
+        const reading = yield* Effect.forkScoped(engine.refresh(true));
+        yield* advance(0);
+        expect((yield* all).map((item) => item.number).toSorted()).toEqual([1, 7]);
+        yield* advance(Engine.SOURCE_TIMEOUT_MS);
+        const { sources } = yield* Fiber.join(reading);
+        expect(sources.map(({ source, error }) => ({ source, failed: error !== null }))).toEqual([
+          { source: "slow-host", failed: true },
+          { source: "source-control", failed: false },
+        ]);
+        expect((yield* all).map((item) => item.number).toSorted()).toEqual([1, 7]);
+      }),
+    ));
+
+  it("keeps an account's items when its read fails, and says why", () =>
+    run(
+      Effect.gen(function* () {
+        const source = fakeSource("source-control");
+        source.lists([found(1, "2026-01-01T00:00:00.000Z")]);
+        const { engine, all } = yield* setup({ sources: [source.contribution], background: 0 });
+        yield* engine.refresh(true);
+        source.answers(
+          Effect.succeed([
+            { account: "github.com/donnes", error: "GitHub API rate limit exceeded." },
+          ]),
+        );
+        yield* advance(MINUTE);
+        const { sources } = yield* engine.refresh(true);
+        expect(sources.map(({ error, readAt }) => ({ error, read: readAt !== null }))).toEqual([
+          { error: "GitHub API rate limit exceeded.", read: true },
+        ]);
+        expect((yield* all).map((item) => item.number)).toEqual([1]);
+      }),
+    ));
+});

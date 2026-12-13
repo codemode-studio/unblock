@@ -83,6 +83,8 @@ export interface FakePull {
   comments: Array<FakeIssueComment>;
   /** Who merged it, once merged. */
   mergedBy?: string;
+  /** The logins asked to review it. */
+  reviewRequests?: Array<string>;
 }
 
 export interface FakeIssueComment {
@@ -455,6 +457,12 @@ const page = <A>(nodes: ReadonlyArray<A>, args: Record<string, unknown>) => {
   };
 };
 
+/** Whether an issue's body or a comment on it mentions `login`. */
+const mentions = (issue: FakeIssue, login: string) =>
+  [issue.body, ...issue.comments.map((comment) => comment.body)].some((text) =>
+    new RegExp(`@${login}\\b`, "i").test(text),
+  );
+
 /** A search term's value, without the quotes GitHub's search syntax may put around it. */
 const unquote = (value: string) => (value.startsWith('"') ? String(JSON.parse(value)) : value);
 
@@ -485,6 +493,7 @@ export const makeFakeGitHub = async () => {
   const repositories = new Map<string, FakeRepository>();
   const requests: Array<FakeRequest> = [];
   const viewers = new Map<string, string>();
+  const limited = new Set<string>();
   const merges: Array<{ number: number; method: string; by: string }> = [];
   const reviewSubmissions: Array<FakeReviewSubmission> = [];
   const reruns: Array<{ job: number; by: string }> = [];
@@ -578,7 +587,9 @@ export const makeFakeGitHub = async () => {
     viewerCanUpdate: true,
     viewerDidAuthor: pull.author === viewer,
     viewerCanUpdateBranch: false,
-    reviewRequests: connection([]),
+    reviewRequests: connection(
+      (pull.reviewRequests ?? []).map((login) => ({ requestedReviewer: user(login) })),
+    ),
     labels: connection([]),
     reactionGroups: noReactions,
     commits: connection([
@@ -696,41 +707,53 @@ export const makeFakeGitHub = async () => {
     timelineItems: connection([]),
   });
 
-  /** GitHub's issue search over one repository: states, involvement, labels and quoted words. */
+  /**
+   * GitHub's issue search over the repositories it names, each of which the
+   * viewer must see: states, involvement, labels and quoted words.
+   */
   const searchIssues = (viewer: string, terms: ReadonlyArray<string>, args: Node) => {
-    const [owner, name] = (terms.find((term) => term.startsWith("repo:")) ?? "repo:")
-      .slice(5)
-      .split("/");
-    const repository = repositoryOf(owner, name, viewer);
-    if (repository === undefined) {
-      throw new Error(
-        "The listed users and repositories cannot be searched either because the resources do not exist or you do not have permission to view them.",
-      );
-    }
+    const named = terms.filter((term) => term.startsWith("repo:"));
+    const searched = (named.length === 0 ? ["repo:"] : named).map((term) => {
+      const [owner, name] = term.slice(5).split("/");
+      const repository = repositoryOf(owner, name, viewer);
+      if (repository === undefined) {
+        throw new Error(
+          "The listed users and repositories cannot be searched either because the resources do not exist or you do not have permission to view them.",
+        );
+      }
+      return repository;
+    });
     const qualifier = (prefix: string) =>
       terms
         .filter((term) => term.startsWith(prefix))
         .map((term) => unquote(term.slice(prefix.length)));
     const words = terms.filter((term) => term.startsWith('"')).map(unquote);
-    const issues = repository.issues
-      .filter((issue) =>
+    const issues = searched
+      .flatMap((repository) => repository.issues.map((issue) => ({ repository, issue })))
+      .filter(({ issue }) =>
         terms.includes("is:open")
           ? issue.state === "OPEN"
           : terms.includes("is:closed")
             ? issue.state === "CLOSED"
             : true,
       )
-      .filter((issue) => qualifier("label:").every((label) => issue.labels.includes(label)))
-      .filter((issue) => qualifier("assignee:").every((login) => issue.assignees.includes(login)))
-      .filter((issue) => qualifier("author:").every((login) => issue.author === login))
-      .filter((issue) =>
+      .filter(({ issue }) => qualifier("label:").every((label) => issue.labels.includes(label)))
+      .filter(({ issue }) =>
+        qualifier("assignee:").every((login) => issue.assignees.includes(login)),
+      )
+      .filter(({ issue }) => qualifier("author:").every((login) => issue.author === login))
+      .filter(({ issue }) => qualifier("mentions:").every((login) => mentions(issue, login)))
+      .filter(({ issue }) =>
         words.every((word) =>
           `${issue.title}\n${issue.body}`.toLowerCase().includes(word.toLowerCase()),
         ),
       )
-      .toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt) || b.number - a.number);
+      .toSorted(
+        (a, b) =>
+          b.issue.updatedAt.localeCompare(a.issue.updatedAt) || b.issue.number - a.issue.number,
+      );
     return page(
-      issues.map((issue) => issueNode(repository, issue)),
+      issues.map(({ repository, issue }) => issueNode(repository, issue)),
       args,
     );
   };
@@ -844,10 +867,15 @@ export const makeFakeGitHub = async () => {
     const terms: ReadonlyArray<string> =
       String(args.query ?? args.q ?? "").match(/(?:[^\s"]+|"(?:\\.|[^"\\])*")+/g) ?? [];
     if (terms.includes("is:issue")) return searchIssues(viewer, terms, args);
-    const [owner, name] = (terms.find((term) => term.startsWith("repo:")) ?? "repo:")
-      .slice(5)
-      .split("/");
-    const repository = repositoryOf(owner, name, viewer);
+    const searched = terms
+      .filter((term) => term.startsWith("repo:"))
+      .flatMap((term) => {
+        const [owner, name] = term.slice(5).split("/");
+        const repository = repositoryOf(owner, name, viewer);
+        return repository === undefined ? [] : [repository];
+      });
+    const author = terms.find((term) => term.startsWith("author:"))?.slice(7);
+    const reviewer = terms.find((term) => term.startsWith("review-requested:"))?.slice(17);
     const states = terms.flatMap((term) =>
       term === "is:open"
         ? ["OPEN"]
@@ -857,13 +885,18 @@ export const makeFakeGitHub = async () => {
             ? ["MERGED"]
             : [],
     );
-    const pulls = (repository?.pulls ?? [])
-      .filter((pull) => states.length === 0 || states.includes(pull.state))
-      .toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt) || b.number - a.number)
+    const pulls = searched
+      .flatMap((repository) => repository.pulls.map((pull) => ({ repository, pull })))
+      .filter(({ pull }) => states.length === 0 || states.includes(pull.state))
+      .filter(({ pull }) => author === undefined || pull.author === author)
+      .filter(
+        ({ pull }) => reviewer === undefined || (pull.reviewRequests ?? []).includes(reviewer),
+      )
+      .toSorted(
+        (a, b) => b.pull.updatedAt.localeCompare(a.pull.updatedAt) || b.pull.number - a.pull.number,
+      )
       .slice(0, typeof first === "number" ? first : 100);
-    return connection(
-      repository === undefined ? [] : pulls.map((pull) => pullNode(repository, pull, viewer)),
-    );
+    return connection(pulls.map(({ repository, pull }) => pullNode(repository, pull, viewer)));
   };
 
   const root = (viewer: string) => ({
@@ -1193,6 +1226,10 @@ export const makeFakeGitHub = async () => {
           ...(isNode(body.variables) ? { variables: body.variables } : {}),
         });
         if (viewer === undefined) return json(response, 401, { message: "Bad credentials" });
+        if (limited.has(viewer)) {
+          response.writeHead(429, { "content-type": "application/json", "retry-after": "60" });
+          return response.end(JSON.stringify({ message: "API rate limit exceeded" }));
+        }
         const select = execute(document, isNode(body.variables) ? body.variables : {});
         const data: Node = {};
         try {
@@ -1253,6 +1290,8 @@ export const makeFakeGitHub = async () => {
     storageRequests,
     /** Makes GitHub accept `token` as `login`'s. */
     account: (login: string, token: string) => viewers.set(token, login),
+    /** Makes GitHub answer `login`'s GraphQL requests as rate limited for a minute, or again normally. */
+    rateLimit: (login: string, on: boolean) => (on ? limited.add(login) : limited.delete(login)),
     repository: (
       owner: string,
       name: string,

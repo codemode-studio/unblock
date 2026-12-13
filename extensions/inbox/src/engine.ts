@@ -1,0 +1,462 @@
+import { type ExtensionPoint, Store } from "@unblock/sdk";
+import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
+import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
+import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
+import * as Stream from "effect/Stream";
+
+import { type Item, Items, MAX_ITEMS, type SourceStatus, Sources } from "./model.ts";
+import type * as Source from "./source.ts";
+
+/** How often the inbox is read while someone follows it. */
+export const FOLLOWED_MS = 2 * 60 * 1_000;
+/** How long after the kernel starts the first read in the background waits. */
+export const FIRST_BACKGROUND_MS = 60 * 1_000;
+/** How long one source's read may take before it counts as failed. */
+export const SOURCE_TIMEOUT_MS = 60 * 1_000;
+/** A refresh within this long of the last read's start reads nothing. */
+export const REFRESH_SPACING_MS = 10 * 1_000;
+
+export type Contribution = ExtensionPoint.Contribution<Source.Descriptor, Source.Implementation>;
+
+export interface Options {
+  readonly sources: Effect.Effect<ReadonlyArray<Contribution>>;
+  /** The projects to read; a failure leaves every item as it is. */
+  readonly projects: Effect.Effect<ReadonlyArray<Source.Project>, string>;
+  /** Seconds between reads in the background; 0 reads only while followed or asked. */
+  readonly background: Effect.Effect<number>;
+  /** Fires when the background setting changes. */
+  readonly backgroundChanges: Stream.Stream<unknown>;
+  /** Succeeds once the kernel has loaded its extensions. */
+  readonly started: Effect.Effect<void>;
+}
+
+export interface Filter {
+  readonly kind?: Source.Kind | undefined;
+  readonly reason?: Source.Reason | undefined;
+  readonly state?: Source.State | undefined;
+  readonly repository?: string | undefined;
+  readonly project?: string | undefined;
+  readonly done?: boolean | undefined;
+  readonly snoozed?: boolean | undefined;
+  readonly limit: number;
+  readonly cursor?: string | undefined;
+}
+
+export type Mark =
+  | { readonly _tag: "seen" }
+  | { readonly _tag: "snooze"; readonly until: string }
+  | { readonly _tag: "done" }
+  | { readonly _tag: "reopen" };
+
+export class Unread extends Schema.TaggedError<Unread>()("InboxUnread", {
+  reason: Schema.String,
+}) {
+  override get message() {
+    return this.reason;
+  }
+}
+
+const iso = (millis: number) => new Date(millis).toISOString();
+const at = (time: string | null) => (time === null ? Number.NaN : Date.parse(time));
+
+export const idOf = (source: string, account: string, found: Source.Found) =>
+  `${source}:${account}:${found.kind === "pull_request" ? "pr" : "issue"}:${found.repository}#${found.number}`;
+
+/**
+ * An item as its source lists it now, keeping what the user marked: done and
+ * seen are undone when it changed upstream after they were marked.
+ */
+export const merged = (
+  previous: Item | undefined,
+  source: string,
+  account: string,
+  found: Source.Found,
+): Item => {
+  const updated = Date.parse(found.updatedAt);
+  const changedSince = (time: string | null) => time !== null && updated > at(time);
+  const reopened = previous !== undefined && changedSince(previous.doneAt);
+  return {
+    id: idOf(source, account, found),
+    source,
+    account,
+    kind: found.kind,
+    ref: `${found.repository.split("/").at(-1) ?? found.repository}#${found.number}`,
+    number: found.number,
+    title: found.title,
+    url: found.url,
+    project: found.project ?? null,
+    repository: found.repository,
+    state: found.state,
+    reason: found.reason,
+    updatedAt: found.updatedAt,
+    seenAt:
+      previous === undefined || reopened || changedSince(previous.seenAt) ? null : previous.seenAt,
+    snoozedUntil: previous?.snoozedUntil ?? null,
+    doneAt: reopened ? null : (previous?.doneAt ?? null),
+    goneAt: null,
+  };
+};
+
+/** Whether an item is in the listing a filter asks for. */
+const shown = (item: Item, filter: Filter) =>
+  (filter.kind === undefined || item.kind === filter.kind) &&
+  (filter.reason === undefined || item.reason === filter.reason) &&
+  (filter.state === undefined || item.state === filter.state) &&
+  (filter.repository === undefined ||
+    item.repository.toLowerCase() === filter.repository.toLowerCase()) &&
+  (filter.project === undefined || item.project === filter.project) &&
+  (filter.done === true || item.doneAt === null) &&
+  (filter.snoozed === true || item.snoozedUntil === null);
+
+const newestFirst = (a: Item, b: Item) =>
+  b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id);
+
+const cursorOf = (item: Item) => `${item.updatedAt}|${item.id}`;
+
+const after = (cursor: string | undefined) => {
+  if (cursor === undefined) return () => true;
+  const split = cursor.indexOf("|");
+  const updatedAt = cursor.slice(0, split);
+  const id = cursor.slice(split + 1);
+  return (item: Item) =>
+    item.updatedAt < updatedAt || (item.updatedAt === updatedAt && item.id > id);
+};
+
+/** An item with the user's mark applied at `now`. */
+const marked = (item: Item, mark: Mark, now: string): Item => {
+  switch (mark._tag) {
+    case "seen":
+      return { ...item, seenAt: now };
+    case "snooze":
+      return { ...item, snoozedUntil: mark.until };
+    case "done":
+      return { ...item, doneAt: now, snoozedUntil: null };
+    case "reopen":
+      return { ...item, doneAt: null, snoozedUntil: null, goneAt: null };
+  }
+};
+
+/** Which items a full store gives up first: gone ones, oldest gone first, then the least recently updated. */
+export const overCap = (items: ReadonlyArray<Item>, cap = MAX_ITEMS) =>
+  items
+    .toSorted(
+      (a, b) =>
+        (a.goneAt === null ? 1 : 0) - (b.goneAt === null ? 1 : 0) ||
+        (a.goneAt ?? "").localeCompare(b.goneAt ?? "") ||
+        a.updatedAt.localeCompare(b.updatedAt),
+    )
+    .slice(0, Math.max(0, items.length - cap));
+
+export const make = Effect.fnUntraced(function* (options: Options) {
+  const items = yield* Store.collection(Items);
+  const statuses = yield* Store.collection(Sources);
+  const lastRead = yield* Store.value("lastRead", Schema.Number);
+  const writing = yield* Semaphore.make(1);
+  const serially = Semaphore.withPermits(writing, 1);
+  const wake = yield* Queue.dropping<void>(1);
+  const snoozes = yield* Queue.dropping<void>(1);
+  let followers = 0;
+  let reading: Deferred.Deferred<ReadonlyArray<SourceStatus>, Unread> | undefined;
+  let lastStarted: number | undefined;
+
+  const put = (before: Item | undefined, next: Item) =>
+    before !== undefined && JSON.stringify(before) === JSON.stringify(next)
+      ? Effect.void
+      : items.put(next);
+
+  /** An item its source no longer lists: kept as gone while done or snoozed, otherwise removed. */
+  const closeOut = (item: Item, now: string) =>
+    item.doneAt === null && item.snoozedUntil === null
+      ? items.delete(item.id)
+      : item.goneAt === null
+        ? items.put({ ...item, goneAt: now })
+        : Effect.void;
+
+  const keepCap = Effect.gen(function* () {
+    const all = yield* items.query();
+    yield* Effect.forEach(overCap(all), (item) => items.delete(item.id), { discard: true });
+  });
+
+  const applyRead = (source: string, reads: ReadonlyArray<Source.AccountRead>) =>
+    serially(
+      Effect.gen(function* () {
+        const now = iso(yield* Clock.currentTimeMillis);
+        const held = yield* items.query({ source });
+        const known = yield* statuses.query();
+        const accounts = new Set(reads.map((read) => read.account));
+        for (const read of reads) {
+          const id = `${source}:${read.account}`;
+          const previous = known.find((each) => each.id === id);
+          if ("error" in read) {
+            yield* statuses.put({
+              id,
+              source,
+              account: read.account,
+              readAt: previous?.readAt ?? null,
+              error: read.error,
+              triedAt: now,
+            });
+            continue;
+          }
+          const listed = new Set<string>();
+          for (const found of read.items) {
+            const itemId = idOf(source, read.account, found);
+            if (listed.has(itemId)) continue;
+            listed.add(itemId);
+            const before = held.find((each) => each.id === itemId);
+            yield* put(before, merged(before, source, read.account, found));
+          }
+          for (const item of held) {
+            if (item.account === read.account && !listed.has(item.id)) yield* closeOut(item, now);
+          }
+          yield* statuses.put({
+            id,
+            source,
+            account: read.account,
+            readAt: now,
+            error: null,
+            triedAt: now,
+          });
+        }
+        for (const item of held) {
+          if (!accounts.has(item.account)) yield* closeOut(item, now);
+        }
+        for (const status of known) {
+          if (status.source === source && !accounts.has(status.account)) {
+            yield* statuses.delete(status.id);
+          }
+        }
+        yield* keepCap;
+        yield* Queue.offer(snoozes, undefined);
+      }),
+    );
+
+  const failSource = (source: string, reason: string) =>
+    serially(
+      Effect.gen(function* () {
+        const now = iso(yield* Clock.currentTimeMillis);
+        const known = (yield* statuses.query()).filter((each) => each.source === source);
+        const failed = known.length === 0 ? [{ account: "", readAt: null }] : known;
+        yield* Effect.forEach(
+          failed,
+          (status) =>
+            statuses.put({
+              id: `${source}:${status.account}`,
+              source,
+              account: status.account,
+              readAt: status.readAt,
+              error: reason,
+              triedAt: now,
+            }),
+          { discard: true },
+        );
+      }),
+    );
+
+  const readSource = (
+    contribution: Contribution,
+    projects: ReadonlyArray<Source.Project>,
+    fresh: boolean,
+  ) =>
+    contribution.implementation.read({ projects, fresh }).pipe(
+      Effect.timeoutOrElse({
+        duration: Duration.millis(SOURCE_TIMEOUT_MS),
+        orElse: () =>
+          Effect.fail(`${contribution.descriptor.title} took longer than a minute to answer.`),
+      }),
+      Effect.matchCauseEffect({
+        onSuccess: (reads) => applyRead(contribution.extensionId, reads),
+        onFailure: (cause) =>
+          failSource(
+            contribution.extensionId,
+            Option.match(Cause.findErrorOption(cause), {
+              onNone: () => `${contribution.descriptor.title} failed while it read.`,
+              onSome: (reason) => reason,
+            }),
+          ),
+      }),
+    );
+
+  const status = Effect.map(statuses.query(), (all) =>
+    all.toSorted((a, b) => a.id.localeCompare(b.id)),
+  );
+
+  /** Reads every source now, or waits for the read already going. */
+  const read = (fresh: boolean): Effect.Effect<ReadonlyArray<SourceStatus>, Unread> =>
+    Effect.gen(function* () {
+      if (reading !== undefined) return yield* Deferred.await(reading);
+      const done = yield* Deferred.make<ReadonlyArray<SourceStatus>, Unread>();
+      reading = done;
+      const now = yield* Clock.currentTimeMillis;
+      lastStarted = now;
+      yield* lastRead.set(now).pipe(Effect.ignore);
+      const outcome = yield* Effect.gen(function* () {
+        const projects = yield* options.projects;
+        const sources = yield* options.sources;
+        yield* Effect.forEach(sources, (source) => readSource(source, projects, fresh), {
+          concurrency: "unbounded",
+          discard: true,
+        });
+        return yield* status.pipe(Effect.orElseSucceed(() => []));
+      }).pipe(
+        Effect.mapError((reason) => new Unread({ reason: `The inbox was not read: ${reason}` })),
+        Effect.exit,
+      );
+      reading = undefined;
+      yield* Deferred.done(done, outcome);
+      return yield* outcome;
+    });
+
+  /** Reads now unless a read began within `REFRESH_SPACING_MS`, and returns where each source stands. */
+  const refresh = (fresh: boolean) =>
+    Effect.gen(function* () {
+      const now = yield* Clock.currentTimeMillis;
+      if (
+        reading === undefined &&
+        lastStarted !== undefined &&
+        now - lastStarted < REFRESH_SPACING_MS
+      ) {
+        return { read: false, sources: yield* status.pipe(Effect.orElseSucceed(() => [])) };
+      }
+      return { read: true, sources: yield* read(fresh) };
+    });
+
+  const list = (filter: Filter) =>
+    Effect.gen(function* () {
+      const listed = (yield* items.query())
+        .filter((item) => shown(item, filter))
+        .toSorted(newestFirst)
+        .filter(after(filter.cursor));
+      const page = listed.slice(0, filter.limit);
+      return {
+        items: page,
+        next: listed.length > filter.limit && page.length > 0 ? cursorOf(page.at(-1)!) : null,
+        sources: yield* status,
+      };
+    });
+
+  const mark = (ids: ReadonlyArray<string>, change: Mark) =>
+    serially(
+      Effect.gen(function* () {
+        const now = iso(yield* Clock.currentTimeMillis);
+        const changed: Array<Item> = [];
+        const missing: Array<string> = [];
+        for (const id of new Set(ids)) {
+          const found = yield* items.get(id);
+          if (Option.isNone(found)) {
+            missing.push(id);
+            continue;
+          }
+          const next = marked(found.value, change, now);
+          yield* put(found.value, next);
+          changed.push(next);
+        }
+        yield* Queue.offer(snoozes, undefined);
+        return { items: changed, missing };
+      }),
+    );
+
+  /** Ends every snooze that is due: the item comes back unseen, or goes when its source dropped it. */
+  const endSnoozes = serially(
+    Effect.gen(function* () {
+      const now = yield* Clock.currentTimeMillis;
+      let next: number | undefined;
+      for (const item of yield* items.query()) {
+        if (item.snoozedUntil === null) continue;
+        const until = at(item.snoozedUntil);
+        if (until > now) {
+          next = next === undefined ? until : Math.min(next, until);
+        } else if (item.goneAt !== null && item.doneAt === null) {
+          yield* items.delete(item.id);
+        } else {
+          yield* items.put({ ...item, snoozedUntil: null, seenAt: null });
+        }
+      }
+      return next === undefined ? undefined : next - now;
+    }),
+  );
+
+  const snoozeTimer = Effect.gen(function* () {
+    while (true) {
+      const wait = yield* endSnoozes.pipe(
+        Effect.tapCause((cause) => Effect.logWarning("The inbox could not end a snooze.", cause)),
+        Effect.orElseSucceed(() => undefined),
+      );
+      yield* wait === undefined
+        ? Queue.take(snoozes)
+        : Effect.raceFirst(Effect.sleep(Duration.millis(wait)), Queue.take(snoozes));
+    }
+  });
+
+  const poller = Effect.gen(function* () {
+    yield* options.started;
+    const startedAt = yield* Clock.currentTimeMillis;
+    while (true) {
+      const seconds = yield* options.background;
+      const followed = followers > 0;
+      if (!followed && seconds === 0) {
+        yield* Queue.take(wake);
+        continue;
+      }
+      const last = Option.getOrUndefined(
+        yield* lastRead.get.pipe(Effect.orElseSucceed(Option.none)),
+      );
+      const due = followed
+        ? (last ?? Number.NEGATIVE_INFINITY) + FOLLOWED_MS
+        : Math.max(
+            (last ?? Number.NEGATIVE_INFINITY) + seconds * 1_000,
+            startedAt + FIRST_BACKGROUND_MS,
+          );
+      const now = yield* Clock.currentTimeMillis;
+      if (now >= due) {
+        yield* read(false).pipe(
+          Effect.catchTag("InboxUnread", (unread) => Effect.logWarning(unread.reason)),
+        );
+        continue;
+      }
+      yield* Effect.raceFirst(Effect.sleep(Duration.millis(due - now)), Queue.take(wake));
+    }
+  });
+
+  const nudge = Queue.offer(wake, undefined);
+
+  /** Starts the background reads and the snooze timer in the caller's scope. */
+  const start = Effect.gen(function* () {
+    yield* Effect.forkScoped(snoozeTimer);
+    yield* Effect.forkScoped(poller);
+    yield* options.backgroundChanges.pipe(
+      Stream.runForEach(() => nudge),
+      Effect.forkScoped,
+    );
+  });
+
+  /** `stream`, counting its subscriber as someone following the inbox while it runs. */
+  const followed = <A, E, R>(stream: Stream.Stream<A, E, R>) =>
+    Stream.unwrap(
+      Effect.sync(() => {
+        followers++;
+      }).pipe(
+        Effect.andThen(nudge),
+        Effect.as(
+          stream.pipe(
+            Stream.ensuring(
+              Effect.suspend(() => {
+                followers--;
+                return nudge;
+              }),
+            ),
+          ),
+        ),
+      ),
+    );
+
+  return { start, list, read, refresh, mark, status, followed, items };
+});
+
+export type Engine = Effect.Success<ReturnType<typeof make>>;
