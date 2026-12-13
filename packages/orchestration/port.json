@@ -4076,7 +4076,7 @@
       "upstream": "apps/server/src/vcs/GitVcsDriverCore.test.ts",
       "local": "src/vcs/GitVcsDriverCore.test.ts",
       "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282",
-      "patch": "Remove only the record of the app's own missing worktree, never prune every missing worktree of the user's repository. The background-lane case waits for the six commands that may start instead of assuming they all start within one TestClock step, which real I/O before each spawn makes slower on macOS."
+      "patch": "Remove only the record of the app's own missing worktree, never prune every missing worktree of the user's repository: upstream's prune case is dropped, and packages/orchestration/test/git-vcs-driver.test.ts proves ours on every check. The background-lane case waits for the six commands that may start instead of assuming they all start within one TestClock step, which real I/O before each spawn makes slower on macOS."
     },
     {
       "upstream": "apps/server/src/vcs/GitVcsDriverCore.ts",
