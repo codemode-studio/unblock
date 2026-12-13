@@ -23,9 +23,11 @@ const Timeout = Schema.optional(
 
 const Listed = Schema.Struct({
   name: Servers.ServerName,
-  command: Schema.String,
+  command: Schema.optional(Schema.String),
   args: Schema.Array(Schema.String),
   env: Servers.Server.fields.env,
+  url: Schema.optional(Schema.String),
+  headers: Servers.Server.fields.headers,
   readOnlyTools: Servers.Server.fields.readOnlyTools,
   enabled: Schema.Boolean,
   projects: Schema.Record(Schema.String, Schema.Boolean),
@@ -49,7 +51,7 @@ const List = Command.make("mcp-servers.list", {
 const Save = Command.make("mcp-servers.set", {
   title: "Add or change an MCP server",
   description:
-    'Saves a stdio MCP server for the threads you offer it to. Each variable is { "value" } or { "secret" }; { "secret": "stored" } keeps the saved one. readOnlyTools run below auto; enabled offers it to every thread.',
+    'Saves an MCP server for the threads you offer it to: a program (command, args, env) or an HTTP server (url, headers). Each variable is { "value" } or { "secret" }, each header a string or { "secret" }; { "secret": "stored" } keeps the saved one. readOnlyTools run below auto; enabled offers it to every thread.',
   input: Servers.ServerInput,
   output: Listed,
   access: "admin",
@@ -242,7 +244,36 @@ export default Extension.make({
       ...(offered === undefined ? {} : { offered }),
     });
 
-    /** The servers offered to a thread, as their processes would be started there. */
+    /** How a thread reaches `server`: its process, or its URL with its headers and nothing about the thread. */
+    const specOf = (
+      server: Servers.Server,
+      threadId: string,
+      threadFolder: string,
+    ): Effect.Effect<Runtime.Spec, Command.Failure> => {
+      const url = server.url;
+      return url === undefined
+        ? Effect.map(store.environment(server), ({ env, secrets }) => ({
+            server: server.name,
+            threadId,
+            secrets,
+            transport: {
+              kind: "program",
+              command: server.command ?? "",
+              args: server.args,
+              env,
+              folder: folderOf(server.name),
+              threadFolder,
+            },
+          }))
+        : Effect.map(store.headers(server), ({ headers, secrets }) => ({
+            server: server.name,
+            threadId,
+            secrets,
+            transport: { kind: "http", url, headers },
+          }));
+    };
+
+    /** The servers offered to a thread, as each would be reached there. */
     const specsFor = (threadId: string, only: string | undefined) =>
       Effect.gen(function* () {
         const found = yield* workspace(threadId);
@@ -257,16 +288,7 @@ export default Extension.make({
         }
         return offered.map((server) => ({
           server,
-          spec: Effect.map(store.environment(server), ({ env, secrets }): Runtime.Spec => ({
-            server: server.name,
-            threadId,
-            command: server.command,
-            args: server.args,
-            env,
-            secrets,
-            folder: folderOf(server.name),
-            threadFolder: found.folder,
-          })),
+          spec: specOf(server, threadId, found.folder),
         }));
       });
 

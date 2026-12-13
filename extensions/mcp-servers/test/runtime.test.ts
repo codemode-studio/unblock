@@ -48,12 +48,15 @@ const exited = (state: string) => logged(state, "exit");
 const specOf = (server: string, state: string): Runtime.Spec => ({
   server,
   threadId: "thread-monodrive",
-  command: process.execPath,
-  args: [SERVER, state],
-  env: {},
   secrets: [],
-  folder: state,
-  threadFolder: state,
+  transport: {
+    kind: "program",
+    command: process.execPath,
+    args: [SERVER, state],
+    env: {},
+    folder: state,
+    threadFolder: state,
+  },
 });
 
 describe("the servers' runtime", () => {

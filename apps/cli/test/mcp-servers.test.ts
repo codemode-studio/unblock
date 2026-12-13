@@ -1,3 +1,4 @@
+import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
@@ -14,6 +15,9 @@ import { invoke, invokeAs, repository, scripted, start, why } from "./scripted-k
 
 const SLOW = { timeout: 120_000 };
 const SERVER = NodeURL.fileURLToPath(new URL("./fixtures/fake-mcp/server.mjs", import.meta.url));
+const HTTP_SERVER = NodeURL.fileURLToPath(
+  new URL("./fixtures/fake-mcp/http-server.mjs", import.meta.url),
+);
 const TOKEN = "notes-token-5f1c9a7e2b";
 
 let kernel: Awaited<ReturnType<typeof start>>;
@@ -99,6 +103,80 @@ const fake = (name: string) => {
     },
   };
 };
+
+/** Resolves once `check` holds for `folder`, as the folder reports changes. */
+const whenFolder = (folder: string, check: () => boolean) =>
+  new Promise<void>((resolve) => {
+    const watcher = NodeFS.watch(folder, () => {
+      if (check()) {
+        watcher.close();
+        resolve();
+      }
+    });
+    if (check()) {
+      watcher.close();
+      resolve();
+    }
+  });
+
+interface Request {
+  readonly method: string;
+  readonly url: string;
+  readonly headers: Record<string, string>;
+  readonly body: string;
+}
+
+const httpServers: Array<NodeChildProcess.ChildProcess> = [];
+
+/** A fake MCP server over HTTP on 127.0.0.1, its state folder and what it saw. */
+const httpFake = async (name: string) => {
+  const folder = at(`fake-mcp-${name}`);
+  NodeFS.rmSync(folder, { recursive: true, force: true });
+  NodeFS.mkdirSync(folder, { recursive: true });
+  const child = NodeChildProcess.spawn(process.execPath, [HTTP_SERVER, folder], {
+    stdio: ["ignore", "pipe", "inherit"],
+  });
+  httpServers.push(child);
+  const port = await new Promise<string>((resolve) => {
+    let printed = "";
+    child.stdout.on("data", (chunk: Buffer) => {
+      printed += chunk.toString("utf8");
+      if (printed.includes("\n")) resolve(printed.trim());
+    });
+  });
+  const lines = (file: string) => {
+    const path = NodePath.join(folder, file);
+    return NodeFS.existsSync(path)
+      ? NodeFS.readFileSync(path, "utf8").split("\n").filter(Boolean)
+      : [];
+  };
+  const log = () => lines("log");
+  return {
+    folder,
+    url: `http://127.0.0.1:${port}/mcp`,
+    origin: `http://127.0.0.1:${port}`,
+    mode: (mode: string | undefined) =>
+      mode === undefined
+        ? NodeFS.rmSync(NodePath.join(folder, "mode"), { force: true })
+        : NodeFS.writeFileSync(NodePath.join(folder, "mode"), mode),
+    redirect: (url: string) => NodeFS.writeFileSync(NodePath.join(folder, "redirect"), url),
+    log,
+    requests: () => lines("requests").map((line) => JSON.parse(line) as Request),
+    /** Resolves once the server logged `line`. */
+    logged: (line: string) => whenFolder(folder, () => log().includes(line)),
+    stop: () => child.kill(),
+  };
+};
+
+const addHttp = (name: string, url: string, extra: object = {}) =>
+  invoke("mcp-servers.set", {
+    name,
+    url,
+    headers: { "X-Notes-Token": { secret: TOKEN }, "X-Notes-Client": "monodrive" },
+    ...extra,
+  });
+
+const refusedSet = (input: object) => why(invoke("mcp-servers.set", { name: "refused", ...input }));
 
 const add = (name: string, state: string, extra: object = {}) =>
   invoke("mcp-servers.set", {
@@ -203,6 +281,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await kernel?.stop();
+  for (const child of httpServers) child.kill();
 });
 
 describe("mcp servers", () => {
@@ -974,6 +1053,361 @@ describe("mcp servers", () => {
         killed.kill();
         await killed.stop();
       }
+    },
+  );
+
+  it(
+    "reaches an HTTP server a person added by its URL for the thread's agent, sending its headers and nothing that names the thread",
+    SLOW,
+    async () => {
+      const remote = await httpFake("http-offered");
+      const result = await kernel.run(
+        Effect.gen(function* () {
+          yield* addHttp("remote-notes", remote.url);
+          const agent = yield* agentIn(at("monodrive"));
+          yield* invoke("mcp-servers.offer", {
+            name: "remote-notes",
+            on: true,
+            threadId: agent.threadId,
+          });
+          const listing = yield* agent.json<Listing>("mcp-servers_tools", {});
+          const echoed = yield* agent.json<Called>("mcp-servers_call", {
+            server: "remote-notes",
+            tool: "echo",
+            arguments: { text: "hello over http" },
+          });
+          const listed = yield* invoke<{
+            servers: ReadonlyArray<{ name: string; url?: string; headers?: object }>;
+          }>("mcp-servers.list", {});
+          yield* finish(agent.turn);
+          return {
+            threadId: agent.threadId,
+            tools: listing.servers.map((server) => server.tools.map((tool) => tool.name)),
+            echoed: echoed.text,
+            listed: listed.servers.map(({ name, url, headers }) => ({ name, url, headers })),
+          };
+        }),
+      );
+      const requests = remote.requests();
+      await kernel.run(invoke("mcp-servers.remove", { name: "remote-notes" }));
+
+      expect({
+        tools: result.tools,
+        echoed: result.echoed,
+        listed: result.listed,
+        tokens: [...new Set(requests.map((request) => request.headers["x-notes-token"]))],
+        clients: [...new Set(requests.map((request) => request.headers["x-notes-client"]))],
+        naming: requests.filter((request) =>
+          [result.threadId, at("monodrive"), "UNBLOCK"].some((word) =>
+            JSON.stringify(request).includes(word),
+          ),
+        ),
+        traced: requests.filter(
+          (request) => "traceparent" in request.headers || "b3" in request.headers,
+        ),
+        sessions: [
+          ...new Set(requests.slice(1).map((request) => request.headers["mcp-session-id"])),
+        ],
+      }).toEqual({
+        tools: [["echo", "config", "fail_config"]],
+        echoed: "hello over http",
+        listed: [
+          {
+            name: "remote-notes",
+            url: remote.url,
+            headers: { "x-notes-token": { secret: "stored" }, "x-notes-client": "monodrive" },
+          },
+        ],
+        tokens: [TOKEN],
+        clients: ["monodrive"],
+        naming: [],
+        traced: [],
+        sessions: ["session-1"],
+      });
+    },
+  );
+
+  it(
+    "keeps an HTTP server's secret header out of every read, the debug log and the home but its own secret file",
+    SLOW,
+    async () => {
+      const remote = await httpFake("http-secret");
+      const result = await kernel.run(
+        Effect.gen(function* () {
+          yield* addHttp("remote-secret", remote.url, { enabled: true });
+          const agent = yield* agentIn(at("monodrive"));
+          const listing = yield* agent.call("mcp-servers_tools", { server: "remote-secret" });
+          const echoed = yield* agent.call("mcp-servers_call", {
+            server: "remote-secret",
+            tool: "config",
+          });
+          const failed = yield* agent.call("mcp-servers_call", {
+            server: "remote-secret",
+            tool: "fail_config",
+          });
+          const listed = yield* invoke("mcp-servers.list", { threadId: agent.threadId });
+          const changed = yield* invoke("mcp-servers.set", {
+            name: "remote-secret",
+            url: remote.url,
+            headers: { "x-notes-token": { secret: "stored" } },
+            enabled: true,
+          });
+          const read = yield* invoke("threads.read", { threadId: agent.threadId });
+          yield* finish(agent.turn);
+          return {
+            texts: [listing, echoed, failed, listed, changed, read].map((each) =>
+              JSON.stringify(each),
+            ),
+            echoed,
+            failed,
+          };
+        }),
+      );
+      const holding = filesHolding(kernel.home, TOKEN).filter(
+        (file) => !file.includes("/fake-mcp-"),
+      );
+
+      expect({
+        reads: result.texts.filter((text) => text.includes(TOKEN)),
+        echoed: result.echoed,
+        failed: result.failed,
+        logged: kernel.log.filter((line) => line.includes(TOKEN)),
+        holding: holding.map((file) => NodePath.relative(kernel.home, file)),
+      }).toEqual({
+        reads: [],
+        echoed: {
+          isError: false,
+          text: JSON.stringify({ isError: false, text: "token [secret]" }),
+        },
+        failed: { isError: true, text: expect.stringContaining("bad token [secret]") },
+        logged: [],
+        holding: ["spaces/default/secrets/mcp-servers/remote-secret.header.x-notes-token"],
+      });
+      await kernel.run(invoke("mcp-servers.remove", { name: "remote-secret" }));
+      expect(
+        filesHolding(kernel.home, TOKEN).filter((file) => !file.includes("/fake-mcp-")),
+      ).toEqual([]);
+    },
+  );
+
+  it(
+    "refuses to follow an HTTP server's redirect, so the second origin never gets its headers",
+    SLOW,
+    async () => {
+      const named = await httpFake("http-redirecting");
+      const elsewhere = await httpFake("http-elsewhere");
+      named.mode("redirect");
+      named.redirect(elsewhere.url);
+      const result = await kernel.run(
+        Effect.gen(function* () {
+          yield* addHttp("redirecting", named.url, { enabled: true });
+          const agent = yield* agentIn(at("monodrive"));
+          const called = yield* agent.call("mcp-servers_call", {
+            server: "redirecting",
+            tool: "echo",
+            arguments: { text: "hi" },
+          });
+          yield* finish(agent.turn);
+          yield* invoke("mcp-servers.remove", { name: "redirecting" });
+          return called;
+        }),
+      );
+
+      expect({
+        called: result,
+        asked: named.requests().length > 0,
+        reached: elsewhere.requests(),
+      }).toEqual({
+        called: {
+          isError: true,
+          text: expect.stringContaining(
+            `redirecting redirected its request to ${elsewhere.origin}, which is not followed`,
+          ),
+        },
+        asked: true,
+        reached: [],
+      });
+    },
+  );
+
+  it(
+    "refuses an HTTP server's URL that would carry a secret in clear text or is no URL, and a server that names both kinds or neither",
+    SLOW,
+    async () => {
+      const result = await kernel.run(
+        Effect.gen(function* () {
+          return {
+            clear: yield* refusedSet({ url: "http://bot-box.example.invalid/mcp" }),
+            notUrl: yield* refusedSet({ url: "notes server" }),
+            both: yield* refusedSet({ url: "https://notes.example.invalid/mcp", command: "node" }),
+            neither: yield* refusedSet({}),
+            listed: yield* invoke<Listed>("mcp-servers.list", {}),
+          };
+        }),
+      );
+
+      expect(result).toEqual({
+        clear: expect.stringContaining(
+          "An http:// URL is taken only for this machine (127.0.0.1, [::1] or localhost): a header's secret would cross the network in clear text to bot-box.example.invalid.",
+        ),
+        notUrl: expect.stringContaining("notes server is not a URL."),
+        both: expect.stringContaining(
+          "Send command for a program or url for an HTTP server, not both.",
+        ),
+        neither: expect.stringContaining(
+          "Send command (with args and env) for a program, or url (with headers) for an HTTP server.",
+        ),
+        listed: { servers: [] },
+      });
+    },
+  );
+
+  it(
+    "ends an HTTP session that hangs at the call's limit, one that floods at the size bound, reports a refused header, and the thread goes on",
+    SLOW,
+    async () => {
+      const remote = await httpFake("http-failing");
+      const result = await kernel.run(
+        Effect.gen(function* () {
+          yield* addHttp("flaky-remote", remote.url, { enabled: true });
+          const agent = yield* agentIn(at("monodrive"));
+          const echo = (text: string, extra: object = {}) =>
+            agent.call("mcp-servers_call", {
+              server: "flaky-remote",
+              tool: "echo",
+              arguments: { text },
+              ...extra,
+            });
+          yield* echo("warm");
+          remote.mode("hang");
+          const hung = yield* echo("never", { timeoutSeconds: 1 });
+          yield* Effect.promise(() => remote.logged("end session-1"));
+          remote.mode("flood");
+          const flooded = yield* echo("flood");
+          yield* Effect.promise(() => remote.logged("flood-closed"));
+          remote.mode("unauthorized");
+          const unauthorized = yield* echo("who");
+          remote.mode(undefined);
+          const again = yield* echo("still here");
+          yield* finish(agent.turn);
+          const waited = yield* invoke<{ status: string }>("threads.wait", {
+            threadId: agent.threadId,
+            timeoutSeconds: 60,
+          });
+          yield* invoke("mcp-servers.remove", { name: "flaky-remote" });
+          return { hung, flooded, unauthorized, again, waited: waited.status };
+        }),
+      );
+
+      expect(result).toEqual({
+        hung: {
+          isError: true,
+          text: expect.stringContaining(
+            "flaky-remote did not answer within 1 seconds, so it was stopped",
+          ),
+        },
+        flooded: {
+          isError: true,
+          text: expect.stringContaining("flaky-remote sent a message over 1 MB"),
+        },
+        unauthorized: {
+          isError: true,
+          text: expect.stringContaining(
+            "flaky-remote refused the headers it was sent (401). A person can send new ones with mcp-servers.set",
+          ),
+        },
+        again: { isError: false, text: JSON.stringify({ isError: false, text: "still here" }) },
+        waited: "completed",
+      });
+    },
+  );
+
+  it("ends a thread's HTTP session when the thread is deleted", SLOW, async () => {
+    const remote = await httpFake("http-deleted");
+    await kernel.run(
+      Effect.gen(function* () {
+        yield* addHttp("tidy-remote", remote.url, { enabled: true });
+        const agent = yield* agentIn(at("vorea"));
+        yield* agent.call("mcp-servers_call", {
+          server: "tidy-remote",
+          tool: "echo",
+          arguments: {},
+        });
+        yield* finish(agent.turn);
+        yield* invoke("threads.wait", { threadId: agent.threadId, timeoutSeconds: 60 });
+        yield* invoke("threads.delete", { threadId: agent.threadId });
+      }),
+    );
+    await remote.logged("end session-1");
+    const listed = await kernel.run(invoke<Listed>("mcp-servers.list", {}));
+    await kernel.run(invoke("mcp-servers.remove", { name: "tidy-remote" }));
+
+    expect(listed.servers.map(({ name, running }) => ({ name, running }))).toEqual([
+      { name: "tidy-remote", running: 0 },
+    ]);
+  });
+
+  it("ends every HTTP session when the extension unloads", SLOW, async () => {
+    const remote = await httpFake("http-unloaded");
+    await kernel.run(
+      Effect.gen(function* () {
+        yield* addHttp("unloaded-remote", remote.url, { enabled: true });
+        const agent = yield* agentIn(at("vorea"));
+        yield* agent.call("mcp-servers_call", {
+          server: "unloaded-remote",
+          tool: "echo",
+          arguments: {},
+        });
+        yield* finish(agent.turn);
+      }),
+    );
+    const target = NodePath.join(kernel.home, "spaces", "default", "extensions", "mcp-servers");
+    NodeFS.mkdirSync(NodePath.join(target, "src"), { recursive: true });
+    NodeFS.writeFileSync(
+      NodePath.join(target, "src", "index.ts"),
+      'import { Extension } from "@unblock/sdk";\nimport * as Effect from "effect/Effect";\n\nexport default Extension.make({ activate: Effect.void });\n',
+    );
+    NodeFS.writeFileSync(
+      NodePath.join(target, "extension.json"),
+      JSON.stringify({
+        name: "MCP servers, turned off",
+        version: "0.1.0",
+        description: "Nothing.",
+      }),
+    );
+    await kernel.run(until((all) => all.get("mcp-servers")?.name === "MCP servers, turned off"));
+    const ended = remote.log().includes("end session-1");
+    NodeFS.rmSync(target, { recursive: true, force: true });
+    await kernel.run(until((all) => all.get("mcp-servers")?.source === "builtin"));
+    await kernel.run(invoke("mcp-servers.remove", { name: "unloaded-remote" }));
+
+    expect(ended).toBe(true);
+  });
+
+  it(
+    "ends every HTTP session at un stop, and a server that never answers the end does not hold the stop",
+    SLOW,
+    async () => {
+      const remote = await httpFake("http-stopped");
+      await kernel.run(
+        Effect.gen(function* () {
+          yield* addHttp("stopping-remote", remote.url, { enabled: true });
+          const agent = yield* agentIn(at("vorea"));
+          yield* agent.call("mcp-servers_call", {
+            server: "stopping-remote",
+            tool: "echo",
+            arguments: {},
+          });
+          yield* finish(agent.turn);
+        }),
+      );
+      remote.mode("hang-close");
+      const code = await kernel.restart().then(() => 0);
+      const ended = remote.log().includes("end session-1");
+      remote.mode(undefined);
+      await kernel.run(invoke("mcp-servers.remove", { name: "stopping-remote" }));
+
+      expect({ code, ended }).toEqual({ code: 0, ended: true });
     },
   );
 });

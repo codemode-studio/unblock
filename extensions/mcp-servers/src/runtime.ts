@@ -17,7 +17,10 @@ import * as Scope from "effect/Scope";
 
 import { scrub } from "./servers.ts";
 
-/** Server processes running at once across the kernel; past it the least recently used idle one stops. */
+/**
+ * Server processes and HTTP sessions open at once across the kernel; past it the least recently
+ * used idle one stops.
+ */
 export const RUNNING_MOST = 16;
 /** A process nobody called for this long stops. */
 export const IDLE = Duration.minutes(10);
@@ -33,19 +36,51 @@ export const THREAD_FOLDER = "UNBLOCK_THREAD_FOLDER";
 
 const fail = (reason: string) => new Command.Failure({ reason });
 
-export interface Spec {
-  readonly server: string;
-  readonly threadId: string;
+export interface Program {
+  readonly kind: "program";
   readonly command: string;
   readonly args: ReadonlyArray<string>;
   readonly env: Readonly<Record<string, string>>;
-  /** The values of the server's secret variables, replaced in all it says. */
-  readonly secrets: ReadonlyArray<string>;
   /** The server's own folder, which it starts in. */
   readonly folder: string;
   /** The folder the thread works in, given to the server only as `THREAD_FOLDER`. */
   readonly threadFolder: string;
 }
+
+export interface Remote {
+  readonly kind: "http";
+  readonly url: string;
+  readonly headers: Readonly<Record<string, string>>;
+}
+
+export interface Spec {
+  readonly server: string;
+  readonly threadId: string;
+  readonly transport: Program | Remote;
+  /** The values of the server's secrets, replaced in all it says. */
+  readonly secrets: ReadonlyArray<string>;
+}
+
+/** Where a server redirected a request, which is never followed. */
+export class Redirected {
+  readonly origin: string;
+  constructor(origin: string) {
+    this.origin = origin;
+  }
+}
+
+const redirectedTo = (cause: unknown): string | undefined => {
+  for (let current = cause, depth = 0; current !== undefined && depth < 4; depth += 1) {
+    if (current instanceof Redirected) return current.origin;
+    current =
+      typeof current === "object" && current !== null && "reason" in current
+        ? current.reason
+        : typeof current === "object" && current !== null && "cause" in current
+          ? current.cause
+          : undefined;
+  }
+  return undefined;
+};
 
 /** The user's environment without the kernel's own variables, a thread's credential among them. */
 const inherited = (env: NodeJS.ProcessEnv) =>
@@ -78,12 +113,21 @@ const why = (server: string, error: McpClientError.McpClientError) => {
   if (reason._tag === "TransportError" && reason.description === "Cannot spawn MCP server") {
     return `${server} could not start: ${cut(causeOf(reason.cause), 300)}. A person can fix its command with mcp-servers.set.`;
   }
+  const redirected = reason._tag === "TransportError" ? redirectedTo(reason.cause) : undefined;
+  if (redirected !== undefined) {
+    return `${server} redirected its request to ${redirected}, which is not followed, so its headers go only where a person named. A person can set its url to where it answers with mcp-servers.set.`;
+  }
+  if (reason._tag === "HttpError" && (reason.status === 401 || reason.status === 403)) {
+    return `${server} refused the headers it was sent (${reason.status}). A person can send new ones with mcp-servers.set; signing in with OAuth is not supported yet.`;
+  }
   switch (reason._tag) {
     case "LimitError":
       return `${server} sent a message over ${MESSAGE_MOST / 1024 / 1024} MB, so it was stopped.`;
     case "TransportError":
     case "ClosedError":
       return `${server} stopped answering: ${cut(reason.message, 300)}. The next call starts it again.`;
+    case "HttpError":
+      return `${server} answered with HTTP status ${reason.status}: ${cut(reason.message, 2000)}`;
     default:
       return `${server} failed: ${cut(reason.message, 2000)}`;
   }
@@ -175,25 +219,42 @@ export const make = Effect.gen(function* () {
       : stop(idle[0]);
   });
 
+  const transportOf = (spec: Spec) => {
+    const transport = spec.transport;
+    if (transport.kind === "http") {
+      return Effect.flatMap(
+        Effect.promise(() => import("./http.ts")),
+        (http) => http.transport(transport, MESSAGE_MOST),
+      );
+    }
+    return McpClient.stdio({
+      command: ChildProcess.make(transport.command, [...transport.args], {
+        cwd: transport.folder,
+        env: {
+          ...inherited(process.env),
+          ...transport.env,
+          [THREAD_FOLDER]: transport.threadFolder,
+        },
+        extendEnv: false,
+      }),
+      protocol: McpProtocol.v2025_06_18,
+      maxMessageBytes: MESSAGE_MOST,
+    }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
+  };
+
   const launch = (spec: Spec) =>
     Effect.gen(function* () {
-      yield* Effect.try({
-        try: () => NodeFS.mkdirSync(spec.folder, { recursive: true, mode: 0o700 }),
-        catch: (cause) => fail(`${spec.server} could not start: ${causeOf(cause)}.`),
-      });
+      const transport = spec.transport;
+      if (transport.kind === "program") {
+        yield* Effect.try({
+          try: () => NodeFS.mkdirSync(transport.folder, { recursive: true, mode: 0o700 }),
+          catch: (cause) => fail(`${spec.server} could not start: ${causeOf(cause)}.`),
+        });
+      }
       const scope = yield* Scope.make();
       return yield* Effect.gen(function* () {
-        const transport = yield* McpClient.stdio({
-          command: ChildProcess.make(spec.command, [...spec.args], {
-            cwd: spec.folder,
-            env: { ...inherited(process.env), ...spec.env, [THREAD_FOLDER]: spec.threadFolder },
-            extendEnv: false,
-          }),
-          protocol: McpProtocol.v2025_06_18,
-          maxMessageBytes: MESSAGE_MOST,
-        });
         const client = yield* McpClient.make({ name: "unblock", version: "0.1.0" }).pipe(
-          Effect.provideService(McpClient.Transport, transport),
+          Effect.provideService(McpClient.Transport, yield* transportOf(spec)),
         );
         const tools = yield* client.listTools({ limits: { maxItems: TOOLS_MOST } });
         return {
@@ -207,7 +268,6 @@ export const make = Effect.gen(function* () {
         } satisfies Running;
       }).pipe(
         Scope.provide(scope),
-        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         Effect.mapError((error) => fail(scrub(why(spec.server, error), spec.secrets))),
         Effect.onExit((exit) => (Exit.isSuccess(exit) ? Effect.void : Scope.close(scope, exit))),
       );
