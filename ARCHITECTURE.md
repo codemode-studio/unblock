@@ -1731,7 +1731,11 @@ from the first:
   group's active threads in Pinned, a grouped thread never moves to Working,
   and a group's rows list together in their own order, before every
   ungrouped row in Active, Working and Snoozed and at their first member's
-  place in Pinned and Settled. A view draws a group's heading above its first
+  place in Pinned and Settled, ties going by thread id as upstream's sorters
+  break them. A row's `orderKey` depends on stored data alone, so a restart
+  gives the same keys: where upstream's client remembers when a group's first
+  thread returned before the group formed, the kernel places the group as a
+  client that never saw that return does. A view draws a group's heading above its first
   row and counts the rows that follow with its id. Which groups are collapsed
   stays the view's, as upstream keeps it in the client's local storage, and
   so do upstream's hidden tags (`hideTaggedThreads`), a client setting.

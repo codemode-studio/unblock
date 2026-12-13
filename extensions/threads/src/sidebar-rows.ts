@@ -35,8 +35,10 @@ import {
   threadWokeAt,
 } from "@unblock/orchestration-client-runtime/state/threadSettled";
 import {
+  type ActiveOrder,
   activeOrderKeyAt,
   activeSortKeys,
+  groupMemberKeys,
   resolveSettledThreadTimestamp,
   toSortableTimestamp,
 } from "@unblock/orchestration-client-runtime/state/threadSort";
@@ -190,28 +192,70 @@ const sentAt = (thread: EnvironmentThreadShell) =>
     ) ?? 0,
   );
 
+const createdMs = (thread: EnvironmentThreadShell) => toSortableTimestamp(thread.createdAt) ?? 0;
+
+/**
+ * As upstream's sortPinnedThreadsByOrderKey: keyed pins by key, then the rest newest first, a
+ * group's keyless members oldest first at its oldest member's place; ties by thread id.
+ */
+const pinnedKeys = (
+  pinned: ReadonlyArray<EnvironmentThreadShell>,
+): ReadonlyMap<EnvironmentThreadShell, string> => {
+  const memberKeys = groupMemberKeys(pinned, pinned, (thread) => thread.pinOrderKey ?? null);
+  const keyOf = (thread: EnvironmentThreadShell) =>
+    memberKeys.has(thread) ? memberKeys.get(thread)! : (thread.pinOrderKey ?? null);
+  const groupPlaces = new Map<string, number>();
+  for (const thread of pinned) {
+    if (thread.group && keyOf(thread) === null) {
+      const place = groupPlaces.get(thread.group.id) ?? Infinity;
+      groupPlaces.set(thread.group.id, Math.min(place, createdMs(thread)));
+    }
+  }
+  return new Map(
+    pinned.map((thread) => {
+      const key = keyOf(thread);
+      if (key !== null) return [thread, `${key} ${thread.id}`];
+      const place = thread.group ? groupPlaces.get(thread.group.id)! : createdMs(thread);
+      const created = String(Math.max(createdMs(thread), 0)).padStart(16, "0");
+      return [
+        thread,
+        `${AFTER_EVERY_PIN_KEY}${activeOrderKeyAt(place)} ${thread.group?.id ?? ""} ${created} ${thread.id}`,
+      ];
+    }),
+  );
+};
+
 const keyOf = (
   section: Section,
   thread: EnvironmentThreadShell,
-  activeKeys: ReadonlyMap<EnvironmentThreadShell, string>,
+  sectionKeys: ReadonlyMap<EnvironmentThreadShell, string>,
 ) => {
   switch (section) {
     case "pinned":
-      return (
-        thread.pinOrderKey ??
-        `${AFTER_EVERY_PIN_KEY}${activeOrderKeyAt(toSortableTimestamp(thread.createdAt) ?? 0)}`
-      );
     case "active":
-      return activeKeys.get(thread) ?? "";
+      return sectionKeys.get(thread) ?? "";
     case "working":
       return activeOrderKeyAt(sentAt(thread));
     case "snoozed":
       return thread.snoozedUntil ?? "";
     case "settled":
-      return activeOrderKeyAt(
+      return `${activeOrderKeyAt(
         toSortableTimestamp(resolveSettledThreadTimestamp(thread) ?? "") ?? 0,
-      );
+      )} ${thread.id}`;
   }
+};
+
+const runTimes = (thread: EnvironmentThreadShell) =>
+  [thread.latestRun?.requestedAt, thread.latestRun?.completedAt].map(
+    (at) => toSortableTimestamp(at ?? undefined) ?? 0,
+  );
+
+const storedActiveOrder: ActiveOrder<EnvironmentThreadShell> = {
+  ...inboxActiveOrder<EnvironmentThreadShell>(),
+  originAt: (thread, formedAt) => {
+    const run = runTimes(thread);
+    return run.some((at) => at > formedAt) ? formedAt : Math.max(...run);
+  },
 };
 
 interface Placed {
@@ -354,15 +398,16 @@ export const rows = (
   const placed = withPinnedGroups(
     threads.map((thread) => ({ thread, section: sectionOf(thread, now) })),
   );
-  const activeKeys = activeSortKeys(
-    placed.filter((entry) => entry.section === "active").map((entry) => entry.thread),
-    inboxActiveOrder(),
-    threads,
-  );
+  const inSection = (wanted: Section) =>
+    placed.filter((entry) => entry.section === wanted).map((entry) => entry.thread);
+  const sectionKeys = new Map([
+    ...activeSortKeys(inSection("active"), storedActiveOrder, threads),
+    ...pinnedKeys(inSection("pinned")),
+  ]);
   const keyed = placed.map(({ thread, section }) => ({
     thread,
     section,
-    orderKey: keyOf(section, thread, activeKeys),
+    orderKey: keyOf(section, thread, sectionKeys),
   }));
   const groupKeys = groupOrderKeys(keyed);
   return {

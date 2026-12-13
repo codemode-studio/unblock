@@ -73,7 +73,15 @@ const listed = (input: object) =>
     total: got.total,
   }));
 const person = (level: AccessLevel): Caller => ({ level, who: "person" });
+const runTurn = (threadId: string) =>
+  Effect.gen(function* () {
+    yield* invoke("threads.send", { threadId, text: "Go on" });
+    const next = yield* invoke<{ turn: number }>("scripted.next-turn", { threadId });
+    yield* invoke("scripted.complete", { turn: next.turn });
+    yield* invoke("threads.wait", { threadId, timeoutSeconds: 60 });
+  });
 const read = (threadId: string) => invoke<Read>("threads.read", { threadId, limit: 1 });
+const labels = (thread: Read["thread"]) => ({ group: thread.group, tags: thread.tags });
 
 /** The sidebar's rows as a client draws them: each section by orderKey, then threadId. */
 const sidebar = Effect.gen(function* () {
@@ -150,17 +158,19 @@ afterAll(async () => {
 
 describe("thread groups and tags", () => {
   it(
-    "lists a group's threads together at the top of Active, filters by group and tag, shows both on a thread, and keeps them across a restart",
+    "lists a group's threads together at the top of Active, filters by group and tag, shows both on a thread, and keeps them and their order keys across a restart after its first thread ran again",
     SLOW,
     async () => {
       const made = await kernel.run(
         Effect.gen(function* () {
           const ids: Record<string, string> = {};
-          for (const title of ["monodrive sync", "vorea docs", "fsearch index", "configs"]) {
-            ids[title] = yield* create(title);
-          }
+          for (const title of ["monodrive sync", "vorea docs"]) ids[title] = yield* create(title);
+          yield* runTurn(ids["vorea docs"]!);
+          for (const title of ["fsearch index", "configs"]) ids[title] = yield* create(title);
           const started = yield* group(ids["vorea docs"]!, { name: "Search work" });
           const joined = yield* group(ids["configs"]!, { id: started!.id });
+          yield* sidebar;
+          yield* runTurn(ids["vorea docs"]!);
           yield* tag(ids["fsearch index"]!, "nightly");
           yield* tag(ids["vorea docs"]!, "nightly");
           yield* tag(ids["vorea docs"]!, "review");
@@ -174,11 +184,12 @@ describe("thread groups and tags", () => {
             const rows = (yield* sidebar).filter((row) => row.section === "active");
             return {
               order: rows.map((row) => row.threadId),
+              keys: rows.map((row) => row.orderKey),
               groups: rows.map((row) => row.group?.name ?? null),
               tags: rows.map((row) => row.tags ?? null),
               byGroup: yield* listed({ group: started.id }),
               byTag: yield* listed({ tag: "nightly" }),
-              read: (yield* read(ids["vorea docs"]!)).thread,
+              read: labels((yield* read(ids["vorea docs"]!)).thread),
               plain: (yield* read(ids["monodrive sync"]!)).thread,
             };
           }),
