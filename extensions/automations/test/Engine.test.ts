@@ -640,6 +640,8 @@ describe("automations", () => {
             data: { runId: "a-person's-turn" },
           }),
         );
+        yield* settle;
+        yield* TestClock.adjust(1);
         const ownTurn = yield* Effect.forkChild(
           engine.fire({
             automationId: long.id,
