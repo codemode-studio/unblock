@@ -199,16 +199,16 @@ it.layer(layer)("threads.list's pages", (test) => {
       const store = yield* ProjectionStore.ProjectionStoreV2;
       const sql = yield* SqlClient.SqlClient;
       yield* sql`DELETE FROM orchestration_v2_projection_threads`;
-      const planned = (id: string) => ({
-        id: ThreadId.make(id),
-        updatedAt: 1,
-        settledOverride: null,
-        settledAt: null,
-        archived: false,
-        deleted: false,
-      });
-      yield* create(store, planned("thread:linked"));
-      yield* create(store, planned("thread:broken"));
+      for (const id of ["thread:linked", "thread:broken"]) {
+        yield* create(store, {
+          id: ThreadId.make(id),
+          updatedAt: 1,
+          settledOverride: null,
+          settledAt: null,
+          archived: false,
+          deleted: false,
+        });
+      }
       const issue = { tracker: "github", host: "github.com", scope: "donnes/fsearch", key: "12" };
       yield* sql`UPDATE orchestration_v2_projection_threads
         SET payload_json = json_set(payload_json, '$.issues', json_array(json(${JSON.stringify({
