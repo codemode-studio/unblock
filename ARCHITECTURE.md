@@ -780,12 +780,24 @@ export class KernelRpcs extends RpcGroup.make(
   once the kernel closes a connection it holds open, which the kernel does
   last, after its socket stopped answering: the socket server stops
   listening before it closes a single connection. With no kernel running it
-  says so and exits 0, and a kernel still answering after 30 seconds is an
-  error naming its pid and log. A stop, by `un stop` or a signal, interrupts
-  the commands in flight on the socket and agents' MCP requests at once (the
-  HTTP server's 20-second grace is off), then unloads the extensions in the
-  reverse of their load order; each logs at debug as it starts and finishes,
-  and one still unloading after 10 seconds is named in a warning. `un status` prints one line, or with `--json` one object:
+  says so and exits 0. A stop, by `un stop` or a signal, first destroys
+  each local connection whose client stopped reading, since the protocol's
+  shutdown waits for what it writes. It then interrupts the commands in
+  flight on the socket and agents' MCP requests, with the HTTP server's
+  20-second grace off: a command on the socket whose handler cannot be
+  interrupted, such as the part of `threads.delegate` that records a task,
+  is waited for, and an MCP request's is not. Then the extensions unload
+  one after another, in the reverse of the order each was last loaded in;
+  each logs at debug as it starts and finishes, counting what it added to
+  its scope after it activated, and one still unloading after 10 seconds is
+  named in a warning. Last, every HTTP connection is closed, busy or not.
+  A stop that has not finished after 60 seconds, or that a second SIGTERM or
+  SIGINT cuts short, logs one error naming the extensions still unloading
+  and exits with code 1, so nobody has to `kill -9` a kernel that hangs.
+  `un stop` waits 65 seconds; when the kernel gave up it prints that line
+  and the log's path and exits 1, and a kernel still answering after that
+  is an error naming its pid and log.
+  `un status` prints one line, or with `--json` one object:
   `running`, `home`, `socket`, `log`, and when running `pid`, `version`,
   `startedAt`, `uptimeSeconds`, `extensions` (`active` ids, and `failed`
   with each error and whether its last good version still runs), `machines`
@@ -4406,6 +4418,17 @@ that works is built first. Each is his to overturn:
   `vp run check` and CI run them when the port, a dependency or the test setup
   changed since the base. Each patch of ours that only they proved has a test
   of our own that runs every time.
+- **A stop gives up after 60 seconds and exits with code 1** (2026-12-13),
+  also when a second SIGTERM or SIGINT arrives first, after logging which
+  extensions were still unloading. A kernel that never stops makes the
+  person `kill -9` it, which loses more. What giving up can lose: an
+  answer's streamed text since its last 30-second checkpoint, runs left for
+  the next start's recovery to settle, and a provider's child process that
+  hung. What stays safe: SQLite rolls back an unfinished write, the terminal
+  daemon exits with the kernel that owns it, and a move resumes at the next
+  start. 60 seconds, not 30, because extensions unload one after another
+  and their own bounds add up (`threads` up to 40, `workflows` 15,
+  `terminal` 5).
 
 Waiting on the user, about moving threads (each answered for now as
 recommended):
