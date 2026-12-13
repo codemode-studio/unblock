@@ -151,14 +151,14 @@ function options(thread) {
     item("settle", "settled", "Settle thread"),
     item("auto-settle", "clock", "Auto-settle behavior", true),
     menuDivider(),
-    item("rename", "rename", "Rename thread"),
+    item("rename", "rename", "Rename title"),
     item("regenerate", "regenerate", "Regenerate title"),
     item("move", "move", "Move to project"),
     menuDivider(),
     item("handoff", "handoff", "Continue on another machine"),
     item("copy", "copy", "Copy", true),
     menuDivider(),
-    menuItem({ key: "options-delete", symbol: "delete", title: "Delete thread", danger: true }),
+    menuItem({ key: "options-delete", symbol: "delete", title: "Delete", danger: true }),
   ]);
 }
 

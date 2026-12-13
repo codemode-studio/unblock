@@ -166,7 +166,7 @@ Copy the artboard "Sidebar · one line" on the Components page, then mark the op
 ## Menus
 
 - A menu is grouped by what its items act on, with a divider between groups: finding in the thread; its attention (pin, unread, snooze, settle); its name and place; where it goes (another machine, copy); delete last, in `status-danger`.
-- Every item leads with its 15 icon, and a label names the thing it acts on: "Rename thread", "Pin thread".
+- Every item leads with its 15 icon, and a label names the thing it acts on: "Pin thread", "Rename title". Delete is just "Delete".
 - No label ends with "…". An item that opens a submenu ends with a chevron; a shortcut sits at the right in mono.
 
 ## Thread
