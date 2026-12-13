@@ -29,7 +29,19 @@ export type Client = KernelClient.KernelClient | Scope.Scope;
  * A kernel on a scratch home with the scripted agent and `env` added to its
  * environment, waited for until `threads`, `projects` and `scripted` are active.
  */
-export const start = async (prefix: string, env: Record<string, string> = {}) => {
+export interface ScriptedKernel {
+  readonly home: string;
+  readonly pid: number | undefined;
+  readonly run: <A, E>(effect: Effect.Effect<A, E, Client>) => Promise<A>;
+  readonly stop: () => Promise<number | null>;
+  readonly kill: () => void;
+  readonly restart: () => Promise<ScriptedKernel>;
+}
+
+export const start = async (
+  prefix: string,
+  env: Record<string, string> = {},
+): Promise<ScriptedKernel> => {
   const scratch = NodePath.join(REPO, ".scratch", "tmp");
   NodeFS.mkdirSync(scratch, { recursive: true });
   const home = NodeFS.mkdtempSync(NodePath.join(scratch, prefix));
@@ -39,6 +51,10 @@ export const start = async (prefix: string, env: Record<string, string> = {}) =>
     NodePath.join(SCRIPTED, "extension.json"),
     NodePath.join(target, "extension.json"),
   );
+  return launch(home, env);
+};
+
+const launch = async (home: string, env: Record<string, string>): Promise<ScriptedKernel> => {
   const kernel = NodeChildProcess.spawn(process.execPath, [MAIN, "serve"], {
     env: { ...process.env, ...env, UNBLOCK_HOME: home },
     stdio: ["ignore", "pipe", "inherit"],
@@ -86,23 +102,30 @@ export const start = async (prefix: string, env: Record<string, string> = {}) =>
       );
     }),
   );
+  /** Stops the kernel with SIGTERM and answers its exit code. */
+  const halt = async () =>
+    kernel.exitCode === null && kernel.signalCode === null
+      ? await new Promise<number | null>((resolve) => {
+          kernel.once("exit", resolve);
+          kernel.kill();
+        })
+      : kernel.exitCode;
   /** Stops the kernel with SIGTERM, removes its home and answers its exit code. */
   const stop = async () => {
-    const code =
-      kernel.exitCode === null && kernel.signalCode === null
-        ? await new Promise<number | null>((resolve) => {
-            kernel.once("exit", resolve);
-            kernel.kill();
-          })
-        : kernel.exitCode;
+    const code = await halt();
     NodeFS.rmSync(home, { recursive: true, force: true });
     return code;
+  };
+  /** Stops the kernel as `un stop` does and starts a new one on the same home. */
+  const restart = async () => {
+    await halt();
+    return launch(home, env);
   };
   /** Kills a kernel that did not stop, as a test that timed out leaves it. */
   const kill = () => {
     if (kernel.exitCode === null && kernel.signalCode === null) kernel.kill("SIGKILL");
   };
-  return { home, pid: kernel.pid, run, stop, kill };
+  return { home, pid: kernel.pid, run, stop, kill, restart };
 };
 
 export const invoke = <A>(id: string, input: object) =>

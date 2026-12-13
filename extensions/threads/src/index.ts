@@ -48,6 +48,7 @@ import * as Clone from "./clone.ts";
 import * as Composer from "./composer.ts";
 import * as GitFolders from "./git-folders.ts";
 import * as Handoff from "./handoff.ts";
+import * as Groups from "./groups.ts";
 import * as IssueLinks from "./issue-links.ts";
 import * as PullRequestLinks from "./pull-request-links.ts";
 import * as Lifecycle from "./lifecycle.ts";
@@ -345,6 +346,7 @@ export default Extension.make({
           ...chosen,
           sidebarAutoSettleAfterDays: autoSettleAfterDays === 0 ? null : autoSettleAfterDays,
           sidebarAutoSettleOnMerge: settleOnMerge,
+          threadGroupsEnabled: true,
         })),
         Effect.provideService(Setting.Settings, settings),
         Effect.mapError(
@@ -388,6 +390,7 @@ export default Extension.make({
     );
     yield* Lifecycle.register(drive);
     yield* IssueLinks.register(drive).pipe(Effect.provideContext(services));
+    yield* Groups.register(drive).pipe(Effect.provideContext(services));
     yield* PullRequestLinks.register(drive).pipe(Effect.provideContext(services));
     yield* Attachments.register.pipe(Effect.provideContext(services));
     yield* Composer.register(drive, agents.list).pipe(Effect.provideContext(services));
