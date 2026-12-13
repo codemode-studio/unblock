@@ -13,11 +13,17 @@ export interface Workspace {
   readonly folder: string;
   /** Who the thread's agent calls the kernel as now: its access mode, and the link that started it. */
   readonly agent: Caller;
+  /** The thread's project. */
+  readonly projectId: string;
+  /** The thread that delegated this one, when it is a delegated task. */
+  readonly delegatedBy?: string;
 }
 
 export interface Implementation {
   /** The thread's workspace, or undefined when there is no such thread. */
   readonly thread: (threadId: string) => Effect.Effect<Workspace | undefined>;
+  /** Whether a project, not deleted, has this id. */
+  readonly projectExists: (projectId: string) => Effect.Effect<boolean>;
   /**
    * Of the threads given, those that no longer exist, then each thread deleted from now on, whose
    * worktree goes with it.

@@ -30,6 +30,7 @@ import { runOptions } from "./test-signal.ts";
 const REPO = NodeURL.fileURLToPath(new URL("../../../", import.meta.url));
 const MAIN = NodePath.join(REPO, "apps/cli/src/main.ts");
 const SCRIPTED = NodeURL.fileURLToPath(new URL("./fixtures/scripted", import.meta.url));
+const FAKE_MCP = NodeURL.fileURLToPath(new URL("./fixtures/fake-mcp/server.mjs", import.meta.url));
 const SLOW = { timeout: 120_000 };
 
 let home: string;
@@ -1172,6 +1173,87 @@ describe("work from a link", () => {
         },
         title: "Not theirs",
       });
+    },
+  );
+
+  it(
+    "offers none of the user's MCP servers to a thread a link started, even one offered to every thread, and lets no link add one",
+    SLOW,
+    async () => {
+      const repo = repository("servers");
+      const state = NodePath.join(home, "fake-mcp-fence");
+      NodeFS.mkdirSync(state, { recursive: true });
+      const server = { name: "everywhere", command: process.execPath, args: [FAKE_MCP, state] };
+      const result = await run(
+        Effect.gen(function* () {
+          yield* allowRepos;
+          yield* invoke("mcp-servers.set", { ...server, enabled: true });
+          const fencedLink = yield* linkAs("fsearch-servers", "auto-accept-edits");
+          const fullLink = yield* linkAs("bot-box-servers", "full-access");
+          const agentOf = (link: typeof fencedLink, accessMode: AccessLevel) =>
+            Effect.gen(function* () {
+              const { threadId } = yield* link.call<{ threadId: string }>("threads.create", {
+                folder: repo,
+                modelSelection: scripted,
+                accessMode,
+              });
+              yield* link.call("threads.send", { threadId, text: "Use the servers" });
+              const turn = yield* nextTurn(threadId);
+              const agent = yield* Effect.promise(() =>
+                connect(turn.mcp?.url ?? "", turn.mcp?.authorization ?? ""),
+              );
+              const call = (name: string, input: object) =>
+                Effect.promise(() => agent.call(name, input));
+              return { threadId, turn: turn.turn, call };
+            });
+          const fenced = yield* agentOf(fencedLink, "auto-accept-edits");
+          const full = yield* agentOf(fullLink, "full-access");
+          const echo = { server: "everywhere", tool: "echo", arguments: { text: "hi" } };
+          const answers = {
+            fencedTools: yield* fenced.call("mcp-servers_tools", {}),
+            fencedCall: yield* fenced.call("mcp-servers_call", echo),
+            fullTools: yield* full.call("mcp-servers_tools", {}),
+            fullCall: yield* full.call("mcp-servers_call", echo),
+            offered: yield* invoke<{ servers: ReadonlyArray<{ offered?: boolean }> }>(
+              "mcp-servers.list",
+              { threadId: full.threadId },
+            ),
+            fencedAdds: yield* why(fencedLink.call("mcp-servers.set", server)),
+            fullAdds: yield* why(fullLink.call("mcp-servers.set", server)),
+            fullOffers: yield* why(
+              fullLink.call("mcp-servers.offer", { name: "everywhere", on: true }),
+            ),
+          };
+          yield* complete(fenced.turn);
+          yield* complete(full.turn);
+          yield* invoke("mcp-servers.remove", { name: "everywhere" });
+          return answers;
+        }),
+      );
+
+      expect({ ...result, offered: result.offered.servers.map(({ offered }) => offered) }).toEqual({
+        fencedTools: {
+          text: expect.stringContaining("through a link below full access"),
+          isError: true,
+        },
+        fencedCall: {
+          text: expect.stringContaining("through a link below full access"),
+          isError: true,
+        },
+        fullTools: {
+          text: expect.stringContaining("not offered to work from a link"),
+          isError: true,
+        },
+        fullCall: {
+          text: expect.stringContaining("not offered to work from a link"),
+          isError: true,
+        },
+        offered: [false],
+        fencedAdds: "mcp-servers.set is not available to agents.",
+        fullAdds: "mcp-servers.set is not available to agents.",
+        fullOffers: "mcp-servers.offer is not available to agents.",
+      });
+      expect(NodeFS.existsSync(NodePath.join(state, "log"))).toBe(false);
     },
   );
 

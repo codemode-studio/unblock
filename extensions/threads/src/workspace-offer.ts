@@ -1,14 +1,18 @@
 import { DeviceId } from "@unblock/contracts/machine";
 import {
   type EnvironmentId,
+  type OrchestrationV2AppThread,
   type OrchestrationV2LinkOrigin,
+  ProjectId,
   ThreadId,
 } from "@unblock/orchestration-contracts";
 import * as ThreadFolders from "@unblock/orchestration/host/thread-folders";
 import * as OrchestrationEventStore from "@unblock/orchestration/persistence/OrchestrationEventStore";
+import * as ProjectStore from "@unblock/orchestration/orchestration-v2/ProjectStore";
 import * as ProjectionStore from "@unblock/orchestration/orchestration-v2/ProjectionStore";
 import { ExtensionPoint } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
@@ -17,6 +21,7 @@ import * as Workspaces from "./workspaces.ts";
 
 const decodeDevice = Schema.decodeUnknownEffect(DeviceId);
 const decodeThreadId = Schema.decodeUnknownEffect(ThreadId);
+const decodeProjectId = Schema.decodeUnknownEffect(ProjectId);
 
 const originOf = (linkOrigin: OrchestrationV2LinkOrigin | undefined) =>
   linkOrigin === undefined || linkOrigin.adopted === true
@@ -25,25 +30,27 @@ const originOf = (linkOrigin: OrchestrationV2LinkOrigin | undefined) =>
         origin: { link, label: linkOrigin.label },
       }));
 
+const callerOfThread = (thread: OrchestrationV2AppThread, machine: EnvironmentId) =>
+  Effect.map(originOf(thread.linkOrigin), (origin) => ({
+    who: "agent" as const,
+    thread: thread.id,
+    machine,
+    level: thread.runtimeMode,
+    ...origin,
+  }));
+
 /** Who a thread's agent calls the kernel as: the thread's access mode now, and the link that started it. */
 export const agentCaller =
   (projections: ProjectionStore.ProjectionStoreV2["Service"], machine: EnvironmentId) =>
   (threadId: ThreadId) =>
-    Effect.flatMap(projections.getThread(threadId), (thread) =>
-      Effect.map(originOf(thread.linkOrigin), (origin) => ({
-        who: "agent" as const,
-        thread: threadId,
-        machine,
-        level: thread.runtimeMode,
-        ...origin,
-      })),
-    );
+    Effect.flatMap(projections.getThread(threadId), (thread) => callerOfThread(thread, machine));
 
 /** Offers every extension a thread's folder, its agent and its end, such as the terminal to start a shell there and close it. */
 export const register = (machine: EnvironmentId) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
-    const callerOf = agentCaller(yield* ProjectionStore.ProjectionStoreV2, machine);
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const projects = yield* ProjectStore.ProjectStoreV2;
     const events = yield* OrchestrationEventStore.OrchestrationEventStore;
     const exists = (threadId: string) =>
       ThreadFolders.ofThread(threadId).pipe(
@@ -56,11 +63,26 @@ export const register = (machine: EnvironmentId) =>
         Effect.gen(function* () {
           const [folder] = yield* ThreadFolders.ofThread(threadId);
           if (folder === undefined) return undefined;
-          const agent = yield* callerOf(yield* decodeThreadId(threadId));
-          return { folder, agent };
+          const thread = yield* projections.getThread(yield* decodeThreadId(threadId));
+          const { lineage } = thread;
+          const workspace: Workspaces.Workspace = {
+            folder,
+            agent: yield* callerOfThread(thread, machine),
+            projectId: thread.projectId,
+            ...(lineage.relationshipToParent === "subagent" && lineage.parentThreadId !== null
+              ? { delegatedBy: lineage.parentThreadId }
+              : {}),
+          };
+          return workspace;
         }).pipe(
           Effect.provideService(SqlClient.SqlClient, sql),
           Effect.orElseSucceed(() => undefined),
+        ),
+      projectExists: (projectId) =>
+        decodeProjectId(projectId).pipe(
+          Effect.flatMap(projects.getShell),
+          Effect.map(Option.isSome),
+          Effect.orElseSucceed(() => false),
         ),
       removed: (known) =>
         Stream.unwrap(
