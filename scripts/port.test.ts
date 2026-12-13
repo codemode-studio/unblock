@@ -388,6 +388,34 @@ describe("port", () => {
     expect(port("verify").code).toBe(0);
   });
 
+  it("fails verify on a port-only mark that names no ported test, and drops a removed test's mark", () => {
+    commitUpstream({ "packages/contracts/src/c.test.ts": `export const t = 1;\n` });
+    port(
+      "add",
+      "packages/contracts/src/c.ts",
+      "packages/contracts/src/c.test.ts",
+      "--to",
+      "packages/demo/src/contract",
+    );
+    const mark = (portOnly: string[]) => {
+      const manifest = JSON.parse(local("packages/demo/port.json"));
+      write(path.join(repo, "packages/demo/port.json"), JSON.stringify({ ...manifest, portOnly }));
+    };
+
+    for (const wrong of ["src/contract/c.ts", "src/contract/gone.test.ts"]) {
+      mark(["src/contract/c.test.ts", wrong]);
+      const verified = port("verify");
+      expect(verified.code, wrong).toBe(1);
+      expect(verified.out).toContain(`"portOnly" names ${wrong}, which is not a ported test`);
+    }
+
+    mark(["src/contract/c.test.ts"]);
+    expect(port("verify").code).toBe(0);
+    expect(port("remove", "packages/demo/src/contract/c.test.ts").code).toBe(0);
+    expect(JSON.parse(local("packages/demo/port.json")).portOnly).toEqual([]);
+    expect(port("verify").code).toBe(0);
+  });
+
   it("fails verify when the upstream clone is absent, unless told to skip", () => {
     port("add", "packages/contracts/src/a.ts", "--to", "packages/demo/src/contract");
     fs.rmSync(upstream, { recursive: true });

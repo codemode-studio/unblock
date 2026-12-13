@@ -362,7 +362,6 @@ const verify = () => {
       }
     }
     for (const local of l.manifest.portOnly ?? []) {
-      checked += 1;
       if (!isTest(local) || !l.manifest.files.some((e) => e.local === local)) {
         drifted += 1;
         console.log(
@@ -372,14 +371,10 @@ const verify = () => {
     }
   }
   if (drifted > 0) {
-    console.log(
-      `port verify: ${drifted} of ${checked} ported files, stand-ins and port-only marks drifted.`,
-    );
+    console.log(`port verify: ${drifted} of ${checked} ported files and stand-ins drifted.`);
     process.exitCode = 1;
   } else if (checked > 0) {
-    console.log(
-      `port verify: ${checked} ported files, stand-ins and port-only marks match upstream.`,
-    );
+    console.log(`port verify: ${checked} ported files and stand-ins match upstream.`);
   }
 };
 
