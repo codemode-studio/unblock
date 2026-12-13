@@ -77,7 +77,7 @@ const startKernel = async (name: string, home = newHome(name)) => {
     Effect.runPromise(
       effect.pipe(
         Effect.provide(
-          KernelClient.layerSocket.pipe(
+          KernelClient.layerLocalSocket.pipe(
             Layer.provide(NodeSocket.layerNet({ path: socketPaths(home).socket })),
           ),
         ),

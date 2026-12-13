@@ -167,7 +167,7 @@ const startKernel = async (name: string, again?: string) => {
   const connected = <A, E>(effect: Effect.Effect<A, E, KernelClient.KernelClient | Scope.Scope>) =>
     effect.pipe(
       Effect.provide(
-        KernelClient.layerSocket.pipe(
+        KernelClient.layerLocalSocket.pipe(
           Layer.provide(NodeSocket.layerNet({ path: socketPaths(home).socket })),
         ),
       ),

@@ -70,7 +70,7 @@ const launch = async (home: string, env: Record<string, string>): Promise<Script
     Effect.runPromise(
       effect.pipe(
         Effect.provide(
-          KernelClient.layerSocket.pipe(
+          KernelClient.layerLocalSocket.pipe(
             Layer.provide(NodeSocket.layerNet({ path: socketPaths(home).socket })),
           ),
         ),

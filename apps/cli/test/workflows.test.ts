@@ -14,7 +14,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
-import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
+import { afterAll, beforeAll, describe, expect, it, onTestFinished } from "vite-plus/test";
 
 import { socketPaths } from "../src/paths.ts";
 import "./fake-claude.ts";
@@ -98,7 +98,7 @@ const run = <A, E>(effect: Effect.Effect<A, E, KernelClient.KernelClient | Scope
   Effect.runPromise(
     effect.pipe(
       Effect.provide(
-        KernelClient.layerSocket.pipe(
+        KernelClient.layerLocalSocket.pipe(
           Layer.provide(NodeSocket.layerNet({ path: socketPaths(home).socket })),
         ),
       ),
@@ -927,9 +927,21 @@ describe("workflows", () => {
     "restarts the engine under runs that call into it, and un stop returns while they do",
     { timeout: 240_000 },
     async () => {
+      let waitingRun: string | undefined;
+      onTestFinished(async () => {
+        for (const index of [0, 1, 2])
+          NodeFS.writeFileSync(`${counted(`relay-${index}`)}.stop`, "");
+        if (!NodeFS.existsSync(NodePath.join(space("workflow-fixture"), "extension.json"))) {
+          install("workflow-fixture");
+          await run(ready);
+        }
+        if (waitingRun !== undefined)
+          await run(Effect.ignore(invoke("workflows.cancel", { runId: waitingRun })));
+      });
       const { target, relays } = await run(
         Effect.gen(function* () {
           const waiting = yield* start("steps", { counter: counted("relay-target") });
+          waitingRun = waiting;
           yield* untilRun(waiting, (each) => each.detail === "go");
           const relaying = logged("scripted.call");
           const started = yield* Effect.all(
