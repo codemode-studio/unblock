@@ -23,12 +23,14 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import * as RpcClient from "effect/rpc/RpcClient";
 import * as RpcServer from "effect/rpc/RpcServer";
 import * as Schema from "effect/Schema";
-import type * as Scope from "effect/Scope";
+import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { afterEach, describe, expect, it } from "vite-plus/test";
@@ -86,6 +88,11 @@ const tryActivate = (id: string) =>
 /** Once set, a "slow" extension that activates completes it and never finishes. */
 let holding: Deferred.Deferred<void> | undefined;
 
+/** What a "lingers" extension's unload waits for, once its `say` ran: `reached` it completes, `released` it waits on. */
+let lingering:
+  | { readonly reached: Deferred.Deferred<void>; readonly released: Deferred.Deferred<void> }
+  | undefined;
+
 /**
  * Stands in for importing a module. An extension's `behavior` file is what its
  * `<id>.say` command answers, except "broken" (cannot be loaded), "refuses"
@@ -93,7 +100,8 @@ let holding: Deferred.Deferred<void> | undefined;
  * "throws" (whose command and `<id>.watch` stream throw before returning),
  * "setting" (declares the setting `<id>.choice`), "counter" (counts its
  * activations in the store, declares and reads a setting named after the load,
- * and answers the count), "slow" (see `holding`) and "tries-itself" (tries its
+ * and answers the count), "slow" (see `holding`), "lingers" (whose `say` adds a finalizer that
+ * waits on `lingering`, as an extension that loads a module on first use does) and "tries-itself" (tries its
  * own activation while activating, and answers how that went). "relays:<id>"
  * runs `<id>.say` as an automation at read only, or at the level after an `@`
  * and as the caller kind after a second `@`, and answers its output or the
@@ -201,6 +209,29 @@ const loader = Layer.succeed(ExtensionLoader.ExtensionLoader, {
             );
             yield* Command.handle(say, () =>
               Effect.map(Fiber.join(seen), (ids) => ids.toSorted().join(" ")),
+            );
+          }),
+        });
+      }
+      if (behavior === "lingers") {
+        return Extension.make({
+          activate: Effect.gen(function* () {
+            const scope = yield* Effect.scope;
+            yield* Command.handle(say, () =>
+              Effect.as(
+                Scope.addFinalizer(
+                  scope,
+                  Effect.suspend(() =>
+                    lingering === undefined
+                      ? Effect.void
+                      : Effect.andThen(
+                          Deferred.succeed(lingering.reached, undefined),
+                          Deferred.await(lingering.released),
+                        ),
+                  ),
+                ),
+                "lingering",
+              ),
             );
           }),
         });
@@ -437,6 +468,7 @@ const setup = () => {
   breakWatchers = Deferred.makeUnsafe<void>();
   seenHost = undefined;
   holding = undefined;
+  lingering = undefined;
 };
 
 describe("ExtensionHost", () => {
@@ -653,6 +685,40 @@ describe("ExtensionHost", () => {
     );
 
     expect(reason).toBe("Activation did not finish within 10 seconds.");
+  });
+
+  it("warns about an extension still unloading after 10 seconds, counting what it added to its scope after it activated, and never about one that finished", async () => {
+    setup();
+    write(space(), "lingers", "lingers");
+    write(space(), "prompt", "prompt");
+    const warnings: Array<string> = [];
+    const warned = Logger.make(({ logLevel, message }) => {
+      if (logLevel === "Warn") warnings.push(String(message));
+    });
+
+    const seen = await Effect.runPromise(
+      Effect.gen(function* () {
+        const scope = yield* Scope.make();
+        const host = yield* Layer.buildWithScope(kernel(), scope);
+        yield* Effect.provide(say("lingers"), host);
+        const reached = yield* Deferred.make<void>();
+        const released = yield* Deferred.make<void>();
+        lingering = { reached, released };
+        const closing = yield* Effect.forkChild(Scope.close(scope, Exit.void));
+        yield* Deferred.await(reached);
+        yield* TestClock.adjust("10 seconds");
+        const afterTen = [...warnings];
+        yield* Deferred.succeed(released, undefined);
+        yield* Fiber.join(closing);
+        yield* TestClock.adjust("1 minute");
+        return { afterTen, all: [...warnings] };
+      }).pipe(Effect.provide(Layer.merge(TestClock.layer(), Logger.layer([warned])))),
+    );
+
+    expect(seen).toEqual({
+      afterTen: ["Extension lingers has been unloading for 10 seconds."],
+      all: ["Extension lingers has been unloading for 10 seconds."],
+    });
   });
 
   it("turns a handler that throws before returning into a failure of its command or stream", async () => {
