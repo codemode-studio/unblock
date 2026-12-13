@@ -3,13 +3,16 @@ import {
   type EnvironmentId,
   type OrchestrationV2AppThread,
   type OrchestrationV2LinkOrigin,
+  ProjectId,
   ThreadId,
 } from "@unblock/orchestration-contracts";
 import * as ThreadFolders from "@unblock/orchestration/host/thread-folders";
 import * as OrchestrationEventStore from "@unblock/orchestration/persistence/OrchestrationEventStore";
+import * as ProjectStore from "@unblock/orchestration/orchestration-v2/ProjectStore";
 import * as ProjectionStore from "@unblock/orchestration/orchestration-v2/ProjectionStore";
 import { ExtensionPoint } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
@@ -18,6 +21,7 @@ import * as Workspaces from "./workspaces.ts";
 
 const decodeDevice = Schema.decodeUnknownEffect(DeviceId);
 const decodeThreadId = Schema.decodeUnknownEffect(ThreadId);
+const decodeProjectId = Schema.decodeUnknownEffect(ProjectId);
 
 const originOf = (linkOrigin: OrchestrationV2LinkOrigin | undefined) =>
   linkOrigin === undefined || linkOrigin.adopted === true
@@ -46,6 +50,7 @@ export const register = (machine: EnvironmentId) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const projects = yield* ProjectStore.ProjectStoreV2;
     const events = yield* OrchestrationEventStore.OrchestrationEventStore;
     const exists = (threadId: string) =>
       ThreadFolders.ofThread(threadId).pipe(
@@ -72,6 +77,12 @@ export const register = (machine: EnvironmentId) =>
         }).pipe(
           Effect.provideService(SqlClient.SqlClient, sql),
           Effect.orElseSucceed(() => undefined),
+        ),
+      projectExists: (projectId) =>
+        decodeProjectId(projectId).pipe(
+          Effect.flatMap(projects.getShell),
+          Effect.map(Option.isSome),
+          Effect.orElseSucceed(() => false),
         ),
       removed: (known) =>
         Stream.unwrap(

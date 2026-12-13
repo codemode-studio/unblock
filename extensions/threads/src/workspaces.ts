@@ -22,6 +22,8 @@ export interface Workspace {
 export interface Implementation {
   /** The thread's workspace, or undefined when there is no such thread. */
   readonly thread: (threadId: string) => Effect.Effect<Workspace | undefined>;
+  /** Whether a project, not deleted, has this id. */
+  readonly projectExists: (projectId: string) => Effect.Effect<boolean>;
   /**
    * Of the threads given, those that no longer exist, then each thread deleted from now on, whose
    * worktree goes with it.
