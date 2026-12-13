@@ -40,7 +40,8 @@ const LONG_THREAD_TURNS = [30, 60] as const;
 
 const CEILINGS = {
   "sidebar cold": { bytes: 21_500 },
-  "sidebar one change": { bytes: 4_900 },
+  "sidebar one change": { bytes: 530 },
+  "sidebar one change, a thread at its issue cap": { bytes: 4_900 },
   "sidebar, nothing changed": { bytes: 19, rows: 0 },
   "thread during a plain turn": { items: 25, bytes: 32_050 },
   "thread during a 200-delta turn": { items: 26, bytes: 35_850 },
@@ -413,11 +414,19 @@ describe("what the kernel sends stays within its budget", () => {
           const sidebar = yield* follow("threads.sidebar", {});
           const [snapshot] = yield* sidebar.until(isSnapshot);
           yield* invokeRaw("threads.rename", {
-            threadId: threadIds.at(-1),
+            threadId: threadIds.at(-2),
             title: "Fleet thread renamed",
           });
           const change = yield* sidebar.until(({ row }) => row?.title === "Fleet thread renamed");
-          const resumed = yield* follow("threads.sidebar", {}, change.at(-1)?.sequence);
+          yield* invokeRaw("threads.rename", {
+            threadId: threadIds.at(-1),
+            title: "Fleet thread with issues renamed",
+          });
+          const capped = yield* sidebar.until(
+            ({ row }) => row?.title === "Fleet thread with issues renamed",
+          );
+          const last = capped.at(-1)?.sequence;
+          const resumed = yield* follow("threads.sidebar", {}, last);
           const resume = yield* resumed.until(
             (item) => item.kind === "resumed" || isSnapshot(item),
           );
@@ -427,6 +436,7 @@ describe("what the kernel sends stays within its budget", () => {
             violations: [
               ...violations("sidebar cold", { bytes: snapshot?.bytes ?? 0 }),
               ...violations("sidebar one change", total(change)),
+              ...violations("sidebar one change, a thread at its issue cap", total(capped)),
               ...violations("sidebar, nothing changed", {
                 bytes: total(resume).bytes,
                 rows: resume.reduce(
