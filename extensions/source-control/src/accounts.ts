@@ -94,6 +94,8 @@ const savedToken = (host: string, login: string) =>
     ),
   );
 
+export const NO_ACCOUNT = "No account is signed in on";
+
 /**
  * The account to act as on `host`, for the repository keyed `key` when there
  * is one: the repository's choice, then the host's, then the account the
@@ -136,6 +138,6 @@ export const choose = Effect.fnUntraced(function* (
   if (saved !== undefined) return savedAccount(saved.login, "saved");
   const command = provider.descriptor.command;
   return yield* new Command.Failure({
-    reason: `No account is signed in on ${host}.${command === undefined ? "" : ` Run \`${command} auth login --hostname ${host}\` in a terminal,`} or save a token in source-control.token.`,
+    reason: `${NO_ACCOUNT} ${host}.${command === undefined ? "" : ` Run \`${command} auth login --hostname ${host}\` in a terminal,`} or save a token in source-control.token.`,
   });
 });

@@ -34,6 +34,14 @@ const host = (answer: (number: number) => Effect.Effect<Pull, PullRequestReads.F
     return { read, asked };
   });
 
+const open = (number: number) =>
+  Effect.succeed({
+    number,
+    state: "open" as const,
+    updatedAt: new Date(0).toISOString(),
+    closedAt: null,
+  });
+
 const run = <A, E>(effect: Effect.Effect<A, E>) =>
   Effect.runPromise(effect.pipe(Effect.provide(TestClock.layer())));
 
@@ -163,5 +171,83 @@ describe("reading threads' pull requests", () => {
 
     expect(Math.max(...asked.perMinute)).toBeLessThanOrEqual(PullRequestReads.READS_PER_MINUTE);
     expect(asked.distinct).toBe(100);
+  });
+
+  it("counts reads asked for fresh in the account's budget, so reads on the cadence wait once they spent it", async () => {
+    const asked = await run(
+      Effect.gen(function* () {
+        const pulls = yield* host(open);
+        for (let read = 0; read < PullRequestReads.READS_PER_MINUTE; read++) {
+          yield* pulls.read(read + 1, { fresh: true });
+        }
+        const spent = pulls.asked.length;
+        const onCadence = yield* pulls.read(100);
+        const afterCadence = pulls.asked.length;
+        yield* pulls.read(101, { fresh: true });
+        const afterFresh = pulls.asked.length;
+        yield* TestClock.adjust("1 minute");
+        yield* pulls.read(100);
+        return {
+          spent,
+          onCadence: onCadence._tag,
+          afterCadence,
+          afterFresh,
+          nextMinute: pulls.asked.length,
+        };
+      }),
+    );
+
+    expect(asked).toEqual({
+      spent: PullRequestReads.READS_PER_MINUTE,
+      onCadence: "Failure",
+      afterCadence: PullRequestReads.READS_PER_MINUTE,
+      afterFresh: PullRequestReads.READS_PER_MINUTE + 1,
+      nextMinute: PullRequestReads.READS_PER_MINUTE + 2,
+    });
+  });
+
+  it("gives a watch's reads and a thread's one budget and one pause per account", async () => {
+    const asked = await run(
+      Effect.gen(function* () {
+        const accounts = PullRequestReads.makeAccounts();
+        const links = yield* PullRequestReads.make<Pull>(accounts);
+        const watches = yield* PullRequestReads.make<Pull>(accounts);
+        const counted: Array<string> = [];
+        const read =
+          (reads: typeof links, kind: string, account = "github.com/donnes") =>
+          (number: number, answer: Effect.Effect<Pull, PullRequestReads.Failed>) =>
+            reads
+              .read({
+                repository: REPOSITORY,
+                number,
+                account,
+                fresh: false,
+                read: Effect.suspend(() => {
+                  counted.push(kind);
+                  return answer;
+                }),
+              })
+              .pipe(Effect.result);
+        for (let number = 1; number <= PullRequestReads.READS_PER_MINUTE; number++) {
+          yield* read(number % 2 === 0 ? links : watches, "spent")(number, open(number));
+        }
+        yield* read(watches, "over budget")(100, open(100));
+        yield* read(links, "over budget")(101, open(101));
+        yield* TestClock.adjust("1 minute");
+        yield* read(links, "rate-limited")(
+          102,
+          Effect.fail({ reason: "rate-limited", message: "Slow down.", retryAt: 5 * 60_000 }),
+        );
+        yield* read(watches, "paused")(103, open(103));
+        yield* read(watches, "other account", "github.com/donnes-work")(104, open(104));
+        return counted;
+      }),
+    );
+
+    expect(asked).toEqual([
+      ...Array.from({ length: PullRequestReads.READS_PER_MINUTE }, () => "spent"),
+      "rate-limited",
+      "other account",
+    ]);
   });
 });

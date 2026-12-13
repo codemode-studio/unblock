@@ -1,0 +1,10 @@
+--- a/src/server/GitHubPullRequestProvider.ts
++++ b/src/server/GitHubPullRequestProvider.ts
+@@ -818,6 +818,7 @@ export const make = Effect.gen(function* () {
+           number: input.number,
+           ...(input.title === undefined ? {} : { title: input.title }),
+           ...(input.body === undefined ? {} : { body: input.body }),
++          ...(input.baseBranch === undefined ? {} : { baseBranch: input.baseBranch }),
+         })
+         .pipe(Effect.mapError(fail("updateChangeRequest"))),
+ 

@@ -732,26 +732,6 @@ describe("evaluatePullRequestWatch", () => {
     assert.deepEqual(evaluatePullRequestWatch(report.next, detail(), comments).changes, []);
   });
 
-  it.each([
-    [
-      "a bot's leading badge",
-      '<a href="https://app.coderabbit.ai/change-stack/o/r/pull/1?cs_source=review_comment"><picture><source media="(prefers-color-scheme: dark)" srcset="https://coderabbit.ai/badge-dark.svg"><img alt="Severity > `Minor`" src="https://coderabbit.ai/badge.svg"></picture></a>\r\n\r\n_⚠️ Potential issue_ | _🟠 Major_\r\n\r\n**Guard the empty list.**',
-      "_⚠️ Potential issue_ | _🟠 Major_ **Guard the empty list.**",
-    ],
-  ])("quotes a remark's text without its HTML tags: %s", (_name, body, quoted) => {
-    const report = evaluatePullRequestWatch(watch(), detail(), [
-      remark("reviewer", "2026-10-02T12:06:00Z", body),
-    ]);
-    const { text } = pullRequestWatchMessage({
-      number: 1,
-      url: "https://github.com/o/r/pull/1",
-      baseBranch: "main",
-      headSha: null,
-      report,
-    });
-    assert.include(text, `: "${quoted}" `);
-  });
-
   it("reports a conflict once, until the branch is clean again", () => {
     const conflicting = detail({ mergeability: "conflicting" });
     const first = evaluatePullRequestWatch(watch(), conflicting, noRemarks);

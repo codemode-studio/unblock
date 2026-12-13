@@ -1,4 +1,8 @@
-import type { PullRequestState } from "@unblock/orchestration-contracts";
+import type {
+  PullRequestComment,
+  PullRequestDetail,
+  PullRequestState,
+} from "@unblock/orchestration-contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -28,9 +32,49 @@ export interface Change {
   readonly number: number;
 }
 
+/** A pull request a thread may be tied to, as its host names it. */
+export interface Named {
+  readonly host: string;
+  /** `owner/name`, as the thread's links key it. */
+  readonly repository: string;
+  readonly number: number;
+  readonly url: string;
+  readonly title: string;
+  readonly state: PullRequestState;
+}
+
+/** What a watch weighs: the pull request's state, head, checks and conflicts. */
+export type WatchDetail = Pick<
+  PullRequestDetail,
+  | "capabilities"
+  | "headSha"
+  | "checks"
+  | "mergeability"
+  | "viewer"
+  | "author"
+  | "rebaseRequired"
+  | "mergeQueueRemoval"
+  | "state"
+  | "baseBranch"
+  | "mergeCommitSha"
+  | "mergedBy"
+>;
+
+/** A pull request as a watch reads it: its detail, and its comments and reviews when all were read. */
+export interface WatchRead {
+  readonly detail: WatchDetail;
+  readonly remarks: ReadonlyArray<PullRequestComment> | null;
+  /** When the host was asked, so an answer kept from an earlier read is told from a new one. */
+  readonly readAt: number;
+}
+
 export class PullRequestHostError extends Schema.TaggedError<PullRequestHostError>()(
   "PullRequestHostError",
-  { detail: Schema.String },
+  {
+    detail: Schema.String,
+    /** The host cannot be read as any account for this checkout, so trying again does not help. */
+    signedOut: Schema.optional(Schema.Boolean),
+  },
 ) {
   override get message() {
     return this.detail;
@@ -60,6 +104,21 @@ export class PullRequestHost extends Context.Service<
       readonly fresh: boolean;
     }) => Effect.Effect<PullRequest, PullRequestHostError>;
     readonly changes: Stream.Stream<Change>;
+    /**
+     * The pull request `pullRequest` names (its number, or its URL) in the repository at `cwd`,
+     * read from its host; null when this host does not reach that repository.
+     */
+    readonly name?: (input: {
+      readonly cwd: string;
+      readonly pullRequest: string;
+    }) => Effect.Effect<Named | null, PullRequestHostError>;
+    /** Pull request `number` of `repository` as a watch weighs it, read as `read` does. */
+    readonly watchRead?: (input: {
+      readonly cwd: string;
+      readonly repository: string;
+      readonly number: number;
+      readonly fresh: boolean;
+    }) => Effect.Effect<WatchRead, PullRequestHostError>;
   }
 >()("un/orchestration/host/PullRequestHost") {}
 

@@ -1587,10 +1587,10 @@ groups, task analytics and `orchestrator_capabilities` are not ported:
   scheduled tasks, and a timer kept off startup. The ported Claude adapter
   already answers Claude's own resume-compaction question from the
   `idleCompaction` setting, which is upstream's default.
-- Of pull requests, only a thread's own branch's is linked: there are no
-  link and unlink commands, watches, stacks, reviews or edits, the
-  tracked repositories of a project are not looked at, and no URL is read
-  as a change request. Issues are not built.
+- Of pull requests, a thread is tied to its own branch's and to any other of
+  its folder's repository (see "Pull requests on threads" under Code hosts);
+  stacks, a project's tracked repositories and pull requests of another
+  repository are not.
 
 ### What a client sees
 
@@ -2019,8 +2019,8 @@ takes `auto`, runs through `exclusive`, which `git` offers on
 there that `git.switch` has), and refuses a caller whose shell commands a
 person approves, since checkout runs hooks. After an action the pull
 request is read again and threads linked to it are told. Agents get
-`read`, `find`, `create`, `checkLogs`, `merge`, `respond` and
-`rerunChecks`. `github` sends
+`read`, `find`, `create`, `checkLogs`, `review`, `update`, `merge`,
+`respond` and `rerunChecks`. `github` sends
 `github.com`'s API requests to the `github.apiUrl` setting (https, or http
 only on loopback), which tests point at a fake; every Node process a test
 starts refuses `fetch` beyond loopback.
@@ -2039,7 +2039,9 @@ until the host's reset. Reads on the cadence stop at 20 a minute per account
 commands to keep the rest), and each pull request's next read is spaced by
 how many the account follows, so 500 unsettled threads are each read about
 every 25 minutes; `fresh` reads, which follow a run's end or an action here,
-skip that budget but not the rest. The orchestrator reaches it as `PullRequestHost`
+count against that budget and are still made once it is spent, and an
+automation's `source-control.refresh`, which would ask for them, is
+refused then. The orchestrator reaches it as `PullRequestHost`
 (`packages/orchestration/src/host/pull-request-host.ts`): `GitManager`'s
 `branchPullRequest` and the pull request service's summary are stand-ins
 over it, upstream's `ThreadPullRequestService` is ported and finds a thread's
@@ -2057,6 +2059,146 @@ settles the same way whatever that setting says, while it or
 `threads.autoSettleAfterDays` is on. `threads.read`,
 `threads.list` and the sidebar row carry its pull request and state as
 `pullRequest`.
+
+Reviewing and editing are built. `source-control.review` submits a review
+(approve, request changes or comment) through the provider's
+`submitReview`, with up to 50 comments on lines of the diff, each placed
+on the provider's diff pages (at most ten) by the ported
+`pullRequestReviewPosition.ts`, a line upstream would refuse refused before
+anything is sent; approving needs `expectedHeadSha`, as upstream's tool
+does, and GitHub's own refusal of an author's approval reaches the caller
+as GitHub words it. `source-control.update` changes the title, the body
+and the base (through `updateChangeRequest`, which upstream's edit leaves
+without a base, so the ported interface, GitHub's provider, its API and
+its `UpdatePullRequest` document are patched to carry `baseRefName`) and,
+with `ready`, moves it out of draft or back through `runAction`. Upstream's
+update also closes and reopens, labels and requests reviewers; those are
+not built. Both take `auto`, as merging and opening do, since what they do
+is visible to other people and the kernel cannot undo it; a thread's agent
+reaches them only in its own thread's folder; no link below full access
+reaches them (its level is below `auto`).
+
+### Pull requests on threads
+
+Upstream's agent tools (`apps/server/src/mcp/toolkits/pullRequests/`:
+`link_pull_request`, `link_pull_requests`, `unlink_pull_request`,
+`unlink_pull_requests`, `list_thread_pull_requests`, `watch_pull_request`,
+`unwatch_pull_request`) dispatch the orchestrator's
+`thread.pull-request.link`, `unlink` and `watch`, which the ported
+orchestrator already holds, with the link's `watch` state in the thread.
+`threads` serves them as `threads.linkPullRequest`,
+`threads.unlinkPullRequest`, `threads.pullRequests` and
+`threads.watchPullRequest` (`extensions/threads/src/pull-request-links.ts`),
+one command each where upstream has a batch form too, and one watch
+command with `watching` where upstream has two tools.
+
+- **What a thread is tied to.** A pull request is named by its number or
+  its URL, through the `threads/pull-requests` point's `name`, which
+  `source-control` answers by reading it from the host fresh, as the
+  account the folder's repository reads with. A URL must be of the thread's
+  folder's repository: upstream links any URL its definitions parse, read
+  with the server's one account; here an account is chosen per repository,
+  and a thread's agent could otherwise have this machine read a repository
+  its own checkout does not name. A URL of another host goes to the next
+  contribution; one of another repository on the host is refused. A thread
+  holds 20, checked before any read, as issues are; tying one already tied
+  answers `alreadyLinked`. Linking and watching take `write` and the
+  lifecycle commands' thread rules (an agent only its own thread); no link
+  below full access reaches them, since naming reads the host with this
+  machine's account. `threads.pullRequests` reads at read access. Unlinking
+  matches the thread's own links by number or URL without asking the host,
+  and ends the link's watch. `threads.list` with `pullRequest` (host,
+  `owner/name`, number) finds its threads in SQL, settled ones too unless
+  `settled` is given. The sidebar row stays as it was for a thread with one
+  pull request: it shows the most recently updated one, adding `watching`
+  only when it is watched and `others` only when more are tied.
+- **Who may watch.** A person, and a thread's own agent for its own thread.
+  An automation or a bot is refused, since a watch keeps sending the
+  thread messages of its own; a link below full access is refused as for
+  linking; a thread a link started is refused until a person adopts it,
+  since its agent reads code hosts as no account until then. The
+  orchestrator refuses a settled thread and a delegated task, whose parent
+  owns the pull request, as upstream does, and `threads` refuses a step of
+  another extension's run, which its run drives and which leaves the
+  sidebar, and a thread that moved away.
+- **How it reads.** `threads.watchPullRequest` reads the pull request fresh
+  (the open state, and whether checks were running, so a failure before
+  the first read is news) and dispatches upstream's watch, which links it
+  first when needed. `PullRequestWatchReactor`
+  (`packages/orchestration/src/orchestration-v2/`, a stand-in for
+  upstream's 1,067-line reactor) does what upstream's does with less: it
+  groups the watches by pull request, asks the host through
+  `PullRequestHost.watchRead` for its detail and every comment and review,
+  weighs each watch with the ported `evaluatePullRequestWatch`, and
+  records the result with `thread.pull-request-watch.sync`, whose `wake`
+  the orchestrator sends the thread as a message queued after its run in
+  progress, as upstream does. `source-control` answers `watchRead` from a
+  second `pull-request-reads.ts` instance that shares the first's rate
+  limit pause and per-account budget, so a pull request is read once
+  however many threads watch it, on `schedule.ts`'s cadence (each minute
+  while active, every five when quiet), backing off after a failure; a
+  watch read also refreshes what threads' links show. A review thread
+  longer than the host's first page (ten comments on GitHub) has the rest
+  of its comments read with the provider's `getReviewThreadComments`, as
+  upstream's `readRemarks` does, each page counted in the account's budget;
+  the rest is kept per pull request and read again only when the thread's
+  comment count changed. A read that cannot get them all (no page left in
+  the budget, a failed page, every review thread not listed) gives no
+  comments, which then neither wake nor move the watch's watermark.
+- **When it wakes, and what it says.** Upstream's rules: failed checks,
+  checks that passed or finished, checks awaiting approval, new comments
+  and reviews from anyone but the account the kernel reads with (so the
+  thread's own agent's comments and reviews never wake it), conflicts,
+  and a merge or close, each told once since the watch's state advances
+  with the same dispatch. The message is upstream's with two changes (a
+  patch to the ported `pullRequestWatch.ts`): it names
+  `threads_watchPullRequest`, and it carries no text another person wrote.
+  Upstream quotes up to ten comments, check names of any length with their
+  URLs and the merge queue's reason, and ends "act on it as your task
+  requires"; here a wake says what kind of thing happened, how many and by
+  which logins ("A review requesting changes by @donnes-work", "3 new
+  comments by @a and @b", checks finished with up to ten failing names of
+  at most 80 characters), and tells the agent to read the pull request with
+  `source-control_read`, where the words arrive as a tool's result. A merge
+  the code host says was made as the account the kernel reads with ends the
+  watch without a message, as that account's comments never wake it, so it
+  makes no difference which read sees the merge first: the thread's own
+  agent's merge, and a person's here or on the host as that account. A close
+  wakes the thread, since the host does not say who closed it and Unblock
+  has no command that closes one.
+- **What bounds it.** Each read is at most one per cadence step per pull
+  request, and each change is told once. Comment-only wakes are bounded
+  by upstream's `PULL_REQUEST_WATCH_WAKE_LIMIT`: after 10 in a row with no
+  check, conflict or push news the watch ends and says so. Eight failed
+  reads in a row end it with a message; only a new read counts, so an
+  answer kept from an earlier read while a failed one backs off neither
+  counts as a failure nor clears the count. A read the host refuses for
+  the account, or with no account signed in on the host, ends it at once,
+  so a thread whose agent is no longer signed in stops being watched;
+  anything else, such as the code host's extension reloading or turned
+  off for a moment, counts toward the eight.
+- **What it costs.** Nothing runs while no thread watches: as the kernel
+  starts, one projection query restores the watches that exist, and the
+  sweep, a minute apart, runs only while some watch is left. A new watch
+  takes its baseline from the read the watch command just made, and a
+  pull request someone acted on here (`acted`, `source-control.refresh`)
+  is read again fresh. Every read, fresh ones too, counts against the
+  account's 20 reads a minute; once those are spent, reads on the cadence
+  wait, while a fresh read someone's action asked for is still made. An
+  automation's `source-control.refresh` is refused while the budget is
+  spent, so an automation cannot read past it; a person's refresh always
+  reads. Per watched pull request: two host requests (its detail and its
+  comments) per cadence step, and the last read kept in memory until the
+  kernel stops.
+- **Restart and end.** Watches live in the thread's projection, so they
+  survive `un stop`. A watch ends when the pull request merges or closes,
+  when it is unwatched or unlinked, when the thread is settled, moved or
+  deleted, at the comment limit, and when reading it keeps failing.
+
+Not built: stacks, guides, a project's tracked repositories, upstream's
+fingerprints (a cheap read that says whether anything changed), one wake
+for news on several pull requests, and noticing a merge made from the
+thread's shell.
 
 ### Issues
 
@@ -4023,6 +4165,15 @@ code".
   caller, and `automations` adds the automation's id. The caller carries
   that id as `extension`, which a command can trust: `threads.create` lets
   an extension mark only its own runs' step threads with it.
+- **A watched pull request lets strangers start a turn.** On a public
+  repository anyone can comment on a pull request, and a thread watching it
+  wakes for that comment with a turn at the thread's own access mode, which
+  may be `auto` or full access. What bounds it: comment-only wakes end the
+  watch after ten in a row, each change wakes once, and the thread's own
+  account's comments never wake it. What it does not carry: a wake holds no
+  text another person wrote (no comment, path, URL, merge queue reason, and
+  check names only cut short), and never tells the agent to act; the agent
+  reads the words through `source-control_read`, as a tool's result.
 - **A workflow is code the user installed.** Its `call` runs at the
   definition's `accessMode`, whoever started the run, so it may reach
   commands an agent could not call directly and threads other than the
@@ -4390,8 +4541,10 @@ not do before.
    it merges, and merging, answering review threads, re-running checks and
    checking out, proven the same way. Issues are built: listing, searching,
    reading, opening, commenting on, closing and reopening a repository's issues,
-   and a thread tied to an issue and found from it, proven the same way. Reviews
-   are not built. On
+   and a thread tied to an issue and found from it, proven the same way. So are
+   reviewing and editing pull requests, tying any pull request of a thread's
+   repository to it, and a thread watching one and woken when its checks
+   finish, a review arrives or it merges, across a restart. On
    2026-12-13 one run went against real GitHub, on this project's own
    private repository with the owner's `gh`: the host and its account
    listed, a pull request opened into a throwaway base branch, read, found,
@@ -4568,7 +4721,14 @@ that works is built first. Each is his to overturn:
   an agent that freezes its tools per turn can delegate without searching.
 - **Reads on a pull request's cadence stop at 20 a minute per account;**
   reads that follow a run's end or an action here do not count, so a thread
-  sees its own pull request change at once.
+  sees its own pull request change at once. A watch's reads share that
+  budget.
+- **A thread is tied only to pull requests of its own folder's
+  repository,** where upstream links any URL: the account is chosen per
+  repository here, and naming one reads the host.
+- **A watch is set by a person or the thread's own agent,** never by an
+  automation, a bot, a link below full access or a thread a link started
+  until a person adopts it.
 - **A workflow is the user's own extension, and one built-in extension runs
   them.** T3 Code keeps workflow files in a folder of their own, loaded by a
   second loader with its own schedules and triggers. Here the extension host

@@ -39,21 +39,28 @@ interface Entry<P> {
   readonly failure: { readonly reason: string; readonly backoffMs: number } | undefined;
 }
 
+/** What every kind of read shares per account: a rate limit's pause and the budget of reads. */
+export const makeAccounts = () => ({
+  pausedUntil: new Map<string, number>(),
+  spent: new Map<string, Array<number>>(),
+});
+export type Accounts = ReturnType<typeof makeAccounts>;
+
 /**
  * What threads' pull requests read, kept per pull request: each is read at
  * most once however many threads link to it, again only when its cadence
  * says (`schedule.ts`) or a caller has reason to think it changed, and never
  * while a failed read backs off or its account is paused by a rate limit.
- * Reads on the cadence, unlike those a caller asks for fresh, stop once the
- * account has made `READS_PER_MINUTE` in the last minute, and an account's
- * pull requests are spread out so they all fit in that budget.
+ * Every read counts against the account's `READS_PER_MINUTE`; once those are
+ * spent, reads on the cadence stop while those a caller asks for fresh are
+ * still made, and an account's pull requests are spread out so they all fit
+ * in that budget.
  */
-export const make = <P extends Pulled>() =>
+export const make = <P extends Pulled>(accounts: Accounts = makeAccounts()) =>
   Effect.sync(() => {
     const entries = new Map<string, Entry<P>>();
     const reading = new Map<string, Deferred.Deferred<P, Unread>>();
-    const pausedUntil = new Map<string, number>();
-    const spent = new Map<string, Array<number>>();
+    const { pausedUntil, spent } = accounts;
 
     const spacing = (account: string) => {
       let followed = 0;
@@ -146,7 +153,8 @@ export const make = <P extends Pulled>() =>
         const now = yield* Clock.currentTimeMillis;
         const last = entries.get(key)?.pullRequest;
         const paused = pausedUntil.get(account) ?? 0;
-        if (paused > now || (!input.fresh && !spend(account, now))) {
+        const allowed = spend(account, now);
+        if (paused > now || (!allowed && !input.fresh)) {
           if (!entries.has(key)) {
             entries.set(key, { account, pullRequest: undefined, nextAt: now, failure: undefined });
           }

@@ -89,6 +89,15 @@ export const ThreadPullRequest = Schema.Struct({
   }),
   title: Schema.NullOr(Schema.String),
   isDraft: Schema.Boolean,
+  watching: Schema.optional(
+    Schema.Literal(true).annotate({ description: "The thread watches it; absent when not." }),
+  ),
+  others: Schema.optional(
+    Schema.Int.annotate({
+      description:
+        "How many more pull requests the thread is tied to; threads.pullRequests lists them.",
+    }),
+  ),
 });
 export type ThreadPullRequest = typeof ThreadPullRequest.Type;
 
@@ -117,6 +126,8 @@ export const pullRequestOf = (
       state: newest.snapshot?.state ?? null,
       title: newest.snapshot?.title ?? null,
       isDraft: newest.snapshot?.isDraft ?? false,
+      ...(newest.watch === undefined ? {} : { watching: true as const }),
+      ...(links.length > 1 ? { others: links.length - 1 } : {}),
     };
   }
   const branch = shell.branchPullRequest;
