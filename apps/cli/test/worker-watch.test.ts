@@ -79,6 +79,33 @@ describe("WorkerWatch", () => {
     expect(event).toEqual(Option.some({ _tag: "Create", path }));
   });
 
+  it("follows a folder given as a symbolic link and reports a write in it", async () => {
+    setup();
+    const target = NodePath.join(folder, "target");
+    NodeFS.mkdirSync(target);
+    const link = NodePath.join(folder, "link");
+    NodeFS.symlinkSync(target, link);
+
+    const event = await Effect.runPromise(
+      Effect.gen(function* () {
+        const ready = yield* Deferred.make<void>();
+        const fiber = yield* WorkerWatch.watch(link, {
+          recursive: true,
+          onReady: () => Deferred.doneUnsafe(ready, Exit.void),
+        }).pipe(
+          Stream.filter((change) => change.path === "extension.json"),
+          Stream.runHead,
+          Effect.forkChild,
+        );
+        yield* Deferred.await(ready);
+        NodeFS.writeFileSync(NodePath.join(target, "extension.json"), "{}");
+        return yield* Fiber.join(fiber);
+      }),
+    );
+
+    expect(event).toEqual(Option.some({ _tag: "Create", path: "extension.json" }));
+  });
+
   it("fails its stream when the folder it watches is removed", async () => {
     setup();
 

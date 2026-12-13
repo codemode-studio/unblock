@@ -37,7 +37,7 @@ const watchInWorker = () => {
     process.exit(1);
   };
   const folder = () => {
-    const stats = NodeFS.lstatSync(root, { throwIfNoEntry: false });
+    const stats = NodeFS.statSync(root, { throwIfNoEntry: false });
     return stats?.isDirectory() ? stats.ino : undefined;
   };
   try {
