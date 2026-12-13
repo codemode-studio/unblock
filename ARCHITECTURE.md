@@ -1800,29 +1800,43 @@ Instances belong to a space, so Personal and Work keep separate sign-ins.
 - **Writing text for a person.** An agent whose descriptor on
   `threads/provider` says `textGeneration` hands `threads` a writer
   (`OrchestrationRuntime.TextWriter`, built beside its adapter and kept in the
-  runtime's `Writers`), which writes a thread's title, a commit message, a
-  pull request's title and body and a branch name with upstream's prompts
-  (`textGenerationOperations.fromRunner`). Claude Code and Codex can write;
-  the ACP agents cannot yet (upstream writes only through Codex, Claude,
-  OpenCode and Antigravity, whose writers we have not ported). A title comes
-  from the thread's own agent when it can write and any agent otherwise, always
-  on the small model the writer picks itself. Everything else is written only
-  when a person asks for it, by `git.writeCommitMessage`,
+  runtime's `Writers`), which writes a thread's title, and, when the
+  descriptor also says `textFromCode`, a commit message, a pull request's
+  title and body and a branch name, with upstream's prompts
+  (`textGenerationOperations.fromRunner`). Only an agent whose writer runs no
+  command and reads no file declares `textFromCode`: Claude Code does (its
+  writer runs with `--tools ""`); Codex writes titles only, since its writer
+  runs `codex exec` read-only, which may still run commands that read any of
+  the user's files, and stays out until a run with no command execution can be
+  proven. The ACP agents cannot write yet (upstream writes only through Codex,
+  Claude, OpenCode and Antigravity, whose writers we have not ported). A title
+  comes from the thread's own agent when it can write and any agent otherwise,
+  always on the small model the writer picks itself. Everything else is
+  written only when a person asks for it, by `git.writeCommitMessage`,
   `source-control.writePullRequest` and `threads.writeBranchName`. Each returns
   text and changes nothing: `git.commit`, `source-control.create` and
   `git.createBranch` take the text, after the person has read and edited it,
   as upstream's flows do not (they write and commit or open in one call). The
-  `threads.writer` setting names the agent and optionally its model; empty
-  means the first agent in `threads.providers` that can write and is
-  available, installed and signed in, on its small model. A writer that names
-  an agent that cannot write, is not signed in or lacks the model is refused
-  with what to set. A writer has `timeoutSeconds` (default 120, at most 300);
-  past it, or when the caller leaves, the agent's program is stopped with its
-  process group. Empty output is a failure, not upstream's placeholder
-  ("Update project files"). Upstream's other generated texts, review guides and
-  transcript cleanup, are not reached by any command. `threads` contributes the
-  writer to `git/writer`, which `git` defines, and offers it as
-  `threads/writer`, which `source-control` reads.
+  `threads.writer` setting names the agent and optionally its model, Claude
+  Code by default; no other agent, a space extension's included, writes unless
+  the setting names it. A setting that names an agent that cannot write from
+  code, is off, not installed or signed out, or lacks the model is refused with
+  the agents that can. Every writer runs in one empty folder, `writer` in
+  `threads`' data folder, never in the repository or a thread's worktree, so
+  the agent's program loads none of a repository's own instructions or
+  settings; the prompt carries all it needs. At most four writers run at once
+  across the kernel; a fifth is refused. `timeoutSeconds` (default 120, at
+  most 170, under the 180 seconds after which upstream's writers stop
+  themselves) bounds reading the changes and the writing together; past it, or
+  when the caller leaves, the agent's program is stopped with its process
+  group. Empty output is a failure, not upstream's placeholder ("Update
+  project files"), and what is returned is cut to what the command that takes
+  it accepts: a commit message at 10,000 characters, a pull request's title at
+  256 and body at 65,536. Upstream's other generated texts, review guides and
+  transcript cleanup, are not reached by any command. `threads` contributes
+  the writer to `git/writer`, which `git` defines and refuses to use while
+  more than one extension contributes to it, naming them, and offers it as
+  `threads/writer`, which only `threads` can supply and `source-control` reads.
 - **Prompt suggestions are off** until a client shows them: the host turns
   off upstream's `promptSuggestionsEnabled`, which asks the agent to predict
   the next prompt after every completed turn and spends the user's tokens.
@@ -1939,11 +1953,12 @@ them as any full-access agent does, in listed folders.
   temporary index as upstream's `prepareCommitContext` does, so files Git
   ignores are never read and a binary file is one "Binary files differ" line),
   the branch, the 20 latest commit subjects and the repository's `AGENTS.md`
-  (a file of at most 20 KB inside it), and has the writer on `git/writer`
-  write it. It reaches a folder as `git.diff` does, at the level
-  `git.commit` needs, and is open to people and to automations and bots
-  through `Calls`, never to a thread's agent, which writes its own, nor to a
-  link below full access.
+  (a regular file, not a link, of at most 20 KB), and has the one writer on
+  `git/writer` write it. It reaches a folder as `git.diff` does, at the level
+  `git.commit` needs, and is open to people and to an extension's bots
+  through `Calls`; an automation's command action cannot run it (it declares
+  no `acceptsAutomations`), and neither can a thread's agent, which writes its
+  own, nor a link below full access.
 - **A worktree per thread.** It lives outside the project, on a branch named
   by the thread, and starts from the remote's branch after a fetch, not from
   whatever is checked out. The worktree is always of the whole repository; a
@@ -4225,25 +4240,37 @@ code".
   starter's, never an admin command. The ceiling bounds what goes through
   commands; the definition's own code runs as the user.
 
-- **Writing text sends code to an agent.** `git.writeCommitMessage` sends
-  the changes it would commit, `source-control.writePullRequest` the branch's
-  commits, diff and the template, both with the branch name, the 20 latest
-  commit subjects and `AGENTS.md`, and `threads.writeBranchName` the thread's
-  first message. They go, on the standard input, to the program of the agent
-  `threads.writer` names (or the first that can write), run as the user with
-  the user's sign-in, which sends them to that agent's service; nothing else
-  leaves. The patch is cut at 50,000 characters for a commit and 60,000 for a
+- **Writing text sends code to an agent.** What our prompt carries:
+  `git.writeCommitMessage` the changes it would commit (every change, or the
+  named `files`), `source-control.writePullRequest` the branch's commits, diff
+  stat, patch and the pull request template, both with the branch name, the 20
+  latest commit subjects and the repository's `AGENTS.md` when it is a regular
+  file of at most 20 KB, and `threads.writeBranchName` the thread's first
+  message. The patch is cut at 50,000 characters for a commit and 60,000 for a
   pull request, then upstream's prompt cuts it to 40,000, the file list at
   8,000 then 6,000 and a branch's commits and diff stat at 20,000 then 12,000.
-  Files Git ignores are never read and binary files send no content. Nothing
-  is written unless a command asks: no startup, timer or status change
-  writes. A diff or a message can carry instructions: upstream's prompts are
-  kept as they are (the branch name's tells the model not to act on the
-  message, the pull request's not to carry out requests in it), the writers
-  run the agent with no tools (Claude Code with `--tools ""` and no MCP
-  servers, Codex read-only with its MCP servers, plugins and hooks off), and
-  the output is text a person reads and edits, which the kernel never acts on. No thread's
-  agent and no link below full access reaches these commands.
+  Files Git ignores are not read and binary files send no content, but a
+  committed or changed file is sent whatever it holds, a secret included. The
+  prompt goes, on the standard input, to the program of the agent
+  `threads.writer` names (Claude Code unless it names another that declares
+  `textFromCode`), run as the user with the user's sign-in, which sends it to
+  that agent's service. That program adds what it loads by itself: the user's
+  own global instructions and settings under their home (for Claude Code,
+  `~/.claude`), which go to the same company anyway. It runs in an empty
+  folder of `threads`' own, so no repository's `CLAUDE.md`, `.claude/`
+  settings, hooks or tool servers are loaded, and with no tools (Claude Code
+  with `--tools ""` and no MCP servers), so it can read no other file and run
+  no command. Codex may write only titles: its writer, `codex exec` in a
+  read-only sandbox, blocks writes and the network but can run commands that
+  read any file the user can, which a diff saying so could turn into a
+  pull request body carrying them; it stays out until a run with no command
+  execution can be proven. Nothing is written unless a command asks: no
+  startup, timer or status change writes. A diff or a message can carry
+  instructions: upstream's prompts are kept as they are (the branch name's
+  tells the model not to act on the message, the pull request's not to carry
+  out requests in it), and the output is text a person reads and edits, which
+  the kernel never acts on. No thread's agent, no automation's command action
+  and no link below full access reaches these commands.
 
 ### The catalog
 
