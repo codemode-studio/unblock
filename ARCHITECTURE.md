@@ -1726,7 +1726,7 @@ from the first:
   fork at a time. Each is `write`
   and held as pin and rename are: at the thread's access mode, and from a
   link only on threads it started. Only `threads.group` reaches agents, as
-  upstream's `t3_thread_group` alone does (its tool kit has no tag tool): a
+  upstream's own thread-group tool alone does (its tool kit has no tag tool): a
   thread's agent groups and ungroups only its own thread, as our agents act
   only on their own threads where upstream's may organize any thread within
   their access, and never moves it from one group to another without
