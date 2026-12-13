@@ -71,7 +71,7 @@ export const take = (accounts: Accounts, account: string, count: number, fresh: 
     const fits = recent.length + count <= READS_PER_MINUTE;
     accounts.spent.set(
       account,
-      fits ? [...recent, ...Array.from({ length: count }, () => now)] : recent,
+      fits || fresh ? [...recent, ...Array.from({ length: count }, () => now)] : recent,
     );
     return fits || fresh
       ? undefined
