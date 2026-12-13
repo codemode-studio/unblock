@@ -389,6 +389,11 @@ const make = Effect.gen(function* () {
       Effect.flatMap((manifest) =>
         load(location.root, manifest).pipe(Effect.map((extension) => ({ manifest, extension }))),
       ),
+      Effect.catchDefect((defect) =>
+        Effect.fail(
+          new ExtensionLoadError({ reason: `Loading crashed: ${Cause.pretty(Cause.die(defect))}` }),
+        ),
+      ),
       Effect.result,
     );
     if (candidate._tag === "Failure") {
@@ -619,6 +624,17 @@ const make = Effect.gen(function* () {
     for (const id of yield* idsIn(directory)) initial.add(id);
   }
   yield* start.expect(initial.size);
+  const loadAtStart = (id: ExtensionId) =>
+    syncQueued(id).pipe(
+      Effect.catchCause((cause) =>
+        Cause.hasInterruptsOnly(cause)
+          ? Effect.failCause(cause)
+          : Effect.logError("Loading an extension at start failed", cause).pipe(
+              Effect.annotateLogs({ extension: id }),
+            ),
+      ),
+      Effect.ensuring(start.loadedOne),
+    );
   yield* Effect.gen(function* () {
     yield* Effect.forEach(
       initial,
@@ -632,9 +648,7 @@ const make = Effect.gen(function* () {
         ),
       { concurrency: "unbounded", discard: true },
     );
-    yield* Effect.forEach(initial, (id) => Effect.ensuring(syncQueued(id), start.loadedOne), {
-      discard: true,
-    });
+    yield* Effect.forEach(initial, loadAtStart, { discard: true });
   }).pipe(
     Effect.catchCause((cause) =>
       Cause.hasInterruptsOnly(cause)

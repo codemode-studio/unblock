@@ -99,7 +99,8 @@ let lingering:
 
 /**
  * Stands in for importing a module. An extension's `behavior` file is what its
- * `<id>.say` command answers, except "broken" (cannot be loaded), "refuses"
+ * `<id>.say` command answers, except "broken" (cannot be loaded), "dies" (its load
+ * crashes with a defect), "refuses"
  * (loads, then fails to activate), "caller" (answers its caller as JSON),
  * "throws" (whose command and `<id>.watch` stream throw before returning),
  * "setting" (declares the setting `<id>.choice`), "counter" (counts its
@@ -119,6 +120,7 @@ const loader = Layer.succeed(ExtensionLoader.ExtensionLoader, {
       if (behavior === "broken") {
         return yield* new ExtensionLoader.ExtensionLoadError({ reason: "Could not load it." });
       }
+      if (behavior === "dies") return yield* Effect.die(new Error("The loader crashed."));
       const say = Command.make(`${NodePath.basename(root)}.say`, {
         title: "Say",
         input: Schema.Struct({}),
@@ -821,8 +823,9 @@ describe("ExtensionHost", () => {
     expect(result.racy).toBeGreaterThan(1);
   });
 
-  it("reports an extension that never loaded without stopping the others", async () => {
+  it("reports an extension that never loaded or whose load crashed without stopping the others", async () => {
     setup();
+    write(builtin(), "crashes", "dies");
     write(space(), "bad", "broken");
     write(space(), "good", "fine");
     write(space(), "outside", "fine");
@@ -837,13 +840,20 @@ describe("ExtensionHost", () => {
         const all = yield* host.list;
         const states = all.map((entry) => `${entry.id}:${entry.state}`).toSorted();
         const outside = all.find((entry) => entry.id === "outside")?.error;
-        return { states, outside, good: yield* say("good") };
+        const crashed = all.find((entry) => entry.id === "crashes")?.error;
+        return {
+          states,
+          outside,
+          crashed: crashed?.includes("The loader crashed."),
+          good: yield* say("good"),
+        };
       }),
     );
 
     expect(result).toEqual({
-      states: ["bad:failed", "good:active", "outside:failed"],
+      states: ["bad:failed", "crashes:failed", "good:active", "outside:failed"],
       outside: "extension.json is invalid: its entry must be a file inside the extension's folder.",
+      crashed: true,
       good: "fine",
     });
   });
