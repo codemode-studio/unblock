@@ -151,6 +151,14 @@ Rules:
 - Everything `activate` registers is owned by the extension's Scope. Unloading
   closes the Scope and every registration disappears. No extension writes
   cleanup code.
+- A process an extension starts through the SDK's `ChildProcessSpawner` ends
+  with the scope that started it, a command's or the extension's: it gets
+  SIGTERM, and SIGKILL two seconds later unless its command or `kill` names
+  its own `forceKillAfter`. Each is sent to the process's group, which it leads
+  unless its command sets `detached: false`, so what it started ends with it.
+  So no program that ignores SIGTERM keeps a command, an unload or a stop
+  waiting; a built-in's layers spawn through that service too, never through
+  a `NodeServices` of their own.
 - Sources, in order: built in (`extensions/` in this repo), the user's own
   (`~/.un/extensions`), a space's (`~/.un/spaces/<space>/extensions`), a
   project's (`.un/extensions`). A later source with the same id replaces an
