@@ -45,18 +45,22 @@ const endingSessionsWhenGone = (
   return {
     ...adapter,
     openSession: (input) =>
-      Effect.map(adapter.openSession(input), (session) => ({
-        ...session,
-        events: session.events.pipe(failWhenGone(session.providerSessionId)),
-        ...(session.subscribeEvents === undefined
-          ? {}
-          : {
-              subscribeEvents: Effect.map(session.subscribeEvents, (subscription) => ({
-                ...subscription,
-                events: subscription.events.pipe(failWhenGone(session.providerSessionId)),
-              })),
-            }),
-      })),
+      Effect.map(adapter.openSession(input), (session) => {
+        const { subscribeEvents } = session;
+        return {
+          ...session,
+          events: session.events.pipe(failWhenGone(session.providerSessionId)),
+          ...(subscribeEvents === undefined
+            ? {}
+            : {
+                subscribeEvents: (accept) =>
+                  Effect.map(subscribeEvents(accept), (subscription) => ({
+                    ...subscription,
+                    events: subscription.events.pipe(failWhenGone(session.providerSessionId)),
+                  })),
+              }),
+        };
+      }),
   };
 };
 

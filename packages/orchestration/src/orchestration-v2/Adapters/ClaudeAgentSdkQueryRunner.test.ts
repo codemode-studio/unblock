@@ -1,8 +1,8 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/orchestration-v2/Adapters/ClaudeAgentSdkQueryRunner.test.ts
-// at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
+// at commit fc9d1b57cf517bac7375d82b9d6fffec1985aef0.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
-// @effect-diagnostics nodeBuiltinImport:off -- the fake CLI and its leftover child are real processes.
+// oxlint-disable effecttsgo/node-builtin-import -- the fake CLI and its leftover child are real processes.
 import * as ClaudeSdk from "@anthropic-ai/claude-agent-sdk";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
@@ -667,7 +667,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
         args: [],
         cwd: dir,
         env: process.env,
-        // @effect-diagnostics-next-line abortControllerInEffect:off - This crash fixture closes pipes itself; aborting on test teardown raises an unrelated process error.
+        // oxlint-disable-next-line effecttsgo/abort-controller-in-effect -- This crash fixture closes pipes itself; aborting on test teardown raises an unrelated process error.
         signal: new AbortController().signal,
       }) as NodeChildProcess.ChildProcess;
       yield* Effect.addFinalizer(() =>

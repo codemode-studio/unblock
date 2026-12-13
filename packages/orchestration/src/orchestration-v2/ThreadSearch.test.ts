@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/orchestration-v2/ThreadSearch.test.ts
-// at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
+// at commit fc9d1b57cf517bac7375d82b9d6fffec1985aef0.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
 import { assert, it } from "@effect/vitest";
@@ -532,6 +532,13 @@ it.layer(layerTest)("ThreadSearch filters before it ranks", (it) => {
             "user",
             "See [\\_first\\_ `one](https://example.test/firsthidden).\r\rSee [\\_secondparagraph\\_ `two](https://example.test/secondhidden).",
           ),
+          message(
+            escaped,
+            "heron-nested-tails",
+            "user",
+            String.raw`Inspect [\_\_nested\_\_.py](https://example.test/Foo_(bar_(baz))) and [quoted-plan](https://example.test/double-hidden "say \"v2\"") now`,
+          ),
+          message(escaped, "heron-multiline-tail", "user", "Keep [c](https://x.dev/multi-kept\n)"),
         ],
         projections.apply,
         { discard: true },
@@ -566,6 +573,8 @@ it.layer(layerTest)("ThreadSearch filters before it ranks", (it) => {
         ["_caption_", "_caption_"],
         ["literalneedle", "[sample](literalneedle)"],
         ["_secondparagraph_", "_secondparagraph_"],
+        ["__nested__.py", "Inspect __nested__.py and quoted-plan now"],
+        ["multi-kept", "[c](https://x.dev/multi-kept )"],
       ] as const) {
         const hits = (yield* search.search({ query })).matches;
         assert.deepEqual(
@@ -588,6 +597,8 @@ it.layer(layerTest)("ThreadSearch filters before it ranks", (it) => {
         "outerneedle",
         "firsthidden",
         "secondhidden",
+        "bar_(baz)",
+        "double-hidden",
       ]) {
         assert.deepEqual((yield* search.search({ query: hidden })).matches, [], hidden);
       }
@@ -685,10 +696,23 @@ it.layer(layerTest)("ThreadSearch across scripts and without the index", (it) =>
             [trust, true],
           ],
         );
+        const cyrillic = ThreadId.make("thread:cyrillic");
+        yield* Effect.forEach(
+          [
+            thread(cyrillic, project),
+            message(cyrillic, "cyrillic", "user", "Обновить ПОИСК ΟΔΥΣΣΕΑΣ"),
+          ],
+          projections.apply,
+          { discard: true },
+        );
         // Without the index (an SQLite build without FTS5 trigrams) search scans instead.
         yield* sql`DROP TABLE orchestration_v2_message_search`;
         assert.deepEqual(yield* threadIds("検索"), [threadId]);
         assert.deepEqual(yield* threadIds("fts"), [threadId]);
+        // lower() folds only ASCII, so a scan still matches other scripts in any case.
+        for (const query of ["обновить поиск", "οδυσσεας"]) {
+          assert.deepEqual(yield* threadIds(query), [cyrillic], query);
+        }
       }),
   );
 });

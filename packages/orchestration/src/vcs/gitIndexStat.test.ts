@@ -1,8 +1,8 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/vcs/gitIndexStat.test.ts
-// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// at commit fc9d1b57cf517bac7375d82b9d6fffec1985aef0.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
-// @effect-diagnostics nodeBuiltinImport:off - Fixtures drive git and cp directly and read raw stat data.
+// oxlint-disable effecttsgo/node-builtin-import -- Fixtures drive git and cp directly and read raw stat data.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
@@ -13,6 +13,8 @@ import { symlinksSupported } from "@unblock/orchestration-shared/testing/symlink
 import * as Effect from "effect/Effect";
 
 import { indexEntryStat, parseIndex, restatIndex } from "./gitIndexStat.ts";
+
+const BOM_FILENAME = "\uFEFFnotes.txt";
 
 const git = (cwd: string, args: ReadonlyArray<string>, env: NodeJS.ProcessEnv = {}) =>
   NodeChildProcess.execFileSync("git", args, {
@@ -33,6 +35,7 @@ const makeCopiedCheckout = Effect.acquireRelease(
     NodeFS.writeFileSync(NodePath.join(repo, ".gitattributes"), "*.txt filter=probe\n");
     NodeFS.mkdirSync(NodePath.join(repo, "nested"));
     NodeFS.writeFileSync(NodePath.join(repo, "a.txt"), "alpha\n");
+    NodeFS.writeFileSync(NodePath.join(repo, BOM_FILENAME), "notes\n");
     NodeFS.writeFileSync(NodePath.join(repo, "nested", "b.txt"), "beta\n");
     NodeFS.writeFileSync(NodePath.join(repo, "run.sh"), "#!/bin/sh\n", { mode: 0o755 });
     NodeFS.symlinkSync("a.txt", NodePath.join(repo, "link"));
@@ -49,7 +52,7 @@ const makeCopiedCheckout = Effect.acquireRelease(
       env,
     );
     // Old mtimes keep every entry clear of Git's racy-clean re-read.
-    for (const name of ["a.txt", "nested/b.txt", "run.sh", ".gitattributes"]) {
+    for (const name of ["a.txt", "nested/b.txt", "run.sh", ".gitattributes", BOM_FILENAME]) {
       NodeFS.utimesSync(NodePath.join(source, name), 1_000_000, 1_000_000);
     }
     git(
@@ -83,7 +86,14 @@ describe.skipIf(!symlinksSupported)("restatIndex", () => {
       const parsed = parseIndex(NodeFS.readFileSync(sourceIndex));
       assert.isNotNull(parsed);
       const paths = parsed!.entries.map((entry) => entry.path);
-      assert.deepStrictEqual(paths, [".gitattributes", "a.txt", "link", "nested/b.txt", "run.sh"]);
+      assert.deepStrictEqual(paths, [
+        ".gitattributes",
+        "a.txt",
+        "link",
+        "nested/b.txt",
+        "run.sh",
+        BOM_FILENAME,
+      ]);
 
       const restated = restatIndex(parsed!, statAll(copy, paths), { verify: true });
       assert.isNotNull(restated);

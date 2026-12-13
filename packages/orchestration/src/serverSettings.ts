@@ -1,4 +1,4 @@
-// Stand-in for T3 Code's apps/server/src/serverSettings.ts at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
+// Stand-in for T3 Code's apps/server/src/serverSettings.ts at commit fc9d1b57cf517bac7375d82b9d6fffec1985aef0.
 // A host passes the settings and says when they change; tests pass overrides to layerTest, which never change.
 
 import {
@@ -21,6 +21,7 @@ export class ServerSettingsService extends Context.Service<
   {
     readonly managedPolicy?: ManagedPolicySummary | undefined;
     readonly getSettings: Effect.Effect<ServerSettings, ServerSettingsError>;
+    readonly streamChanges: Stream.Stream<ServerSettings>;
     readonly subscribeChanges: Effect.Effect<Stream.Stream<ServerSettings>, never, Scope.Scope>;
   }
 >()("un/serverSettings/ServerSettingsService") {}
@@ -32,6 +33,7 @@ export const layerTest = (
   Layer.succeed(ServerSettingsService, {
     managedPolicy,
     getSettings: Effect.succeed(deepMerge(DEFAULT_SERVER_SETTINGS, overrides)),
+    streamChanges: Stream.empty,
     subscribeChanges: Effect.succeed(Stream.empty),
   });
 

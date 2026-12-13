@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/provider/codexUsageLimits.ts
-// at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
+// at commit fc9d1b57cf517bac7375d82b9d6fffec1985aef0.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
 import type {
@@ -190,20 +190,29 @@ export function mergeCodexRateLimits(
   };
 }
 
-/** All exhausted windows must reset before a continuation can run. */
+export function activeCodexUsageLimit(
+  snapshot: CodexRateLimitSnapshot | undefined,
+  now?: DateTime.Utc,
+) {
+  if (!snapshot) return undefined;
+  const nowMs = now === undefined ? undefined : DateTime.toEpochMillis(now);
+  let resetAt: string | undefined;
+  for (const window of codexRateLimitsToWindows(snapshot)) {
+    if (window.usedPercent < 100) continue;
+    // All exhausted windows must reset before a continuation can run.
+    if (!window.resetsAt) return { resetAt: null };
+    if (nowMs !== undefined && Date.parse(window.resetsAt) <= nowMs) continue;
+    if (resetAt === undefined || Date.parse(window.resetsAt) > Date.parse(resetAt)) {
+      resetAt = window.resetsAt;
+    }
+  }
+  return resetAt === undefined ? undefined : { resetAt };
+}
+
 export function codexUsageLimitResetAt(
   snapshot: CodexRateLimitSnapshot | undefined,
 ): string | null {
-  if (!snapshot) return null;
-  const windows = codexRateLimitsToWindows(snapshot).filter((window) => window.usedPercent >= 100);
-  if (windows.length === 0 || windows.some((window) => !window.resetsAt)) return null;
-  return windows.reduce<string | null>(
-    (latest, window) =>
-      latest === null || Date.parse(window.resetsAt!) > Date.parse(latest)
-        ? window.resetsAt!
-        : latest,
-    null,
-  );
+  return activeCodexUsageLimit(snapshot)?.resetAt ?? null;
 }
 
 const CODEX_RESET_TEXT =

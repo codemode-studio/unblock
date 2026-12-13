@@ -1,4 +1,4 @@
-// Stand-in for T3 Code's apps/server/src/orchestration-v2/runtimeLayer.ts at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
+// Stand-in for T3 Code's apps/server/src/orchestration-v2/runtimeLayer.ts at commit fc9d1b57cf517bac7375d82b9d6fffec1985aef0.
 // Only the event sink and the core graph the replay harness and Story tests run; MCP app requests and sign-in are not in this build. Hosts compose their own runtime in src/host/OrchestrationRuntime.ts.
 
 import * as IdAllocator from "@unblock/provider-core/server/IdAllocator";
@@ -13,6 +13,7 @@ import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
+import * as BackgroundCompactionService from "./BackgroundCompactionService.ts";
 import * as CheckpointCaptureService from "./CheckpointCaptureService.ts";
 import * as CheckpointRollbackService from "./CheckpointRollbackService.ts";
 import * as CheckpointService from "./CheckpointService.ts";
@@ -128,6 +129,7 @@ const layerRunExecutionServiceProvided = RunExecutionService.layer.pipe(
 const layerProviderTurnStartServiceProvided = ProviderTurnStartService.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
+      BackgroundCompactionService.layer,
       layerContextHandoffServiceProvided,
       layerEventSink,
       IdAllocator.layer,
@@ -240,6 +242,7 @@ const layerProviderRuntimeRecoveryProvided = ProviderRuntimeRecoveryService.laye
  * generation, and worktree restore.
  */
 export const layerCore = Layer.mergeAll(
+  BackgroundCompactionService.layer,
   layerOrchestratorProvided,
   layerThreadManagementProvided,
   layerEffectWorkerProvided,

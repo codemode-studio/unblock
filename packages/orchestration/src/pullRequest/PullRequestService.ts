@@ -1,4 +1,4 @@
-// Stand-in for T3 Code's apps/server/src/pullRequest/PullRequestService.ts at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
+// Stand-in for T3 Code's apps/server/src/pullRequest/PullRequestService.ts at commit fc9d1b57cf517bac7375d82b9d6fffec1985aef0.
 // A pull request's summary is what the host's PullRequestHost reads from the project's checkout, at the
 // cadence the host keeps; nothing else of upstream's service is here. Refreshing after a turn and the
 // linked-threads notice do nothing, and no merge or refresh is announced: the host's changes reach

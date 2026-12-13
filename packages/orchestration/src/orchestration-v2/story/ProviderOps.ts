@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/orchestration-v2/story/ProviderOps.ts
-// at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
+// at commit fc9d1b57cf517bac7375d82b9d6fffec1985aef0.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
 import type {
@@ -27,6 +27,8 @@ interface CallViewBase {
 
 interface OpenSessionCallView extends CallViewBase {
   readonly providerSessionId: ProviderSessionId;
+  readonly model: string;
+  readonly cwd: string | null;
 }
 
 interface ResumeThreadCallView extends CallViewBase {
@@ -43,6 +45,7 @@ export interface StartTurnCallView extends CallViewBase {
   readonly messageId: MessageId;
   readonly text: string;
   readonly model: string;
+  readonly cwd: string | null;
   readonly providerThreadId: ProviderThreadId;
   readonly raw: ProviderAdapter.ProviderAdapterV2TurnInput;
 }
@@ -234,6 +237,15 @@ export const interruptError =
       driver: call.driver,
       providerThreadId: call.providerThreadId,
       providerTurnId: call.providerTurnId,
+      cause,
+    });
+
+export const openSessionError =
+  (cause: unknown) =>
+  (call: OpenSessionCallView): ProviderAdapter.ProviderAdapterOpenSessionError =>
+    new ProviderAdapter.ProviderAdapterOpenSessionError({
+      driver: call.driver,
+      providerSessionId: call.providerSessionId,
       cause,
     });
 

@@ -1,6 +1,6 @@
 --- a/src/orchestration-v2/Orchestrator.control-reads.test.ts
 +++ b/src/orchestration-v2/Orchestrator.control-reads.test.ts
-@@ -58,6 +58,8 @@ declare module "node:sqlite" {
+@@ -60,6 +60,8 @@ declare module "node:sqlite" {
    }
  }
  
@@ -9,11 +9,11 @@
  const instanceId = ProviderInstanceId.make("codex");
  const modelSelection = { instanceId, model: "gpt-5.1-codex" };
  const adapter = {
-@@ -2142,6 +2144,7 @@ it.effect("starts, finishes and follows up a task without reading the parent's h
+@@ -2163,6 +2165,7 @@ it.effect("records a new thread and delegates work without reading the parent's
        [parentRun.id, providerTurnId],
      );
  
 +    if (!countsVmSteps) return;
-     // Start, finish and follow-up read the task's own records and the run it binds to, so their VM
-     // steps, which are deterministic, must stay flat on a copy with a long parent history. Left out:
-     // the counts that number the task and its wake, which walk one index.
+     // SQLite VM steps must stay flat as parent history grows. Exclude the counts that number
+     // the task and its wake, which walk one index.
+     const copyPath = "file:/delegated-task-reads?vfs=memdb";

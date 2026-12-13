@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/orchestration-v2/story/Runner.ts
-// at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
+// at commit fc9d1b57cf517bac7375d82b9d6fffec1985aef0.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
 import {
@@ -93,6 +93,13 @@ const run = Effect.fn("Story.run")(function* (
   const adapters = providers.map(([key, config]) =>
     StubAdapter.make({ key, config, calls, turns }),
   );
+  const continuationKeys = providers.some(([, config]) => config.continuationKey !== undefined)
+    ? Object.fromEntries(
+        providers.flatMap(([key, config]) =>
+          config.continuationKey === undefined ? [] : [[key, config.continuationKey]],
+        ),
+      )
+    : undefined;
 
   const layerDatabase = SqlitePersistence.layerMemory;
   const runtime = yield* Layer.build(
@@ -100,7 +107,10 @@ const run = Effect.fn("Story.run")(function* (
       layerDatabase,
       ProviderReplayHarness.layerWithRegistry(
         { name: storyName },
-        ProviderAdapterRegistry.layerFromAdapters(adapters),
+        ProviderAdapterRegistry.layerFromAdapters(
+          adapters,
+          continuationKeys === undefined ? undefined : { continuationKeys },
+        ),
         // Stories drive the effect worker one claim at a time instead of running its daemon.
         {
           ...harnessOptions,
@@ -300,6 +310,28 @@ const run = Effect.fn("Story.run")(function* (
         const projection = yield* projectionOf(orchestrator, threadId);
         return yield* Effect.try({
           try: () => step.check(projection),
+          catch: (cause) =>
+            new StepFailed({
+              message: cause instanceof Error ? cause.message : String(cause),
+              label: threadId,
+            }),
+        });
+      }
+      case "Shell": {
+        const threadId = resolve(step.threadId);
+        touched.add(threadId);
+        const shell = yield* orchestrator
+          .getThreadShell(threadId)
+          .pipe(Effect.mapError((cause) => new StepFailed({ message: cause.message })));
+        if (shell === null) {
+          return yield* new StepFailed({ message: `no shell for ${threadId}`, label: threadId });
+        }
+        const index = yield* orchestrator
+          .listActiveShellIndex()
+          .pipe(Effect.mapError((cause) => new StepFailed({ message: cause.message })));
+        const entry = index.find((candidate) => candidate.id === threadId);
+        return yield* Effect.try({
+          try: () => step.check(shell, entry === undefined ? null : { mayBeLive: entry.mayBeLive }),
           catch: (cause) =>
             new StepFailed({
               message: cause instanceof Error ? cause.message : String(cause),

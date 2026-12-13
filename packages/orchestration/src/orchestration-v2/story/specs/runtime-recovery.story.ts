@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/orchestration-v2/story/specs/runtime-recovery.story.ts
-// at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
+// at commit fc9d1b57cf517bac7375d82b9d6fffec1985aef0.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
 import { assert, describe, it } from "@effect/vitest";
@@ -105,4 +105,20 @@ describe("Spec: Provider Runtime Recovery", () => {
       );
     },
   );
+
+  it.effect("holds queued messages across process loss until explicitly resumed", () => {
+    const t1 = Thread.ref("recovery-queued-hold");
+    return story(
+      Story.runningTurn(t1, "active"),
+      Story.when(Thread.queue(t1, "queued-after-crash")),
+
+      Story.reconcile("startup"),
+      Story.runs(t1, ["cancelled", "queued:held"]),
+
+      Story.when(Thread.resumeQueue(t1)),
+      Story.turnStarts(t1, "queued-after-crash"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.runs(t1, ["cancelled", "completed"]),
+    );
+  });
 });

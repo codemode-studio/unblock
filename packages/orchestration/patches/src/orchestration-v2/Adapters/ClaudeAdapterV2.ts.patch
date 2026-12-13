@@ -1,8 +1,8 @@
 --- a/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts
 +++ b/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts
-@@ -2759,23 +2759,6 @@ function splitClaudeSleepTimerSteps(tail: string): string[] | undefined {
-   return steps;
- }
+@@ -2794,23 +2794,6 @@ function splitClaudeSleepTimerSteps(tail: string): string[] | undefined {
+ 
+ const LISTED_BACKGROUND_TASK_IDS_MAX = 256;
  
 -// Claude Code defers most MCP tools behind ToolSearch, and the system prompt tells it when
 -// to reach for un_background_wait.
@@ -24,7 +24,7 @@
  // Claude reads a CLAUDE.md that names a missing browser CLI as the user asking for it, and installs it.
  const CLAUDE_BROWSER_INSTRUCTIONS = `${UNBLOCK_BROWSER_TOOL_INSTRUCTIONS.trim()} A browser tool that project docs name but that is not installed is no reason to switch: use preview, and do not install it.`;
  
-@@ -2973,13 +2956,12 @@ export function makeClaudeQueryOptions(input: {
+@@ -3017,13 +3000,12 @@ export function makeClaudeQueryOptions(input: {
          buildRuntimeInstructions({
            harness: "Claude Code",
            agentFeedback,
@@ -39,7 +39,7 @@
                (browserInstructions ? `\n${CLAUDE_BROWSER_INSTRUCTIONS}\n` : "") +
                (deviceInstructions
                  ? `\n${UNBLOCK_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH}\n`
-@@ -3111,29 +3093,6 @@ export const readClaudeLaunchArgSettings = Effect.fn("ClaudeAdapterV2.readLaunch
+@@ -3155,29 +3137,6 @@ export const readClaudeLaunchArgSettings = Effect.fn("ClaudeAdapterV2.readLaunch
  
  export const CLAUDE_UNBLOCK_MCP_TOOL_WILDCARD = "mcp__un__*";
  
@@ -69,7 +69,7 @@
  // The name this adapter registers Unblock's MCP server under, and so the one Claude gives for it.
  const CLAUDE_UNBLOCK_MCP_SERVER = "un";
  
-@@ -3158,7 +3117,7 @@ export function claudeMcpQueryOverrides(input: {
+@@ -3202,7 +3161,7 @@ export function claudeMcpQueryOverrides(input: {
    }
    const tools = session.tools ?? McpProviderSession.EMPTY_MCP_PROVIDER_SESSION_TOOLS;
    const mcpAllowedTools = input.readOnlySandbox
@@ -78,7 +78,7 @@
      : [CLAUDE_UNBLOCK_MCP_TOOL_WILDCARD];
    // The user's servers are not pre-approved: full access already skips the
    // prompt, so an allow rule would only bypass the modes that ask to approve.
-@@ -15300,13 +15259,16 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
+@@ -15594,13 +15553,16 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
              promptSuggestions:
                !isDelegatedAppThread(turnInput.appThread) && (yield* promptSuggestionsEnabled),
              ...(sdkSettings === undefined ? {} : { sdkSettings }),

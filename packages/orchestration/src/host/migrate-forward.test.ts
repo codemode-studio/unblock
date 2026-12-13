@@ -15,7 +15,7 @@ import * as Layer from "effect/Layer";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import { runMigrations } from "../persistence/Migrations.ts";
 
-const SCHEMA_BEFORE_ECC3BA72 = 133;
+const SCHEMA_BEFORE_FC9D1B57 = 135;
 const at = DateTime.makeUnsafe(Date.UTC(2026, 11, 1));
 const providerInstanceId = ProviderInstanceId.make("claude");
 
@@ -85,10 +85,10 @@ const layer = ProjectionStore.layer.pipe(
   Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
 );
 
-it.layer(layer)("a database from before ecc3ba72", (layered) => {
+it.layer(layer)("a database from before fc9d1b57", (layered) => {
   layered.effect("migrates forward and still reads the same threads and messages", () =>
     Effect.gen(function* () {
-      yield* runMigrations({ toMigrationInclusive: SCHEMA_BEFORE_ECC3BA72 });
+      yield* runMigrations({ toMigrationInclusive: SCHEMA_BEFORE_FC9D1B57 });
       const store = yield* ProjectionStore.ProjectionStoreV2;
       for (const thread of threads) {
         yield* store.apply(created(thread.id));
@@ -113,10 +113,7 @@ it.layer(layer)("a database from before ecc3ba72", (layered) => {
         threads.map((thread) => thread.text),
       );
 
-      assert.deepStrictEqual(yield* runMigrations(), [
-        [134, "RefreshLinkLabelSearchText"],
-        [135, "ScheduledTaskGateScript"],
-      ]);
+      assert.deepStrictEqual(yield* runMigrations(), [[136, "DropUnusedNodeAndTurnItemIndexes"]]);
 
       assert.deepStrictEqual(yield* read, before);
     }),

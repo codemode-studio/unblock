@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/orchestration-v2/CommandOutputHub.test.ts
-// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// at commit fc9d1b57cf517bac7375d82b9d6fffec1985aef0.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
 import { assert, it } from "@effect/vitest";
@@ -47,7 +47,7 @@ const layerTest = Layer.mergeAll(
   layerTestEventSink,
   IdAllocator.layer,
   CommandOutputHub.layer.pipe(Layer.provide(Layer.merge(layerTestEventSink, layerTestStores))),
-);
+).pipe(Layer.provide(NodeCrypto.layerSecureRandom));
 
 const modelSelection = {
   instanceId: ProviderInstanceId.make("codex"),

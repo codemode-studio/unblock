@@ -1,11 +1,12 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/orchestration-v2/story/Step.ts
-// at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
+// at commit fc9d1b57cf517bac7375d82b9d6fffec1985aef0.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
 import type {
   OrchestrationV2DomainEvent,
   OrchestrationV2Run,
   OrchestrationV2ThreadProjection,
+  OrchestrationV2ThreadShell,
   ThreadId,
 } from "@unblock/orchestration-contracts";
 import type * as ProviderAdapter from "@unblock/provider-core/server/ProviderAdapter";
@@ -47,6 +48,11 @@ export type Step =
       readonly _tag: "Projection";
       readonly threadId: ThreadId;
       readonly check: (projection: OrchestrationV2ThreadProjection) => void;
+    }
+  | {
+      readonly _tag: "Shell";
+      readonly threadId: ThreadId;
+      readonly check: (shell: OrchestrationV2ThreadShell, index: ShellIndexView | null) => void;
     }
   | {
       readonly _tag: "Events";
@@ -130,6 +136,15 @@ export const projection = (
   threadId: ThreadId,
   check: (projection: OrchestrationV2ThreadProjection) => void,
 ): Step => ({ _tag: "Projection", threadId, check });
+
+/** What the active shell index says about a thread, or null when the index omits it. */
+export type ShellIndexView = { readonly mayBeLive: boolean };
+
+/** The thread's shell row as thread lists read it from storage, with its active index entry. */
+export const shell = (
+  threadId: ThreadId,
+  check: (shell: OrchestrationV2ThreadShell, index: ShellIndexView | null) => void,
+): Step => ({ _tag: "Shell", threadId, check });
 
 export const events = (
   threadId: ThreadId,

@@ -1,6 +1,6 @@
 --- a/src/orchestration-v2/ProjectionStore.test.ts
 +++ b/src/orchestration-v2/ProjectionStore.test.ts
-@@ -75,6 +75,8 @@ declare module "node:sqlite" {
+@@ -78,6 +78,8 @@ declare module "node:sqlite" {
    }
  }
  
@@ -9,7 +9,7 @@
  const layerTest = Layer.mergeAll(
    ProjectionStore.layer.pipe(
      Layer.provide(NodeCrypto.layerDigest),
-@@ -4630,19 +4632,21 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
+@@ -5110,19 +5112,21 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
              `${query}\n${plan.join("\n")}`,
            );
          }
@@ -44,7 +44,7 @@
        }
        // Rows that a rolled-back run hides below the page still shift every position above them.
        const setOldRunStatus = (status: "rolled_back" | "completed") => sql`
-@@ -5195,18 +5199,20 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
+@@ -5675,18 +5679,20 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
          using copy = new NodeSqlite.DatabaseSync(copyPath);
          yield* sql`VACUUM INTO ${copyPath}`;
          assert.isNotEmpty(windowStatements);
@@ -77,7 +77,7 @@
        }
        assert.deepEqual(
          runlessWindow.projection.turnItems.map((item) => item.ordinal),
-@@ -5287,27 +5293,29 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
+@@ -5767,29 +5773,31 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
          const livePath = "file:/thread-window-live-steps?vfs=memdb";
          using copy = new NodeSqlite.DatabaseSync(livePath);
          yield* sql`VACUUM INTO ${livePath}`;
@@ -90,18 +90,6 @@
 -        const deleteOrdinals = (from: number, to: number) =>
 -          copy.exec(
 -            `DELETE FROM orchestration_v2_projection_turn_items WHERE ordinal BETWEEN ${from} AND ${to}`,
--          );
--        // Nothing below the newest 502 rows is read to find the tail.
--        const fullSteps = liveSteps();
--        assert.isAbove(fullSteps, 0);
--        deleteOrdinals(2, 498);
--        assert.isAtMost(fullSteps, liveSteps() * 1.1);
--        // The rows themselves are read only from the newest page, not from all 502.
--        const rowStatements = liveStatements.filter(([query]) => query.includes("work_segments"));
--        assert.lengthOf(rowStatements, 1);
--        const pageSteps = liveSteps(rowStatements);
--        deleteOrdinals(499, 900);
--        assert.isAtMost(pageSteps, liveSteps(rowStatements) * 1.1);
 +        if (countsVmSteps) {
 +          const liveSteps = (statements = liveStatements) =>
 +            statements.reduce((steps, [query, params]) => {
@@ -119,7 +107,22 @@
 +          deleteOrdinals(2, 498);
 +          assert.isAtMost(fullSteps, liveSteps() * 1.1);
 +          // The rows themselves are read only from the newest page, not from all 502.
-+          const rowStatements = liveStatements.filter(([query]) => query.includes("work_segments"));
++          const rowStatements = liveStatements.filter(([query]) =>
++            query.includes("retained AS MATERIALIZED"),
+           );
+-        // Nothing below the newest 502 rows is read to find the tail.
+-        const fullSteps = liveSteps();
+-        assert.isAbove(fullSteps, 0);
+-        deleteOrdinals(2, 498);
+-        assert.isAtMost(fullSteps, liveSteps() * 1.1);
+-        // The rows themselves are read only from the newest page, not from all 502.
+-        const rowStatements = liveStatements.filter(([query]) =>
+-          query.includes("retained AS MATERIALIZED"),
+-        );
+-        assert.lengthOf(rowStatements, 1);
+-        const pageSteps = liveSteps(rowStatements);
+-        deleteOrdinals(499, 900);
+-        assert.isAtMost(pageSteps, liveSteps(rowStatements) * 1.1);
 +          assert.lengthOf(rowStatements, 1);
 +          const pageSteps = liveSteps(rowStatements);
 +          deleteOrdinals(499, 900);
@@ -128,10 +131,10 @@
          // The tail search reads conversation rows from their own index, not past the work rows.
          const tailSearch = liveStatements.find(([query]) => query.includes("visible_tail"));
          assert.isDefined(tailSearch);
-@@ -5388,17 +5396,19 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
-           plan.some((detail) => detail.includes("turn_items_thread_ordinal_idx")),
-           plan.join("\n"),
-         );
+@@ -5890,19 +5898,21 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
+             plan.join("\n"),
+           );
+         }
 -        const candidateSteps = () => {
 -          const statement = copy.prepare(query);
 -          statement.all(...(params as ReadonlyArray<NodeSqlite.SQLInputValue>));
@@ -139,9 +142,11 @@
 -        };
 -        const fullSteps = candidateSteps();
 -        assert.isAbove(fullSteps, 0);
--        copy.exec(
--          "DELETE FROM orchestration_v2_projection_turn_items WHERE ordinal BETWEEN 2 AND 799",
--        );
+-        copy
+-          .prepare(
+-            "DELETE FROM orchestration_v2_projection_turn_items WHERE ordinal BETWEEN 2 AND ?",
+-          )
+-          .run(discardThrough);
 -        assert.isAtMost(fullSteps, candidateSteps() * 1.1);
 +        if (countsVmSteps) {
 +          const candidateSteps = () => {
@@ -151,11 +156,13 @@
 +          };
 +          const fullSteps = candidateSteps();
 +          assert.isAbove(fullSteps, 0);
-+          copy.exec(
-+            "DELETE FROM orchestration_v2_projection_turn_items WHERE ordinal BETWEEN 2 AND 799",
-+          );
++          copy
++            .prepare(
++              "DELETE FROM orchestration_v2_projection_turn_items WHERE ordinal BETWEEN 2 AND ?",
++            )
++            .run(discardThrough);
 +          assert.isAtMost(fullSteps, candidateSteps() * 1.1);
 +        }
        }
-       yield* sql`
-         UPDATE orchestration_v2_projection_turn_items
+       yield* sql`DELETE FROM orchestration_v2_projection_turn_items
+         WHERE thread_id = ${threadId} AND ordinal > 1000`;
