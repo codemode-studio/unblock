@@ -90,9 +90,8 @@ function toolRow(item) {
     default:
       title ??= item.type.replaceAll("_", " ");
   }
-  if (!meta && item.startedAt && item.completedAt) {
-    meta = duration(seconds(item.startedAt, item.completedAt));
-  }
+  const took = item.startedAt && item.completedAt ? seconds(item.startedAt, item.completedAt) : 0;
+  if (!meta && took) meta = duration(took);
   const changes =
     item.type === "file_change" && (item.additions || item.deletions)
       ? row({ gap: 6, shrink: false }, [
