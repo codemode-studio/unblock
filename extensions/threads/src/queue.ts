@@ -8,7 +8,10 @@ import {
   type ProjectId,
   RunId,
   ThreadId,
+  type OrchestrationV2ConversationMessage,
+  type OrchestrationV2Run,
 } from "@unblock/orchestration-contracts";
+import { isBufferedProviderNotification } from "@unblock/orchestration/orchestration-v2/NotificationMailbox";
 import {
   isAutomaticCompletionRun,
   queuedRunsInDeliveryOrder,
@@ -123,6 +126,17 @@ const Steer = Command.make("threads.steerQueued", {
 
 const commandId = () => CommandId.make(newId("command"));
 
+const runsOn = (
+  run: OrchestrationV2Run,
+  message: OrchestrationV2ConversationMessage | undefined,
+  threadSelection: ModelSelection,
+) =>
+  message?.delegatedCompletion !== undefined ||
+  message?.followsThreadSelection === true ||
+  (message?.notification?.source.kind === "monitor" && !isBufferedProviderNotification(message))
+    ? threadSelection
+    : run.modelSelection;
+
 export const register = Effect.fnUntraced(function* ({
   mayDrive,
   dispatch,
@@ -179,12 +193,13 @@ export const register = Effect.fnUntraced(function* ({
         projectId: shell.projectId,
       });
       const entry = (run: (typeof ordered)[number], maxChars: number) => {
-        const text = messages.get(run.userMessageId)?.text ?? "";
+        const message = messages.get(run.userMessageId);
+        const text = message?.text ?? "";
         return {
           runId: run.id,
           text: text.slice(0, maxChars),
           truncated: text.length > maxChars,
-          modelSelection: run.modelSelection,
+          modelSelection: runsOn(run, message, shell.modelSelection),
           automatic: isAutomaticCompletionRun(projection, run),
         };
       };

@@ -158,6 +158,55 @@ describe("projects", () => {
   });
 
   it(
+    "ends a first commit a hook holds, still makes the project, says how to commit by hand and keeps serving",
+    SLOW,
+    async () => {
+      const hooks = at("hooks");
+      NodeFS.mkdirSync(hooks);
+      const fifo = at("hooks", "waits");
+      NodeChildProcess.execFileSync("mkfifo", [fifo]);
+      NodeFS.writeFileSync(
+        NodePath.join(hooks, "pre-commit"),
+        `#!/bin/sh\ntouch "${hooks}/entered"\nread line < "${fifo}"\n`,
+        { mode: 0o755 },
+      );
+      const count = Number(process.env.GIT_CONFIG_COUNT ?? 0);
+      const held = await start("projects-hook-", {
+        GIT_CONFIG_COUNT: String(count + 1),
+        [`GIT_CONFIG_KEY_${count}`]: "core.hooksPath",
+        [`GIT_CONFIG_VALUE_${count}`]: hooks,
+      });
+      try {
+        const result = await held.run(
+          Effect.gen(function* () {
+            const created = yield* invoke<{ project: Project; commitError?: string }>(
+              "projects.create",
+              { folder: at("vorea-held") },
+            );
+            const listed = yield* list();
+            return { created, listed: listed.map((project) => project.id) };
+          }),
+        );
+        expect(result.created.commitError).toBe(
+          `git commit did not finish within 15 seconds, so the repository has no first commit: commit signing or a hook may be waiting for input. Make it in a terminal with \`git commit --allow-empty -m "Initial commit"\` in ${NodeFS.realpathSync(at("vorea-held"))}.`,
+        );
+        expect(result.listed).toEqual([result.created.project.id]);
+        expect(NodeFS.existsSync(NodePath.join(hooks, "entered"))).toBe(true);
+        expect(() =>
+          NodeFS.openSync(fifo, NodeFS.constants.O_WRONLY | NodeFS.constants.O_NONBLOCK),
+        ).toThrow(expect.objectContaining({ code: "ENXIO" }));
+      } finally {
+        try {
+          NodeFS.closeSync(
+            NodeFS.openSync(fifo, NodeFS.constants.O_WRONLY | NodeFS.constants.O_NONBLOCK),
+          );
+        } catch {}
+        await held.stop();
+      }
+    },
+  );
+
+  it(
     "shows a project's repository identity, the repositories one folder down and its project file",
     SLOW,
     async () => {
@@ -257,6 +306,44 @@ interface Read {
 }
 
 describe("a project's files", () => {
+  it(
+    "lists and searches a repository whose fsmonitor never answers, and ends what git started",
+    SLOW,
+    async () => {
+      const root = repository(at("monodrive-held"), { "src/main.ts": "export const main = 1;\n" });
+      const fifo = at("monitor-waits");
+      NodeChildProcess.execFileSync("mkfifo", [fifo]);
+      const monitor = at("monitor");
+      NodeFS.writeFileSync(monitor, `#!/bin/sh\nread line < "${fifo}"\n`, { mode: 0o755 });
+      gitIn(root, "config", "core.fsmonitor", monitor);
+      try {
+        const result = await kernel.run(
+          Effect.gen(function* () {
+            yield* invoke("projects.add", { folder: root });
+            return {
+              listed: yield* invoke<Entries>("projects.listEntries", { cwd: root }),
+              found: yield* invoke<Entries>("projects.searchEntries", {
+                cwd: root,
+                query: "main",
+              }),
+            };
+          }),
+        );
+        expect(result.listed.entries).toEqual([{ path: "src", kind: "directory" }]);
+        expect(result.found.entries).toEqual([{ path: "src/main.ts", kind: "file" }]);
+        expect(() =>
+          NodeFS.openSync(fifo, NodeFS.constants.O_WRONLY | NodeFS.constants.O_NONBLOCK),
+        ).toThrow(expect.objectContaining({ code: "ENXIO" }));
+      } finally {
+        try {
+          NodeFS.closeSync(
+            NodeFS.openSync(fifo, NodeFS.constants.O_WRONLY | NodeFS.constants.O_NONBLOCK),
+          );
+        } catch {}
+      }
+    },
+  );
+
   it(
     "lists, searches, reads and writes them, leaving out what Git ignores from search",
     SLOW,
