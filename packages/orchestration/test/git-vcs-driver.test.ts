@@ -48,38 +48,80 @@ const driverGit = (cwd: string, args: ReadonlyArray<string>) =>
     driver.execute({ operation: "test.git", cwd, args, timeoutMs: 10_000 }),
   ).pipe(Effect.map((result) => result.stdout.trim()));
 
+const addWorktrees = (cwd: string, ...worktrees: ReadonlyArray<string>) =>
+  Effect.gen(function* () {
+    const path = yield* Path.Path;
+    const driver = yield* GitVcsDriver.GitVcsDriver;
+    for (const worktree of worktrees) {
+      yield* driver.createWorktree({
+        cwd,
+        path: worktree,
+        refName: "main",
+        newRefName: `feature/${path.basename(worktree)}`,
+      });
+    }
+  });
+
 it.layer(driverLayer)("worktree records", (layered) => {
-  layered.effect(
-    "removing a gone worktree forgets that one only, and a live one is never forgotten",
-    () =>
-      Effect.gen(function* () {
-        const fileSystem = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const driver = yield* GitVcsDriver.GitVcsDriver;
-        const cwd = yield* makeRepo(driverGit);
-        const worktrees = yield* tempDir;
-        const gone = path.join(worktrees, "gone");
-        const away = path.join(worktrees, "away");
-        const live = path.join(worktrees, "live");
-        for (const worktree of [gone, away, live]) {
-          yield* driver.createWorktree({
-            cwd,
-            path: worktree,
-            refName: "main",
-            newRefName: `feature/${path.basename(worktree)}`,
-          });
-        }
-        yield* fileSystem.remove(gone, { recursive: true });
-        yield* fileSystem.remove(away, { recursive: true });
+  layered.effect("removing a gone worktree forgets only that one", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const driver = yield* GitVcsDriver.GitVcsDriver;
+      const cwd = yield* makeRepo(driverGit);
+      const worktrees = yield* tempDir;
+      const gone = path.join(worktrees, "gone");
+      const away = path.join(worktrees, "away");
+      yield* addWorktrees(cwd, gone, away);
+      yield* fileSystem.remove(gone, { recursive: true });
+      yield* fileSystem.remove(away, { recursive: true });
 
-        yield* driver.removeWorktree({ cwd, path: gone });
-        yield* driver.pruneWorktrees({ cwd, worktreePath: live });
+      yield* driver.removeWorktree({ cwd, path: gone });
 
-        const registered = yield* driverGit(cwd, ["worktree", "list", "--porcelain"]);
-        assert.notInclude(registered, gone);
-        assert.include(registered, away);
-        assert.include(registered, live);
-      }),
+      const registered = yield* driverGit(cwd, ["worktree", "list", "--porcelain"]);
+      assert.notInclude(registered, gone);
+      assert.include(registered, away);
+    }),
+  );
+
+  layered.effect("pruning with a live worktree's path forgets nothing", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const driver = yield* GitVcsDriver.GitVcsDriver;
+      const cwd = yield* makeRepo(driverGit);
+      const worktrees = yield* tempDir;
+      const away = path.join(worktrees, "away");
+      const live = path.join(worktrees, "live");
+      yield* addWorktrees(cwd, away, live);
+      yield* fileSystem.remove(away, { recursive: true });
+
+      yield* driver.pruneWorktrees({ cwd, worktreePath: live });
+
+      const registered = yield* driverGit(cwd, ["worktree", "list", "--porcelain"]);
+      assert.include(registered, away);
+      assert.include(registered, live);
+    }),
+  );
+
+  layered.effect("pruning a gone worktree through a symlinked parent forgets it", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const driver = yield* GitVcsDriver.GitVcsDriver;
+      const cwd = yield* makeRepo(driverGit);
+      const worktrees = yield* tempDir;
+      const gone = path.join(worktrees, "gone");
+      yield* addWorktrees(cwd, gone);
+      yield* fileSystem.remove(gone, { recursive: true });
+      const linked = path.join(yield* tempDir, "linked");
+      yield* fileSystem.symlink(worktrees, linked);
+
+      yield* driver.pruneWorktrees({ cwd, worktreePath: path.join(linked, "gone") });
+
+      const registered = yield* driverGit(cwd, ["worktree", "list", "--porcelain"]);
+      assert.notInclude(registered, gone);
+    }),
   );
 });
 
@@ -129,5 +171,59 @@ it.layer(shapeLayer)("the Git driver", (layered) => {
       assert.strictEqual(yield* driver.isInsideWorkTree(cwd), false);
       assert.strictEqual(yield* driver.detectRepository(cwd), null);
     }),
+  );
+
+  layered.effect(
+    "a restore that removes a nested workspace makes it again before the case-insensitive pass",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        let removed = false;
+        const removingRestore = Layer.effect(
+          VcsProcess.VcsProcess,
+          Effect.map(VcsProcess.make, (vcsProcess) =>
+            VcsProcess.VcsProcess.of({
+              run: (input) =>
+                vcsProcess.run(input).pipe(
+                  Effect.tap(() =>
+                    !removed && input.args.includes("restore") && input.args.includes("--source")
+                      ? fileSystem.remove(input.cwd, { recursive: true }).pipe(
+                          Effect.andThen(
+                            Effect.sync(() => {
+                              removed = true;
+                            }),
+                          ),
+                          Effect.orDie,
+                        )
+                      : Effect.void,
+                  ),
+                ),
+            }),
+          ),
+        ).pipe(Layer.provide(ProcessRunner.layer));
+        const driver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
+          Effect.provide(removingRestore),
+        );
+        const git = (cwd: string, args: ReadonlyArray<string>) =>
+          driver
+            .execute({ operation: "test.git", cwd, args })
+            .pipe(Effect.map((result) => result.stdout.trim()));
+        const repo = yield* makeRepo(git);
+        const workspace = path.join(repo, "workspace");
+        yield* fileSystem.makeDirectory(workspace);
+        yield* fileSystem.writeFileString(path.join(workspace, "notes.txt"), "kept\n");
+        yield* git(repo, ["add", "."]);
+        yield* git(repo, ["commit", "-m", "workspace"]);
+        yield* git(repo, ["config", "core.ignorecase", "true"]);
+        const checkpointRef = CheckpointRef.make("refs/un/checkpoints/workspace");
+        yield* driver.checkpoints.captureCheckpoint({ cwd: workspace, checkpointRef });
+
+        assert.isTrue(
+          yield* driver.checkpoints.restoreCheckpoint({ cwd: workspace, checkpointRef }),
+        );
+        assert.isTrue(removed);
+        assert.isTrue(yield* fileSystem.exists(workspace));
+      }),
   );
 });
