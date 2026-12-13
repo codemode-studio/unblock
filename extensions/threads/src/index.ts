@@ -62,6 +62,7 @@ import * as ShellStream from "./shell-stream.ts";
 import * as Sidebar from "./sidebar.ts";
 import * as ThreadStream from "./thread-stream.ts";
 import { agentCaller, register as offerWorkspaces } from "./workspace-offer.ts";
+import * as Writing from "./writing.ts";
 
 const ResponseStreaming = Setting.make("threads.responseStreaming", {
   title: "How an agent's answer streams in",
@@ -319,6 +320,7 @@ export default Extension.make({
     yield* Setting.declare(SettleOnMerge);
     yield* Setting.declare(LinkFolders);
     yield* Setting.declare(CloneFolder);
+    yield* Setting.declare(Writing.WriterSetting);
     const settings = yield* Setting.Settings;
     const registry = yield* Registry;
     const { path: folder } = yield* DataDirectory;
@@ -415,6 +417,7 @@ export default Extension.make({
         Effect.orElseSucceed(() => ""),
       ),
     }).pipe(Effect.provideContext(services));
+    yield* Writing.register(agents.list, folder).pipe(Effect.provideContext(services));
     yield* ShellStream.register.pipe(Effect.provideContext(services));
     yield* Stream.handle(Shell, (input, { after }) => ShellStream.subscribe(input, after)).pipe(
       Effect.provideContext(services),

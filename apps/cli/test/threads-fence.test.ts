@@ -495,6 +495,31 @@ describe("work from a link", () => {
     },
   );
 
+  it(
+    "keeps a link below full access from having this machine's agents write commit messages, pull requests or branch names",
+    SLOW,
+    async () => {
+      const reasons = await run(
+        Effect.gen(function* () {
+          const below = yield* linkAs("writers-below", "auto-accept-edits");
+          return yield* Effect.all([
+            why(below.call("git.writeCommitMessage", { folder: folder() })),
+            why(below.call("source-control.writePullRequest", { folder: folder() })),
+            why(below.call("threads.writeBranchName", { threadId: "thread-of-writers-below" })),
+          ]);
+        }),
+      );
+
+      expect(reasons).toEqual(
+        [
+          "git.writeCommitMessage",
+          "source-control.writePullRequest",
+          "threads.writeBranchName",
+        ].map((id) => `${id} is not available to agents.`),
+      );
+    },
+  );
+
   const regenerateRefused =
     "Work from a link can't have a title regenerated; the owner of the machine this ran on can regenerate it.";
 

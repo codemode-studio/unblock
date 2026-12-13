@@ -738,6 +738,7 @@ describe("an extension's data, streams and settings", () => {
         "threads.responseStreaming",
         "threads.settleOnMerge",
         "threads.worktreeSubmodules",
+        "threads.writer",
         "workflows.maxRunning",
         "workflows.maxSteps",
       ],
@@ -850,6 +851,7 @@ describe("an extension's data, streams and settings", () => {
       "threads.responseStreaming",
       "threads.settleOnMerge",
       "threads.worktreeSubmodules",
+      "threads.writer",
       "workflows.maxRunning",
       "workflows.maxSteps",
     ];
@@ -1893,7 +1895,7 @@ export default Extension.make({ activate: Effect.sync(() => NodeFS.existsSync(St
 
     const entry = NodePath.join(root, "src", "index.ts");
     const importRule =
-      "An extension imports only Node's built-in modules, @unblock/sdk, @unblock/contracts, effect, what built-in extensions offer (@unblock/extension-automations/trigger, @unblock/extension-git/checkouts, @unblock/extension-git/folders, @unblock/extension-machines/route, @unblock/extension-projects/store, @unblock/extension-source-control/provider, @unblock/source-control-core, @unblock/extension-threads/provider, @unblock/extension-threads/environment, @unblock/extension-threads/pull-requests, @unblock/extension-threads/issues, @unblock/extension-threads/workspaces, @unblock/orchestration-contracts, @unblock/provider-core, @unblock/orchestration, @unblock/extension-workflows/workflow) and its own files. It never imports the kernel.";
+      "An extension imports only Node's built-in modules, @unblock/sdk, @unblock/contracts, effect, what built-in extensions offer (@unblock/extension-automations/trigger, @unblock/extension-git/checkouts, @unblock/extension-git/folders, @unblock/extension-git/writer, @unblock/extension-machines/route, @unblock/extension-projects/store, @unblock/extension-source-control/provider, @unblock/source-control-core, @unblock/extension-threads/provider, @unblock/extension-threads/environment, @unblock/extension-threads/pull-requests, @unblock/extension-threads/issues, @unblock/extension-threads/workspaces, @unblock/extension-threads/writer, @unblock/orchestration-contracts, @unblock/provider-core, @unblock/orchestration, @unblock/extension-workflows/workflow) and its own files. It never imports the kernel.";
     expect(result).toEqual({
       problems: [
         {

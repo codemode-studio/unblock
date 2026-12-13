@@ -21,8 +21,10 @@ import type {
 import * as SourceControlHost from "@unblock/source-control-core/server/SourceControlHost";
 import type { SourceControlProviderContext } from "@unblock/source-control-core/server/SourceControlProvider";
 import * as Checkouts from "@unblock/extension-git/checkouts";
+import * as GitWriter from "@unblock/extension-git/writer";
 import * as Environment from "@unblock/extension-threads/environment";
 import * as PullRequests from "@unblock/extension-threads/pull-requests";
+import * as ThreadsWriter from "@unblock/extension-threads/writer";
 import { parseGitRemoteHost } from "@unblock/source-control-core/shared/definition";
 import {
   Command,
@@ -176,6 +178,26 @@ const Create = Command.make("source-control.create", {
     draft: Schema.optional(Schema.Boolean),
   }),
   output: Schema.Struct({ created: Schema.Boolean, pullRequest: Summary }),
+});
+
+const WritePullRequest = Command.make("source-control.writePullRequest", {
+  title: "Write a pull request",
+  description:
+    "Has the agent threads.writer names write a title and body for a pull request from the checked-out branch into base, default the repository's default branch, for source-control.create. Sends the branch's commits and diff to that agent and opens nothing.",
+  access: "write",
+  expose: human,
+  input: Schema.Struct({
+    folder: Folder,
+    base: Schema.optional(Branch),
+    timeoutSeconds: Schema.optional(GitWriter.TimeoutSeconds),
+  }),
+  output: Schema.Struct({
+    title: Schema.String,
+    body: Schema.String,
+    baseBranch: Schema.String,
+    headBranch: Schema.String,
+    writtenBy: GitWriter.WrittenBy,
+  }),
 });
 
 const CheckLogs = Command.make("source-control.checkLogs", {
@@ -1364,6 +1386,95 @@ export default Extension.make({
           });
         }
         return { created: true, pullRequest: created };
+      }),
+    );
+
+    yield* Command.handle(WritePullRequest, ({ folder, base, timeoutSeconds }, caller) =>
+      Effect.gen(function* () {
+        const [writer] = yield* ExtensionPoint.contributions(ThreadsWriter.point);
+        if (writer === undefined) {
+          return yield* new Command.Failure({
+            reason: "No extension writes pull requests. Turn the threads extension on.",
+          });
+        }
+        const repository = yield* repositoryAt(folder, caller);
+        const headBranch = yield* currentBranch(repository.root);
+        const baseBranch =
+          base ??
+          (yield* repository.connection.sourceControl
+            .getDefaultBranch({
+              cwd: repository.root,
+              ...(repository.context === undefined ? {} : { context: repository.context }),
+            })
+            .pipe(Effect.mapError(explain)));
+        if (baseBranch === null) {
+          return yield* new Command.Failure({
+            reason: `${repository.repository} has no default branch. Name the branch to merge into with base.`,
+          });
+        }
+        const { git, host } = yield* services;
+        const read = Effect.gen(function* () {
+          const baseRef = yield* git.resolvePrimaryRemoteName(repository.root).pipe(
+            Effect.flatMap((remote) =>
+              git.resolveRemoteTrackingCommit({
+                cwd: repository.root,
+                refName: baseBranch,
+                fallbackRemoteName: remote,
+              }),
+            ),
+            Effect.map((resolved) => resolved.commitSha),
+            Effect.orElseSucceed(() => baseBranch),
+          );
+          const range = yield* git
+            .readRangeContext(repository.root, baseRef)
+            .pipe(Effect.mapError(explain));
+          if (range.commitSummary.trim() === "") {
+            return yield* new Command.Failure({
+              reason: `${headBranch} has no commits that ${baseBranch} lacks, so there is nothing to write about. Commit first, or name another base.`,
+            });
+          }
+          const readTemplate = repository.connection.sourceControl.readChangeRequestTemplate;
+          const template =
+            readTemplate === undefined
+              ? undefined
+              : Option.getOrUndefined(
+                  yield* readTemplate({ cwd: repository.root, treeish: baseRef }),
+                );
+          const subjects = yield* host.git
+            .execute({
+              operation: "source-control.writePullRequest.subjects",
+              cwd: repository.root,
+              args: [...GitWriter.RECENT_SUBJECTS_ARGS],
+            })
+            .pipe(
+              Effect.map((result) => GitWriter.subjectsOf(result.stdout)),
+              Effect.orElseSucceed(() => []),
+            );
+          return {
+            input: {
+              baseBranch,
+              headBranch,
+              commitSummary: GitWriter.limitContext(
+                range.commitSummary,
+                GitWriter.limits.commitSummary,
+              ),
+              diffSummary: GitWriter.limitContext(range.diffSummary, GitWriter.limits.diffSummary),
+              diffPatch: GitWriter.limitContext(range.diffPatch, GitWriter.limits.diffPatch),
+              ...(template === undefined ? {} : { changeRequestTemplate: template }),
+            },
+            conventions: yield* GitWriter.conventions(repository.root, subjects),
+          };
+        });
+        const written = yield* writer.implementation.pullRequest(read, {
+          timeoutSeconds: timeoutSeconds ?? GitWriter.DEFAULT_TIMEOUT_SECONDS,
+        });
+        return {
+          title: GitWriter.cut(written.title, GitWriter.textLimits.pullRequestTitle),
+          body: GitWriter.cut(written.body, GitWriter.textLimits.pullRequestBody),
+          baseBranch,
+          headBranch,
+          writtenBy: written.writtenBy,
+        };
       }),
     );
 

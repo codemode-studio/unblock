@@ -1,0 +1,5 @@
+{
+  "name": "Second writer",
+  "version": "0.1.0",
+  "description": "For tests: a second extension that offers to write text from code, and fails if it is ever sent any."
+}

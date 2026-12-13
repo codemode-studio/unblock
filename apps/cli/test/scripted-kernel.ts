@@ -50,18 +50,19 @@ export const start = async (prefix: string, env: Record<string, string> = {}) =>
     });
     kernel.once("exit", (code) => reject(new Error(`The kernel exited with code ${code}.`)));
   });
-  const run = <A, E>(effect: Effect.Effect<A, E, Client>) =>
-    Effect.runPromise(
-      effect.pipe(
-        Effect.provide(
-          KernelClient.layerLocalSocket.pipe(
-            Layer.provide(NodeSocket.layerNet({ path: socketPaths(home).socket })),
-          ),
+  const connected = <A, E>(effect: Effect.Effect<A, E, Client>) =>
+    effect.pipe(
+      Effect.provide(
+        KernelClient.layerLocalSocket.pipe(
+          Layer.provide(NodeSocket.layerNet({ path: socketPaths(home).socket })),
         ),
-        Effect.scoped,
       ),
-      runOptions(),
+      Effect.scoped,
     );
+  const run = <A, E>(effect: Effect.Effect<A, E, Client>) =>
+    Effect.runPromise(connected(effect), runOptions());
+  /** Runs `effect` on a connection of its own, which interrupting the fiber closes. */
+  const fork = <A, E>(effect: Effect.Effect<A, E, Client>) => Effect.runFork(connected(effect));
   await run(
     Effect.gen(function* () {
       const client = yield* KernelClient.KernelClient;
@@ -102,7 +103,7 @@ export const start = async (prefix: string, env: Record<string, string> = {}) =>
   const kill = () => {
     if (kernel.exitCode === null && kernel.signalCode === null) kernel.kill("SIGKILL");
   };
-  return { home, pid: kernel.pid, run, stop, kill };
+  return { home, pid: kernel.pid, run, fork, stop, kill };
 };
 
 export const invoke = <A>(id: string, input: object) =>

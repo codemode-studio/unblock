@@ -122,6 +122,11 @@ export const generatedThreadTitle = (raw: string) => {
     : Effect.succeed(title);
 };
 
+const written = (operation: Operation, what: string, text: string) =>
+  text.trim().length === 0
+    ? Effect.fail(new TextGenerationError({ operation, detail: `The model returned an empty ${what}.` }))
+    : Effect.void;
+
 export function fromRunner(
   name: string,
   runner: Runner,
@@ -150,6 +155,7 @@ export function fromRunner(
         policy: input.policy,
       }),
     });
+    yield* written("generateCommitMessage", "subject", generated.subject);
     return {
       subject: sanitizeCommitSubject(generated.subject),
       body: generated.body.trim(),
@@ -178,6 +184,7 @@ export function fromRunner(
         producedBy: input.producedBy,
       }),
     });
+    yield* written("generatePrContent", "title", generated.title);
     return { title: sanitizePrTitle(generated.title), body: generated.body.trim() };
   });
 
@@ -196,6 +203,7 @@ export function fromRunner(
         naming: input.naming,
       }),
     });
+    yield* written("generateBranchName", "branch name", generated.branch);
     return { branch: formatGeneratedBranchName(generated.branch, input.naming) };
   });
 
