@@ -15,7 +15,10 @@ const FIXED_NAMES = [
   /^tsconfig.*\.json$/,
   /^vite\.config\.ts$/,
   /^pnpm-.*\.yaml$/,
+  /^Cargo\.(toml|lock)$/,
 ];
+
+const RUST_MODULE = /^[a-z0-9]+(_[a-z0-9]+)*(\.rs)?$/;
 
 const NOT_OURS = [/^assets\//, /^crates\//, /\/patches\//];
 
@@ -67,6 +70,7 @@ it("names every file and folder of ours in kebab-case", () => {
       const at = segments.slice(0, index + 1).join("/");
       const isFolder = index < segments.length - 1;
       if (KEBAB.test(segment) || FIXED_NAMES.some((pattern) => pattern.test(segment))) return;
+      if (file.endsWith(".rs") && RUST_MODULE.test(segment)) return;
       if (isFolder && keptFolders.has(at)) return;
       found.add(at);
     });
