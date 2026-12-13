@@ -32,14 +32,20 @@ const run = (args: ReadonlyArray<string>) =>
     const child = NodeChildProcess.execFile(
       "gh",
       args,
-      { env: environment(), timeout: 10_000, maxBuffer: 1024 * 1024, windowsHide: true },
+      {
+        env: environment(),
+        timeout: 10_000,
+        killSignal: "SIGKILL",
+        maxBuffer: 1024 * 1024,
+        windowsHide: true,
+      },
       (error, stdout) => {
         const missing = error !== null && "code" in error && error.code === "ENOENT";
         const code = error === null ? 0 : typeof error.code === "number" ? error.code : 1;
         resume(Effect.succeed({ code, stdout: String(stdout), missing }));
       },
     );
-    return Effect.sync(() => child.kill());
+    return Effect.sync(() => child.kill("SIGKILL"));
   });
 
 const notInstalled = new Provider.Unavailable({
