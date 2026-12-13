@@ -63,10 +63,13 @@ export type ViewMotion = typeof ViewMotion.Type;
  * `list`. `switching` says the list
  * now shows another arrangement of the same rows, which crossfade in place. With `navigate`,
  * the list is one Tab stop: Up and Down ask the view's export of that name for the key of the
- * row after or before the last focused one, given its key and 1 or -1, and focus it.
+ * row after or before the last focused one, given its key and 1 or -1, and focus it. With
+ * `stickBottom`, it opens at its end and stays there while rows are added, until the person
+ * scrolls away from it.
  */
 export const ViewVirtualRows = Schema.Struct({
   list: Schema.NonEmptyString,
+  stickBottom: Schema.optionalKey(Schema.Boolean),
   navigate: Schema.optionalKey(Schema.NonEmptyString),
   switching: Schema.optionalKey(Schema.Boolean),
 });
@@ -86,6 +89,7 @@ export type ViewVirtualRows = typeof ViewVirtualRows.Type;
  */
 export const ViewFold = Schema.Struct({
   edge: Schema.optionalKey(Schema.Boolean),
+  list: Schema.optionalKey(Schema.NonEmptyString),
   fadeContents: Schema.optionalKey(Schema.Boolean),
   keepOnScreen: Schema.optionalKey(Schema.NonEmptyString),
   focusReturn: Schema.optionalKey(Schema.NonEmptyString),

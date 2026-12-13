@@ -226,7 +226,17 @@ module.exports = {
           radius: radius.panel,
           shadow: "raised",
         },
-        [header, ui.box({ w: "full", h: 1, shrink: false, fill: "border-weak" }), gallery],
+        [
+          header,
+          ui.box({ w: "full", h: 1, shrink: false, fill: "border-weak" }),
+          current
+            ? ui.slot({
+                name: "thread.content",
+                id: "thread-" + current.threadId,
+                input: { thread: current, project },
+              })
+            : gallery,
+        ],
       ),
       ui.row({ raise: true, pin: { left: toggleLeft, top: 18 } }, [
         ui.iconButton({

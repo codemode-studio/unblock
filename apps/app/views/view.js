@@ -427,6 +427,7 @@ module.exports = {
   scrollOrigin: ui.scrollOrigin,
   hoverIntent: ui.hoverIntent,
   row: ui.row,
+  rich: ui.rich,
   col: ui.col,
   box: ui.box,
   slot: ui.slot,

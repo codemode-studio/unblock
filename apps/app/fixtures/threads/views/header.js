@@ -20,6 +20,8 @@ module.exports = function header(view, { thread, project }) {
         key: "thread-options",
         title: "Thread options",
         symbol: "more",
+        size: 26,
+        color: "text-weak",
       }),
       box({ grow: 1 }),
       row({ shrink: false }, [

@@ -117,10 +117,23 @@ impl Window {
                 .with(
                     "header.js",
                     include_str!("../fixtures/threads/views/header.js"),
+                )
+                .with(
+                    "thread.js",
+                    include_str!("../fixtures/threads/views/thread.js"),
                 ),
             theme,
             None,
         ));
+        let transcripts: serde_json::Value =
+            serde_json::from_str(include_str!("../fixtures/threads.thread.json"))
+                .expect("threads.thread");
+        if let Err(error) = rows
+            .script
+            .call("initialize", [Data::from_json(&transcripts)])
+        {
+            eprintln!("threads initialize: {}", error.message);
+        }
         let [machine, providers, spaces] = [
             include_str!("../fixtures/machines.status.json"),
             include_str!("../fixtures/threads.providers.json"),
@@ -141,6 +154,7 @@ impl Window {
             match args.string("name") {
                 Some("sidebar.thread-row") => Ok(renderer.slot("render", key, &[input])),
                 Some("thread.header") => Ok(renderer.slot("header", key, &[input])),
+                Some("thread.content") => Ok(renderer.slot("thread", key, &[input])),
                 Some("sidebar.thread-preview") => {
                     Ok(renderer.slot("preview", key, &[input, machine.clone(), providers.clone()]))
                 }
@@ -307,12 +321,13 @@ mod tests {
         let mut rt = gallery();
         assert!(rt.find("content-thread-002").is_some());
         rt.click("thread-002");
-        assert!(rt.find("selected-thread-002").is_some());
+        assert!(rt.find("selection-thread-002").is_some());
         rt.click("active");
         assert!(rt.find("content-thread-002").is_none());
         rt.click("active");
         assert!(rt.find("content-thread-002").is_some());
-        assert!(rt.find("selected-thread-002").is_some());
+        assert!(rt.find("selection-thread-002").is_some());
+        rt.click("Inbox");
         rt.click("collapse");
         assert!(rt.find("thread-002").is_none());
         assert!(rt.find("thread-006").is_none());
@@ -532,6 +547,7 @@ mod tests {
                         .unwrap();
                 });
                 recovering.frame(0.016);
+                recovering.click("Inbox");
                 recovering.click("expand");
                 prop_assert!(recovering.find(&ids[0]).is_some());
             }
@@ -555,6 +571,7 @@ mod tests {
                     }
                 }
                 let mut list = runtime(window(tall));
+                list.click("Inbox");
                 list.set_wheel_glide(false);
                 list.wheel(140., 400., -3000.);
                 list.frame(0.016);
@@ -696,7 +713,7 @@ mod tests {
                 list.update(|_, tx| tx.focus("thread-007", true));
                 list.frame(0.016);
                 press(&mut list, rune::Key::Enter);
-                prop_assert!(list.find("selected-thread-007").is_some());
+                prop_assert!(list.find("selection-thread-007").is_some());
                 press(&mut list, rune::Key::Down);
                 prop_assert_eq!(list.presented_focus_key(), Some("thread-008"));
                 press(&mut list, rune::Key::Up);
@@ -713,6 +730,9 @@ mod tests {
                 press(&mut list, rune::Key::Down);
                 list.frame(0.5);
                 prop_assert_eq!(list.presented_focus_key(), Some("thread-008"));
+                list.wheel(140., 400., 6000.);
+                list.frame(0.016);
+                list.click("Inbox");
                 list.click("collapse");
                 list.frame(0.5);
                 list.update(|_, tx| tx.focus("sidebar-rows", true));
@@ -732,6 +752,7 @@ mod tests {
                 rt.frame(1.);
                 prop_assert!(!rt.frame(0.016), "empty sidebar kept animating");
             }
+            rt.click("Inbox");
             rt.click("expand");
             rt.frame(0.5);
             for layout in ["by-status", "by-project"] {
@@ -844,26 +865,27 @@ mod tests {
     }
 
     #[test]
-    fn project_layout_moves_work_into_its_project_and_keeps_selection() {
+    fn project_layout_moves_work_into_its_project() {
         let mut rt = gallery();
-        rt.click("thread-007");
+        rt.click("Inbox");
         rt.click("by-project");
-        assert!(rt.find("selected-thread-007").is_some());
+        rt.click("thread-007");
+        assert!(rt.find("selection-thread-007").is_some());
         assert!(rt.find("working").is_none());
         assert!(rt.find("project-unblock-group-rune-client").is_some());
-        assert!(rt.find("thread-007").is_some());
         rt.click("project-monodrive");
         assert!(rt.find("thread-007").is_none());
         assert!(rt.find("thread-003").is_none());
         assert!(rt.find("thread-006").is_some());
+        rt.click("Inbox");
         rt.click("by-status");
         assert!(rt.find("working").is_some());
-        assert!(rt.find("selected-thread-007").is_some());
     }
 
     #[test]
     fn adjacent_rows_and_segments_leave_no_unclickable_pixels() {
-        let rt = gallery();
+        let mut rt = gallery();
+        rt.click("Inbox");
         let hit = |x, y| rt.element_at_with(x, y, rune::Pick::default().interactive(true));
         for (first, last) in [
             ("Inbox", "Machines"),
@@ -914,11 +936,11 @@ mod tests {
         let ([next_x, next_y, _, next_height], _) = rt.presented("preview-thread-007").unwrap();
         assert_eq!(x, next_x);
         assert!(next_y + next_height <= window_height);
-        assert!(rt.find("selected-thread-001").is_some());
+        assert!(rt.find("selection-thread-001").is_some());
         rt.click("thread-007");
         rt.frame(0.5);
         assert!(rt.find("preview-thread-007").is_none());
-        assert!(rt.find("selected-thread-007").is_some());
+        assert!(rt.find("selection-thread-007").is_some());
         rt.pointer_move(600., 400.);
         rt.frame(0.016);
         rt.pointer_move(next.0, next.1);
@@ -958,7 +980,7 @@ mod tests {
         rt.click("thread-002");
         assert!(rt.find("content-thread-001").is_some());
         assert!(rt.find("content-thread-002").is_some());
-        assert!(rt.find("selected-thread-002").is_some());
+        assert!(rt.find("selection-thread-002").is_some());
     }
 
     fn sidebar_surfaces(rt: &Runtime<Window>) -> Vec<rune::ElementInfo> {
@@ -983,9 +1005,13 @@ mod tests {
     }
 
     fn rows_stay_apart(elements: &[rune::ElementInfo]) -> Result<(), String> {
+        rows_of_list_stay_apart(elements, "sidebar-rows")
+    }
+
+    fn rows_of_list_stay_apart(elements: &[rune::ElementInfo], key: &str) -> Result<(), String> {
         let list = elements
             .iter()
-            .position(|e| e.key.as_deref() == Some("sidebar-rows"))
+            .position(|e| e.key.as_deref() == Some(key))
             .ok_or("no list")?;
         let shows = |e: &rune::ElementInfo| {
             let [_, y, _, h] = e.visible;
@@ -1025,6 +1051,7 @@ mod tests {
             let mut rt = runtime(window(snapshot));
             rt.set_viewport((spec().size.0, 700. + threads as f32 * 80.), 1.);
             rt.frame(0.);
+            rt.click("Inbox");
             rt.click("expand");
             rt.frame(0.5);
             for layout in ["by-status", "by-project"] {
@@ -1169,6 +1196,148 @@ mod tests {
                         }
                     }
                 }
+            }
+        })
+        .check();
+    }
+
+    fn transcript() -> Gen<serde_json::Value> {
+        let item = r#gen::tuple((
+            r#gen::usize_range(0..=5),
+            r#gen::usize_range(0..=2),
+            title(),
+            r#gen::usize_range(0..=3),
+        ));
+        let run = r#gen::tuple((title(), r#gen::vec(item, 0..=8), r#gen::bool()));
+        r#gen::vec(run, 1..=4).map(|runs| {
+            let count = runs.len();
+            let mut items = Vec::new();
+            let mut messages = Vec::new();
+            for (r, (ask, work, finished)) in runs.into_iter().enumerate() {
+                let live = r + 1 == count && !finished;
+                let run_id = format!("run-{r}");
+                let mut push = |item: serde_json::Value| {
+                    let n = items.len();
+                    let mut item = item;
+                    item["id"] = format!("item-{n}").into();
+                    item["runId"] = run_id.clone().into();
+                    item["ordinal"] = n.into();
+                    item["title"] = item.get("title").cloned().unwrap_or(serde_json::Value::Null);
+                    item["startedAt"] = format!("2026-12-11T14:{:02}:00.000Z", n % 60).into();
+                    if item.get("completedAt").is_none() {
+                        item["completedAt"] = format!("2026-12-11T14:{:02}:30.000Z", n % 60).into();
+                    }
+                    items.push(serde_json::json!({ "position": n, "visibility": "local", "item": item }));
+                };
+                messages.push(serde_json::json!({ "id": format!("m-{r}"), "role": "user", "text": ask }));
+                push(serde_json::json!({ "type": "user_message", "status": "completed", "messageId": format!("m-{r}"), "text": ask }));
+                for (i, (kind, status, text, size)) in work.into_iter().enumerate() {
+                    let status = if live && i % 2 == 0 { "running" } else { ["completed", "completed", "failed"][status] };
+                    push(match kind {
+                        0 => serde_json::json!({ "type": "command_execution", "status": status, "input": text, "exitCode": if status == "failed" { 1 } else { 0 } }),
+                        1 => serde_json::json!({ "type": "file_change", "status": status, "fileName": format!("apps/app/{text}.rs"), "additions": size * 7, "deletions": size }),
+                        2 => serde_json::json!({ "type": "file_search", "status": status, "pattern": text }),
+                        3 => serde_json::json!({ "type": "reasoning", "status": status, "text": text, "streaming": false }),
+                        _ => serde_json::json!({ "type": "assistant_message", "status": "completed", "phase": "commentary", "messageId": format!("c-{r}-{i}"), "text": text, "streaming": false }),
+                    });
+                }
+                push(serde_json::json!({
+                    "type": "assistant_message",
+                    "status": if live { "running" } else { "completed" },
+                    "phase": "final_answer",
+                    "messageId": format!("a-{r}"),
+                    "text": format!("{ask}\n\nDone with `run-{r}` and **checked** it."),
+                    "streaming": live,
+                }));
+            }
+            serde_json::json!({ "messages": messages, "visibleTurnItems": items })
+        })
+    }
+
+    #[tear_pbt::test]
+    fn transcripts_stay_in_their_column_and_folds_keep_rows_apart() {
+        property(transcript(), |_, detail| {
+            let live = detail["visibleTurnItems"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|v| v["item"]["status"] == "running");
+            let mut rt = runtime(init());
+            rt.state
+                .rows
+                .script
+                .call(
+                    "initialize",
+                    [Data::from_json(
+                        &serde_json::json!({ "threads": { "thread-003": detail } }),
+                    )],
+                )
+                .unwrap();
+            rt.click("thread-003");
+            rt.frame(0.5);
+            let list = "transcript-thread-003";
+            let column = |rt: &Runtime<Window>| {
+                let composer = rt.presented("composer").unwrap().0;
+                (composer[0], composer[0] + composer[2])
+            };
+            let (left, right) = column(&rt);
+            prop_assert!(right - left <= 744.);
+            let check = |rt: &Runtime<Window>, moment: &str| -> Result<(), String> {
+                let elements = rt.elements();
+                rows_of_list_stay_apart(&elements, list).map_err(|e| format!("{moment}: {e}"))?;
+                let Some(at) = elements.iter().position(|e| e.key.as_deref() == Some(list)) else {
+                    return Err(format!("{moment}: no transcript"));
+                };
+                let inside = format!("{}/", elements[at].path);
+                for e in elements.iter().filter(|e| {
+                    e.path.starts_with(&inside)
+                        && e.opacity > 0.01
+                        && e.text.is_some()
+                        && e.visible[3] > 0.
+                }) {
+                    if e.rect[0] < left - 0.5 || e.rect[0] + e.rect[2] > right + 0.5 {
+                        return Err(format!("{moment}: {} leaves the column", e.path));
+                    }
+                }
+                Ok(())
+            };
+            if let Err(problem) = check(&rt, "open") {
+                prop_assert!(false, "{problem}");
+            }
+            let folds: Vec<String> = rt
+                .elements()
+                .into_iter()
+                .filter_map(|e| e.key)
+                .filter(|k| k.starts_with("fold-"))
+                .collect();
+            rt.set_wheel_glide(false);
+            let reveal = |rt: &mut Runtime<Window>, fold: &str| {
+                for _ in 0..4 {
+                    let Some((_, y)) = rt.find(fold) else { break };
+                    if y > 120. && y < 600. {
+                        break;
+                    }
+                    rt.wheel(800., 400., 300. - y);
+                    rt.frame(0.016);
+                }
+                rt.frame(0.5);
+                rt.find(fold)
+            };
+            let tried = if live { 0 } else { folds.len() };
+            for fold in folds.into_iter().take(tried) {
+                let Some(before) = reveal(&mut rt, &fold) else {
+                    continue;
+                };
+                for _ in 0..2 {
+                    rt.click(&fold);
+                    for step in [1. / 60., 3. / 60., 6. / 60., 0.5] {
+                        rt.frame(step);
+                        if let Err(problem) = check(&rt, &fold) {
+                            prop_assert!(false, "{problem}");
+                        }
+                    }
+                }
+                prop_assert_eq!(rt.find(&fold), Some(before), "{fold} moved");
             }
         })
         .check();

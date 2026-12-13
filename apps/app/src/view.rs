@@ -197,7 +197,9 @@ fn virtual_rows(motion: Rc<Motion>) -> HostNode {
             .grow(1.)
             .min_h(0.)
             .shrink()
-            .scroll(rune::ScrollSpec::default())
+            .scroll(rune::ScrollSpec {
+                stick_bottom: args.flag("stickBottom"),
+            })
             .on_wheel(|window: &mut Window, _, tx| {
                 window.dismiss_preview(tx);
                 tx.release_wheel_owner();
@@ -266,7 +268,7 @@ fn virtual_rows(motion: Rc<Motion>) -> HostNode {
         children.push(list);
         Ok(viewport.children(children))
     })
-    .props(|p| matches!(p, "navigate" | "switching" | "list"))
+    .props(|p| matches!(p, "navigate" | "switching" | "list" | "stickBottom"))
 }
 
 fn fold() -> HostNode {
@@ -290,10 +292,14 @@ fn fold() -> HostNode {
         let contents = children.split_off(1);
         let toggle = args.on_press(children.remove(0), "onPress");
         let toggle = if let Some(key) = args.string("keepOnScreen").map(str::to_owned) {
+            let viewport = args.string("list").map(|list| format!("{list}-viewport"));
             toggle
                 .press_on_down()
                 .chain_on_press(move |_: &mut Window, tx: &mut rune::Tx| {
                     tx.animated();
+                    if let Some(viewport) = &viewport {
+                        tx.release_stick_bottom(viewport.clone());
+                    }
                     tx.keep_on_screen(key.clone());
                 })
         } else {
@@ -356,7 +362,7 @@ fn fold() -> HostNode {
     .props(|p| {
         matches!(
             p,
-            "onPress" | "order" | "keepOnScreen" | "focusReturn" | "edge" | "fadeContents"
+            "onPress" | "order" | "keepOnScreen" | "focusReturn" | "edge" | "fadeContents" | "list"
         )
     })
 }
