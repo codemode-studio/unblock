@@ -64,6 +64,8 @@ export type WatchDetail = Pick<
 export interface WatchRead {
   readonly detail: WatchDetail;
   readonly remarks: ReadonlyArray<PullRequestComment> | null;
+  /** When the host was asked, so an answer kept from an earlier read is told from a new one. */
+  readonly readAt: number;
 }
 
 export class PullRequestHostError extends Schema.TaggedError<PullRequestHostError>()(

@@ -113,6 +113,7 @@ export const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
   const passes = yield* Semaphore.make(1);
   const failures = new Map<string, number>();
+  const lastReads = new Map<string, number>();
   const read = new Set<string>();
   let running = false;
   let again = false;
@@ -166,6 +167,9 @@ export const make = Effect.gen(function* () {
       if (error === undefined) return yield* Effect.failCause(exit.cause);
       const count = (failures.get(key) ?? 0) + 1;
       failures.set(key, count);
+      yield* Effect.logDebug(
+        `Could not read watched pull request #${first.link.number} of ${first.link.repository} (${count} in a row): ${error.detail}`,
+      );
       if (error.signedOut !== true && count < READ_FAILURE_LIMIT) return;
       failures.delete(key);
       const why =
@@ -180,8 +184,11 @@ export const make = Effect.gen(function* () {
       );
       return;
     }
-    failures.delete(key);
-    const { detail, remarks } = exit.value;
+    const { detail, remarks, readAt } = exit.value;
+    if (lastReads.get(key) !== readAt) {
+      lastReads.set(key, readAt);
+      failures.delete(key);
+    }
     const now = yield* Clock.currentTimeMillis;
     yield* Effect.forEach(
       targets,
@@ -249,6 +256,7 @@ export const make = Effect.gen(function* () {
         }
         if (only === undefined) {
           for (const key of failures.keys()) if (!groups.has(key)) failures.delete(key);
+          for (const key of lastReads.keys()) if (!groups.has(key)) lastReads.delete(key);
           const current = new Set(
             targets.map((each) => seen(each.thread.id, each.link, each.watch)),
           );

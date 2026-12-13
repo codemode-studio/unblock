@@ -33,6 +33,7 @@ import {
   Setting,
   Stream,
 } from "@unblock/sdk";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import type * as FileSystem from "effect/FileSystem";
@@ -338,6 +339,7 @@ const PullRequest = Stream.make("source-control.pullRequest", {
 
 interface Watched {
   readonly number: number;
+  readonly readAt: number;
   readonly state: "open" | "closed" | "merged";
   readonly updatedAt: string;
   readonly closedAt: string | null;
@@ -709,12 +711,15 @@ export default Extension.make({
       Effect.forkIn(scope),
     );
 
-    const repositoryOf = Effect.fnUntraced(function* (
-      found: Effect.Success<ReturnType<typeof identityAt>>,
+    type Found = Effect.Success<ReturnType<typeof identityAt>>;
+    const accountFor = (found: Found, provider: Provided) =>
+      withSettings(Accounts.choose(provider, found.host, found.identity.canonicalKey));
+    const repositoryWith = Effect.fnUntraced(function* (
+      found: Found,
+      provider: Provided,
+      account: Provider.Account,
     ) {
       const { root, identity, host, info } = found;
-      const provider = yield* providerFor(info?.kind, host);
-      const account = yield* withSettings(Accounts.choose(provider, host, identity.canonicalKey));
       const connection = yield* connectionFor(provider, account);
       const context: SourceControlProviderContext | undefined =
         info === null
@@ -738,9 +743,13 @@ export default Extension.make({
         ...(context === undefined ? {} : { context }),
       };
     });
+    const repositoryOf = Effect.fnUntraced(function* (found: Found) {
+      const provider = yield* providerFor(found.info?.kind, found.host);
+      return yield* repositoryWith(found, provider, yield* accountFor(found, provider));
+    });
     const repositoryAt = (folder: string, caller: Caller) =>
       Effect.flatMap(identityOf(folder, caller), repositoryOf);
-    type Repository = Effect.Success<ReturnType<typeof repositoryOf>>;
+    type Repository = Effect.Success<ReturnType<typeof repositoryWith>>;
 
     const ref = (repository: Repository) => ({
       cwd: repository.root,
@@ -1002,14 +1011,16 @@ export default Extension.make({
           reads.remember(repository.key, accountOf(repository), pullRequestOf(repository, detail)),
         ),
         Effect.flatMap(([detail, activity]) =>
-          Effect.map(remarksOf(repository, number, activity), (remarks) => ({
-            detail,
-            activity,
-            remarks,
-          })),
+          Effect.all({
+            detail: Effect.succeed(detail),
+            activity: Effect.succeed(activity),
+            remarks: remarksOf(repository, number, activity),
+            readAt: Clock.currentTimeMillis,
+          }),
         ),
-        Effect.map(({ detail, activity, remarks }): Watched => ({
+        Effect.map(({ detail, activity, remarks, readAt }): Watched => ({
           number: detail.number,
+          readAt,
           state: detail.state,
           updatedAt: detail.updatedAt,
           closedAt: detail.closedAt ?? null,
@@ -1033,6 +1044,7 @@ export default Extension.make({
               ...(detail.mergedBy == null ? {} : { mergedBy: detail.mergedBy }),
             },
             remarks,
+            readAt,
           },
         })),
         Effect.mapError((error) => ({
@@ -1106,11 +1118,20 @@ export default Extension.make({
         watchRead: ({ cwd, repository: name, number, fresh }) =>
           Effect.gen(function* () {
             const found = yield* checkoutOf(cwd, name, number).pipe(Effect.mapError(unavailable));
-            const repository = yield* repositoryOf(found).pipe(
+            const provider = yield* providerFor(found.info?.kind, found.host).pipe(
+              Effect.mapError(unavailable),
+            );
+            const account = yield* accountFor(found, provider).pipe(
               Effect.mapError(
                 (refused) =>
-                  new PullRequests.Unavailable({ detail: refused.reason, signedOut: true }),
+                  new PullRequests.Unavailable({
+                    detail: refused.reason,
+                    ...(refused.reason.startsWith(Accounts.NO_ACCOUNT) ? { signedOut: true } : {}),
+                  }),
               ),
+            );
+            const repository = yield* repositoryWith(found, provider, account).pipe(
+              Effect.mapError(unavailable),
             );
             const watched = yield* watchReads
               .read({

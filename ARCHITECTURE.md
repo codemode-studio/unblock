@@ -2168,9 +2168,13 @@ command with `watching` where upstream has two tools.
   request, and each change is told once. Comment-only wakes are bounded
   by upstream's `PULL_REQUEST_WATCH_WAKE_LIMIT`: after 10 in a row with no
   check, conflict or push news the watch ends and says so. Eight failed
-  reads in a row end it with a message, and a read the host refuses
-  for the account (signed out, no account chosen) ends it at once, so a
-  thread whose agent is no longer signed in stops being watched.
+  reads in a row end it with a message; only a new read counts, so an
+  answer kept from an earlier read while a failed one backs off neither
+  counts as a failure nor clears the count. A read the host refuses for
+  the account, or with no account signed in on the host, ends it at once,
+  so a thread whose agent is no longer signed in stops being watched;
+  anything else, such as the code host's extension reloading or turned
+  off for a moment, counts toward the eight.
 - **What it costs.** Nothing runs while no thread watches: as the kernel
   starts, one projection query restores the watches that exist, and the
   sweep, a minute apart, runs only while some watch is left. A new watch
