@@ -100,6 +100,22 @@ const ownHomeClosed = (home: string) =>
   });
 
 /**
+ * Stops the HTTP server and closes every connection to it once the kernel
+ * above it has stopped. `close` alone closes only the connections idle at
+ * that moment, and a client that keeps sending on one that was busy keeps
+ * the server waiting for it forever.
+ */
+const httpConnectionsClosed = (server: NodeHttp.Server) =>
+  Layer.effectDiscard(
+    Effect.addFinalizer(() =>
+      Effect.sync(() => {
+        if (server.listening) server.close();
+        server.closeAllConnections();
+      }),
+    ),
+  );
+
+/**
  * Runs the kernel until it is asked to stop, through `kernel.stop` or a
  * signal; both close the same scope, so extensions unload in order. The
  * socket is opened first and closed last, so a kernel that stopped
@@ -118,6 +134,7 @@ export const serve = (options: { readonly version: string; readonly level: Level
     const stopping = yield* Deferred.make<void>();
     const startedAt = Date.now();
     const local = LocalSocketServer.make(paths.socket);
+    const httpServer = NodeHttp.createServer();
 
     const kernel = Kernel.layer.pipe(
       Layer.provide(Layer.succeed(Kernel.Rpc.TransportCaller, Kernel.Rpc.localUser)),
@@ -137,11 +154,15 @@ export const serve = (options: { readonly version: string; readonly level: Level
       Layer.provide(NodeRemoteListener.layer(key)),
       Layer.provide(NodeRemoteDialer.layer(key)),
       Layer.provide(
-        NodeHttpServer.layer(NodeHttp.createServer, {
-          host: "127.0.0.1",
-          port: 0,
-          disablePreemptiveShutdown: true,
-        }),
+        httpConnectionsClosed(httpServer).pipe(
+          Layer.provideMerge(
+            NodeHttpServer.layer(() => httpServer, {
+              host: "127.0.0.1",
+              port: 0,
+              disablePreemptiveShutdown: true,
+            }),
+          ),
+        ),
       ),
       Layer.provide(
         Layer.succeed(Kernel.ExtensionHost.ExtensionHostConfig, {

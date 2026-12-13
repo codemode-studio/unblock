@@ -933,4 +933,57 @@ export default Extension.make({
       exited: 0,
     });
   });
+
+  it("exits once stopped while an HTTP client sends each next request as soon as it is answered, always one request still arriving", async () => {
+    const home = newHome("arriving");
+    writeExtension(
+      home,
+      "address",
+      `import { Command, Credentials, Extension } from "@unblock/sdk";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+
+const Address = Command.make("address.mcp", {
+  title: "Address",
+  access: "read",
+  expose: ["cli"],
+  input: Schema.Struct({}),
+  output: Schema.String,
+});
+
+export default Extension.make({
+  activate: Effect.gen(function* () {
+    const credentials = yield* Credentials.Credentials;
+    const { url } = yield* credentials.issue({ who: "agent", level: "read-only" });
+    yield* Command.handle(Address, () => Effect.succeed(url));
+  }),
+});
+`,
+      ["credentials"],
+    );
+    const kernel = await attached(home);
+    const url = new URL(JSON.parse((await un(home, "run", "address.mcp")).stdout) as string);
+    const client = NodeNet.connect(Number(url.port), url.hostname);
+    client.on("error", () => undefined);
+    const request = `POST /mcp HTTP/1.1\r\nHost: ${url.host}\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{`;
+    let tail = "";
+    const answered = new Promise((resolve) =>
+      client.on("data", (chunk: Buffer) => {
+        const text = tail + chunk.toString("latin1");
+        tail = text.slice(-8);
+        for (let answers = text.split("HTTP/1.1 ").length - 1; answers > 0; answers -= 1) {
+          client.write(`}${request}`);
+        }
+        resolve(undefined);
+      }),
+    );
+    client.write(request);
+    await answered;
+    const stopped = await un(home, "stop");
+
+    expect({ stopped: stopped.code, exited: await kernel.exited }).toEqual({
+      stopped: 0,
+      exited: 0,
+    });
+  });
 });
