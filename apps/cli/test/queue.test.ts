@@ -319,6 +319,48 @@ describe("a thread's queue", () => {
     },
   );
 
+  it(
+    "lists a held message on the agent the thread switched to, which then takes it",
+    SLOW,
+    async () => {
+      const other = { instanceId: "scripted-other", model: "other-model" };
+      const result = await run(
+        Effect.gen(function* () {
+          const threadId = yield* createThread;
+          const thread = yield* watchThread(threadId);
+          yield* send(threadId, "Start");
+          const first = yield* nextTurn(threadId);
+          const queued = yield* send(threadId, "After the switch", "queue");
+          yield* invoke("threads.interrupt", { threadId, holdQueue: true });
+          yield* thread.waitFor(ended(first.runId));
+          yield* invoke("scripted.offer-other", {});
+          yield* invoke("threads.setModel", { threadId, modelSelection: other });
+          const listed = yield* invoke<{
+            messages: ReadonlyArray<{ modelSelection: { instanceId: string; model: string } }>;
+          }>("threads.queue", { threadId });
+          yield* invoke("threads.startQueued", { threadId });
+          const turn = yield* invoke<{ runId: string; instanceId: string; model: string }>(
+            "scripted.next-turn",
+            { threadId },
+          );
+          return {
+            listed: listed.messages.map((message) => message.modelSelection),
+            ran: {
+              same: turn.runId === queued.runId,
+              instanceId: turn.instanceId,
+              model: turn.model,
+            },
+          };
+        }),
+      );
+
+      expect(result).toEqual({
+        listed: [other],
+        ran: { same: true, instanceId: "scripted-other", model: "other-model" },
+      });
+    },
+  );
+
   it("refuses to change the queue of a settled thread", SLOW, async () => {
     const result = await run(
       Effect.gen(function* () {
