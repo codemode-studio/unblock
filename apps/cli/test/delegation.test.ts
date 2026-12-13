@@ -16,6 +16,7 @@ const folder = () => NodePath.join(kernel.home, "monodrive");
 
 interface Turn {
   readonly turn: number;
+  readonly threadId: string;
   readonly runId: string;
   readonly text: string;
   readonly accessMode: string;
@@ -37,7 +38,9 @@ interface Waited {
   readonly resultRun?: { readonly runId: string; readonly status: string };
 }
 
-const nextTurn = invoke<Turn>("scripted.next-turn", {});
+const nextTurn = (threadId: string) => invoke<Turn>("scripted.next-turn", { threadId });
+const taskTurnOf = (parentThreadId: string) =>
+  invoke<Turn>("scripted.next-turn", { parentThreadId });
 const finish = (turn: number, text: string) =>
   invoke("scripted.text", { turn, itemId: `answer-${turn}`, text, completed: true }).pipe(
     Effect.andThen(invoke("scripted.complete", { turn })),
@@ -76,7 +79,7 @@ const parentAt = (accessMode = "full-access", text = "Plan the release") =>
   Effect.gen(function* () {
     const threadId = yield* thread(accessMode);
     yield* send(threadId, text);
-    const turn = yield* nextTurn;
+    const turn = yield* nextTurn(threadId);
     return { threadId, turn, agent: yield* agentOf(turn) };
   });
 
@@ -101,11 +104,11 @@ describe("delegation", () => {
             task: "Write the changelog",
             title: "Changelog",
           });
-          const child = yield* nextTurn;
+          const child = yield* nextTurn(delegated.childThreadId);
           yield* finish(parent.turn.turn, "Delegated the changelog.");
           const parentEnded = yield* wait(parent.threadId);
           yield* finish(child.turn, "The changelog is written.");
-          const wake = yield* nextTurn;
+          const wake = yield* nextTurn(parent.threadId);
           const woken = yield* agentOf(wake);
           const status = yield* woken.json<Task>("threads_taskStatus", {
             taskId: delegated.taskId,
@@ -189,7 +192,7 @@ describe("delegation", () => {
               mode: "wait",
             }),
           );
-          const child = yield* nextTurn;
+          const child = yield* taskTurnOf(parent.threadId);
           yield* finish(child.turn, "There are 3 files.");
           const waited = yield* Fiber.join(waiting);
           const timedOut = yield* parent.agent.json<Task>("threads_delegate", {
@@ -197,11 +200,11 @@ describe("delegation", () => {
             mode: "wait",
             timeoutSeconds: 0.001,
           });
-          const slow = yield* nextTurn;
+          const slow = yield* nextTurn(timedOut.childThreadId);
           yield* finish(parent.turn.turn, "Waited.");
           yield* wait(parent.threadId);
           yield* finish(slow.turn, "There are 40 lines.");
-          const wake = yield* nextTurn;
+          const wake = yield* nextTurn(parent.threadId);
           yield* finish(wake.turn, "Got the lines.");
           const settled = yield* wait(parent.threadId, { untilDelegatedWorkSettled: true });
           return {
@@ -246,7 +249,7 @@ describe("delegation", () => {
         const running = yield* parent.agent.json<Task>("threads_delegate", {
           task: "Rename the module",
         });
-        yield* nextTurn;
+        yield* nextTurn(running.childThreadId);
         const cancel = yield* parent.agent.json<{ status: string }>("threads_taskCancel", {
           taskId: running.taskId,
         });
@@ -257,7 +260,7 @@ describe("delegation", () => {
         const finishing = yield* Effect.forkScoped(
           parent.agent.json<Task>("threads_delegate", { task: "Lint", mode: "wait" }),
         );
-        const linting = yield* nextTurn;
+        const linting = yield* taskTurnOf(parent.threadId);
         yield* finish(linting.turn, "No lint errors.");
         const finished = yield* Fiber.join(finishing);
         const late = yield* parent.agent.json<{ status: string }>("threads_taskCancel", {
@@ -293,7 +296,7 @@ describe("delegation", () => {
       Effect.gen(function* () {
         const parent = yield* parentAt();
         const task = yield* parent.agent.json<Task>("threads_delegate", { task: "Profile it" });
-        yield* nextTurn;
+        yield* nextTurn(task.childThreadId);
         yield* invoke("threads.interrupt", { threadId: parent.threadId });
         const parentEnded = yield* wait(parent.threadId);
         const childEnded = yield* wait(task.childThreadId);
@@ -315,19 +318,19 @@ describe("delegation", () => {
             accessMode: "full-access",
           });
           yield* send(parentId, "Split the work");
-          const turn = yield* nextTurn;
+          const turn = yield* nextTurn(parentId);
           const agent = yield* agentOf(turn);
           const task = yield* agent.json<Task>("threads_delegate", {
             task: "Try the refactor",
             isolation: "worktree",
           });
-          const child = yield* nextTurn;
+          const child = yield* nextTurn(task.childThreadId);
           const childAgent = yield* agentOf(child);
           const subtask = yield* childAgent.json<Task>("threads_delegate", {
             task: "Try it another way",
             isolation: "worktree",
           });
-          const grandchild = yield* nextTurn;
+          const grandchild = yield* nextTurn(subtask.childThreadId);
           const folders = [child.cwd, grandchild.cwd].flatMap((cwd) => (cwd === null ? [] : [cwd]));
           const foldersExisted = folders.map((cwd) => NodeFS.existsSync(cwd));
           for (const cwd of folders) NodeFS.writeFileSync(NodePath.join(cwd, "draft.md"), "wip");
@@ -387,7 +390,7 @@ describe("delegation", () => {
           const started = calls.flatMap(({ text, isError }) =>
             isError === true ? [] : [JSON.parse(text) as Task],
           );
-          for (const _ of started) yield* nextTurn;
+          for (const task of started) yield* nextTurn(task.childThreadId);
           const firstIndex = calls.findIndex(({ isError }) => isError !== true);
           const retried = yield* parent.agent.json<Task>("threads_delegate", {
             task: `Check package ${firstIndex}`,
@@ -426,7 +429,7 @@ describe("delegation", () => {
         Effect.gen(function* () {
           const parent = yield* parentAt();
           const task = yield* parent.agent.json<Task>("threads_delegate", { task: "Name it" });
-          const child = yield* nextTurn;
+          const child = yield* nextTurn(task.childThreadId);
           const approval = yield* invoke<{ requestId: string }>("scripted.approval", {
             turn: child.turn,
             nativeId: "approve-rename",
@@ -450,7 +453,7 @@ describe("delegation", () => {
             nativeId: "ask-name",
             question: "Which name?",
           });
-          const wake = yield* nextTurn;
+          const wake = yield* nextTurn(parent.threadId);
           const woken = yield* agentOf(wake);
           const answered = yield* woken.call("threads_respond", {
             threadId: task.childThreadId,
@@ -461,7 +464,7 @@ describe("delegation", () => {
           yield* finish(wake.turn, "Answered.");
           yield* wait(parent.threadId);
           yield* finish(child.turn, "Named it Bolt.");
-          const reported = yield* nextTurn;
+          const reported = yield* nextTurn(parent.threadId);
           yield* finish(reported.turn, "Done.");
           yield* wait(parent.threadId, { untilDelegatedWorkSettled: true });
           return {
@@ -492,13 +495,13 @@ describe("delegation", () => {
       Effect.gen(function* () {
         const parent = yield* parentAt();
         const task = yield* parent.agent.json<Task>("threads_delegate", { task: "Audit it" });
-        const child = yield* nextTurn;
+        const child = yield* nextTurn(task.childThreadId);
         const childAgent = yield* agentOf(child);
         const subtask = yield* childAgent.json<Task>("threads_delegate", {
           task: "Audit the tests",
           accessMode: "auto-accept-edits",
         });
-        yield* nextTurn;
+        yield* nextTurn(subtask.childThreadId);
         const modes = Effect.all(
           [task.childThreadId, subtask.childThreadId].map((threadId) =>
             Effect.map(
@@ -534,7 +537,7 @@ describe("delegation", () => {
         const waiting = yield* Effect.forkScoped(
           parent.agent.json<Task>("threads_delegate", { task: "Bisect it", mode: "wait" }),
         );
-        const child = yield* nextTurn;
+        const child = yield* taskTurnOf(parent.threadId);
         const reads = yield* Effect.all(
           [1, 2, 3].map(() =>
             parent.agent.json<{ thread: { threadId: string } }>("threads_read", {}),
@@ -574,12 +577,12 @@ describe("delegation", () => {
               timeoutSeconds: 45,
             }),
           );
-          const child = yield* nextTurn;
+          const child = yield* taskTurnOf(parent.threadId);
           const childAgent = yield* agentOf(child);
           const subDelegating = yield* Effect.forkScoped(
             childAgent.json<Task>("threads_delegate", { task: "Read the logs", mode: "wait" }),
           );
-          const grandchild = yield* nextTurn;
+          const grandchild = yield* taskTurnOf(child.threadId);
           const grandAgent = yield* agentOf(grandchild);
           const tooDeep = yield* grandAgent.call("threads_delegate", { task: "Go deeper" });
           yield* finish(grandchild.turn, "The logs show a timeout.");

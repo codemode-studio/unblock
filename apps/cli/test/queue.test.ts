@@ -20,6 +20,7 @@ import "./fake-claude.ts";
 import "./fake-codex.ts";
 import "./fake-tailscale.ts";
 import { connect } from "./http-mcp.ts";
+import { runOptions } from "./test-signal.ts";
 
 const REPO = NodeURL.fileURLToPath(new URL("../../../", import.meta.url));
 const MAIN = NodePath.join(REPO, "apps/cli/src/main.ts");
@@ -41,6 +42,7 @@ const run = <A, E>(effect: Effect.Effect<A, E, KernelClient.KernelClient | Scope
       ),
       Effect.scoped,
     ),
+    runOptions(),
   );
 
 const active = Effect.gen(function* () {
@@ -140,12 +142,13 @@ const send = (threadId: string, text: string, mode?: string) =>
     text,
     ...(mode === undefined ? {} : { mode }),
   });
-const nextTurn = invoke<{
-  turn: number;
-  runId: string;
-  text: string;
-  mcp?: { url: string; authorization: string };
-}>("scripted.next-turn", {});
+const nextTurn = (threadId: string) =>
+  invoke<{
+    turn: number;
+    runId: string;
+    text: string;
+    mcp?: { url: string; authorization: string };
+  }>("scripted.next-turn", { threadId });
 const complete = (turn: number) => invoke("scripted.complete", { turn });
 
 interface Listed {
@@ -201,7 +204,7 @@ describe("a thread's queue", () => {
         Effect.gen(function* () {
           const threadId = yield* createThread;
           yield* send(threadId, "Start");
-          return { threadId, ...(yield* nextTurn) };
+          return { threadId, ...(yield* nextTurn(threadId)) };
         }),
       );
       const { threadId } = first;
@@ -251,7 +254,7 @@ describe("a thread's queue", () => {
           const paused = yield* queueOf(threadId);
 
           yield* invoke("threads.startQueued", { threadId, runId: c.runId });
-          const third = yield* nextTurn;
+          const third = yield* nextTurn(threadId);
           const whileC = yield* queueOf(threadId);
           yield* invoke("threads.interrupt", { threadId, holdQueue: true });
           yield* thread.waitFor(ended(third.runId));
@@ -259,7 +262,7 @@ describe("a thread's queue", () => {
 
           yield* invoke("threads.startQueued", { threadId });
           yield* thread.waitFor(runUpdated(b.runId, (payload) => payload.queueHeld === false));
-          const fourth = yield* nextTurn;
+          const fourth = yield* nextTurn(threadId);
           yield* complete(fourth.turn);
           yield* thread.waitFor(ended(fourth.runId));
 
@@ -321,7 +324,7 @@ describe("a thread's queue", () => {
       Effect.gen(function* () {
         const threadId = yield* createThread;
         yield* send(threadId, "Finish");
-        const turn = yield* nextTurn;
+        const turn = yield* nextTurn(threadId);
         yield* complete(turn.turn);
         yield* invoke("threads.wait", { threadId, timeoutSeconds: 60 });
         yield* invoke("threads.settle", { threadId });

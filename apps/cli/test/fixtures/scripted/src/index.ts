@@ -68,8 +68,16 @@ const ItemSpec = Schema.Union([
 ]);
 type ItemSpec = typeof ItemSpec.Type;
 
-const forThread = (threadId: string | undefined) => (turn: ScriptedProvider.ScriptedTurn) =>
-  threadId === undefined || turn.input.threadId === threadId;
+interface TurnOf {
+  readonly threadId?: string | undefined;
+  readonly parentThreadId?: string | undefined;
+}
+const forThread =
+  ({ threadId, parentThreadId }: TurnOf) =>
+  (turn: ScriptedProvider.ScriptedTurn) =>
+    (threadId === undefined || turn.input.threadId === threadId) &&
+    (parentThreadId === undefined ||
+      turn.input.appThread.lineage.parentThreadId === parentThreadId);
 
 const command = <I, O>(
   name: string,
@@ -256,10 +264,10 @@ export default Extension.make({
 
     const waitingTurns: Array<ScriptedProvider.ScriptedTurn> = [];
     const taking = yield* Semaphore.make(1);
-    const takeTurn = (threadId: string | undefined) =>
+    const takeTurn = (which: TurnOf) =>
       taking.withPermit(
         Effect.gen(function* () {
-          const ours = forThread(threadId);
+          const ours = forThread(which);
           const kept = waitingTurns.findIndex(ours);
           if (kept >= 0) return waitingTurns.splice(kept, 1)[0]!;
           while (true) {
@@ -273,9 +281,13 @@ export default Extension.make({
     yield* Command.handle(
       command(
         "next-turn",
-        Schema.Struct({ threadId: Schema.optional(Schema.String) }),
+        Schema.Struct({
+          threadId: Schema.optional(Schema.String),
+          parentThreadId: Schema.optional(Schema.String),
+        }),
         Schema.Struct({
           turn: Schema.Number,
+          threadId: Schema.String,
           runId: Schema.String,
           text: Schema.String,
           accessMode: Schema.String,
@@ -302,11 +314,12 @@ export default Extension.make({
           ),
         }),
       ),
-      ({ threadId }) =>
-        Effect.map(takeTurn(threadId), (turn) => {
+      (which) =>
+        Effect.map(takeTurn(which), (turn) => {
           turns.set(turns.size + 1, turn);
           return {
             turn: turns.size,
+            threadId: turn.input.threadId,
             runId: turn.input.runId,
             text: turn.input.message.text,
             accessMode: turn.input.runtimePolicy.runtimeMode,
