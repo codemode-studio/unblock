@@ -479,9 +479,24 @@ fn anchored() -> HostNode {
         if !gap.is_finite() || gap < 0. {
             return Err("Invalid gap".into());
         }
-        Ok(child.anchored_fit(anchor, side, Align::Start, gap))
+        let align = match args.string("align") {
+            None | Some("start") => Align::Start,
+            Some("end") => Align::End,
+            _ => return Err("Invalid anchor align".into()),
+        };
+        let child = child.anchored_fit(anchor, side, align, gap);
+        Ok(match args.press_later("onDismiss") {
+            Some(dismiss) => {
+                child
+                    .raise()
+                    .modal_tx(true, move |window: &mut Window, tx: &mut rune::Tx| {
+                        dismiss.run(window, tx, vec![]);
+                    })
+            }
+            None => child,
+        })
     })
-    .props(|p| matches!(p, "anchor" | "side" | "gap"))
+    .props(|p| matches!(p, "anchor" | "side" | "gap" | "align" | "onDismiss"))
 }
 
 fn window_drag() -> HostNode {

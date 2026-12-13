@@ -158,7 +158,9 @@ impl Window {
             };
             match args.string("name") {
                 Some("sidebar.thread-row") => Ok(renderer.slot("render", key, &[input])),
-                Some("thread.header") => Ok(renderer.slot("header", key, &[input])),
+                Some("thread.header") => {
+                    Ok(renderer.slot("header", key, &[input, machine.clone()]))
+                }
                 Some("thread.content") => Ok(renderer.slot("thread", key, &[input])),
                 Some("sidebar.thread-preview") => {
                     Ok(renderer.slot("preview", key, &[input, machine.clone(), providers.clone()]))
@@ -1406,5 +1408,55 @@ mod tests {
             .into_iter()
             .any(|e| e.text.as_deref() == Some("Daylight") && !e.exiting);
         assert!(shown, "the answer shows on its row");
+    }
+
+    #[test]
+    fn header_menus_open_above_the_thread_and_close_on_escape_or_outside() {
+        let mut rt = gallery();
+        rt.click("thread-001");
+        rt.frame(0.5);
+        rt.click("thread-options");
+        rt.frame(0.3);
+        assert!(rt.find("options-delete").is_some());
+        let menu = rt.presented("thread-options-menu").unwrap().0;
+        let elements = rt.elements();
+        let at = elements
+            .iter()
+            .position(|e| e.key.as_deref() == Some("thread-options-menu"))
+            .unwrap();
+        let covered = elements.iter().enumerate().any(|(i, e)| {
+            let [x, y, w, h] = e.visible;
+            let overlaps = x < menu[0] + menu[2]
+                && menu[0] < x + w
+                && y < menu[1] + menu[3]
+                && menu[1] < y + h;
+            overlaps
+                && e.text.is_some()
+                && !e.path.starts_with(&elements[at].path)
+                && (e.raised || i > at)
+                && !elements[at].raised
+        });
+        assert!(!covered, "something paints over the menu");
+        let topmost = rt
+            .element_at_with(
+                menu[0] + 20.,
+                menu[1] + 20.,
+                rune::Pick::default().interactive(true),
+            )
+            .and_then(|e| e.key().map(str::to_owned));
+        assert_eq!(topmost.as_deref(), Some("options-find"));
+        press(&mut rt, rune::Key::Escape);
+        rt.frame(0.3);
+        assert!(rt.find("options-delete").is_none());
+
+        rt.click("thread-details");
+        rt.frame(0.3);
+        assert!(rt.find("details-commit").is_some());
+        let before = rt.find("selection-thread-001");
+        rt.pointer_down(700., 600.);
+        rt.pointer_up(700., 600.);
+        rt.frame(0.3);
+        assert!(rt.find("details-commit").is_none());
+        assert_eq!(rt.find("selection-thread-001"), before);
     }
 }

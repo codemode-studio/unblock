@@ -18,11 +18,16 @@ export const ViewSlot = Schema.Struct({
 });
 export type ViewSlot = typeof ViewSlot.Type;
 
-/** Position a single floating child beside a keyed element in the window. */
+/**
+ * Position a single floating child beside a keyed element in the window, its `align` edge
+ * lined up with the anchor's. With `onDismiss` it is a popover: the rest of the window takes
+ * no input while it shows, and a press outside it or Escape calls `onDismiss`.
+ */
 export const ViewAnchor = Schema.Struct({
   anchor: Schema.NonEmptyString,
   side: Schema.Literals(["top", "right", "bottom", "left"]),
   gap: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)),
+  align: Schema.optionalKey(Schema.Literals(["start", "end"])),
 });
 export type ViewAnchor = typeof ViewAnchor.Type;
 

@@ -436,6 +436,18 @@
       "contextUsage": {
         "usedTokens": 33931,
         "maxTokens": 200000
+      },
+      "git": {
+        "branch": "un/001c41e2a9",
+        "base": "main",
+        "additions": 20,
+        "deletions": 0,
+        "uncommitted": 0,
+        "pullRequest": {
+          "number": 41,
+          "title": "Restore the last workspace after a restart",
+          "checks": "passed"
+        }
       }
     },
     "thread-002": {
@@ -1017,6 +1029,13 @@
       "contextUsage": {
         "usedTokens": 42954,
         "maxTokens": 200000
+      },
+      "git": {
+        "branch": "un/002c41e2a9",
+        "base": "main",
+        "additions": 37,
+        "deletions": 3,
+        "uncommitted": 3
       }
     },
     "thread-003": {
@@ -1266,6 +1285,13 @@
       "contextUsage": {
         "usedTokens": 22504,
         "maxTokens": 200000
+      },
+      "git": {
+        "branch": "un/003c41e2a9",
+        "base": "main",
+        "additions": 54,
+        "deletions": 6,
+        "uncommitted": 0
       }
     },
     "thread-004": {
@@ -1485,6 +1511,13 @@
       "contextUsage": {
         "usedTokens": 20466,
         "maxTokens": 200000
+      },
+      "git": {
+        "branch": "un/004c41e2a9",
+        "base": "main",
+        "additions": 71,
+        "deletions": 9,
+        "uncommitted": 5
       }
     },
     "thread-005": {
@@ -1763,6 +1796,13 @@
       "contextUsage": {
         "usedTokens": 22149,
         "maxTokens": 200000
+      },
+      "git": {
+        "branch": "un/005c41e2a9",
+        "base": "main",
+        "additions": 88,
+        "deletions": 12,
+        "uncommitted": 0
       }
     },
     "thread-006": {
@@ -2216,6 +2256,13 @@
       "contextUsage": {
         "usedTokens": 35974,
         "maxTokens": 200000
+      },
+      "git": {
+        "branch": "un/006c41e2a9",
+        "base": "main",
+        "additions": 105,
+        "deletions": 15,
+        "uncommitted": 2
       }
     },
     "thread-007": {
@@ -3646,6 +3693,18 @@
       "contextUsage": {
         "usedTokens": 101140,
         "maxTokens": 200000
+      },
+      "git": {
+        "branch": "un/007c41e2a9",
+        "base": "main",
+        "additions": 122,
+        "deletions": 18,
+        "uncommitted": 7,
+        "pullRequest": {
+          "number": 212,
+          "title": "Port the file manager to Linux",
+          "checks": "running"
+        }
       }
     },
     "thread-018": {
@@ -3969,6 +4028,13 @@
       "contextUsage": {
         "usedTokens": 29548,
         "maxTokens": 200000
+      },
+      "git": {
+        "branch": "un/018c41e2a9",
+        "base": "main",
+        "additions": 139,
+        "deletions": 21,
+        "uncommitted": 0
       }
     }
   }

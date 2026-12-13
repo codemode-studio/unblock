@@ -439,6 +439,9 @@ function composer(threadId, detail) {
 }
 
 module.exports = {
+  git(threadId) {
+    return transcripts[threadId]?.git ?? null;
+  },
   usage(threadId) {
     return transcripts[threadId]?.contextUsage ?? null;
   },

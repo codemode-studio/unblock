@@ -99,6 +99,53 @@ function titlebar(children) {
   );
 }
 
+function menu({ key, width, label: name }, children) {
+  return ui.col(
+    {
+      key,
+      role: "menu",
+      label: name,
+      w: width,
+      pad: 6,
+      fill: "surface-floating",
+      radius: radius.panel,
+      shadow: "floating",
+    },
+    children,
+  );
+}
+
+function menuItem({ key, symbol, title, trailing, danger, disabled, height = 32, onPress }) {
+  const ink = danger ? "status-danger" : disabled ? "text-weaker" : "text-strong";
+  return ui.row(
+    {
+      key,
+      role: "menuitem",
+      label: title,
+      ...action(disabled ? undefined : (onPress ?? (() => {}))),
+      w: "full",
+      h: height,
+      shrink: false,
+      px: 10,
+      gap: 10,
+      align: "center",
+      radius: radius.md,
+      hover: disabled ? undefined : "surface-hover",
+    },
+    [
+      icon(symbol, danger ? "status-danger" : disabled ? "text-weaker" : "text-weak", 15),
+      label(title, "control", { grow: 1, truncate: true, color: ink }),
+      ...(trailing ?? []),
+    ],
+  );
+}
+
+function menuDivider() {
+  return ui.box({ w: "full", py: 4, shrink: false }, [
+    ui.box({ w: "full", h: 1, fill: "border-weak" }),
+  ]);
+}
+
 function action(onPress) {
   return onPress
     ? { onPress, focusable: true, hoverTransition: 0.1, pressScale: 0.97 }
@@ -436,6 +483,9 @@ module.exports = {
   row: ui.row,
   rich: ui.rich,
   textField: ui.textField,
+  menu,
+  menuItem,
+  menuDivider,
   submitField: ui.submitField,
   col: ui.col,
   box: ui.box,

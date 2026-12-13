@@ -2,6 +2,23 @@ use rune::{Icon, icon};
 use rune_psychoscript::HostNode;
 
 static ICONS: &[Icon] = &[
+    Icon::svg("agent", include_str!("../icons/agent.svg")),
+    Icon::svg("commit", include_str!("../icons/commit.svg")),
+    Icon::svg("copy", include_str!("../icons/copy.svg")),
+    Icon::svg("delete", include_str!("../icons/delete.svg")),
+    Icon::svg("diff", include_str!("../icons/diff.svg")),
+    Icon::svg("find", include_str!("../icons/find.svg")),
+    Icon::svg("handoff", include_str!("../icons/handoff.svg")),
+    Icon::svg("laptop", include_str!("../icons/laptop.svg")),
+    Icon::svg("merge", include_str!("../icons/merge.svg")),
+    Icon::svg("move", include_str!("../icons/move.svg")),
+    Icon::svg("passed", include_str!("../icons/passed.svg")),
+    Icon::svg("pin", include_str!("../icons/pin.svg")),
+    Icon::svg("pull-request", include_str!("../icons/pull-request.svg")),
+    Icon::svg("regenerate", include_str!("../icons/regenerate.svg")),
+    Icon::svg("rename", include_str!("../icons/rename.svg")),
+    Icon::svg("settings", include_str!("../icons/settings.svg")),
+    Icon::svg("terminal", include_str!("../icons/terminal.svg")),
     Icon::svg("access", include_str!("../icons/access.svg")),
     Icon::svg("attach", include_str!("../icons/attach.svg")),
     Icon::svg("context", include_str!("../icons/context.svg")),
