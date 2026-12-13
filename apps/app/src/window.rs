@@ -126,6 +126,10 @@ impl Window {
                 .with(
                     "request.js",
                     include_str!("../fixtures/threads/views/request.js"),
+                )
+                .with(
+                    "pickers.js",
+                    include_str!("../fixtures/threads/views/pickers.js"),
                 ),
             theme,
             None,
@@ -161,7 +165,9 @@ impl Window {
                 Some("thread.header") => {
                     Ok(renderer.slot("header", key, &[input, machine.clone()]))
                 }
-                Some("thread.content") => Ok(renderer.slot("thread", key, &[input])),
+                Some("thread.content") => {
+                    Ok(renderer.slot("thread", key, &[input, providers.clone()]))
+                }
                 Some("sidebar.thread-preview") => {
                     Ok(renderer.slot("preview", key, &[input, machine.clone(), providers.clone()]))
                 }
@@ -1458,5 +1464,100 @@ mod tests {
         rt.frame(0.3);
         assert!(rt.find("details-commit").is_none());
         assert_eq!(rt.find("selection-thread-001"), before);
+    }
+
+    #[test]
+    fn requests_answer_to_return_and_escape() {
+        let mut rt = gallery();
+        rt.click("thread-001");
+        rt.frame(0.5);
+        rt.click("request-request-001-012");
+        press(&mut rt, rune::Key::Enter);
+        rt.frame(0.3);
+        assert!(rt.find("decide-accept").is_none(), "Return allowed");
+        assert!(
+            rt.elements()
+                .into_iter()
+                .any(|e| e.text.as_deref() == Some("Allow once") && !e.exiting)
+        );
+        rt.click("thread-002");
+        rt.frame(0.5);
+        rt.click("request-request-002-016");
+        press(&mut rt, rune::Key::Escape);
+        rt.frame(0.3);
+        assert!(rt.find("answer").is_none(), "Escape skipped");
+        assert!(
+            rt.elements()
+                .into_iter()
+                .any(|e| e.text.as_deref() == Some("Skipped") && !e.exiting)
+        );
+    }
+
+    #[test]
+    fn the_model_and_access_pickers_change_what_the_composer_sends_with() {
+        let mut rt = gallery();
+        rt.click("thread-003");
+        rt.frame(0.5);
+        let shows = |rt: &Runtime<Window>, text: &str| {
+            rt.elements()
+                .into_iter()
+                .any(|e| e.text.as_deref() == Some(text) && !e.exiting)
+        };
+        rt.click("model");
+        rt.frame(0.3);
+        rt.click("rail-codex");
+        rt.frame(0.3);
+        assert!(rt.find("model-gpt-6.1-sol").is_some());
+        rt.click("model-search");
+        for c in "astra".chars() {
+            press(&mut rt, rune::Key::Text(c.into()));
+        }
+        rt.frame(0.3);
+        assert!(rt.find("model-gpt-6.1-sol").is_none(), "search filters");
+        rt.click("model-gpt-6.3-astra");
+        rt.frame(0.3);
+        assert!(rt.find("model-menu").is_none());
+        assert!(shows(&rt, "GPT-6.3 Astra"));
+        rt.click("access");
+        rt.frame(0.3);
+        rt.click("access-full-access");
+        rt.frame(0.3);
+        assert!(rt.find("access-menu").is_none());
+        let access = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("access"))
+            .and_then(|e| e.label);
+        assert_eq!(access.as_deref(), Some("Access: Full access"));
+    }
+
+    #[test]
+    fn every_key_on_screen_names_one_element() {
+        let mut rt = gallery();
+        for thread in ["thread-001", "thread-002", "thread-003", "thread-007"] {
+            rt.click(thread);
+            rt.frame(0.5);
+            for menu in ["", "model", "access", "thread-options", "thread-details"] {
+                if !menu.is_empty() {
+                    if rt.find(menu).is_none() {
+                        continue;
+                    }
+                    rt.click(menu);
+                    rt.frame(0.3);
+                }
+                let mut seen = std::collections::HashMap::new();
+                for e in rt.elements().into_iter().filter(|e| !e.exiting) {
+                    if let Some(key) = e.key.filter(|k| k != "contents" && k != "edge")
+                        && let Some(other) = seen.insert(key.clone(), e.path.clone())
+                    {
+                        panic!("{thread} {menu}: {key} names {other} and {}", e.path);
+                    }
+                }
+                if !menu.is_empty() {
+                    press(&mut rt, rune::Key::Escape);
+                    rt.frame(0.3);
+                }
+            }
+        }
     }
 }

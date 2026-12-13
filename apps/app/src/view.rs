@@ -535,6 +535,10 @@ fn hide_on_hover() -> HostNode {
 struct TextField {
     region: rune::RetainedRegion,
     on_submit: Option<Press>,
+    on_change: Option<Press>,
+    on_blank: Option<Press>,
+    on_escape: Option<Press>,
+    seen: String,
 }
 
 type TextFields = Rc<RefCell<HashMap<String, TextField>>>;
@@ -545,13 +549,37 @@ fn submit(fields: &TextFields, id: &str, window: &mut Window, tx: &mut rune::Tx)
         .get_mut(id)
         .filter(|edit| !edit.text.trim().is_empty())
     else {
-        return tx.live_only();
+        let blank = fields.borrow().get(id).and_then(|f| f.on_blank.clone());
+        return match blank {
+            Some(blank) => blank.run(window, tx, vec![]),
+            None => tx.live_only(),
+        };
     };
     let text = edit.text.clone();
     edit.clear();
     let on_submit = fields.borrow().get(id).and_then(|f| f.on_submit.clone());
     if let Some(on_submit) = on_submit {
         on_submit.run(window, tx, vec![("text", Data::String(text))]);
+    }
+}
+
+fn changed(fields: &TextFields, id: &str, window: &mut Window, tx: &mut rune::Tx) {
+    let text = window
+        .text_fields
+        .get(id)
+        .map(|edit| edit.text.clone())
+        .unwrap_or_default();
+    let on_change = {
+        let mut registry = fields.borrow_mut();
+        let Some(field) = registry.get_mut(id).filter(|field| field.seen != text) else {
+            return tx.live_only();
+        };
+        field.seen = text.clone();
+        field.on_change.clone()
+    };
+    match on_change {
+        Some(on_change) => on_change.run(window, tx, vec![("text", Data::String(text))]),
+        None => tx.live_only(),
     }
 }
 
@@ -574,16 +602,31 @@ fn text_field(fields: TextFields) -> HostNode {
         };
         let style = rune::TextStyle::new(14., 400.).lh(22.);
         let mut registry = fields.borrow_mut();
+        let fresh = !registry.contains_key(&id);
         let field = registry.entry(id.clone()).or_default();
         field.on_submit = args.press_later("onSubmit");
+        field.on_change = args.press_later("onChange");
+        field.on_blank = args.press_later("onSubmitBlank");
+        field.on_escape = args.press_later("onEscape");
+        let focus = (fresh && args.flag("autoFocus")).then(|| Cell::new(Some(id.clone())));
         let fields = fields.clone();
         let blank = rune::TextEdit::default();
         let container = rune::col().key(format!("{id}-field")).w_full();
+        let container = match focus {
+            Some(focus) => {
+                container.on_layout_tx(move |_: &mut Window, _, tx| match focus.take() {
+                    Some(id) => tx.focus(id, false),
+                    None => tx.live_only(),
+                })
+            }
+            None => container,
+        };
         Ok(
             container.retained(&field.region, move |window: &Window, _| {
                 let edit = window.text_fields.get(&id).unwrap_or(&blank);
-                let [editing, submitting] = [id.clone(), id.clone()];
-                let fields = fields.clone();
+                let [editing, submitting, changing, escaping] =
+                    [id.clone(), id.clone(), id.clone(), id.clone()];
+                let [fields, watched, escapes] = [fields.clone(), fields.clone(), fields.clone()];
                 let input = rune::text_input(edit, style)
                     .key(&id)
                     .w_full()
@@ -595,6 +638,34 @@ fn text_field(fields: TextFields) -> HostNode {
                     })
                     .on_submit(move |window: &mut Window, tx: &mut rune::Tx| {
                         submit(&fields, &submitting, window, tx);
+                    })
+                    .chain_on_key_up(move |window: &mut Window, _, tx: &mut rune::Tx| {
+                        changed(&watched, &changing, window, tx);
+                        false
+                    })
+                    .on_input_key(move |window: &mut Window, key, tx: &mut rune::Tx| {
+                        let blank = window
+                            .text_fields
+                            .get(&escaping)
+                            .is_none_or(|edit| edit.text.trim().is_empty());
+                        let handler = {
+                            let registry = escapes.borrow();
+                            let field = registry.get(&escaping);
+                            match key.key {
+                                rune::Key::Escape => field.and_then(|f| f.on_escape.clone()),
+                                rune::Key::Enter if blank && !key.mods.shift => {
+                                    field.and_then(|f| f.on_blank.clone())
+                                }
+                                _ => None,
+                            }
+                        };
+                        match handler {
+                            Some(handler) => {
+                                handler.run(window, tx, vec![]);
+                                true
+                            }
+                            None => false,
+                        }
                     });
                 match max_lines {
                     Some(lines) => rune::auto_grow(input, 1, lines),
@@ -603,7 +674,18 @@ fn text_field(fields: TextFields) -> HostNode {
             }),
         )
     })
-    .props(|p| matches!(p, "id" | "placeholder" | "onSubmit" | "maxLines"))
+    .props(|p| {
+        matches!(
+            p,
+            "id" | "placeholder"
+                | "onSubmit"
+                | "onSubmitBlank"
+                | "onChange"
+                | "onEscape"
+                | "autoFocus"
+                | "maxLines"
+        )
+    })
 }
 
 fn submit_field(fields: TextFields) -> HostNode {

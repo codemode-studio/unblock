@@ -13,6 +13,7 @@ const {
   virtualRows,
 } = require("./view");
 const { approval, pending, question } = require("./request");
+const { controls } = require("./pickers");
 
 const column = 744;
 const itemGap = 20;
@@ -369,18 +370,22 @@ function requestComposer(threadId, request) {
     [
       ...card.body,
       textField({
-        id: "composer-" + threadId,
+        id: "request-" + request.requestId,
         placeholder: card.placeholder,
         maxLines: 8,
+        autoFocus: true,
         onSubmit: ({ text: note }) => answer("decline", note),
+        onSubmitBlank: card.primary,
+        onEscape: card.dismiss,
       }),
       row({ w: "full", align: "center", gap: 8, justify: "end" }, card.actions),
     ],
-    { key: "request-" + request.requestId, enter: "fade scale:0.98 spring:0.18" },
+    { key: "request-card-" + request.requestId, enter: "fade scale:0.98 spring:0.18" },
   );
 }
 
-function composer(threadId, detail) {
+function composer(thread, detail, providers) {
+  const threadId = thread.threadId;
   const request =
     detail &&
     pending(
@@ -389,6 +394,7 @@ function composer(threadId, detail) {
     );
   if (request) return requestComposer(threadId, request);
   const field = "composer-" + threadId;
+  const picked = controls(thread, providers);
   return composerFrame([
     textField({
       id: field,
@@ -397,27 +403,9 @@ function composer(threadId, detail) {
     }),
     row({ w: "full", align: "center", gap: 4 }, [
       iconButton({ key: "attach", title: "Attach files", symbol: "attach", color: "text-weak" }),
-      iconButton({ key: "access", title: "Access", symbol: "access", color: "text-weak" }),
+      picked.access,
       box({ grow: 1 }),
-      row(
-        {
-          key: "model",
-          role: "button",
-          label: "Model",
-          focusable: true,
-          h: 28,
-          px: 8,
-          gap: 6,
-          radius: radius.md,
-          align: "center",
-          hover: "surface-hover",
-        },
-        [
-          icon("claude", "icon-strong", 15),
-          label("Opus 5.5", "control"),
-          label("High", "control", { color: "text-weaker" }),
-        ],
-      ),
+      picked.model,
       submitField({ field }, [
         row(
           {
@@ -435,6 +423,7 @@ function composer(threadId, detail) {
         ),
       ]),
     ]),
+    picked.overlay,
   ]);
 }
 
@@ -448,7 +437,7 @@ module.exports = {
   initialize(fixture) {
     transcripts = fixture?.threads ?? {};
   },
-  render(view, { thread }) {
+  render(view, { thread }, providers) {
     const detail = transcripts[thread.threadId];
     const rows = detail ? timeline(detail) : [];
     const live = detail?.visibleTurnItems.some(
@@ -456,9 +445,10 @@ module.exports = {
     );
     const list = "transcript-" + thread.threadId;
     const body = virtualRows(
-      { key: list, stickBottom: Boolean(live), grow: 1, minH: 0, w: "full" },
+      { stickBottom: Boolean(live), grow: 1, minH: 0, w: "full" },
       {
         key: list,
+        scrollY: false,
         count: rows.length,
         estimatedRowHeight: 60,
         version: [thread.threadId, revision],
@@ -470,7 +460,7 @@ module.exports = {
     );
     return col({ key: "thread-" + thread.threadId, w: "full", grow: 1, minH: 0 }, [
       body,
-      composer(thread.threadId, detail),
+      composer(thread, detail, providers),
     ]);
   },
 };

@@ -47,6 +47,9 @@ function approval(item, answer) {
       item.reason ? label(item.reason, "control", { color: "text-weaker", wrap: true }) : null,
     ],
     placeholder: "Or tell the agent what to do instead",
+    primary: () =>
+      answer((options.find((o) => o.decision === "accept") ?? options.at(-1)).decision),
+    dismiss: () => answer((options.find((o) => o.decision === "decline") ?? options[0]).decision),
     actions: options.map((option) =>
       button({
         key: "decide-" + option.decision,
@@ -104,6 +107,8 @@ function question(item, answer, choice, choose) {
       ),
     ],
     placeholder: "Or write your own answer",
+    primary: () => answer(asked.options[choice]?.label ?? "skip"),
+    dismiss: () => answer("skip"),
     actions: [
       button({
         key: "skip",

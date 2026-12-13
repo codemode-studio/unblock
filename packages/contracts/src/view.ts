@@ -128,12 +128,15 @@ export type ViewHoverIntent = typeof ViewHoverIntent.Type;
  * that showed it. It is one line tall and grows a line at a time with its text, up to `maxLines`
  * when given, then scrolls. Return sends it and Shift+Return starts a new line: `onSubmit` is
  * called with an event whose `text` is what was typed, and the field empties. A blank field sends
- * nothing.
+ * nothing; `onSubmitBlank` is called instead when given. `onChange` is called with the same event
+ * each time typing changes the text, and `onEscape` when Escape is pressed in it. With
+ * `autoFocus`, the field takes focus the first time it shows.
  */
 export const ViewTextField = Schema.Struct({
   id: Schema.NonEmptyString,
   placeholder: Schema.String,
   maxLines: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))),
+  autoFocus: Schema.optionalKey(Schema.Boolean),
 });
 export type ViewTextField = typeof ViewTextField.Type;
 

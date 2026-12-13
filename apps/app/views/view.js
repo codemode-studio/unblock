@@ -115,8 +115,20 @@ function menu({ key, width, label: name }, children) {
   );
 }
 
-function menuItem({ key, symbol, title, trailing, danger, disabled, height = 32, onPress }) {
-  const ink = danger ? "status-danger" : disabled ? "text-weaker" : "text-strong";
+function menuItem({
+  key,
+  symbol,
+  title,
+  trailing,
+  danger,
+  warning,
+  disabled,
+  marked,
+  height = 32,
+  onPress,
+}) {
+  const tone = danger ? "status-danger" : warning ? "status-warning" : null;
+  const ink = tone ?? (disabled ? "text-weaker" : "text-strong");
   return ui.row(
     {
       key,
@@ -133,10 +145,23 @@ function menuItem({ key, symbol, title, trailing, danger, disabled, height = 32,
       hover: disabled ? undefined : "surface-hover",
     },
     [
+      marked === undefined
+        ? null
+        : ui.box({
+            w: 6,
+            h: 6,
+            radius: 3,
+            shrink: false,
+            fill: marked ? "text-strong" : undefined,
+          }),
       symbol
-        ? icon(symbol, danger ? "status-danger" : disabled ? "text-weaker" : "text-weak", 15)
+        ? icon(
+            symbol,
+            tone ?? (marked ? "text-strong" : disabled ? "text-weaker" : "text-weak"),
+            15,
+          )
         : null,
-      label(title, "control", { grow: 1, truncate: true, color: ink }),
+      label(title, "control", { grow: 1, truncate: true, color: ink, weight: marked ? 500 : 400 }),
       ...(trailing ?? []),
     ],
   );
@@ -277,10 +302,16 @@ function badge(value) {
   ]);
 }
 
+const agentIcons = { claudeAgent: "claude", codex: "codex", grokBuild: "grokBuild" };
+
+function agentIcon(driver, size = 16, fallback = driver) {
+  const name = agentIcons[driver];
+  if (name) return icon(name, "icon-strong", size);
+  return tile({ title: fallback, projectIcon: null }, size);
+}
+
 function providerIcon(thread, driver, size = 16) {
-  const id = thread.providerInstanceId;
-  if (driver === "claudeAgent") return icon("claude", "icon-strong", size);
-  return tile({ title: id, projectIcon: null }, size);
+  return agentIcon(driver, size, thread.providerInstanceId);
 }
 
 const nameColors = [
@@ -471,6 +502,7 @@ module.exports = {
   avatar,
   lead,
   providerIcon,
+  agentIcon,
   badge,
   segments,
   radius,

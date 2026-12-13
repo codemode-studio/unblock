@@ -104,6 +104,54 @@
     "available": true,
     "models": [
       {
+        "slug": "claude-fable-5-2",
+        "name": "Claude Fable 5.2",
+        "aliases": ["fable", "fable-5.2"],
+        "isCustom": false,
+        "capabilities": {
+          "optionDescriptors": [
+            {
+              "id": "effort",
+              "label": "Reasoning",
+              "type": "select",
+              "options": [
+                {
+                  "id": "low",
+                  "label": "Low"
+                },
+                {
+                  "id": "medium",
+                  "label": "Medium"
+                },
+                {
+                  "id": "high",
+                  "label": "High",
+                  "isDefault": true
+                },
+                {
+                  "id": "xhigh",
+                  "label": "Extra High"
+                },
+                {
+                  "id": "max",
+                  "label": "Max"
+                },
+                {
+                  "id": "ultrathink",
+                  "label": "Ultrathink"
+                }
+              ],
+              "promptInjectedValues": ["ultrathink"]
+            },
+            {
+              "id": "ultracode",
+              "label": "Ultracode",
+              "type": "boolean"
+            }
+          ]
+        }
+      },
+      {
         "slug": "claude-opus-5-5",
         "name": "Claude Opus 5.5",
         "aliases": ["opus", "opus-5.5", "claude-opus-5.5"],
@@ -204,9 +252,179 @@
             }
           ]
         }
+      },
+      {
+        "slug": "claude-haiku-5-5",
+        "name": "Claude Haiku 5.5",
+        "aliases": ["haiku", "haiku-5.5"],
+        "isCustom": false,
+        "capabilities": {
+          "optionDescriptors": [
+            {
+              "id": "effort",
+              "label": "Reasoning",
+              "type": "select",
+              "options": [
+                {
+                  "id": "low",
+                  "label": "Low"
+                },
+                {
+                  "id": "medium",
+                  "label": "Medium"
+                },
+                {
+                  "id": "high",
+                  "label": "High",
+                  "isDefault": true
+                },
+                {
+                  "id": "xhigh",
+                  "label": "Extra High"
+                },
+                {
+                  "id": "max",
+                  "label": "Max"
+                },
+                {
+                  "id": "ultrathink",
+                  "label": "Ultrathink"
+                }
+              ],
+              "promptInjectedValues": ["ultrathink"]
+            },
+            {
+              "id": "ultracode",
+              "label": "Ultracode",
+              "type": "boolean"
+            }
+          ]
+        }
       }
     ],
     "textGeneration": true,
     "configPaths": [".claude/", ".mcp.json"]
+  },
+  {
+    "id": "codex",
+    "name": "Codex",
+    "driver": "codex",
+    "available": true,
+    "textGeneration": false,
+    "configPaths": [],
+    "models": [
+      {
+        "slug": "gpt-6.3-astra",
+        "name": "GPT-6.3 Astra",
+        "aliases": [],
+        "isCustom": false,
+        "capabilities": {
+          "optionDescriptors": [
+            {
+              "id": "effort",
+              "label": "Reasoning",
+              "type": "select",
+              "options": [
+                {
+                  "id": "low",
+                  "label": "Low"
+                },
+                {
+                  "id": "medium",
+                  "label": "Medium",
+                  "isDefault": true
+                },
+                {
+                  "id": "high",
+                  "label": "High"
+                },
+                {
+                  "id": "max",
+                  "label": "Max"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "slug": "gpt-6.1-sol",
+        "name": "GPT-6.1 Sol",
+        "aliases": [],
+        "isCustom": false,
+        "capabilities": {
+          "optionDescriptors": [
+            {
+              "id": "effort",
+              "label": "Reasoning",
+              "type": "select",
+              "options": [
+                {
+                  "id": "low",
+                  "label": "Low"
+                },
+                {
+                  "id": "medium",
+                  "label": "Medium",
+                  "isDefault": true
+                },
+                {
+                  "id": "high",
+                  "label": "High"
+                },
+                {
+                  "id": "max",
+                  "label": "Max"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "id": "grokBuild",
+    "name": "Grok Build",
+    "driver": "grokBuild",
+    "available": true,
+    "textGeneration": false,
+    "configPaths": [],
+    "models": [
+      {
+        "slug": "grok-4.6",
+        "name": "Grok 4.6",
+        "aliases": [],
+        "isCustom": false,
+        "capabilities": {
+          "optionDescriptors": [
+            {
+              "id": "effort",
+              "label": "Reasoning",
+              "type": "select",
+              "options": [
+                {
+                  "id": "low",
+                  "label": "Low"
+                },
+                {
+                  "id": "medium",
+                  "label": "Medium",
+                  "isDefault": true
+                },
+                {
+                  "id": "high",
+                  "label": "High"
+                },
+                {
+                  "id": "max",
+                  "label": "Max"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    ]
   }
 ]
