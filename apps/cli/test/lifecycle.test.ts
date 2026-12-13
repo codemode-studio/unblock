@@ -10,15 +10,20 @@ import * as KernelClient from "@unblock/client";
 import type { Caller } from "@unblock/contracts/caller";
 import * as NodeSocket from "@effect/platform-node/NodeSocket";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import type * as Scope from "effect/Scope";
+import * as SocketServer from "effect/socket/SocketServer";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vite-plus/test";
 
 import * as Identity from "../src/identity.ts";
 import * as KnownMachines from "../src/known-machines.ts";
+import * as LocalSocketServer from "../src/local-socket-server.ts";
 import { socketPaths } from "../src/paths.ts";
 import * as Remote from "../src/remote.ts";
+import { isListening } from "../src/serving.ts";
 import "./fake-claude.ts";
 import "./fake-codex.ts";
 import { makeFakeGitHub } from "./fake-github.ts";
@@ -739,5 +744,42 @@ export default Extension.make({
       stillRunning: 0,
       mcp: { stopTools: [], called: "refused" },
     });
+  });
+});
+
+describe("the kernel's socket", () => {
+  it("stops answering before it closes a client's connection, so a client that saw its connection closed never finds the kernel still answering", async () => {
+    const answeredAfterClose = await withShortFolder((folder) => {
+      const path = NodePath.join(folder, "kernel.sock");
+      return Effect.runPromise(
+        Effect.gen(function* () {
+          const server = yield* SocketServer.SocketServer;
+          const reading = yield* Deferred.make<void>();
+          const serving = yield* Effect.forkScoped(
+            server.run((socket) =>
+              Effect.scoped(
+                Effect.gen(function* () {
+                  const { pull } = yield* socket.reader;
+                  yield* Deferred.succeed(reading, undefined);
+                  while (true) yield* pull;
+                }),
+              ).pipe(Effect.ignore),
+            ),
+          );
+          const afterClose = yield* Effect.forkScoped(
+            Effect.callback<boolean>((resume) => {
+              const connection = NodeNet.connect(path);
+              connection.once("close", () => resume(isListening(path)));
+              connection.once("error", () => undefined);
+            }),
+          );
+          yield* Deferred.await(reading);
+          yield* Fiber.interrupt(serving);
+          return yield* Fiber.join(afterClose);
+        }).pipe(Effect.provide(LocalSocketServer.layer(path)), Effect.scoped),
+      );
+    });
+
+    expect(answeredAfterClose).toBe(false);
   });
 });

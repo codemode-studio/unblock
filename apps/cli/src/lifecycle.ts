@@ -42,9 +42,12 @@ export class KernelDidNotStart extends Schema.TaggedError<KernelDidNotStart>()(
 
 export class KernelStillRunning extends Schema.TaggedError<KernelStillRunning>()(
   "KernelStillRunning",
-  { pid: Schema.Int, socket: Schema.String, log: Schema.String },
+  { pid: Schema.Int, socket: Schema.String, log: Schema.String, waited: Schema.Boolean },
 ) {
   override get message() {
+    if (!this.waited) {
+      return `The kernel (pid ${this.pid}) closed this command's connection, yet something still answers on ${this.socket}. Run \`un status\` to see what.`;
+    }
     return `The kernel (pid ${this.pid}) still answers on ${this.socket} after ${STOP_LIMIT}; it may be unloading an extension. See ${this.log}, and run \`un stop\` again.`;
   }
 }
@@ -137,7 +140,7 @@ export const detach = (options: { readonly level: Level; readonly version: strin
 const onLocal = <A, E, R>(self: Effect.Effect<A, E, R>) =>
   self.pipe(Effect.provide(kernelClient(Option.none())), Effect.scoped);
 
-/** Completes when the kernel closes this connection, which it does last as it stops. */
+/** Completes when the kernel closes this connection, which it does last as it stops, once its socket no longer answers. */
 const closedBy = (socket: string) =>
   Effect.callback<void>((resume) => {
     const connection = NodeNet.connect(socket);
@@ -168,11 +171,12 @@ export const stop = Effect.gen(function* () {
       return info;
     }),
   );
-  const still = new KernelStillRunning({ pid, socket: paths.socket, log: paths.log });
+  const still = (waited: boolean) =>
+    new KernelStillRunning({ pid, socket: paths.socket, log: paths.log, waited });
   yield* Fiber.join(closed).pipe(
-    Effect.timeoutOrElse({ duration: STOP_LIMIT, orElse: () => Effect.fail(still) }),
+    Effect.timeoutOrElse({ duration: STOP_LIMIT, orElse: () => Effect.fail(still(true)) }),
   );
-  if (yield* isListening(paths.socket)) return yield* still;
+  if (yield* isListening(paths.socket)) return yield* still(false);
   yield* Console.log(`Stopped the kernel (pid ${pid}) on ${paths.home}.`);
 }).pipe(Effect.scoped);
 
