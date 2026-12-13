@@ -777,9 +777,15 @@ export class KernelRpcs extends RpcGroup.make(
   kernel's own startup error and exits 1), and prints one line of JSON:
   `pid`, `home`, `socket`, `log`, `version`. A second start on a home whose
   kernel runs exits 1 saying so. `un stop` calls `kernel.stop` and returns
-  once the socket stops answering; with no kernel running it says so and
-  exits 0, and a kernel still answering after 30 seconds is an error naming
-  its pid and log. `un status` prints one line, or with `--json` one object:
+  once the kernel closes a connection it holds open, which the kernel does
+  last, after its socket stopped answering: the socket server stops
+  listening before it closes a single connection. With no kernel running it
+  says so and exits 0, and a kernel still answering after 30 seconds is an
+  error naming its pid and log. A stop, by `un stop` or a signal, interrupts
+  the commands in flight on the socket and agents' MCP requests at once (the
+  HTTP server's 20-second grace is off), then unloads the extensions in the
+  reverse of their load order; each logs at debug as it starts and finishes,
+  and one still unloading after 10 seconds is named in a warning. `un status` prints one line, or with `--json` one object:
   `running`, `home`, `socket`, `log`, and when running `pid`, `version`,
   `startedAt`, `uptimeSeconds`, `extensions` (`active` ids, and `failed`
   with each error and whether its last good version still runs), `machines`
