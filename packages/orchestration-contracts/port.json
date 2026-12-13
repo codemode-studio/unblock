@@ -309,7 +309,7 @@
       "upstream": "packages/contracts/src/orchestrationV2.ts",
       "local": "src/orchestrationV2.ts",
       "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0",
-      "patch": "Adds acceptLiveText to the thread subscription and an optional live marker to message and turn-item text-delta items, for text sent from Unblock's AssistantTextHub between stored events."
+      "patch": "Adds acceptLiveText to the thread subscription and an optional live marker to message and turn-item text-delta items, for text sent from Unblock's AssistantTextHub between stored events. thread.fork takes an optional workspace, the fork's own worktree and branch, so a fork is created with them instead of in its source's worktree."
     },
     {
       "upstream": "packages/contracts/src/orchestrationV2IdTable.test.ts",

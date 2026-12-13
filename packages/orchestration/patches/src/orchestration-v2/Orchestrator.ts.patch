@@ -1,6 +1,6 @@
 --- a/src/orchestration-v2/Orchestrator.ts
 +++ b/src/orchestration-v2/Orchestrator.ts
-@@ -113,6 +113,7 @@ import { combinePullRequestWatchWakes, type PullRequestWatchWake } from "./pullR
+@@ -114,6 +114,7 @@ import { combinePullRequestWatchWakes, type PullRequestWatchWake } from "./pullR
  import { outputRequestProblem } from "./runOutput.ts";
  import { userFacingDispatchErrorMessage } from "./UserFacingErrors.ts";
  import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
@@ -8,7 +8,7 @@
  import { withoutParentSpan } from "../serverActivation.ts";
  import { recordThreadOpen } from "@unblock/orchestration-shared/paletteSearch";
  import { isSlashCommand } from "@unblock/orchestration-shared/composerTrigger";
-@@ -1100,7 +1101,7 @@ function delegatedCompletionWakeDetail(
+@@ -1104,7 +1105,7 @@ function delegatedCompletionWakeDetail(
            return detail;
          }
        }
@@ -17,7 +17,7 @@
      })
      .join("\n\n");
  }
-@@ -1840,6 +1841,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -1844,6 +1845,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
    const worktreeSetupTracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
    const projectionStore = yield* ProjectionStoreV2;
    const effectOutbox = yield* EffectOutbox.EffectOutboxV2;
@@ -43,7 +43,7 @@
    const nextTurnItemOrdinal = (
      projection: Pick<OrchestrationV2ThreadProjection, "thread"> &
        Partial<Pick<OrchestrationV2ThreadProjection, "turnItems">>,
-@@ -2116,7 +2136,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -2122,7 +2142,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
          runIds === undefined ? undefined : { turnItemRunIds: runIds },
        )
        .pipe(
@@ -52,7 +52,25 @@
          Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })),
        );
  
-@@ -12429,7 +12449,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -6829,7 +6849,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+     const madeGroup =
+       groupsFork && sourceGroup === undefined ? newGroupFor(sourceProjection.thread) : undefined;
+     const group = groupsFork ? (sourceGroup ?? madeGroup) : undefined;
+-    const { targetThread, transfer } = yield* threadForkService
++    const { targetThread: planned, transfer } = yield* threadForkService
+       .plan({
+         sourceProjection,
+         sourceRun,
+@@ -6852,6 +6872,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+         createdAt: now,
+       })
+       .pipe(mapDispatchError(command));
++    const targetThread =
++      command.workspace === undefined ? planned : { ...planned, ...command.workspace };
+ 
+     yield* emitEvent({
+       type: "thread.created",
+@@ -12443,7 +12465,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
              : command.feedbackStatus === "sent"
                ? "completed"
                : "cancelled",
@@ -61,7 +79,7 @@
            startedAt: existing?.startedAt ?? now,
            completedAt: pending ? null : now,
            updatedAt: now,
-@@ -14452,7 +14472,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -14548,7 +14570,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
            emitted: yield* Ref.get(input.events),
            allocateEventId,
          }).pipe(mapDispatchError(input.command));
@@ -73,7 +91,7 @@
          for (const nested of child.turnItems) {
            if (nested.type === "subagent") dying.push({ projection: child, subagent: nested });
          }
-@@ -14696,7 +14719,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -14792,7 +14817,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
          ...base,
          ...(message.nodeId === null ? {} : { nodeId: message.nodeId }),
          type: "message.updated",
@@ -82,7 +100,7 @@
        });
      }
      const delegatedNodeIds = new Set(
-@@ -14746,7 +14769,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -14842,7 +14867,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
          linkedChildThreadIds: new Set([run.threadId]),
        },
      }).pipe(mapDispatchError(input.command));
@@ -91,7 +109,7 @@
      for (const request of input.projection.runtimeRequests) {
        if (
          request.status !== "pending" ||
-@@ -15210,7 +15233,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -15312,7 +15337,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                emitted: yield* Ref.get(events),
                allocateEventId,
              }).pipe(mapDispatchError(command));

@@ -110,7 +110,20 @@ export default Extension.make({
         };
       },
     };
-    const provider = yield* ScriptedProvider.make({ instanceId: id, driver, capabilities });
+    const sharedTurns = yield* Queue.unbounded<ScriptedProvider.ScriptedTurn>();
+    const provider = yield* ScriptedProvider.make({
+      instanceId: id,
+      driver,
+      capabilities,
+      turns: sharedTurns,
+    });
+    const otherId = ProviderInstanceId.make("scripted-other");
+    const other = yield* ScriptedProvider.make({
+      instanceId: otherId,
+      driver,
+      capabilities,
+      turns: sharedTurns,
+    });
     const outer = yield* Effect.scope;
     let held = false;
     const titles = yield* Queue.unbounded<{
@@ -169,6 +182,34 @@ export default Extension.make({
         }).pipe(Scope.provide(offered));
       }).pipe(Effect.orDie);
     yield* offer();
+    let otherOffered: Scope.Closeable | undefined;
+    yield* Command.handle(
+      command(
+        "offer-other",
+        Schema.Struct({ unavailable: Schema.optional(Schema.String) }),
+        Schema.Struct({}),
+      ),
+      ({ unavailable }) =>
+        Effect.gen(function* () {
+          if (otherOffered !== undefined) yield* Scope.close(otherOffered, Exit.void);
+          otherOffered = yield* Scope.fork(outer);
+          yield* ExtensionPoint.contribute(Provider.point, {
+            descriptor: {
+              id: otherId,
+              name: "Other scripted agent",
+              driver,
+              capabilities,
+              available: unavailable === undefined,
+              ...(unavailable === undefined ? {} : { reason: unavailable }),
+              supportedRuntimeModes: ["approval-required", "auto-accept-edits", "full-access"],
+              textGeneration: false,
+              auth: { status: "authenticated", label: "Other scripted account" },
+            },
+            implementation: { adapter: other.adapter },
+          }).pipe(Scope.provide(otherOffered));
+          return {};
+        }).pipe(Effect.orDie),
+    );
     yield* Command.handle(
       command(
         "offer-again",
@@ -294,7 +335,9 @@ export default Extension.make({
           runId: Schema.String,
           text: Schema.String,
           accessMode: Schema.String,
+          instanceId: Schema.String,
           model: Schema.String,
+          forkedFrom: Schema.NullOr(Schema.String),
           cwd: Schema.NullOr(Schema.String),
           extraRoots: Schema.Array(Schema.String),
           instructions: Schema.String,
@@ -326,7 +369,9 @@ export default Extension.make({
             runId: turn.input.runId,
             text: turn.input.message.text,
             accessMode: turn.input.runtimePolicy.runtimeMode,
+            instanceId: turn.input.modelSelection.instanceId,
             model: turn.input.modelSelection.model,
+            forkedFrom: turn.input.providerThread.forkedFrom?.providerThreadId ?? null,
             cwd: turn.cwd,
             extraRoots: turn.input.runtimePolicy.workspace?.extraRoots ?? [],
             instructions: turn.instructions,

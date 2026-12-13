@@ -194,7 +194,7 @@ it.layer(layer)("threads.list's pages", (test) => {
   );
 
   test.effect(
-    "read the default page and its count from their own index, without sorting or JSON, and leave the sidebar's read on upstream's",
+    "read the default page and its count from their own index, without sorting or JSON, a thread's forks from it too, and leave the sidebar's read on upstream's",
     () =>
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
@@ -218,6 +218,20 @@ it.layer(layer)("threads.list's pages", (test) => {
             .filter((row) => row.opcode === "Function")
             .map((row) => String(row.p4));
           assert.deepStrictEqual(functions, [], statement);
+        }
+        const forks = yield* statementsOf(
+          listThreadPage({
+            settled: false,
+            after: undefined,
+            limit: 10,
+            forksOf: ThreadId.make("thread:x"),
+          }),
+        );
+        assert.lengthOf(forks, 2);
+        for (const statement of forks) {
+          const plan = yield* planOf(statement);
+          assert.isTrue(plan.includes("unblock_projection_threads_listed_idx"), plan);
+          assert.isFalse(plan.includes("TEMP B-TREE"), plan);
         }
         const [sidebar] = yield* statementsOf(store.listActiveShellIndex());
         assert.isDefined(sidebar);

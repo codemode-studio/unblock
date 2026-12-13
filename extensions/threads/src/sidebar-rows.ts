@@ -47,6 +47,8 @@ import {
 import * as Schema from "effect/Schema";
 
 import {
+  ForkOf,
+  forkOf,
   issuesOf,
   moveOf,
   pullRequestOf,
@@ -84,6 +86,7 @@ export const Row = Schema.Struct({
   group: Schema.NullOr(ThreadGroup),
   move: Schema.optional(ThreadMove),
   pullRequest: Schema.optional(ThreadPullRequest),
+  forkOf: Schema.optional(ForkOf),
   issues: Schema.optional(Schema.Array(ThreadIssue)),
   arrived: Schema.optional(
     Schema.Struct({
@@ -223,6 +226,7 @@ const rowOf = (
   const status = resolveThreadListRowStatus(thread);
   const working = WORKING.has(status);
   const move = moveOf(thread.handoff);
+  const fork = forkOf(thread);
   const pullRequest = pullRequestOf(thread);
   const issues = issuesOf(thread);
   return {
@@ -247,6 +251,7 @@ const rowOf = (
     group: thread.group ?? null,
     ...(move === undefined ? {} : { move }),
     ...(pullRequest === undefined ? {} : { pullRequest }),
+    ...(fork === undefined ? {} : { forkOf: fork }),
     ...(issues === undefined ? {} : { issues }),
     ...(thread.linkOrigin != null && isMovedThreadId(thread.id)
       ? {
