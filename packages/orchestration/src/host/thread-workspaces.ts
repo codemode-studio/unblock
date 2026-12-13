@@ -180,13 +180,14 @@ export class ThreadWorkspaces extends Context.Service<
     }) => Effect.Effect<PreparedWorkspace, ThreadWorkspaceError, Scope.Scope>;
     /**
      * A fork's own worktree of `folder`'s repository, on a new branch from the commit `checkpoint`
-     * was taken on and with that checkpoint's files, or from `fallback` when there is no checkpoint
-     * or it is gone. `files` says which. Its folders count as in use until the scope closes.
+     * was taken on and with that checkpoint's files, or from the commit checked out in `headOf`
+     * when there is no checkpoint or it is gone. `files` says which. Its folders count as in use
+     * until the scope closes.
      */
     readonly prepareFork: (input: {
       readonly folder: string;
       readonly checkpoint: CheckpointRef | null;
-      readonly fallback: string;
+      readonly headOf: string;
     }) => Effect.Effect<
       PreparedWorkspace & { readonly files: "checkpoint" | "head" },
       ThreadWorkspaceError,
@@ -557,7 +558,7 @@ export const make = Effect.gen(function* () {
   const prepareFork: ThreadWorkspaces["Service"]["prepareFork"] = Effect.fn(
     "ThreadWorkspaces.prepareFork",
   )(
-    function* ({ folder, checkpoint, fallback }) {
+    function* ({ folder, checkpoint, headOf }) {
       const base =
         checkpoint === null
           ? null
@@ -569,7 +570,7 @@ export const make = Effect.gen(function* () {
             ]).pipe(Effect.orElseSucceed(() => null));
       const prepared = yield* prepare({
         folder,
-        workspace: { type: "worktree", baseBranch: base ?? fallback },
+        workspace: { type: "worktree", baseBranch: base ?? (yield* headCommit(headOf)) },
       });
       if (base === null || checkpoint === null || prepared.worktreePath === null) {
         return { ...prepared, files: "head" as const };

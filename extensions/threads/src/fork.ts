@@ -169,9 +169,7 @@ export const register = Effect.fnUntraced(function* (drive: Drive) {
               .prepareFork({
                 folder,
                 checkpoint: checkpoint?.ref ?? null,
-                fallback: yield* workspaces
-                  .headCommit(source.worktreePath)
-                  .pipe(Effect.mapError(explain)),
+                headOf: source.worktreePath,
               })
               .pipe(Effect.mapError(explain));
       const discard = prepared === null ? Effect.void : workspaces.discard({ folder, prepared });

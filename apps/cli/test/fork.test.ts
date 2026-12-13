@@ -293,6 +293,33 @@ describe("forks", () => {
   );
 
   it(
+    "forks from a run's checkpoint when the thread's own worktree is gone",
+    SLOW,
+    async () => {
+      const repo = freshRepo();
+      const result = await kernel.run(
+        Effect.gen(function* () {
+          const parent = yield* create(repo);
+          yield* send(parent.threadId, "Write the notes");
+          const turn = yield* nextTurn(parent.threadId);
+          NodeFS.writeFileSync(NodePath.join(parent.agentFolder, "notes.txt"), "kept\n");
+          yield* answer(turn.turn, "Wrote them.");
+          yield* wait(parent.threadId);
+          yield* checkpointed(parent.threadId, 1);
+          NodeFS.rmSync(parent.worktreePath ?? "", { recursive: true, force: true });
+          const fork = yield* invoke<Forked>("threads.fork", { threadId: parent.threadId });
+          return {
+            files: fork.files,
+            notes: NodeFS.readFileSync(NodePath.join(fork.agentFolder, "notes.txt"), "utf8"),
+          };
+        }),
+      );
+
+      expect(result).toEqual({ files: "checkpoint", notes: "kept\n" });
+    },
+  );
+
+  it(
     "merges a fork back as context for its parent's next turn, refused while the parent runs or for a thread that is no fork",
     SLOW,
     async () => {
