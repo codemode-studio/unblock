@@ -3096,7 +3096,10 @@ are T3 Code's.
   which the `terminal` extension starts on the first terminal, never on the
   path to ready, and owns over one connection. Its runtime folder is under
   the extension's data folder, with a fresh name each start, and its socket
-  folder beside the kernel's own socket, so it never meets OpenCode's
+  folder is `un-<uid>` in the runtime folder, else the temporary folder, else
+  `/tmp` where the daemon's longer socket path does not fit (on macOS the
+  temporary folder is too long, so the daemon's socket is in `/tmp` while the
+  kernel's is beside it), so it never meets OpenCode's
   daemons; one it did not start is never adopted. The extension checks the
   socket's path fits before it starts the daemon (it names
   `XDG_RUNTIME_DIR` when it does not), waits on the daemon's registration
@@ -3157,7 +3160,10 @@ are T3 Code's.
   person's, which it reaches only by naming it. A run holds control of the
   terminal while it waits; a person who takes control ends it with
   `controlTaken`. It refuses a terminal whose foreground program is not the
-  shell, and waits for one it opened to show its prompt first. The command's
+  shell, and waits for one it opened to show its prompt first. The daemon
+  knows a terminal's foreground program only on Linux, where it reads
+  `/proc`; elsewhere `terminal.run` cannot refuse a busy terminal and a new
+  one is ready once its shell printed. The command's
   own text could read the marks' nonce from the shell's history and forge its
   exit status; only the caller's own command can, so the marks stay. Neither
   reference gives agents both.
@@ -3796,6 +3802,29 @@ test fails a pull request that sends more bytes. Timing gates only `main`: a
 pull request gets `bench ab --quick` against its base on a shared Mac as a
 comment that never fails, and each push to `main` runs the full profile on a
 quiet self-hosted Mac against the commit before, failing on a regression.
+
+The full check first ran on macOS on 2026-12-12: macOS 27.2.1 on Apple
+silicon, Node 24.22, Apple Git 2.54. What it found, and what still differs
+from Linux:
+
+- **Apple Git 2.54 runs configured hooks** (`hook.<name>.command`) but lacks
+  2.55's `hook.<event>.enabled`, so checkpoints now turn each configured hook
+  off by name on 2.54, reading their names before each command.
+- **The volume is case-insensitive**, so a restore that empties a nested
+  workspace makes it again before Git's second pass runs in it.
+- **The terminal daemon knows a terminal's foreground program only on
+  Linux**; on macOS `terminal.run` cannot refuse a busy terminal.
+- **macOS 27's `ps -E` hides the environment of Apple's own signed
+  programs** (`sleep`, `sh`), so a job the Claude CLI detached before a poll
+  saw it is stopped at the session's close only when it is another program,
+  such as Node. Not fixed.
+- **Node 24 lacks `statement.stat`** (Node 26.8); the ported tests that count
+  SQLite steps skip only that count there.
+- **The worktree checkout cache's five hit cases fail in the full parallel
+  run** and pass when their file runs alone, there and from the package's
+  folder. The cause is not found. Under that load `threads.test.ts` (the
+  30-second `extensions.check`), `links`, `tailscale` and the
+  kernel's last-good-version case also failed once and pass alone.
 
 `vp run bench wire` compares bytes with T3 Code rather than timing: it builds
 the fixtures T3 Code holds to byte ceilings (its wire benchmark's and transfer
