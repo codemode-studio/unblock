@@ -66,8 +66,12 @@ module.exports = {
     if (current) lastThread = current;
     const drafting = selection.startsWith("new");
     const template = lastThread ?? snapshot.rows[0];
+    const [askedProject, askedGroup] = drafting ? selection.slice(4).split("/") : [];
+    const draftGroup = askedGroup
+      ? (snapshot.rows.find((row) => row.group?.id === askedGroup)?.group ?? null)
+      : null;
     const draftProject = drafting
-      ? (snapshot.projectById.get(selection.slice(4)) ??
+      ? (snapshot.projectById.get(askedProject) ??
         snapshot.projectById.get(template?.projectId) ??
         snapshot.projects[0])
       : null;
@@ -90,6 +94,7 @@ module.exports = {
           },
           chrome.height - 16,
           view.reducedMotion,
+          (patches) => module.exports.patch(patches),
         )
       : null;
     const project = current && snapshot.projectById.get(current.projectId);
@@ -287,6 +292,7 @@ module.exports = {
                   id: "draft",
                   input: {
                     project: draftProject,
+                    group: draftGroup,
                     projects: snapshot.projects,
                     template: {
                       modelSelection: template.modelSelection,

@@ -969,6 +969,24 @@ mod tests {
                 .any(|e| e.text.as_deref() == Some("monodrive") && e.rect[0] > 300. && !e.exiting),
             "the draft starts in monodrive"
         );
+
+        rt.click("new-project-unblock-group-rune-client");
+        rt.frame(0.3);
+        rt.click("composer-draft");
+        rt.paste("Measure the scroll budget");
+        press(&mut rt, rune::Key::Enter);
+        rt.frame(0.5);
+        let group = rt.find("project-unblock-group-rune-client").unwrap().1;
+        let created = rt.find("thread-new-1").unwrap().1;
+        let next = rt.find("thread-002").unwrap().1;
+        assert!(group < created && created < next, "the thread starts in its group");
+
+        rt.click("options-project-unblock-group-rune-client");
+        rt.frame(0.3);
+        rt.click("group-ungroup");
+        rt.frame(0.5);
+        assert!(rt.find("project-unblock-group-rune-client").is_none(), "ungrouped");
+        assert!(rt.find("thread-002").is_some());
     }
 
     #[test]

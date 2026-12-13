@@ -237,7 +237,7 @@ function button({
   );
 }
 
-function iconButton({ key, title, symbol, onPress, color = "icon-base", size = 28 }) {
+function iconButton({ key, title, symbol, onPress, color = "icon-base", size = 28, pressed }) {
   return ui.row(
     {
       key,
@@ -249,10 +249,11 @@ function iconButton({ key, title, symbol, onPress, color = "icon-base", size = 2
       center: true,
       shrink: false,
       radius: size < 28 ? radius.md : radius.lg,
+      fill: pressed ? "surface-press" : undefined,
       hover: "surface-hover",
       press: "surface-press",
     },
-    [icon(symbol, color, size < 28 ? 14 : 16)],
+    [icon(symbol, pressed ? "icon-strong" : color, size < 28 ? 14 : 16)],
   );
 }
 

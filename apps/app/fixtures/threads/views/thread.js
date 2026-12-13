@@ -29,7 +29,14 @@ const local = new Map();
 const unacknowledged = [];
 let patched = 0;
 const fixtureNow = "2026-12-11T15:00:00.000Z";
-const drafting = { from: null, projectId: null, worktree: true, open: null, started: 0 };
+const drafting = {
+  from: null,
+  projectId: null,
+  group: null,
+  worktree: true,
+  open: null,
+  started: 0,
+};
 
 function patch(threadId, fields) {
   patched++;
@@ -575,18 +582,20 @@ function startThread(project, message, selection) {
     updatedAt: fixtureNow,
     wakesAt: null,
     settledAt: null,
+    group: drafting.group,
     branch: drafting.worktree ? "un/new-" + drafting.started : null,
     worktreePath: drafting.worktree
       ? project.workspaceRoot + "/.un/worktrees/" + threadId
       : project.workspaceRoot,
-    group: null,
   });
 }
 
-function draft(view, { project: asked, projects, template }, providers) {
-  if (drafting.from !== asked.id) {
-    drafting.from = asked.id;
+function draft(view, { project: asked, group, projects, template }, providers) {
+  const from = asked.id + "/" + (group?.id ?? "");
+  if (drafting.from !== from) {
+    drafting.from = from;
     drafting.projectId = asked.id;
+    drafting.group = group;
     drafting.open = null;
   }
   const project = projects.find((entry) => entry.id === drafting.projectId) ?? asked;
@@ -615,6 +624,14 @@ function draft(view, { project: asked, projects, template }, providers) {
       icon(drafting.worktree ? "branch" : "folder", "text-weaker", 13),
       toggleMenu("draft-workspace"),
     ),
+    group
+      ? toolbarButton(
+          "draft-group",
+          drafting.group ? drafting.group.name : "No group",
+          icon("group", "text-weaker", 13),
+          toggleMenu("draft-group"),
+        )
+      : null,
   ]);
   const overlay =
     drafting.open === "draft-project"
@@ -653,7 +670,27 @@ function draft(view, { project: asked, projects, template }, providers) {
               }),
             }),
           ])
-        : null;
+        : drafting.open === "draft-group" && group
+          ? menu({ key: "draft-group-menu", width: 220, label: "Group" }, [
+              menuItem({
+                key: "draft-group-" + group.id,
+                symbol: "group",
+                title: group.name,
+                marked: drafting.group !== null,
+                onPress: choose(() => {
+                  drafting.group = group;
+                }),
+              }),
+              menuItem({
+                key: "draft-no-group",
+                title: "No group",
+                marked: drafting.group === null,
+                onPress: choose(() => {
+                  drafting.group = null;
+                }),
+              }),
+            ])
+          : null;
   return col({ key: "draft", w: "full", grow: 1, minH: 0 }, [
     box({ grow: 1, minH: 0 }),
     composerFrame(

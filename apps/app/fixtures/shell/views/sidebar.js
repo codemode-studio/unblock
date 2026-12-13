@@ -17,13 +17,14 @@ const {
   avatar,
   item,
   menu,
+  menuDivider,
   menuItem,
   badge,
   disclosure,
-  disclosureEnd,
   hideOnHover,
   lead,
   slot,
+  textField,
   radius,
   sidebarLayout,
   titlebar: titlebarRow,
@@ -184,10 +185,94 @@ function botsHeading({ open, working }) {
 let spacesOpen = false;
 let currentSpace;
 let projectMenu = null;
+let groupMenu = null;
+let renamingGroup = null;
 const pinnedProjects = new Set();
 
 function closeMenu() {
   projectMenu = null;
+  groupMenu = null;
+}
+
+function each(members, fields) {
+  return Object.fromEntries(members.map((thread) => [thread.threadId, fields(thread)]));
+}
+
+function groupOptions({ key, members }, select, edit) {
+  const first = members[0];
+  const pinned = members.every((thread) => thread.section === "pinned");
+  const busy = members.some((thread) => thread.working || thread.needsYou);
+  const act = (run) => () => {
+    closeMenu();
+    run();
+  };
+  return anchored(
+    { anchor: "options-" + key, side: "bottom", align: "end", gap: 4, onDismiss: closeMenu },
+    [
+      menu({ key: "group-options-menu", width: 220, label: "Group options" }, [
+        menuItem({
+          key: "group-new-thread",
+          symbol: "compose",
+          title: "New thread in group",
+          onPress: act(() => select("new:" + first.projectId + "/" + first.group.id)),
+        }),
+        menuDivider(),
+        menuItem({
+          key: "group-pin",
+          symbol: "pin",
+          title: pinned ? "Unpin group" : "Pin group",
+          onPress: act(() =>
+            edit(each(members, () => ({ section: pinned ? "active" : "pinned" }))),
+          ),
+        }),
+        menuItem({
+          key: "group-settle",
+          symbol: "settled",
+          title: "Settle group",
+          onPress: busy
+            ? undefined
+            : act(() => edit(each(members, () => ({ section: "settled" })))),
+        }),
+        menuDivider(),
+        menuItem({
+          key: "group-rename",
+          symbol: "rename",
+          title: "Rename group",
+          onPress: act(() => {
+            renamingGroup = key;
+          }),
+        }),
+        menuItem({
+          key: "group-ungroup",
+          symbol: "group",
+          title: "Ungroup threads",
+          onPress: act(() => edit(each(members, () => ({ group: null })))),
+        }),
+      ]),
+    ],
+  );
+}
+
+function hoverActions(status, actions, held) {
+  return row(
+    { minW: 48, h: 22, shrink: false, align: "center", justify: "end" },
+    held
+      ? actions(true)
+      : [
+          hideOnHover([row({ align: "center", gap: 6 }, status)]),
+          row(
+            {
+              pin: { left: 0, right: 0, top: 0, bottom: 0 },
+              align: "center",
+              justify: "end",
+              gap: 4,
+              hoverTransition: 0.075,
+              revealOnHover: true,
+            },
+            actions(false),
+          ),
+        ],
+  );
 }
 
 function projectOptions(project, select) {
@@ -339,7 +424,7 @@ function rowList(model, drawRow, switching, expanding) {
     const lastBottom = (i, count) => (i === count - 1 ? end : 0);
     const contents = children.map((child, i) => {
       const bottom = lastBottom(i, children.length);
-      if (child.thread) return drawRow(child, { top: 0, bottom, inset });
+      if (!child.children) return drawRow(child, { top: 0, bottom, inset });
       const members = child.children;
       return fold({ keepOnScreen: child.key, w: "full" }, [
         drawRow(child, { top: 0, bottom: members.length ? 0 : bottom, inset }),
@@ -675,7 +760,7 @@ function overlay(snapshot, id) {
   ]);
 }
 
-function render(snapshot, layout, selection, select, sidebarHeight, reducedMotion) {
+function render(snapshot, layout, selection, select, sidebarHeight, reducedMotion, edit) {
   const height = Math.floor(
     sidebarHeight - 48 - navigationHeight - 12 - navigationGap - footerGap - 30 - footerPad,
   );
@@ -698,6 +783,18 @@ function render(snapshot, layout, selection, select, sidebarHeight, reducedMotio
     if (next !== undefined)
       model.versions[next] = model.base[next] * 4096 + (model.stamp++ % 4095) + 1;
     model.selection = selection;
+  }
+  const touched = (projectMenu ?? groupMenu?.key ?? "") + "|" + (renamingGroup ?? "");
+  if (model.touched !== touched) {
+    for (const key of [...(model.touched ?? "").split("|"), ...touched.split("|")]) {
+      const at = key
+        ? model.entries.findIndex(
+            (entry) => entry.key === key || entry.children?.some((child) => child.key === key),
+          )
+        : -1;
+      if (at >= 0) model.versions[at] = model.base[at] * 4096 + (model.stamp++ % 4095) + 1;
+    }
+    model.touched = touched;
   }
   const byProject = layout === "by-project";
   function drawRow(entry, options) {
@@ -728,8 +825,56 @@ function render(snapshot, layout, selection, select, sidebarHeight, reducedMotio
       : working
         ? icon("working", "text-interactive", 11)
         : null;
+    const actions = (title, onNew, menuOpen, toggleMenu) => (held) => [
+      iconButton({ key: "new-" + key, title, symbol: "plus", size: 22, onPress: onNew }),
+      iconButton({
+        key: "options-" + key,
+        title: project ? "Project options" : "Group options",
+        symbol: "more",
+        size: 22,
+        pressed: held && menuOpen,
+        onPress: toggleMenu,
+      }),
+    ];
     if (!project) {
-      const title = members[0].group.name;
+      const first = members[0];
+      const title = first.group.name;
+      if (renamingGroup === key) {
+        const stop = () => {
+          renamingGroup = null;
+        };
+        return row(
+          {
+            key,
+            w: "full",
+            h: 32,
+            shrink: false,
+            align: "center",
+            gap: 10,
+            px: sidebarLayout.inner,
+          },
+          [
+            lead(icon("group", "icon-base", 14)),
+            col({ grow: 1, minW: 0 }, [
+              textField({
+                id: "rename-" + key,
+                placeholder: title,
+                initial: title,
+                transient: true,
+                autoFocus: true,
+                onSubmit: ({ text }) => {
+                  const name = text.trim();
+                  if (name) edit(each(members, () => ({ group: { ...first.group, name } })));
+                  stop();
+                },
+                onSubmitBlank: stop,
+                onEscape: stop,
+              }),
+            ]),
+          ],
+        );
+      }
+      const menuOpen = groupMenu?.key === key;
       return item(
         key,
         title,
@@ -738,45 +883,40 @@ function render(snapshot, layout, selection, select, sidebarHeight, reducedMotio
         [
           lead(icon("group", "icon-base", 14)),
           label(title, "body", { grow: 1, color: "text-strong", weight: 500, truncate: true }),
-          urgent ?? label(ageOf(members[0]), "meta"),
-          disclosureEnd(members.length, open),
+          hoverActions(
+            [urgent ?? label(ageOf(first), "meta"), label(String(members.length), "meta")],
+            actions(
+              "New thread in " + title,
+              () => select("new:" + first.projectId + "/" + first.group.id),
+              menuOpen,
+              () => {
+                groupMenu = groupMenu?.key === key ? null : { key, members };
+                projectMenu = null;
+              },
+            ),
+            menuOpen,
+          ),
+          row({ w: 10, h: 10, center: true, rotate: open ? 90 : 0, shrink: false }, [
+            icon("right", "icon-weak", 10),
+          ]),
         ],
         options,
       );
     }
-    const trailing = row({ w: 48, h: 22, shrink: false, align: "center", justify: "end" }, [
-      hideOnHover([
-        row({ align: "center", gap: 6 }, [urgent, label(String(members.length), "meta")]),
-      ]),
-      row(
-        {
-          pin: { left: 0, right: 0, top: 0, bottom: 0 },
-          align: "center",
-          justify: "end",
-          gap: 4,
-          hoverTransition: 0.075,
-          revealOnHover: true,
+    const menuOpen = projectMenu === key;
+    const trailing = hoverActions(
+      [urgent, label(String(members.length), "meta")],
+      actions(
+        "New thread in " + project.title,
+        () => select("new:" + project.id),
+        menuOpen,
+        () => {
+          projectMenu = projectMenu === key ? null : key;
+          groupMenu = null;
         },
-        [
-          iconButton({
-            key: "new-" + key,
-            title: "New thread in " + project.title,
-            symbol: "plus",
-            size: 22,
-            onPress: () => select("new:" + project.id),
-          }),
-          iconButton({
-            key: "options-" + key,
-            title: "Project options",
-            symbol: "more",
-            size: 22,
-            onPress: () => {
-              projectMenu = projectMenu === key ? null : key;
-            },
-          }),
-        ],
       ),
-    ]);
+      menuOpen,
+    );
     return item(
       key,
       project.title,
@@ -863,6 +1003,7 @@ function render(snapshot, layout, selection, select, sidebarHeight, reducedMotio
       projectMenu && layout === "by-project" && snapshot.projectById.has(projectMenu)
         ? projectOptions(snapshot.projectById.get(projectMenu), select)
         : null,
+      groupMenu ? groupOptions(groupMenu, select, edit) : null,
     ],
   );
   return sidebar;
