@@ -204,6 +204,26 @@ const untilRun = (runId: string, predicate: (run: WorkflowRun) => boolean) =>
     );
   });
 
+/** Waits, on the thread's own stream, until its agent's turn is stored as running, which a restart continues. */
+const turnRunning = (threadId: string) =>
+  Effect.flatMap(KernelClient.KernelClient, (client) =>
+    client["stream.subscribe"]({ id: "threads.thread", input: { threadId } }).pipe(
+      Stream.filter(({ item }) => {
+        // `threads.thread` declares these items' Schemas.
+        const each = item as
+          | { kind: "snapshot"; projection: { providerTurns: ReadonlyArray<{ status: string }> } }
+          | { kind: "event"; event: { type: string; payload: { status?: string } } }
+          | { kind: "other" };
+        return each.kind === "snapshot"
+          ? each.projection.providerTurns.some((turn) => turn.status === "running")
+          : each.kind === "event" &&
+              each.event.type === "provider-turn.updated" &&
+              each.event.payload.status === "running";
+      }),
+      Stream.runHead,
+    ),
+  );
+
 const start = (workflow: string, input: object) =>
   Effect.map(invoke<{ runId: string }>("workflows.start", { workflow, input }), (out) => out.runId);
 
@@ -699,7 +719,9 @@ describe("workflows", () => {
           const started = yield* start("agent", { project: project.id });
           yield* invoke("scripted.next-turn", { workflowRunId: started });
           const [step] = (yield* get(started)).steps;
-          return { runId: started, threadId: step?.threadId ?? "" };
+          const stepThread = step?.threadId ?? "";
+          yield* turnRunning(stepThread);
+          return { runId: started, threadId: stepThread };
         }),
       );
       await killKernel();
