@@ -163,6 +163,29 @@ const turnOfRun = (automationId: string, which: (run: Run) => boolean) =>
     return yield* nextTurnOf(found?.lastRun?.threadId ?? "");
   });
 
+/** Waits until the thread's provider turn is stored as running, which a restart continues. */
+const turnRunning = (threadId: string) =>
+  Effect.flatMap(KernelClient.KernelClient, (client) =>
+    client["stream.subscribe"]({ id: "threads.thread", input: { threadId } }).pipe(
+      Stream.filter(({ item }) => {
+        // `threads.thread` declares these items' Schemas.
+        const each = item as
+          | { kind: "snapshot"; projection: { providerTurns: ReadonlyArray<{ status: string }> } }
+          | { kind: "event"; event: { type: string; payload: { status?: string } } }
+          | { kind: "other" };
+        return each.kind === "snapshot"
+          ? each.projection.providerTurns.some((turn) => turn.status === "running")
+          : each.kind === "event" &&
+              each.event.type === "provider-turn.updated" &&
+              each.event.payload.status === "running";
+      }),
+      Stream.runHead,
+    ),
+  );
+
+const continueAfterRestart = (value: boolean) =>
+  invoke("settings.set", { id: "threads.continueAfterRestart", value });
+
 const runsOf = (automationId: string) =>
   Effect.map(invoke<{ runs: ReadonlyArray<Run> }>("automations.runs", { automationId }), (out) =>
     out.runs.toReversed(),
@@ -857,6 +880,7 @@ describe("automations", () => {
   it("closes a run the kernel stopped during with how its thread's run ended", SLOW, async () => {
     const automationId = await run(
       Effect.gen(function* () {
+        yield* continueAfterRestart(false);
         const { automation: created } = yield* automation({ name: "Cut short" });
         const { run: started } = yield* invoke<{ run: Run }>("automations.run", {
           automationId: created.id,
@@ -883,4 +907,42 @@ describe("automations", () => {
       }),
     ]);
   });
+
+  it(
+    "keeps a run the kernel stopped during going while threads continues its thread's run, and ends it as the continuation ends",
+    SLOW,
+    async () => {
+      const { automationId, threadId } = await run(
+        Effect.gen(function* () {
+          yield* continueAfterRestart(true);
+          const { automation: created } = yield* automation({ name: "Continued" });
+          const { run: started } = yield* invoke<{ run: Run }>("automations.run", {
+            automationId: created.id,
+          });
+          yield* turnOfRun(created.id, (each) => each.id === started.id);
+          const [taken] = yield* runsOf(created.id);
+          yield* turnRunning(taken?.threadId ?? "");
+          return { automationId: created.id, threadId: taken?.threadId ?? "" };
+        }),
+      );
+      await stopKernel();
+      await startKernel();
+      const result = await run(
+        Effect.gen(function* () {
+          yield* ready;
+          const continued = yield* nextTurnOf(threadId);
+          const during = (yield* runsOf(automationId)).map((each) => each.error ?? each.status);
+          yield* complete(continued.turn);
+          yield* untilAutomation(automationId, (each) => each.lastRun?.status !== "running");
+          return { continued: continued.text, during, after: yield* runsOf(automationId) };
+        }),
+      );
+
+      expect(result.continued).toMatch(/^Continue where you left off\./);
+      expect(result.during).toEqual(["running"]);
+      expect(result.after).toEqual([
+        expect.objectContaining({ status: "succeeded", error: null, threadId }),
+      ]);
+    },
+  );
 });
