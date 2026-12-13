@@ -2135,9 +2135,14 @@ command with `watching` where upstream has two tools.
   limit pause and per-account budget, so a pull request is read once
   however many threads watch it, on `schedule.ts`'s cadence (each minute
   while active, every five when quiet), backing off after a failure; a
-  watch read also refreshes what threads' links show. Comments past a
-  host's first page of a review thread are not fetched: such a read gives
-  no comments, which then neither wake nor move the watch's watermark.
+  watch read also refreshes what threads' links show. A review thread
+  longer than the host's first page (ten comments on GitHub) has the rest
+  of its comments read with the provider's `getReviewThreadComments`, as
+  upstream's `readRemarks` does, each page counted in the account's budget;
+  the rest is kept per pull request and read again only when the thread's
+  comment count changed. A read that cannot get them all (no page left in
+  the budget, a failed page, every review thread not listed) gives no
+  comments, which then neither wake nor move the watch's watermark.
 - **When it wakes, and what it says.** Upstream's rules: failed checks,
   checks that passed or finished, checks awaiting approval, new comments
   and reviews from anyone but the account the kernel reads with (so the
@@ -2180,9 +2185,9 @@ command with `watching` where upstream has two tools.
   deleted, at the comment limit, and when reading it keeps failing.
 
 Not built: stacks, guides, a project's tracked repositories, upstream's
-fingerprints (a cheap read that says whether anything changed), comment
-tails past a host's first page, one wake for news on several pull
-requests, and noticing a merge made from the thread's shell.
+fingerprints (a cheap read that says whether anything changed), one wake
+for news on several pull requests, and noticing a merge made from the
+thread's shell.
 
 ### Issues
 

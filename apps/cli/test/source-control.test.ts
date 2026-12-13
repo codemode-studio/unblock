@@ -20,7 +20,7 @@ import { socketPaths } from "../src/paths.ts";
 import "./fake-claude.ts";
 import "./fake-codex.ts";
 import { ghCalls, signInGh } from "./fake-gh.ts";
-import { type FakeCheck, makeFakeGitHub } from "./fake-github.ts";
+import { type FakeCheck, type FakeThread, makeFakeGitHub } from "./fake-github.ts";
 import { connect } from "./http-mcp.ts";
 import "./fake-tailscale.ts";
 import { runOptions } from "./test-signal.ts";
@@ -2580,6 +2580,75 @@ describe("pull requests on threads", () => {
       filesHolding(first.home, [PERSONAL, WORK], [NodePath.join(first.home, "fake-gh", "tokens")]),
     ).toEqual([]);
     expect([...first.log, ...second.log].some((line) => line.includes(PERSONAL))).toBe(false);
+  });
+
+  it("wakes a watching thread for a comment and a review after a review thread longer than the host's first page, reading that thread's rest again only when it grows", async () => {
+    const kernel = await startKernel("pull-watch-long");
+    const repository = github.repository("donnes-personal", "vorea-watched");
+    const work = await checkout(kernel, "donnes-personal", "vorea-watched");
+    const earlier = new Date(Date.now() - 60 * 60 * 1_000).toISOString();
+    const long: FakeThread = {
+      id: "T_long",
+      path: "src/tiles.ts",
+      line: 1,
+      resolved: false,
+      comments: Array.from({ length: 11 }, (_, index) => ({
+        id: `C_long_${index}`,
+        author: "donnes-work",
+        body: `Point ${index}`,
+        createdAt: earlier,
+      })),
+    };
+    const pull = github.pull(repository, {
+      title: "Cache tiles",
+      head: "cache-tiles",
+      author: "donnes-work",
+      threads: [long],
+    });
+    const read = `Read watched pull request #${pull.number} of donnes-personal/vorea-watched fresh`;
+    const pages = (from: number) =>
+      github.requests.slice(from).filter((each) => each.operations.includes("ReviewThreadComments"))
+        .length;
+    const result = await kernel.run(
+      Effect.gen(function* () {
+        const threadId = yield* createThread(work);
+        const agent = { who: "agent", thread: threadId, level: "auto" } as const;
+        let from = kernel.log.length;
+        yield* invoke("threads.watchPullRequest", { pullRequest: String(pull.number) }, agent);
+        yield* Effect.promise(() => kernel.logged(read, from));
+        const quiet = github.requests.length;
+        from = kernel.log.length;
+        yield* invoke("source-control.refresh", { folder: work, number: pull.number });
+        yield* Effect.promise(() => kernel.logged(read, from));
+        const pagesUnchanged = pages(quiet);
+        const now = new Date().toISOString();
+        long.comments = [
+          ...long.comments,
+          { id: "C_long_11", author: "donnes-work", body: "One more point", createdAt: now },
+        ];
+        pull.reviews.push({
+          id: "R_long",
+          author: "bot-box[bot]",
+          state: "CHANGES_REQUESTED",
+          body: "See the thread.",
+          submittedAt: now,
+        });
+        pull.updatedAt = now;
+        const grown = github.requests.length;
+        yield* invoke("source-control.refresh", { folder: work, number: pull.number });
+        const turn = (yield* invoke("scripted.next-turn", { threadId })) as {
+          turn: number;
+          text: string;
+        };
+        yield* invoke("scripted.complete", { turn: turn.turn });
+        return { pagesUnchanged, pagesGrown: pages(grown), text: turn.text };
+      }),
+    );
+    await stopKernel(kernel.home);
+    expect(result.pagesUnchanged).toBe(0);
+    expect(result.pagesGrown).toBe(1);
+    expect(result.text).toContain("- A new comment by @donnes-work.");
+    expect(result.text).toContain("- A review requesting changes by @bot-box[bot].");
   });
 
   it("refuses a thread's twenty-first pull request before reading it", async () => {

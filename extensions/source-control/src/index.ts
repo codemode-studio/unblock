@@ -4,6 +4,7 @@ import * as NodePath from "node:path";
 
 import { approvesShell, type Caller } from "@unblock/contracts/caller";
 import {
+  type PullRequestComment,
   PullRequestListState,
   PullRequestMergeMethod,
   type PullRequestReviewCommentDraft,
@@ -343,12 +344,10 @@ interface Watched {
   readonly read: PullRequests.WatchRead;
 }
 
-/** Every comment and review an activity read holds, or null when it may have left some out. */
-const remarksOf = (activity: ProviderChangeRequestActivity) =>
-  (activity.commentsTruncated && activity.reviewThreadsTruncated !== false) ||
-  activity.reviewThreads.some((thread) => thread.nextCommentsCursor != null)
-    ? null
-    : activity.comments.toSorted((left, right) => left.createdAt.localeCompare(right.createdAt));
+interface Tail {
+  readonly count: number;
+  readonly comments: ReadonlyArray<PullRequestComment>;
+}
 
 const SIGNED_OUT = "The account Unblock reads this repository as was refused:";
 
@@ -919,6 +918,75 @@ export default Extension.make({
       return parsed.number;
     });
 
+    const tails = new Map<string, ReadonlyMap<string, Tail>>();
+
+    /** A review thread's comments past its first page, or null when they could not all be read. */
+    const tailOf = Effect.fnUntraced(function* (
+      repository: Repository,
+      number: number,
+      thread: ProviderChangeRequestActivity["reviewThreads"][number],
+    ) {
+      const readPage = repository.connection.pullRequests.getReviewThreadComments;
+      if (readPage === undefined) return null;
+      const count = thread.commentCount ?? 0;
+      const comments = new Map<string, PullRequestComment>();
+      const cursors = new Set<string>();
+      let cursor = thread.nextCommentsCursor ?? null;
+      let hidden = 0;
+      while (cursor !== null) {
+        if (cursors.has(cursor) || !(yield* watchReads.spend(accountOf(repository)))) return null;
+        cursors.add(cursor);
+        const page = yield* readPage({ ...ref(repository), number, threadId: thread.id, cursor });
+        for (const comment of page.comments) {
+          comments.set(comment.id, {
+            ...comment,
+            kind: "review-comment",
+            path: thread.path,
+            reviewState: null,
+          });
+        }
+        hidden += page.hiddenCount ?? 0;
+        cursor = page.nextCursor;
+      }
+      if (thread.comments.length + comments.size + hidden < count) return null;
+      return { count, comments: [...comments.values()] } satisfies Tail;
+    });
+
+    /**
+     * Every comment and review on the pull request, reading the rest of each review thread longer
+     * than the host's first page again only when its count changed; null when some may be missing.
+     */
+    const remarksOf = Effect.fnUntraced(
+      function* (repository: Repository, number: number, activity: ProviderChangeRequestActivity) {
+        if (activity.commentsTruncated && activity.reviewThreadsTruncated !== false) return null;
+        const key = `${repository.key}#${number}`;
+        const kept = tails.get(key);
+        const next = new Map<string, Tail>();
+        const remarks = [...activity.comments];
+        for (const thread of activity.reviewThreads) {
+          if (thread.nextCommentsCursor == null) continue;
+          const known = kept?.get(thread.id);
+          const tail =
+            known !== undefined && known.count === (thread.commentCount ?? 0)
+              ? known
+              : yield* tailOf(repository, number, thread);
+          if (tail === null) return null;
+          next.set(thread.id, tail);
+          remarks.push(...tail.comments);
+        }
+        tails.set(key, next);
+        return remarks.toSorted((left, right) => left.createdAt.localeCompare(right.createdAt));
+      },
+      (effect) =>
+        effect.pipe(
+          Effect.catch((error) =>
+            Effect.logDebug("Could not read a review thread's later comments", error).pipe(
+              Effect.as(null),
+            ),
+          ),
+        ),
+    );
+
     const readWatched = (repository: Repository, number: number) =>
       Effect.all(
         [
@@ -933,7 +1001,14 @@ export default Extension.make({
         Effect.tap(([detail]) =>
           reads.remember(repository.key, accountOf(repository), pullRequestOf(repository, detail)),
         ),
-        Effect.map(([detail, activity]): Watched => ({
+        Effect.flatMap(([detail, activity]) =>
+          Effect.map(remarksOf(repository, number, activity), (remarks) => ({
+            detail,
+            activity,
+            remarks,
+          })),
+        ),
+        Effect.map(({ detail, activity, remarks }): Watched => ({
           number: detail.number,
           state: detail.state,
           updatedAt: detail.updatedAt,
@@ -957,7 +1032,7 @@ export default Extension.make({
               ...(detail.mergeCommitSha == null ? {} : { mergeCommitSha: detail.mergeCommitSha }),
               ...(detail.mergedBy == null ? {} : { mergedBy: detail.mergedBy }),
             },
-            remarks: remarksOf(activity),
+            remarks,
           },
         })),
         Effect.mapError((error) => ({

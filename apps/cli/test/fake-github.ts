@@ -513,6 +513,23 @@ export const makeFakeGitHub = async () => {
     },
   });
 
+  const threadComments =
+    (repository: FakeRepository, pull: FakePull, thread: FakeThread) => (args: Node) =>
+      page(
+        thread.comments.map((comment) => ({
+          id: comment.id,
+          author: user(comment.author),
+          body: comment.body,
+          createdAt: comment.createdAt ?? pull.updatedAt,
+          lastEditedAt: null,
+          url: `https://github.com/${repository.owner}/${repository.name}/pull/${pull.number}#${comment.id}`,
+          isMinimized: false,
+          pullRequestReview: null,
+          reactionGroups: noReactions,
+        })),
+        args,
+      );
+
   const pullNode = (repository: FakeRepository, pull: FakePull, viewer: string) => ({
     __typename: "PullRequest",
     id: `PR_${repository.name}_${pull.number}`,
@@ -629,19 +646,7 @@ export const makeFakeGitHub = async () => {
         path: thread.path,
         line: thread.line,
         diffSide: "RIGHT",
-        comments: connection(
-          thread.comments.map((comment) => ({
-            id: comment.id,
-            author: user(comment.author),
-            body: comment.body,
-            createdAt: comment.createdAt ?? pull.updatedAt,
-            lastEditedAt: null,
-            url: `https://github.com/${repository.owner}/${repository.name}/pull/${pull.number}#${comment.id}`,
-            isMinimized: false,
-            pullRequestReview: null,
-            reactionGroups: noReactions,
-          })),
-        ),
+        comments: threadComments(repository, pull, thread),
       })),
     ),
   });
@@ -872,10 +877,12 @@ export const makeFakeGitHub = async () => {
       const repository = [...repositories.values()].find((each) =>
         each.pulls.includes(thread.pull),
       );
+      if (repository === undefined) return null;
       return {
         __typename: "PullRequestReviewThread",
         id: thread.thread.id,
-        pullRequest: { id: `PR_${repository?.name}_${thread.pull.number}` },
+        pullRequest: { id: `PR_${repository.name}_${thread.pull.number}` },
+        comments: threadComments(repository, thread.pull, thread.thread),
       };
     },
     search: (args: Node) => search(viewer, args),
