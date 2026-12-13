@@ -2,6 +2,8 @@ import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 
+import { portTestsDecision } from "./port-test-triggers.ts";
+
 interface PortManifest {
   files: { local: string }[];
   standins?: { local: string }[];
@@ -32,11 +34,6 @@ const portedPaths = () =>
     }),
   );
 
-const isPortChange = (ported: Set<string>) => (file: string) =>
-  /^packages\/[^/]+\/port\.json$/.test(file) ||
-  /^packages\/[^/]+\/patches\//.test(file) ||
-  ported.has(file);
-
 const decide = () => {
   const base = findBase();
   const commit =
@@ -56,12 +53,8 @@ const decide = () => {
     return { run: true, why: `could not list the changes since ${short}` };
   }
   const changed = [...tracked.split("\0"), ...untracked.split("\0")].filter(Boolean);
-  const portChanges = changed.filter(isPortChange(portedPaths()));
-  if (portChanges.length === 0) {
-    return { run: false, why: `nothing ported changed since ${short} (${base.from})` };
-  }
-  const more = portChanges.length > 1 ? ` and ${portChanges.length - 1} more` : "";
-  return { run: true, why: `${portChanges[0]}${more} changed since ${short} (${base.from})` };
+  const decision = portTestsDecision(changed, portedPaths());
+  return { run: decision.run, why: `${decision.why} since ${short} (${base.from})` };
 };
 
 const decision = decide();

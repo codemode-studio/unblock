@@ -3,6 +3,7 @@ import * as path from "node:path";
 import { defineConfig } from "vite-plus";
 
 import { GIT_ENV, SCRATCH, TEST_HOME_ENV, writeGitConfig } from "./scripts/git-isolation.ts";
+import { TEST_SETUP_FILES } from "./scripts/port-test-triggers.ts";
 
 const TEST_TMP = path.join(SCRATCH, "tmp", "os");
 fs.mkdirSync(TEST_TMP, { recursive: true });
@@ -198,11 +199,7 @@ export default defineConfig({
       // made the other packages' test tasks miss `vp run`'s cache.
       NODE_COMPILE_CACHE: COMPILE_CACHE,
     },
-    setupFiles: [
-      path.join(import.meta.dirname, "apps/cli/test/fake-gh.ts"),
-      path.join(import.meta.dirname, "apps/cli/test/loopback-only.ts"),
-      path.join(import.meta.dirname, "scripts/fake-acp-check.ts"),
-    ],
+    setupFiles: TEST_SETUP_FILES.map((file) => path.join(import.meta.dirname, file)),
     include: PORT_TESTS ? PORT_ONLY : ["**/*.{test,spec,story}.?(c|m)[jt]s?(x)"],
     exclude: [
       "**/node_modules/**",
