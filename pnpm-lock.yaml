@@ -667,12 +667,18 @@ importers:
         specifier: 'catalog:'
         version: 4.2.1
     devDependencies:
+      '@effect/platform-node':
+        specifier: 'catalog:'
+        version: 4.2.1(effect@4.2.1)(redis@6.4.0)
       '@types/node':
         specifier: 'catalog:'
         version: 24.12.4
       typescript:
         specifier: 'catalog:'
         version: 7.0.2
+      vite-plus:
+        specifier: 'catalog:'
+        version: 1.9.0(@types/node@24.12.4)(@vitest/ui@5.1.2)(typescript@7.0.2)(yaml@2.9.0)
 
   extensions/projects:
     dependencies:

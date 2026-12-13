@@ -1457,6 +1457,7 @@ export default Extension.make({ activate: Command.handle(Ping, () => Effect.succ
         shortListed: [
           "access_read",
           "callTool",
+          "mcp-servers_tools",
           "searchTools",
           "threads_create",
           "threads_delegate",
@@ -1670,6 +1671,7 @@ describe("MCP over HTTP", () => {
       shortTools: [
         "access_read",
         "callTool",
+        "mcp-servers_tools",
         "searchTools",
         "threads_create",
         "threads_delegate",
