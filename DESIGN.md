@@ -146,7 +146,7 @@ Copy the artboard "Sidebar · one line" on the Components page, then mark the op
 
 - **Titlebar:** traffic lights, the sidebar toggle, then at the right a search icon and the new-thread button (a light square with a square-and-pen icon), each 28. Search is an icon, not an input.
 - **Navigation:** Inbox, Automations, Machines, each 30 high, with a count badge when it has one.
-- **Bots:** rows when expanded (a 22 avatar, the name, a status icon), a stack of avatars when collapsed. Always visible.
+- **Bots:** rows when expanded (a 22 avatar, the name, a status icon), a stack of avatars when collapsed. Always visible. Collapsing flies each avatar from its row into the stack while the names fade and the block closes; expanding flies them back.
 - **Sections:** Active, Working, Snoozed, Settled, in that order, each with a count. Snoozed (moon) and Settled (check in a circle) collapse to one line at the bottom.
 - **Edges.** Two vertical lines run down each side of the sidebar, and everything starts and ends on one of them:
   - The **outer edge**, 10 in from the sidebar's side. Rows' hover shapes, cards, the selected row, the titlebar's last button and the Inbox count end on it. The artboard "Sidebar · one line" and the Threads screens still put the new-thread button 6 and the Inbox count 10 further in; they are stale there.

@@ -100,11 +100,12 @@ fn init() -> Window {
     Window::new(
         serde_json::from_str(include_str!("../fixtures/threads.sidebar.json"))
             .expect("threads.sidebar"),
+        serde_json::from_str(include_str!("../fixtures/bots.list.json")).expect("bots.list"),
     )
 }
 
 impl Window {
-    fn new(sidebar: serde_json::Value) -> Self {
+    fn new(sidebar: serde_json::Value, bots: serde_json::Value) -> Self {
         let theme = Theme::fixture();
         let rows = Rc::new(View::load(
             "threads",
@@ -120,13 +121,14 @@ impl Window {
             theme,
             None,
         ));
-        let [machine, providers] = [
+        let [machine, providers, spaces] = [
             include_str!("../fixtures/machines.status.json"),
             include_str!("../fixtures/threads.providers.json"),
+            include_str!("../fixtures/spaces.list.json"),
         ]
         .map(|json| Data::from_json(&serde_json::from_str(json).expect("fixture snapshot")));
         let sidebar = Data::from_json(&sidebar);
-        let data = [sidebar, providers.clone()];
+        let data = [sidebar, providers.clone(), Data::from_json(&bots), spaces];
         let renderer = rows.clone();
         let slot = HostNode::new("slot", move |args| {
             let key = args
@@ -241,7 +243,7 @@ pub const CHROME: Chrome = Chrome {
 };
 
 pub fn spec() -> AppSpec<Window> {
-    let mut spec = AppSpec::new("Unblock", (1000., 700.), init, view);
+    let mut spec = AppSpec::new("Unblock", (1440., 900.), init, view);
     #[cfg(not(target_arch = "wasm32"))]
     rune::text::add_font(include_bytes!("../fonts/IBMPlexMono-Regular.ttf").as_slice());
     let fonts = &Theme::fixture().fonts;
@@ -366,6 +368,9 @@ mod tests {
     ];
     const SECTIONS: [&str; 5] = ["pinned", "active", "working", "snoozed", "settled"];
     const NEEDS_YOU: [&str; 5] = ["approval", "input", "request", "failed", "limited"];
+    const BOTS: [&str; 4] = ["Chief of Staff", "Shipwright", "Courier", "Radar"];
+    const AVATARS: [&str; 4] = ["green", "blue", "pink", "orange"];
+    const BOT_STATES: [&str; 5] = ["idle", "working", "watching", "needsYou", "scheduled"];
     const GROUPS: [(&str, &str); 2] = [("rune-client", "Rune client"), ("release", "Release prep")];
     const TIMES: [&str; 5] = [
         "2026-12-11T14:58:00.000Z",
@@ -417,7 +422,13 @@ mod tests {
             r#gen::u8_range(0..=9),
             r#gen::usize_range(0..=4),
         ));
-        r#gen::tuple((r#gen::vec(row, 0..=12), r#gen::vec(project, 6))).map(|(rows, generated)| {
+        let bot = r#gen::tuple((r#gen::usize_range(0..=3), r#gen::usize_range(0..=4)));
+        r#gen::tuple((
+            r#gen::vec(row, 0..=12),
+            r#gen::vec(project, 6),
+            r#gen::vec(bot, 0..=4),
+        ))
+        .map(|(rows, generated, bots)| {
             let rows: Vec<_> = rows
                 .into_iter()
                 .enumerate()
@@ -459,8 +470,35 @@ mod tests {
                     })
                 })
                 .collect();
-            serde_json::json!({ "kind": "snapshot", "rows": rows, "projects": projects, "olderSettled": [] })
+            let bots: Vec<_> = bots
+                .into_iter()
+                .enumerate()
+                .map(|(i, (color, state))| {
+                    serde_json::json!({
+                        "id": format!("bot-{i}"),
+                        "name": BOTS[i],
+                        "avatar": { "color": AVATARS[color] },
+                        "state": match BOT_STATES[state] {
+                            "watching" => serde_json::json!({ "kind": "watching", "subject": "#212" }),
+                            "scheduled" => serde_json::json!({ "kind": "scheduled", "nextRun": "Mon 8:00" }),
+                            kind => serde_json::json!({ "kind": kind }),
+                        },
+                    })
+                })
+                .collect();
+            serde_json::json!({
+                "kind": "snapshot",
+                "rows": rows,
+                "projects": projects,
+                "olderSettled": [],
+                "bots": { "bots": bots },
+            })
         })
+    }
+
+    fn window(mut snapshot: serde_json::Value) -> Window {
+        let bots = snapshot["bots"].take();
+        Window::new(snapshot, bots)
     }
 
     #[tear_pbt::test]
@@ -480,7 +518,7 @@ mod tests {
             if ids.len() == 1 {
                 let mut broken = snapshot.clone();
                 broken["rows"] = "x".repeat(500_000).into();
-                let mut recovering = runtime(Window::new(broken));
+                let mut recovering = runtime(window(broken));
                 prop_assert!(recovering.find("Inbox").is_some());
                 let rows = Data::from_json(&snapshot);
                 recovering.update(move |window, _| {
@@ -516,7 +554,7 @@ mod tests {
                         row["group"] = serde_json::json!({"id": GROUPS[0].0, "name": GROUPS[0].1});
                     }
                 }
-                let mut list = runtime(Window::new(tall));
+                let mut list = runtime(window(tall));
                 list.set_wheel_glide(false);
                 list.wheel(140., 400., -3000.);
                 list.frame(0.016);
@@ -539,7 +577,9 @@ mod tests {
                 } else if ids.len() == 5 {
                     let group = format!("active-group-{}", GROUPS[0].0);
                     let (_, top) = list.find(&group).unwrap();
-                    list.wheel(140., 400., 630. - top);
+                    let ([_, view_top, _, view_height], _) =
+                        list.presented("sidebar-rows-viewport").unwrap();
+                    list.wheel(140., 400., view_top + view_height - 60. - top);
                     list.frame(0.016);
                     let (x, y) = list.find(&group).unwrap();
                     list.pointer_move(x, y);
@@ -604,7 +644,10 @@ mod tests {
                 for row in &mut rows[90..] {
                     row["section"] = "working".into();
                 }
-                let mut list = runtime(Window::new(long));
+                let has_bots = long["bots"]["bots"]
+                    .as_array()
+                    .is_some_and(|b| !b.is_empty());
+                let mut list = runtime(window(long));
                 prop_assert!(list.find("thread-000").is_some());
                 prop_assert!(list.find("thread-119").is_none(), "built offscreen threads");
                 list.click("active");
@@ -659,7 +702,7 @@ mod tests {
                 press(&mut list, rune::Key::Up);
                 prop_assert_eq!(list.presented_focus_key(), Some("thread-007"));
                 press(&mut list, rune::Key::Tab);
-                prop_assert_eq!(list.presented_focus_key(), Some("by-status"));
+                prop_assert_eq!(list.presented_focus_key(), Some("spaces"));
                 list.update(|_, tx| tx.focus("thread-007", true));
                 list.frame(0.016);
                 list.wheel(140., 400., -6000.);
@@ -674,12 +717,18 @@ mod tests {
                 list.frame(0.5);
                 list.update(|_, tx| tx.focus("sidebar-rows", true));
                 press(&mut list, rune::Key::Down);
-                prop_assert_eq!(list.presented_focus_key(), Some("active"));
+                prop_assert_eq!(
+                    list.presented_focus_key(),
+                    Some(if has_bots { "bots" } else { "active" })
+                );
             }
-            let mut rt = runtime(Window::new(snapshot));
+            let spinning = snapshot["bots"]["bots"]
+                .as_array()
+                .is_some_and(|bots| bots.iter().any(|b| b["state"]["kind"] == "working"));
+            let mut rt = runtime(window(snapshot));
             rt.set_viewport((spec().size.0, 700. + ids.len() as f32 * 80.), 1.);
             rt.frame(0.);
-            if ids.is_empty() {
+            if ids.is_empty() && !spinning {
                 rt.frame(1.);
                 prop_assert!(!rt.frame(0.016), "empty sidebar kept animating");
             }
@@ -761,10 +810,14 @@ mod tests {
                             e.path.starts_with(&prefix) && e.text == row.label && e.rect[2] > 22.
                         })
                         .unwrap();
-                    let section = row.key.as_deref().is_some_and(|k| SECTIONS.contains(&k));
+                    let section = row
+                        .key
+                        .as_deref()
+                        .is_some_and(|k| SECTIONS.contains(&k) || k == "bots");
                     let first = elements
                         .iter()
                         .filter(|e| e.path.starts_with(&prefix) && e.rect[2] > 0.)
+                        .filter(|e| e.text.is_some() || e.role == "icon" || e.fill.a > 0.)
                         .map(|e| e.rect[0])
                         .fold(f32::INFINITY, f32::min);
                     if section {
@@ -969,7 +1022,7 @@ mod tests {
     fn sidebar_surfaces_nest_and_keep_their_shape() {
         property(sidebar_snapshot(), |_, snapshot| {
             let threads = snapshot["rows"].as_array().unwrap().len();
-            let mut rt = runtime(Window::new(snapshot));
+            let mut rt = runtime(window(snapshot));
             rt.set_viewport((spec().size.0, 700. + threads as f32 * 80.), 1.);
             rt.frame(0.);
             rt.click("expand");

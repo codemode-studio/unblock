@@ -13,6 +13,7 @@ const {
   label,
   icon,
   tile,
+  avatar,
   item,
   badge,
   disclosure,
@@ -20,6 +21,7 @@ const {
   hideOnHover,
   lead,
   slot,
+  radius,
   sidebarLayout,
   titlebar: titlebarRow,
 } = require("./view");
@@ -28,6 +30,8 @@ const { rowPad } = sidebarLayout;
 const cardPad = sidebarLayout.card.pad;
 const navigationHeight = 3 * 30 + 2;
 const navigationGap = 12;
+const footerGap = 12;
+const footerPad = 10;
 const fixtureNow = Date.parse("2026-12-11T15:00:00.000Z");
 const sections = ["pinned", "active", "working", "snoozed", "settled"];
 const expanded = new Map();
@@ -84,6 +88,174 @@ function cardLip() {
   return box({ pin: { left: 0, right: 0, bottom: 0 }, h: cardPad, clip: true }, [
     box({ ...cardFrame, pin: { left: 0, right: 0, bottom: 0 }, h: sidebarLayout.card.radius * 2 }),
   ]);
+}
+
+function quietStatus(glyph, text, mono) {
+  return row({ align: "center", gap: 5, shrink: false }, [
+    glyph,
+    label(text, mono ? "reference" : "meta"),
+  ]);
+}
+
+function botStatus(state) {
+  switch (state.kind) {
+    case "working":
+      return icon("working", "text-interactive", 14);
+    case "needsYou":
+      return icon("attention", "status-warning", 14);
+    case "watching":
+      return quietStatus(icon("eye", "icon-weak", 14), state.subject, true);
+    case "scheduled":
+      return quietStatus(icon("clock", "icon-weak", 13), state.nextRun);
+    default:
+      return null;
+  }
+}
+
+function botRow(bot, selected, onPress, options) {
+  return item(
+    bot.id,
+    bot.name,
+    selected,
+    onPress,
+    [
+      lead(
+        motion({ pad: 2.5, m: -2.5, matched: "bot-avatar-" + bot.id }, [
+          avatar(bot.name, bot.avatar.color, 22, { working: bot.state.kind === "working" }),
+        ]),
+      ),
+      label(bot.name, "body", {
+        grow: 1,
+        truncate: true,
+        color: selected ? "text-strong" : "text-weak",
+      }),
+      botStatus(bot.state),
+    ],
+    options,
+  );
+}
+
+function botStack(bots) {
+  const step = 18;
+  const size = 24;
+  const add = box(
+    { pin: { left: bots.length * step, top: 0 }, enter: "fade scale:0.8 spring:0.25" },
+    [
+      row(
+        {
+          key: "add-bot-stack",
+          role: "button",
+          label: "New bot",
+          focusable: true,
+          w: size,
+          h: size,
+          center: true,
+          radius: size / 2,
+          fill: "surface-1",
+          shadow: "raised",
+          hover: "surface-hover",
+        },
+        [icon("plus", "text-interactive", 12)],
+      ),
+    ],
+  );
+  const faces = bots.map((bot, i) =>
+    motion(
+      { pin: { left: i * step - 3.5, top: -3.5 }, pad: 3.5, matched: "bot-avatar-" + bot.id },
+      [
+        avatar(bot.name, bot.avatar.color, size, {
+          halo: 2,
+          working: bot.state.kind === "working",
+          needsYou: bot.state.kind === "needsYou",
+        }),
+      ],
+    ),
+  );
+  return row({ h: 32, shrink: false, align: "center", ml: sidebarLayout.inner }, [
+    box({ w: bots.length * step + size, h: size, shrink: false }, [add, ...faces.toReversed()]),
+  ]);
+}
+
+function botsHeading({ open, working }) {
+  return row(
+    {
+      w: "full",
+      h: 24,
+      shrink: false,
+      align: "center",
+      gap: 6,
+      px: sidebarLayout.inner,
+    },
+    [
+      row({ w: 10, h: 10, center: true, rotate: open ? 90 : 0 }, [icon("right", "icon-weak", 10)]),
+      label("Bots", "section", { grow: 1 }),
+      open
+        ? box({ mr: -4, enter: "fade spring:0.2" }, [
+            iconButton({ key: "add-bot", title: "New bot", symbol: "plus", size: 22 }),
+          ])
+        : working
+          ? label(working + " working", "meta")
+          : null,
+    ],
+  );
+}
+
+function footer({ spaces, current, updateReady }) {
+  const step = 16;
+  const ordered = spaces.toSorted((a, b) => (b.id === current) - (a.id === current));
+  const faces = ordered.map((space, i) =>
+    box({ pin: { left: i * step, top: 0 } }, [
+      avatar(space.name, space.avatar.color, 18, {
+        square: true,
+        halo: i === 0 ? 1.5 : 0,
+        needsYou: space.needsYou,
+      }),
+    ]),
+  );
+  const switcher = row(
+    {
+      key: "spaces",
+      role: "button",
+      label: "Switch space",
+      focusable: true,
+      h: 30,
+      shrink: false,
+      radius: radius.lg,
+      hover: "surface-hover",
+      press: "surface-press",
+      align: "center",
+      gap: 5,
+      pl: sidebarLayout.inner,
+      pr: 6,
+    },
+    [
+      box({ w: (ordered.length - 1) * step + 18, h: 18, shrink: false }, faces.toReversed()),
+      row({ w: 10, h: 10, center: true, rotate: 180 }, [icon("down", "icon-weak", 10)]),
+    ],
+  );
+  const update = box({ w: 30, h: 30, shrink: false }, [
+    iconButton({ key: "update", title: "Update", symbol: "update", size: 30 }),
+    updateReady
+      ? box({
+          pin: { right: 3, top: 3 },
+          w: 11,
+          h: 11,
+          radius: 5.5,
+          fill: "accent",
+          border: "bg-weak",
+          borderWidth: 2,
+        })
+      : null,
+  ]);
+  return row(
+    { key: "footer", w: "full", h: 30, shrink: false, align: "center", gap: 4, mt: footerGap },
+    [
+      switcher,
+      iconButton({ key: "usage", title: "Usage", symbol: "usage", size: 30 }),
+      box({ grow: 1 }),
+      update,
+    ],
+  );
 }
 
 function rowList(model, drawRow, switching, expanding) {
@@ -143,8 +315,9 @@ function rowList(model, drawRow, switching, expanding) {
       if (entry.section) {
         const { key, count, open, gap } = entry;
         const leading = key === "snoozed" || key === "settled" ? icon(key, "icon-weak", 13) : null;
-        const heading =
-          key === "projects"
+        const heading = entry.bots
+          ? botsHeading(entry)
+          : key === "projects"
             ? row(
                 {
                   w: "full",
@@ -176,12 +349,45 @@ function rowList(model, drawRow, switching, expanding) {
             exit: "none",
             w: "full",
             pt: gap,
-            pb: 1,
+            pb: entry.pb,
           },
           [heading],
         );
       }
       if (entry.children) return cardRow(entry, order);
+      if (entry.botsBlock) {
+        const { bots, open } = entry;
+        const below = (child) => box({ w: "full", pt: 1 }, [child]);
+        return fold(
+          {
+            focusReturn: "sidebar-rows",
+            fill: "bg-weak",
+            order,
+            onPress: () => toggle("bots", open),
+            keepOnScreen: "bots",
+            fadeContents: true,
+            enter,
+            exit: "none",
+            w: "full",
+          },
+          [
+            motion(
+              {
+                key: "bots",
+                focusable: true,
+                role: "button",
+                label: "Bots",
+                w: "full",
+                moveFrame: true,
+              },
+              [botsHeading(entry), box({ h: 5 }), open ? null : below(botStack(bots))],
+            ),
+            ...(open
+              ? bots.map((bot) => below(drawRow({ key: bot.id, bot }, { top: 1, bottom: 0 })))
+              : []),
+          ],
+        );
+      }
       return fold(
         {
           focusReturn: "sidebar-rows",
@@ -190,10 +396,10 @@ function rowList(model, drawRow, switching, expanding) {
           enter,
           exit: "none",
           w: "full",
-          pt: rowPad,
-          pb: rowPad,
+          pt: entry.pt,
+          pb: entry.pb,
         },
-        [drawRow(entry, { top: rowPad, bottom: rowPad })],
+        [drawRow(entry, { top: entry.pt, bottom: entry.pb })],
       );
     },
   };
@@ -227,8 +433,9 @@ function threadsOf(entries, scope) {
 
 function heightOf(entry) {
   if (entry.spacer) return entry.spacer;
-  if (entry.section) return 27 + entry.gap;
-  if (!entry.children) return 32 + 2 * rowPad;
+  if (entry.section) return (entry.h ?? 26) + entry.gap + entry.pb;
+  if (entry.botsBlock) return 24 + 5 + 33 * (entry.open ? entry.bots.length : 1);
+  if (!entry.children) return 32 + entry.pt + entry.pb;
   const rows = entry.children.reduce((n, child) => n + 1 + (child.children?.length ?? 0), 1);
   return rows * 32 + 2 * cardPad;
 }
@@ -236,6 +443,7 @@ function heightOf(entry) {
 function versionOf(entry) {
   if (entry.spacer) return entry.spacer;
   if (entry.section) return (entry.open ? 1 : 0) + entry.gap * 2;
+  if (entry.botsBlock) return entry.open ? 1 : 0;
   if (!entry.children) return 0;
   return entry.children.reduce(
     (bits, child, i) => bits + (child.open ? 2 << i : 0),
@@ -250,9 +458,13 @@ function buildList(snapshot, layout, height) {
   function push(entry) {
     const previous = entries.at(-1);
     entry.above = entry.below = 0;
+    if (entry.section) entry.pb ??= 1;
+    else if (!entry.children) {
+      entry.pt ??= rowPad;
+      entry.pb ??= rowPad;
+    }
     if (previous && !previous.spacer && !entry.section) {
-      const own = (e) => (e.children ? 0 : rowPad);
-      const room = gap - own(previous) - own(entry);
+      const room = gap - (previous.pb ?? 0) - (entry.pt ?? 0);
       if (room > 0) {
         const shared = previous.children && entry.children ? room / 2 : room;
         if (previous.children) previous.below = shared;
@@ -270,7 +482,13 @@ function buildList(snapshot, layout, height) {
     push({ key, section: true, open, count: rows.length + extra, gap: sectionGap });
     if (open) threadsOf(rows, key).forEach(push);
   }
-  shelf("pinned", 0);
+  const bots = snapshot.bots;
+  if (bots.length) {
+    const open = isOpen("bots", true);
+    const working = bots.filter((bot) => bot.state.kind === "working").length;
+    push({ key: "bots", botsBlock: true, bots, open, working, pt: 0, pb: 0 });
+  }
+  shelf("pinned", entries.length ? 12 : 0);
   if (layout === "by-project") {
     push({ key: "projects", section: true, gap: entries.length ? 12 : 0 });
     gap = sidebarLayout.gap.projects;
@@ -300,6 +518,10 @@ function buildList(snapshot, layout, height) {
     if (entry.spacer || entry.key === "projects") return;
     focusOrder.push({ id: entry.key, target: entry.rowKey });
     if (entry.thread) positions.set(entry.key, i);
+    for (const bot of entry.open ? (entry.bots ?? []) : []) {
+      positions.set(bot.id, i);
+      focusOrder.push({ id: bot.id, target: bot.id });
+    }
     for (const member of entry.members ?? []) positions.set(member.threadId, i);
     for (const child of entry.children ?? []) {
       focusOrder.push({ id: child.key, target: child.key });
@@ -325,7 +547,7 @@ function buildList(snapshot, layout, height) {
   };
 }
 
-function indexSidebar(snapshot, providers) {
+function indexSidebar(snapshot, providers, bots, spaces) {
   const bySection = buckets(snapshot.rows, (thread) => thread.section);
   const threads = new Map();
   const projectRows = new Map();
@@ -348,6 +570,8 @@ function indexSidebar(snapshot, providers) {
     ...snapshot,
     revision: ++generation,
     drivers: new Map(providers.map((p) => [p.id, p.driver])),
+    bots: bots?.bots ?? [],
+    spaces: spaces ?? { spaces: [] },
     threads,
     projectById: new Map(snapshot.projects.map((p) => [p.id, p])),
     bySection,
@@ -379,7 +603,9 @@ function overlay(snapshot, id) {
 }
 
 function render(snapshot, layout, selection, select, sidebarHeight, reducedMotion) {
-  const height = Math.floor(sidebarHeight - 48 - navigationHeight - 12 - navigationGap - 2);
+  const height = Math.floor(
+    sidebarHeight - 48 - navigationHeight - 12 - navigationGap - footerGap - 30 - footerPad,
+  );
   const projects = snapshot.projectById;
   let model = snapshot.list;
   const switching = model && model.layout !== layout;
@@ -403,6 +629,7 @@ function render(snapshot, layout, selection, select, sidebarHeight, reducedMotio
   const byProject = layout === "by-project";
   function drawRow(entry, options) {
     const { key, thread, project, members, needsYou, working, open } = entry;
+    if (entry.bot) return botRow(entry.bot, selection === key, () => select(key), options);
     if (thread) {
       const selected = selection === key;
       const input = {
@@ -544,9 +771,9 @@ function render(snapshot, layout, selection, select, sidebarHeight, reducedMotio
       w: 280,
       h: "full",
       px: sidebarLayout.edge,
-      pb: 2,
+      pb: footerPad,
     },
-    [titlebar, body],
+    [titlebar, body, footer(snapshot.spaces)],
   );
   return sidebar;
 }

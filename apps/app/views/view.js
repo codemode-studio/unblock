@@ -356,6 +356,37 @@ function tile(project, size = 20) {
   return ui.box({ w: size, h: size, shrink: false }, [picture, ring]);
 }
 
+function avatar(name, color, size, options = {}) {
+  const { square = false, working = false, needsYou = false, halo = 0 } = options;
+  const corner = square ? radius.md : size / 2;
+  const around = (inset, props) =>
+    ui.box({
+      pin: { left: -inset, right: -inset, top: -inset, bottom: -inset },
+      radius: corner + inset,
+      ...props,
+    });
+  return ui.box({ w: size, h: size, shrink: false }, [
+    halo ? around(halo, { fill: "bg-weak" }) : null,
+    ui.row({ w: size, h: size, center: true, radius: corner, fill: "avatar-" + color }, [
+      ui.text(name[0], { size: 10, lineHeight: 12, weight: 600, color: "avatar-text" }),
+    ]),
+    working
+      ? around(halo ? 3.5 : 2.5, { border: "text-interactive", borderWidth: halo ? 1.5 : 1 })
+      : null,
+    needsYou
+      ? ui.box({
+          pin: { right: -4, top: -4 },
+          w: 12,
+          h: 12,
+          radius: 6,
+          fill: "status-warning",
+          border: "bg-weak",
+          borderWidth: 2,
+        })
+      : null,
+  ]);
+}
+
 function lead(child) {
   return ui.row({ w: 22, center: true, shrink: false }, [child]);
 }
@@ -381,6 +412,7 @@ module.exports = {
   disclosure,
   disclosureEnd,
   tile,
+  avatar,
   lead,
   providerIcon,
   badge,

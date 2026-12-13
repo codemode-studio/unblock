@@ -14,8 +14,8 @@ function strip(children, gap = 16) {
 }
 
 module.exports = {
-  initialize(data, agents) {
-    snapshot = sidebarView.indexSidebar(data, agents);
+  initialize(data, agents, bots, spaces) {
+    snapshot = sidebarView.indexSidebar(data, agents, bots, spaces);
   },
   adjacentRow(id, direction) {
     const order = snapshot.list.focusOrder;

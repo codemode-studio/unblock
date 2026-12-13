@@ -286,6 +286,7 @@ fn fold() -> HostNode {
         } else {
             None
         };
+        let fade_contents = args.flag("fadeContents");
         let contents = children.split_off(1);
         let toggle = args.on_press(children.remove(0), "onPress");
         let toggle = if let Some(key) = args.string("keepOnScreen").map(str::to_owned) {
@@ -314,8 +315,19 @@ fn fold() -> HostNode {
                         ..Default::default()
                     })
                     .animated_changes()
-                    .transition(Transition::identity().fade_last(0.01))
-                    .transition_motion(FOLD_SPRING, FOLD_SPRING)
+                    .transition(if fade_contents {
+                        Transition::opacity()
+                    } else {
+                        Transition::identity().fade_last(0.01)
+                    })
+                    .transition_motion(
+                        FOLD_SPRING,
+                        if fade_contents {
+                            Spring::new(0.1, 0.)
+                        } else {
+                            FOLD_SPRING
+                        },
+                    )
                     .children(contents.into_iter().map(El::instant_changes)),
             )
         };
@@ -344,7 +356,7 @@ fn fold() -> HostNode {
     .props(|p| {
         matches!(
             p,
-            "onPress" | "order" | "keepOnScreen" | "focusReturn" | "edge"
+            "onPress" | "order" | "keepOnScreen" | "focusReturn" | "edge" | "fadeContents"
         )
     })
 }
