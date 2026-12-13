@@ -204,10 +204,12 @@ function spacesMenu(spaces) {
             leading: avatar(space.name, space.avatar.color, 18, { square: true }),
             marked: space.id === currentSpace,
             trailing: space.needsYou ? [icon("attention", "status-warning", 13)] : [],
-            onPress() {
-              currentSpace = space.id;
-              spacesOpen = false;
-            },
+            onPress:
+              space.id === currentSpace
+                ? () => {
+                    spacesOpen = false;
+                  }
+                : undefined,
           }),
         ),
       ),

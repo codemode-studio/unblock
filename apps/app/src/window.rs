@@ -58,19 +58,19 @@ impl Window {
             return;
         }
         let mut now = applied;
-        if let Ok(Data::Map(mut changes)) = self.rows.script.query("changes", []) {
-            let version = match changes.get("version") {
-                Some(Data::Integer(version)) => *version as f64,
-                Some(Data::Number(version)) => *version,
-                _ => 0.,
-            };
-            if version != applied {
-                if let Some(patches) = changes.remove("patches")
-                    && let Err(error) = self.shell.script.query("patch", [patches])
-                {
-                    eprintln!("patch: {}", error.message);
-                }
+        if let Ok(Data::Map(mut changes)) =
+            self.rows.script.query("changes", [Data::Number(applied)])
+        {
+            if let Some(Data::Number(version)) = changes.get("version").cloned().map(|v| match v {
+                Data::Integer(v) => Data::Number(v as f64),
+                v => v,
+            }) {
                 now = version;
+            }
+            if let Some(patches) = changes.remove("patches")
+                && let Err(error) = self.shell.script.query("patch", [patches])
+            {
+                eprintln!("patch: {}", error.message);
             }
         }
         self.patched.set((self.rows.script.version(), now));
@@ -307,6 +307,11 @@ pub fn spec() -> AppSpec<Window> {
     spec.families = (&fonts["sans"], &fonts["mono"]);
     spec.min_size = Some((820., 480.));
     spec.poll = Some(|s, t, tx| {
+        for (id, transient) in [s.shell.released_fields(), s.rows.released_fields()].concat() {
+            if transient || s.text_fields.get(&id).is_some_and(|edit| edit.text.is_empty()) {
+                s.text_fields.remove(&id);
+            }
+        }
         let due = s.hover.due.is_some_and(|due| t >= due);
         if due {
             s.hover.shown = s.hover.target.clone();
@@ -1476,13 +1481,13 @@ mod tests {
                 .into_iter()
                 .any(|e| e.text.as_deref() == Some(text) && !e.exiting)
         };
-        rt.click("thread-002");
-        rt.frame(0.5);
-        rt.click("choice-1");
-        rt.click("request-request-002-016");
-        for c in "Both themes".chars() {
-            press(&mut rt, rune::Key::Text(c.into()));
+        for thread in ["thread-002", "thread-003", "thread-002"] {
+            rt.click(thread);
+            rt.frame(0.5);
         }
+        rt.paste("Both themes");
+        rt.frame(0.3);
+        rt.click("choice-1");
         rt.click("answer");
         rt.frame(0.5);
         assert!(rt.find("answer").is_none());
@@ -1525,6 +1530,14 @@ mod tests {
                 .and_then(|e| e.key)
         };
         assert_eq!(focused(&rt).as_deref(), Some("options-pin"), "the first action takes focus");
+        let settle = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("options-settle"));
+        assert!(
+            settle.is_some_and(|e| !e.focusable),
+            "a thread that waits on you can't be settled"
+        );
         press(&mut rt, rune::Key::Down);
         assert_eq!(focused(&rt).as_deref(), Some("options-unread"), "Down walks the menu");
         let (x, y) = rt.find("options-pin").unwrap();
@@ -1555,15 +1568,40 @@ mod tests {
         rt.frame(0.5);
         assert!(rt.find("options-pin").is_none(), "the menu closes");
         assert!(rt.find("pinned").is_some(), "the thread moves to Pinned");
-        rt.click("thread-options");
-        rt.frame(0.3);
-        rt.click("options-rename");
-        rt.frame(0.3);
-        for c in "Ship it".chars() {
-            press(&mut rt, rune::Key::Text(c.into()));
-        }
-        press(&mut rt, rune::Key::Enter);
-        rt.frame(0.5);
+        let rename = |rt: &mut Runtime<Window>, text: &str, key: rune::Key| {
+            rt.click("thread-options");
+            rt.frame(0.3);
+            rt.click("options-rename");
+            rt.frame(0.3);
+            let field = rt
+                .elements()
+                .into_iter()
+                .find(|e| e.focused)
+                .and_then(|e| e.text);
+            let all = rune::KeyEvent {
+                key: rune::Key::Command('a'),
+                mods: rune::Mods {
+                    ctrl: true,
+                    ..Default::default()
+                },
+            };
+            rt.key(all.clone());
+            rt.key_up(all);
+            for c in text.chars() {
+                press(rt, rune::Key::Text(c.into()));
+            }
+            press(rt, key);
+            rt.frame(0.5);
+            field
+        };
+        let opened = rename(&mut rt, "Abandoned", rune::Key::Escape);
+        assert_eq!(opened.as_deref(), Some("Review the Effect 4 upgrade"), "starts at the title");
+        let reopened = rename(&mut rt, "Ship it", rune::Key::Enter);
+        assert_eq!(
+            reopened.as_deref(),
+            Some("Review the Effect 4 upgrade"),
+            "a cancelled rename leaves nothing behind"
+        );
         let titles = rt
             .elements()
             .into_iter()
@@ -1620,22 +1658,32 @@ mod tests {
         rt.click("model");
         rt.frame(0.3);
         let focused = rt.elements().into_iter().find(|e| e.focused).and_then(|e| e.key);
-        assert_eq!(focused.as_deref(), Some("model-search"), "search takes focus");
+        assert_eq!(focused.as_deref(), Some("model-search-0"), "search takes focus");
         rt.click("rail-codex");
         rt.frame(0.3);
         assert!(rt.find("model-gpt-6.1-sol").is_some());
-        rt.click("model-search");
+        rt.click("model-search-0");
         rt.paste("astra");
         rt.frame(0.3);
         assert!(rt.find("model-gpt-6.1-sol").is_none(), "a pasted search filters");
+        rt.click("rail-claudeAgent");
+        rt.frame(0.3);
+        assert!(!shows(&rt, "astra"), "a tab clears the search");
+        assert!(rt.find("model-claude-sonnet-5-5").is_some(), "and shows its own models");
+        rt.click("model-search-1");
+        rt.paste("astra");
+        rt.frame(0.3);
+        press(&mut rt, rune::Key::Down);
+        let focused = rt.elements().into_iter().find(|e| e.focused).and_then(|e| e.key);
+        assert_eq!(focused.as_deref(), Some("preset-3"), "Down leaves search for the first result");
         rt.click("model-gpt-6.3-astra");
         rt.frame(0.3);
         assert!(rt.find("model-menu").is_none());
         assert!(shows(&rt, "GPT-6.3 Astra"));
         rt.click("model");
         rt.frame(0.3);
-        assert!(shows(&rt, "astra"), "the search keeps its text");
-        assert!(rt.find("model-gpt-6.1-sol").is_none(), "and still filters by it");
+        assert!(!shows(&rt, "astra"), "a closed picker forgets its search");
+        assert!(rt.find("model-claude-sonnet-5-5").is_some(), "and its filter");
         press(&mut rt, rune::Key::Escape);
         rt.frame(0.3);
         rt.click("access");
@@ -1689,8 +1737,19 @@ mod tests {
         }
         rt.pointer_up(x, y + 80.);
         rt.frame(0.3);
+        let (x, y) = rt.find("preset-3-grip").unwrap();
+        rt.pointer_down(x, y);
+        for step in 1..=12 {
+            rt.pointer_move(x, y - step as f32 * 10.);
+            rt.frame(0.016);
+        }
+        press(&mut rt, rune::Key::Escape);
+        rt.pointer_up(x, y - 120.);
+        rt.frame(0.3);
         rt.click("presets-done");
         rt.frame(0.3);
+        chord(&mut rt, '2');
+        assert_eq!(model(&rt), "Model: GPT-6.3 Astra, High · Fast", "a cancelled drag puts it back");
         chord(&mut rt, '1');
         assert_eq!(model(&rt), "Model: Fable 5.2, Max · Ultracode", "the dragged preset moved down");
         chord(&mut rt, '3');
@@ -1702,6 +1761,27 @@ mod tests {
         rt.frame(0.3);
         assert_eq!(model(&rt), "Model: Opus 5.5, High · Fast");
         assert!(rt.find("mode-menu").is_none());
+        rt.click("presets-edit");
+        rt.frame(0.3);
+        rt.click("presets-undo");
+        rt.frame(0.3);
+        rt.click("presets-done");
+        rt.frame(0.3);
+        chord(&mut rt, '1');
+        assert_eq!(model(&rt), "Model: Opus 5.5, High", "one Undo takes back one drag");
+
+        press(&mut rt, rune::Key::Escape);
+        rt.frame(0.3);
+        if rt.find("bot-chief").is_none() {
+            rt.click("bots");
+            rt.frame(0.5);
+        }
+        rt.click("bot-chief");
+        rt.frame(0.5);
+        chord(&mut rt, '2');
+        rt.click("thread-003");
+        rt.frame(0.5);
+        assert_eq!(model(&rt), "Model: Opus 5.5, High", "a hidden thread ignores shortcuts");
     }
 
     #[test]

@@ -183,7 +183,9 @@ function options(thread) {
       "settle",
       "settled",
       "Settle thread",
-      thread.section === "settled" ? undefined : act(() => patch(threadId, { section: "settled" })),
+      thread.section === "settled" || thread.working || thread.needsYou
+        ? undefined
+        : act(() => patch(threadId, { section: "settled" })),
     ),
     more("auto-settle", "clock", "Auto-settle behavior"),
     menuDivider(),
@@ -216,6 +218,8 @@ function threadTitle(thread) {
     textField({
       id: "rename-" + threadId,
       placeholder: thread.title,
+      initial: thread.title,
+      transient: true,
       autoFocus: true,
       onSubmit: ({ text }) => {
         patch(threadId, { title: text.trim() });

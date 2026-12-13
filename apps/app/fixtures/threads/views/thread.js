@@ -30,10 +30,17 @@ function patch(threadId, fields) {
   patched++;
 }
 
+function patchesSince(since) {
+  if (since === patched) return null;
+  const dirty = Object.fromEntries(patches);
+  patches.clear();
+  return { version: patched, patches: dirty };
+}
+
 function stateOf(threadId) {
   let state = local.get(threadId);
   if (!state) {
-    state = { version: 0, sent: 0, derived: null };
+    state = { version: 0, sent: 0, folds: 0, derived: null };
     local.set(threadId, state);
   }
   return state;
@@ -93,6 +100,7 @@ function toolRow(item) {
             : icon("done", "status-success", 14);
   let title = item.title;
   let meta = null;
+  let reply = null;
   switch (item.type) {
     case "command_execution":
       title ??= firstLine(item.input);
@@ -127,9 +135,8 @@ function toolRow(item) {
       break;
     case "user_input_request":
       title = item.questions[0]?.question ?? item.title ?? "Question";
-      if (resolution)
-        meta =
-          resolution.note ?? (resolution.decision === "skip" ? "Skipped" : resolution.decision);
+      if (resolution?.note) reply = resolution.note;
+      else if (resolution) meta = resolution.decision === "skip" ? "Skipped" : resolution.decision;
       break;
     default:
       title ??= item.type.replaceAll("_", " ");
@@ -147,8 +154,16 @@ function toolRow(item) {
             : null,
         ])
       : null;
-  return row(
-    { key: "tool-" + item.id, w: "full", h: 36, shrink: false, px: 14, gap: 10, align: "center" },
+  const line = row(
+    {
+      key: "tool-" + item.id,
+      w: "full",
+      h: 36,
+      shrink: false,
+      px: 14,
+      gap: 10,
+      align: "center",
+    },
     [
       glyph,
       label(title, "control", {
@@ -162,6 +177,11 @@ function toolRow(item) {
       changes ?? (meta ? label(meta, "reference") : null),
     ],
   );
+  if (!reply) return line;
+  return col({ key: "answered-" + item.id, w: "full", shrink: false, pb: 10 }, [
+    line,
+    label(reply, "control", { color: "text-strong", wrap: true, pl: 38, pr: 14, mt: -4 }),
+  ]);
 }
 
 function toolCard(items) {
@@ -321,6 +341,7 @@ function drawRow(entry, first, last, threadId) {
       onPress() {
         if (open) opened.delete(entry.key);
         else opened.add(entry.key);
+        stateOf(threadId).folds++;
       },
     },
     [
@@ -418,6 +439,11 @@ function send(thread, message, selection) {
     },
   });
   state.version++;
+  patch(threadId, {
+    modelSelection: selection.modelSelection,
+    providerInstanceId: selection.modelSelection.instanceId,
+    runtimeMode: selection.runtimeMode,
+  });
 }
 
 function requestComposer(threadId, request) {
@@ -446,7 +472,7 @@ function requestComposer(threadId, request) {
         placeholder: card.placeholder,
         maxLines: 5,
         autoFocus: true,
-        onSubmit: ({ text: note }) => card.reply(note),
+        onSubmit: card.reply && (({ text: note }) => card.reply(note)),
         onSubmitBlank: card.primary,
         onEscape: card.dismiss,
       }),
@@ -510,27 +536,28 @@ module.exports = {
     transcripts = fixture?.threads ?? {};
   },
   patch,
-  changes() {
-    return { version: patched, patches: Object.fromEntries(patches) };
-  },
+  changes: patchesSince,
   render(view, { thread }, providers) {
     const threadId = thread.threadId;
     const { rows, live, request } = derive(threadId);
     const list = "transcript-" + threadId;
-    const body = virtualRows(
-      { stickBottom: live || stateOf(threadId).sent > 0, grow: 1, minH: 96, w: "full" },
-      {
-        key: list,
-        scrollY: false,
-        count: rows.length,
-        estimatedRowHeight: 60,
-        version: [threadId, stateOf(threadId).version],
-        rowVersions: rows.map((entry) => (opened.has(entry.key) ? 1 : 0)),
-        rowKey: (index) => "row-" + rows[index].key,
-        renderRow(index) {
-          return drawRow(rows[index], index === 0, index === rows.length - 1, threadId);
+    const state = stateOf(threadId);
+    const body = view.Memo(list, [state.version, state.folds], () =>
+      virtualRows(
+        { stickBottom: live || state.sent > 0, grow: 1, minH: 96, w: "full" },
+        {
+          key: list,
+          scrollY: false,
+          count: rows.length,
+          estimatedRowHeight: 60,
+          version: [threadId, state.version],
+          rowVersions: rows.map((entry) => (opened.has(entry.key) ? 1 : 0)),
+          rowKey: (index) => "row-" + rows[index].key,
+          renderRow(index) {
+            return drawRow(rows[index], index === 0, index === rows.length - 1, threadId);
+          },
         },
-      },
+      ),
     );
     return col({ key: "thread-" + threadId, w: "full", grow: 1, minH: 0 }, [
       body,

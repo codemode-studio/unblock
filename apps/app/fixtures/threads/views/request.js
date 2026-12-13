@@ -32,11 +32,14 @@ function approval(item, answer) {
   const command = item.requestKind === "command" && item.prompt?.match(/`([^`]+)`/)?.[1];
   const options = (
     item.options ?? [
-      { decision: "decline", label: "Deny" },
-      { decision: "accept", label: "Allow once" },
+      { decision: "cancel", label: "Cancel" },
+      { decision: "decline", label: "Decline" },
+      { decision: "acceptForSession", label: "Always allow this session" },
+      { decision: "accept", label: "Approve" },
     ]
   ).toSorted((a, b) => (order[a.decision] ?? 1) - (order[b.decision] ?? 1));
-  const refusal = options.find((o) => o.decision === "decline" || o.decision === "cancel");
+  const refusal =
+    options.find((o) => o.decision === "decline") ?? options.find((o) => o.decision === "cancel");
   return {
     body: [
       heading(command ? "Run this command?" : (item.prompt ?? "Allow this?")),
@@ -50,7 +53,7 @@ function approval(item, answer) {
     placeholder: "Or tell the agent what to do instead",
     primary: options.some((o) => o.decision === "accept") ? () => answer("accept") : undefined,
     dismiss: refusal ? () => answer(refusal.decision) : undefined,
-    reply: (note) => answer("decline", note),
+    reply: refusal ? (note) => answer(refusal.decision, note) : undefined,
     actions: options.map((option) =>
       button({
         key: "decide-" + option.decision,

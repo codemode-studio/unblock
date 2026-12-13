@@ -53,6 +53,8 @@ let open = null;
 let sub = null;
 let tab = "presets";
 let query = "";
+let searches = 0;
+let dragging = null;
 let floating = null;
 
 function short(name) {
@@ -193,6 +195,7 @@ function apply(pick, chosen, providers) {
 function close() {
   open = null;
   sub = null;
+  query = "";
 }
 
 function toggle(name) {
@@ -205,8 +208,8 @@ function toggleSub(kind) {
   sub = sub === kind ? null : kind;
 }
 
-function remember() {
-  history.push(presets.map((p) => ({ ...p, options: { ...p.options } })));
+function remember(list = presets) {
+  history.push(list.map((p) => ({ ...p, options: { ...p.options } })));
 }
 
 function traitsOf(model, options) {
@@ -313,6 +316,10 @@ function railButton(key, child, selected, title) {
       onPress: () => {
         tab = key;
         sub = null;
+        if (query) {
+          query = "";
+          searches++;
+        }
       },
       w: 32,
       h: 32,
@@ -422,6 +429,7 @@ function modelMenu(pick, providers) {
     short(model.name).toLowerCase().includes(needle) ||
     provider.name.toLowerCase().includes(needle);
   let list;
+  let first;
   if (needle) {
     const found = presets
       .map((chosen, index) => ({
@@ -431,6 +439,7 @@ function modelMenu(pick, providers) {
       }))
       .filter(({ entry }) => entry && matches(entry));
     const models = entries.filter(matches);
+    first = found.length ? found[0].chosen.id : models[0] && "model-" + models[0].model.slug;
     list = [
       found.length ? section("Presets") : null,
       ...found.map(({ chosen, index }) => presetRow(chosen, index, pick, providers)),
@@ -443,6 +452,7 @@ function modelMenu(pick, providers) {
           ]),
     ];
   } else if (tab === "presets") {
+    first = presets[0]?.id ?? "presets-edit";
     list = [
       ...presets.map((chosen, index) => presetRow(chosen, index, pick, providers)),
       presets.length ? menuDivider() : null,
@@ -471,9 +481,9 @@ function modelMenu(pick, providers) {
       ),
     ];
   } else {
-    list = entries
-      .filter((entry) => entry.provider.id === tab)
-      .map((entry) => modelRow(entry, pick, choose, false));
+    const shown = entries.filter((entry) => entry.provider.id === tab);
+    first = shown[0] && "model-" + shown[0].model.slug;
+    list = shown.map((entry) => modelRow(entry, pick, choose, false));
   }
   const tallest = Math.max(
     presets.length * rowPitch + 40,
@@ -499,7 +509,7 @@ function modelMenu(pick, providers) {
       clip: true,
     },
     [
-      row({ w: "full" }, [
+      row({ w: "full", minH: 0, shrink: true }, [
         col(
           {
             key: "model-rail",
@@ -518,13 +528,15 @@ function modelMenu(pick, providers) {
           ],
         ),
         box({ w: 1, fill: "border-weak", shrink: false }),
-        col({ grow: 1, minW: 0, pad: 6, gap: 1 }, [
+        col({ grow: 1, minW: 0, minH: 0, shrink: true, pad: 6, gap: 1 }, [
           row({ w: "full", h: 34, px: 10, gap: 8, align: "center", shrink: false }, [
             icon("find", "text-weaker", 14),
             col({ grow: 1, minW: 0 }, [
               textField({
-                id: "model-search",
+                id: "model-search-" + searches,
                 autoFocus: true,
+                transient: true,
+                downTo: first,
                 placeholder: "Search all models",
                 onChange: ({ text }) => {
                   query = text;
@@ -533,11 +545,14 @@ function modelMenu(pick, providers) {
             ]),
           ]),
           box({ w: "full", h: 1, fill: "border-weak", shrink: false }),
-          col({ w: "full", minH: tallest + 4, pt: 4, gap: 1 }, list),
+          col(
+            { w: "full", h: tallest + 4, minH: 0, shrink: true, scrollY: true, pt: 4, gap: 1 },
+            list,
+          ),
         ]),
       ]),
       box({ w: "full", h: 1, fill: "border-weak", shrink: false }),
-      row({ w: "full", py: 8, px: 10, gap: 8, align: "center" }, [
+      row({ w: "full", py: 8, px: 10, gap: 8, align: "center", shrink: false }, [
         effortControl(current?.model, pick),
         mode.offered
           ? row(
@@ -592,12 +607,17 @@ function select(key, title, props, children) {
   );
 }
 
-function move(index, by) {
-  const to = Math.min(presets.length - 1, Math.max(0, index + by));
-  if (to === index) return;
-  remember();
-  const [moved] = presets.splice(index, 1);
-  presets.splice(to, 0, moved);
+function reorder(id, { phase, steps }) {
+  dragging ??= { from: presets.findIndex((p) => p.id === id), order: presets };
+  const { from, order } = dragging;
+  if (phase === "move") {
+    const to = Math.min(order.length - 1, Math.max(0, from + steps));
+    presets = order.toSpliced(from, 1).toSpliced(to, 0, order[from]);
+    return;
+  }
+  dragging = null;
+  if (phase === "cancel") presets = order;
+  else if (presets.some((p, i) => p !== order[i])) remember(order);
 }
 
 function edit(run) {
@@ -617,32 +637,34 @@ function editRow(chosen, index, providers) {
     effort: chosen.id + "-effort",
     mode: chosen.id + "-mode",
   };
-  const modelMenuItems = providers.flatMap((provider, i) => [
-    i ? menuDivider() : null,
-    ...provider.models.map((model) =>
-      menuItem({
-        key: keys.model + "-" + model.slug,
-        title: short(model.name),
-        leading: agentIcon(provider.driver, 14),
-        marked: chosen.provider === provider.id && chosen.slug === model.slug,
-        height: 30,
-        onPress() {
-          edit(() => {
-            chosen.provider = provider.id;
-            chosen.slug = model.slug;
-            chosen.options = fit(model, chosen.options);
-          });
-          sub = null;
-        },
-      }),
-    ),
-  ]);
   if (sub === keys.model)
     floating = dropdown(
       keys.model,
       "bottom",
       "start",
-      menu({ key: keys.model + "-menu", width: 240, label: "Model" }, modelMenuItems),
+      menu(
+        { key: keys.model + "-menu", width: 240, label: "Model" },
+        providers.flatMap((provider, i) => [
+          i ? menuDivider() : null,
+          ...provider.models.map((model) =>
+            menuItem({
+              key: keys.model + "-" + model.slug,
+              title: short(model.name),
+              leading: agentIcon(provider.driver, 14),
+              marked: chosen.provider === provider.id && chosen.slug === model.slug,
+              height: 30,
+              onPress() {
+                edit(() => {
+                  chosen.provider = provider.id;
+                  chosen.slug = model.slug;
+                  chosen.options = fit(model, chosen.options);
+                });
+                sub = null;
+              },
+            }),
+          ),
+        ]),
+      ),
     );
   if (sub === keys.effort)
     floating = dropdown(
@@ -686,7 +708,7 @@ function editRow(chosen, index, providers) {
       align: "center",
     },
     [
-      dragHandle({ pitch: editPitch, onMove: ({ by }) => move(index, by) }, [
+      dragHandle({ pitch: editPitch, onMove: (gesture) => reorder(chosen.id, gesture) }, [
         row(
           {
             key: chosen.id + "-grip",
@@ -764,14 +786,14 @@ function presetsEditor(pick, providers) {
         }),
       ]),
       box({ w: "full", h: 1, fill: "border-weak", shrink: false }),
-      col({ w: "full", px: 6, py: 5 }, [
+      col({ w: "full", px: 6, py: 5, minH: 0, shrink: true, scrollY: true }, [
         motion(
           { moveFrame: true },
           presets.map((chosen, index) => editRow(chosen, index, providers)),
         ),
       ]),
       box({ w: "full", h: 1, fill: "border-weak", shrink: false }),
-      row({ w: "full", pad: 8, gap: 6, align: "center" }, [
+      row({ w: "full", pad: 8, gap: 6, align: "center", shrink: false }, [
         button({
           key: "presets-add",
           title: "Add preset",

@@ -3,6 +3,7 @@ const { label, icon, button, radius, tile } = ui;
 const sidebarView = require("./sidebar");
 let snapshot = sidebarView.indexSidebar({ rows: [], projects: [], olderSettled: [] }, []);
 let source;
+const applied = new Map();
 let selection;
 let showSidebar = true;
 let layout = "by-status";
@@ -20,8 +21,10 @@ module.exports = {
     snapshot = sidebarView.indexSidebar(data, agents, bots, spaces);
   },
   patch(patches) {
+    for (const [threadId, fields] of Object.entries(patches))
+      applied.set(threadId, { ...applied.get(threadId), ...fields });
     const rows = source.data.rows.map((thread) =>
-      patches[thread.threadId] ? { ...thread, ...patches[thread.threadId] } : thread,
+      applied.has(thread.threadId) ? { ...thread, ...applied.get(thread.threadId) } : thread,
     );
     snapshot = sidebarView.indexSidebar(
       { ...source.data, rows },

@@ -15,6 +15,7 @@ pub struct View {
     pub script: Script,
     pub(crate) motion: Rc<Motion>,
     shortcuts: Shortcuts,
+    released: Released,
     drawings: RefCell<HashMap<String, Drawing>>,
     generation: Cell<u64>,
 }
@@ -545,7 +546,8 @@ fn hide_on_hover() -> HostNode {
 struct Shortcut {
     keys: Vec<char>,
     press: Press,
-    mounted: Weak<()>,
+    region: rune::RetainedRegion,
+    built: u64,
 }
 
 type Shortcuts = Rc<RefCell<Vec<Shortcut>>>;
@@ -571,15 +573,18 @@ fn shortcuts(registry: Shortcuts) -> HostNode {
                 .collect::<Result<Vec<_>, _>>()?,
             _ => return Err("Missing keys".into()),
         };
-        let mounted = Arc::new(());
+        let built = rune::runtime_commit_generation();
+        let region = rune::RetainedRegion::new();
+        let host = rune::col().retained(&region, move |_: &Window, _| child.clone());
         let mut registry = registry.borrow_mut();
-        registry.retain(|s| s.mounted.strong_count() > 0 && s.keys != keys);
+        registry.retain(|s| s.region.is_mounted() || s.built == built);
         registry.push(Shortcut {
             keys,
             press,
-            mounted: Arc::downgrade(&mounted),
+            region,
+            built,
         });
-        Ok(child.data(mounted))
+        Ok(host)
     })
     .props(|p| matches!(p, "keys" | "onPress"))
 }
@@ -597,27 +602,40 @@ fn drag_handle() -> HostNode {
             return Ok(child);
         };
         let by_key = on_move.clone();
+        let step = |phase: &'static str, steps: f32| {
+            vec![
+                ("phase", Data::String(phase.into())),
+                ("steps", Data::Number(f64::from(steps))),
+            ]
+        };
         Ok(child
             .on_drag(move |window: &mut Window, drag: &mut rune::Drag, tx| {
-                let applied = drag.data;
-                let target = match drag.phase {
-                    rune::Phase::Down => return tx.live_only(),
-                    rune::Phase::Up if drag.cancelled() => 0.,
-                    _ => (drag.dy / pitch).round(),
+                let fields = match drag.phase {
+                    rune::Phase::Down => {
+                        drag.data = 0.;
+                        return tx.live_only();
+                    }
+                    rune::Phase::Up if drag.cancelled() => step("cancel", 0.),
+                    rune::Phase::Up => step("drop", drag.data),
+                    rune::Phase::Move => {
+                        let steps = (drag.dy / pitch).round();
+                        if steps == drag.data {
+                            return tx.live_only();
+                        }
+                        drag.data = steps;
+                        step("move", steps)
+                    }
                 };
-                if target == applied {
-                    return tx.live_only();
-                }
-                drag.data = target;
-                on_move.run(window, tx, vec![("by", Data::Number(f64::from(target - applied)))]);
+                on_move.run(window, tx, fields);
             })
             .on_key(move |window: &mut Window, event, tx| {
-                let by = match event.key {
+                let steps = match event.key {
                     rune::Key::Up if event.mods.alt => -1.,
                     rune::Key::Down if event.mods.alt => 1.,
                     _ => return false,
                 };
-                by_key.run(window, tx, vec![("by", Data::Number(by))]);
+                by_key.run(window, tx, step("move", steps));
+                by_key.run(window, tx, step("drop", steps));
                 true
             }))
     })
@@ -631,10 +649,12 @@ struct TextField {
     on_change: Option<Press>,
     on_blank: Option<Press>,
     on_escape: Option<Press>,
-    mounted: Weak<()>,
+    transient: bool,
+    built: u64,
 }
 
 type TextFields = Rc<RefCell<HashMap<String, TextField>>>;
+type Released = Rc<RefCell<Vec<(String, bool)>>>;
 
 fn submit(fields: &TextFields, id: &str, window: &mut Window, tx: &mut rune::Tx) {
     let Some(edit) = window
@@ -668,7 +688,7 @@ fn changed(fields: &TextFields, id: &str, window: &mut Window, tx: &mut rune::Tx
     on_change.run(window, tx, vec![("text", Data::String(text))]);
 }
 
-fn text_field(fields: TextFields) -> HostNode {
+fn text_field(fields: TextFields, released: Released) -> HostNode {
     HostNode::new("textField", move |args| {
         let id = args
             .string("id")
@@ -686,31 +706,44 @@ fn text_field(fields: TextFields) -> HostNode {
             return Err("Missing text colors".into());
         };
         let style = rune::TextStyle::new(14., 400.).lh(22.);
+        let built = rune::runtime_commit_generation();
         let mut registry = fields.borrow_mut();
-        registry.retain(|key, field| *key == id || field.mounted.strong_count() > 0);
-        let fresh = !registry.contains_key(&id);
+        registry.retain(|key, field| {
+            let keep = *key == id || field.region.is_mounted() || field.built == built;
+            if !keep {
+                released.borrow_mut().push((key.clone(), field.transient));
+            }
+            keep
+        });
         let field = registry.entry(id.clone()).or_default();
-        let mounted = Arc::new(());
-        field.mounted = Arc::downgrade(&mounted);
+        field.built = built;
+        field.transient = args.flag("transient");
         field.on_submit = args.press_later("onSubmit");
         field.on_change = args.press_later("onChange");
         field.on_blank = args.press_later("onSubmitBlank");
         field.on_escape = args.press_later("onEscape");
-        let focus = (fresh && args.flag("autoFocus")).then(|| Cell::new(Some(id.clone())));
+        let focus = args.flag("autoFocus");
+        let initial = field
+            .transient
+            .then(|| args.string("initial").unwrap_or_default().to_owned());
+        let down = args.string("downTo").map(str::to_owned);
         let fields = fields.clone();
         let blank = rune::TextEdit::default();
-        let container = rune::col()
-            .key(format!("{id}-field"))
-            .w_full()
-            .data(mounted);
-        let container = match focus {
-            Some(focus) => {
-                container.on_layout_tx(move |_: &mut Window, _, tx| match focus.take() {
-                    Some(id) => tx.focus(id, false),
-                    None => tx.live_only(),
-                })
-            }
-            None => container,
+        let container = rune::col().key(format!("{id}-field")).w_full();
+        let mounting = id.clone();
+        let container = if focus || initial.is_some() {
+            container.on_mount(move |window: &mut Window, tx: &mut rune::Tx| {
+                if let Some(initial) = &initial {
+                    window
+                        .text_fields
+                        .insert(mounting.clone(), rune::TextEdit::new(initial));
+                }
+                if focus {
+                    tx.focus(mounting.clone(), false);
+                }
+            })
+        } else {
+            container
         };
         Ok(
             container.retained(&field.region, move |window: &Window, _| {
@@ -718,6 +751,7 @@ fn text_field(fields: TextFields) -> HostNode {
                 let [editing, submitting, changing, escaping] =
                     [id.clone(), id.clone(), id.clone(), id.clone()];
                 let [fields, watched, escapes] = [fields.clone(), fields.clone(), fields.clone()];
+                let down = down.clone();
                 let input = rune::text_input(edit, style)
                     .key(&id)
                     .w_full()
@@ -734,6 +768,13 @@ fn text_field(fields: TextFields) -> HostNode {
                         changed(&watched, &changing, window, tx);
                     })
                     .on_input_key(move |window: &mut Window, key, tx: &mut rune::Tx| {
+                        if key.key == rune::Key::Down
+                            && max_lines.is_none()
+                            && let Some(down) = &down
+                        {
+                            tx.focus(down.clone(), true);
+                            return true;
+                        }
                         if key.key != rune::Key::Escape || tx.key_repeat() {
                             return false;
                         }
@@ -763,6 +804,9 @@ fn text_field(fields: TextFields) -> HostNode {
                 | "onEscape"
                 | "autoFocus"
                 | "maxLines"
+                | "transient"
+                | "initial"
+                | "downTo"
         )
     })
 }
@@ -797,6 +841,7 @@ impl View {
         let animations = Rc::new(Motion::default());
         let state = animations.clone();
         let fields = TextFields::default();
+        let released = Released::default();
         let keys = Shortcuts::default();
         let mut options = ScriptOptions::new()
             .setup(move |host| {
@@ -844,7 +889,7 @@ impl View {
             .node(window_drag())
             .node(image())
             .node(hide_on_hover())
-            .node(text_field(fields.clone()))
+            .node(text_field(fields.clone(), released.clone()))
             .node(submit_field(fields))
             .node(shortcuts(keys.clone()))
             .node(drag_handle())
@@ -871,6 +916,7 @@ impl View {
         Self {
             motion: animations,
             shortcuts: keys,
+            released,
             script: Script::with_options(name, sources, options),
             drawings: RefCell::default(),
             generation: Cell::default(),
@@ -885,11 +931,15 @@ impl View {
             .borrow()
             .iter()
             .rev()
-            .filter(|s| s.mounted.strong_count() > 0)
+            .filter(|s| s.region.is_mounted())
             .find_map(|s| {
                 let index = s.keys.iter().position(|c| event.is_command(*c))?;
                 Some((s.press.clone(), index))
             })
+    }
+
+    pub(crate) fn released_fields(&self) -> Vec<(String, bool)> {
+        std::mem::take(&mut *self.released.borrow_mut())
     }
 
     pub fn begin_frame(&self) {
