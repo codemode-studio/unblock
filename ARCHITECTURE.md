@@ -2094,18 +2094,27 @@ follows one, and the kernel reads none as it starts.
 
 `threads` defines `threads/issues` (offered as
 `@unblock/extension-threads/issues`): a contribution names an issue for a
-thread's folder, or says it does not know it, and `source-control`
-contributes the code hosts'. `threads.linkIssue` names the issue through it,
-proving it exists, and dispatches upstream's link with the name and title of
-that moment, `source` `agent` for an agent and `manual` otherwise;
-`threads.unlinkIssue` matches the thread's own links by URL, key or display
-key without asking the tracker. Both take `write` and the thread rules of
-the lifecycle commands (an agent only its own thread), and neither accepts a
-link below full access, since naming an issue reads the host with this
-machine's account. `threads.read`, `threads.list` and the sidebar row carry
-`issues`, and `threads.list` with `issue` (tracker, host, scope, key) finds
-an issue's threads in SQL over the thread's payload, settled ones too unless
-`settled` is given.
+thread's folder, or returns null when it does not know it, and the next
+contribution is asked; one that knows the issue and fails fails the command
+with its own message, and when none knows it the command says so.
+`source-control` contributes the code hosts' and returns null for a folder
+with no remote on a code host, a URL of another host, and a key its
+provider's `isIssueKey` says its tracker could not name (GitHub's: a positive
+number). `threads.linkIssue` names the issue through it, proving it exists,
+and dispatches upstream's link with the name and title of that moment,
+`source` `agent` for an agent and `manual` otherwise (upstream's contract has
+no value for a bot or an automation, so theirs are `manual`); it refuses a
+thread's twenty-first issue before asking any tracker, since every link
+stores the whole thread and every row carries its issues.
+`threads.unlinkIssue` matches the thread's own links by key, display key or
+the page a URL names (without its fragment or a trailing slash) without
+asking the tracker. Both take `write` and the thread rules of the lifecycle
+commands (an agent only its own thread), and neither accepts a link below
+full access, since naming an issue reads the host with this machine's
+account. `threads.read` and `threads.list` carry `issues`, the sidebar row
+the same without each issue's `url`, and `threads.list` with `issue`
+(tracker, host, scope, key) finds an issue's threads in SQL over the thread's
+payload, settled ones too unless `settled` is given.
 
 A standalone tracker would add a point of its own in `source-control`
 contributing `IssueTrackerApi`s with their scopes and credentials, which the
