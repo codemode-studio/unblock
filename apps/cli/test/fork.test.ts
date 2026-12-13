@@ -320,6 +320,38 @@ describe("forks", () => {
   );
 
   it(
+    "forks from the thread's last commit, without the run's files, when the run's checkpoint is gone",
+    SLOW,
+    async () => {
+      const repo = freshRepo();
+      const result = await kernel.run(
+        Effect.gen(function* () {
+          const parent = yield* create(repo);
+          yield* send(parent.threadId, "Write the notes");
+          const turn = yield* nextTurn(parent.threadId);
+          NodeFS.writeFileSync(NodePath.join(parent.agentFolder, "notes.txt"), "lost\n");
+          yield* answer(turn.turn, "Wrote them.");
+          yield* wait(parent.threadId);
+          yield* checkpointed(parent.threadId, 1);
+          const checkpoints = gitIn(repo, "for-each-ref", "--format=%(refname)")
+            .split("\n")
+            .filter((ref) => ref.includes("/ordinal/"));
+          for (const ref of checkpoints) gitIn(repo, "update-ref", "-d", ref);
+          const fork = yield* invoke<Forked>("threads.fork", { threadId: parent.threadId });
+          return {
+            removed: checkpoints.length > 0,
+            files: fork.files,
+            notes: exists(NodePath.join(fork.agentFolder, "notes.txt")),
+            readme: exists(NodePath.join(fork.agentFolder, "README.md")),
+          };
+        }),
+      );
+
+      expect(result).toEqual({ removed: true, files: "head", notes: false, readme: true });
+    },
+  );
+
+  it(
     "merges a fork back as context for its parent's next turn, refused while the parent runs or for a thread that is no fork",
     SLOW,
     async () => {
@@ -400,6 +432,33 @@ describe("forks", () => {
 
       expect(result.forked).toEqual({ threadId: expect.any(String), runId: expect.any(String) });
       expect(result.refused).toContain("can act only on its own thread");
+    },
+  );
+
+  it(
+    "refuses a fork's own agent merging it back into a parent that runs at a higher access mode",
+    SLOW,
+    async () => {
+      const repo = freshRepo();
+      const result = await kernel.run(
+        Effect.gen(function* () {
+          const parent = yield* threadWith(repo, [["Plan it", "Planned."]]);
+          const fork = yield* invoke<Forked>("threads.fork", { threadId: parent.threadId });
+          yield* invoke("threads.setAccessMode", {
+            threadId: fork.threadId,
+            accessMode: "auto-accept-edits",
+          });
+          yield* send(fork.threadId, "Merge yourself back");
+          const turn = yield* nextTurn(fork.threadId);
+          const agent = yield* agentOf(turn);
+          const refused = yield* agent.call("threads_mergeBack", { threadId: fork.threadId });
+          yield* answer(turn.turn, "Tried.");
+          yield* wait(fork.threadId);
+          return refused.isError === true ? refused.text : "allowed";
+        }),
+      );
+
+      expect(result).toContain("runs at full-access, so merging a fork into it");
     },
   );
 

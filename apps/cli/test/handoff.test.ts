@@ -574,6 +574,7 @@ describe("moving a thread between two real kernels", () => {
               invoke("threads.setModel", { threadId, modelSelection: scripted }),
             ),
             resumeQueue: yield* why(invoke("threads.startQueued", { threadId })),
+            fork: yield* why(invoke("threads.fork", { threadId })),
             deletion: yield* why(invoke("threads.delete", { threadId })),
           };
         }),
@@ -633,6 +634,7 @@ describe("moving a thread between two real kernels", () => {
         rename: expect.stringContaining(movedAway),
         setModel: expect.stringContaining(movedAway),
         resumeQueue: expect.stringContaining(movedAway),
+        fork: expect.stringContaining(movedAway),
         deletion: expect.stringContaining("This thread moved to bot-box with its work"),
       });
       expect(NodeFS.existsSync(worktree)).toBe(true);
