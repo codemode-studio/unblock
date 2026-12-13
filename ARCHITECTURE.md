@@ -1633,7 +1633,7 @@ apart and gives up to 1,024 free pages back each minute with
 `incremental_vacuum` in batches of four; databases are made with
 `auto_vacuum = INCREMENTAL` (the `Sqlite.ts` stand-in does too).
 `persistence/DatabaseMaintenance.ts` (not ported) runs a whole `VACUUM` only
-offline, from `t3 doctor` or on a restart a person asks for in Settings.
+offline, from upstream's doctor command or on a restart a person asks for in Settings.
 `storageCleanup.ts` (not ported) removes worktrees, browser artifacts and
 rotated logs by age, every rule off by default. None of it touches a live
 thread's conversation except the event prune.
@@ -1645,15 +1645,25 @@ What is built, in `threads`, where the data lives
 - **A pass**, ten minutes after `Extensions.started` and then each hour,
   one at a time, logging one line with what it removed and how long it took.
   It does at most 20 threads, 500 attachment files, 8,192 pages and 30
-  seconds, keeps its place in memory, and the next pass takes up the rest; a
-  pass a stop or crash cut short leaves every statement committed or not,
-  and the next one finds what is left. It costs, when there is nothing to
-  do, one indexed read of the deleted threads, one read of every thread's id,
-  a directory listing of the attachments and `PRAGMA freelist_count`.
-  1. Purges deleted threads that still hold content (their title is not
-     upstream's placeholder, which the purge sets last) with
-     `purgeDeletedThread`, whose own checks keep what a live fork, a
-     merge-back, a live parent's task or pending work still reads.
+  seconds, and the next pass takes up the rest. Its three steps run on their
+  own: one that fails is named with why in one warning a pass, and the
+  others still run. Each purge runs under a timeout of the time the pass has
+  left; its statements commit one by one, so a purge the limit, a stop or a
+  crash cut short leaves what it did, and the next pass finds what is left.
+  It costs, when there is nothing to do, one read of the deleted threads
+  with upstream's sweep rule (indexed lookups for each), one read of every
+  thread's id, a listing of the attachments folder and
+  `PRAGMA freelist_count`; the purge's check of every live thread runs only
+  for threads that are due.
+  1. Purges deleted threads with something left, found by upstream's sweep
+     rule in `purgeableThreads` (the title, the title in `thread.created`
+     and `thread.deleted`, a guest share, leftover events and effects,
+     content rows), except those upstream's checks keep: a source a live
+     fork shows, a pending merge-back, a live parent's task, pending work.
+     Both rules are copied into `storage-maintenance.ts`, since the ported
+     file offers neither. A thread whose purge fails, or that is kept, waits
+     2 hours before an automatic pass tries it again, doubling to a day, in
+     memory; `threads.cleanup` tries every thread.
   2. Removes attachment files whose thread is gone or purged once they are a
      day old (so a thread being made or arriving keeps its files): only
      regular files named as upstream's attachment store names them, directly
@@ -1673,23 +1683,30 @@ What is built, in `threads`, where the data lives
      migration, so it is never needed.
 - **`threads.pruneEventHistory`**, off: when on, a pass runs upstream's
   `pruneEventStore` (the first pass marks, a pass a day later deletes the
-  covered events) in place of the purge alone, at a tenth of the time it
-  runs, as upstream does. It would take about 45% of the database, but it
-  is history of live threads: a client resuming from before the boundary
-  gets a snapshot (`thread-stream.ts` and `ShellStream.ts` read the
-  boundary), and the events can no longer rebuild a conversation. Our own
-  readers of stored events (a fork's worktree among them) have not been
-  checked against a pruned history, which is why it stays off.
+  covered events) in place of step 1, at a tenth of the time it runs, as
+  upstream does, and within the time the pass has left. Its own sweep
+  purges every deleted thread it can, so the 20-thread limit and the wait
+  before a failing thread is tried again do not apply with it on, and a
+  thread whose purge keeps failing fails that step each pass. It would take
+  about 45% of the database, but it is history of live threads: a client
+  resuming from before the boundary gets a snapshot (`thread-stream.ts` and
+  `ShellStream.ts` read the boundary), and the events can no longer rebuild
+  a conversation. Our own readers of stored events (a fork's worktree among
+  them) have not been checked against a pruned history, which is why it
+  stays off.
 - **`threads.storage`** (admin, palette and CLI, not agents) reports the
   database by kind (conversation, event history, search index, bookkeeping,
-  free pages) from `dbstat`, which reads every page, the log, attachments,
-  moves' files and worktrees, and what a cleanup would remove: deleted
-  threads with content (at most that many, since one a fork shows stays),
-  orphaned attachment files and free pages. **`threads.cleanup`** (admin)
-  runs a pass now. Agents get neither: cleaning removes nothing a thread
-  can reach, so an agent has no reason to, and the report reads the whole
-  database.
-- Never removed: a thread that exists, settled or not, its conversation,
+  free pages) from `dbstat`, one table or index a read, so a read holds one
+  snapshot for as long as its table takes and the biggest, the event
+  history, the longest; the log, attachments, moves' files and worktrees,
+  read with asynchronous calls 64 at a time; and what a cleanup would do:
+  the deleted threads it would purge, those it keeps because something
+  still reads them, orphaned attachment files and free pages.
+  **`threads.cleanup`** (admin) runs a pass now. Agents get neither:
+  cleaning removes nothing a thread can reach, so an agent has no reason
+  to, and the report reads the whole database.
+- Never removed, with event history pruning off: a thread that exists,
+  settled or not, its conversation,
   checkpoints and their refs, attachments and worktree; the user's Git
   objects (the kernel's own Git runs with automatic maintenance off, and
   objects a deleted thread's checkpoints left are the user's `git gc`'s);
