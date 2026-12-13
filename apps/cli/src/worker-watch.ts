@@ -29,9 +29,7 @@ const watchInWorker = () => {
   if (root === undefined || parentPort === null) {
     throw new Error("The watch worker runs in a worker thread, given the folder to watch.");
   }
-  const post = (message: WatchMessage) =>
-    // oxlint-disable-next-line unicorn/require-post-message-target-origin -- Node workers do not accept a target origin.
-    parentPort.postMessage(message);
+  const post = (message: WatchMessage) => parentPort.postMessage(message, []);
   const fail = (error: unknown) => {
     post({ _tag: "Failed", message: error instanceof Error ? error.message : String(error) });
     process.exit(1);
