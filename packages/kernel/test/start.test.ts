@@ -21,11 +21,16 @@ describe("the start gate", () => {
           });
         const waiting = (connection: string, count: number) =>
           Effect.forEach(Array.from({ length: count }), () => wait(connection));
+        const settledAtOnce = (connection: string) =>
+          Effect.gen(function* () {
+            const fiber = yield* wait(connection);
+            yield* Effect.yieldNow;
+            const exit = fiber.pollUnsafe();
+            return exit === undefined ? "still waiting" : outcomeOf(exit);
+          });
 
         const first = yield* waiting("first", Start.WAITING_PER_CONNECTION);
-        const pastConnection = outcomeOf(
-          yield* Effect.exit(start.gate("first", Effect.succeed(""))),
-        );
+        const pastConnection = yield* settledAtOnce("first");
         yield* Fiber.interrupt(first[0]!);
         const afterLeaving = yield* wait("first");
 
@@ -33,7 +38,7 @@ describe("the start gate", () => {
         const rest = yield* Effect.forEach(Array.from({ length: others }), (_, n) =>
           waiting(`other-${n}`, Start.WAITING_PER_CONNECTION),
         );
-        const pastKernel = outcomeOf(yield* Effect.exit(start.gate("last", Effect.succeed(""))));
+        const pastKernel = yield* settledAtOnce("last");
 
         yield* start.finish;
         const ran = yield* Effect.forEach(
