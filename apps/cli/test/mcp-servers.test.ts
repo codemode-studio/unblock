@@ -1129,7 +1129,7 @@ describe("mcp servers", () => {
   );
 
   it(
-    "keeps an HTTP server's secret header, and the token after its scheme, out of every read, the debug log and the home but its own secret file",
+    "keeps an HTTP server's secret header, and the token after its scheme, out of every read, the debug log and the home but its own secret file, which sending it plain removes",
     SLOW,
     async () => {
       const remote = await httpFake("http-secret");
@@ -1187,6 +1187,16 @@ describe("mcp servers", () => {
         logged: [],
         holding: ["spaces/default/secrets/mcp-servers/remote-secret.header.authorization"],
       });
+      await kernel.run(
+        invoke("mcp-servers.set", {
+          name: "remote-secret",
+          url: remote.url,
+          headers: { authorization: "Bearer public-value" },
+        }),
+      );
+      expect(
+        filesHolding(kernel.home, TOKEN).filter((file) => !file.includes("/fake-mcp-")),
+      ).toEqual([]);
       await kernel.run(invoke("mcp-servers.remove", { name: "remote-secret" }));
       expect(
         filesHolding(kernel.home, TOKEN).filter((file) => !file.includes("/fake-mcp-")),
