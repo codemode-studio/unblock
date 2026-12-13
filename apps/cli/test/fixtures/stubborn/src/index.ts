@@ -13,7 +13,12 @@ const Hold = Command.make("stubborn.hold", {
 });
 
 const ignoringTerm = (fifo: string) =>
-  ChildProcess.make("sh", ["-c", `trap '' TERM; echo $$ >"$1.pid"; exec 3>"$1"; exec cat <"$1"`, "sh", fifo]);
+  ChildProcess.make("sh", [
+    "-c",
+    `trap '' TERM; echo $$ >"$1.pid"; exec 3>"$1"; exec cat <"$1"`,
+    "sh",
+    fifo,
+  ]);
 
 export default Extension.make({
   activate: Effect.gen(function* () {
