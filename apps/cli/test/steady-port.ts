@@ -11,11 +11,13 @@ const bindable = (port: number) =>
  * A free port on 127.0.0.1 from `base` to `base + 999`, below the ephemeral range of Linux (32768)
  * and macOS (49152), so no other program's port-0 bind is given it after a kernel closes it.
  */
-export const steadyPort = async (base: number) => {
+export const steadyPort = (base: number) => {
   const offset = Math.floor(Math.random() * 1000);
-  for (let n = 0; n < 1000; n++) {
-    const port = base + ((offset + n) % 1000);
-    if (await bindable(port)) return port;
-  }
-  throw new Error(`No port from ${base} to ${base + 999} is free on 127.0.0.1.`);
+  const from = async (tried: number): Promise<number> => {
+    if (tried === 1000)
+      throw new Error(`No port from ${base} to ${base + 999} is free on 127.0.0.1.`);
+    const port = base + ((offset + tried) % 1000);
+    return (await bindable(port)) ? port : from(tried + 1);
+  };
+  return from(0);
 };
