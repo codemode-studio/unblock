@@ -130,7 +130,11 @@ const pullRequests = (
           })),
         ),
       )
-    : across({ ...input, repositories: slice.map((each) => each.repository) }).pipe(
+    : across({
+        ...input,
+        repositories: slice.map((each) => each.repository),
+        rowsOnly: true,
+      }).pipe(
         Effect.map((page) => [
           {
             repositories: slice.map((each) => each.repository),

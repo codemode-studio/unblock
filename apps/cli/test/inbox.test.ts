@@ -227,6 +227,14 @@ const marks = (all: Listed) =>
     ]),
   );
 
+const SEARCHES = [
+  "IssueSearchWithStatus",
+  "IssueSearchWithStatus",
+  "IssueSearchWithStatus",
+  "PullRequestSearchWithStacks",
+  "PullRequestSearchWithStacks",
+];
+
 const later = (minutes: number) => new Date(Date.now() + minutes * 60_000).toISOString();
 
 describe("the inbox", () => {
@@ -274,6 +282,9 @@ describe("the inbox", () => {
       author: "donnes-personal",
       assignees: ["donnes-work"],
     });
+    const quiet = github.repository("donnes-personal", "unblock");
+    github.pull(quiet, { title: "Nobody waits on this", head: "quiet", author: "donnes-work" });
+    await project(kernel, "donnes-personal", "unblock");
     monodrive = await project(kernel, "donnes-personal", "monodrive");
     vorea = await project(kernel, "donnes-work", "vorea");
     await kernel.run(
@@ -288,6 +299,7 @@ describe("the inbox", () => {
     "lists the pull requests and issues that need each account, a private repository's only for its login",
     SLOW,
     async () => {
+      const asked = github.requests.length;
       const { refreshed, all } = await kernel.run(
         Effect.gen(function* () {
           const read = yield* invoke<{ read: boolean; sources: Listed["sources"] }>(
@@ -298,6 +310,15 @@ describe("the inbox", () => {
         }),
       );
 
+      const requests = github.requests.slice(asked);
+      expect(
+        [PERSONAL, WORK].map((token) =>
+          requests
+            .filter((request) => request.token === token)
+            .flatMap((request) => request.operations)
+            .toSorted(),
+        ),
+      ).toEqual([SEARCHES, SEARCHES]);
       expect(refreshed.read).toBe(true);
       expect(refreshed.sources.map(({ account, error }) => ({ account, error }))).toEqual([
         { account: "github.com/donnes-personal", error: null },

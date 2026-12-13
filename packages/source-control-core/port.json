@@ -115,7 +115,7 @@
       "upstream": "packages/source-control-core/src/server/PullRequestProvider.ts",
       "local": "src/server/PullRequestProvider.ts",
       "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0",
-      "patch": "Carry a pull request's new base: source-control.update moves a pull request to another base branch, which upstream's edit leaves out. Proven by apps/cli/test/source-control.test.ts (\"edits a pull request's title, body and base\")."
+      "patch": "Carry a pull request's new base: source-control.update moves a pull request to another base branch, which upstream's edit leaves out. Proven by apps/cli/test/source-control.test.ts (\"edits a pull request's title, body and base\"). Adds rowsOnly to listChangeRequestsAcross, for a caller that needs only the rows one search returns: the inbox, whose reads count every request in an account's budget."
     },
     {
       "upstream": "packages/source-control-core/src/server/SourceControlHost.ts",
