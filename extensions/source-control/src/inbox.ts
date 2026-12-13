@@ -1,14 +1,15 @@
 import * as InboxSource from "@unblock/extension-inbox/source";
 import { ExtensionPoint } from "@unblock/sdk";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 
-import type * as Accounts from "./accounts.ts";
-import type * as Provider from "./provider.ts";
+import type { IssueTrackerApi } from "@unblock/source-control-core/server/IssueTracker";
+import type { PullRequestProviderApi } from "@unblock/source-control-core/server/PullRequestProvider";
 import * as PullRequestReads from "./pull-request-reads.ts";
 
 const REPOSITORIES_PER_SEARCH = 100;
 const ROWS_PER_SEARCH = 100;
-const SEARCHES_PER_SLICE = 5;
+const RECHECK_UNREADABLE_MS = 60 * 60 * 1_000;
 
 const STRENGTH: ReadonlyArray<InboxSource.Reason> = [
   "review_requested",
@@ -25,21 +26,35 @@ interface Remote {
   readonly kind: string | undefined;
 }
 
-export interface Options {
+export interface Account {
+  readonly host: string;
+  readonly login: string;
+  readonly token: Effect.Effect<unknown, { readonly reason: string }>;
+}
+
+export interface Searches {
+  readonly pullRequests: Pick<
+    PullRequestProviderApi,
+    "listChangeRequests" | "listChangeRequestsAcross"
+  >;
+  readonly issues?: Pick<IssueTrackerApi, "listIssues" | "listIssuesAcross"> | undefined;
+}
+
+export interface Options<P, A extends Account> {
   readonly remoteAt: (root: string) => Effect.Effect<Remote | null, unknown>;
   readonly providerFor: (
     kind: string | undefined,
     host: string,
-  ) => Effect.Effect<Accounts.ProviderContribution, { readonly reason: string }>;
+  ) => Effect.Effect<P, { readonly reason: string }>;
   readonly accountFor: (
-    provider: Accounts.ProviderContribution,
+    provider: P,
     host: string,
     key: string,
-  ) => Effect.Effect<Accounts.Chosen, { readonly reason: string }>;
+  ) => Effect.Effect<A, { readonly reason: string }>;
   readonly connectionFor: (
-    provider: Accounts.ProviderContribution,
-    account: Provider.Account,
-  ) => Effect.Effect<Provider.Connection, { readonly reason: string }>;
+    provider: P,
+    account: A,
+  ) => Effect.Effect<Searches, { readonly reason: string }>;
   readonly accounts: PullRequestReads.Accounts;
 }
 
@@ -49,10 +64,10 @@ interface Placed {
   readonly projects: Array<string>;
 }
 
-interface Group {
-  readonly provider: Accounts.ProviderContribution;
+interface Group<P = unknown, A extends Account = Account> {
+  readonly provider: P;
   readonly host: string;
-  readonly account: Accounts.Chosen;
+  readonly account: A;
   readonly repositories: Array<Placed>;
 }
 
@@ -105,7 +120,7 @@ const pullRequestRow = (
 });
 
 const pullRequests = (
-  connection: Provider.Connection,
+  connection: Searches,
   group: Group,
   slice: ReadonlyArray<Placed>,
   involvement: "reviewing" | "authored",
@@ -167,7 +182,7 @@ const issueRow = (
 });
 
 const issues = (
-  connection: Provider.Connection,
+  connection: Searches,
   group: Group,
   slice: ReadonlyArray<Placed>,
   involvement: "assigned" | "authored" | "mentioned",
@@ -204,7 +219,7 @@ const issues = (
       );
 };
 
-const searchesOf = (connection: Provider.Connection, group: Group, slice: ReadonlyArray<Placed>) =>
+const searchesOf = (connection: Searches, group: Group, slice: ReadonlyArray<Placed>) =>
   Effect.all(
     [
       pullRequests(connection, group, slice, "reviewing"),
@@ -216,15 +231,14 @@ const searchesOf = (connection: Provider.Connection, group: Group, slice: Readon
     { concurrency: "unbounded" },
   ).pipe(Effect.map((all) => all.flat()));
 
-const requestsFor = (connection: Provider.Connection, group: Group) => {
-  const slices = slicesOf(group.repositories).length;
-  const each = group.repositories.length;
+const requestsFor = (connection: Searches, repositories: ReadonlyArray<Placed>) => {
+  const slices = slicesOf(repositories).length;
   const pullRequestSearches =
-    2 * (connection.pullRequests.listChangeRequestsAcross === undefined ? each : slices);
+    2 * (connection.pullRequests.listChangeRequestsAcross === undefined ? repositories.length : slices);
   const issueSearches =
     connection.issues === undefined
       ? 0
-      : 3 * (connection.issues.listIssuesAcross === undefined ? each : slices);
+      : 3 * (connection.issues.listIssuesAcross === undefined ? repositories.length : slices);
   return pullRequestSearches + issueSearches;
 };
 
@@ -276,9 +290,122 @@ const unreadAll = (
 ): ReadonlyArray<InboxSource.RepositoryRead> =>
   repositories.map((each) => ({ repository: each.repository, projects: each.projects, error }));
 
-export const register = Effect.fnUntraced(function* (options: Options) {
+interface Refusal {
+  readonly repository: string;
+  readonly reason: string;
+  readonly checkedAt: number;
+}
+
+interface Unreadable {
+  readonly fingerprint: string;
+  readonly repositories: Map<string, Refusal>;
+}
+
+const unreadableReason = (account: string, refusal: Refusal) =>
+  `${account} cannot search ${refusal.repository}: ${refusal.reason} It is tried again within the hour, or when the projects or their account change.`;
+
+const notReadNow = (account: string) =>
+  `${account} has read its share of the code host for now; this repository is read again later.`;
+
+const readSlice = (
+  connection: Searches,
+  group: Group,
+  slice: ReadonlyArray<Placed>,
+): Effect.Effect<ReadonlyArray<InboxSource.RepositoryRead>, Refused> =>
+  searchesOf(connection, group, slice).pipe(
+    Effect.map((searches) => repositoryReads(slice, searches)),
+    Effect.catch((error: Refused) =>
+      accountWide(error) ? Effect.fail(error) : Effect.succeed(unreadAll(slice, whyRefused(error))),
+    ),
+  );
+
+const probe = (connection: Searches, group: Group, slice: ReadonlyArray<Placed>) =>
+  pullRequests(connection, group, slice, "reviewing").pipe(
+    Effect.map((searches) => ({ ok: true as const, searches })),
+    Effect.catch((error: Refused) =>
+      accountWide(error) ? Effect.fail(error) : Effect.succeed({ ok: false as const, error }),
+    ),
+  );
+
+interface Sifted {
+  readonly readable: Array<Placed>;
+  readonly unread: Array<Placed>;
+}
+
+const sift = (
+  connection: Searches,
+  group: Group,
+  slice: ReadonlyArray<Placed>,
+  refused: Refused,
+  spend: (count: number) => Effect.Effect<string | undefined>,
+  refusals: Map<string, Refusal>,
+  now: number,
+  sifted: Sifted,
+): Effect.Effect<void, Refused> =>
+  Effect.gen(function* () {
+    if (slice.length === 1) {
+      const repository = slice[0]!.repository;
+      refusals.set(lower(repository), { repository, reason: whyRefused(refused), checkedAt: now });
+      return;
+    }
+    const half = Math.ceil(slice.length / 2);
+    for (const part of [slice.slice(0, half), slice.slice(half)]) {
+      if ((yield* spend(1)) !== undefined) {
+        sifted.unread.push(...part);
+        continue;
+      }
+      const answer = yield* probe(connection, group, part);
+      if (answer.ok) sifted.readable.push(...part);
+      else yield* sift(connection, group, part, answer.error, spend, refusals, now, sifted);
+    }
+  });
+
+const siftedRead = (
+  connection: Searches,
+  group: Group,
+  slice: ReadonlyArray<Placed>,
+  spend: (count: number) => Effect.Effect<string | undefined>,
+  refusals: Map<string, Refusal>,
+  now: number,
+): Effect.Effect<ReadonlyArray<InboxSource.RepositoryRead>, Refused> =>
+  Effect.gen(function* () {
+    const account = `${group.host}/${group.account.login}`;
+    const first = yield* probe(connection, group, slice);
+    if (first.ok) {
+      if ((yield* spend(requestsFor(connection, slice) - 1)) !== undefined) {
+        return unreadAll(slice, notReadNow(account));
+      }
+      const rest = yield* Effect.all(
+        [
+          pullRequests(connection, group, slice, "authored"),
+          issues(connection, group, slice, "assigned"),
+          issues(connection, group, slice, "mentioned"),
+          issues(connection, group, slice, "authored"),
+        ],
+        { concurrency: "unbounded" },
+      ).pipe(Effect.result);
+      if (rest._tag === "Success") {
+        return repositoryReads(slice, [...first.searches, ...rest.success.flat()]);
+      }
+      if (accountWide(rest.failure)) return yield* Effect.fail(rest.failure);
+      return unreadAll(slice, whyRefused(rest.failure));
+    }
+    const sifted: Sifted = { readable: [], unread: [] };
+    yield* sift(connection, group, slice, first.error, spend, refusals, now, sifted);
+    const readable =
+      sifted.readable.length === 0
+        ? []
+        : (yield* spend(requestsFor(connection, sifted.readable))) !== undefined
+          ? unreadAll(sifted.readable, notReadNow(account))
+          : yield* readSlice(connection, group, sifted.readable);
+    return [...readable, ...unreadAll(sifted.unread, notReadNow(account))];
+  });
+
+export const make = <P, A extends Account>(
+  options: Options<P, A>,
+): InboxSource.Implementation => {
   const groupsOf = Effect.fnUntraced(function* (projects: ReadonlyArray<InboxSource.Project>) {
-    const groups = new Map<string, Group>();
+    const groups = new Map<string, Group<P, A>>();
     const placed = new Map<string, Placed>();
     const unplaced: Array<InboxSource.Unplaced> = [];
     for (const project of projects) {
@@ -325,33 +452,81 @@ export const register = Effect.fnUntraced(function* (options: Options) {
     return { groups: [...groups.values()], unplaced };
   });
 
-  const readGroup = (group: Group, fresh: boolean): Effect.Effect<InboxSource.AccountRead> => {
+  const unreadable = new Map<string, Unreadable>();
+
+  const unreadableOf = (account: string, group: Group) => {
+    const fingerprint = group.repositories
+      .map((each) => lower(each.repository))
+      .toSorted()
+      .join("\n");
+    const known = unreadable.get(account);
+    if (known === undefined || known.fingerprint !== fingerprint) {
+      const listed = new Set(fingerprint.split("\n"));
+      const repositories = new Map(
+        [...(known?.repositories ?? new Map<string, Refusal>())].flatMap(([key, refusal]) =>
+          listed.has(key) ? [[key, { ...refusal, checkedAt: Number.NEGATIVE_INFINITY }] as const] : [],
+        ),
+      );
+      const next = { fingerprint, repositories };
+      unreadable.set(account, next);
+      return next.repositories;
+    }
+    return known.repositories;
+  };
+
+  const readGroup = (group: Group<P, A>, fresh: boolean): Effect.Effect<InboxSource.AccountRead> => {
     const account = `${group.host}/${group.account.login}`;
+    const spend = (count: number) =>
+      PullRequestReads.take(options.accounts, account, count, fresh);
     return Effect.gen(function* () {
       const token = yield* group.account.token.pipe(Effect.result);
       if (token._tag === "Failure") return { account, error: token.failure.reason };
       const connection = yield* options.connectionFor(group.provider, group.account);
-      const refused = yield* PullRequestReads.take(
-        options.accounts,
-        account,
-        requestsFor(connection, group),
-        fresh,
+      if (connection.pullRequests.listChangeRequestsAcross === undefined) {
+        const refused = yield* spend(requestsFor(connection, group.repositories));
+        if (refused !== undefined) return { account, error: refused };
+        const each = yield* Effect.forEach(
+          group.repositories,
+          (repository) => readSlice(connection, group, [repository]),
+          { concurrency: 1 },
+        );
+        return { account, repositories: each.flat() };
+      }
+      const refusals = unreadableOf(account, group);
+      const now = yield* Clock.currentTimeMillis;
+      for (const each of group.repositories) {
+        const key = lower(each.repository);
+        const refusal = refusals.get(key);
+        if (refusal === undefined || now - refusal.checkedAt < RECHECK_UNREADABLE_MS) continue;
+        if ((yield* spend(1)) !== undefined) break;
+        const answer = yield* probe(connection, group, [each]);
+        if (answer.ok) refusals.delete(key);
+        else refusals.set(key, { ...refusal, reason: whyRefused(answer.error), checkedAt: now });
+      }
+      const candidates = group.repositories.filter(
+        (each) => !refusals.has(lower(each.repository)),
       );
+      const refused = yield* spend(slicesOf(candidates).length);
       if (refused !== undefined) return { account, error: refused };
-      const slices = yield* Effect.forEach(
-        slicesOf(group.repositories),
-        (slice) =>
-          searchesOf(connection, group, slice).pipe(
-            Effect.map((searches) => repositoryReads(slice, searches)),
-            Effect.catch((error: Refused) =>
-              accountWide(error)
-                ? Effect.fail(error)
-                : Effect.succeed(unreadAll(slice, whyRefused(error))),
-            ),
-          ),
+      const outcome = yield* Effect.forEach(
+        slicesOf(candidates),
+        (slice) => siftedRead(connection, group, slice, spend, refusals, now),
         { concurrency: 1 },
       );
-      return { account, repositories: slices.flat() };
+      const read = new Map(
+        outcome.flat().map((repository) => [lower(repository.repository), repository]),
+      );
+      return {
+        account,
+        repositories: group.repositories.map(
+          (each) =>
+            read.get(lower(each.repository)) ?? {
+              repository: each.repository,
+              projects: each.projects,
+              error: unreadableReason(account, refusals.get(lower(each.repository))!),
+            },
+        ),
+      };
     }).pipe(
       Effect.catch((error: Refused) =>
         Effect.gen(function* () {
@@ -364,17 +539,20 @@ export const register = Effect.fnUntraced(function* (options: Options) {
     );
   };
 
-  yield* ExtensionPoint.contribute(InboxSource.point, {
+  return {
+    read: ({ projects, fresh }) =>
+      Effect.gen(function* () {
+        const { groups, unplaced } = yield* groupsOf(projects);
+        const accounts = yield* Effect.forEach(groups, (group) => readGroup(group, fresh), {
+          concurrency: "unbounded",
+        });
+        return { accounts, unplaced };
+      }),
+  };
+};
+
+export const register = <P, A extends Account>(options: Options<P, A>) =>
+  ExtensionPoint.contribute(InboxSource.point, {
     descriptor: { title: "Code hosts" },
-    implementation: {
-      read: ({ projects, fresh }) =>
-        Effect.gen(function* () {
-          const { groups, unplaced } = yield* groupsOf(projects);
-          const accounts = yield* Effect.forEach(groups, (group) => readGroup(group, fresh), {
-            concurrency: "unbounded",
-          });
-          return { accounts, unplaced };
-        }),
-    },
+    implementation: make(options),
   });
-});

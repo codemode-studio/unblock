@@ -587,6 +587,58 @@ describe("the inbox across restarts and failures", () => {
   );
 
   it(
+    "reads an account's other repositories while one it cannot see is named with GitHub's reason",
+    SLOW,
+    async () => {
+      let kernel = await startKernel("unseen");
+      const seen = ["vorea", "fsearch"].map((name) => github.repository("donnes-personal", name));
+      const hidden = github.repository("donnes-work", "configs", { members: ["donnes-work"] });
+      github.issue(seen[0]!, { title: "Colour profiles drift", author: "donnes-personal" });
+      github.issue(hidden, { title: "Never shown", author: "donnes-personal" });
+      for (const name of ["vorea", "fsearch"]) await project(kernel, "donnes-personal", name);
+      await project(kernel, "donnes-work", "configs");
+      const read = Effect.gen(function* () {
+        const refreshed = yield* invoke<{ sources: Listed["sources"] }>("inbox.refresh", {});
+        return {
+          titles: (yield* listed()).items.map((item) => item.title).toSorted(),
+          sources: refreshed.sources,
+        };
+      });
+      const asked = github.requests.length;
+      const first = await kernel.run(read);
+      const firstRequests = github.requests
+        .slice(asked)
+        .filter((request) => request.token === PERSONAL).length;
+      await kernel.stop();
+      github.pull(seen[1]!, {
+        title: "Rank exact names first",
+        head: "exact",
+        author: "donnes-work",
+        reviewRequests: ["donnes-personal"],
+      });
+      kernel = await startKernel("unseen", kernel.home);
+      const second = await kernel.run(read);
+      await kernel.stop();
+
+      expect(first.titles).toEqual(["Colour profiles drift"]);
+      expect(firstRequests).toBe(8);
+      expect(second.titles).toEqual(["Colour profiles drift", "Rank exact names first"]);
+      expect(second.sources).toMatchObject([
+        {
+          account: "github.com/donnes-personal",
+          error: null,
+          unread: [
+            {
+              repository: "donnes-work/configs",
+              error: expect.stringContaining("cannot be searched"),
+            },
+          ],
+        },
+      ]);
+    },
+  );
+
+  it(
     "keeps the issues a search past its newest hundred no longer reaches, and closes out a newer one that left",
     SLOW,
     async () => {

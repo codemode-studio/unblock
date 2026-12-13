@@ -707,13 +707,10 @@ export const makeFakeGitHub = async () => {
     timelineItems: connection([]),
   });
 
-  /**
-   * GitHub's issue search over the repositories it names, each of which the
-   * viewer must see: states, involvement, labels and quoted words.
-   */
-  const searchIssues = (viewer: string, terms: ReadonlyArray<string>, args: Node) => {
+  /** The repositories a search names, refused whole when the viewer cannot see one, as GitHub refuses it. */
+  const searchedBy = (viewer: string, terms: ReadonlyArray<string>) => {
     const named = terms.filter((term) => term.startsWith("repo:"));
-    const searched = (named.length === 0 ? ["repo:"] : named).map((term) => {
+    return (named.length === 0 ? ["repo:"] : named).map((term) => {
       const [owner, name] = term.slice(5).split("/");
       const repository = repositoryOf(owner, name, viewer);
       if (repository === undefined) {
@@ -723,6 +720,11 @@ export const makeFakeGitHub = async () => {
       }
       return repository;
     });
+  };
+
+  /** GitHub's issue search over the repositories it names: states, involvement, labels and quoted words. */
+  const searchIssues = (viewer: string, terms: ReadonlyArray<string>, args: Node) => {
+    const searched = searchedBy(viewer, terms);
     const qualifier = (prefix: string) =>
       terms
         .filter((term) => term.startsWith(prefix))
@@ -867,13 +869,7 @@ export const makeFakeGitHub = async () => {
     const terms: ReadonlyArray<string> =
       String(args.query ?? args.q ?? "").match(/(?:[^\s"]+|"(?:\\.|[^"\\])*")+/g) ?? [];
     if (terms.includes("is:issue")) return searchIssues(viewer, terms, args);
-    const searched = terms
-      .filter((term) => term.startsWith("repo:"))
-      .flatMap((term) => {
-        const [owner, name] = term.slice(5).split("/");
-        const repository = repositoryOf(owner, name, viewer);
-        return repository === undefined ? [] : [repository];
-      });
+    const searched = searchedBy(viewer, terms);
     const author = terms.find((term) => term.startsWith("author:"))?.slice(7);
     const reviewer = terms.find((term) => term.startsWith("review-requested:"))?.slice(17);
     const states = terms.flatMap((term) =>
