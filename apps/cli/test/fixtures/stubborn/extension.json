@@ -1,0 +1,5 @@
+{
+  "name": "Stubborn",
+  "version": "0.1.0",
+  "description": "For tests: starts a program that ignores SIGTERM, held by a command or by the extension."
+}

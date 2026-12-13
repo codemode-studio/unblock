@@ -531,6 +531,128 @@ export default Extension.make({
   });
 });
 
+const STUBBORN = NodePath.join(REPO, "apps/cli/test/fixtures/stubborn");
+
+/** `home`'s kernel, started in the background with the stubborn extension active. */
+const withStubborn = async (home: string) => {
+  const root = NodePath.join(home, "spaces", "default", "extensions", "stubborn");
+  NodeFS.cpSync(NodePath.join(STUBBORN, "src"), NodePath.join(root, "src"), { recursive: true });
+  NodeFS.copyFileSync(
+    NodePath.join(STUBBORN, "extension.json"),
+    NodePath.join(root, "extension.json"),
+  );
+  await detach(home);
+  await run(
+    home,
+    Effect.gen(function* () {
+      const kernel = yield* KernelClient.KernelClient;
+      yield* kernel["extension.watch"]().pipe(
+        Stream.filter(
+          (event) =>
+            (event._tag === "Snapshot" &&
+              event.extensions.some((each) => each.id === "stubborn" && each.state === "active")) ||
+            (event._tag === "Updated" &&
+              event.status.id === "stubborn" &&
+              event.status.state === "active"),
+        ),
+        Stream.runHead,
+      );
+    }),
+  );
+  return root;
+};
+
+/**
+ * A named pipe the stubborn program holds open for writing while it runs: `started` once it opened
+ * it, `gone` once every process that held it is gone.
+ */
+const heldPipe = (home: string) => {
+  const fifo = NodePath.join(home, "held");
+  NodeChildProcess.execFileSync("mkfifo", [fifo]);
+  const reader = NodeFS.createReadStream(fifo);
+  reader.resume();
+  return {
+    fifo,
+    started: new Promise<void>((resolve) => reader.once("open", () => resolve())),
+    gone: new Promise<void>((resolve) => reader.once("close", () => resolve())),
+  };
+};
+
+describe("a kernel whose extension started a program that ignores SIGTERM", () => {
+  afterEach(stopAll);
+
+  it("kills the program of a command whose caller left, and serves the next command", async () => {
+    const home = newHome("stubborn-left");
+    await withStubborn(home);
+    const held = heldPipe(home);
+    const hold = spawnUn(home, [
+      "run",
+      "stubborn.hold",
+      "--input",
+      JSON.stringify({ fifo: held.fifo, holder: "command" }),
+    ]);
+    const holdExited = new Promise((resolve) => hold.once("close", resolve));
+    await held.started;
+    process.kill(hold.pid!, "SIGTERM");
+    await holdExited;
+    const after = await un(home, "run", "themes.list");
+    await held.gone;
+
+    expect(after.code, after.stderr).toBe(0);
+  });
+
+  it("finishes unloading an extension whose scope holds the program, and kills it", async () => {
+    const home = newHome("stubborn-unload");
+    const root = await withStubborn(home);
+    const held = heldPipe(home);
+    const hold = await un(
+      home,
+      "run",
+      "stubborn.hold",
+      "--input",
+      JSON.stringify({ fifo: held.fifo, holder: "extension" }),
+    );
+    await held.started;
+    await run(
+      home,
+      Effect.gen(function* () {
+        const kernel = yield* KernelClient.KernelClient;
+        yield* kernel["extension.watch"]().pipe(
+          Stream.tap((event) =>
+            Effect.sync(() => {
+              if (event._tag === "Snapshot") NodeFS.rmSync(root, { recursive: true });
+            }),
+          ),
+          Stream.filter((event) => event._tag === "Removed" && event.id === "stubborn"),
+          Stream.runHead,
+        );
+      }),
+    );
+    await held.gone;
+
+    expect(hold.code, hold.stderr).toBe(0);
+  });
+
+  it("stops with exit 0 while a command waits on the program, and kills it", async () => {
+    const home = newHome("stubborn-stop");
+    await withStubborn(home);
+    const held = heldPipe(home);
+    const hold = spawnUn(home, [
+      "run",
+      "stubborn.hold",
+      "--input",
+      JSON.stringify({ fifo: held.fifo, holder: "command" }),
+    ]);
+    const holdExited = new Promise((resolve) => hold.once("close", resolve));
+    await held.started;
+    const stopped = await un(home, "stop");
+    await held.gone;
+    await holdExited;
+
+    expect({ code: stopped.code, stderr: stopped.stderr }).toEqual({ code: 0, stderr: "" });
+  });
+});
+
 describe("a kernel's log and who may stop it", () => {
   const SECRET = "vault-token-that-must-stay-out-of-logs";
   const GITHUB_TOKEN = "gho_savedGitHubTokenThatMustStayOutOfLogs";
