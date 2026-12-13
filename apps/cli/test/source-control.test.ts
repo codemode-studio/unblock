@@ -2456,6 +2456,33 @@ describe("pull requests on threads", () => {
         { who: "automation", level: "auto" },
       ),
     );
+    const refused = await first.run(
+      Effect.gen(function* () {
+        const other = yield* createThread(work);
+        const step = (yield* invoke("scripted.call", {
+          command: "threads.create",
+          input: {
+            folder: work,
+            modelSelection: { instanceId: "scripted", model: "scripted-model" },
+            accessMode: "auto",
+            owner: { extension: "scripted", reference: "run-1/review" },
+          },
+          who: "bot",
+          level: "auto",
+        })) as { threadId: string };
+        const watch = (target: string, caller?: Caller) =>
+          refusal(
+            "threads.watchPullRequest",
+            { threadId: target, pullRequest: String(pull.number) },
+            caller,
+          );
+        return {
+          otherThread: yield* watch(other, agent),
+          belowMode: yield* watch(threadId, { who: "person", level: "auto-accept-edits" }),
+          step: yield* watch(step.threadId),
+        };
+      }),
+    );
     const watched = await first.run(
       invoke("threads.watchPullRequest", { pullRequest: String(pull.number) }, agent),
     );
@@ -2511,6 +2538,11 @@ describe("pull requests on threads", () => {
       wasWatching: false,
     });
     expect(byAutomation).toContain("Only a person or a thread's own agent watches a pull request");
+    expect(refused).toEqual({
+      otherThread: expect.stringContaining(`can act only on its own thread, not on `),
+      belowMode: `threads.watchPullRequest failed: Thread ${threadId} runs at auto, so watching a pull request for it needs the auto level; this caller has auto-accept-edits.`,
+      step: expect.stringContaining("a step watches no pull request"),
+    });
     expect(checksWake).toContain(`Update on pull request #${pull.number}`);
     expect(checksWake).toContain("passed");
     expect(checksWake).toContain("threads_watchPullRequest");
@@ -2554,6 +2586,10 @@ describe("pull requests on threads", () => {
             threadId,
             pullRequest: String(pulls[0]!.number),
           }),
+          watchOverCap: yield* refusal("threads.watchPullRequest", {
+            threadId,
+            pullRequest: String(pulls[20]!.number),
+          }),
           requests: github.requests
             .slice(from)
             .filter(
@@ -2569,6 +2605,7 @@ describe("pull requests on threads", () => {
     expect(result).toEqual({
       overCap: expect.stringContaining("Unlink one first."),
       linkedAgain: expect.objectContaining({ alreadyLinked: true }),
+      watchOverCap: expect.stringContaining("Unlink one first."),
       requests: 0,
       count: 20,
     });

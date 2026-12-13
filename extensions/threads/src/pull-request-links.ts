@@ -21,7 +21,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { type Drive, newId, refuse, threadOf } from "./commands.ts";
+import { type Drive, newId, notMoved, refuse, threadOf } from "./commands.ts";
 import * as PullRequests from "./pull-requests.ts";
 
 export const MAX_PULL_REQUESTS = 20;
@@ -287,6 +287,12 @@ export const register = Effect.fnUntraced(function* ({ threadRecord, mayDrive, d
         threadId,
         watching ? "watching a pull request for it" : "stopping a watch",
       );
+      if (thread.workflowRun !== undefined) {
+        return yield* refuse(
+          `Thread ${threadId} is a step of ${thread.workflowRun.workflow}'s run ${thread.workflowRun.runId}, and a step watches no pull request: its run decides what it does.`,
+        );
+      }
+      yield* notMoved(thread, watching ? "watching a pull request for it" : "stopping a watch");
       const links = visibleThreadPullRequests(threadPullRequestsOf(thread));
       const linked = yield* linkNamed(links, input.pullRequest);
       if (!watching) {

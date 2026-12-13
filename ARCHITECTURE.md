@@ -2116,7 +2116,9 @@ command with `watching` where upstream has two tools.
   linking; a thread a link started is refused until a person adopts it,
   since its agent reads code hosts as no account until then. The
   orchestrator refuses a settled thread and a delegated task, whose parent
-  owns the pull request, as upstream does.
+  owns the pull request, as upstream does, and `threads` refuses a step of
+  another extension's run, which its run drives and which leaves the
+  sidebar, and a thread that moved away.
 - **How it reads.** `threads.watchPullRequest` reads the pull request fresh
   (the open state, and whether checks were running, so a failure before
   the first read is news) and dispatches upstream's watch, which links it
