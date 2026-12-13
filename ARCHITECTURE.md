@@ -166,7 +166,15 @@ Rules:
   and edit. Only the built-in and space sources are implemented.
 - A file change reloads that extension only, in both halves. If the new
   version fails to load, the last good version stays active and the error is
-  shown.
+  shown. A watcher's event only makes the host look: it reloads when the
+  extension's own files (outside `node_modules` and dot-folders) differ in
+  path, size, time or inode from what it last tried to load, since macOS
+  reports writes made shortly before a watcher started. A reading in which a
+  file changed in the millisecond it began or later equals no other, so the
+  next event reloads. On macOS a change can still be lost when another watcher
+  in the kernel starts or stops at that instant, because the platform keeps one
+  event stream per event loop and recreates it. The host's watcher is to get
+  its own worker thread there (see Open decisions).
 - One load queue for the whole host, so two loads never interleave.
 - The user's extension folder, and each space's, is a Git repository. Edits
   are live as soon as they are saved; they become a change when they are
@@ -3984,10 +3992,14 @@ paced answer's stored rows and bytes (`streaming.paced.eventRows`,
 `streaming.paced.eventBytes`), which are counts and do not depend on timing.
 
 CI runs `vp run check` on Linux x86_64 and arm64 and on macOS, so the budgets
-test fails a pull request that sends more bytes. Timing gates only `main`: a
-pull request gets `bench ab --quick` against its base on a shared Mac as a
-comment that never fails, and each push to `main` runs the full profile on a
-quiet self-hosted Mac against the commit before, failing on a regression.
+test fails a pull request that sends more bytes. Timing is measured by hand:
+no push and no pull request runs the benchmark. `workflows/bench.yml` runs
+`bench ab` on a Blacksmith Linux runner when someone starts it, after a big
+change lands on `main` or when two commits need comparing, and fails when a
+gated metric got worse. The owner decided this on 2026-12-13: his own
+computer is too busy to time anything, and a benchmark on every push costs
+more than it tells. Its runs compare with each other, never with numbers from
+another machine.
 
 The full check first ran on macOS on 2026-12-12: macOS 27.2.1 on Apple
 silicon, Node 24.22, Apple Git 2.54. What it found, and what still differs
@@ -4439,6 +4451,16 @@ that works is built first. Each is his to overturn:
   start. 60 seconds, not 30, because extensions unload one after another
   and their own bounds add up (`threads` up to 40, `workflows` 15,
   `terminal` 5).
+
+Decided on 2026-12-13, not yet built:
+
+- **On macOS the extension host's watcher runs on a worker thread of its
+  own.** macOS keeps one event stream per event loop and recreates it when
+  any watcher in the kernel starts or stops, and a change made at that
+  instant is lost, so an extension edited then does not reload. The worker is
+  a watch backend in `apps/cli` beside `recursive-watch.ts`, started off the
+  path to ready, and the host's existing rescan covers the moment it starts.
+  Until it is built, that loss is a known limit.
 
 Waiting on the user, about moving threads (each answered for now as
 recommended):
