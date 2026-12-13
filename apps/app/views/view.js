@@ -13,11 +13,14 @@ const type = {
   meta: { size: 12, lineHeight: 16, weight: 400, color: "text-weaker" },
 };
 
+const card = { pad: 2, radius: radius.xl };
+const inner = 10;
 const sidebarLayout = {
   edge: 10,
-  inner: 10,
+  inner,
   rowPad: 1,
-  card: { pad: 2, radius: radius.xl },
+  card,
+  groupCard: { radius: card.radius - card.pad, pad: inner - card.pad },
   gap: { status: 2, projects: 4 },
 };
 
@@ -59,7 +62,18 @@ function face(key, pin, corner, fill) {
 }
 
 function item(key, title, selected, onPress, children, options = {}) {
-  const { inset = 0, preview, height = 32, top = 1, bottom = 1, end = "inner" } = options;
+  const {
+    inset = 0,
+    pad = sidebarLayout.inner,
+    selectedFill = "surface-1",
+    preview,
+    height = 32,
+    top = 1,
+    bottom = 1,
+    before = 0,
+    after = 0,
+    end = "inner",
+  } = options;
   const node = ui.row(
     {
       key,
@@ -72,19 +86,24 @@ function item(key, title, selected, onPress, children, options = {}) {
       role: "button",
       onPress,
       w: "full",
-      h: height + top + bottom,
+      h: height + top + bottom + before + after,
       mt: -top,
       mb: -bottom,
-      pt: top,
-      pb: bottom,
+      pt: top + before,
+      pb: bottom + after,
       shrink: false,
-      pl: sidebarLayout.inner,
-      pr: end === "outer" ? 0 : sidebarLayout.inner,
+      pl: pad,
+      pr: end === "outer" ? 0 : pad,
       gap: 10,
       align: "center",
     },
     [
-      ...face(key, { left: inset, right: inset, top, bottom }, radius.lg, selected && "surface-1"),
+      ...face(
+        key,
+        { left: inset, right: inset, top: top + before, bottom: bottom + after },
+        radius.lg,
+        selected && selectedFill,
+      ),
       ...children,
     ],
   );

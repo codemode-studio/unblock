@@ -88,6 +88,11 @@ const cardFrame = {
   borderWidth: 0.5,
 };
 
+function gapBefore(children, i) {
+  const isCard = (j) => Boolean(children[j]?.children);
+  return i < children.length && (isCard(i) || isCard(i - 1)) ? cardPad : 0;
+}
+
 function cardLip() {
   return box({ pin: { left: 0, right: 0, bottom: 0 }, h: cardPad, clip: true }, [
     box({ ...cardFrame, pin: { left: 0, right: 0, bottom: 0 }, h: sidebarLayout.card.radius * 2 }),
@@ -505,17 +510,40 @@ function rowList(model, drawRow, switching, expanding) {
     const painted = !entry.project || open;
     const inset = cardPad;
     const end = cardPad + below;
-    const lastBottom = (i, count) => (i === count - 1 ? end : 0);
-    const contents = children.map((child, i) => {
-      const bottom = lastBottom(i, children.length);
-      if (!child.children) return drawRow(child, { top: 0, bottom, inset });
+    const isCard = (i) => Boolean(children[i]?.children);
+    const contents = children.flatMap((child, i) => {
+      const bottom = i === children.length - 1 ? end : 0;
+      if (!child.children) {
+        const before = gapBefore(children, i);
+        const after = isCard(i + 1) ? gapBefore(children, i + 1) : 0;
+        return drawRow(child, { top: 0, bottom, before, after, inset });
+      }
       const members = child.children;
-      return fold({ keepOnScreen: child.key, w: "full" }, [
-        drawRow(child, { top: 0, bottom: members.length ? 0 : bottom, inset }),
-        ...members.map((member, j) =>
-          drawRow(member, { top: 0, bottom: bottom && lastBottom(j, members.length), inset }),
-        ),
-      ]);
+      const nested = { inset: 0, pad: sidebarLayout.groupCard.pad };
+      const top = isCard(i - 1) ? gapBefore(children, i) : 0;
+      const card = fold(
+        {
+          key: "group-card-" + child.key,
+          keepOnScreen: child.key,
+          mx: cardPad,
+          radius: sidebarLayout.groupCard.radius,
+          borderWidth: cardFrame.borderWidth,
+          fill: child.open ? "surface-1" : cardFrame.fill,
+          border: child.open ? "border-weak" : cardFrame.fill,
+        },
+        [
+          drawRow(child, { ...nested, top, bottom: members.length ? 0 : bottom }),
+          ...members.map((member, j) =>
+            drawRow(member, {
+              ...nested,
+              top: 0,
+              bottom: j === members.length - 1 ? bottom : 0,
+              selectedFill: "surface-2",
+            }),
+          ),
+        ],
+      );
+      return top ? [box({ w: "full", h: top, shrink: false }), card] : card;
     });
     return fold(
       {
@@ -531,7 +559,12 @@ function rowList(model, drawRow, switching, expanding) {
         edge: painted,
       },
       [
-        drawRow(entry, { top: cardPad + above, bottom: children.length ? 0 : end, inset }),
+        drawRow(entry, {
+          top: cardPad + above,
+          bottom: children.length ? 0 : end,
+          after: gapBefore(children, 0),
+          inset,
+        }),
         ...contents,
         ...(painted ? [cardLip()] : []),
       ],
@@ -676,7 +709,8 @@ function heightOf(entry) {
     return 26 + (32 + sidebarLayout.gap.status) * (entry.open ? entry.bots.length : 1);
   if (!entry.children) return 32 + entry.pt + entry.pb;
   const rows = entry.children.reduce((n, child) => n + 1 + (child.children?.length ?? 0), 1);
-  return rows * 32 + 2 * cardPad;
+  const gaps = entry.children.reduce((n, _, i, all) => n + gapBefore(all, i), 0);
+  return rows * 32 + 2 * cardPad + gaps;
 }
 
 function versionOf(entry) {
@@ -934,7 +968,7 @@ function render(snapshot, layout, selection, select, sidebarHeight, reducedMotio
             shrink: false,
             align: "center",
             gap: 10,
-            px: sidebarLayout.inner,
+            px: options.pad ?? sidebarLayout.inner,
           },
           [
             lead(icon("group", "icon-base", 14)),

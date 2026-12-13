@@ -895,7 +895,9 @@ mod tests {
                 }
                 let mut previous = None;
                 for row in elements.iter().filter(|e| {
-                    e.role == "button" && e.path.starts_with(&inside) && e.rect[2] == 260.
+                    e.role == "button"
+                        && e.path.starts_with(&inside)
+                        && (e.rect[2] == 260. || e.path.contains("/group-card-") && e.rect[2] == 256.)
                 }) {
                     if row.path.contains("/project-row-") {
                         if let Some(end) = previous {
@@ -1235,10 +1237,40 @@ mod tests {
                 rt.click(layout);
                 rt.frame(0.5);
                 let surfaces = sidebar_surfaces(&rt);
+                let group_card =
+                    |e: &rune::ElementInfo| e.key.as_deref().is_some_and(|k| k.starts_with("group-card-"));
                 let cards: Vec<_> = surfaces
                     .iter()
-                    .filter(|e| e.radius == 10. && e.path.contains("/sidebar-rows/"))
+                    .filter(|e| {
+                        (e.radius == 10. && e.path.contains("/sidebar-rows/")) || group_card(e)
+                    })
                     .collect();
+                let bottom = |key: &str| {
+                    surfaces
+                        .iter()
+                        .find(|e| e.key.as_deref() == Some(key))
+                        .map(|e| e.rect[1] + e.rect[3])
+                };
+                prop_assert_eq!(
+                    bottom("sidebar-rows"),
+                    bottom("sidebar-rows-viewport"),
+                    "{layout}: the rows' heights put the shelves off the bottom"
+                );
+                for g in cards.iter().filter(|e| group_card(e)) {
+                    let [x, y, w, h] = g.rect;
+                    let c = cards
+                        .iter()
+                        .find(|c| g.path.starts_with(&format!("{}/", c.path)) && !group_card(c))
+                        .expect("a group card sits in its project's card");
+                    let [cx, cy, cw, ch] = c.rect;
+                    let side = x - cx;
+                    prop_assert_eq!(cx + cw - x - w, side, "{layout}: {} inset unevenly", g.path);
+                    prop_assert_eq!(g.radius, c.radius - side, "{layout}: {} corner", g.path);
+                    let bottom = cy + ch - y - h;
+                    if bottom < c.radius {
+                        prop_assert_eq!(bottom, side, "{layout}: {} inset at its bottom", g.path);
+                    }
+                }
                 let faces = surfaces.iter().filter(|e| {
                     e.key
                         .as_deref()
@@ -1252,6 +1284,12 @@ mod tests {
                             continue;
                         }
                         let side = x - cx;
+                        prop_assert_eq!(
+                            cx + cw - x - w,
+                            side,
+                            "{layout}: {} inset unevenly at its sides",
+                            f.path
+                        );
                         for (edge, at) in [("top", y - cy), ("bottom", cy + ch - y - h)] {
                             if at < c.radius {
                                 prop_assert_eq!(
@@ -1288,8 +1326,17 @@ mod tests {
                 );
                 let outer = right("sidebar-rows").unwrap();
                 let inner = outer - 10.;
+                let in_group_card = |e: &rune::ElementInfo| {
+                    cards.iter().any(|g| {
+                        group_card(g)
+                            && e.path.starts_with(&format!("{}/", g.path))
+                            && e.rect[0] == g.rect[0]
+                            && e.rect[2] == g.rect[2]
+                    })
+                };
                 for row in surfaces.iter().filter(|e| {
-                    e.role == "button" && e.rect[2] == 260. && e.rect[0] + e.rect[2] == outer
+                    e.role == "button"
+                        && (e.rect[2] == 260. && e.rect[0] + e.rect[2] == outer || in_group_card(e))
                 }) {
                     let prefix = format!("{}/", row.path);
                     let inside: Vec<_> = surfaces
