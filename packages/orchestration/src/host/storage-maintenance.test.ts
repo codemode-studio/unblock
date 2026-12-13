@@ -4,11 +4,14 @@ import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 
 import {
+  ContextTransferId,
   EventId,
   MessageId,
+  NodeId,
   type OrchestrationV2AppThread,
   type OrchestrationV2DomainEvent,
   ProjectId,
+  ProviderDriverKind,
   ProviderInstanceId,
   RunId,
   ThreadId,
@@ -17,10 +20,14 @@ import {
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Statement from "effect/sql/Statement";
 import * as TestClock from "effect/testing/TestClock";
@@ -44,6 +51,8 @@ const NO_LIMIT: StorageMaintenance.Limits = {
   pages: 1_000_000,
   time: Duration.hours(1),
 };
+/** One batch of pages, which a pass gives back without resting, so it runs under `TestClock`. */
+const ONE_BATCH = { ...NO_LIMIT, pages: 4 };
 
 const folderFor = (name: string) => {
   NodeFS.mkdirSync(SCRATCH, { recursive: true });
@@ -247,7 +256,7 @@ it.live(
       const settledBefore = yield* everythingOf(settled.id);
       const storage = yield* StorageMaintenance.make(folders);
 
-      assert.equal((yield* storage.report).cleanup.deletedThreadsWithContent, 1);
+      assert.equal((yield* storage.report).cleanup.threadsToPurge, 1);
       const before = yield* pages;
       const cleaned = yield* storage.clean({ limits: NO_LIMIT, pruneEventHistory: false });
 
@@ -260,7 +269,7 @@ it.live(
       assert.equal(after.free, 0);
       assert.isBelow(after.count, before.count);
       assert.isTrue(cleaned.finished);
-      assert.equal((yield* storage.report).cleanup.deletedThreadsWithContent, 0);
+      assert.equal((yield* storage.report).cleanup.threadsToPurge, 0);
     }).pipe(Effect.provide(storeAt(folders.databasePath)));
   },
 );
@@ -364,10 +373,7 @@ it.live("a pass stops at its limits and the next takes up the rest", () => {
     while (!pass.finished) pass = yield* storage.clean({ limits, pruneEventHistory: false });
     assert.equal((yield* pages).free, 0);
     const report = yield* storage.report;
-    assert.deepEqual(
-      [report.cleanup.deletedThreadsWithContent, report.cleanup.orphanedFiles],
-      [0, 0],
-    );
+    assert.deepEqual([report.cleanup.threadsToPurge, report.cleanup.orphanedFiles], [0, 0]);
   }).pipe(Effect.provide(storeAt(folders.databasePath)));
 });
 
@@ -392,33 +398,215 @@ it.live("a pass that runs out of time leaves the rest for the next", () => {
   }).pipe(Effect.provide(storeAt(folders.databasePath)));
 });
 
-it.live("a pass cut in the middle of a purge is taken up again by the next", () => {
-  const folders = folderFor("cut");
+it.live(
+  "a pass stopped in the middle of a purge logs no failure and the next takes the thread up again",
+  () => {
+    const folders = folderFor("cut");
+    return Effect.gen(function* () {
+      const now = yield* DateTime.now;
+      const live = makeThread("thread:cut-live", now);
+      const deleted = makeThread("thread:cut", now);
+      yield* writeThread(live, now);
+      yield* writeThread(deleted, now);
+      yield* deleteThread(deleted, now);
+      const liveBefore = yield* everythingOf(live.id);
+      const storage = yield* StorageMaintenance.make(folders);
+
+      const stopping = yield* Deferred.make<void>();
+      let statements = 0;
+      const stopAfterTwoDeletes: Statement.Transformer = (statement) =>
+        statement.compile()[0].trimStart().startsWith("DELETE FROM") && ++statements > 2
+          ? Effect.andThen(Deferred.succeed(stopping, undefined), Effect.never)
+          : Effect.succeed(statement);
+      const logged: Array<unknown> = [];
+      const running = yield* storage
+        .clean({ limits: NO_LIMIT, pruneEventHistory: false })
+        .pipe(
+          Effect.provideService(Statement.CurrentTransformer, stopAfterTwoDeletes),
+          Effect.provide(Logger.layer([Logger.make(({ message }) => logged.push(message))])),
+          Effect.forkChild,
+        );
+      yield* Deferred.await(stopping);
+      yield* Fiber.interrupt(running);
+      const stopped = yield* Effect.exit(Fiber.join(running));
+      assert.isTrue(stopped._tag === "Failure" && Cause.hasInterruptsOnly(stopped.cause));
+      assert.deepEqual(logged, []);
+      assert.isAbove(yield* contentRows(deleted.id), 0);
+
+      const resumed = yield* storage.clean({ limits: NO_LIMIT, pruneEventHistory: false });
+      assert.equal(resumed.purgedThreads, 1);
+      assert.equal(yield* contentRows(deleted.id), 0);
+      assert.deepEqual(yield* everythingOf(live.id), liveBefore);
+    }).pipe(Effect.provide(storeAt(folders.databasePath)));
+  },
+);
+
+const writeEvents = (events: ReadonlyArray<OrchestrationV2DomainEvent>) =>
+  Effect.flatMap(EventSink.EventSinkV2, (sink) => sink.write({ events }));
+
+it.live("a deleted task whose parent is alive keeps its content until the parent goes", () => {
+  const folders = folderFor("task");
   return Effect.gen(function* () {
     const now = yield* DateTime.now;
-    const live = makeThread("thread:cut-live", now);
-    const deleted = makeThread("thread:cut", now);
-    yield* writeThread(live, now);
-    yield* writeThread(deleted, now);
-    yield* deleteThread(deleted, now);
-    const liveBefore = yield* everythingOf(live.id);
+    const parent = makeThread("thread:task-parent", now);
+    const child = makeThread("thread:task-child", now);
+    yield* writeThread(parent, now);
+    yield* writeThread(child, now);
+    yield* writeEvents([
+      {
+        id: EventId.make("event:task"),
+        type: "subagent.updated",
+        threadId: parent.id,
+        occurredAt: now,
+        payload: {
+          id: NodeId.make("node:task"),
+          threadId: parent.id,
+          runId: null,
+          parentNodeId: NodeId.make("node:parent"),
+          origin: "app_owned",
+          createdBy: "agent",
+          driver: ProviderDriverKind.make("scripted"),
+          providerInstanceId: instanceId,
+          providerThreadId: null,
+          childThreadId: child.id,
+          nativeTaskRef: null,
+          prompt: "Look into it",
+          title: null,
+          model: null,
+          status: "running",
+          result: null,
+          startedAt: now,
+          completedAt: null,
+          updatedAt: now,
+        },
+      },
+    ]);
+    yield* deleteThread(child, now);
     const storage = yield* StorageMaintenance.make(folders);
 
-    let statements = 0;
-    const cutAfterTwoDeletes: Statement.Transformer = (statement) =>
-      statement.compile()[0].trimStart().startsWith("DELETE FROM") && ++statements > 2
-        ? Effect.die("the kernel stopped")
-        : Effect.succeed(statement);
-    const cut = yield* storage
-      .clean({ limits: NO_LIMIT, pruneEventHistory: false })
-      .pipe(Effect.provideService(Statement.CurrentTransformer, cutAfterTwoDeletes), Effect.exit);
-    assert.isTrue(cut._tag === "Failure");
-    assert.isAbove(yield* contentRows(deleted.id), 0);
+    const report = yield* storage.report;
+    assert.deepEqual([report.cleanup.threadsToPurge, report.cleanup.threadsKept], [0, 1]);
+    yield* storage.clean({ limits: NO_LIMIT, pruneEventHistory: false, backOff: false });
+    assert.isAbove(yield* contentRows(child.id), 0);
 
-    const resumed = yield* storage.clean({ limits: NO_LIMIT, pruneEventHistory: false });
-    assert.equal(resumed.purgedThreads, 1);
-    assert.equal(yield* contentRows(deleted.id), 0);
-    assert.deepEqual(yield* everythingOf(live.id), liveBefore);
+    yield* deleteThread(parent, now);
+    const cleaned = yield* storage.clean({
+      limits: NO_LIMIT,
+      pruneEventHistory: false,
+      backOff: false,
+    });
+    assert.equal(cleaned.purgedThreads, 2);
+    assert.equal(yield* contentRows(child.id), 0);
+  }).pipe(Effect.provide(storeAt(folders.databasePath)));
+});
+
+it.live("a deleted fork whose merge-back is pending keeps its content until it is taken", () => {
+  const folders = folderFor("merge-back");
+  return Effect.gen(function* () {
+    const now = yield* DateTime.now;
+    const parent = makeThread("thread:merge-parent", now);
+    const fork = makeThread("thread:merge-fork", now);
+    yield* writeThread(parent, now);
+    yield* writeThread(fork, now);
+    const transfer = (status: "pending" | "consumed") => ({
+      id: ContextTransferId.make("transfer:merge-back"),
+      type: "merge_back" as const,
+      sourceThreadId: fork.id,
+      targetThreadId: parent.id,
+      sourcePoint: { threadId: fork.id },
+      basePoint: null,
+      sourceProviderInstanceId: instanceId,
+      targetProviderInstanceId: instanceId,
+      targetRunId: null,
+      status,
+      resolution: null,
+      createdBy: "user" as const,
+      error: null,
+      createdAt: now,
+      updatedAt: now,
+      consumedAt: status === "consumed" ? now : null,
+    });
+    yield* writeEvents([
+      {
+        id: EventId.make("event:merge-back"),
+        type: "context-transfer.created",
+        threadId: parent.id,
+        occurredAt: now,
+        payload: transfer("pending"),
+      },
+    ]);
+    yield* deleteThread(fork, now);
+    const storage = yield* StorageMaintenance.make(folders);
+
+    const report = yield* storage.report;
+    assert.deepEqual([report.cleanup.threadsToPurge, report.cleanup.threadsKept], [0, 1]);
+    yield* storage.clean({ limits: NO_LIMIT, pruneEventHistory: false, backOff: false });
+    assert.isAbove(yield* contentRows(fork.id), 0);
+
+    yield* writeEvents([
+      {
+        id: EventId.make("event:merge-back-taken"),
+        type: "context-transfer.updated",
+        threadId: parent.id,
+        occurredAt: now,
+        payload: transfer("consumed"),
+      },
+    ]);
+    const cleaned = yield* storage.clean({
+      limits: NO_LIMIT,
+      pruneEventHistory: false,
+      backOff: false,
+    });
+    assert.equal(cleaned.purgedThreads, 1);
+    assert.equal(yield* contentRows(fork.id), 0);
+  }).pipe(Effect.provide(storeAt(folders.databasePath)));
+});
+
+it.live("a thread deleted while a pass runs is purged by the next pass", () => {
+  const folders = folderFor("during");
+  return Effect.gen(function* () {
+    const now = yield* DateTime.now;
+    const first = makeThread("thread:during-a", now);
+    const later = makeThread("thread:during-b", now);
+    yield* writeThread(first, now);
+    yield* writeThread(later, now);
+    yield* deleteThread(first, now);
+    const storage = yield* StorageMaintenance.make(folders);
+    const sink = yield* EventSink.EventSinkV2;
+    let deleting: Effect.Effect<unknown> | undefined = Effect.orDie(
+      sink.write({
+        events: [
+          {
+            id: EventId.make(`event:${later.id}:deleted`),
+            type: "thread.deleted",
+            threadId: later.id,
+            providerInstanceId: instanceId,
+            occurredAt: now,
+            payload: { ...later, deletedAt: now, updatedAt: now },
+          },
+        ],
+      }),
+    );
+    const deleteLaterOnFirstPurge: Statement.Transformer = (statement) => {
+      const [text, params] = statement.compile();
+      const write = deleting;
+      if (write === undefined || !text.trimStart().startsWith("DELETE FROM")) {
+        return Effect.succeed(statement);
+      }
+      if (!params.includes(first.id)) return Effect.succeed(statement);
+      deleting = undefined;
+      return Effect.as(write, statement);
+    };
+
+    const during = yield* storage
+      .clean({ limits: NO_LIMIT, pruneEventHistory: false })
+      .pipe(Effect.provideService(Statement.CurrentTransformer, deleteLaterOnFirstPurge));
+    assert.deepEqual([during.purgedThreads, during.failures], [1, []]);
+    assert.isAbove(yield* contentRows(later.id), 0);
+
+    const next = yield* storage.clean({ limits: NO_LIMIT, pruneEventHistory: false });
+    assert.equal(next.purgedThreads, 1);
+    assert.equal(yield* contentRows(later.id), 0);
   }).pipe(Effect.provide(storeAt(folders.databasePath)));
 });
 
@@ -455,5 +643,204 @@ it.effect("with event history pruning on, events a day old go and every conversa
     assert.isAbove(pruned.prunedEvents, 0);
     assert.equal(yield* events, kept - pruned.prunedEvents);
     assert.deepEqual(yield* conversations, before);
+  }).pipe(Effect.provide(storeAt(folders.databasePath)));
+});
+
+/** Each DELETE takes `wait` of the clock before it runs. */
+const slowDeletes =
+  (wait: Duration.Duration): Statement.Transformer =>
+  (statement) =>
+    statement.compile()[0].trimStart().startsWith("DELETE FROM")
+      ? Effect.as(Effect.sleep(wait), statement)
+      : Effect.succeed(statement);
+
+const failingPurgeOf =
+  (threadId: string, attempts: { count: number }): Statement.Transformer =>
+  (statement, sql) => {
+    const [text, params] = statement.compile();
+    if (!text.trimStart().startsWith("DELETE FROM") || !params.includes(threadId)) {
+      return Effect.succeed(statement);
+    }
+    attempts.count += 1;
+    return Effect.succeed(sql.unsafe("DELETE FROM a_table_the_disk_lost"));
+  };
+
+it.effect(
+  "a deleted thread whose purge always fails holds back no other cleanup and is not retried each hour",
+  () => {
+    const folders = folderFor("failing");
+    return Effect.gen(function* () {
+      yield* TestClock.setTime(Date.now());
+      const now = yield* DateTime.now;
+      const broken = makeThread("thread:failing-a", now);
+      const other = makeThread("thread:failing-b", now);
+      for (const thread of [broken, other]) {
+        yield* writeThread(thread, now);
+        yield* deleteThread(thread, now);
+      }
+      const gone = writeFile(
+        folders.attachmentsDir,
+        attachmentOf("thread:gone"),
+        Duration.days(2),
+        DateTime.toEpochMillis(now),
+      );
+      const storage = yield* StorageMaintenance.make(folders);
+      const attempts = { count: 0 };
+      const pass = storage
+        .clean({ limits: ONE_BATCH, pruneEventHistory: false })
+        .pipe(
+          Effect.provideService(Statement.CurrentTransformer, failingPurgeOf(broken.id, attempts)),
+        );
+
+      const first = yield* pass;
+      assert.equal(first.purgedThreads, 1);
+      assert.equal(yield* contentRows(other.id), 0);
+      assert.isFalse(NodeFS.existsSync(gone));
+      assert.isAbove(first.reclaimedBytes, 0);
+      assert.isFalse(first.finished);
+      assert.lengthOf(first.failures, 1);
+      for (let hour = 1; hour <= 6; hour++) {
+        yield* TestClock.adjust("1 hour");
+        yield* pass;
+      }
+      assert.equal(attempts.count, 3);
+      assert.isAbove(yield* contentRows(broken.id), 0);
+    }).pipe(Effect.provide(storeAt(folders.databasePath)));
+  },
+);
+
+it.effect("a thread renamed to the placeholder title and then deleted is still purged", () => {
+  const folders = folderFor("renamed");
+  return Effect.gen(function* () {
+    const now = yield* DateTime.now;
+    const thread = {
+      ...makeThread("thread:renamed", now),
+      title: ProjectionMaintenance.DELETED_THREAD_TITLE,
+    };
+    yield* writeThread({ ...thread, title: "First title" }, now);
+    yield* Effect.flatMap(EventSink.EventSinkV2, (sink) =>
+      sink.write({
+        events: [
+          {
+            id: EventId.make(`event:${thread.id}:renamed`),
+            type: "thread.metadata-updated",
+            threadId: thread.id,
+            occurredAt: now,
+            payload: thread,
+          },
+        ],
+      }),
+    );
+    yield* deleteThread(thread, now);
+    const storage = yield* StorageMaintenance.make(folders);
+
+    const cleaned = yield* storage.clean({ limits: ONE_BATCH, pruneEventHistory: false });
+    assert.equal(cleaned.purgedThreads, 1);
+    assert.equal(yield* contentRows(thread.id), 0);
+  }).pipe(Effect.provide(storeAt(folders.databasePath)));
+});
+
+it.live(
+  "the report counts a deleted thread a live fork still shows as kept, not as one to remove",
+  () => {
+    const folders = folderFor("kept");
+    return Effect.gen(function* () {
+      const now = yield* DateTime.now;
+      const source = makeThread("thread:kept-source", now);
+      const fork: OrchestrationV2AppThread = {
+        ...makeThread("thread:kept-fork", now),
+        forkedFrom: { type: "run", threadId: source.id, runId: RunId.make("run:kept-source") },
+      };
+      yield* writeThread(source, now);
+      yield* writeThread(fork, now);
+      yield* deleteThread(source, now);
+      const storage = yield* StorageMaintenance.make(folders);
+
+      const report = yield* storage.report;
+      const cleaned = yield* storage.clean({ limits: NO_LIMIT, pruneEventHistory: false });
+      assert.deepEqual([report.cleanup.threadsToPurge, report.cleanup.threadsKept], [0, 1]);
+      assert.equal(cleaned.purgedThreads, 0);
+      assert.isAbove(yield* contentRows(source.id), 0);
+    }).pipe(Effect.provide(storeAt(folders.databasePath)));
+  },
+);
+
+it.effect("a pass stops a long purge when its time is up and the next finishes it", () => {
+  const folders = folderFor("long");
+  return Effect.gen(function* () {
+    const now = yield* DateTime.now;
+    const thread = makeThread("thread:long", now);
+    yield* writeThread(thread, now);
+    yield* deleteThread(thread, now);
+    const storage = yield* StorageMaintenance.make(folders);
+    const running = yield* storage
+      .clean({ limits: { ...NO_LIMIT, time: Duration.seconds(30) }, pruneEventHistory: false })
+      .pipe(
+        Effect.provideService(Statement.CurrentTransformer, slowDeletes(Duration.seconds(5))),
+        Effect.forkChild,
+      );
+    yield* TestClock.adjust("30 seconds");
+    const cut = yield* Fiber.join(running);
+    assert.isFalse(cut.finished);
+    assert.isAbove(yield* contentRows(thread.id), 0);
+
+    const rest = yield* storage.clean({ limits: ONE_BATCH, pruneEventHistory: false });
+    assert.equal(rest.purgedThreads, 1);
+    assert.equal(yield* contentRows(thread.id), 0);
+  }).pipe(Effect.provide(storeAt(folders.databasePath)));
+});
+
+it.effect("with event history pruning on, a pass still ends when its time is up", () => {
+  const folders = folderFor("prune-time");
+  return Effect.gen(function* () {
+    const now = yield* DateTime.now;
+    for (const name of ["a", "b"]) yield* writeThread(makeThread(`thread:prune-${name}`, now), now);
+    const storage = yield* StorageMaintenance.make(folders);
+    const limits = { ...ONE_BATCH, time: Duration.seconds(30) };
+    yield* storage.clean({ limits, pruneEventHistory: true });
+    yield* TestClock.adjust("2 days");
+    const running = yield* storage
+      .clean({ limits, pruneEventHistory: true })
+      .pipe(
+        Effect.provideService(Statement.CurrentTransformer, slowDeletes(Duration.seconds(20))),
+        Effect.forkChild,
+      );
+    yield* TestClock.adjust("30 seconds");
+    const cut = yield* Fiber.join(running);
+    assert.isFalse(cut.finished);
+  }).pipe(Effect.provide(storeAt(folders.databasePath)));
+});
+
+it.effect("a deleted thread a live fork still shows is not checked again each hour", () => {
+  const folders = folderFor("kept-hourly");
+  return Effect.gen(function* () {
+    const now = yield* DateTime.now;
+    const source = makeThread("thread:hourly-source", now);
+    const fork: OrchestrationV2AppThread = {
+      ...makeThread("thread:hourly-fork", now),
+      forkedFrom: { type: "run", threadId: source.id, runId: RunId.make("run:hourly-source") },
+    };
+    yield* writeThread(source, now);
+    yield* writeThread(fork, now);
+    yield* deleteThread(source, now);
+    const storage = yield* StorageMaintenance.make(folders);
+    let checked = 0;
+    const countChecks: Statement.Transformer = (statement) => {
+      if (statement.compile()[1].includes(source.id)) checked += 1;
+      return Effect.succeed(statement);
+    };
+    const pass = storage
+      .clean({ limits: ONE_BATCH, pruneEventHistory: false })
+      .pipe(Effect.provideService(Statement.CurrentTransformer, countChecks));
+
+    const passesThatChecked: Array<number> = [];
+    for (let hour = 0; hour <= 6; hour++) {
+      const before = checked;
+      yield* pass;
+      if (checked > before) passesThatChecked.push(hour);
+      yield* TestClock.adjust("1 hour");
+    }
+    assert.deepEqual(passesThatChecked, [0, 2, 6]);
+    assert.isAbove(yield* contentRows(source.id), 0);
   }).pipe(Effect.provide(storeAt(folders.databasePath)));
 });

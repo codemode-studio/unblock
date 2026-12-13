@@ -14,7 +14,7 @@ export const PASS_EVERY = Duration.hours(1);
 export const PruneEventHistory = Setting.make("threads.pruneEventHistory", {
   title: "Prune threads' event history",
   description:
-    "Deletes the stored events, older than a day, that a thread's conversation is already kept apart from, so the database grows less with each streamed answer. A client that resumes from before that point gets a fresh snapshot instead of what it missed, and the events can no longer rebuild a conversation. Off keeps every event.",
+    "Each cleanup also deletes stored events over a day old, live threads' too: conversations stay, but a client resuming from before then gets a fresh snapshot and the events can no longer rebuild a conversation. The cleanup's 20-thread limit and its wait before retrying a failed purge do not apply to it.",
   schema: Schema.Boolean,
   default: false,
 });
@@ -24,7 +24,7 @@ const Bytes = Schema.Number;
 const Storage = Command.make("threads.storage", {
   title: "Show what threads' storage holds",
   description:
-    "What threads keep on disk, by kind, and what threads.cleanup would remove. Reads the whole database.",
+    "What threads keep on disk, what threads.cleanup would remove and what it keeps because a live thread still reads it.",
   access: "admin",
   expose: ["palette", "cli"],
   input: Schema.Struct({}),
@@ -42,7 +42,8 @@ const Storage = Command.make("threads.storage", {
     handoffBytes: Bytes,
     worktrees: Schema.Number,
     cleanup: Schema.Struct({
-      deletedThreadsWithContent: Schema.Number,
+      threadsToPurge: Schema.Number,
+      threadsKept: Schema.Number,
       orphanedFiles: Schema.Number,
       orphanedBytes: Bytes,
       reclaimableBytes: Bytes,
@@ -60,12 +61,13 @@ const Cleaned = Schema.Struct({
   reclaimedBytes: Bytes,
   milliseconds: Schema.Number,
   finished: Schema.Boolean,
+  failures: Schema.Array(Schema.String),
 });
 
 const Cleanup = Command.make("threads.cleanup", {
   title: "Clean up threads' storage now",
   description:
-    "Runs a storage cleanup pass now, as the kernel does hourly: removes what deleted threads left and attachment files no thread can reach, then gives free database pages back to the disk. Never touches a thread that exists. finished false: more is left for another pass.",
+    "Runs the hourly cleanup now: purges deleted threads, removes attachment files no thread reaches and frees disk, and prunes event history if threads.pruneEventHistory is on. finished false: more is left.",
   access: "admin",
   expose: ["palette", "cli"],
   input: Schema.Struct({}),
@@ -112,9 +114,10 @@ export const register = Effect.gen(function* () {
     Effect.provideService(Setting.Settings, settings),
     Effect.orElseSucceed(() => false),
   );
-  const pass = Effect.gen(function* () {
-    return yield* storage.clean({ pruneEventHistory: yield* pruneEventHistory });
-  }).pipe(onePassAtATime.withPermits(1));
+  const pass = (backOff: boolean) =>
+    Effect.gen(function* () {
+      return yield* storage.clean({ pruneEventHistory: yield* pruneEventHistory, backOff });
+    }).pipe(onePassAtATime.withPermits(1));
   yield* Command.handle(Storage, () =>
     Effect.gen(function* () {
       const report = yield* storage.report;
@@ -126,7 +129,7 @@ export const register = Effect.gen(function* () {
     }).pipe(Effect.mapError(failed)),
   );
   yield* Command.handle(Cleanup, () =>
-    pass.pipe(
+    pass(false).pipe(
       Effect.tap((cleaned) => Effect.logInfo(describe(cleaned))),
       Effect.mapError(failed),
     ),
@@ -135,6 +138,6 @@ export const register = Effect.gen(function* () {
     started,
     first: FIRST_PASS_AFTER,
     every: PASS_EVERY,
-    pass: Effect.flatMap(pass, (cleaned) => Effect.logInfo(describe(cleaned))),
+    pass: Effect.flatMap(pass(true), (cleaned) => Effect.logInfo(describe(cleaned))),
   }).pipe(Effect.forkScoped);
 });

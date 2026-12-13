@@ -5,14 +5,16 @@
 // batches of four pages a couple of milliseconds apart.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
-import * as NodeFS from "node:fs";
+import * as NodeFS from "node:fs/promises";
 import * as NodePath from "node:path";
 
 import { ThreadId } from "@unblock/orchestration-contracts";
 import * as NodeSqliteClient from "@unblock/orchestration-shared/nodeSqliteClient";
+import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import {
@@ -43,6 +45,10 @@ const RECLAIM_BATCH_PAGES = 4;
 const RECLAIM_REST = Duration.millis(2);
 /** What `nodeSqliteClient` gives every connection of the store. */
 const BUSY_TIMEOUT_MS = 5000;
+/** A thread whose purge failed or that something still reads waits this long, doubling each time. */
+export const RETRY_AFTER = Duration.hours(2);
+export const RETRY_AT_MOST = Duration.days(1);
+const FILE_BATCH = 64;
 
 export interface Folders {
   /** The folder everything below lives in; nothing outside it is ever removed. */
@@ -65,7 +71,8 @@ export interface Report {
   readonly handoffBytes: number;
   readonly worktrees: number;
   readonly cleanup: {
-    readonly deletedThreadsWithContent: number;
+    readonly threadsToPurge: number;
+    readonly threadsKept: number;
     readonly orphanedFiles: number;
     readonly orphanedBytes: number;
     readonly reclaimableBytes: number;
@@ -80,8 +87,9 @@ export interface Cleaned {
   readonly removedBytes: number;
   readonly reclaimedBytes: number;
   readonly milliseconds: number;
-  /** False when a limit stopped the pass before everything it found was done. */
+  /** False when a limit or a failure stopped the pass before everything it found was done. */
   readonly finished: boolean;
+  readonly failures: ReadonlyArray<string>;
 }
 
 const categoryOf = (table: string) =>
@@ -95,32 +103,42 @@ const categoryOf = (table: string) =>
         ? "conversation"
         : "bookkeeping";
 
-const realInside = (root: string, target: string) => {
-  try {
-    const realRoot = NodeFS.realpathSync(root);
-    const real = NodeFS.realpathSync(target);
-    return real === realRoot || real.startsWith(`${realRoot}${NodePath.sep}`) ? real : null;
-  } catch {
-    return null;
-  }
-};
+const statOf = (path: string) => Effect.promise(() => NodeFS.lstat(path).catch(() => undefined));
 
-const sizeOf = (target: string): number => {
-  const stat = NodeFS.lstatSync(target, { throwIfNoEntry: false });
-  if (stat === undefined) return 0;
-  if (!stat.isDirectory()) return stat.size;
-  return NodeFS.readdirSync(target).reduce(
-    (sum, entry) => sum + sizeOf(NodePath.join(target, entry)),
-    0,
-  );
-};
+const entriesOf = (folder: string) =>
+  Effect.promise(() => NodeFS.readdir(folder).catch(() => [] as Array<string>));
+
+const realInside = (root: string, target: string) =>
+  Effect.promise(async () => {
+    try {
+      const realRoot = await NodeFS.realpath(root);
+      const real = await NodeFS.realpath(target);
+      return real === realRoot || real.startsWith(`${realRoot}${NodePath.sep}`) ? real : null;
+    } catch {
+      return null;
+    }
+  });
+
+const sizeOf = (target: string): Effect.Effect<number> =>
+  Effect.flatMap(statOf(target), (stat) => {
+    if (stat === undefined) return Effect.succeed(0);
+    if (!stat.isDirectory()) return Effect.succeed(stat.size);
+    return entriesOf(target).pipe(
+      Effect.flatMap((entries) =>
+        Effect.forEach(entries, (entry) => sizeOf(NodePath.join(target, entry)), {
+          concurrency: FILE_BATCH,
+        }),
+      ),
+      Effect.map((sizes) => sizes.reduce((sum, size) => sum + size, 0)),
+    );
+  });
 
 const subfolders = (folder: string) =>
-  NodeFS.existsSync(folder)
-    ? NodeFS.readdirSync(folder, { withFileTypes: true })
-        .filter((entry) => entry.isDirectory())
-        .map((entry) => entry.name)
-    : [];
+  Effect.promise(() =>
+    NodeFS.readdir(folder, { withFileTypes: true })
+      .then((entries) => entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name))
+      .catch(() => [] as Array<string>),
+  );
 
 /** The attachment id a stored file belongs to, as upstream's attachment store names files. */
 const attachmentIdOf = (entry: string) => {
@@ -130,31 +148,64 @@ const attachmentIdOf = (entry: string) => {
   return dot <= 0 ? null : stored.slice(0, dot);
 };
 
+interface StoredFile {
+  readonly path: string;
+  readonly bytes: number;
+  /** The thread segment of a file no thread can reach and old enough to remove, else null. */
+  readonly orphanOf: string | null;
+}
+
 /**
- * An attachment file whose thread is gone or purged, old enough that no thread being made or
- * arriving can claim it: a regular file directly in the attachments folder, never a link.
+ * A regular file directly in the attachments folder, never a link; its thread's segment when
+ * that thread is gone or purged and the file is old enough that no thread being made or arriving
+ * can claim it.
  */
-const orphan = (
+const storedFile = (
   directory: string,
   entry: string,
   reachable: ReadonlySet<string>,
   now: number,
-): { readonly path: string; readonly bytes: number; readonly segment: string } | null => {
-  const id = attachmentIdOf(entry);
-  const segment = id === null ? null : parseThreadSegmentFromAttachmentId(id);
-  if (segment === null || segment === PENDING_ATTACHMENT_THREAD_SEGMENT) return null;
-  if (reachable.has(segment)) return null;
-  const path = NodePath.join(directory, entry);
-  const stat = NodeFS.lstatSync(path, { throwIfNoEntry: false });
-  if (stat === undefined || !stat.isFile()) return null;
-  if (now - stat.mtimeMs < Duration.toMillis(ORPHAN_AGE)) return null;
-  return { path, bytes: stat.size, segment };
+) =>
+  Effect.map(statOf(NodePath.join(directory, entry)), (stat): StoredFile | null => {
+    if (stat === undefined || !stat.isFile()) return null;
+    const id = attachmentIdOf(entry);
+    const segment = id === null ? null : parseThreadSegmentFromAttachmentId(id);
+    const orphanOf =
+      segment === null ||
+      segment === PENDING_ATTACHMENT_THREAD_SEGMENT ||
+      reachable.has(segment) ||
+      now - stat.mtimeMs < Duration.toMillis(ORPHAN_AGE)
+        ? null
+        : segment;
+    return { path: NodePath.join(directory, entry), bytes: stat.size, orphanOf };
+  });
+
+const storedFiles = (
+  directory: string,
+  entries: ReadonlyArray<string>,
+  reachable: ReadonlySet<string>,
+  now: number,
+) =>
+  Effect.forEach(entries, (entry) => storedFile(directory, entry, reachable, now), {
+    concurrency: FILE_BATCH,
+  }).pipe(Effect.map((files) => files.filter((file) => file !== null)));
+
+const messageOf = (cause: Cause.Cause<unknown>) => {
+  const parts: Array<string> = [];
+  let error: unknown = Cause.squash(cause);
+  while (error instanceof Error && parts.length < 4) {
+    if (error.message !== "") parts.push(error.message);
+    error = error.cause;
+  }
+  return parts.length === 0 ? String(Cause.squash(cause)) : parts.join(": ");
 };
 
 export const make = Effect.fn("StorageMaintenance.make")(function* (folders: Folders) {
   const sql = yield* SqlClient.SqlClient;
   const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
-  let threadCursor = "";
+  const placeholder = ProjectionMaintenance.DELETED_THREAD_TITLE;
+  /** Threads an automatic pass leaves until `retryAt`, kept in memory, so a restart tries each once. */
+  const waiting = new Map<string, { readonly times: number; readonly retryAt: number }>();
   let fileCursor = "";
 
   const pragma = (name: string) =>
@@ -162,21 +213,96 @@ export const make = Effect.fn("StorageMaintenance.make")(function* (folders: Fol
       .unsafe<Record<string, number>>(`PRAGMA ${name}`)
       .pipe(Effect.map((rows) => Number(Object.values(rows[0] ?? {})[0] ?? 0)));
 
-  const deletedWithContent = (after: string, limit: number) =>
-    sql<{ readonly thread_id: string }>`
-      SELECT thread_id FROM orchestration_v2_projection_threads
-      WHERE deleted_at IS NOT NULL
-        AND title <> ${ProjectionMaintenance.DELETED_THREAD_TITLE}
-        AND thread_id > ${after}
-      ORDER BY thread_id
-      LIMIT ${limit}
-    `.pipe(NodeSqliteClient.readOnly);
+  const eventsOfThread = sql`
+    SELECT 1 FROM orchestration_events
+      INDEXED BY idx_orchestration_events_agent_stream_sequence
+    WHERE application_event_version = 2
+      AND aggregate_kind = 'thread'
+      AND stream_id = thread.thread_id
+  `;
+
+  /** Deleted threads with something their purge removes, by upstream's sweep in `purgeableThreads`. */
+  const leftovers = sql<{ readonly thread_id: string }>`
+    SELECT thread.thread_id FROM orchestration_v2_projection_threads AS thread
+    WHERE thread.deleted_at IS NOT NULL AND ${sql.or([
+      sql`thread.title <> ${placeholder}`,
+      sql`EXISTS (${eventsOfThread}
+        AND event_type IN ('thread.created', 'thread.deleted')
+        AND json_extract(payload_json, '$.title') IS NOT ${placeholder})`,
+      sql`json_type(thread.payload_json, '$.guestShare') IS NOT NULL`,
+      sql`EXISTS (${eventsOfThread}
+        AND event_type NOT IN ('thread.created', 'thread.deleted')
+        AND NOT (event_type = 'run.updated' AND json_extract(payload_json, '$.status') = 'running'))`,
+      sql`EXISTS (
+        SELECT 1 FROM orchestration_v2_effect_outbox AS effect
+        WHERE effect.thread_id = thread.thread_id
+          AND effect.effect_type <> 'thread-content.purge'
+          AND (
+            effect.status IN ('succeeded', 'cancelled')
+            OR (effect.status = 'failed' AND effect.last_error IS NOT NULL)
+          )
+      )`,
+      ...ProjectionMaintenance.DELETED_THREAD_CONTENT_TABLES.map(
+        (table) => sql`EXISTS (SELECT 1 FROM ${sql(table)} WHERE thread_id = thread.thread_id)`,
+      ),
+    ])}
+    ORDER BY thread.thread_id
+  `.pipe(
+    NodeSqliteClient.readOnly,
+    Effect.map((rows) => rows.map((row) => row.thread_id)),
+  );
+
+  /**
+   * Which of `threadIds` the purge keeps, by upstream's checks in `purgeableThreads`: shown by a
+   * live thread through a run fork or a pending merge-back, read by pending work, or a task whose
+   * parent is alive.
+   */
+  const held = (threadIds: ReadonlyArray<string>) =>
+    threadIds.length === 0
+      ? Effect.succeed(new Set<string>())
+      : sql<{ readonly thread_id: string }>`
+          WITH RECURSIVE shown(thread_id) AS (
+            SELECT thread_id FROM orchestration_v2_projection_threads WHERE deleted_at IS NULL
+            UNION
+            SELECT transfer.source_thread_id
+            FROM orchestration_v2_projection_context_transfers AS transfer
+            JOIN orchestration_v2_projection_threads AS target
+              ON target.thread_id = transfer.target_thread_id
+            WHERE transfer.type = 'merge_back' AND transfer.status = 'pending'
+              AND target.deleted_at IS NULL
+            UNION
+            SELECT json_extract(fork.payload_json, '$.forkedFrom.threadId')
+            FROM shown
+            JOIN orchestration_v2_projection_threads AS fork ON fork.thread_id = shown.thread_id
+            WHERE json_extract(fork.payload_json, '$.forkedFrom.type') = 'run'
+          )
+          SELECT thread.thread_id FROM orchestration_v2_projection_threads AS thread
+          WHERE thread.thread_id IN ${sql.in(threadIds)} AND (
+            thread.thread_id IN (SELECT thread_id FROM shown WHERE thread_id IS NOT NULL)
+            OR EXISTS (
+              SELECT 1 FROM orchestration_v2_effect_outbox AS effect
+              WHERE effect.thread_id = thread.thread_id
+                AND effect.status IN ('pending', 'running')
+                AND effect.effect_type NOT IN ('thread-content.purge', 'thread-title.generate')
+            )
+            OR EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_subagents AS task
+              JOIN orchestration_v2_projection_threads AS parent ON parent.thread_id = task.thread_id
+              WHERE task.child_thread_id = thread.thread_id
+                AND task.status IN ('idle', 'pending', 'running', 'waiting')
+                AND parent.deleted_at IS NULL
+            )
+          )
+        `.pipe(
+          NodeSqliteClient.readOnly,
+          Effect.map((rows) => new Set(rows.map((row) => row.thread_id))),
+        );
 
   /** The attachment segments of every thread that may still show its files. */
   const reachableSegments = sql<{ readonly thread_id: string; readonly gone: number }>`
     SELECT thread.thread_id,
       thread.deleted_at IS NOT NULL
-        AND thread.title = ${ProjectionMaintenance.DELETED_THREAD_TITLE}
+        AND thread.title = ${placeholder}
         AND NOT EXISTS (
           SELECT 1 FROM orchestration_v2_projection_messages AS message
           WHERE message.thread_id = thread.thread_id
@@ -194,61 +320,67 @@ export const make = Effect.fn("StorageMaintenance.make")(function* (folders: Fol
     }),
   );
 
-  const attachmentsFolder = () => realInside(folders.root, folders.attachmentsDir);
+  const attachmentsFolder = realInside(folders.root, folders.attachmentsDir);
+
+  /** Bytes by kind, one table or index at a time, so no read holds the database for long. */
+  const usedBytes = Effect.gen(function* () {
+    const objects = yield* sql<{ readonly name: string; readonly table_name: string | null }>`
+      SELECT name, tbl_name AS table_name FROM sqlite_schema
+      WHERE type IN ('table', 'index') AND rootpage > 0
+    `.pipe(NodeSqliteClient.readOnly);
+    const categories = { conversation: 0, eventHistory: 0, searchIndex: 0, bookkeeping: 0 };
+    for (const object of objects) {
+      const [row] = yield* sql<{ readonly bytes: number | null }>`
+        SELECT SUM(pgsize) AS bytes FROM dbstat WHERE name = ${object.name} AND aggregate = TRUE
+      `.pipe(NodeSqliteClient.readOnly);
+      categories[categoryOf(object.table_name ?? object.name)] += row?.bytes ?? 0;
+      yield* Effect.yieldNow;
+    }
+    return categories;
+  });
 
   const report = Effect.gen(function* () {
     const pageSize = yield* pragma("page_size");
     const pages = yield* pragma("page_count");
     const free = yield* pragma("freelist_count");
-    const tables = yield* sql<{ readonly name: string; readonly table_name: string | null }>`
-      SELECT name, tbl_name AS table_name FROM sqlite_schema WHERE type IN ('table', 'index')
-    `.pipe(NodeSqliteClient.readOnly);
-    const tableOf = new Map(tables.map((row) => [row.name, row.table_name ?? row.name]));
-    const used = yield* sql<{ readonly name: string; readonly bytes: number }>`
-      SELECT name, SUM(pgsize) AS bytes FROM dbstat GROUP BY name
-    `.pipe(NodeSqliteClient.readOnly);
-    const categories = { conversation: 0, eventHistory: 0, searchIndex: 0, bookkeeping: 0 };
-    for (const row of used) categories[categoryOf(tableOf.get(row.name) ?? row.name)] += row.bytes;
+    const categories = yield* usedBytes;
 
     const now = yield* Clock.currentTimeMillis;
-    const directory = attachmentsFolder();
+    const directory = yield* attachmentsFolder;
     const reachable = yield* reachableSegments;
-    const attachments = { files: 0, bytes: 0 };
-    const orphaned = { files: 0, bytes: 0 };
-    if (directory !== null) {
-      for (const entry of NodeFS.readdirSync(directory)) {
-        const stat = NodeFS.lstatSync(NodePath.join(directory, entry), { throwIfNoEntry: false });
-        if (stat === undefined || !stat.isFile()) continue;
-        attachments.files += 1;
-        attachments.bytes += stat.size;
-        const found = orphan(directory, entry, reachable, now);
-        if (found === null) continue;
-        orphaned.files += 1;
-        orphaned.bytes += found.bytes;
-      }
-    }
-    const waiting = yield* deletedWithContent("", Number.MAX_SAFE_INTEGER);
+    const files =
+      directory === null
+        ? []
+        : yield* storedFiles(directory, yield* entriesOf(directory), reachable, now);
+    const orphaned = files.filter((file) => file.orphanOf !== null);
+    const deleted = yield* leftovers;
+    const kept = yield* held(deleted);
     const worktrees = NodePath.join(folders.root, "worktrees");
+    const repositories = yield* subfolders(worktrees);
+    const perRepository = yield* Effect.forEach(repositories, (repository) =>
+      subfolders(NodePath.join(worktrees, repository)),
+    );
     return {
       database: {
         bytes: pages * pageSize,
-        walBytes: sizeOf(`${folders.databasePath}-wal`),
+        walBytes: yield* sizeOf(`${folders.databasePath}-wal`),
         conversationBytes: categories.conversation,
         eventHistoryBytes: categories.eventHistory,
         searchIndexBytes: categories.searchIndex,
         bookkeepingBytes: categories.bookkeeping,
         freeBytes: free * pageSize,
       },
-      attachments,
-      handoffBytes: sizeOf(NodePath.join(folders.root, "handoff")),
-      worktrees: subfolders(worktrees).reduce(
-        (sum, repository) => sum + subfolders(NodePath.join(worktrees, repository)).length,
-        0,
-      ),
+      attachments: {
+        files: files.length,
+        bytes: files.reduce((sum, file) => sum + file.bytes, 0),
+      },
+      handoffBytes: yield* sizeOf(NodePath.join(folders.root, "handoff")),
+      worktrees: perRepository.reduce((sum, names) => sum + names.length, 0),
       cleanup: {
-        deletedThreadsWithContent: waiting.length,
-        orphanedFiles: orphaned.files,
-        orphanedBytes: orphaned.bytes,
+        threadsToPurge: deleted.length - kept.size,
+        threadsKept: kept.size,
+        orphanedFiles: orphaned.length,
+        orphanedBytes: orphaned.reduce((sum, file) => sum + file.bytes, 0),
         reclaimableBytes: free * pageSize,
       },
     } satisfies Report;
@@ -265,49 +397,119 @@ export const make = Effect.fn("StorageMaintenance.make")(function* (folders: Fol
     });
   });
 
-  const purge = (limits: Limits, before: () => Effect.Effect<boolean>) =>
+  const waitLonger = (threadId: string, now: number) => {
+    const times = (waiting.get(threadId)?.times ?? 0) + 1;
+    const wait = Math.min(
+      Duration.toMillis(RETRY_AFTER) * 2 ** (times - 1),
+      Duration.toMillis(RETRY_AT_MOST),
+    );
+    waiting.set(threadId, { times, retryAt: now + wait });
+  };
+
+  interface Pass {
+    readonly limits: Limits;
+    readonly deadline: number;
+    readonly backOff: boolean;
+    readonly failures: Array<string>;
+  }
+
+  const timeLeft = (pass: Pass) =>
+    Effect.map(Clock.currentTimeMillis, (now) => Duration.millis(Math.max(0, pass.deadline - now)));
+
+  const purge = (pass: Pass) =>
     Effect.gen(function* () {
-      const threads = yield* deletedWithContent(threadCursor, limits.threads);
+      const deleted = yield* leftovers;
+      const now = yield* Clock.currentTimeMillis;
+      for (const threadId of waiting.keys())
+        if (!deleted.includes(threadId)) waiting.delete(threadId);
+      const due = pass.backOff
+        ? deleted.filter((threadId) => (waiting.get(threadId)?.retryAt ?? 0) <= now)
+        : deleted;
+      const kept = yield* held(due);
+      for (const threadId of kept) waitLonger(threadId, now);
+      const purgeable = due.filter((threadId) => !kept.has(threadId));
+      const threads = purgeable.slice(0, pass.limits.threads);
       let purgedThreads = 0;
       let purgedRows = 0;
-      for (const { thread_id: threadId } of threads) {
-        if (!(yield* before())) return { purgedThreads, purgedRows, finished: false };
-        const rows = yield* maintenance.purgeDeletedThread(ThreadId.make(threadId));
-        threadCursor = threadId;
-        purgedRows += rows;
-        if (rows > 0) purgedThreads += 1;
+      let cut = false;
+      for (const threadId of threads) {
+        const left = yield* timeLeft(pass);
+        if (Duration.isZero(left)) {
+          cut = true;
+          break;
+        }
+        const exit = yield* maintenance
+          .purgeDeletedThread(ThreadId.make(threadId))
+          .pipe(Effect.timeoutOption(left), Effect.exit);
+        if (exit._tag === "Failure") {
+          if (Cause.hasInterrupts(exit.cause)) return yield* Effect.failCause(exit.cause);
+          pass.failures.push(`thread ${threadId}: ${messageOf(exit.cause)}`);
+          waitLonger(threadId, yield* Clock.currentTimeMillis);
+          continue;
+        }
+        if (Option.isNone(exit.value)) {
+          cut = true;
+          break;
+        }
+        waiting.delete(threadId);
+        purgedRows += exit.value.value;
+        if (exit.value.value > 0) purgedThreads += 1;
       }
-      const finished = threads.length < limits.threads;
-      if (finished) threadCursor = "";
-      return { purgedThreads, purgedRows, finished };
+      return {
+        purgedThreads,
+        purgedRows,
+        prunedEvents: 0,
+        finished: !cut && threads.length === purgeable.length,
+      };
     });
 
-  const removeOrphans = (limits: Limits, before: () => Effect.Effect<boolean>) =>
+  const prune = (pass: Pass) =>
     Effect.gen(function* () {
-      const directory = attachmentsFolder();
+      const pruned = yield* maintenance
+        .pruneEventStore(yield* dutyCycle)
+        .pipe(Effect.timeoutOption(yield* timeLeft(pass)));
+      return Option.match(pruned, {
+        onNone: () => ({ purgedThreads: 0, purgedRows: 0, prunedEvents: 0, finished: false }),
+        onSome: (done) => ({
+          purgedThreads: 0,
+          purgedRows: done.purgedRowCount,
+          prunedEvents: done.deletedEventCount,
+          finished: true,
+        }),
+      });
+    });
+
+  const removeOrphans = (pass: Pass) =>
+    Effect.gen(function* () {
+      const directory = yield* attachmentsFolder;
       if (directory === null) return { removedFiles: 0, removedBytes: 0, finished: true };
       const reachable = yield* reachableSegments;
       const now = yield* Clock.currentTimeMillis;
-      const entries = NodeFS.readdirSync(directory)
+      const entries = (yield* entriesOf(directory))
         .filter((entry) => entry > fileCursor)
         .toSorted()
-        .slice(0, limits.files);
-      let finished = entries.length < limits.files;
-      const found = [];
-      for (const entry of entries) {
-        if (!(yield* before())) {
+        .slice(0, pass.limits.files);
+      let finished = entries.length < pass.limits.files;
+      const found: Array<StoredFile> = [];
+      for (let start = 0; start < entries.length; start += FILE_BATCH) {
+        if (Duration.isZero(yield* timeLeft(pass))) {
           finished = false;
           break;
         }
-        fileCursor = entry;
-        const file = orphan(directory, entry, reachable, now);
-        if (file !== null) found.push(file);
+        const batch = entries.slice(start, start + FILE_BATCH);
+        const files = yield* storedFiles(directory, batch, reachable, now);
+        found.push(...files.filter((file) => file.orphanOf !== null));
+        fileCursor = batch.at(-1) ?? fileCursor;
       }
       if (finished) fileCursor = "";
       if (found.length === 0) return { removedFiles: 0, removedBytes: 0, finished };
       const stillReachable = yield* reachableSegments;
-      const removed = found.filter((file) => !stillReachable.has(file.segment));
-      for (const file of removed) NodeFS.rmSync(file.path, { force: true });
+      const removed = found.filter((file) => !stillReachable.has(file.orphanOf ?? ""));
+      yield* Effect.forEach(
+        removed,
+        (file) => Effect.promise(() => NodeFS.rm(file.path, { force: true })),
+        { concurrency: FILE_BATCH },
+      );
       return {
         removedFiles: removed.length,
         removedBytes: removed.reduce((sum, file) => sum + file.bytes, 0),
@@ -336,16 +538,16 @@ export const make = Effect.fn("StorageMaintenance.make")(function* (folders: Fol
     }),
   ).pipe(Effect.uninterruptible);
 
-  const reclaim = (limits: Limits, before: () => Effect.Effect<boolean>) =>
+  const reclaim = (pass: Pass) =>
     Effect.gen(function* () {
       if ((yield* pragma("auto_vacuum")) !== 2) return { reclaimedBytes: 0, finished: true };
       const pageSize = yield* pragma("page_size");
       const free = yield* pragma("freelist_count");
-      const limit = Math.min(free, limits.pages);
+      const limit = Math.min(free, pass.limits.pages);
       let reclaimed = 0;
       let emptied = limit === free;
       while (reclaimed < limit) {
-        if (!(yield* before())) {
+        if (Duration.isZero(yield* timeLeft(pass))) {
           emptied = false;
           break;
         }
@@ -362,7 +564,7 @@ export const make = Effect.fn("StorageMaintenance.make")(function* (folders: Fol
           break;
         }
       }
-      if (sizeOf(`${folders.databasePath}-wal`) > 0) {
+      if ((yield* sizeOf(`${folders.databasePath}-wal`)) > 0) {
         yield* truncateLog.pipe(
           Effect.catchCause((cause) =>
             Effect.logDebug("Could not empty the threads database's write-ahead log", cause),
@@ -372,33 +574,67 @@ export const make = Effect.fn("StorageMaintenance.make")(function* (folders: Fol
       return { reclaimedBytes: reclaimed * pageSize, finished: emptied };
     });
 
-  /** One pass, within `limits`; run again to take up what it left. */
-  const clean = (options: { readonly limits?: Limits; readonly pruneEventHistory: boolean }) =>
+  /** Runs one step of a pass; a failure is noted and leaves the other steps to run. */
+  const step = <A extends { readonly finished: boolean }, E>(
+    pass: Pass,
+    name: string,
+    effect: Effect.Effect<A, E>,
+    nothing: A,
+  ) =>
+    effect.pipe(
+      Effect.catchCause((cause) => {
+        if (Cause.hasInterrupts(cause)) return Effect.failCause(cause);
+        pass.failures.push(`${name}: ${messageOf(cause)}`);
+        return Effect.succeed(nothing);
+      }),
+    );
+
+  /**
+   * One pass, within `limits`; run again to take up what it left. An automatic pass (`backOff`)
+   * leaves a thread whose purge failed or that something still reads for a while; a person's
+   * tries every deleted thread.
+   */
+  const clean = (options: {
+    readonly limits?: Limits;
+    readonly pruneEventHistory: boolean;
+    readonly backOff?: boolean;
+  }) =>
     Effect.gen(function* () {
       const limits = options.limits ?? PASS_LIMITS;
       const started = yield* Clock.currentTimeMillis;
-      const deadline = started + Duration.toMillis(limits.time);
-      const before = () => Effect.map(Clock.currentTimeMillis, (now) => now < deadline);
-      let prunedEvents = 0;
-      let purged = { purgedThreads: 0, purgedRows: 0, finished: true };
-      if (options.pruneEventHistory) {
-        const pruned = yield* maintenance.pruneEventStore(yield* dutyCycle);
-        prunedEvents = pruned.deletedEventCount;
-        purged = { purgedThreads: 0, purgedRows: pruned.purgedRowCount, finished: true };
-      } else {
-        purged = yield* purge(limits, before);
+      const pass: Pass = {
+        limits,
+        deadline: started + Duration.toMillis(limits.time),
+        backOff: options.backOff ?? true,
+        failures: [],
+      };
+      const unpurged = { purgedThreads: 0, purgedRows: 0, prunedEvents: 0, finished: false };
+      const purged = options.pruneEventHistory
+        ? yield* step(pass, "event history", prune(pass), unpurged)
+        : yield* step(pass, "deleted threads", purge(pass), unpurged);
+      const removed = yield* step(pass, "attachment files", removeOrphans(pass), {
+        removedFiles: 0,
+        removedBytes: 0,
+        finished: false,
+      });
+      const reclaimed = yield* step(pass, "free pages", reclaim(pass), {
+        reclaimedBytes: 0,
+        finished: false,
+      });
+      if (pass.failures.length > 0) {
+        yield* Effect.logWarning(`Storage cleanup could not finish: ${pass.failures.join("; ")}`);
       }
-      const removed = yield* removeOrphans(limits, before);
-      const reclaimed = yield* reclaim(limits, before);
       return {
         purgedThreads: purged.purgedThreads,
         purgedRows: purged.purgedRows,
-        prunedEvents,
+        prunedEvents: purged.prunedEvents,
         removedFiles: removed.removedFiles,
         removedBytes: removed.removedBytes,
         reclaimedBytes: reclaimed.reclaimedBytes,
         milliseconds: (yield* Clock.currentTimeMillis) - started,
-        finished: purged.finished && removed.finished && reclaimed.finished,
+        finished:
+          pass.failures.length === 0 && purged.finished && removed.finished && reclaimed.finished,
+        failures: pass.failures,
       } satisfies Cleaned;
     });
 
