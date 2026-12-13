@@ -160,8 +160,13 @@ Rules:
   version fails to load, the last good version stays active and the error is
   shown. A watcher's event only makes the host look: it reloads when the
   extension's own files (outside `node_modules` and dot-folders) differ in
-  path, size, time or inode from what it last loaded, since macOS reports
-  writes made shortly before a watcher started.
+  path, size, time or inode from what it last tried to load, since macOS
+  reports writes made shortly before a watcher started. A reading in which a
+  file changed in the millisecond it began or later equals no other, so the
+  next event reloads. On macOS a change can still be lost when another watcher
+  in the kernel starts or stops at that instant, because the platform keeps one
+  event stream per event loop and recreates it. The host's watcher is to get
+  its own worker thread there (see Open decisions).
 - One load queue for the whole host, so two loads never interleave.
 - The user's extension folder, and each space's, is a Git repository. Edits
   are live as soon as they are saved; they become a change when they are
@@ -4403,6 +4408,16 @@ that works is built first. Each is his to overturn:
   `vp run check` and CI run them when the port, a dependency or the test setup
   changed since the base. Each patch of ours that only they proved has a test
   of our own that runs every time.
+
+Decided on 2026-12-13, not yet built:
+
+- **On macOS the extension host's watcher runs on a worker thread of its
+  own.** macOS keeps one event stream per event loop and recreates it when
+  any watcher in the kernel starts or stops, and a change made at that
+  instant is lost, so an extension edited then does not reload. The worker is
+  a watch backend in `apps/cli` beside `recursive-watch.ts`, started off the
+  path to ready, and the host's existing rescan covers the moment it starts.
+  Until it is built, that loss is a known limit.
 
 Waiting on the user, about moving threads (each answered for now as
 recommended):
