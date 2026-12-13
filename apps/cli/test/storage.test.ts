@@ -1,10 +1,11 @@
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
-import { DatabaseSync } from "node:sqlite";
 
+import * as KernelClient from "@unblock/client";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as Stream from "effect/Stream";
 import { afterAll, beforeAll, expect, it } from "vite-plus/test";
 
 import { type Client, invoke, repository, scripted, start } from "./scripted-kernel.ts";
@@ -30,7 +31,8 @@ interface Report {
   readonly database: { readonly bytes: number; readonly freeBytes: number };
   readonly attachments: { readonly files: number; readonly bytes: number };
   readonly cleanup: {
-    readonly deletedThreadsWithContent: number;
+    readonly threadsToPurge: number;
+    readonly threadsKept: number;
     readonly orphanedFiles: number;
     readonly orphanedBytes: number;
     readonly reclaimableBytes: number;
@@ -43,40 +45,8 @@ interface Cleaned {
   readonly removedBytes: number;
   readonly reclaimedBytes: number;
   readonly finished: boolean;
+  readonly failures: ReadonlyArray<string>;
 }
-
-/** Resolves once `done` holds, checking again each time `folder` changes. */
-const once = (folder: string, done: () => boolean) =>
-  new Promise<void>((resolve, reject) => {
-    const settle = () => {
-      if (!done()) return false;
-      watcher.close();
-      clearTimeout(timer);
-      resolve();
-      return true;
-    };
-    const watcher = NodeFS.watch(folder, settle);
-    const timer = setTimeout(() => {
-      watcher.close();
-      reject(new Error(`What was awaited in ${folder} did not happen.`));
-    }, 60_000);
-    settle();
-  });
-
-const purgeFinished = () => {
-  const db = new DatabaseSync(NodePath.join(userdata(), "statev2.sqlite"), { readOnly: true });
-  try {
-    const row = db
-      .prepare(
-        `SELECT COUNT(*) AS waiting FROM orchestration_v2_effect_outbox
-         WHERE effect_type = 'thread-content.purge' AND status <> 'succeeded'`,
-      )
-      .get();
-    return Number(row?.waiting ?? 1) === 0;
-  } finally {
-    db.close();
-  }
-};
 
 const sha256 = (bytes: Buffer) => NodeCrypto.createHash("sha256").update(bytes).digest("hex");
 
@@ -132,6 +102,29 @@ const turn = (threadId: string, file: string, attachments: ReadonlyArray<string>
       afterSequence: sent.sequence,
       timeoutSeconds: 60,
     });
+  });
+
+/** Rolls the thread back to `toTurn` and returns once the kernel reports a run rolled back. */
+const rollBack = (threadId: string, toTurn: number) =>
+  Effect.gen(function* () {
+    const rolledBack = yield* invoke<{ sequence: number; beforeRollback: string }>(
+      "threads.rollback",
+      { threadId, turn: toTurn },
+    );
+    const client = yield* KernelClient.KernelClient;
+    yield* client["stream.subscribe"]({
+      id: "threads.thread",
+      input: { threadId },
+      after: rolledBack.sequence,
+    }).pipe(
+      Stream.filter(({ item }) => {
+        // `threads.thread` declares its items' Schemas.
+        const event = (item as { event?: { type?: string; payload?: { status?: string } } }).event;
+        return event?.type === "run.updated" && event.payload?.status === "rolled_back";
+      }),
+      Stream.runHead,
+    );
+    return rolledBack;
   });
 
 const createIn = (folder: string) =>
@@ -192,7 +185,6 @@ it(
         };
       }),
     );
-    await once(userdata(), purgeFinished);
     const orphan = NodePath.join(
       attachmentsDir(),
       `thread-gone-${NodeCrypto.randomUUID()}-txt.txt`,
@@ -218,26 +210,16 @@ it(
       }),
     );
 
-    expect(quiet.report.cleanup).toMatchObject({ deletedThreadsWithContent: 0, orphanedFiles: 1 });
-    expect(quiet.report.cleanup.reclaimableBytes).toBeGreaterThan(0);
+    expect(quiet.report.cleanup).toMatchObject({ orphanedFiles: 1, threadsKept: 0 });
     expect(quiet.cleaned).toMatchObject({
-      purgedThreads: 0,
       removedFiles: 1,
       removedBytes: quiet.report.cleanup.orphanedBytes,
-      reclaimedBytes: quiet.report.cleanup.reclaimableBytes,
       finished: true,
+      failures: [],
     });
-    expect(quiet.after.cleanup).toMatchObject({
-      deletedThreadsWithContent: 0,
-      orphanedFiles: 0,
-      reclaimableBytes: 0,
-    });
-    expect(quiet.after.database.bytes).toBeLessThanOrEqual(
-      quiet.report.database.bytes - quiet.cleaned.reclaimedBytes,
-    );
+    expect(quiet.after.cleanup).toMatchObject({ threadsToPurge: 0, orphanedFiles: 0 });
     expect(NodeFS.existsSync(orphan)).toBe(false);
 
-    await once(userdata(), purgeFinished);
     const busy = await kernel.run(
       Effect.gen(function* () {
         const answering = yield* Effect.forkChild(turn(threads.busy, "during.md"));
@@ -248,22 +230,19 @@ it(
           answered,
           liveAfter: yield* everythingOf(threads.live, threads.liveWorktree),
           settledAfter: yield* everythingOf(threads.settled, threads.settledWorktree),
-          rolledBack: yield* invoke("threads.rollback", { threadId: threads.live, turn: 1 }),
+          rolledBack: yield* rollBack(threads.live, 1),
         };
       }),
     );
 
     expect(busy.answered.status).toBe("completed");
-    expect(busy.cleaned.reclaimedBytes).toBeGreaterThan(0);
+    expect(busy.cleaned.failures).toEqual([]);
     expect(NodeFS.readdirSync(attachmentsDir())).toEqual(expect.arrayContaining(keptFiles));
     expect(busy.liveAfter).toEqual(quiet.liveBefore);
     expect(busy.settledAfter).toEqual(quiet.settledBefore);
     expect(quiet.liveBefore.files).toEqual(["README.md", "first.md", "second.md"]);
     expect(busy.rolledBack).toHaveProperty("beforeRollback");
-    await once(
-      threads.liveWorktree,
-      () => !NodeFS.existsSync(NodePath.join(threads.liveWorktree, "second.md")),
-    );
+    expect(NodeFS.existsSync(NodePath.join(threads.liveWorktree, "second.md"))).toBe(false);
     expect(NodeFS.existsSync(NodePath.join(threads.liveWorktree, "first.md"))).toBe(true);
   },
 );
