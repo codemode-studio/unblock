@@ -2582,7 +2582,7 @@ describe("pull requests on threads", () => {
     expect([...first.log, ...second.log].some((line) => line.includes(PERSONAL))).toBe(false);
   });
 
-  it("wakes a watching thread for a comment and a review after a review thread longer than the host's first page, reading that thread's rest again only when it grows", async () => {
+  it("wakes a watching thread for a comment and a review after a review thread longer than the host's first page, reading the pull request once for the watch's start and that thread's rest again only when it grows", async () => {
     const kernel = await startKernel("pull-watch-long");
     const repository = github.repository("donnes-personal", "vorea-watched");
     const work = await checkout(kernel, "donnes-personal", "vorea-watched");
@@ -2605,7 +2605,7 @@ describe("pull requests on threads", () => {
       author: "donnes-work",
       threads: [long],
     });
-    const read = `Read watched pull request #${pull.number} of donnes-personal/vorea-watched fresh`;
+    const read = `Read watched pull request #${pull.number} of donnes-personal/vorea-watched`;
     const pages = (from: number) =>
       github.requests.slice(from).filter((each) => each.operations.includes("ReviewThreadComments"))
         .length;
@@ -2614,12 +2614,16 @@ describe("pull requests on threads", () => {
         const threadId = yield* createThread(work);
         const agent = { who: "agent", thread: threadId, level: "auto" } as const;
         let from = kernel.log.length;
+        const watching = github.requests.length;
         yield* invoke("threads.watchPullRequest", { pullRequest: String(pull.number) }, agent);
         yield* Effect.promise(() => kernel.logged(read, from));
+        const baselineReads = github.requests
+          .slice(watching)
+          .filter((each) => each.operations.includes("ReviewThreads")).length;
         const quiet = github.requests.length;
         from = kernel.log.length;
         yield* invoke("source-control.refresh", { folder: work, number: pull.number });
-        yield* Effect.promise(() => kernel.logged(read, from));
+        yield* Effect.promise(() => kernel.logged(`${read} fresh`, from));
         const pagesUnchanged = pages(quiet);
         const now = new Date().toISOString();
         long.comments = [
@@ -2641,14 +2645,48 @@ describe("pull requests on threads", () => {
           text: string;
         };
         yield* invoke("scripted.complete", { turn: turn.turn });
-        return { pagesUnchanged, pagesGrown: pages(grown), text: turn.text };
+        return { baselineReads, pagesUnchanged, pagesGrown: pages(grown), text: turn.text };
       }),
     );
     await stopKernel(kernel.home);
+    expect(result.baselineReads).toBe(1);
     expect(result.pagesUnchanged).toBe(0);
     expect(result.pagesGrown).toBe(1);
     expect(result.text).toContain("- A new comment by @donnes-work.");
     expect(result.text).toContain("- A review requesting changes by @bot-box[bot].");
+  });
+
+  it("refuses an automation's refresh once the account has read its share for the minute, and still refreshes for a person", async () => {
+    const kernel = await startKernel("refresh-budget");
+    const repository = github.repository("donnes-personal", "configs-refreshed");
+    const pull = github.pull(repository, {
+      title: "Pin tools",
+      head: "pin",
+      author: "donnes-work",
+    });
+    const work = await checkout(kernel, "donnes-personal", "configs-refreshed");
+    const target = { folder: work, number: pull.number };
+    const result = await kernel.run(
+      Effect.gen(function* () {
+        const automation = { who: "automation", level: "auto" } as const;
+        const refreshed: Array<string> = [];
+        for (let each = 0; each <= 20; each++) {
+          refreshed.push(
+            yield* invoke("source-control.refresh", target, automation).pipe(
+              Effect.as("refreshed"),
+              Effect.catch((error) => Effect.succeed(error.message)),
+            ),
+          );
+        }
+        return {
+          refreshed,
+          byPerson: yield* invoke("source-control.refresh", target),
+        };
+      }),
+    );
+    await stopKernel(kernel.home);
+    expect(result.refreshed.at(-1)).toContain("has read its share of pull requests for now");
+    expect(result.byPerson).toEqual({});
   });
 
   it("refuses a thread's twenty-first pull request before reading it", async () => {

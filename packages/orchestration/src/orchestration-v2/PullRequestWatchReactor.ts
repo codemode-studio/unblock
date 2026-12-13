@@ -4,11 +4,11 @@
 // message. Reads go through the host's PullRequestHost, which reads each pull request once for every
 // thread that watches it, on its own cadence and budget. Nothing runs while no thread watches: one
 // read of the projections at start restores the watches that exist, and the sweep, a minute apart,
-// stops once none is left. A new watch is read at once, as upstream reads it for its baseline, and so
-// is a pull request someone acted on here. A merge made as the account the host reads with ends a
-// watch without waking its thread, as that account's own comments never wake it, whichever read
-// sees it first. There are no fingerprints, wakes combined across pull requests, or merge-command
-// detection in shells.
+// stops once none is left. A new watch is read at once, as upstream reads it for its baseline, from
+// what the watch command just read when that is still good, and a pull request someone acted on
+// here is read again. A merge made as the account the host reads with ends a watch without waking
+// its thread, as that account's own comments never wake it, whichever read sees it first. There are
+// no fingerprints, wakes combined across pull requests, or merge-command detection in shells.
 
 import {
   CommandId,
@@ -272,8 +272,8 @@ export const make = Effect.gen(function* () {
       }),
     );
 
-  const readNow = (pullRequest: string) =>
-    pass(pullRequest, true).pipe(
+  const readNow = (pullRequest: string, fresh: boolean) =>
+    pass(pullRequest, fresh).pipe(
       Effect.catchCauseIf(
         (cause) => !Cause.hasInterruptsOnly(cause),
         (cause) => Effect.logDebug("pull request watch read failed", Cause.pretty(cause)),
@@ -327,16 +327,16 @@ export const make = Effect.gen(function* () {
       yield* forkParked(
         Stream.runForEach(orchestrator.streamDomainEvents, (event) => {
           if (event.type !== "thread.pull-request-synced") return Effect.void;
-          const fresh = visibleThreadPullRequests(event.payload.pullRequests ?? []).flatMap(
+          const unread = visibleThreadPullRequests(event.payload.pullRequests ?? []).flatMap(
             (link) =>
               link.watch === undefined || read.has(seen(event.threadId, link, link.watch))
                 ? []
                 : [threadPullRequestKeyOf(link)],
           );
-          if (fresh.length === 0) return Effect.void;
+          if (unread.length === 0) return Effect.void;
           return ensure.pipe(
             Effect.andThen(
-              Effect.forEach(new Set(fresh), (each) => readNow(each), { discard: true }),
+              Effect.forEach(new Set(unread), (each) => readNow(each, false), { discard: true }),
             ),
           );
         }),
@@ -347,7 +347,7 @@ export const make = Effect.gen(function* () {
             Deferred.await(restored),
             Effect.suspend(() =>
               running
-                ? readNow(threadPullRequestKeyOf(normalizeThreadPullRequestKey(change)))
+                ? readNow(threadPullRequestKeyOf(normalizeThreadPullRequestKey(change)), true)
                 : Effect.void,
             ),
           ),

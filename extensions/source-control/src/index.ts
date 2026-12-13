@@ -1677,6 +1677,11 @@ export default Extension.make({
     yield* Command.handle(Refresh, ({ folder, number }, caller) =>
       Effect.gen(function* () {
         const repository = yield* repositoryAt(folder, caller);
+        if (ownsWork(caller) && !(yield* reads.spend(accountOf(repository)))) {
+          return yield* new Command.Failure({
+            reason: `${repository.account.login} has read its share of pull requests for now. Refresh it again in a minute.`,
+          });
+        }
         yield* follower.refresh(followKey(repository, number));
         yield* PubSub.publish(changes, {
           host: repository.host,

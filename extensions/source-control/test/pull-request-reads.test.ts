@@ -173,6 +173,39 @@ describe("reading threads' pull requests", () => {
     expect(asked.distinct).toBe(100);
   });
 
+  it("counts reads asked for fresh in the account's budget, so reads on the cadence wait once they spent it", async () => {
+    const asked = await run(
+      Effect.gen(function* () {
+        const pulls = yield* host(open);
+        for (let read = 0; read < PullRequestReads.READS_PER_MINUTE; read++) {
+          yield* pulls.read(read + 1, { fresh: true });
+        }
+        const spent = pulls.asked.length;
+        const onCadence = yield* pulls.read(100);
+        const afterCadence = pulls.asked.length;
+        yield* pulls.read(101, { fresh: true });
+        const afterFresh = pulls.asked.length;
+        yield* TestClock.adjust("1 minute");
+        yield* pulls.read(100);
+        return {
+          spent,
+          onCadence: onCadence._tag,
+          afterCadence,
+          afterFresh,
+          nextMinute: pulls.asked.length,
+        };
+      }),
+    );
+
+    expect(asked).toEqual({
+      spent: PullRequestReads.READS_PER_MINUTE,
+      onCadence: "Failure",
+      afterCadence: PullRequestReads.READS_PER_MINUTE,
+      afterFresh: PullRequestReads.READS_PER_MINUTE + 1,
+      nextMinute: PullRequestReads.READS_PER_MINUTE + 2,
+    });
+  });
+
   it("gives a watch's reads and a thread's one budget and one pause per account", async () => {
     const asked = await run(
       Effect.gen(function* () {

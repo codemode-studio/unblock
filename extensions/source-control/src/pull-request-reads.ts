@@ -51,9 +51,10 @@ export type Accounts = ReturnType<typeof makeAccounts>;
  * most once however many threads link to it, again only when its cadence
  * says (`schedule.ts`) or a caller has reason to think it changed, and never
  * while a failed read backs off or its account is paused by a rate limit.
- * Reads on the cadence, unlike those a caller asks for fresh, stop once the
- * account has made `READS_PER_MINUTE` in the last minute, and an account's
- * pull requests are spread out so they all fit in that budget.
+ * Every read counts against the account's `READS_PER_MINUTE`; once those are
+ * spent, reads on the cadence stop while those a caller asks for fresh are
+ * still made, and an account's pull requests are spread out so they all fit
+ * in that budget.
  */
 export const make = <P extends Pulled>(accounts: Accounts = makeAccounts()) =>
   Effect.sync(() => {
@@ -152,7 +153,8 @@ export const make = <P extends Pulled>(accounts: Accounts = makeAccounts()) =>
         const now = yield* Clock.currentTimeMillis;
         const last = entries.get(key)?.pullRequest;
         const paused = pausedUntil.get(account) ?? 0;
-        if (paused > now || (!input.fresh && !spend(account, now))) {
+        const allowed = spend(account, now);
+        if (paused > now || (!allowed && !input.fresh)) {
           if (!entries.has(key)) {
             entries.set(key, { account, pullRequest: undefined, nextAt: now, failure: undefined });
           }

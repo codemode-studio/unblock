@@ -2039,7 +2039,9 @@ until the host's reset. Reads on the cadence stop at 20 a minute per account
 commands to keep the rest), and each pull request's next read is spaced by
 how many the account follows, so 500 unsettled threads are each read about
 every 25 minutes; `fresh` reads, which follow a run's end or an action here,
-skip that budget but not the rest. The orchestrator reaches it as `PullRequestHost`
+count against that budget and are still made once it is spent, and an
+automation's `source-control.refresh`, which would ask for them, is
+refused then. The orchestrator reaches it as `PullRequestHost`
 (`packages/orchestration/src/host/pull-request-host.ts`): `GitManager`'s
 `branchPullRequest` and the pull request service's summary are stand-ins
 over it, upstream's `ThreadPullRequestService` is ported and finds a thread's
@@ -2178,11 +2180,16 @@ command with `watching` where upstream has two tools.
 - **What it costs.** Nothing runs while no thread watches: as the kernel
   starts, one projection query restores the watches that exist, and the
   sweep, a minute apart, runs only while some watch is left. A new watch
-  is read at once (its baseline), and so is a pull request someone acted
-  on here (`acted`, `source-control.refresh`). Per watched pull request:
-  two host requests (its detail and its comments) per cadence step,
-  within the account's 20 reads a minute, and the last read kept in
-  memory until the kernel stops.
+  takes its baseline from the read the watch command just made, and a
+  pull request someone acted on here (`acted`, `source-control.refresh`)
+  is read again fresh. Every read, fresh ones too, counts against the
+  account's 20 reads a minute; once those are spent, reads on the cadence
+  wait, while a fresh read someone's action asked for is still made. An
+  automation's `source-control.refresh` is refused while the budget is
+  spent, so an automation cannot read past it; a person's refresh always
+  reads. Per watched pull request: two host requests (its detail and its
+  comments) per cadence step, and the last read kept in memory until the
+  kernel stops.
 - **Restart and end.** Watches live in the thread's projection, so they
   survive `un stop`. A watch ends when the pull request merges or closes,
   when it is unwatched or unlinked, when the thread is settled, moved or
