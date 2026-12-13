@@ -35,3 +35,5 @@ export const layer = (instances: ReadonlyArray<ProviderInstance>) =>
       subscribeChanges: PubSub.subscribe(changes),
     })),
   );
+
+export const layerEmpty = layer([]);

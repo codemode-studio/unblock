@@ -1001,7 +1001,7 @@ name: the header, the license, upstream links and package names in
   patch of ours is proven by a test of our own that runs every time.
 
 **Catching up is routine.** Every ported file and stand-in is pinned to one
-upstream commit, now `ecc3ba72`, so `port status` is one diff per package.
+upstream commit, now `fc9d1b57`, so `port status` is one diff per package.
 A catch-up fetches the clone, then moves one package at a time: first the
 unpatched files, then each patched file alone, reading upstream's diff and
 our patch side by side, since a patch that still applies can still collide
@@ -1391,8 +1391,8 @@ Upstream's own tests for the ported files run beside it.
   last thread that kept a shared worktree goes, or a removal after a delete
   failed. Only a caller without a thread,
   the person or `un mcp`, removes by path, at the command's `destructive`
-  level; a thread's agent never does. The worker process that empties a
-  removed worktree refuses any path that is not absolute and normalized or
+  level; a thread's agent never does. The worker process that removes a
+  worktree's folder refuses any path that is not absolute and normalized or
   whose `.git` is not a file. Upstream's
   budgeted size measurement is not ported.
 - `extensions/agent-claude` contributes Claude Code through the ported

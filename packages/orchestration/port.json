@@ -414,7 +414,8 @@
     {
       "upstream": "apps/server/src/orchestration-v2/AttachmentClaims.test.ts",
       "local": "src/orchestration-v2/AttachmentClaims.test.ts",
-      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
+      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0",
+      "patch": "Drops the legacy RTF sidecar case: it extracts text through the server CLI's __document-text worker, which this build's bin.ts stand-in does not serve."
     },
     {
       "upstream": "apps/server/src/orchestration-v2/AttachmentClaims.ts",
