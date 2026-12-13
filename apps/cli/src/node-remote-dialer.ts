@@ -81,9 +81,7 @@ export const layer = (key: KeyPair) =>
               Effect.catchTag("RpcClientError", () =>
                 Effect.fail(value.cut() ? new DialAnswerTooLarge({ url }) : new DialLost({ url })),
               ),
-              Effect.catchTag(["CredentialInvalid", "KernelStopping"], () =>
-                Effect.fail(new DialLost({ url })),
-              ),
+              Effect.catchTag("CredentialInvalid", () => Effect.fail(new DialLost({ url }))),
             ),
         };
       }),

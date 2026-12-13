@@ -296,10 +296,14 @@ const make = Effect.gen(function* () {
               orElse: () => Effect.fail(unknown("deadline")),
             }),
             Effect.mapError(
-              (error): CallOutcomeUnknown | AnswerTooLarge | CallFailed | CallRefused => {
+              (
+                error,
+              ): CallOutcomeUnknown | AnswerTooLarge | CallFailed | CallRefused | CallNotSent => {
                 switch (error._tag) {
                   case "DialLost":
                     return unknown("lost");
+                  case "KernelStopping":
+                    return notSent("stopping");
                   case "DialAnswerTooLarge":
                     return new AnswerTooLarge({ machine: link.name, command });
                   case "CommandFailed":

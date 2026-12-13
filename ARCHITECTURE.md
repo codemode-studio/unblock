@@ -3223,7 +3223,9 @@ later it carries delegation.
   "Nothing was sent" and why: unreachable, another machine at its
   addresses, expired, no longer linked there, busy, an input over 256 KiB,
   or a peer too old to know links. A refusal or failure there names the
-  machine and passes its message. Once written, a lost connection, 330
+  machine and passes its message. A request B answers with \`KernelStopping\`
+  (it stopped before it finished starting, so nothing ran) also says
+  "Nothing was sent". Once written, a lost connection, 330
   seconds without an answer (so `threads.wait`'s 300 fit) or an unlink in
   flight says the command may have run and to read there before repeating
   it; nothing is retried. An answer over 4 MiB is dropped. B refusing a link
