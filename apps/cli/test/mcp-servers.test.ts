@@ -160,6 +160,7 @@ const httpFake = async (name: string) => {
         ? NodeFS.rmSync(NodePath.join(folder, "mode"), { force: true })
         : NodeFS.writeFileSync(NodePath.join(folder, "mode"), mode),
     redirect: (url: string) => NodeFS.writeFileSync(NodePath.join(folder, "redirect"), url),
+    release: () => fetch(`http://127.0.0.1:${port}/release`, { method: "POST" }),
     log,
     requests: () => lines("requests").map((line) => JSON.parse(line) as Request),
     /** Resolves once the server logged `line`. */
@@ -841,7 +842,7 @@ describe("mcp servers", () => {
           yield* echo("warm");
           notes.mode("hang");
           const hung = yield* echo("never", { timeoutSeconds: 1 });
-          const afterHang = { started: notes.started(), exited: notes.exited() };
+          yield* Effect.promise(() => notes.exit(notes.started()[0] ?? -1));
           notes.mode("exit");
           const exited = yield* echo("gone");
           notes.mode("flood");
@@ -858,14 +859,13 @@ describe("mcp servers", () => {
             timeoutSeconds: 60,
           });
           yield* invoke("mcp-servers.remove", { name: "flaky" });
-          return { hung, afterHang, exited, flooded, again, big, waited: waited.status };
+          return { hung, exited, flooded, again, big, waited: waited.status };
         }),
       );
       const started = notes.started();
 
       expect({
         hung: result.hung,
-        hangEnded: result.afterHang.exited.includes(result.afterHang.started[0] ?? -1),
         exited: result.exited,
         flooded: result.flooded,
         again: result.again,
@@ -878,7 +878,6 @@ describe("mcp servers", () => {
           isError: true,
           text: expect.stringContaining("flaky did not answer within 1 seconds, so it was stopped"),
         },
-        hangEnded: true,
         exited: { isError: true, text: expect.stringContaining("flaky stopped answering") },
         flooded: { isError: true, text: expect.stringContaining("flaky sent a message over 1 MB") },
         again: { isError: false, text: JSON.stringify({ isError: false, text: "still here" }) },
@@ -1263,7 +1262,7 @@ describe("mcp servers", () => {
   );
 
   it(
-    "ends an HTTP session that hangs at the call's limit, one that floods at the size bound, reports a refused header, and the thread goes on",
+    "answers a hung HTTP call at its limit while the session's end is still held, ends one that floods at the size bound, reports a refused header, and the thread goes on",
     SLOW,
     async () => {
       const remote = await httpFake("http-failing");
@@ -1279,9 +1278,11 @@ describe("mcp servers", () => {
               ...extra,
             });
           yield* echo("warm");
-          remote.mode("hang");
+          remote.mode("hang hang-close");
           const hung = yield* echo("never", { timeoutSeconds: 1 });
           yield* Effect.promise(() => remote.logged("end session-1"));
+          yield* Effect.promise(() => remote.release());
+          const ends = remote.log().filter((line) => /^(end|released)/.test(line));
           remote.mode("flood");
           const flooded = yield* echo("flood");
           yield* Effect.promise(() => remote.logged("flood-closed"));
@@ -1295,7 +1296,7 @@ describe("mcp servers", () => {
             timeoutSeconds: 60,
           });
           yield* invoke("mcp-servers.remove", { name: "flaky-remote" });
-          return { hung, flooded, unauthorized, again, waited: waited.status };
+          return { hung, ends, flooded, unauthorized, again, waited: waited.status };
         }),
       );
 
@@ -1306,6 +1307,7 @@ describe("mcp servers", () => {
             "flaky-remote did not answer within 1 seconds, so it was stopped",
           ),
         },
+        ends: ["end session-1", "released 1"],
         flooded: {
           isError: true,
           text: expect.stringContaining("flaky-remote sent a message over 1 MB"),

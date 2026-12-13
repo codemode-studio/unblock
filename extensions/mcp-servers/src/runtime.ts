@@ -10,7 +10,9 @@ import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as FiberMap from "effect/FiberMap";
+import * as FiberSet from "effect/FiberSet";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Scope from "effect/Scope";
@@ -173,14 +175,30 @@ export const make = Effect.gen(function* () {
   const running = new Map<string, Running>();
   const starting = new Map<string, Deferred.Deferred<Running, Command.Failure>>();
   const timers = yield* FiberMap.make<string>();
+  const background = yield* FiberSet.make();
 
-  const stop = (key: string) =>
-    Effect.suspend(() => {
-      const entry = running.get(key);
-      if (entry === undefined) return Effect.void;
-      running.delete(key);
-      return Scope.close(entry.scope, Exit.void).pipe(Effect.andThen(FiberMap.remove(timers, key)));
-    });
+  const take = (key: string) => {
+    const entry = running.get(key);
+    if (entry === undefined) return Effect.void;
+    running.delete(key);
+    return Scope.close(entry.scope, Exit.void).pipe(Effect.andThen(FiberMap.remove(timers, key)));
+  };
+
+  const stop = (key: string) => Effect.suspend(() => take(key));
+
+  const abandon = (key: string) =>
+    Effect.suspend(() =>
+      Effect.asVoid(FiberSet.run(background, Effect.uninterruptible(take(key)))),
+    );
+
+  const detached = <A, E>(work: Effect.Effect<A, E>) =>
+    Effect.uninterruptibleMask((restore) =>
+      Effect.flatMap(FiberSet.run(background, work), (fiber) =>
+        restore(Fiber.join(fiber)).pipe(
+          Effect.onInterrupt(() => Effect.asVoid(FiberSet.run(background, Fiber.interrupt(fiber)))),
+        ),
+      ),
+    );
 
   const stopWhere = (matches: (entry: Running) => boolean) =>
     Effect.suspend(() =>
@@ -312,7 +330,7 @@ export const make = Effect.gen(function* () {
       entry.busy += 1;
       return yield* use(entry).pipe(
         Effect.catch((error) =>
-          (ends(error) ? stop(key) : Effect.void).pipe(
+          (ends(error) ? abandon(key) : Effect.void).pipe(
             Effect.andThen(Effect.fail(fail(scrub(why(spec.server, error), spec.secrets)))),
           ),
         ),
@@ -326,7 +344,7 @@ export const make = Effect.gen(function* () {
       );
     });
 
-  const tools = (spec: Spec) =>
+  const listTools = (spec: Spec) =>
     using(spec, (entry) =>
       entry.client.listTools({ limits: { maxItems: TOOLS_MOST } }).pipe(
         Effect.tap((listed) =>
@@ -340,7 +358,7 @@ export const make = Effect.gen(function* () {
   const call = (spec: Spec, name: string, args: Readonly<Record<string, unknown>>) =>
     Effect.gen(function* () {
       const known = (yield* acquire(spec)).tools.find((tool) => tool.name === name);
-      const tool = known ?? (yield* tools(spec)).find((each) => each.name === name);
+      const tool = known ?? (yield* listTools(spec)).find((each) => each.name === name);
       if (tool === undefined) {
         return yield* fail(
           `${spec.server} has no tool named ${name}. mcp-servers_tools lists its tools.`,
@@ -352,13 +370,11 @@ export const make = Effect.gen(function* () {
       );
     });
 
-  /** Stops a thread's process of a server that hung past its caller's limit. */
-  const hung = (server: string, threadId: string) => stop(keyOf(server, threadId));
-
   return {
-    tools,
-    call,
-    hung,
+    tools: (spec: Spec) => detached(listTools(spec)),
+    call: (spec: Spec, name: string, args: Readonly<Record<string, unknown>>) =>
+      detached(call(spec, name, args)),
+    hung: (server: string, threadId: string) => abandon(keyOf(server, threadId)),
     stopServer: (server: string) => stopWhere((entry) => entry.server === server),
     stopThread: (threadId: string) => stopWhere((entry) => entry.threadId === threadId),
     running: (server: string) => [...running.values()].filter((e) => e.server === server).length,
