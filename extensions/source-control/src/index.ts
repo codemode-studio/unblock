@@ -1413,63 +1413,64 @@ export default Extension.make({
           });
         }
         const { git, host } = yield* services;
-        const baseRef = yield* git.resolvePrimaryRemoteName(repository.root).pipe(
-          Effect.flatMap((remote) =>
-            git.resolveRemoteTrackingCommit({
-              cwd: repository.root,
-              refName: baseBranch,
-              fallbackRemoteName: remote,
-            }),
-          ),
-          Effect.map((resolved) => resolved.commitSha),
-          Effect.orElseSucceed(() => baseBranch),
-        );
-        const range = yield* git
-          .readRangeContext(repository.root, baseRef)
-          .pipe(Effect.mapError(explain));
-        if (range.commitSummary.trim() === "") {
-          return yield* new Command.Failure({
-            reason: `${headBranch} has no commits that ${baseBranch} lacks, so there is nothing to write about. Commit first, or name another base.`,
-          });
-        }
-        const readTemplate = repository.connection.sourceControl.readChangeRequestTemplate;
-        const template =
-          readTemplate === undefined
-            ? undefined
-            : Option.getOrUndefined(
-                yield* readTemplate({ cwd: repository.root, treeish: baseRef }),
-              );
-        const subjects = yield* host.git
-          .execute({
-            operation: "source-control.writePullRequest.subjects",
-            cwd: repository.root,
-            args: [...GitWriter.RECENT_SUBJECTS_ARGS],
-          })
-          .pipe(
-            Effect.map((result) => GitWriter.subjectsOf(result.stdout)),
-            Effect.orElseSucceed(() => []),
-          );
-        const written = yield* writer.implementation.pullRequest(
-          {
-            cwd: repository.root,
-            baseBranch,
-            headBranch,
-            commitSummary: GitWriter.limitContext(
-              range.commitSummary,
-              GitWriter.limits.commitSummary,
+        const read = Effect.gen(function* () {
+          const baseRef = yield* git.resolvePrimaryRemoteName(repository.root).pipe(
+            Effect.flatMap((remote) =>
+              git.resolveRemoteTrackingCommit({
+                cwd: repository.root,
+                refName: baseBranch,
+                fallbackRemoteName: remote,
+              }),
             ),
-            diffSummary: GitWriter.limitContext(range.diffSummary, GitWriter.limits.diffSummary),
-            diffPatch: GitWriter.limitContext(range.diffPatch, GitWriter.limits.diffPatch),
-            ...(template === undefined ? {} : { changeRequestTemplate: template }),
-          },
-          {
+            Effect.map((resolved) => resolved.commitSha),
+            Effect.orElseSucceed(() => baseBranch),
+          );
+          const range = yield* git
+            .readRangeContext(repository.root, baseRef)
+            .pipe(Effect.mapError(explain));
+          if (range.commitSummary.trim() === "") {
+            return yield* new Command.Failure({
+              reason: `${headBranch} has no commits that ${baseBranch} lacks, so there is nothing to write about. Commit first, or name another base.`,
+            });
+          }
+          const readTemplate = repository.connection.sourceControl.readChangeRequestTemplate;
+          const template =
+            readTemplate === undefined
+              ? undefined
+              : Option.getOrUndefined(
+                  yield* readTemplate({ cwd: repository.root, treeish: baseRef }),
+                );
+          const subjects = yield* host.git
+            .execute({
+              operation: "source-control.writePullRequest.subjects",
+              cwd: repository.root,
+              args: [...GitWriter.RECENT_SUBJECTS_ARGS],
+            })
+            .pipe(
+              Effect.map((result) => GitWriter.subjectsOf(result.stdout)),
+              Effect.orElseSucceed(() => []),
+            );
+          return {
+            input: {
+              baseBranch,
+              headBranch,
+              commitSummary: GitWriter.limitContext(
+                range.commitSummary,
+                GitWriter.limits.commitSummary,
+              ),
+              diffSummary: GitWriter.limitContext(range.diffSummary, GitWriter.limits.diffSummary),
+              diffPatch: GitWriter.limitContext(range.diffPatch, GitWriter.limits.diffPatch),
+              ...(template === undefined ? {} : { changeRequestTemplate: template }),
+            },
             conventions: yield* GitWriter.conventions(repository.root, subjects),
-            timeoutSeconds: timeoutSeconds ?? GitWriter.DEFAULT_TIMEOUT_SECONDS,
-          },
-        );
+          };
+        });
+        const written = yield* writer.implementation.pullRequest(read, {
+          timeoutSeconds: timeoutSeconds ?? GitWriter.DEFAULT_TIMEOUT_SECONDS,
+        });
         return {
-          title: written.title,
-          body: written.body,
+          title: GitWriter.cut(written.title, GitWriter.textLimits.pullRequestTitle),
+          body: GitWriter.cut(written.body, GitWriter.textLimits.pullRequestBody),
           baseBranch,
           headBranch,
           writtenBy: written.writtenBy,

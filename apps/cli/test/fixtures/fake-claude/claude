@@ -18,6 +18,7 @@ case "$1" in
     else
       cat > /dev/null
     fi
+    if [ -n "$state" ] && [ -p "$state/print-child-hold" ]; then (read _ < "$state/print-child-hold") & fi
     if [ -n "$state" ] && [ -p "$state/print-hold" ]; then read _ < "$state/print-hold"; fi
     if [ -n "$state" ] && [ -f "$state/print-fail" ]; then cat "$state/print-fail" >&2; exit 1; fi
     if [ -n "$state" ] && [ -f "$state/print-reply" ]; then

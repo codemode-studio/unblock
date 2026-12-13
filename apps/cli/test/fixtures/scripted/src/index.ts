@@ -22,6 +22,8 @@ import * as Exit from "effect/Exit";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
+import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as Scope from "effect/Scope";
 
 const Turn = Schema.Struct({ turn: Schema.Number });
@@ -132,11 +134,14 @@ export default Extension.make({
       readonly prompt: string;
       readonly answer: Deferred.Deferred<string, TextGenerationError>;
     }>();
+    const waiting = yield* SubscriptionRef.make(0);
     const writer = TextGenerationOperations.fromRunner("scripted", (request) =>
       Effect.gen(function* () {
         const answer = yield* Deferred.make<string, TextGenerationError>();
-        if (held) yield* Queue.offer(titles, { prompt: request.prompt, answer });
-        else yield* Deferred.succeed(answer, "Scripted title");
+        if (held) {
+          yield* Queue.offer(titles, { prompt: request.prompt, answer });
+          yield* SubscriptionRef.update(waiting, (count) => count + 1);
+        } else yield* Deferred.succeed(answer, "Scripted title");
         const title = yield* Deferred.await(answer);
         return yield* Schema.decodeUnknownEffect(request.outputSchema)({
           title,
@@ -163,6 +168,7 @@ export default Extension.make({
             ...(unavailable === undefined ? {} : { reason: unavailable }),
             supportedRuntimeModes: ["approval-required", "auto-accept-edits", "full-access"],
             textGeneration,
+            textFromCode: textGeneration,
             auth: {
               status: "authenticated",
               label: "Scripted account",
@@ -289,9 +295,19 @@ export default Extension.make({
             for (const pending of yield* Queue.clear(titles)) {
               yield* Deferred.succeed(pending.answer, "Scripted title");
             }
+            yield* SubscriptionRef.set(waiting, 0);
           }
           return {};
         }),
+    );
+    yield* Command.handle(
+      command("held-writes", Schema.Struct({ count: Schema.Number }), Schema.Struct({})),
+      ({ count }) =>
+        SubscriptionRef.changes(waiting).pipe(
+          Stream.filter((now) => now >= count),
+          Stream.runHead,
+          Effect.as({}),
+        ),
     );
     yield* Command.handle(
       command(
@@ -305,6 +321,7 @@ export default Extension.make({
       ({ title, failure }) =>
         Effect.gen(function* () {
           const pending = yield* Queue.take(titles);
+          yield* SubscriptionRef.update(waiting, (count) => count - 1);
           yield* failure === undefined
             ? Deferred.succeed(pending.answer, title ?? "Scripted title")
             : Deferred.fail(

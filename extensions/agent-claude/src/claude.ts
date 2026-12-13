@@ -159,6 +159,7 @@ export const descriptorFor = (probed: Probed): Provider.Descriptor => ({
   ...(probed.auth === undefined ? {} : { auth: probed.auth }),
   models: resolveClaudeModelsForVersion(BUNDLED_CLAUDE_MODEL_CATALOG, probed.version),
   textGeneration: true,
+  textFromCode: true,
   configPaths: [".claude/", ".mcp.json"],
   environment: ["CLAUDE_", "ANTHROPIC_", "MCP_CONNECTION_NONBLOCKING"],
 });

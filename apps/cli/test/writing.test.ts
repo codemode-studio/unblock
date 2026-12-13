@@ -1,6 +1,7 @@
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
+import * as NodeURL from "node:url";
 
 import * as KernelClient from "@unblock/client";
 import type { Caller } from "@unblock/contracts/caller";
@@ -22,6 +23,7 @@ import { makeFakeGitHub } from "./fake-github.ts";
 import { gitIn, invoke, invokeAs, scripted, start } from "./scripted-kernel.ts";
 
 const SLOW = { timeout: 120_000 };
+const SECOND_WRITER = NodeURL.fileURLToPath(new URL("./fixtures/second-writer", import.meta.url));
 const TOKEN = "gho_writingTestTokenThatMustNeverLeak01";
 const CLAUDE = "claudeAgent";
 
@@ -49,6 +51,21 @@ const activeAll = (ids: ReadonlyArray<string>) =>
     );
   });
 
+const gone = (id: string) =>
+  Effect.gen(function* () {
+    const client = yield* KernelClient.KernelClient;
+    yield* client["extension.watch"]().pipe(
+      Stream.filter((event) =>
+        event._tag === "Snapshot"
+          ? event.extensions.every((status) => status.id !== id)
+          : event._tag === "Removed" && event.id === id,
+      ),
+      Stream.runHead,
+    );
+  });
+
+const modelArgument = (args: ReadonlyArray<string>) => args[args.indexOf("--model") + 1];
+
 const person = (level: Caller["level"]): Caller => ({ who: "person", level });
 
 const why = <A, E extends { readonly message: string }, R>(effect: Effect.Effect<A, E, R>) =>
@@ -57,7 +74,13 @@ const why = <A, E extends { readonly message: string }, R>(effect: Effect.Effect
   );
 
 const setWriter = (value: { agent: string; model?: string } | null) =>
-  invoke("settings.set", { id: "threads.writer", value });
+  value === null
+    ? invoke("settings.reset", { id: "threads.writer" })
+    : invoke("settings.set", { id: "threads.writer", value });
+
+/** The empty folder every writer runs in, which no repository is. */
+const writerFolder = () =>
+  NodePath.join(kernel.home, "spaces", "default", "data", "threads", "writer");
 
 /** A repository whose history and files are all this file's, with its own scratch folder. */
 const repositoryIn = (name: string) => {
@@ -97,7 +120,6 @@ beforeAll(async () => {
 }, SLOW.timeout);
 
 afterAll(async () => {
-  kernel?.kill();
   await kernel?.stop();
   await github?.close();
 });
@@ -136,7 +158,7 @@ describe("writing text with an agent", () => {
         writtenBy: { agent: CLAUDE, name: "Claude Code" },
       });
       const prompt = lastPrompt();
-      expect(lastPrint().cwd).toBe(work);
+      expect(lastPrint().cwd).toBe(writerFolder());
       expect(prompt).toContain("Search files fast.");
       expect(prompt).toContain("A\tsearch.ts");
       expect(prompt).toContain("Recent commit subjects from this repository:\nfeat: start fsearch");
@@ -187,6 +209,7 @@ describe("writing text with an agent", () => {
         writtenBy: { agent: CLAUDE, name: "Claude Code" },
       });
       const prompt = lastPrompt();
+      expect(lastPrint().cwd).toBe(writerFolder());
       expect(prompt).toContain("Base branch: main\nHead branch: search");
       expect(promptSection(prompt, "Commits:")).toMatch(/^[0-9a-f]+ feat: search files by name/);
       expect(prompt).toContain("+export const search");
@@ -216,6 +239,7 @@ describe("writing text with an agent", () => {
       );
 
       expect(lastPrompt()).toContain("Let people search files by name.");
+      expect(lastPrint().cwd).toBe(writerFolder());
       expect(branch).toBe("feat/add-search-for-files-lock");
       expect(
         NodeChildProcess.execFileSync("git", ["check-ref-format", "--branch", branch], {
@@ -226,7 +250,7 @@ describe("writing text with an agent", () => {
   );
 
   it(
-    "writes with the agent and model threads.writer names, the first signed-in writer when it names none, and says what to set when that agent cannot write",
+    "writes with Claude Code unless threads.writer names another agent and model, never sends code to an agent that may run commands, and lists who can write when the named one cannot",
     SLOW,
     async () => {
       const work = repositoryIn("choice");
@@ -235,23 +259,23 @@ describe("writing text with an agent", () => {
       const result = await kernel.run(
         Effect.gen(function* () {
           const listed = yield* invoke<
-            ReadonlyArray<{
-              id: string;
-              available: boolean;
-              textGeneration?: boolean;
-              models?: ReadonlyArray<{ slug: string }>;
-            }>
+            ReadonlyArray<{ id: string; models?: ReadonlyArray<{ slug: string }> }>
           >("threads.providers", {});
-          const claude = listed.find((agent) => agent.id === CLAUDE);
-          const model = claude?.models?.at(-1)?.slug ?? "";
-          yield* setWriter({ agent: CLAUDE });
-          yield* writeCommitMessage(work);
+          const model = listed.find((agent) => agent.id === CLAUDE)?.models?.at(-1)?.slug ?? "";
+          yield* setWriter(null);
+          const unset = yield* writeCommitMessage(work);
           const smallModel = lastPrint().args;
           yield* setWriter({ agent: CLAUDE, model });
           const chosen = yield* writeCommitMessage(work);
           const chosenModel = lastPrint().args;
-          yield* setWriter(null);
-          const first = yield* writeCommitMessage(work);
+          yield* setWriter({ agent: "scripted" });
+          const space = yield* writeCommitMessage(work);
+          yield* invoke("scripted.offer-again", { unavailable: "It is being rebuilt." });
+          const off = yield* why(writeCommitMessage(work)).pipe(
+            Effect.ensuring(Effect.orDie(invoke("scripted.offer-again", {}))),
+          );
+          yield* setWriter({ agent: "codex" });
+          const codex = yield* why(writeCommitMessage(work));
           yield* setWriter({ agent: "scripted-other" });
           yield* invoke("scripted.offer-other", {});
           const cannot = yield* why(writeCommitMessage(work));
@@ -259,29 +283,37 @@ describe("writing text with an agent", () => {
           const noModel = yield* why(writeCommitMessage(work));
           return {
             model,
-            chosen,
-            modelArgument: (args: ReadonlyArray<string>) => args[args.indexOf("--model") + 1],
+            unset,
             smallModel,
+            chosen,
             chosenModel,
-            first,
-            firstExpected: listed.find((agent) => agent.available && agent.textGeneration)?.id,
+            space,
+            off,
+            codex,
             cannot,
             noModel,
           };
         }),
       );
-
+      expect(result.unset.writtenBy).toEqual({ agent: CLAUDE, name: "Claude Code" });
       expect(result.chosen.writtenBy).toEqual({
         agent: CLAUDE,
         name: "Claude Code",
         model: result.model,
       });
-      expect(result.modelArgument(result.chosenModel)).not.toBe(
-        result.modelArgument(result.smallModel),
+      expect(modelArgument(result.chosenModel)).not.toBe(modelArgument(result.smallModel));
+      expect(result.space).toEqual({
+        message: "Scripted commit\n\nWritten by the scripted agent.",
+        writtenBy: { agent: "scripted", name: "Scripted agent" },
+      });
+      expect(result.off).toBe(
+        "Scripted agent, which threads.writer names, cannot write now: It is being rebuilt.. These can: Claude Code (claudeAgent).",
       );
-      expect(result.first.writtenBy.agent).toBe(result.firstExpected);
+      expect(result.codex).toBe(
+        "Codex, which threads.writer names, writes only thread titles: it does not declare that it writes without running commands, so Unblock sends it no code. Set threads.writer to another agent. These can: Claude Code (claudeAgent), Scripted agent (scripted).",
+      );
       expect(result.cannot).toBe(
-        "Other scripted agent, which threads.writer names, cannot write text. Set threads.writer to another agent. These can: Scripted agent (scripted), Claude Code (claudeAgent), Codex (codex).",
+        "Other scripted agent, which threads.writer names, cannot write text. Set threads.writer to another agent. These can: Claude Code (claudeAgent), Scripted agent (scripted).",
       );
       expect(result.noModel).toBe(
         "Claude Code has no model no-such-model. Set threads.writer's model to one threads.providers lists for it, or leave it out.",
@@ -289,8 +321,192 @@ describe("writing text with an agent", () => {
     },
   );
 
+  it("sends only the files named, and refuses an ignored one", SLOW, async () => {
+    const work = repositoryIn("files");
+    NodeFS.writeFileSync(NodePath.join(work, "search.ts"), "export const searchNamed = 1;\n");
+    NodeFS.writeFileSync(NodePath.join(work, "other.ts"), "export const otherUnnamed = 2;\n");
+    NodeFS.writeFileSync(NodePath.join(work, "secret.env"), "TOKEN=never-sent-to-a-model\n");
+    replyFromClaude({ subject: "Add search", body: "" });
+    const result = await kernel.run(
+      Effect.gen(function* () {
+        yield* setWriter({ agent: CLAUDE });
+        yield* writeCommitMessage(work, { files: ["search.ts"] });
+        const named = lastPrompt();
+        const ignored = yield* Effect.exit(writeCommitMessage(work, { files: ["secret.env"] }));
+        return { named, ignored: ignored._tag, after: lastPrompt() };
+      }),
+    );
+
+    expect(result.named).toContain("searchNamed");
+    expect(result.named).not.toContain("otherUnnamed");
+    expect(result.ignored).toBe("Failure");
+    expect(result.after).toBe(result.named);
+  });
+
+  it("sends a repository's AGENTS.md only when it is a small regular file", SLOW, async () => {
+    const work = repositoryIn("instructions");
+    NodeFS.writeFileSync(NodePath.join(work, "search.ts"), "export const search = () => [];\n");
+    replyFromClaude({ subject: "Add search", body: "" });
+    const agents = NodePath.join(work, "AGENTS.md");
+    const sentWith = (write: () => void) =>
+      Effect.gen(function* () {
+        NodeFS.rmSync(agents, { force: true });
+        write();
+        yield* writeCommitMessage(work);
+        return lastPrompt();
+      });
+    const prompts = await kernel.run(
+      Effect.gen(function* () {
+        yield* setWriter({ agent: CLAUDE });
+        const small = yield* sentWith(() => NodeFS.writeFileSync(agents, "small-rules-marker\n"));
+        const linked = yield* sentWith(() => {
+          NodeFS.writeFileSync(NodePath.join(work, "rules.txt"), "linked-rules-marker\n");
+          NodeFS.symlinkSync("rules.txt", agents);
+        });
+        const large = yield* sentWith(() =>
+          NodeFS.writeFileSync(agents, `large-rules-marker\n${"x".repeat(20_001)}`),
+        );
+        return { small, linked, large };
+      }),
+    );
+
+    expect(prompts.small).toContain("Local AGENTS.md:\nsmall-rules-marker");
+    expect(prompts.linked).not.toContain("Local AGENTS.md:");
+    expect(prompts.large).not.toContain("Local AGENTS.md:");
+  });
+
   it(
-    "fails when the agent fails or writes nothing, and stops one that never answers at the limit and when its caller leaves",
+    "refuses an empty pull request title or branch name instead of a placeholder",
+    SLOW,
+    async () => {
+      const work = repositoryIn("empty");
+      gitIn(
+        work,
+        "remote",
+        "add",
+        "origin",
+        "https://github.com/donnes-personal/fsearch-empty.git",
+      );
+      github.repository("donnes-personal", "fsearch-empty");
+      gitIn(work, "switch", "-q", "-c", "search");
+      NodeFS.writeFileSync(NodePath.join(work, "search.ts"), "export const search = () => [];\n");
+      gitIn(work, "add", "search.ts");
+      gitIn(work, "commit", "-q", "-m", "feat: search files by name");
+      const reasons = await kernel.run(
+        Effect.gen(function* () {
+          yield* setWriter({ agent: CLAUDE });
+          replyFromClaude({ title: "  ", body: "Body." });
+          const title = yield* why(
+            invoke("source-control.writePullRequest", { folder: work, base: "main" }),
+          );
+          const { threadId } = yield* invoke<{ threadId: string }>("threads.create", {
+            folder: work,
+            modelSelection: scripted,
+            accessMode: "full-access",
+          });
+          yield* invoke("threads.send", { threadId, text: "Let people search files by name." });
+          replyFromClaude({ branch: "  " });
+          const branch = yield* why(invoke("threads.writeBranchName", { threadId }));
+          return { title, branch };
+        }),
+      );
+
+      expect(reasons).toEqual({
+        title: "Claude Code could not write a pull request: The model returned an empty title.",
+        branch:
+          "Claude Code could not write a branch name: The model returned an empty branch name.",
+      });
+    },
+  );
+
+  it(
+    "refuses a second extension that offers to write from code, naming both, and sends it nothing",
+    SLOW,
+    async () => {
+      const work = repositoryIn("second");
+      NodeFS.writeFileSync(NodePath.join(work, "search.ts"), "export const search = () => [];\n");
+      const target = NodePath.join(kernel.home, "spaces", "default", "extensions", "second-writer");
+      NodeFS.cpSync(NodePath.join(SECOND_WRITER, "src"), NodePath.join(target, "src"), {
+        recursive: true,
+      });
+      NodeFS.copyFileSync(
+        NodePath.join(SECOND_WRITER, "extension.json"),
+        NodePath.join(target, "extension.json"),
+      );
+      try {
+        const reason = await kernel.run(
+          Effect.gen(function* () {
+            yield* activeAll(["second-writer"]);
+            yield* setWriter({ agent: CLAUDE });
+            return yield* why(writeCommitMessage(work));
+          }),
+        );
+        expect(reason).toBe(
+          "More than one extension writes text from code: threads, second-writer. None of them is sent your changes until one is left. Turn all but one off.",
+        );
+      } finally {
+        NodeFS.rmSync(target, { recursive: true, force: true });
+        await kernel.run(gone("second-writer"));
+      }
+    },
+  );
+
+  it("runs at most four writers at once and refuses a fifth", SLOW, async () => {
+    const work = repositoryIn("busy");
+    NodeFS.writeFileSync(NodePath.join(work, "search.ts"), "export const search = () => [];\n");
+    await kernel.run(
+      Effect.gen(function* () {
+        yield* setWriter({ agent: "scripted" });
+        yield* invoke("scripted.hold-titles", { held: true });
+      }),
+    );
+    const writing = Array.from({ length: 4 }, () => kernel.fork(writeCommitMessage(work)));
+    try {
+      const fifth = await kernel.run(
+        Effect.gen(function* () {
+          yield* invoke("scripted.held-writes", { count: 4 });
+          return yield* why(writeCommitMessage(work));
+        }),
+      );
+      expect(fifth).toBe(
+        "4 texts are being written already, the most at once. Try again once one is done.",
+      );
+    } finally {
+      await kernel.run(invoke("scripted.hold-titles", { held: false }));
+    }
+    const written = await Promise.all(writing.map((each) => Effect.runPromise(Fiber.join(each))));
+    expect(written.map((each) => each.message)).toEqual(
+      Array.from({ length: 4 }, () => "Scripted commit\n\nWritten by the scripted agent."),
+    );
+  });
+
+  it("stops reading changes that never finish at the command's limit", SLOW, async () => {
+    const work = repositoryIn("filter");
+    const fifo = NodePath.join(work, "..", `${NodePath.basename(work)}-filter`);
+    NodeChildProcess.execFileSync("mkfifo", [fifo]);
+    NodeFS.writeFileSync(NodePath.join(work, ".gitattributes"), "*.txt filter=held\n");
+    gitIn(work, "config", "filter.held.clean", `read _ < '${fifo}'; cat`);
+    NodeFS.writeFileSync(NodePath.join(work, "notes.txt"), "held by its filter\n");
+    try {
+      const reason = await kernel.run(
+        Effect.gen(function* () {
+          yield* setWriter({ agent: CLAUDE });
+          return yield* why(writeCommitMessage(work, { timeoutSeconds: 1 }));
+        }),
+      );
+      expect(reason).toBe(
+        "Unblock stopped writing a commit message after 1 seconds: reading what to send and Claude Code's writing took longer. Try again, allow longer with timeoutSeconds (up to 170), or set threads.writer to another agent.",
+      );
+    } finally {
+      const unheld = NodeFS.openSync(fifo, "r+");
+      NodeFS.writeSync(unheld, "go\n".repeat(8));
+      NodeFS.closeSync(unheld);
+      NodeFS.rmSync(fifo, { force: true });
+    }
+  });
+
+  it(
+    "fails when the agent fails or writes nothing, and stops one that never answers, with what it started, at the limit and when its caller leaves",
     SLOW,
     async () => {
       const work = repositoryIn("failing");
@@ -311,11 +527,11 @@ describe("writing text with an agent", () => {
       );
 
       replyFromClaude({ subject: "Add search", body: "" });
-      const atLimit = holdClaudePrint();
+      const atLimit = holdClaudePrint({ child: true });
       try {
         const reason = await kernel.run(why(writeCommitMessage(work, { timeoutSeconds: 1 })));
         expect(reason).toBe(
-          "Claude Code did not write a commit message within 1 seconds, so Unblock stopped it. Try again, allow longer with timeoutSeconds, or set threads.writer to another agent.",
+          "Unblock stopped writing a commit message after 1 seconds: reading what to send and Claude Code's writing took longer. Try again, allow longer with timeoutSeconds (up to 170), or set threads.writer to another agent.",
         );
         await atLimit.ended;
       } finally {

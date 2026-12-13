@@ -525,57 +525,64 @@ export default Extension.make({
 
     yield* Command.handle(WriteCommitMessage, ({ folder, files, timeoutSeconds }, caller) =>
       Effect.gen(function* () {
-        const [writer] = yield* ExtensionPoint.contributions(Writer.point);
-        if (writer === undefined) {
-          return yield* new Command.Failure({
-            reason: "No extension writes text for Git. Turn the threads extension on.",
-          });
-        }
+        const writer = yield* Writer.only(
+          yield* ExtensionPoint.contributions(Writer.point),
+          "No extension writes text for Git. Turn the threads extension on.",
+        );
         const { driver } = yield* git;
         const { folder: real, root } = yield* Access.repository(driver, folder, caller, "read");
         const filePaths = yield* Access.filesFromRoot(real, root, files);
-        const context = yield* driver
-          .prepareCommitContext(root, filePaths)
-          .pipe(Effect.mapError(explain));
-        if (context === null) {
-          return yield* new Command.Failure({ reason: `${folder} has no changes to commit.` });
-        }
-        const branch = yield* driver
-          .execute({
-            operation: "git.writeCommitMessage.branch",
-            cwd: root,
-            args: ["symbolic-ref", "--quiet", "--short", "HEAD"],
-            allowNonZeroExit: true,
-          })
-          .pipe(
-            Effect.map((result) => (result.exitCode === 0 ? result.stdout.trim() : null)),
-            Effect.orElseSucceed(() => null),
-          );
-        const subjects = yield* driver
-          .execute({
-            operation: "git.writeCommitMessage.subjects",
-            cwd: root,
-            args: [...Writer.RECENT_SUBJECTS_ARGS],
-            allowNonZeroExit: true,
-          })
-          .pipe(
-            Effect.map((result) => (result.exitCode === 0 ? Writer.subjectsOf(result.stdout) : [])),
-            Effect.orElseSucceed(() => []),
-          );
-        const written = yield* writer.implementation.commitMessage(
-          {
-            cwd: root,
-            branch,
-            stagedSummary: Writer.limitContext(context.stagedSummary, Writer.limits.stagedSummary),
-            stagedPatch: Writer.limitContext(context.stagedPatch, Writer.limits.stagedPatch),
-          },
-          {
+        const read = Effect.gen(function* () {
+          const context = yield* driver
+            .prepareCommitContext(root, filePaths)
+            .pipe(Effect.mapError(explain));
+          if (context === null) {
+            return yield* new Command.Failure({ reason: `${folder} has no changes to commit.` });
+          }
+          const branch = yield* driver
+            .execute({
+              operation: "git.writeCommitMessage.branch",
+              cwd: root,
+              args: ["symbolic-ref", "--quiet", "--short", "HEAD"],
+              allowNonZeroExit: true,
+            })
+            .pipe(
+              Effect.map((result) => (result.exitCode === 0 ? result.stdout.trim() : null)),
+              Effect.orElseSucceed(() => null),
+            );
+          const subjects = yield* driver
+            .execute({
+              operation: "git.writeCommitMessage.subjects",
+              cwd: root,
+              args: [...Writer.RECENT_SUBJECTS_ARGS],
+              allowNonZeroExit: true,
+            })
+            .pipe(
+              Effect.map((result) =>
+                result.exitCode === 0 ? Writer.subjectsOf(result.stdout) : [],
+              ),
+              Effect.orElseSucceed(() => []),
+            );
+          return {
+            input: {
+              branch,
+              stagedSummary: Writer.limitContext(
+                context.stagedSummary,
+                Writer.limits.stagedSummary,
+              ),
+              stagedPatch: Writer.limitContext(context.stagedPatch, Writer.limits.stagedPatch),
+            },
             conventions: yield* Writer.conventions(root, subjects),
-            timeoutSeconds: timeoutSeconds ?? Writer.DEFAULT_TIMEOUT_SECONDS,
-          },
-        );
+          };
+        });
+        const written = yield* writer.implementation.commitMessage(read, {
+          timeoutSeconds: timeoutSeconds ?? Writer.DEFAULT_TIMEOUT_SECONDS,
+        });
         return {
-          message: written.body === "" ? written.subject : `${written.subject}\n\n${written.body}`,
+          message: Writer.cut(
+            written.body === "" ? written.subject : `${written.subject}\n\n${written.body}`,
+            Writer.textLimits.commitMessage,
+          ),
           writtenBy: written.writtenBy,
         };
       }),

@@ -417,7 +417,7 @@ export default Extension.make({
         Effect.orElseSucceed(() => ""),
       ),
     }).pipe(Effect.provideContext(services));
-    yield* Writing.register(agents.list).pipe(Effect.provideContext(services));
+    yield* Writing.register(agents.list, folder).pipe(Effect.provideContext(services));
     yield* ShellStream.register.pipe(Effect.provideContext(services));
     yield* Stream.handle(Shell, (input, { after }) => ShellStream.subscribe(input, after)).pipe(
       Effect.provideContext(services),

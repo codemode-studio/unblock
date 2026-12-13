@@ -66,15 +66,24 @@ export const failClaudePrints = (message: string | undefined) => {
   else NodeFS.writeFileSync(file, `${message}\n`);
 };
 
+const unhold = (fifo: string) => {
+  const unheld = NodeFS.openSync(fifo, "r+");
+  NodeFS.writeSync(unheld, "go\n");
+  NodeFS.closeSync(unheld);
+  NodeFS.rmSync(fifo, { force: true });
+};
+
 /**
- * Holds the next `claude -p` once it has read its prompt, as a model that never answers does.
- * `pid` is the held program's once it starts, and `ended` settles once it and every program it
- * started have exited, which close the pipe it holds open.
+ * Holds the next `claude -p` once it has read its prompt, as a model that never answers does, and
+ * with `child` has it start a program of its own that waits too. `pid` is the held program's once
+ * it starts, and `ended` settles once it and every program it started have exited, which close
+ * the pipe they hold open.
  */
-export const holdClaudePrint = () => {
+export const holdClaudePrint = ({ child = false } = {}) => {
   const started = NodePath.join(folder, "print-started");
   const hold = NodePath.join(folder, "print-hold");
-  NodeChildProcess.execFileSync("mkfifo", [started, hold]);
+  const childHold = NodePath.join(folder, "print-child-hold");
+  NodeChildProcess.execFileSync("mkfifo", [started, hold, ...(child ? [childHold] : [])]);
   let text = "";
   const stream = NodeFS.createReadStream(started, { encoding: "utf8" });
   const pid = new Promise<number>((resolve) =>
@@ -85,12 +94,10 @@ export const holdClaudePrint = () => {
   );
   const ended = new Promise<void>((resolve) => stream.on("close", () => resolve()));
   const release = () => {
-    const unheld = NodeFS.openSync(hold, "r+");
-    NodeFS.writeSync(unheld, "go\n");
-    NodeFS.closeSync(unheld);
+    unhold(hold);
+    if (child) unhold(childHold);
     NodeFS.closeSync(NodeFS.openSync(started, "r+"));
     NodeFS.rmSync(started, { force: true });
-    NodeFS.rmSync(hold, { force: true });
   };
   return { pid, ended, release };
 };
