@@ -83,6 +83,12 @@ jobs:
         run: vp run typecheck
       - name: Tests
         run: vp run test
+      - name: Port-only tests
+        env:
+          PORT_TESTS_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          git fetch -q --no-tags --depth=1 origin "$PORT_TESTS_BASE" || true
+          node scripts/port-tests.ts
       - name: Tear
         run: vp run tear
       - name: Port verify
@@ -106,6 +112,12 @@ jobs:
         run: vp run typecheck
       - name: Tests
         run: vp run test
+      - name: Port-only tests
+        env:
+          PORT_TESTS_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          git fetch -q --no-tags --depth=1 origin "$PORT_TESTS_BASE" || true
+          node scripts/port-tests.ts
       - name: Tear
         run: vp run tear
       - name: Port verify
