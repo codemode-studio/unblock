@@ -164,23 +164,24 @@ Rules:
   reports writes made shortly before a watcher started. A reading in which a
   file changed in the millisecond it began or later equals no other, so the
   next event reloads.
-- On macOS the host's watcher runs on a worker thread of its own (decided and
-  built 2026-12-13). Node watches a folder there through FSEvents, and libuv
-  keeps one event stream per event loop, recreated whenever any watcher on that
-  loop starts or stops; a change made at that instant is never reported. On a
-  Mac with directory watchers starting and stopping on the main thread, as
-  `git`'s do, a main-thread watch lost 263 to 595 of 600 writes and the worker's
-  none. The kernel hands the host `apps/cli/src/worker-watch.ts` through
-  `ExtensionHostConfig.watcher`; elsewhere it gives none, no worker starts, and
-  the host waits for the file system's watcher before its first scan, as
-  before. A given watcher is not waited for: the kernel loads from a scan and
-  is ready, and once the worker says it watches, after the first loads, the
-  host reads its folders again. The worker runs from its source text, so it
-  loads no TypeScript (about 11 MB and 15 to 28 ms to ready on the Mac). Its
-  error or exit, or its folder removed or replaced, fails the stream, and the
-  host restarts it and reads again; closing the stream terminates it, waiting
-  at most a second. Other watchers stay on the main thread: `git`'s and an
-  extension's own watch, so they still lose a change at such an instant.
+- On macOS the host's watcher runs on a worker thread of its own. Node watches
+  a folder there through FSEvents, and libuv keeps one event stream per event
+  loop, recreated whenever any watcher on that loop starts or stops; a change
+  made at that instant is never reported, and `git`'s watchers start and stop
+  often. A worker thread has its own loop, so its watch loses nothing to them.
+  The kernel hands the host `apps/cli/src/worker-watch.ts` through
+  `ExtensionHostConfig.watcher` and imports that module only on macOS;
+  elsewhere it gives none, no worker starts, and the host waits for the file
+  system's watcher before its first scan. A given watcher is not waited for:
+  the kernel loads from a scan and is ready, and once the worker says it
+  watches, after the first loads, the host reads its folders again. The worker
+  runs from its source text, so it loads none of our modules and no
+  TypeScript, which keeps it small and quick to start. It follows a watched
+  folder given as a symbolic link. Its error or exit, or its folder removed or
+  replaced, fails the stream, and the host restarts it and reads again;
+  closing the stream terminates it, waiting at most a second. Other watchers
+  stay on the main thread: `git`'s and an extension's own watch, so they still
+  lose a change at such an instant.
 - One load queue for the whole host, so two loads never interleave.
 - The user's extension folder, and each space's, is a Git repository. Edits
   are live as soon as they are saved; they become a change when they are
