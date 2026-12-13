@@ -174,12 +174,13 @@ const make = Effect.gen(function* () {
               const file = path.join(directory, entry.name);
               if (entry.type === "Directory") return walk(file);
               return fs.stat(file).pipe(
-                Effect.map(({ size, mtime, ino }) => {
+                Effect.flatMap(({ type, size, mtime, ino }) => {
+                  if (entry.type === "Unknown" && type === "Directory") return walk(file);
                   const time = Option.getOrUndefined(mtime)?.getTime();
                   if (time !== undefined && time >= began) racy = true;
-                  return [
+                  return Effect.succeed([
                     `${path.relative(root, file)} ${size} ${time} ${Option.getOrUndefined(ino)}`,
-                  ];
+                  ]);
                 }),
                 Effect.catch(() => Effect.succeed([])),
               );

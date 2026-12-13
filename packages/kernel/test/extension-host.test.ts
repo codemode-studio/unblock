@@ -292,7 +292,10 @@ const whileSnapshotting = <A, E, R>(subscription: Effect.Effect<A, E, R>) =>
     reading = undefined;
     return fiber;
   });
-/** The modification time `stat` reports for a path instead of its own. */
+/**
+ * The modification time `stat` reports for a path instead of its own. Folder
+ * entries come without their type, as on a file system that does not say.
+ */
 let mtimes = new Map<string, Date>();
 
 const fileSystem = Layer.effect(
@@ -308,6 +311,10 @@ const fileSystem = Layer.effect(
             if (path.endsWith("settings.json")) noticeRead();
           }),
           fs.exists(path),
+        ),
+      readDirectoryEntries: (path) =>
+        Effect.map(fs.readDirectoryEntries(path), (entries) =>
+          entries.map(({ name }) => ({ name, type: "Unknown" as const })),
         ),
       stat: (path) =>
         Effect.map(fs.stat(path), (info) => {
@@ -631,6 +638,9 @@ describe("ExtensionHost", () => {
     const dotFolder = NodePath.join(space(), "notes", ".cache");
     NodeFS.mkdirSync(cache, { recursive: true });
     NodeFS.mkdirSync(dotFolder);
+    const nested = NodePath.join(space(), "notes", "src", "index.ts");
+    NodeFS.mkdirSync(NodePath.dirname(nested));
+    NodeFS.writeFileSync(nested, "a");
     replayed.set(space(), ["space", "notes", "notes/extension.json", "notes/behavior"]);
 
     const result = await run(
@@ -642,14 +652,22 @@ describe("ExtensionHost", () => {
         changed(space(), "other");
         yield* until((extensions) => extensions.get("other")?.generation === 2);
         const afterTools = (yield* host.list).find((status) => status.id === "notes")?.generation;
+        NodeFS.writeFileSync(nested, "b");
+        changed(space(), "notes");
+        write(space(), "other", "v3");
+        changed(space(), "other");
+        yield* until((extensions) => extensions.get("other")?.generation === 3);
+        const afterNested = (yield* host.list).find((status) => status.id === "notes")?.generation;
         write(space(), "notes", "v2");
         changed(space(), "notes");
-        yield* until((extensions) => extensions.get("notes")?.generation === 2);
-        return { afterTools, afterSource: yield* say("notes") };
+        yield* until(
+          (extensions) => extensions.get("notes")?.generation === (afterNested ?? 0) + 1,
+        );
+        return { afterTools, afterNested, afterSource: yield* say("notes") };
       }),
     );
 
-    expect(result).toEqual({ afterTools: 1, afterSource: "v2" });
+    expect(result).toEqual({ afterTools: 1, afterNested: 2, afterSource: "v2" });
   });
 
   it("reloads an extension one of whose files changed in the millisecond its files were read, though nothing looks different", async () => {
