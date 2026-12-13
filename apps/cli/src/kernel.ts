@@ -68,7 +68,7 @@ const local = Layer.unwrap(
     const { runDirectory, socket } = resolvePaths();
     if (!(yield* runDirectoryExists(runDirectory))) return yield* new KernelNotRunning();
     yield* socketFits(socket);
-    return KernelClient.layerSocketPresenting(threadCredential()).pipe(
+    return KernelClient.layerLocalSocketPresenting(threadCredential()).pipe(
       Layer.provide(NodeSocket.layerNet({ path: socket })),
     );
   }),

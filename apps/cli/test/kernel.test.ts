@@ -115,7 +115,7 @@ const run = <A, E>(effect: Effect.Effect<A, E, KernelClient.KernelClient | Scope
   Effect.runPromise(
     effect.pipe(
       Effect.provide(
-        KernelClient.layerSocket.pipe(Layer.provide(NodeSocket.layerNet({ path: socket() }))),
+        KernelClient.layerLocalSocket.pipe(Layer.provide(NodeSocket.layerNet({ path: socket() }))),
       ),
       Effect.scoped,
     ),
@@ -1483,6 +1483,7 @@ export default Extension.make({ activate: Command.handle(Ping, () => Effect.succ
     } finally {
       mcp.child.kill();
       NodeFS.rmSync(NodePath.join(extensions(), "extra"), { recursive: true, force: true });
+      await run(until((all) => !all.has("extra")));
     }
   });
 });
