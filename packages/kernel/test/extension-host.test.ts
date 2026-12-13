@@ -748,6 +748,32 @@ describe("ExtensionHost", () => {
     });
   });
 
+  it("publishes no settings snapshot for an event that changed none of an extension's files", async () => {
+    setup();
+    write(space(), "chooser", "setting");
+    write(space(), "other", "v1");
+
+    const next = await run(
+      Effect.gen(function* () {
+        const chooser = (yield* Settings.Settings).forExtension({
+          id: Schema.decodeSync(ExtensionId)("chooser"),
+          manifest: { name: "chooser", version: "1.0.0" },
+        });
+        const pull = yield* Stream.toPull(chooser.changes(undefined));
+        yield* pull;
+        changed(space(), "chooser");
+        write(space(), "other", "v2");
+        changed(space(), "other");
+        yield* until((extensions) => extensions.get("other")?.generation === 2);
+        yield* chooser.set("chooser.choice", "b", "user");
+        const [item] = yield* pull;
+        return item.item._tag;
+      }),
+    );
+
+    expect(next).toBe("Changed");
+  });
+
   it("sends a fresh settings snapshot to a client resuming after a restart", async () => {
     setup();
     write(space(), "chooser", "setting");

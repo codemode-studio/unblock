@@ -287,24 +287,11 @@ const make = Effect.gen(function* () {
       Effect.andThen(PubSub.publish(changes, { _tag: "Updated", status: next.status })),
     );
 
-  const sync = Effect.fnUntraced(function* (id: ExtensionId) {
-    const current = loaded.get(id);
-    const location = yield* locate(id);
-
-    if (location === undefined) {
-      if (current === undefined) return;
-      yield* deactivate(current.active);
-      loaded.delete(id);
-      filesAtLoad.delete(id);
-      yield* Effect.logDebug("Extension removed").pipe(Effect.annotateLogs({ extension: id }));
-      yield* PubSub.publish(changes, { _tag: "Removed", id });
-      return;
-    }
-
-    const files = yield* filesOf(location.root);
-    if (current !== undefined && filesAtLoad.get(id) === files) return;
-    filesAtLoad.set(id, files);
-
+  const reload = Effect.fnUntraced(function* (
+    id: ExtensionId,
+    current: Loaded | undefined,
+    location: { source: ExtensionSource; root: string },
+  ) {
     const previous = current?.active;
     const place = { id, source: location.source, path: location.root };
 
@@ -360,8 +347,36 @@ const make = Effect.gen(function* () {
     );
   });
 
+  /** Loads, reloads or removes an extension as its folder now is, and says whether it did. */
+  const sync = Effect.fnUntraced(function* (id: ExtensionId) {
+    const current = loaded.get(id);
+    const location = yield* locate(id);
+
+    if (location === undefined) {
+      if (current === undefined) return false;
+      yield* deactivate(current.active);
+      loaded.delete(id);
+      filesAtLoad.delete(id);
+      yield* Effect.logDebug("Extension removed").pipe(Effect.annotateLogs({ extension: id }));
+      yield* PubSub.publish(changes, { _tag: "Removed", id });
+      return true;
+    }
+
+    const files = yield* filesOf(location.root);
+    if (current !== undefined && filesAtLoad.get(id) === files) return false;
+    filesAtLoad.set(id, files);
+    yield* reload(id, current, location);
+    return true;
+  });
+
   const syncQueued = (id: ExtensionId) =>
-    oneAtATime.withPermit(sync(id).pipe(Effect.ensuring(settings.extensionChanged(id))));
+    oneAtATime.withPermit(
+      sync(id).pipe(
+        Effect.onExit((exit) =>
+          Exit.isSuccess(exit) && !exit.value ? Effect.void : settings.extensionChanged(id),
+        ),
+      ),
+    );
 
   const statuses = Effect.sync(() => [...loaded.values()].map((entry) => entry.status));
 
