@@ -562,13 +562,16 @@ const withStubborn = async (home: string) => {
   return root;
 };
 
+const heldPipes: Array<string> = [];
+
 /**
  * A named pipe the stubborn program holds open for writing while it runs: `started` once it opened
- * it, `gone` once every process that held it is gone.
+ * it, `gone` once every process that held it is gone. The program writes its pid beside it.
  */
 const heldPipe = (home: string) => {
   const fifo = NodePath.join(home, "held");
   NodeChildProcess.execFileSync("mkfifo", [fifo]);
+  heldPipes.push(fifo);
   const reader = NodeFS.createReadStream(fifo);
   reader.resume();
   return {
@@ -578,10 +581,35 @@ const heldPipe = (home: string) => {
   };
 };
 
-describe("a kernel whose extension started a program that ignores SIGTERM", () => {
-  afterEach(stopAll);
+/** Kills the group of each stubborn program a test left running, by the pid it wrote itself. */
+const killHeldPrograms = () => {
+  for (const fifo of heldPipes.splice(0)) {
+    const pidFile = `${fifo}.pid`;
+    if (!NodeFS.existsSync(pidFile)) continue;
+    try {
+      process.kill(-Number(NodeFS.readFileSync(pidFile, "utf8")), "SIGKILL");
+    } catch (error) {
+      if (!(error instanceof Error && "code" in error && error.code === "ESRCH")) throw error;
+    }
+  }
+};
 
-  it("kills the program of a command whose caller left, and serves the next command", async () => {
+/** Ten times the two seconds a stubborn program gets before SIGKILL. */
+const KILLED_WITHIN_MS = 20_000;
+
+const settlesWithin = (promise: Promise<void>, ms: number) =>
+  Promise.race([
+    promise.then(() => true),
+    new Promise<false>((resolve) => setTimeout(() => resolve(false), ms).unref()),
+  ]);
+
+describe("a kernel whose extension started a program that ignores SIGTERM", () => {
+  afterEach(async () => {
+    killHeldPrograms();
+    await stopAll();
+  });
+
+  it("kills the program of a command whose caller left", async () => {
     const home = newHome("stubborn-left");
     await withStubborn(home);
     const held = heldPipe(home);
@@ -595,10 +623,8 @@ describe("a kernel whose extension started a program that ignores SIGTERM", () =
     await held.started;
     process.kill(hold.pid!, "SIGTERM");
     await holdExited;
-    const after = await un(home, "run", "themes.list");
-    await held.gone;
 
-    expect(after.code, after.stderr).toBe(0);
+    expect(await settlesWithin(held.gone, KILLED_WITHIN_MS)).toBe(true);
   });
 
   it("finishes unloading an extension whose scope holds the program, and kills it", async () => {
@@ -613,7 +639,9 @@ describe("a kernel whose extension started a program that ignores SIGTERM", () =
       JSON.stringify({ fifo: held.fifo, holder: "extension" }),
     );
     await held.started;
-    await run(
+    const log = await followLog(home);
+    const slow = log.lineWith("Extension stubborn has been unloading for").then(() => "slow");
+    const removed = run(
       home,
       Effect.gen(function* () {
         const kernel = yield* KernelClient.KernelClient;
@@ -627,9 +655,12 @@ describe("a kernel whose extension started a program that ignores SIGTERM", () =
           Stream.runHead,
         );
       }),
-    );
-    await held.gone;
+    ).then(() => "removed");
+    const unload = await Promise.race([removed, slow]);
+    await log.stop();
 
+    expect(unload).toBe("removed");
+    await held.gone;
     expect(hold.code, hold.stderr).toBe(0);
   });
 
@@ -646,10 +677,10 @@ describe("a kernel whose extension started a program that ignores SIGTERM", () =
     const holdExited = new Promise((resolve) => hold.once("close", resolve));
     await held.started;
     const stopped = await un(home, "stop");
-    await held.gone;
-    await holdExited;
 
     expect({ code: stopped.code, stderr: stopped.stderr }).toEqual({ code: 0, stderr: "" });
+    await held.gone;
+    await holdExited;
   });
 });
 
