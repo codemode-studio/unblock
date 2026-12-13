@@ -25,6 +25,7 @@ import "./fake-claude.ts";
 import "./fake-codex.ts";
 import "./fake-tailscale.ts";
 import { connect } from "./http-mcp.ts";
+import { runOptions } from "./test-signal.ts";
 
 const REPO = NodeURL.fileURLToPath(new URL("../../../", import.meta.url));
 const MAIN = NodePath.join(REPO, "apps/cli/src/main.ts");
@@ -62,6 +63,7 @@ const run = <A, E>(effect: Effect.Effect<A, E, KernelClient.KernelClient | Scope
       ),
       Effect.scoped,
     ),
+    runOptions(),
   );
 
 const active = Effect.gen(function* () {
@@ -101,13 +103,16 @@ const why = <A, E extends { readonly message: string }, R>(effect: Effect.Effect
   );
 
 const scripted = { instanceId: "scripted", model: "scripted-model" };
-const nextTurn = invoke<{
-  turn: number;
-  runId: string;
-  accessMode: string;
-  environment: Record<string, string>;
-  mcp?: { url: string; authorization: string };
-}>("scripted.next-turn");
+interface Turn {
+  readonly turn: number;
+  readonly runId: string;
+  readonly accessMode: string;
+  readonly environment: Record<string, string>;
+  readonly mcp?: { readonly url: string; readonly authorization: string };
+}
+const nextTurn = (threadId: string) => invoke<Turn>("scripted.next-turn", { threadId });
+const taskTurnOf = (parentThreadId: string) =>
+  invoke<Turn>("scripted.next-turn", { parentThreadId });
 const complete = (turn: number) => invoke("scripted.complete", { turn });
 
 interface Waited {
@@ -414,7 +419,7 @@ describe("work from a link", () => {
             accessMode: "approval-required",
           });
           yield* invoke("threads.send", { threadId, text: "Which account?" });
-          const turn = yield* nextTurn;
+          const turn = yield* nextTurn(threadId);
           const agent = yield* Effect.promise(() =>
             connect(turn.mcp?.url ?? "", turn.mcp?.authorization ?? ""),
           );
@@ -482,7 +487,7 @@ describe("work from a link", () => {
             { limit: 100 },
           );
           yield* link.call("threads.send", { threadId: full, text: "Start a helper" });
-          const turn = yield* nextTurn;
+          const turn = yield* nextTurn(full);
           const agent = yield* Effect.promise(() =>
             connect(turn.mcp?.url ?? "", turn.mcp?.authorization ?? ""),
           );
@@ -496,7 +501,7 @@ describe("work from a link", () => {
             )).text,
           ) as { threadId: string };
           yield* invoke("threads.send", { threadId: child.threadId, text: "Help" });
-          const childTurn = yield* nextTurn;
+          const childTurn = yield* nextTurn(child.threadId);
           const childAgent = yield* Effect.promise(() =>
             connect(childTurn.mcp?.url ?? "", childTurn.mcp?.authorization ?? ""),
           );
@@ -573,7 +578,7 @@ describe("work from a link", () => {
             accessMode: "auto-accept-edits",
           });
           yield* invoke("threads.send", { threadId: parent, text: "Start a helper" });
-          const turn = yield* nextTurn;
+          const turn = yield* nextTurn(parent);
           const agent = yield* Effect.promise(() =>
             connect(turn.mcp?.url ?? "", turn.mcp?.authorization ?? ""),
           );
@@ -625,7 +630,7 @@ describe("work from a link", () => {
             accessMode: "full-access",
           });
           yield* invoke("threads.send", { threadId: person, text: "Hold on" });
-          const personTurn = yield* nextTurn;
+          const personTurn = yield* nextTurn(person);
           const { requestId: personRequest } = yield* invoke<{ requestId: string }>(
             "scripted.approval",
             { turn: personTurn.turn, nativeId: "person-approval" },
@@ -757,7 +762,7 @@ describe("work from a link", () => {
             threadId: own,
             text: "Write it",
           });
-          const ownTurn = yield* nextTurn;
+          const ownTurn = yield* nextTurn(own);
           const { requestId } = yield* invoke<{ requestId: string }>("scripted.approval", {
             turn: ownTurn.turn,
             nativeId: "own-approval",
@@ -1106,7 +1111,7 @@ describe("work from a link", () => {
             accessMode: "auto-accept-edits",
           });
           yield* link.call("threads.send", { threadId: started, text: "Split the work" });
-          const turn = yield* nextTurn;
+          const turn = yield* nextTurn(started);
           const session = () =>
             Effect.promise(() => connect(turn.mcp?.url ?? "", turn.mcp?.authorization ?? ""));
           const agent = yield* session();
@@ -1123,7 +1128,7 @@ describe("work from a link", () => {
               ),
             ),
           );
-          const childTurn = yield* nextTurn;
+          const childTurn = yield* taskTurnOf(started);
           yield* invoke("scripted.complete", { turn: childTurn.turn });
           const delegated = JSON.parse((yield* Fiber.join(waiting)).text) as {
             childThreadId: string;
@@ -1189,7 +1194,7 @@ describe("work from a link", () => {
             accessMode: "auto-accept-edits",
           });
           yield* link.call("threads.send", { threadId: started, text: "Start a helper" });
-          const turn = yield* nextTurn;
+          const turn = yield* nextTurn(started);
           const agent = yield* Effect.promise(() =>
             connect(turn.mcp?.url ?? "", turn.mcp?.authorization ?? ""),
           );
@@ -1210,7 +1215,7 @@ describe("work from a link", () => {
           };
 
           yield* invoke("threads.send", { threadId: child.threadId, text: "Help" });
-          const childTurn = yield* nextTurn;
+          const childTurn = yield* nextTurn(child.threadId);
           const childAgent = yield* Effect.promise(() =>
             connect(childTurn.mcp?.url ?? "", childTurn.mcp?.authorization ?? ""),
           );
@@ -1264,7 +1269,7 @@ describe("work from a link", () => {
             accessMode: "auto",
           });
           yield* link.call("threads.send", { threadId, text: "Keep going" });
-          const turn = yield* nextTurn;
+          const turn = yield* nextTurn(threadId);
           const agent = yield* Effect.promise(() =>
             connect(turn.mcp?.url ?? "", turn.mcp?.authorization ?? ""),
           );
@@ -1373,7 +1378,7 @@ describe("work from a link", () => {
           });
           for (let ordinal = 1; ordinal <= 30; ordinal++) {
             yield* link.call("threads.send", { threadId: own, text: `Turn ${ordinal}` });
-            const { turn } = yield* nextTurn;
+            const { turn } = yield* nextTurn(own);
             yield* invoke("scripted.text", {
               turn,
               itemId: `answer-${ordinal}`,
@@ -1490,13 +1495,15 @@ describe("work from a link", () => {
           yield* Effect.forEach(running, (threadId) => send(threadId));
           const ninthCreate = yield* why(create);
           const ninthSend = yield* why(send(threads[8]));
-          const turns = yield* Effect.forEach(threads.slice(0, 8), () => nextTurn);
+          const turns = yield* Effect.forEach(threads.slice(0, 8), (threadId) =>
+            nextTurn(threadId),
+          );
 
           yield* send(held, "queue");
           yield* link.call("threads.interrupt", { threadId: held, holdQueue: true });
           yield* invoke("threads.wait", { threadId: held, timeoutSeconds: 60 });
           yield* send(threads[8]);
-          turns.push(yield* nextTurn);
+          turns.push(yield* nextTurn(threads[8] ?? ""));
           const heldStart = yield* why(link.call("threads.startQueued", { threadId: held }));
 
           yield* Effect.forEach(
@@ -1507,7 +1514,7 @@ describe("work from a link", () => {
             invoke("threads.wait", { threadId, timeoutSeconds: 60 }),
           );
           yield* link.call("threads.startQueued", { threadId: held });
-          yield* complete((yield* nextTurn).turn);
+          yield* complete((yield* nextTurn(held ?? "")).turn);
           return { ninthCreate, ninthSend, heldStart };
         }),
       );

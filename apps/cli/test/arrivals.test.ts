@@ -28,6 +28,7 @@ import "./fake-claude.ts";
 import "./fake-codex.ts";
 import "./fake-tailscale.ts";
 import { connect } from "./http-mcp.ts";
+import { runOptions } from "./test-signal.ts";
 
 const REPO = NodeURL.fileURLToPath(new URL("../../../", import.meta.url));
 const MAIN = NodePath.join(REPO, "apps/cli/src/main.ts");
@@ -70,6 +71,7 @@ const run = <A, E>(effect: Effect.Effect<A, E, KernelClient.KernelClient | Scope
       ),
       Effect.scoped,
     ),
+    runOptions(),
   );
 
 const active = Effect.gen(function* () {
@@ -109,12 +111,13 @@ const why = <A, E extends { readonly message: string }, R>(effect: Effect.Effect
   );
 
 const scripted = { instanceId: "scripted", model: "scripted-model" };
-const nextTurn = invoke<{
-  turn: number;
-  runId: string;
-  mcp?: { url: string; authorization: string };
-  environment: Record<string, string>;
-}>("scripted.next-turn");
+const nextTurn = (threadId: string) =>
+  invoke<{
+    turn: number;
+    runId: string;
+    mcp?: { url: string; authorization: string };
+    environment: Record<string, string>;
+  }>("scripted.next-turn", { threadId });
 const complete = (turn: number) => invoke("scripted.complete", { turn });
 
 const gitIn = (cwd: string, ...args: Array<string>) =>
@@ -428,7 +431,7 @@ describe("receiving a moved thread", () => {
             accessMode: "auto-accept-edits",
           });
           yield* link.call("threads.send", { threadId, text: "Look around" });
-          const turn = yield* nextTurn;
+          const turn = yield* nextTurn(threadId);
           const agent = yield* Effect.promise(() =>
             connect(turn.mcp?.url ?? "", turn.mcp?.authorization ?? ""),
           );
@@ -555,7 +558,7 @@ describe("receiving a moved thread", () => {
           const link = yield* linkAs("fsearch", "auto-accept-edits");
           const sent = yield* move(link.call, work, { projectId: `project:${listed}` });
           const imported = yield* sent.imported;
-          const turn = yield* nextTurn;
+          const turn = yield* nextTurn(imported.threadId);
           yield* complete(turn.turn);
           yield* invoke("threads.wait", { threadId: imported.threadId });
           const detail = yield* invoke<Detail>("threads.get", { threadId: imported.threadId });
@@ -677,7 +680,7 @@ describe("receiving a moved thread", () => {
           const link = yield* linkAs("fsearch-attached", "auto-accept-edits");
           const sent = yield* move(link.call, work, { projectId: `project:${listed}`, attached });
           const imported = yield* sent.imported;
-          const turn = yield* nextTurn;
+          const turn = yield* nextTurn(imported.threadId);
           yield* complete(turn.turn);
           yield* invoke("threads.wait", { threadId: imported.threadId });
           const stored = NodeFS.readdirSync(attachments);
@@ -748,7 +751,7 @@ describe("receiving a moved thread", () => {
           const link = yield* linkAs("fsearch-adopt", "full-access");
           const sent = yield* move(link.call, work, { projectId: `project:${listed}` });
           const imported = yield* sent.imported;
-          const turn = yield* nextTurn;
+          const turn = yield* nextTurn(imported.threadId);
           const agent = yield* Effect.promise(() =>
             connect(turn.mcp?.url ?? "", turn.mcp?.authorization ?? ""),
           );
