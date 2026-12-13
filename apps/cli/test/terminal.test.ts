@@ -582,13 +582,22 @@ describe("a thread's terminal", () => {
       encoding: "utf8",
     }).stdout.trim();
     const runtimeDir = / --runtime-dir (\S+) /.exec(args)?.[1] ?? "";
+    // Beside the kernel's socket, or in /tmp where the daemon's longer socket path would not fit.
+    const besideKernel = socketPaths(kernel.home).runDirectory;
+    const uid = NodeOS.userInfo().uid;
+    const daemonSocket = NodePath.join(
+      besideKernel,
+      `opencode-pty-${uid}`,
+      `${"0".repeat(32)}.sock`,
+    );
+    const fits = Buffer.byteLength(daemonSocket) <= (process.platform === "darwin" ? 103 : 107);
 
     expect({
       runtimeDir: NodeFS.realpathSync(runtimeDir),
       socket: NodePath.dirname(NodePath.dirname(registration(kernel.home).socket)),
     }).toEqual({
       runtimeDir: NodeFS.realpathSync(runtimeRoot(kernel.home)),
-      socket: socketPaths(kernel.home).runDirectory,
+      socket: fits ? besideKernel : NodePath.join("/tmp", `un-${uid}`),
     });
   });
 

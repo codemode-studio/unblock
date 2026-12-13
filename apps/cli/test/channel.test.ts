@@ -422,6 +422,9 @@ describe("the listener", () => {
             const refused = yield* Effect.forEach(Array.from({ length: 8 }), () =>
               Effect.gen(function* () {
                 const channel = yield* Effect.orDie(dial(url, context));
+                // The refusal's close can arrive with the reply, before the pause; never answer it.
+                channel.ws.close = () => undefined;
+                channel.ws.terminate = () => undefined;
                 yield* channel.send('{"_tag":"Connect"}\n');
                 yield* Effect.orDie(channel.reply);
                 channel.ws.pause();

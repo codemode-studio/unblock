@@ -336,7 +336,8 @@
     {
       "upstream": "apps/server/src/orchestration-v2/Adapters/ClaudeAgentSdkQueryRunner.test.ts",
       "local": "src/orchestration-v2/Adapters/ClaudeAgentSdkQueryRunner.test.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282",
+      "patch": "The detached-job case runs Node as its job, not sleep: macOS 27 hides the environment of Apple's own signed programs from ps -E, so the CLI's marker can only be found on a program like the dev servers agents actually leave running."
     },
     {
       "upstream": "apps/server/src/orchestration-v2/Adapters/ClaudeTaskOutputTail.test.ts",
@@ -573,7 +574,8 @@
     {
       "upstream": "apps/server/src/orchestration-v2/Orchestrator.control-reads.test.ts",
       "local": "src/orchestration-v2/Orchestrator.control-reads.test.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169",
+      "patch": "statement.stat needs Node 26.8; count SQLite VM steps only where it exists, so the file passes on the Node 22.20 floor we keep for the post-quantum TLS"
     },
     {
       "upstream": "apps/server/src/orchestration-v2/Orchestrator.receipt-race.test.ts",
@@ -634,7 +636,8 @@
     {
       "upstream": "apps/server/src/orchestration-v2/ProjectionStore.test.ts",
       "local": "src/orchestration-v2/ProjectionStore.test.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282",
+      "patch": "statement.stat needs Node 26.8; count SQLite VM steps only where it exists, so the file passes on the Node 22.20 floor we keep for the post-quantum TLS"
     },
     {
       "upstream": "apps/server/src/orchestration-v2/ProjectionStore.ts",
@@ -4086,19 +4089,19 @@
       "upstream": "apps/server/src/vcs/GitVcsDriver.test.ts",
       "local": "src/vcs/GitVcsDriver.test.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169",
-      "patch": "Drops the process-launcher case: the server's process launcher is not in this build."
+      "patch": "Drops the process-launcher case: the server's process launcher is not in this build. The bulk-staging case finds the pack where batch fsync (macOS, Windows) nests it, in bulk-checkin's own object directory."
     },
     {
       "upstream": "apps/server/src/vcs/GitVcsDriver.ts",
       "local": "src/vcs/GitVcsDriver.ts",
       "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282",
-      "patch": "Cut edge: inlines isMissingExecutable from source-control-core (code hosts are not in this build). Names: checkpoint commits are by Unblock <unblock@localhost>, not a GitHub noreply address the renames would give to someone else's account. Remove only the record of the app's own missing worktree, never prune every missing worktree of the user's repository."
+      "patch": "Cut edge: inlines isMissingExecutable from source-control-core (code hosts are not in this build). Names: checkpoint commits are by Unblock <unblock@localhost>, not a GitHub noreply address the renames would give to someone else's account. Remove only the record of the app's own missing worktree, never prune every missing worktree of the user's repository. macOS: a restore that removed a nested workspace's last file makes the workspace again before the case-insensitive second pass runs Git in it."
     },
     {
       "upstream": "apps/server/src/vcs/GitVcsDriverCore.test.ts",
       "local": "src/vcs/GitVcsDriverCore.test.ts",
       "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282",
-      "patch": "Remove only the record of the app's own missing worktree, never prune every missing worktree of the user's repository."
+      "patch": "Remove only the record of the app's own missing worktree, never prune every missing worktree of the user's repository. The background-lane case waits for the six commands that may start instead of assuming they all start within one TestClock step, which real I/O before each spawn makes slower on macOS."
     },
     {
       "upstream": "apps/server/src/vcs/GitVcsDriverCore.ts",
@@ -4130,13 +4133,14 @@
     {
       "upstream": "apps/server/src/vcs/VcsProcess.test.ts",
       "local": "src/vcs/VcsProcess.test.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169",
+      "patch": "The fsync fallback case ignores the one git version probe VcsProcess makes to learn whether Git 2.54's configured hooks must be turned off by name."
     },
     {
       "upstream": "apps/server/src/vcs/VcsProcess.ts",
       "local": "src/vcs/VcsProcess.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169",
-      "patch": "Safety: every Git command this service runs is Unblock's bookkeeping, so it runs with hooks off (hooks path, the events it can fire, fsmonitor) and signing off. Cut edge: inlines the two option types it named from source-control-core."
+      "patch": "Safety: every Git command this service runs is Unblock's bookkeeping, so it runs with hooks off (hooks path, the events it can fire, fsmonitor, and on Git 2.54, which lacks the event switch, each configured hook by name) and signing off. Cut edge: inlines the two option types it named from source-control-core."
     },
     {
       "upstream": "apps/server/src/vcs/VcsProjectConfig.ts",
