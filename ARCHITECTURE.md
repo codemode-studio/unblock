@@ -3998,8 +3998,16 @@ not do before.
    and a fake GitHub API. So are the agent's own account in its
    environment, a thread tied to its branch's pull request and settled when
    it merges, and merging, answering review threads, re-running checks and
-   checking out, proven the same way. Issues and reviews are not built, and
-   nothing has run against real GitHub.
+   checking out, proven the same way. Issues and reviews are not built. On
+   2026-12-13 one run went against real GitHub, on this project's own
+   private repository with the owner's `gh`: the host and its account
+   listed, a pull request opened into a throwaway base branch, read, found,
+   followed on the stream, commented on and merged at its head (and refused
+   at a wrong one), and a live Claude thread's shell acted as that account
+   with its token set, none of it found afterwards in the kernel's home or
+   log. Not run against GitHub: a failed check's logs and re-run, a review
+   thread's reply, checking out, a thread settling when its pull request
+   merges, and a second account.
 6. **Views.** A minimal Rune client with the client kernel and the guardrails,
    the copied shared crates, the contract and its generator, the view host,
    themes drawn, the layout setting, the shell and thread views. Proof: an
@@ -4070,9 +4078,8 @@ Waiting on a spike:
 
 Waiting on the owner:
 
-1. **A run against real GitHub, and one against a real ACP agent.** Nothing
-   has reached GitHub or started an ACP agent's own program. Each needs the
-   owner's word, and GitHub a repository he picks.
+1. **A run against a real ACP agent.** No ACP agent's own program has been
+   started. It needs the owner's word and an agent he names.
 2. **The root `LICENSE` and the trademark notice.** MIT is decided (see
    Decisions); who holds the copyright is the owner's to write.
 3. **The repository's folder and the Paper file are still named ADE.**
