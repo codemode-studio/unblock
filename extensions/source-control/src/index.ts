@@ -255,7 +255,7 @@ const RerunChecks = Command.make("source-control.rerunChecks", {
 });
 
 const ReviewComment = Schema.Struct({
-  path: TrimmedNonEmptyString,
+  path: TrimmedNonEmptyString.check(Schema.isMaxLength(4_096)),
   line: Number,
   startLine: Schema.optional(Number),
   side: Schema.optional(
@@ -263,7 +263,7 @@ const ReviewComment = Schema.Struct({
       description: "Default new. old: line numbers in the base, for removed lines.",
     }),
   ),
-  body: TrimmedNonEmptyString,
+  body: TrimmedNonEmptyString.check(Schema.isMaxLength(65_536)),
 });
 type ReviewComment = typeof ReviewComment.Type;
 
@@ -281,7 +281,7 @@ const Review = Command.make("source-control.review", {
     body: Schema.optional(Schema.String.check(Schema.isMaxLength(65_536))),
     comments: Schema.optional(Schema.Array(ReviewComment).check(Schema.isMaxLength(50))),
   }),
-  output: Schema.Struct({ number: Schema.Int, url: Schema.String }),
+  output: Schema.Struct({ number: Schema.Int, url: Schema.optional(Schema.String) }),
 });
 
 const Update = Command.make("source-control.update", {
@@ -1018,6 +1018,11 @@ export default Extension.make({
             readAt: Clock.currentTimeMillis,
           }),
         ),
+        Effect.tap(({ detail }) =>
+          Effect.sync(() => {
+            if (detail.state !== "open") tails.delete(`${repository.key}#${number}`);
+          }),
+        ),
         Effect.map(({ detail, activity, remarks, readAt }): Watched => ({
           number: detail.number,
           readAt,
@@ -1583,7 +1588,7 @@ export default Extension.make({
             })
             .pipe(Effect.mapError(explain));
           const after = yield* acted(repository, target);
-          return { number: target, url: after?.url ?? "" };
+          return { number: target, ...(after === undefined ? {} : { url: after.url }) };
         }),
     );
 

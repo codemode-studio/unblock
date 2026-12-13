@@ -336,8 +336,12 @@ export const make = Effect.gen(function* () {
           if (unread.length === 0) return Effect.void;
           return ensure.pipe(
             Effect.andThen(
-              Effect.forEach(new Set(unread), (each) => readNow(each, false), { discard: true }),
+              Effect.forkIn(
+                Effect.forEach(new Set(unread), (each) => readNow(each, false), { discard: true }),
+                scope,
+              ),
             ),
+            Effect.asVoid,
           );
         }),
       );
@@ -347,7 +351,12 @@ export const make = Effect.gen(function* () {
             Deferred.await(restored),
             Effect.suspend(() =>
               running
-                ? readNow(threadPullRequestKeyOf(normalizeThreadPullRequestKey(change)), true)
+                ? Effect.asVoid(
+                    Effect.forkIn(
+                      readNow(threadPullRequestKeyOf(normalizeThreadPullRequestKey(change)), true),
+                      scope,
+                    ),
+                  )
                 : Effect.void,
             ),
           ),
