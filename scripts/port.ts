@@ -323,6 +323,7 @@ const add = (paths: string[]) => {
 const verify = () => {
   let checked = 0;
   let drifted = 0;
+  let badMarks = 0;
   for (const l of loadManifests()) {
     const clone = cloneOf(l.manifest);
     if (!fs.existsSync(clone)) {
@@ -363,15 +364,19 @@ const verify = () => {
     }
     for (const local of l.manifest.portOnly ?? []) {
       if (!isTest(local) || !l.manifest.files.some((e) => e.local === local)) {
-        drifted += 1;
+        badMarks += 1;
         console.log(
-          `drifted ${rel(l.file)}: "portOnly" names ${local}, which is not a ported test`,
+          `bad mark in ${rel(l.file)}: "portOnly" names ${local}, which is not a ported test`,
         );
       }
     }
   }
-  if (drifted > 0) {
-    console.log(`port verify: ${drifted} of ${checked} ported files and stand-ins drifted.`);
+  if (drifted > 0 || badMarks > 0) {
+    const problems = [
+      ...(drifted > 0 ? [`${drifted} of ${checked} ported files and stand-ins drifted`] : []),
+      ...(badMarks > 0 ? [`${badMarks} "portOnly" entries are not ported tests`] : []),
+    ];
+    console.log(`port verify: ${problems.join("; ")}.`);
     process.exitCode = 1;
   } else if (checked > 0) {
     console.log(`port verify: ${checked} ported files and stand-ins match upstream.`);
