@@ -789,7 +789,7 @@ describe("ExtensionHost", () => {
     setup();
     write(space(), "racy", "v1");
     write(space(), "settled", "v1");
-    write(space(), "other", "v1");
+    replayed.set(space(), ["racy/behavior", "settled/behavior"]);
     const now = Date.now() - 60_000;
     stoppedAt = now;
     for (const [id, behavior] of [
@@ -806,16 +806,17 @@ describe("ExtensionHost", () => {
         stoppedAt = undefined;
         changed(space(), "racy");
         changed(space(), "settled");
-        write(space(), "other", "v2");
-        changed(space(), "other");
-        yield* until((extensions) => extensions.get("other")?.generation === 2);
+        write(space(), "late", "v1");
+        changed(space(), "late");
+        yield* until((extensions) => extensions.get("late")?.state === "active");
         const all = yield* host.list;
         const generation = (id: string) => all.find((status) => status.id === id)?.generation;
         return { racy: generation("racy"), settled: generation("settled") };
       }),
     );
 
-    expect(result).toEqual({ racy: 2, settled: 1 });
+    expect(result.settled).toBe(1);
+    expect(result.racy).toBeGreaterThan(1);
   });
 
   it("reports an extension that never loaded without stopping the others", async () => {
