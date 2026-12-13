@@ -23,6 +23,7 @@ import "./fake-claude.ts";
 import "./fake-codex.ts";
 import "./fake-tailscale.ts";
 import { connect, post } from "./http-mcp.ts";
+import { SYSTEM_SHELL } from "./system-shell.ts";
 import { runOptions } from "./test-signal.ts";
 
 interface Measured {
@@ -688,7 +689,7 @@ describe("what the kernel sends stays within its budget", () => {
   it("sends a terminal's redraw and its output within a bound", SLOW, async () => {
     const result = await run(
       Effect.gen(function* () {
-        yield* invokeRaw("settings.set", { id: "terminal.shell", value: "/bin/sh" });
+        yield* invokeRaw("settings.set", { id: "terminal.shell", value: SYSTEM_SHELL });
         const threadId = yield* createIn("terminal", "Terminal");
         const { terminalId } = yield* invoke(
           "terminal.open",
