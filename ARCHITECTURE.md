@@ -455,6 +455,14 @@ Secrets:
   when its manifest declares it.
 - **A process gets a secret at start, in its environment,** and nowhere else:
   an MCP server's key, the GitHub token of a thread.
+- **An extension's own named secrets.** Where a setting's fixed fields cannot
+  hold a secret, such as one per variable of each MCP server, the SDK's
+  `Secrets` keeps a value under a name the extension chooses (letters,
+  digits, `.`, `_` and `-`), one file each in
+  `<space>/secrets/<extension id>/`, through the same store as settings'
+  secrets. It needs the `secrets` capability, no client or other extension
+  reads one, and an extension being tried by `extensions.check` reads them
+  and changes none.
 - **When an agent needs a secret from the user** it asks through a command.
   The user types it into a private field, the value goes to the store behind a
   one-use reference, and it never enters the conversation.
@@ -943,6 +951,83 @@ export class KernelRpcs extends RpcGroup.make(
   removes it.
 - The SDK ships a skill that teaches an agent to write an extension, generated
   from the SDK's types and the view contract.
+
+### The user's MCP servers
+
+A user registers their own MCP servers once (a database tool, a design tool,
+an issue tracker), and the threads they choose can use them whatever agent
+runs there. The built-in `mcp-servers` extension keeps them and runs them.
+
+- **The kernel is the only client of a user's server.** Upstream hands each
+  enabled server to the agent's own program as its configuration when a
+  session starts, its secrets in place, and proxies through its own endpoint
+  only HTTP servers it signed in to. We run every server from the kernel and
+  give agents two commands instead: `mcp-servers.tools` (on the short list)
+  lists the tools of the servers the thread is offered, and
+  `mcp-servers.call` runs one. That keeps one place in control and works the
+  same for every provider: each call is a command, so the thread's access
+  mode, the link fence and the offering are checked on every call; a server's
+  secrets go only into the server's process, never an agent's; and the
+  agent's tool list holds two tools however many servers and tools exist.
+  What it costs: an agent sees the user's tools through those two tools, not
+  as its own, so its harness's per-tool permission rules do not apply to
+  them; the kernel's do.
+- **What a server is.** A program started over stdio: `command`, `args` and
+  `env`, each variable a plain `value` or a `secret`. At most 50, named as
+  upstream names them (lowercase, digits, `-`, `_`, up to 48). They live in
+  the extension's own store, not in a setting, because `settings.set` is open
+  to anything at full access, an agent included, and a setting cannot hold a
+  secret per variable.
+- **Only a person at full access adds, changes, offers or removes one.**
+  `mcp-servers.set`, `remove` and `offer` are `admin`, exposed to the palette
+  and the CLI only, and refuse every caller but a person with no link: no
+  agent, automation, bot or extension, and no machine over a link. An agent
+  cannot propose one either; there is no approval flow yet, so it asks the
+  person, who runs the command. `mcp-servers.list` reads them for anyone with
+  a read level, secrets shown as `{ "secret": "stored" }`.
+- **Who gets which server: nobody until the person says.** A new server is
+  offered to no thread. `mcp-servers.offer` turns it on or off for every
+  thread (the server's `enabled`), for a project, or for one thread, and the
+  narrowest wins, as upstream's project and thread overrides do. A delegated
+  task with no switch of its own gets what the thread that delegated it gets;
+  a fork and a workflow's step follow their project like any thread. A thread
+  a link started, at any level, and a thread that arrived from another
+  machine and was not adopted get none, and neither does any caller that came
+  through a link. Switching a server, changing it or removing it stops its
+  processes; they start again on the next call where it is still offered.
+- **A tool that may change something needs what a shell command needs.** A
+  tool the server marks `readOnlyHint` runs at any level; any other needs the
+  `auto` access mode, and is refused below it with what to do. The server is
+  the user's own choice, so its own marking is trusted.
+- **One process per server and thread, started when the thread first needs
+  it.** It runs in the thread's folder, with the kernel's environment and the
+  server's variables, on the spawner the host gives extensions (killed two
+  seconds after a stop), through Effect's `McpClient` over stdio, loaded only
+  on first use. It stops after ten minutes without a call, when its thread is
+  deleted, at unload and at `un stop`; at most 16 run at once, a new one
+  stopping the least recently used idle one, and refused while every one is
+  busy. Kernel startup only subscribes to thread deletions.
+- **Bounded.** Each `tools` and `call` takes `timeoutSeconds` (60 by default,
+  300 at most) for starting the server and the call together; a server that
+  has not answered by then is stopped. A message over 1 MB stops the server,
+  and one that exits mid-call is reported and started again on the next call.
+  A result reaches the agent as text, images, audio and binary resources left
+  out with a note, cut at 32,000 characters with `truncated`; a listing gives
+  input schemas only when one server is named and fits 24,000 characters,
+  dropping schemas, then tools. What a server returns is untrusted text, given
+  to the agent as a tool's result.
+- **Secrets.** A secret variable is kept with `Secrets` as
+  `<space>/secrets/mcp-servers/<server>.env.<VARIABLE>`, never returned by a
+  read, never logged (the kernel logs no command's input), never in a
+  thread's events, since the agent never sees it. Sending
+  `{ "secret": "stored" }` keeps it, leaving the variable out removes it, and
+  removing the server removes them all.
+- **Not built.** HTTP servers (Effect's `McpClient` has the transport; it needs
+  an HTTP client for extensions and headers read from `Secrets`), OAuth
+  sign-in for remote servers (upstream's client sign-in and its gateway),
+  importing the servers agents' own config files name, prompts and resources,
+  telling a thread's agent in its instructions which servers it has, and a
+  view.
 
 ## Orchestration
 
@@ -1841,11 +1926,10 @@ Instances belong to a space, so Personal and Work keep separate sign-ins.
   is and an estimated cost from a public price table. Where an agent reports
   subscription limits, the Usage page shows them, and a thread that hits one
   waits and resumes when it resets.
-- **MCP servers for agents** are a space setting, with project overrides and a
-  switch per thread. An entry is a command or a URL with variables, some of
-  them secrets. They are handed to each agent when its session starts; Unblock
-  never edits an agent's own config files. Unblock's own MCP server is added to
-  every session.
+- **The user's own MCP servers** are kept by the built-in `mcp-servers`
+  extension and run by the kernel, never handed to an agent's program: see
+  The user's MCP servers. Unblock never edits an agent's own config files, and
+  its own MCP server is the only one a session is given.
 - **Skills.** Unblock lists the skills each agent reports and lets the user turn
   one off for a space, a project or a thread. It does not write them.
 - **The composer's menus** are assembled, not hard-coded: `/` offers Unblock's
@@ -4288,6 +4372,11 @@ code".
   text another person wrote (no comment, path, URL, merge queue reason, and
   check names only cut short), and never tells the agent to act; the agent
   reads the words through `source-control_read`, as a tool's result.
+- **A user's MCP server acts with the user's power.** It is a program the
+  user chose, run as the user, so only a person at full access here adds,
+  changes or offers one, its secrets stay in the kernel and its process, and
+  no thread a link started or that arrived unadopted is offered one (see The
+  user's MCP servers).
 - **A workflow is code the user installed.** Its `call` runs at the
   definition's `accessMode`, whoever started the run, so it may reach
   commands an agent could not call directly and threads other than the
@@ -4619,6 +4708,7 @@ unblock/
 │   ├── github/           the first code host
 │   ├── browser/          browse for agents; the integrated browser's panel
 │   ├── terminal/         each thread's shells, in OpenCode's pty daemon
+│   ├── mcp-servers/      the user's own MCP servers, run by the kernel for the threads offered them
 │   ├── automations/      triggers, timers and runs that start threads by themselves
 │   ├── workflows/        durable runs of the workflows space extensions define, on upstream's engine
 │   ├── spaces/           people, invitations, roles, presence, the audit view
