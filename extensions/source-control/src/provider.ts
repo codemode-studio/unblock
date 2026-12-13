@@ -84,6 +84,8 @@ export interface Implementation {
   ) => Effect.Effect<Readonly<Record<string, string>>>;
   /** The repository and key an issue's web URL names on one of the hosts, or null when it names none. */
   readonly issueUrl?: (url: string) => Effect.Effect<IssueAddress | null>;
+  /** Whether the hosts' issue trackers could name an issue by `key`; one they could not belongs to another tracker. */
+  readonly isIssueKey?: (key: string) => boolean;
   /** Builds a connection that acts as `account` for as long as the scope lasts. */
   readonly connect: (
     account: Account,

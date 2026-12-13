@@ -1781,6 +1781,16 @@ const issuesOf = (threadId: string) =>
         .issues ?? [],
   );
 
+const createThread = (folder: string) =>
+  Effect.map(
+    invoke("threads.create", {
+      folder,
+      modelSelection: { instanceId: "scripted", model: "scripted-model" },
+      accessMode: "auto",
+    }),
+    (created) => (created as { threadId: string }).threadId,
+  );
+
 describe("issues on threads", () => {
   it("ties an issue to a thread, shows it there, finds the thread from the issue, and keeps the tie across a restart", async () => {
     const first = await startKernel("issue-links");
@@ -1901,5 +1911,47 @@ describe("issues on threads", () => {
     expect(
       filesHolding(first.home, [PERSONAL, WORK], [NodePath.join(first.home, "fake-gh", "tokens")]),
     ).toEqual([]);
+  });
+
+  describe("with a second tracker", () => {
+    let kernel: Awaited<ReturnType<typeof startKernel>>;
+    beforeAll(async () => {
+      kernel = await startKernel("issue-trackers");
+    });
+    afterAll(() => stopKernel(kernel.home));
+
+    it("asks the next tracker for an issue the code host's does not know, and refuses one no tracker knows", async () => {
+      github.repository("donnes-personal", "unblock");
+      const work = await checkout(kernel, "donnes-personal", "unblock");
+      const plain = await checkout(kernel, "donnes-personal", "unblock-plain");
+      git(plain, "remote", "remove", "origin");
+      const result = await kernel.run(
+        Effect.gen(function* () {
+          const threadId = yield* createThread(work);
+          const plainThread = yield* createThread(plain);
+          return {
+            named: yield* invoke("threads.linkIssue", { threadId, issue: "SCR-12" }),
+            noRemote: yield* invoke("threads.linkIssue", {
+              threadId: plainThread,
+              issue: "SCR-3",
+            }),
+            unknown: yield* refusal("threads.linkIssue", { threadId, issue: "ENG-7" }),
+            failing: yield* refusal("threads.linkIssue", { threadId, issue: "SCR-0" }),
+          };
+        }),
+      );
+      expect(result).toEqual({
+        named: {
+          issue: expect.objectContaining({ tracker: "scripted", key: "SCR-12" }),
+          alreadyLinked: false,
+        },
+        noRemote: {
+          issue: expect.objectContaining({ tracker: "scripted", key: "SCR-3" }),
+          alreadyLinked: false,
+        },
+        unknown: expect.stringContaining("No issue tracker Unblock reaches knows ENG-7."),
+        failing: expect.stringContaining("SCR-0 was deleted."),
+      });
+    });
   });
 });

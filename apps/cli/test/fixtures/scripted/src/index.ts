@@ -2,11 +2,13 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
+import * as ThreadIssues from "@unblock/extension-threads/issues";
 import * as Provider from "@unblock/extension-threads/provider";
 import { CodexProviderCapabilitiesV2 } from "@unblock/orchestration/orchestration-v2/Adapters/CodexAdapterV2";
 import type * as OrchestrationRuntime from "@unblock/orchestration/host/OrchestrationRuntime";
 import * as ScriptedProvider from "@unblock/orchestration/host/testing/scripted-provider";
 import {
+  IssueTrackerKind,
   NodeId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -223,6 +225,27 @@ export default Extension.make({
       ({ unavailable, textGeneration, switchesModeInSession }) =>
         offer(unavailable, textGeneration, switchesModeInSession).pipe(Effect.as({})),
     );
+    yield* ExtensionPoint.contribute(ThreadIssues.point, {
+      descriptor: { title: "Scripted issues" },
+      implementation: {
+        name: ({ issue }) => {
+          const key = /^SCR-(\d+)$/.exec(issue)?.[0];
+          if (key === undefined) return Effect.succeed(null);
+          if (key === "SCR-0") {
+            return Effect.fail(new ThreadIssues.Unavailable({ reason: "SCR-0 was deleted." }));
+          }
+          return Effect.succeed({
+            tracker: IssueTrackerKind.make("scripted"),
+            host: "issues.scripted.invalid",
+            scope: "unblock",
+            key,
+            url: `https://issues.scripted.invalid/unblock/${key}`,
+            displayKey: key,
+            title: `${key}: keep the sidebar row small when a thread is tied to many issues`,
+          });
+        },
+      },
+    });
     yield* Command.handle(
       command(
         "report-usage",

@@ -148,7 +148,9 @@ export interface Repository {
   readonly root: string;
   readonly host: string;
   readonly repository: string;
-  readonly provider: { readonly implementation: Pick<Provider.Implementation, "issueUrl"> };
+  readonly provider: {
+    readonly implementation: Pick<Provider.Implementation, "issueUrl" | "isIssueKey">;
+  };
   readonly issues: IssueTrackerApi | undefined;
 }
 
@@ -214,8 +216,11 @@ const entryOf = (
 export const register = Effect.fnUntraced(function* (resolve: {
   /** The folder's repository, when `caller` may read it. */
   readonly at: (folder: string, caller: Caller) => Effect.Effect<Repository, Command.Failure>;
-  /** The repository a thread works in, without a caller: the thread already reaches it. */
-  readonly forThread: (folder: string) => Effect.Effect<Repository, Command.Failure>;
+  /**
+   * The repository a thread works in, without a caller: the thread already reaches it. Null
+   * when the folder has no remote on a code host.
+   */
+  readonly forThread: (folder: string) => Effect.Effect<Repository | null, Command.Failure>;
 }) {
   const open = Effect.fnUntraced(function* (folder: string, caller: Caller) {
     const repository = yield* resolve.at(folder, caller);
@@ -339,7 +344,15 @@ export const register = Effect.fnUntraced(function* (resolve: {
       name: ({ folder, issue }) =>
         Effect.gen(function* () {
           const repository = yield* resolve.forThread(folder);
-          if (isUrl(issue) && (yield* issueUrl(repository, issue)) === null) return null;
+          if (repository === null) return null;
+          if (isUrl(issue)) {
+            const parsed = yield* issueUrl(repository, issue);
+            if (parsed === null || parsed.host !== repository.host) return null;
+          } else if (
+            repository.provider.implementation.isIssueKey?.(issue.replace(/^#/, "")) === false
+          ) {
+            return null;
+          }
           const tracker = yield* trackerOf(repository);
           const target = yield* locate(repository, issue);
           const named = yield* (

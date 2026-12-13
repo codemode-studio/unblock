@@ -88,6 +88,7 @@ export default Extension.make({
               return parsed === null ? null : (definition.parseIssueUrl?.(parsed, false) ?? null);
             }),
           ),
+        isIssueKey: (key) => /^[1-9]\d*$/.test(key) && Number(key) <= 2_147_483_647,
         connect: (account) =>
           Effect.gen(function* () {
             const { connect } = yield* Effect.promise(() => import("./connection.ts"));
