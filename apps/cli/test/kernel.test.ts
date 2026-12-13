@@ -1483,6 +1483,7 @@ export default Extension.make({ activate: Command.handle(Ping, () => Effect.succ
     } finally {
       mcp.child.kill();
       NodeFS.rmSync(NodePath.join(extensions(), "extra"), { recursive: true, force: true });
+      await run(until((all) => !all.has("extra")));
     }
   });
 });
