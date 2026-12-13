@@ -60,6 +60,7 @@ import * as Queue from "./queue.ts";
 import * as Search from "./search.ts";
 import * as ShellStream from "./shell-stream.ts";
 import * as Sidebar from "./sidebar.ts";
+import * as Storage from "./storage.ts";
 import * as ThreadStream from "./thread-stream.ts";
 import { agentCaller, register as offerWorkspaces } from "./workspace-offer.ts";
 
@@ -415,6 +416,7 @@ export default Extension.make({
         Effect.orElseSucceed(() => ""),
       ),
     }).pipe(Effect.provideContext(services));
+    yield* Storage.register.pipe(Effect.provideContext(services));
     yield* ShellStream.register.pipe(Effect.provideContext(services));
     yield* Stream.handle(Shell, (input, { after }) => ShellStream.subscribe(input, after)).pipe(
       Effect.provideContext(services),
