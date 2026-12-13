@@ -1,5 +1,6 @@
 import {
   EventId,
+  IssueTrackerKind,
   type OrchestrationV2ThreadShell,
   ProjectId,
   ProviderInstanceId,
@@ -191,6 +192,47 @@ it.layer(layer)("threads.list's pages", (test) => {
           }
         }
       }),
+  );
+
+  test.effect("find an issue's threads past a thread whose stored payload is not JSON", () =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`DELETE FROM orchestration_v2_projection_threads`;
+      const planned = (id: string) => ({
+        id: ThreadId.make(id),
+        updatedAt: 1,
+        settledOverride: null,
+        settledAt: null,
+        archived: false,
+        deleted: false,
+      });
+      yield* create(store, planned("thread:linked"));
+      yield* create(store, planned("thread:broken"));
+      const issue = { tracker: "github", host: "github.com", scope: "donnes/fsearch", key: "12" };
+      yield* sql`UPDATE orchestration_v2_projection_threads
+        SET payload_json = json_set(payload_json, '$.issues', json_array(json(${JSON.stringify({
+          ...issue,
+          projectId: "project:list",
+          url: "https://github.com/donnes/fsearch/issues/12",
+          source: "manual",
+          linkedAt: DateTime.formatIso(at(1)),
+          displayKey: "#12",
+          title: "Index hidden files",
+        })})))
+        WHERE thread_id = 'thread:linked'`;
+      yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json = '{'
+        WHERE thread_id = 'thread:broken'`;
+      const page = yield* listThreadPage({
+        after: undefined,
+        limit: 10,
+        issue: { ...issue, tracker: IssueTrackerKind.make(issue.tracker) },
+      }).pipe(Effect.ensuring(Effect.ignore(sql`DELETE FROM orchestration_v2_projection_threads`)));
+      assert.deepStrictEqual(
+        page.threads.map((shell) => shell.id),
+        ["thread:linked"],
+      );
+    }),
   );
 
   test.effect(

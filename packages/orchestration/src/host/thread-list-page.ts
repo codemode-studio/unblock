@@ -79,7 +79,9 @@ export const listThreadPage = Effect.fn("listThreadPage")(function* (input: {
     input.issue === undefined
       ? sql``
       : sql` AND EXISTS (
-          SELECT 1 FROM json_each(t.payload_json, '$.issues') link
+          SELECT 1 FROM json_each(
+            CASE WHEN json_valid(t.payload_json) THEN t.payload_json END, '$.issues'
+          ) link
           WHERE json_extract(link.value, '$.key') = ${input.issue.key.trim()}
             AND json_extract(link.value, '$.tracker') = ${input.issue.tracker}
             AND lower(json_extract(link.value, '$.host')) = ${input.issue.host.trim().toLowerCase()}
