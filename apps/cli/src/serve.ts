@@ -170,7 +170,9 @@ export const serve = (options: { readonly version: string; readonly level: Level
         process.send(READY);
         process.disconnect();
       }
-      yield* Deferred.await(stopping);
+      yield* Deferred.await(stopping).pipe(
+        Effect.onInterrupt(() => Effect.logInfo("Kernel stopping on a signal")),
+      );
       yield* Effect.logInfo("Kernel stopping");
     }).pipe(Effect.scoped);
   }).pipe(

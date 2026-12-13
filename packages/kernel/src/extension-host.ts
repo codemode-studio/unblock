@@ -23,6 +23,7 @@ import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Latch from "effect/Latch";
 import * as Layer from "effect/Layer";
@@ -86,6 +87,7 @@ interface Loaded {
 
 const RELOAD_DEBOUNCE = "100 millis";
 const TRIAL_LIMIT = "10 seconds";
+const SLOW_UNLOAD = "10 seconds";
 const WATCH_RESTART_DELAY = 100;
 const WATCH_RETRY_LIMIT = 5_000;
 const isExtensionId = Schema.is(ExtensionId);
@@ -235,18 +237,44 @@ const make = Effect.gen(function* () {
       );
     });
 
+  /** Says in the log when an extension starts and finishes unloading, and warns when that is slow. */
+  const logUnload = Effect.fnUntraced(function* (id: ExtensionId, scope: Scope.Closeable) {
+    let slow: Fiber.Fiber<void> | undefined;
+    yield* Scope.addFinalizer(
+      scope,
+      Effect.suspend(() =>
+        slow === undefined
+          ? Effect.void
+          : Fiber.interrupt(slow).pipe(Effect.andThen(Effect.logDebug("Extension unloaded"))),
+      ).pipe(Effect.annotateLogs({ extension: id })),
+    );
+    return Scope.addFinalizer(
+      scope,
+      Effect.gen(function* () {
+        yield* Effect.logDebug("Unloading extension");
+        slow = yield* Effect.logWarning(
+          `Extension ${id} has been unloading for ${SLOW_UNLOAD}; the kernel cannot stop until it finishes.`,
+        ).pipe(Effect.delay(SLOW_UNLOAD), Effect.forkDetach);
+      }).pipe(Effect.annotateLogs({ extension: id })),
+    );
+  });
+
   const activate = Effect.fnUntraced(function* (
     id: ExtensionId,
     manifest: ExtensionManifest,
     extension: Extension.Extension,
   ) {
     const scope = yield* Scope.fork(hostScope);
+    const unloading = yield* logUnload(id, scope);
     const exit = yield* live(id, manifest).pipe(
       Effect.flatMap((services) => withServices(id, manifest, services, extension.activate)),
       Scope.provide(scope),
       Effect.exit,
     );
-    if (Exit.isSuccess(exit)) return { scope };
+    if (Exit.isSuccess(exit)) {
+      yield* unloading;
+      return { scope };
+    }
     yield* Scope.close(scope, exit);
     return { reason: `Activation failed: ${Cause.pretty(exit.cause)}` };
   });
