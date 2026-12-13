@@ -574,7 +574,9 @@ describe("workflows", () => {
         const folder = repository(NodePath.join(home, "monodrive"));
         const { project } = yield* invoke<{ project: { id: string } }>("projects.add", { folder });
         const runId = yield* start("agent", { project: project.id });
-        const turn = yield* invoke<{ turn: number; text: string }>("scripted.next-turn", {});
+        const turn = yield* invoke<{ turn: number; text: string }>("scripted.next-turn", {
+          workflowRunId: runId,
+        });
         yield* invoke("scripted.text", {
           turn: turn.turn,
           itemId: "answer",
@@ -604,10 +606,10 @@ describe("workflows", () => {
             folder,
           });
           const first = yield* start("agent", { project: project.id });
-          yield* invoke("scripted.next-turn", {});
+          yield* invoke("scripted.next-turn", { workflowRunId: first });
           const [step] = (yield* get(first)).steps;
           const second = yield* start("agent", { project: project.id });
-          yield* invoke("scripted.next-turn", {});
+          yield* invoke("scripted.next-turn", { workflowRunId: second });
           const [cancelledStep] = (yield* get(second)).steps;
           return {
             runId: first,
@@ -665,7 +667,7 @@ describe("workflows", () => {
           const steps = (yield* get(runId)).steps;
 
           const stopped = yield* start("agent", { project: NodePath.join(home, "bot-box") });
-          yield* invoke("scripted.next-turn", {});
+          yield* invoke("scripted.next-turn", { workflowRunId: stopped });
           const [step] = (yield* get(stopped)).steps;
           yield* invoke("threads.interrupt", { threadId: step?.threadId ?? "" });
           const paused = yield* untilRun(stopped, (each) => each.status === "paused");
@@ -695,7 +697,7 @@ describe("workflows", () => {
             folder,
           });
           const started = yield* start("agent", { project: project.id });
-          yield* invoke("scripted.next-turn", {});
+          yield* invoke("scripted.next-turn", { workflowRunId: started });
           const [step] = (yield* get(started)).steps;
           return { runId: started, threadId: step?.threadId ?? "" };
         }),
@@ -741,13 +743,15 @@ describe("workflows", () => {
             folder,
           });
           const runId = yield* start("agent", { project: project.id });
-          yield* invoke("scripted.next-turn", {});
+          yield* invoke("scripted.next-turn", { workflowRunId: runId });
           const [step] = (yield* get(runId)).steps;
           const deleted = step?.threadId ?? "";
           yield* invoke("threads.delete", { threadId: deleted });
           const paused = yield* untilRun(runId, (each) => each.status === "paused");
           yield* invoke("workflows.resume", { runId });
-          const turn = yield* invoke<{ turn: number; text: string }>("scripted.next-turn", {});
+          const turn = yield* invoke<{ turn: number; text: string }>("scripted.next-turn", {
+            workflowRunId: runId,
+          });
           yield* invoke("scripted.text", {
             turn: turn.turn,
             itemId: "answer",
@@ -776,7 +780,9 @@ describe("workflows", () => {
             folder: repository(NodePath.join(home, "fsearch")),
           });
           const runId = yield* start("typed", { project: project.id });
-          const turn = yield* invoke<{ turn: number; text: string }>("scripted.next-turn", {});
+          const turn = yield* invoke<{ turn: number; text: string }>("scripted.next-turn", {
+            workflowRunId: runId,
+          });
           const [step] = (yield* get(runId)).steps;
           const threadId = step?.threadId ?? "";
           const listed = yield* invoke<{ threads: ReadonlyArray<{ threadId: string }> }>(

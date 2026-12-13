@@ -71,13 +71,15 @@ type ItemSpec = typeof ItemSpec.Type;
 interface TurnOf {
   readonly threadId?: string | undefined;
   readonly parentThreadId?: string | undefined;
+  readonly workflowRunId?: string | undefined;
 }
 const forThread =
-  ({ threadId, parentThreadId }: TurnOf) =>
+  ({ threadId, parentThreadId, workflowRunId }: TurnOf) =>
   (turn: ScriptedProvider.ScriptedTurn) =>
     (threadId === undefined || turn.input.threadId === threadId) &&
     (parentThreadId === undefined ||
-      turn.input.appThread.lineage.parentThreadId === parentThreadId);
+      turn.input.appThread.lineage.parentThreadId === parentThreadId) &&
+    (workflowRunId === undefined || turn.input.appThread.workflowRun?.runId === workflowRunId);
 
 const command = <I, O>(
   name: string,
@@ -284,6 +286,7 @@ export default Extension.make({
         Schema.Struct({
           threadId: Schema.optional(Schema.String),
           parentThreadId: Schema.optional(Schema.String),
+          workflowRunId: Schema.optional(Schema.String),
         }),
         Schema.Struct({
           turn: Schema.Number,
