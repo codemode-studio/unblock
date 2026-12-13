@@ -3136,7 +3136,11 @@ invent.
 
 - **The user's real browser**, for anything that needs their logins. browse
   gives every thread's agent tools for it and hands a tab back when a person
-  is needed. The `browser` extension adds it to each thread.
+  is needed. The `browser` extension adds it to each thread. Until a setting
+  of ours turns it on, no agent reaches it: the credential `threads` issues
+  carries no `preview` capability, so upstream's Claude adapter never starts
+  Claude Code with Claude in Chrome (`CLAUDE_CODE_ENABLE_CFC`), and
+  `apps/cli/test/claude-chrome.test.ts` fails if it does.
 - **The integrated browser** is a Chromium that the kernel runs on the machine
   and streams to the app, the way T3 Code does for its web and mobile clients:
   the app paints the frames and sends clicks and keys back. One implementation
