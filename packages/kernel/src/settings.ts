@@ -13,7 +13,7 @@ import {
   type SettingState,
   STORED,
 } from "@unblock/contracts/setting";
-import { type ExtensionPoint, Registry, Setting, type Stream } from "@unblock/sdk";
+import { type ExtensionPoint, Registry, Secrets, Setting, type Stream } from "@unblock/sdk";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -61,6 +61,11 @@ export class Settings extends Context.Service<
   Settings,
   {
     readonly forExtension: (extension: ExtensionIdentity) => Setting.Settings["Service"];
+    /** The extension's own named secrets, in a folder of its own in the space's secrets folder. */
+    readonly secretsFor: (
+      extension: ExtensionIdentity,
+      writable: boolean,
+    ) => Secrets.Secrets["Service"];
     /** Sends a fresh snapshot when the extension that loaded, reloaded or left declares settings. */
     readonly extensionChanged: (id: ExtensionId) => Effect.Effect<void>;
     /**
@@ -94,6 +99,11 @@ const isSettingId = Schema.is(SettingId);
 
 const unavailable = (file: string, why: string) =>
   new SettingsUnavailable({ reason: `Cannot use ${file}: ${why}` });
+
+const refused = (reason: string) => Effect.fail(new Secrets.SecretsUnavailable({ reason }));
+
+const failed = (error: SettingsUnavailable) =>
+  new Secrets.SecretsUnavailable({ reason: error.reason });
 
 const unchangeable = new SettingsUnavailable({
   reason: "Settings cannot be changed while an extension is being tried.",
@@ -357,7 +367,38 @@ const makeFor = Effect.fnUntraced(function* (registry: Registry["Service"], writ
     };
   };
 
-  return { forExtension, extensionChanged };
+  const isSecretName = Schema.is(Secrets.SecretName);
+
+  const secretsFor = (
+    extension: ExtensionIdentity,
+    changeable: boolean,
+  ): Secrets.Secrets["Service"] => {
+    const at = (name: string) => {
+      if (extension.manifest.capabilities?.includes("secrets") !== true) {
+        return refused(
+          `${extension.id} keeps no secrets. Add "secrets" to the capabilities in its extension.json.`,
+        );
+      }
+      const folder = layers.at(-1)?.secrets;
+      if (folder === undefined) return refused("This kernel keeps no secrets.");
+      if (!isSecretName(name)) return refused(`${name} is not a secret's name.`);
+      return Effect.succeed(path.join(folder, extension.id, name));
+    };
+    const change = <A>(effect: Effect.Effect<A, Secrets.SecretsUnavailable>) =>
+      changeable ? effect : refused("Secrets cannot be changed while an extension is being tried.");
+    return {
+      get: (name) =>
+        Effect.flatMap(at(name), (file) => Effect.mapError(secrets.read(file), failed)),
+      set: (name, value) =>
+        change(
+          Effect.flatMap(at(name), (file) => Effect.mapError(secrets.write(file, value), failed)),
+        ),
+      remove: (name) =>
+        change(Effect.flatMap(at(name), (file) => Effect.mapError(secrets.remove(file), failed))),
+    };
+  };
+
+  return { forExtension, extensionChanged, secretsFor };
 });
 
 export const layer = Layer.effect(

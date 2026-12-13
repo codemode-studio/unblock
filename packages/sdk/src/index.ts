@@ -10,6 +10,7 @@ export { KernelHome } from "./kernel-home.ts";
 export * as Machine from "./machine.ts";
 export * as Extensions from "./extensions.ts";
 export { Registry } from "./registry.ts";
+export * as Secrets from "./secrets.ts";
 export * as Setting from "./setting.ts";
 export * as Store from "./store.ts";
 export * as Stream from "./stream.ts";

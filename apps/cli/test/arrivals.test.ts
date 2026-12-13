@@ -739,7 +739,7 @@ describe("receiving a moved thread", () => {
   );
 
   it(
-    "lets only a person here adopt a thread that arrived, and only such a thread, and forks none before it is adopted",
+    "lets only a person here adopt a thread that arrived, and only such a thread, and forks none and offers it none of the user's MCP servers before it is adopted",
     SLOW,
     async () => {
       const work = await packed((laptop) => {
@@ -758,6 +758,15 @@ describe("receiving a moved thread", () => {
           const tools = yield* Effect.promise(() => agent.tools());
           yield* complete(turn.turn);
           const environment = turn.environment;
+          yield* invoke("mcp-servers.set", { name: "everywhere", command: "true", enabled: true });
+          const serverOffered = () =>
+            Effect.map(
+              invoke<{ servers: ReadonlyArray<{ offered?: boolean }> }>("mcp-servers.list", {
+                threadId: imported.threadId,
+              }),
+              ({ servers }) => servers.map(({ offered }) => offered),
+            );
+          const serverBeforeAdopt = yield* serverOffered();
           const { threadId: local } = yield* invoke<{ threadId: string }>("threads.create", {
             folder: listed,
             modelSelection: scripted,
@@ -770,6 +779,7 @@ describe("receiving a moved thread", () => {
             notMoved: yield* why(invoke("threads.adopt", { threadId: local })),
             adopted: yield* invoke("threads.adopt", { threadId: imported.threadId }),
             twice: yield* invoke("threads.adopt", { threadId: imported.threadId }),
+            servers: { beforeAdopt: serverBeforeAdopt, afterAdopt: yield* serverOffered() },
             origin: (yield* invoke<Detail>("threads.get", { threadId: imported.threadId }))
               .projection.thread.linkOrigin,
             local,
@@ -784,6 +794,7 @@ describe("receiving a moved thread", () => {
         notMoved: `Thread ${result.local} didn't arrive from another machine, so there is nothing to adopt.`,
         adopted: { adopted: true },
         twice: { adopted: false },
+        servers: { beforeAdopt: [false], afterAdopt: [true] },
         origin: expect.objectContaining({ label: "fsearch-adopt", adopted: true }),
         local: result.local,
         account: { GH_TOKEN: "", GITHUB_TOKEN: "" },

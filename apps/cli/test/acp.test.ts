@@ -22,6 +22,7 @@ import "./fake-tailscale.ts";
 const REPO = NodeURL.fileURLToPath(new URL("../../../", import.meta.url));
 const MAIN = NodePath.join(REPO, "apps/cli/src/main.ts");
 const OFF = NodeURL.fileURLToPath(new URL("./fixtures/agent-claude-off", import.meta.url));
+const FAKE_MCP = NodeURL.fileURLToPath(new URL("./fixtures/fake-mcp/server.mjs", import.meta.url));
 const SLOW = { timeout: 60_000 };
 
 const KNOWN = [
@@ -316,6 +317,48 @@ describe("ACP agents", () => {
         broken: expect.any(String),
         mended: "available",
         started: "gemini --acp",
+      });
+    },
+  );
+
+  it(
+    "reaches the user's MCP server through the kernel's tools, handing the agent's program no server of its own",
+    SLOW,
+    async () => {
+      const state = NodePath.join(home, "fake-mcp-acp");
+      NodeFS.mkdirSync(state, { recursive: true });
+      const result = await run(
+        Effect.gen(function* () {
+          yield* invoke("mcp-servers.set", {
+            name: "notes",
+            command: process.execPath,
+            args: [FAKE_MCP, state],
+            env: { NOTES_TOKEN: { secret: "acp-notes-token" } },
+            readOnlyTools: ["echo"],
+            enabled: true,
+          });
+          const threadId = yield* thread("opencode");
+          yield* send(threadId, "use the notes");
+          const status = (yield* wait(threadId)).status;
+          const said = yield* answers(threadId);
+          yield* invoke("mcp-servers.remove", { name: "notes" });
+          return { status, said };
+        }),
+      );
+
+      expect({
+        ...result,
+        sessionServers: [
+          ...new Set(
+            acpCalls().filter((line) => line.startsWith("servers ") && line !== "servers "),
+          ),
+        ],
+        token: NodeFS.readFileSync(NodePath.join(state, "token"), "utf8"),
+      }).toEqual({
+        status: "completed",
+        said: ["Notes said: from an ACP agent"],
+        sessionServers: ["servers un"],
+        token: "acp-notes-token",
       });
     },
   );
