@@ -179,6 +179,9 @@ const addHttp = (name: string, url: string, extra: object = {}) =>
     ...extra,
   });
 
+const setHiddenUrl = (url: string | object) =>
+  invoke("mcp-servers.set", { name: "hidden-url", url, enabled: true });
+
 const refusedSet = (input: object) => why(invoke("mcp-servers.set", { name: "refused", ...input }));
 
 const add = (name: string, state: string, extra: object = {}) =>
@@ -1212,18 +1215,16 @@ describe("mcp servers", () => {
     async () => {
       const remote = await httpFake("http-secret-url");
       const secretUrl = `${remote.url}?key=${URL_TOKEN}`;
-      const set = (url: string | object) =>
-        invoke("mcp-servers.set", { name: "hidden-url", url, enabled: true });
       const result = await kernel.run(
         Effect.gen(function* () {
-          yield* set(remote.url);
-          const changed = yield* set({ secret: secretUrl });
+          yield* setHiddenUrl(remote.url);
+          const changed = yield* setHiddenUrl({ secret: secretUrl });
           const agent = yield* agentIn(at("monodrive"));
           const echoed = yield* agent.call("mcp-servers_call", {
             server: "hidden-url",
             tool: "address",
           });
-          const kept = yield* set({ secret: "stored" });
+          const kept = yield* setHiddenUrl({ secret: "stored" });
           const listed = yield* invoke<Listed>("mcp-servers.list", {});
           yield* finish(agent.turn);
           return { changed, echoed, kept, listed };
@@ -1233,7 +1234,7 @@ describe("mcp servers", () => {
         (file) => !file.includes("/fake-mcp-"),
       );
       const reached = remote.requests().filter((request) => request.url.includes(URL_TOKEN));
-      await kernel.run(set(remote.url));
+      await kernel.run(setHiddenUrl(remote.url));
       const afterPlain = filesHolding(kernel.home, URL_TOKEN).filter(
         (file) => !file.includes("/fake-mcp-"),
       );

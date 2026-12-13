@@ -131,9 +131,9 @@ export const start = async (
   const handle: ScriptedKernel = {
     home,
     log,
-    logged: (...parts) =>
-      new Promise((resolve) => {
-        const matches = (line: string) => parts.every((part) => line.includes(part));
+    logged: (...parts) => {
+      const matches = (line: string) => parts.every((part) => line.includes(part));
+      return new Promise((resolve) => {
         const found = log.find(matches);
         if (found !== undefined) return resolve(found);
         const waiter = (line: string) => {
@@ -142,7 +142,8 @@ export const start = async (
           resolve(line);
         };
         logWaiters.add(waiter);
-      }),
+      });
+    },
     get pid() {
       return kernel?.pid;
     },
