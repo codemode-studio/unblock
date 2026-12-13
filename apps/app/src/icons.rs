@@ -2,6 +2,7 @@ use rune::{Icon, icon};
 use rune_psychoscript::HostNode;
 
 static ICONS: &[Icon] = &[
+    Icon::svg("unread", include_str!("../icons/unread.svg")),
     Icon::svg("agent", include_str!("../icons/agent.svg")),
     Icon::svg("commit", include_str!("../icons/commit.svg")),
     Icon::svg("copy", include_str!("../icons/copy.svg")),

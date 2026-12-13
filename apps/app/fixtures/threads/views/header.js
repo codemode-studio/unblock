@@ -135,29 +135,30 @@ function detailsMenu(machine, repo) {
 }
 
 function options(thread) {
-  const item = (key, title, more = false) =>
-    menuItem({ key: "options-" + key, title, trailing: more ? [chevron()] : [] });
-  return menu({ key: "thread-options-menu", width: 240, label: "Thread options" }, [
+  const item = (key, symbol, title, more = false) =>
+    menuItem({ key: "options-" + key, symbol, title, trailing: more ? [chevron()] : [] });
+  return menu({ key: "thread-options-menu", width: 280, label: "Thread options" }, [
     menuItem({
       key: "options-find",
+      symbol: "find",
       title: "Find in thread",
       trailing: [label("Ctrl F", "reference", { size: 11, lineHeight: 14 })],
     }),
     menuDivider(),
-    item("pin", "Pin"),
-    item("unread", thread.unread ? "Mark read" : "Mark unread"),
-    item("snooze", "Snooze", true),
-    item("settle", "Settle"),
-    item("auto-settle", "Auto-settle", true),
+    item("pin", "pin", "Pin thread"),
+    item("unread", "unread", thread.unread ? "Mark as read" : "Mark as unread"),
+    item("snooze", "snoozed", "Snooze", true),
+    item("settle", "settled", "Settle thread"),
+    item("auto-settle", "clock", "Auto-settle behavior", true),
     menuDivider(),
-    item("rename", "Rename…"),
-    item("regenerate", "Regenerate title"),
-    item("move", "Move to project…"),
+    item("rename", "rename", "Rename thread"),
+    item("regenerate", "regenerate", "Regenerate title"),
+    item("move", "move", "Move to project"),
     menuDivider(),
-    item("handoff", "Continue on another machine…"),
-    item("copy", "Copy", true),
+    item("handoff", "handoff", "Continue on another machine"),
+    item("copy", "copy", "Copy", true),
     menuDivider(),
-    menuItem({ key: "options-delete", title: "Delete…", danger: true }),
+    menuItem({ key: "options-delete", symbol: "delete", title: "Delete thread", danger: true }),
   ]);
 }
 
