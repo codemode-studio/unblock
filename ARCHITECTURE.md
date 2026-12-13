@@ -163,10 +163,24 @@ Rules:
   path, size, time or inode from what it last tried to load, since macOS
   reports writes made shortly before a watcher started. A reading in which a
   file changed in the millisecond it began or later equals no other, so the
-  next event reloads. On macOS a change can still be lost when another watcher
-  in the kernel starts or stops at that instant, because the platform keeps one
-  event stream per event loop and recreates it. The host's watcher is to get
-  its own worker thread there (see Open decisions).
+  next event reloads.
+- On macOS the host's watcher runs on a worker thread of its own (decided and
+  built 2026-12-13). Node watches a folder there through FSEvents, and libuv
+  keeps one event stream per event loop, recreated whenever any watcher on that
+  loop starts or stops; a change made at that instant is never reported. On a
+  Mac with directory watchers starting and stopping on the main thread, as
+  `git`'s do, a main-thread watch lost 263 to 595 of 600 writes and the worker's
+  none. The kernel hands the host `apps/cli/src/worker-watch.ts` through
+  `ExtensionHostConfig.watcher`; elsewhere it gives none, no worker starts, and
+  the host waits for the file system's watcher before its first scan, as
+  before. A given watcher is not waited for: the kernel loads from a scan and
+  is ready, and once the worker says it watches, after the first loads, the
+  host reads its folders again. The worker runs from its source text, so it
+  loads no TypeScript (about 11 MB and 15 to 28 ms to ready on the Mac). Its
+  error or exit, or its folder removed or replaced, fails the stream, and the
+  host restarts it and reads again; closing the stream terminates it, waiting
+  at most a second. Other watchers stay on the main thread: `git`'s and an
+  extension's own watch, so they still lose a change at such an instant.
 - One load queue for the whole host, so two loads never interleave.
 - The user's extension folder, and each space's, is a Git repository. Edits
   are live as soon as they are saved; they become a change when they are
@@ -4443,16 +4457,6 @@ that works is built first. Each is his to overturn:
   start. 60 seconds, not 30, because extensions unload one after another
   and their own bounds add up (`threads` up to 40, `workflows` 15,
   `terminal` 5).
-
-Decided on 2026-12-13, not yet built:
-
-- **On macOS the extension host's watcher runs on a worker thread of its
-  own.** macOS keeps one event stream per event loop and recreates it when
-  any watcher in the kernel starts or stops, and a change made at that
-  instant is lost, so an extension edited then does not reload. The worker is
-  a watch backend in `apps/cli` beside `recursive-watch.ts`, started off the
-  path to ready, and the host's existing rescan covers the moment it starts.
-  Until it is built, that loss is a known limit.
 
 Waiting on the user, about moving threads (each answered for now as
 recommended):
