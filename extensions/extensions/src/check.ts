@@ -1,7 +1,7 @@
 import * as NodeModule from "node:module";
 
 import { ExtensionManifest } from "@unblock/contracts/extension";
-import { Extensions } from "@unblock/sdk";
+import { Command, Extensions } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -49,6 +49,8 @@ const COMPILER_OPTIONS = [
   "--skipLibCheck",
   "--explainFiles",
 ];
+
+const TYPECHECK_LIMIT = "2 minutes";
 
 const decodeManifest = Schema.decodeUnknownEffect(Schema.fromJsonString(ExtensionManifest));
 
@@ -143,7 +145,17 @@ export const check = Effect.fnUntraced(function* (id: string, root: string) {
   }
 
   const { command, args } = extensions.typechecker;
-  const typecheck = yield* run(command, [...args, ...COMPILER_OPTIONS, entry], { cwd: root });
+  const typecheck = yield* run(command, [...args, ...COMPILER_OPTIONS, entry], { cwd: root }).pipe(
+    Effect.timeoutOrElse({
+      duration: TYPECHECK_LIMIT,
+      orElse: () =>
+        Effect.fail(
+          new Command.Failure({
+            reason: `The type checker did not finish checking ${id} within ${TYPECHECK_LIMIT}. If the machine is busy, run extensions.check again; if not, look for a file in the extension that never ends, such as a named pipe.`,
+          }),
+        ),
+    }),
+  );
   const pulledIn = new Map<string, { library: boolean; by: Array<[string, string]> }>();
   let current: { library: boolean; by: Array<[string, string]> } | undefined;
   let diagnostics = 0;
