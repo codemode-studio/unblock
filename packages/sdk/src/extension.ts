@@ -12,6 +12,7 @@ import type { KernelHome } from "./kernel-home.ts";
 import type { Extensions } from "./extensions.ts";
 import type { Links, Machine } from "./machine.ts";
 import type { Registry } from "./registry.ts";
+import type { Secrets } from "./secrets.ts";
 import type { Settings } from "./setting.ts";
 import type { Storage } from "./store.ts";
 
@@ -34,6 +35,7 @@ export type Services =
   | Registry
   | Storage
   | Settings
+  | Secrets
   | Credentials
   | Machine
   | Links

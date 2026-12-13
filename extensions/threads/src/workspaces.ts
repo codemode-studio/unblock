@@ -13,6 +13,10 @@ export interface Workspace {
   readonly folder: string;
   /** Who the thread's agent calls the kernel as now: its access mode, and the link that started it. */
   readonly agent: Caller;
+  /** The thread's project. */
+  readonly projectId: string;
+  /** The thread that delegated this one, when it is a delegated task. */
+  readonly delegatedBy?: string;
 }
 
 export interface Implementation {

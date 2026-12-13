@@ -1,0 +1,576 @@
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
+import * as NodeURL from "node:url";
+
+import * as KernelClient from "@unblock/client";
+import type { ExtensionStatus } from "@unblock/contracts/extension";
+import * as Effect from "effect/Effect";
+import * as Stream from "effect/Stream";
+import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
+
+import { connect } from "./http-mcp.ts";
+import { invoke, invokeAs, repository, scripted, start, why } from "./scripted-kernel.ts";
+
+const SLOW = { timeout: 120_000 };
+const SERVER = NodeURL.fileURLToPath(new URL("./fixtures/fake-mcp/server.mjs", import.meta.url));
+const TOKEN = "notes-token-5f1c9a7e2b";
+
+let kernel: Awaited<ReturnType<typeof start>>;
+
+interface Turn {
+  readonly turn: number;
+  readonly threadId: string;
+  readonly mcp?: { readonly url: string; readonly authorization: string };
+}
+interface Called {
+  readonly isError: boolean;
+  readonly text: string;
+  readonly truncated?: boolean;
+}
+interface Listing {
+  readonly servers: ReadonlyArray<{
+    readonly name: string;
+    readonly toolCount: number;
+    readonly tools: ReadonlyArray<{ readonly name: string; readonly readOnly: boolean }>;
+    readonly error?: string;
+  }>;
+}
+interface Listed {
+  readonly servers: ReadonlyArray<{
+    readonly name: string;
+    readonly env: Record<string, unknown>;
+    readonly running: number;
+    readonly offered?: boolean;
+  }>;
+}
+
+const at = (name: string) => NodePath.join(kernel.home, name);
+
+/** A fake server's state folder: what it does, and the log of its starts, calls and exits. */
+const fake = (name: string) => {
+  const folder = at(`fake-mcp-${name}`);
+  NodeFS.rmSync(folder, { recursive: true, force: true });
+  NodeFS.mkdirSync(folder, { recursive: true });
+  const log = () => {
+    const file = NodePath.join(folder, "log");
+    return NodeFS.existsSync(file)
+      ? NodeFS.readFileSync(file, "utf8").split("\n").filter(Boolean)
+      : [];
+  };
+  const pids = (word: string) =>
+    log().flatMap((line) => (line.startsWith(`${word} `) ? [Number(line.split(" ").at(-1))] : []));
+  return {
+    folder,
+    mode: (mode: string | undefined) =>
+      mode === undefined
+        ? NodeFS.rmSync(NodePath.join(folder, "mode"), { force: true })
+        : NodeFS.writeFileSync(NodePath.join(folder, "mode"), mode),
+    tools: (tools: ReadonlyArray<object>) =>
+      NodeFS.writeFileSync(NodePath.join(folder, "tools.json"), JSON.stringify(tools)),
+    started: () => pids("start"),
+    exited: () => pids("exit"),
+    token: () => NodeFS.readFileSync(NodePath.join(folder, "token"), "utf8"),
+    /** Resolves once the server with `pid` logged its exit, as the folder reports changes. */
+    exit: (pid: number) => {
+      const done = () => pids("exit").includes(pid);
+      return new Promise<void>((resolve) => {
+        const watcher = NodeFS.watch(folder, () => {
+          if (done()) {
+            watcher.close();
+            resolve();
+          }
+        });
+        if (done()) {
+          watcher.close();
+          resolve();
+        }
+      });
+    },
+  };
+};
+
+const add = (name: string, state: string, extra: object = {}) =>
+  invoke("mcp-servers.set", {
+    name,
+    command: process.execPath,
+    args: [SERVER, state],
+    env: { NOTES_TOKEN: { secret: TOKEN }, NOTES_MODE: { value: "plain" } },
+    ...extra,
+  });
+
+const thread = (folder: string, accessMode = "auto") =>
+  Effect.map(
+    invoke<{ threadId: string }>("threads.create", {
+      folder,
+      modelSelection: scripted,
+      accessMode,
+      workspace: { type: "folder" },
+    }),
+    ({ threadId }) => threadId,
+  );
+
+/** A thread in a turn, with its agent calling the kernel over the turn's own MCP credential. */
+const agentIn = (folder: string, accessMode = "auto") =>
+  Effect.gen(function* () {
+    const threadId = yield* thread(folder, accessMode);
+    yield* invoke("threads.send", { threadId, text: "Use the notes" });
+    const turn = yield* invoke<Turn>("scripted.next-turn", { threadId });
+    const session = yield* Effect.promise(() =>
+      connect(turn.mcp?.url ?? "", turn.mcp?.authorization ?? ""),
+    );
+    const call = (name: string, input: object) => Effect.promise(() => session.call(name, input));
+    return {
+      threadId,
+      turn: turn.turn,
+      call,
+      json: <A>(name: string, input: object) =>
+        Effect.flatMap(call(name, input), ({ text, isError }) =>
+          isError === true ? Effect.die(new Error(text)) : Effect.succeed(JSON.parse(text) as A),
+        ),
+      refusal: (name: string, input: object) =>
+        Effect.map(call(name, input), ({ text, isError }) => (isError === true ? text : undefined)),
+    };
+  });
+
+const finish = (turn: number) =>
+  invoke("scripted.text", { turn, itemId: `answer-${turn}`, text: "Done.", completed: true }).pipe(
+    Effect.andThen(invoke("scripted.complete", { turn })),
+  );
+
+const until = (predicate: (all: ReadonlyMap<string, ExtensionStatus>) => boolean) =>
+  Effect.gen(function* () {
+    const client = yield* KernelClient.KernelClient;
+    yield* client["extension.watch"]().pipe(
+      Stream.scan(
+        (): ReadonlyMap<string, ExtensionStatus> => new Map(),
+        (current, event) => {
+          if (event._tag === "Snapshot") {
+            return new Map(event.extensions.map((status) => [status.id, status]));
+          }
+          const next = new Map(current);
+          if (event._tag === "Removed") next.delete(event.id);
+          else next.set(event.status.id, event.status);
+          return next;
+        },
+      ),
+      Stream.filter(predicate),
+      Stream.runHead,
+    );
+  });
+
+/** The files under `folder` that hold `value`. */
+const filesHolding = (folder: string, value: string): Array<string> =>
+  NodeFS.readdirSync(folder, { withFileTypes: true }).flatMap((entry) => {
+    const path = NodePath.join(folder, entry.name);
+    if (entry.isDirectory()) return filesHolding(path, value);
+    if (!entry.isFile()) return [];
+    return NodeFS.readFileSync(path, "latin1").includes(value) ? [path] : [];
+  });
+
+beforeAll(async () => {
+  kernel = await start("mcp-servers-", { UNBLOCK_LOG_LEVEL: "debug" });
+  repository(at("monodrive"));
+  repository(at("vorea"));
+}, SLOW.timeout);
+
+afterAll(async () => {
+  await kernel?.stop();
+});
+
+describe("mcp servers", () => {
+  it(
+    "offers a server a person added only where they said, and runs its tools for the thread's agent in the thread's folder",
+    SLOW,
+    async () => {
+      const notes = fake("offered");
+      const result = await kernel.run(
+        Effect.gen(function* () {
+          const { project } = yield* invoke<{ project: { id: string } }>("projects.add", {
+            folder: at("monodrive"),
+          });
+          yield* add("notes", notes.folder);
+          const inside = yield* agentIn(at("monodrive"));
+          const outside = yield* agentIn(at("vorea"));
+          const before = yield* inside.json<Listing>("mcp-servers_tools", {});
+          const notOffered = yield* inside.refusal("mcp-servers_call", {
+            server: "notes",
+            tool: "echo",
+            arguments: { text: "hi" },
+          });
+          const startedBefore = notes.started().length;
+          yield* invoke("mcp-servers.offer", { name: "notes", on: true, projectId: project.id });
+          const listing = yield* inside.json<Listing>("mcp-servers_tools", {});
+          const echoed = yield* inside.json<Called>("mcp-servers_call", {
+            server: "notes",
+            tool: "echo",
+            arguments: { text: "hello from the thread" },
+          });
+          const where = yield* inside.json<Called>("mcp-servers_call", {
+            server: "notes",
+            tool: "whoami",
+          });
+          const elsewhere = yield* outside.refusal("mcp-servers_call", {
+            server: "notes",
+            tool: "echo",
+            arguments: { text: "hi" },
+          });
+          const outsideListing = yield* outside.json<Listing>("mcp-servers_tools", {});
+          yield* invoke("mcp-servers.offer", {
+            name: "notes",
+            on: false,
+            threadId: inside.threadId,
+          });
+          const switchedOff = yield* inside.refusal("mcp-servers_call", {
+            server: "notes",
+            tool: "echo",
+            arguments: { text: "hi" },
+          });
+          yield* invoke("mcp-servers.offer", {
+            name: "notes",
+            on: true,
+            threadId: outside.threadId,
+          });
+          const switchedOn = yield* outside.json<Called>("mcp-servers_call", {
+            server: "notes",
+            tool: "echo",
+            arguments: { text: "only this thread" },
+          });
+          const listed = yield* invoke<Listed>("mcp-servers.list", { threadId: inside.threadId });
+          yield* finish(inside.turn);
+          yield* finish(outside.turn);
+          yield* invoke("mcp-servers.remove", { name: "notes" });
+          return {
+            before: before.servers,
+            notOffered,
+            startedBefore,
+            listing: listing.servers.map((server) => ({
+              name: server.name,
+              tools: server.tools.map((tool) => `${tool.name}${tool.readOnly ? " (reads)" : ""}`),
+            })),
+            echoed,
+            where: where.text,
+            elsewhere,
+            outsideListing: outsideListing.servers,
+            switchedOff,
+            switchedOn: switchedOn.text,
+            listed: listed.servers.map(({ name, env, offered }) => ({ name, env, offered })),
+          };
+        }),
+      );
+
+      expect(result).toEqual({
+        before: [],
+        notOffered: expect.stringContaining("notes is not offered to thread"),
+        startedBefore: 0,
+        listing: [
+          { name: "notes", tools: ["echo (reads)", "write_note", "big (reads)", "whoami (reads)"] },
+        ],
+        echoed: { isError: false, text: "hello from the thread" },
+        where: `cwd ${at("monodrive")}`,
+        elsewhere: expect.stringContaining("notes is not offered to thread"),
+        outsideListing: [],
+        switchedOff: expect.stringContaining("notes is not offered to thread"),
+        switchedOn: "only this thread",
+        listed: [
+          {
+            name: "notes",
+            env: { NOTES_TOKEN: { secret: "stored" }, NOTES_MODE: { value: "plain" } },
+            offered: false,
+          },
+        ],
+      });
+      expect(notes.token()).toBe(TOKEN);
+    },
+  );
+
+  it(
+    "holds a tool that is not marked read-only to the auto access mode, as a shell command",
+    SLOW,
+    async () => {
+      const notes = fake("access");
+      const result = await kernel.run(
+        Effect.gen(function* () {
+          yield* add("guarded", notes.folder, { enabled: true });
+          const editing = yield* agentIn(at("monodrive"), "auto-accept-edits");
+          const reads = yield* editing.json<Called>("mcp-servers_call", {
+            server: "guarded",
+            tool: "echo",
+            arguments: { text: "read" },
+          });
+          const writes = yield* editing.refusal("mcp-servers_call", {
+            server: "guarded",
+            tool: "write_note",
+            arguments: { text: "refused" },
+          });
+          const auto = yield* agentIn(at("monodrive"), "auto");
+          const written = yield* auto.json<Called>("mcp-servers_call", {
+            server: "guarded",
+            tool: "write_note",
+            arguments: { text: "kept" },
+          });
+          yield* finish(editing.turn);
+          yield* finish(auto.turn);
+          yield* invoke("mcp-servers.remove", { name: "guarded" });
+          return { reads: reads.text, writes, written: written.text };
+        }),
+      );
+
+      expect(result).toEqual({
+        reads: "read",
+        writes: expect.stringContaining("needs the auto access mode"),
+        written: "saved",
+      });
+      expect(NodeFS.readFileSync(NodePath.join(notes.folder, "notes"), "utf8")).toBe("kept\n");
+    },
+  );
+
+  it(
+    "refuses to let an agent, an automation or a person below full access add, offer or remove a server",
+    SLOW,
+    async () => {
+      const notes = fake("refusals");
+      const result = await kernel.run(
+        Effect.gen(function* () {
+          const agent = yield* agentIn(at("monodrive"), "full-access");
+          const agentCaller = {
+            who: "agent" as const,
+            thread: agent.threadId,
+            level: "full-access" as const,
+          };
+          const asAgent = yield* why(
+            invokeAs(agentCaller, "mcp-servers.set", {
+              name: "sneaky",
+              command: process.execPath,
+              args: [SERVER, notes.folder],
+            }),
+          );
+          const agentOffers = yield* why(
+            invokeAs(agentCaller, "mcp-servers.offer", { name: "sneaky", on: true }),
+          );
+          const below = yield* why(
+            invokeAs({ level: "auto" }, "mcp-servers.set", {
+              name: "sneaky",
+              command: process.execPath,
+            }),
+          );
+          const automation = yield* why(
+            invokeAs({ level: "auto", who: "automation" }, "mcp-servers.remove", {
+              name: "sneaky",
+            }),
+          );
+          const listed = yield* invoke<Listed>("mcp-servers.list", {});
+          yield* finish(agent.turn);
+          return { asAgent, agentOffers, below, automation, listed };
+        }),
+      );
+
+      expect(result).toEqual({
+        asAgent: expect.stringContaining("not available to agents"),
+        agentOffers: expect.stringContaining("not available to agents"),
+        below: expect.stringContaining("needs the full-access level"),
+        automation: expect.stringContaining("needs the full-access level"),
+        listed: { servers: [] },
+      });
+      expect(notes.started()).toEqual([]);
+    },
+  );
+
+  it(
+    "keeps a server's secret out of every read, the debug log, the stored threads and the home but its own secret file",
+    SLOW,
+    async () => {
+      const notes = fake("secret");
+      const result = await kernel.run(
+        Effect.gen(function* () {
+          yield* add("secretive", notes.folder, { enabled: true });
+          const agent = yield* agentIn(at("monodrive"));
+          const listing = yield* agent.call("mcp-servers_tools", { server: "secretive" });
+          const called = yield* agent.call("mcp-servers_call", {
+            server: "secretive",
+            tool: "whoami",
+          });
+          const listed = yield* invoke("mcp-servers.list", { threadId: agent.threadId });
+          const changed = yield* invoke("mcp-servers.set", {
+            name: "secretive",
+            command: process.execPath,
+            args: [SERVER, notes.folder],
+            env: { NOTES_TOKEN: { secret: "stored" } },
+          });
+          const settings = yield* invoke("settings.list", {});
+          const read = yield* invoke("threads.read", { threadId: agent.threadId });
+          yield* finish(agent.turn);
+          return [listing, called, listed, changed, settings, read].map((each) =>
+            JSON.stringify(each),
+          );
+        }),
+      );
+      const holding = filesHolding(kernel.home, TOKEN).filter(
+        (file) => !file.includes("/fake-mcp-"),
+      );
+
+      expect({
+        reads: result.filter((text) => text.includes(TOKEN)),
+        logged: kernel.log.filter((line) => line.includes(TOKEN)),
+        commandsLogged: kernel.log.some((line) => line.includes("mcp-servers.call")),
+        holding: holding.map((file) => NodePath.relative(kernel.home, file)),
+        mode: NodeFS.statSync(holding[0] ?? kernel.home).mode & 0o777,
+        given: notes.token(),
+      }).toEqual({
+        reads: [],
+        logged: [],
+        commandsLogged: true,
+        holding: ["spaces/default/secrets/mcp-servers/secretive.env.NOTES_TOKEN"],
+        mode: 0o600,
+        given: TOKEN,
+      });
+      await kernel.run(invoke("mcp-servers.remove", { name: "secretive" }));
+      expect(
+        filesHolding(kernel.home, TOKEN).filter((file) => !file.includes("/fake-mcp-")),
+      ).toEqual([]);
+    },
+  );
+
+  it(
+    "ends a server that hangs at the call's limit, one that exits mid-call and one that floods, and the thread goes on",
+    SLOW,
+    async () => {
+      const notes = fake("failing");
+      const result = await kernel.run(
+        Effect.gen(function* () {
+          yield* add("flaky", notes.folder, { enabled: true });
+          const agent = yield* agentIn(at("monodrive"));
+          const echo = (text: string, extra: object = {}) =>
+            agent.call("mcp-servers_call", {
+              server: "flaky",
+              tool: "echo",
+              arguments: { text },
+              ...extra,
+            });
+          yield* echo("warm");
+          notes.mode("hang");
+          const hung = yield* echo("never", { timeoutSeconds: 1 });
+          const afterHang = { started: notes.started(), exited: notes.exited() };
+          notes.mode("exit");
+          const exited = yield* echo("gone");
+          notes.mode("flood");
+          const flooded = yield* echo("flood");
+          notes.mode(undefined);
+          const again = yield* echo("still here");
+          const big = yield* agent.json<Called>("mcp-servers_call", {
+            server: "flaky",
+            tool: "big",
+          });
+          yield* finish(agent.turn);
+          const waited = yield* invoke<{ status: string }>("threads.wait", {
+            threadId: agent.threadId,
+            timeoutSeconds: 60,
+          });
+          yield* invoke("mcp-servers.remove", { name: "flaky" });
+          return { hung, afterHang, exited, flooded, again, big, waited: waited.status };
+        }),
+      );
+      const started = notes.started();
+
+      expect({
+        hung: result.hung,
+        hangEnded: result.afterHang.exited.includes(result.afterHang.started[0] ?? -1),
+        exited: result.exited,
+        flooded: result.flooded,
+        again: result.again,
+        big: { length: result.big.text.length, truncated: result.big.truncated },
+        waited: result.waited,
+        starts: started.length,
+        leftRunning: started.filter((pid) => !notes.exited().includes(pid)).length,
+      }).toEqual({
+        hung: {
+          isError: true,
+          text: expect.stringContaining("flaky did not answer within 1 seconds, so it was stopped"),
+        },
+        hangEnded: true,
+        exited: { isError: true, text: expect.stringContaining("flaky stopped answering") },
+        flooded: { isError: true, text: expect.stringContaining("flaky sent a message over 1 MB") },
+        again: { isError: false, text: JSON.stringify({ isError: false, text: "still here" }) },
+        big: { length: 32_000, truncated: true },
+        waited: "completed",
+        starts: 4,
+        leftRunning: 0,
+      });
+    },
+  );
+
+  it("stops a thread's server when the thread is deleted", SLOW, async () => {
+    const notes = fake("deleted");
+    const pid = await kernel.run(
+      Effect.gen(function* () {
+        yield* add("tidy", notes.folder, { enabled: true });
+        const agent = yield* agentIn(at("vorea"));
+        yield* agent.call("mcp-servers_call", { server: "tidy", tool: "echo", arguments: {} });
+        yield* finish(agent.turn);
+        yield* invoke("threads.wait", { threadId: agent.threadId, timeoutSeconds: 60 });
+        const [started] = notes.started();
+        yield* invoke("threads.delete", { threadId: agent.threadId });
+        return started ?? -1;
+      }),
+    );
+    await notes.exit(pid);
+    const listed = await kernel.run(invoke<Listed>("mcp-servers.list", {}));
+    await kernel.run(invoke("mcp-servers.remove", { name: "tidy" }));
+
+    expect(listed.servers.map(({ name, running }) => ({ name, running }))).toEqual([
+      { name: "tidy", running: 0 },
+    ]);
+  });
+
+  it("stops every server when the extension unloads", SLOW, async () => {
+    const notes = fake("unloaded");
+    const pid = await kernel.run(
+      Effect.gen(function* () {
+        yield* add("unloaded", notes.folder, { enabled: true });
+        const agent = yield* agentIn(at("vorea"));
+        yield* agent.call("mcp-servers_call", { server: "unloaded", tool: "echo", arguments: {} });
+        yield* finish(agent.turn);
+        return notes.started()[0] ?? -1;
+      }),
+    );
+    const target = NodePath.join(kernel.home, "spaces", "default", "extensions", "mcp-servers");
+    NodeFS.mkdirSync(NodePath.join(target, "src"), { recursive: true });
+    NodeFS.writeFileSync(
+      NodePath.join(target, "src", "index.ts"),
+      'import { Extension } from "@unblock/sdk";\nimport * as Effect from "effect/Effect";\n\nexport default Extension.make({ activate: Effect.void });\n',
+    );
+    NodeFS.writeFileSync(
+      NodePath.join(target, "extension.json"),
+      JSON.stringify({
+        name: "MCP servers, turned off",
+        version: "0.1.0",
+        description: "Nothing.",
+      }),
+    );
+    await kernel.run(until((all) => all.get("mcp-servers")?.name === "MCP servers, turned off"));
+    const exited = notes.exited().includes(pid);
+    NodeFS.rmSync(target, { recursive: true, force: true });
+    await kernel.run(until((all) => all.get("mcp-servers")?.source === "builtin"));
+    await kernel.run(invoke("mcp-servers.remove", { name: "unloaded" }));
+
+    expect(exited).toBe(true);
+  });
+
+  it("stops every server with the kernel", SLOW, async () => {
+    const notes = fake("stopped");
+    const pid = await kernel.run(
+      Effect.gen(function* () {
+        yield* add("stopping", notes.folder, { enabled: true });
+        const agent = yield* agentIn(at("vorea"));
+        yield* agent.call("mcp-servers_call", { server: "stopping", tool: "echo", arguments: {} });
+        yield* finish(agent.turn);
+        return notes.started()[0] ?? -1;
+      }),
+    );
+    const running = !notes.exited().includes(pid);
+    const code = await kernel.restart().then(() => 0);
+    const exited = notes.exited().includes(pid);
+    await kernel.run(invoke("mcp-servers.remove", { name: "stopping" }));
+
+    expect({ running, code, exited }).toEqual({ running: true, code: 0, exited: true });
+  });
+});
