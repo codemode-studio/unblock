@@ -279,6 +279,9 @@ let replayed = new Map<string, ReadonlyArray<string>>();
 
 const reporters = new Set<(directory: string, path: string) => void>();
 
+/** The watcher the host is given in place of the file system's, when set. */
+let givenWatcher: ExtensionHost.ExtensionHostConfig["Service"]["watcher"];
+
 /**
  * Reports a change to the watchers on `directory`, since macOS's watcher can
  * lose one made while another watcher in the process starts or stops.
@@ -456,6 +459,7 @@ const kernel = () =>
         typechecker: { command: "tsc", args: [] },
         dataDirectory: NodePath.join(home, "data"),
         home,
+        ...(givenWatcher === undefined ? {} : { watcher: givenWatcher }),
       }),
     ),
     Layer.provide(loader),
@@ -548,6 +552,7 @@ const setup = () => {
   seenHost = undefined;
   holding = undefined;
   lingering = undefined;
+  givenWatcher = undefined;
 };
 
 describe("ExtensionHost", () => {
@@ -639,6 +644,31 @@ describe("ExtensionHost", () => {
       afterRefusal: { answer: "v1", state: "active" },
       afterFix: { answer: "v2", error: undefined },
     });
+  });
+
+  it("starts without waiting for a watcher it was given, and loads what changed before that watcher was ready", async () => {
+    setup();
+    write(space(), "notes", "v1");
+    const ready = Deferred.makeUnsafe<void>();
+    givenWatcher = (_directory, options) =>
+      Stream.unwrap(
+        Deferred.await(ready).pipe(
+          Effect.andThen(Effect.sync(() => options.onReady?.())),
+          Effect.as(Stream.never),
+        ),
+      );
+
+    const result = await run(
+      Effect.gen(function* () {
+        const atStart = yield* say("notes");
+        write(space(), "notes", "v2");
+        yield* Deferred.succeed(ready, undefined);
+        yield* until((extensions) => extensions.get("notes")?.generation === 2);
+        return { atStart, afterReady: yield* say("notes") };
+      }),
+    );
+
+    expect(result).toEqual({ atStart: "v1", afterReady: "v2" });
   });
 
   it("keeps noticing changes after its file watcher fails", async () => {
