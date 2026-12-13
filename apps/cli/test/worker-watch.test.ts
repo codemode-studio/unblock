@@ -133,19 +133,17 @@ describe("WorkerWatch", () => {
     },
   );
 
-  it.runIf(process.platform === "linux")(
+  it.runIf(process.platform === "linux" && process.getuid?.() !== 0)(
     "fails its stream when its worker crashes, and the process goes on",
     async () => {
       setup();
-      const inside = NodePath.join(folder, "inside");
-      NodeFS.mkdirSync(inside);
+      const unreadable = NodePath.join(folder, "unreadable");
 
-      const ended = await watchUntilEnd(() => {
-        NodeFS.rmSync(inside, { recursive: true });
-        NodeFS.writeFileSync(inside, "now a file");
-      });
+      const ended = await watchUntilEnd(() => NodeFS.mkdirSync(unreadable, { mode: 0 })).finally(
+        () => NodeFS.chmodSync(unreadable, 0o700),
+      );
 
-      expect(failureOf(ended)).toContain("ENOTDIR");
+      expect(failureOf(ended)).toContain("EACCES");
     },
   );
 

@@ -134,6 +134,21 @@ const useTools = (server) =>
     return { tools, first, called: called?.isError !== true && textOf(called).includes('"threads"') };
   });
 
+const useNotes = (server) =>
+  overMcp(server, async (request) => {
+    const tools = (await request("tools/list")).tools.map((tool) => tool.name);
+    const listed = textOf(await request("tools/call", { name: "mcp-servers_tools", arguments: {} }));
+    const called = await request("tools/call", {
+      name: "callTool",
+      arguments: {
+        name: "mcp-servers_call",
+        arguments: { server: "notes", tool: "echo", arguments: { text: "from an ACP agent" } },
+      },
+    });
+    const result = called?.isError === true ? undefined : JSON.parse(textOf(called));
+    return { listed: tools.includes("mcp-servers_tools") && listed.includes('"echo"'), said: result?.text };
+  });
+
 let sessions = 0;
 
 const models = {
@@ -186,6 +201,19 @@ const prompt = async (id, { sessionId, prompt: blocks }) => {
       .map((variable) => `${variable} ${process.env[variable] ? "set" : "missing"}`)
       .join(", ");
     update(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: seen } });
+    send({ id, result: { stopReason: "end_turn" } });
+    return;
+  }
+  if (text.includes("use the notes")) {
+    const server = mcpServers.get(sessionId)?.find((entry) => entry.name === "un");
+    const used = server === undefined ? undefined : await useNotes(server);
+    update(sessionId, {
+      sessionUpdate: "agent_message_chunk",
+      content: {
+        type: "text",
+        text: used?.listed === true ? `Notes said: ${used.said}` : `No notes: ${JSON.stringify(used)}`,
+      },
+    });
     send({ id, result: { stopReason: "end_turn" } });
     return;
   }
@@ -291,6 +319,7 @@ const handle = (message) => {
       {
         const sessionId = `fake-session-${process.pid}-${sessions}`;
         mcpServers.set(sessionId, params.mcpServers ?? []);
+        log(`servers ${(params.mcpServers ?? []).map((entry) => entry.name).join(" ")}`);
         send({ id, result: { sessionId, models, modes } });
         update(sessionId, {
           sessionUpdate: "available_commands_update",

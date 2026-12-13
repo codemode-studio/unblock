@@ -34,6 +34,8 @@ export type Client = KernelClient.KernelClient | Scope.Scope;
 export interface ScriptedKernel {
   readonly home: string;
   readonly pid: number | undefined;
+  /** The lines the kernel printed, which a kernel started at `debug` logs every command in. */
+  readonly log: ReadonlyArray<string>;
   readonly run: <A, E>(effect: Effect.Effect<A, E, Client>) => Promise<A>;
   readonly fork: <A, E>(
     effect: Effect.Effect<A, E, Client>,
@@ -60,6 +62,7 @@ export const start = async (
     NodePath.join(target, "extension.json"),
   );
   let kernel: NodeChildProcess.ChildProcess | undefined;
+  const log: Array<string> = [];
   /** Stops the current kernel with SIGTERM and answers its exit code. */
   const halt = async () => {
     const child = kernel;
@@ -91,6 +94,7 @@ export const start = async (
     const lines = NodeReadline.createInterface({ input: child.stdout! });
     await new Promise<void>((resolve, reject) => {
       lines.on("line", (line) => {
+        log.push(line);
         if (line.includes("Kernel listening")) resolve();
       });
       child.once("exit", (code) => reject(new Error(`The kernel exited with code ${code}.`)));
@@ -122,6 +126,7 @@ export const start = async (
   };
   const handle: ScriptedKernel = {
     home,
+    log,
     get pid() {
       return kernel?.pid;
     },

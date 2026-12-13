@@ -531,7 +531,7 @@ const writeNotes = (version: string, capabilities: ReadonlyArray<string>, id = "
   NodeFS.mkdirSync(NodePath.join(root, "src"), { recursive: true });
   NodeFS.writeFileSync(
     NodePath.join(root, "src", "index.ts"),
-    `import { Collection, Command, Extension, Setting, Store, Stream } from "@unblock/sdk";
+    `import { Collection, Command, Extension, Secrets, Setting, Store, Stream } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -566,6 +566,13 @@ const SignedIn = Command.make("${id}.signed-in", {
   input: Schema.Struct({}),
   output: Schema.Struct({ user: Schema.String, tokenLength: Schema.Number }),
 });
+const Keep = Command.make("${id}.keep", {
+  title: "Keep a secret of its own",
+  access: "write",
+  expose: ["palette", "cli"],
+  input: Schema.Struct({ name: Schema.String, value: Schema.String }),
+  output: Schema.Struct({ length: Schema.Number }),
+});
 const Watch = Stream.make("${id}.watch", {
   title: "Notes in a folder",
   input: Schema.Struct({ folder: Schema.String }),
@@ -595,6 +602,14 @@ export default Extension.make({
     yield* Command.handle(SignedIn, () =>
       Setting.get(Account).pipe(
         Effect.map(({ user, token }) => ({ user, tokenLength: token.length })),
+        Effect.mapError(failure),
+      ),
+    );
+    const secrets = yield* Secrets.Secrets;
+    yield* Command.handle(Keep, ({ name, value }) =>
+      secrets.set(name, value).pipe(
+        Effect.andThen(secrets.get(name)),
+        Effect.map((kept) => ({ length: kept?.length ?? 0 })),
         Effect.mapError(failure),
       ),
     );
@@ -668,12 +683,17 @@ describe("an extension's data, streams and settings", () => {
         });
         const changed = (yield* settings.take).item;
         const refused = yield* Effect.flip(invoke("notes.signed-in", {}));
+        const keepRefused = yield* Effect.flip(
+          invoke("notes.keep", { name: "pin", value: SECRET }),
+        );
 
         writeNotes("0.2.0", ["secrets"]);
         yield* until((all) => all.get("notes")?.version === "0.2.0");
         const ended = yield* watch.join;
         const reloaded = (yield* settings.take).item;
 
+        const kept = yield* invoke("notes.keep", { name: "pin", value: SECRET });
+        const escaped = yield* Effect.flip(invoke("notes.keep", { name: "../pin", value: SECRET }));
         yield* invoke("notes.put", note("n3", "a"));
         const resumed = yield* subscribe("notes.watch", { folder: "a" }, moved.sequence);
         yield* invoke("settings.list", {});
@@ -693,6 +713,9 @@ describe("an extension's data, streams and settings", () => {
           changed,
           reloaded,
           refused: refused._tag === "CommandFailed" ? refused.reason : refused._tag,
+          keepRefused: keepRefused._tag === "CommandFailed" ? keepRefused.reason : keepRefused._tag,
+          kept,
+          escaped: escaped._tag === "CommandFailed" ? escaped.reason : escaped._tag,
           signedIn: yield* invoke("notes.signed-in", {}),
           inFolderB: yield* invoke("notes.in-folder", { folder: "b" }),
           othersInFolderB,
@@ -752,10 +775,18 @@ describe("an extension's data, streams and settings", () => {
         settings: expect.arrayContaining([expect.objectContaining({ id: "notes.account" })]),
       },
       signedIn: { user: "ana", tokenLength: SECRET.length },
+      keepRefused: expect.stringContaining('Add "secrets" to the capabilities'),
+      kept: { length: SECRET.length },
+      escaped: "../pin is not a secret's name.",
       inFolderB: [note("n1", "b"), note("n2", "b")],
       othersInFolderB: [],
     });
     expect(result.refused).toContain('"capabilities": ["secrets"]');
+    const own = NodePath.join(home, "spaces", "default", "secrets", "notes", "pin");
+    expect({ file: NodeFS.readFileSync(own, "utf8"), mode: mode(own).toString(8) }).toEqual({
+      file: SECRET,
+      mode: "600",
+    });
 
     const secrets = NodePath.join(home, "secrets");
     const token = NodePath.join(secrets, "notes.account.token");
@@ -1428,6 +1459,7 @@ export default Extension.make({ activate: Command.handle(Ping, () => Effect.succ
         shortListed: [
           "access_read",
           "callTool",
+          "mcp-servers_tools",
           "searchTools",
           "threads_create",
           "threads_delegate",
@@ -1641,6 +1673,7 @@ describe("MCP over HTTP", () => {
       shortTools: [
         "access_read",
         "callTool",
+        "mcp-servers_tools",
         "searchTools",
         "threads_create",
         "threads_delegate",
