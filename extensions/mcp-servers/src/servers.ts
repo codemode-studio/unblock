@@ -48,12 +48,17 @@ const Url = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(2048))
 
 const headerNameProblem = (name: string) =>
   /^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(name)
-    ? RESERVED_HEADERS.has(name.toLowerCase())
-      ? `${name} is a header the MCP client sets itself`
+    ? UNSENDABLE_HEADERS.has(name.toLowerCase())
+      ? `${name} is a header an MCP server is not sent: the client sets it or fetch refuses it`
       : undefined
     : `a header's name is up to 64 letters, digits, - and _, starting with a letter, and ${name.slice(0, 64)} is not`;
 
-const RESERVED_HEADERS = new Set([
+const headerValueProblem = (name: string, value: string) =>
+  /^[\t\x20-\x7e\x80-\xff]*$/.test(value)
+    ? undefined
+    : `${name}'s value holds a character a header cannot carry`;
+
+const UNSENDABLE_HEADERS = new Set([
   "accept",
   "content-type",
   "content-length",
@@ -61,26 +66,33 @@ const RESERVED_HEADERS = new Set([
   "connection",
   "mcp-session-id",
   "mcp-protocol-version",
+  "upgrade",
+  "transfer-encoding",
+  "keep-alive",
+  "te",
+  "expect",
+  "trailer",
 ]);
 
-const Headers = <Value extends Schema.Top>(value: Value) =>
-  Schema.Record(Schema.String, value).check(
-    Schema.makeFilter((headers) => {
-      const names = Object.keys(headers);
-      if (names.length > 32) return "a server takes at most 32 headers";
-      if (new Set(names.map((name) => name.toLowerCase())).size !== names.length) {
-        return "each header is named once, whatever its case";
-      }
-      return names.map(headerNameProblem).find((problem) => problem !== undefined) ?? true;
-    }),
-  );
-
-const HeaderValue = Schema.String.check(
-  Schema.isMaxLength(8192),
-  Schema.isPattern(/^[^\r\n\0]*$/, { message: "a header's value is one line" }),
-);
+const HeaderValue = Schema.String.check(Schema.isMaxLength(8192));
 
 export const HeaderInput = Schema.Union([HeaderValue, Schema.Struct({ secret: HeaderValue })]);
+
+const Headers = Schema.Record(Schema.String, HeaderInput).check(
+  Schema.makeFilter((headers) => {
+    const entries = Object.entries(headers);
+    if (entries.length > 32) return "a server takes at most 32 headers";
+    if (new Set(entries.map(([name]) => name.toLowerCase())).size !== entries.length) {
+      return "each header is named once, whatever its case";
+    }
+    const problems = entries.map(
+      ([name, value]) =>
+        headerNameProblem(name) ??
+        headerValueProblem(name, typeof value === "string" ? value : value.secret),
+    );
+    return problems.find((problem) => problem !== undefined) ?? true;
+  }),
+);
 
 /** The tools a thread below the auto access mode may run, as the person chose them. */
 const ReadOnlyTools = Schema.Array(Schema.String.check(Schema.isMaxLength(128))).check(
@@ -93,7 +105,7 @@ export const ServerInput = Schema.Struct({
   args: Schema.optional(Transport.args),
   env: Schema.optional(Variables(VariableInput)),
   url: Schema.optional(Url),
-  headers: Schema.optional(Headers(HeaderInput)),
+  headers: Schema.optional(Headers),
   readOnlyTools: Schema.optional(ReadOnlyTools),
   /** Offered to every thread unless a project or thread says otherwise. */
   enabled: Schema.optional(Schema.Boolean),

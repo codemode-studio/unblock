@@ -1245,7 +1245,7 @@ describe("mcp servers", () => {
   );
 
   it(
-    "refuses an HTTP server's URL that would carry a secret in clear text or is no URL, and a server that names both kinds or neither",
+    "refuses an HTTP server's URL that would carry a secret in clear text or is no URL, a header fetch would refuse, and a server that names both kinds or neither",
     SLOW,
     async () => {
       const result = await kernel.run(
@@ -1255,6 +1255,14 @@ describe("mcp servers", () => {
             notUrl: yield* refusedSet({ url: "notes server" }),
             both: yield* refusedSet({ url: "https://notes.example.invalid/mcp", command: "node" }),
             neither: yield* refusedSet({}),
+            headerName: yield* refusedSet({
+              url: "https://notes.example.invalid/mcp",
+              headers: { Upgrade: "h2c" },
+            }),
+            headerValue: yield* refusedSet({
+              url: "https://notes.example.invalid/mcp",
+              headers: { "X-Notes-Client": { secret: "mono\u0001drive" } },
+            }),
             listed: yield* invoke<Listed>("mcp-servers.list", {}),
           };
         }),
@@ -1270,6 +1278,10 @@ describe("mcp servers", () => {
         ),
         neither: expect.stringContaining(
           "Send command (with args and env) for a program, or url (with headers) for an HTTP server.",
+        ),
+        headerName: expect.stringContaining("Upgrade is a header an MCP server is not sent"),
+        headerValue: expect.stringContaining(
+          "X-Notes-Client's value holds a character a header cannot carry",
         ),
         listed: { servers: [] },
       });
