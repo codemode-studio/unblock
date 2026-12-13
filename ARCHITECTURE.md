@@ -1069,8 +1069,7 @@ runs there. The built-in `mcp-servers` extension keeps them and runs them.
   named.** Effect's `McpClient` speaks streamable HTTP: each message is a
   POST whose answer is JSON or an SSE stream read up to its response, a
   session id the server assigns is sent back, and closing sends the session's
-  `DELETE`, which Effect bounds at five seconds, so a server that never
-  answers it holds a stop that long and no longer. It opens no GET stream
+  `DELETE`, which Effect bounds at five seconds. It opens no GET stream
   for messages the server starts, resumes no stream, and has no fallback to
   the older HTTP+SSE transport. It runs on `fetch` through Effect's
   `FetchHttpClient`, loaded with the transport (`src/http.ts`) only for the
@@ -1093,11 +1092,21 @@ runs there. The built-in `mcp-servers` extension keeps them and runs them.
   stopped for room costs one `initialize` to open again, so one cap and one
   eviction order serve both.
 - **Bounded.** Each `tools` and `call` takes `timeoutSeconds` (60 by default,
-  300 at most) for the whole call, starting or connecting included: a listing asks four
-  servers at a time within that one limit and names each server that had not
-  answered by then, which is stopped. A message over 1 MB stops the server
-  or ends the session (an HTTP body is read only up to that bound), and one
-  that exits mid-call is reported and started again on the next call.
+  300 at most) for the whole call, starting or connecting included, and the
+  caller has its answer at that limit: a listing asks four servers at a time
+  within that one limit and names each server that had not answered by then,
+  which is stopped. Each call and listing runs on a fiber in the runtime's own
+  set and the caller only joins it, so a call that runs out of time, or whose
+  caller leaves, is interrupted in the background, where its process is
+  stopped or its session ended too: Effect's client bounds the cancel it sends
+  and the session's `DELETE` at five seconds each, and the process is killed
+  two seconds after it is asked to stop. Unloading the extension or `un stop`
+  closes those sessions and then interrupts that set and waits for it, so a
+  server that never answers holds a stop only those seconds. A message over
+  1 MB stops the server or ends the session: an HTTP answer in JSON is read
+  only up to that bound, and an event stream is bounded per event, and as a
+  whole only by `timeoutSeconds`. A server that exits mid-call is reported and
+  started again on the next call.
   A result reaches the agent as text, images, audio and binary resources left
   out with a note, cut at 32,000 characters with `truncated`; a listing gives
   input schemas only when one server is named and fits 24,000 characters,
@@ -1107,14 +1116,21 @@ runs there. The built-in `mcp-servers` extension keeps them and runs them.
   `<space>/secrets/mcp-servers/<server>.env.<VARIABLE>` (a variable's name is
   at most 64 characters), and a secret header as
   `<server>.header.<header>` (a header's name is kept in lowercase, up to 64
-  letters, digits, `-` and `_`, never one the client sets itself), never
-  returned by a read and never logged (the kernel logs no command's input).
-  A server that echoes one in a result, a tool's description or an error has
-  each of its secret values replaced with `[secret]` before the agent sees
-  it, so it never reaches a thread's events; an HTTP failure reaches the
-  agent as its status or the transport's own description, never the request.
-  Sending `{ "secret": "stored" }` keeps it, leaving the variable or header
-  out removes it, and removing the server removes them all.
+  letters, digits, `-` and `_`, never one the client sets itself or `fetch`
+  refuses, and its value only tab, visible ASCII and `\x80`-`\xff`, each
+  refused at `set` with the header's name), never returned by a read and never
+  logged (the kernel logs no command's input). The URL can be a secret too,
+  for one that carries a token: kept as `<server>.url`, checked by the same
+  rule as a plain one, and listed as `{ "secret": "stored", "origin" }`, its
+  scheme, host and port. A server that echoes one in a result, a tool's
+  description or an error has each of its secret values replaced with
+  `[secret]` before the agent sees it, and with them a secret header's part
+  after its first space (the token after `Bearer`) and a secret URL's path and
+  query, each when 8 characters or more, so it never reaches a thread's
+  events; an HTTP failure reaches the agent as its status or the transport's
+  own description, never the request. Sending `{ "secret": "stored" }` keeps
+  it, leaving the variable or header out or sending the URL plain removes it,
+  and removing the server removes them all.
 - **Not built.** OAuth sign-in for remote servers (upstream's client sign-in
   and its gateway), the older HTTP+SSE transport, a GET stream for messages
   an HTTP server starts and resuming a cut stream (Effect's transport has
