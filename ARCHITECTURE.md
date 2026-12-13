@@ -4175,7 +4175,18 @@ AutomationRun {
   the same message id, which `threads.send` answers as the first time
   without sending anything, and is waited on again, keeping its automation
   busy; a thread that is gone or a run that ended closes it with what
-  happened (after a kernel restart, the thread's run ended `cancelled`). A
+  happened. A run's end is the end of the run that answers for it, read with
+  `threads.wait`'s `runId`, so a run a restart cut short and `threads`
+  continues (`threads.continueAfterRestart`) ends as its continuation ends,
+  or `waiting` when the continuation asks a person, as a run never cut does,
+  freeing its slot; one `threads` does not continue ends `failed` with "The
+  thread's run ended cancelled.". Every wait blocks on a change in the
+  thread, and a wait that times out looks again, so a continuation `threads`
+  declines without a word ends the run within one wait. While a run is
+  followed, `threads` going away, as it does before `automations` when the
+  kernel stops, leaves the run waiting up to a minute for `threads.wait` to
+  be listed again, and a call the kernel found no command for is made again
+  once it is; past that minute the run fails with the call's error. A
   run stopped before its thread was made is closed as such, and pending
   runs wait for a slot again. Unloading the extension is the same: its
   timer and follows stop with its Scope, its data stays, and loading it
