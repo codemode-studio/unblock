@@ -1562,8 +1562,10 @@ groups, task analytics and `orchestrator_capabilities` are not ported:
 - An agent whose extension loads after `threads` misses the recovery of
   runs interrupted by a restart.
 - Upstream workers the host does not run: `WorktreeBranchSync`,
-  `UsageLimitRecoveryWorker`, scheduled tasks and
-  `ResourceCleanupService`. Workflows run in their own extension (see
+  `UsageLimitRecoveryWorker`, scheduled tasks, `ResourceCleanupService`
+  beyond its attachment cleanup, `DatabaseStorage`, `storageCleanup.ts` and
+  `DatabaseMaintenance.ts` (see "What a kernel keeps on disk" for what
+  stands in for them). Workflows run in their own extension (see
   Workflows).
 - Most of Codex live, and any ACP agent live. On 2026-12-12 one live Codex
   turn ran through `un` on the owner's own Codex sign-in, in a scratch
@@ -1591,6 +1593,113 @@ groups, task analytics and `orchestrator_capabilities` are not ported:
   its folder's repository (see "Pull requests on threads" under Code hosts);
   stacks, a project's tracked repositories and pull requests of another
   repository are not.
+
+### What a kernel keeps on disk
+
+A kernel runs for months, so what its home keeps has to stop growing once
+nothing can reach it. Measured on a scratch kernel with the scripted agent
+on 2026-12-13 (33 threads, 303 turns with a 20 KB tool output, reasoning,
+a written file and a streamed answer each, attachments every fourth turn,
+three forks, 15 threads deleted and 7 settled, terminals), the threads
+database held 51 MB, 160 KB a turn, against 12 MB of attachments and 1.3 MB
+of worktrees:
+
+| What                                                      | Size                               | Bounded by                                                                                | What a deleted thread leaves                                                                                    |
+| --------------------------------------------------------- | ---------------------------------- | ----------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `orchestration_events`                                    | 24 MB, 45%                         | nothing; upstream's prune is off here                                                     | its `thread.created`, its tombstone and its stream's head (about 10 rows, 9 KB)                                 |
+| conversation (`orchestration_v2_projection_*`, positions) | 18 MB                              | the threads that exist                                                                    | runs, attempts, provider turns and checkpoints' records (about 30 rows, kept by upstream for usage and cleanup) |
+| message search index                                      | 1.9 MB                             | the messages                                                                              | nothing                                                                                                         |
+| effect outbox                                             | 0.4 MB                             | `pruneSettled`, settled effects past 7 days                                               | a failed effect, as the marker upstream keeps                                                                   |
+| command receipts                                          | 0.1 MB, 200 B a command            | nothing, as upstream keeps them for idempotency                                           | its receipts                                                                                                    |
+| free pages                                                | 16 MB after the deletes            | the cleanup below; nothing before it                                                      | its freed pages                                                                                                 |
+| write-ahead log                                           | up to `journal_size_limit`, 128 MB | the limit, and the cleanup's checkpoint                                                   | —                                                                                                               |
+| attachments                                               | 200 KB a file                      | their threads                                                                             | nothing: deletion removes them, a fork's source's with the fork                                                 |
+| checkpoint refs and objects                               | 11 refs a thread of 10 turns       | the threads; objects only by the user's own `git gc`                                      | nothing of its refs; its loose objects until the user's Git collects them                                       |
+| worktrees                                                 | the threads                        | `threads.delete`, `threads.removeWorktree`                                                | nothing, or a shared worktree `threads.worktrees` lists                                                         |
+| handoff files                                             | moves in flight                    | removed when a move ends; uploads expire, tombstones after 30 days                        | —                                                                                                               |
+| terminal daemon folders                                   | 3 small files                      | removed by the daemon as it exits, even after the kernel is killed                        | —                                                                                                               |
+| kernel log                                                | 2 files                            | rotation with one backup (`log-file.ts`)                                                  | —                                                                                                               |
+| compile cache                                             | 2 MB a Node version                | one folder per Node version, rewritten in place                                           | —                                                                                                               |
+| kernel store (`data.db`)                                  | KBs                                | each extension's caps (automations keep 100 runs, workflows 100 finished runs a workflow) | —                                                                                                               |
+
+What upstream does, at `fc9d1b57`: `orchestration-v2/ProjectionMaintenance.ts`
+(ported, and reached here only through the `thread-content.purge` effect a
+delete enqueues) purges a deleted thread's conversation, keeping a source a
+live fork, a pending merge-back or a live parent's task still reads, and
+`pruneEventStore` deletes the events older than a day that the projections
+already cover, then sweeps deleted threads a purge skipped.
+`persistence/DatabaseStorage.ts` (not ported) runs that prune six hours
+apart and gives up to 1,024 free pages back each minute with
+`incremental_vacuum` in batches of four; databases are made with
+`auto_vacuum = INCREMENTAL` (the `Sqlite.ts` stand-in does too).
+`persistence/DatabaseMaintenance.ts` (not ported) runs a whole `VACUUM` only
+offline, from `t3 doctor` or on a restart a person asks for in Settings.
+`storageCleanup.ts` (not ported) removes worktrees, browser artifacts and
+rotated logs by age, every rule off by default. None of it touches a live
+thread's conversation except the event prune.
+
+What is built, in `threads`, where the data lives
+(`extensions/threads/src/storage.ts` over
+`packages/orchestration/src/host/storage-maintenance.ts`):
+
+- **A pass**, ten minutes after `Extensions.started` and then each hour,
+  one at a time, logging one line with what it removed and how long it took.
+  It does at most 20 threads, 500 attachment files, 8,192 pages and 30
+  seconds, keeps its place in memory, and the next pass takes up the rest; a
+  pass a stop or crash cut short leaves every statement committed or not,
+  and the next one finds what is left. It costs, when there is nothing to
+  do, one indexed read of the deleted threads, one read of every thread's id,
+  a directory listing of the attachments and `PRAGMA freelist_count`.
+  1. Purges deleted threads that still hold content (their title is not
+     upstream's placeholder, which the purge sets last) with
+     `purgeDeletedThread`, whose own checks keep what a live fork, a
+     merge-back, a live parent's task or pending work still reads.
+  2. Removes attachment files whose thread is gone or purged once they are a
+     day old (so a thread being made or arriving keeps its files): only
+     regular files named as upstream's attachment store names them, directly
+     in an attachments folder whose real path is inside the threads data
+     folder, never a link and never a pending upload, which
+     `attachment-uploads.ts` sweeps; it reads the threads again just before
+     removing.
+  3. Gives free pages back with `incremental_vacuum`, four pages a statement
+     two milliseconds apart as upstream does, so a turn waits at most for
+     one small statement, then empties the write-ahead log with a
+     `TRUNCATE` checkpoint at `busy_timeout = 0`, which never waits for a
+     reader and does a passive checkpoint when one is in the log. Without
+     it the log keeps the size of the pages the vacuum moved (16 MB given
+     back grew it to 41 MB). Giving back 16 MB took 2.4 seconds on the
+     scratch kernel.
+     A whole `VACUUM` never runs: the database is incremental from its first
+     migration, so it is never needed.
+- **`threads.pruneEventHistory`**, off: when on, a pass runs upstream's
+  `pruneEventStore` (the first pass marks, a pass a day later deletes the
+  covered events) in place of the purge alone, at a tenth of the time it
+  runs, as upstream does. It would take about 45% of the database, but it
+  is history of live threads: a client resuming from before the boundary
+  gets a snapshot (`thread-stream.ts` and `ShellStream.ts` read the
+  boundary), and the events can no longer rebuild a conversation. Our own
+  readers of stored events (a fork's worktree among them) have not been
+  checked against a pruned history, which is why it stays off.
+- **`threads.storage`** (admin, palette and CLI, not agents) reports the
+  database by kind (conversation, event history, search index, bookkeeping,
+  free pages) from `dbstat`, which reads every page, the log, attachments,
+  moves' files and worktrees, and what a cleanup would remove: deleted
+  threads with content (at most that many, since one a fork shows stays),
+  orphaned attachment files and free pages. **`threads.cleanup`** (admin)
+  runs a pass now. Agents get neither: cleaning removes nothing a thread
+  can reach, so an agent has no reason to, and the report reads the whole
+  database.
+- Never removed: a thread that exists, settled or not, its conversation,
+  checkpoints and their refs, attachments and worktree; the user's Git
+  objects (the kernel's own Git runs with automatic maintenance off, and
+  objects a deleted thread's checkpoints left are the user's `git gc`'s);
+  logs and the compile cache, which are bounded already; another
+  extension's data. The tests in `storage-maintenance.test.ts` compare
+  every row of a live and a settled thread before and after, and
+  `apps/cli/test/storage.test.ts` their diffs, files and a rollback.
+- No SDK change: only `threads` needs a schedule, since everything else in
+  the home is bounded by its owner already. A second extension with its own
+  cleanup would make the case for one in the SDK.
 
 ### What a client sees
 
@@ -4433,6 +4542,10 @@ Invariants we hold, each with the code that holds it:
   `mcp.ts` and `remote.ts` (with `ws`) only in the commands that run them. A
   test in `apps/cli/test/kernel.test.ts` records the modules `un run` loads
   and fails on any of them.
+- **Storage cleanup stays off the hot path.** Nothing of it runs before
+  ten minutes after `Extensions.started`; a pass holds the writer for one
+  purge batch of 50 rows or one `incremental_vacuum` of four pages at a
+  time and never waits on a reader (see "What a kernel keeps on disk").
 - **A folder that is not a repository is asked about once.** The VCS
   registry remembers that answer for 30 seconds and checks it at each use
   against a stat of the folder and of `.git` in it and every folder above
