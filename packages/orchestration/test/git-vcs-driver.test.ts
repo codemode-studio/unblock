@@ -43,20 +43,20 @@ const makeRepo = <E, R>(
     return cwd;
   });
 
-it.layer(driverLayer)("worktree records", (it) => {
-  const git = (cwd: string, args: ReadonlyArray<string>) =>
-    Effect.flatMap(GitVcsDriver.GitVcsDriver, (driver) =>
-      driver.execute({ operation: "test.git", cwd, args, timeoutMs: 10_000 }),
-    ).pipe(Effect.map((result) => result.stdout.trim()));
+const driverGit = (cwd: string, args: ReadonlyArray<string>) =>
+  Effect.flatMap(GitVcsDriver.GitVcsDriver, (driver) =>
+    driver.execute({ operation: "test.git", cwd, args, timeoutMs: 10_000 }),
+  ).pipe(Effect.map((result) => result.stdout.trim()));
 
-  it.effect(
+it.layer(driverLayer)("worktree records", (layered) => {
+  layered.effect(
     "removing a gone worktree forgets that one only, and a live one is never forgotten",
     () =>
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const driver = yield* GitVcsDriver.GitVcsDriver;
-        const cwd = yield* makeRepo(git);
+        const cwd = yield* makeRepo(driverGit);
         const worktrees = yield* tempDir;
         const gone = path.join(worktrees, "gone");
         const away = path.join(worktrees, "away");
@@ -75,7 +75,7 @@ it.layer(driverLayer)("worktree records", (it) => {
         yield* driver.removeWorktree({ cwd, path: gone });
         yield* driver.pruneWorktrees({ cwd, worktreePath: live });
 
-        const registered = yield* git(cwd, ["worktree", "list", "--porcelain"]);
+        const registered = yield* driverGit(cwd, ["worktree", "list", "--porcelain"]);
         assert.notInclude(registered, gone);
         assert.include(registered, away);
         assert.include(registered, live);
@@ -83,8 +83,8 @@ it.layer(driverLayer)("worktree records", (it) => {
   );
 });
 
-it.layer(shapeLayer)("the Git driver", (it) => {
-  it.effect("signs checkpoint commits as Unblock at localhost", () =>
+it.layer(shapeLayer)("the Git driver", (layered) => {
+  layered.effect("signs checkpoint commits as Unblock at localhost", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -112,7 +112,7 @@ it.layer(shapeLayer)("the Git driver", (it) => {
     }),
   );
 
-  it.effect("treats a missing git program as outside any repository", () =>
+  layered.effect("treats a missing git program as outside any repository", () =>
     Effect.gen(function* () {
       const path = yield* Path.Path;
       const cwd = yield* tempDir;
