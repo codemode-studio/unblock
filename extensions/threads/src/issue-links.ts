@@ -44,10 +44,22 @@ const Unlink = Command.make("threads.unlinkIssue", {
   output: Schema.Struct({ wasLinked: Schema.Boolean }),
 });
 
+const pageOf = (url: string) => {
+  const parsed = URL.parse(url);
+  if (parsed === null) return null;
+  parsed.hash = "";
+  parsed.pathname = parsed.pathname.replace(/\/+$/, "");
+  return parsed.href;
+};
+
 /** The thread's link `issue` names without asking a tracker: by URL, key or display key. */
 const linkNamed = (links: ReadonlyArray<ThreadIssueLink>, issue: string) => {
+  const page = pageOf(issue);
   const found = links.filter(
-    (link) => link.url === issue || link.key === issue || link.displayKey === issue,
+    (link) =>
+      link.key === issue ||
+      link.displayKey === issue ||
+      (page !== null && pageOf(link.url) === page),
   );
   return found.length > 1
     ? refuse(`${issue} names more than one of the thread's issues. Name it by its URL.`)

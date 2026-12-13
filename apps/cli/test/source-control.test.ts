@@ -2006,5 +2006,28 @@ describe("issues on threads", () => {
         count: 20,
       });
     });
+
+    it("unlinks an issue named by its URL with a trailing slash or a fragment", async () => {
+      const work = await checkout(kernel, "donnes-personal", "fsearch-unlink");
+      const result = await kernel.run(
+        Effect.gen(function* () {
+          const threadId = yield* createThread(work);
+          yield* invoke("threads.linkIssue", { threadId, issue: "SCR-31" });
+          yield* invoke("threads.linkIssue", { threadId, issue: "SCR-32" });
+          const unlinked = [
+            yield* invoke("threads.unlinkIssue", {
+              threadId,
+              issue: "https://issues.scripted.invalid/unblock/SCR-31/",
+            }),
+            yield* invoke("threads.unlinkIssue", {
+              threadId,
+              issue: "https://ISSUES.scripted.invalid/unblock/SCR-32#comment-4",
+            }),
+          ];
+          return { unlinked, left: yield* issuesOf(threadId) };
+        }),
+      );
+      expect(result).toEqual({ unlinked: [{ wasLinked: true }, { wasLinked: true }], left: [] });
+    });
   });
 });
