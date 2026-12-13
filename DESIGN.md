@@ -111,7 +111,8 @@ Inter for everything. IBM Plex Mono only for a reference, a branch, a path, a co
 ### Space, shape and elevation
 
 - **Space** is a 4px base: 4, 8, 12, 16, 24, 32.
-- **Radius** tokens: `xs` 2, `sm` 4, `md` 6, `lg` 8, `xl` 10, `panel` 12. A segment is 6, a button 8, a card and a panel 12.
+- **Radius** tokens: `xs` 2, `sm` 4, `md` 6, `lg` 8, `xl` 10, `panel` 12. A segment is 6, a button and a row 8, a card in the sidebar 10, a panel and a floating card 12.
+- **A shape inside another is concentric:** its inset is the same on every side, and its radius is the outer radius minus that inset. A row's hover shape inside a sidebar card is inset 2 at radius 8.
 - **Elevation** has three levels a view can ask for by name, `raised`, `floating` and `overlay`, and the app owns their shadows; an input draws its own inset. Paper has no overlay yet. Each is a half-pixel top highlight (`#FFFFFF0F`, offset -0.5px), a half-pixel ring (`#FFFFFF29`), and a shadow:
 
   | Level    | For                          | Fill                           | Shadow                                            |
@@ -147,6 +148,11 @@ Copy the artboard "Sidebar · one line" on the Components page, then mark the op
 - **Navigation:** Inbox, Automations, Machines, each 30 high, with a count badge when it has one.
 - **Bots:** rows when expanded (a 22 avatar, the name, a status icon), a stack of avatars when collapsed. Always visible.
 - **Sections:** Active, Working, Snoozed, Settled, in that order, each with a count. Snoozed (moon) and Settled (check in a circle) collapse to one line at the bottom.
+- **Edges.** Two vertical lines run down each side of the sidebar, and everything starts and ends on one of them:
+  - The **outer edge**, 10 in from the sidebar's side. Rows' hover shapes, cards, the selected row, the titlebar's last button and the Inbox count end on it. The artboard "Sidebar · one line" and the Threads screens still put the new-thread button 6 and the Inbox count 10 further in; they are stale there.
+  - The **inner edge**, 10 in from the outer one. Lead slots start on it and trailing items (a count, a status icon, an age, a chevron) end on it, inside a card or out of one.
+- **Containers.** The sidebar is built from four parts, and each one owns its height, padding, radius and slots, so a screen composes them and never sets a padding or an offset of its own: the titlebar (48 high), the row (32, or 30 for navigation, with 10 of padding on each side), the section header (26, the label on the inner edge), and the card (padding 2, radius 10, its rows padded 8 so their content stays on the inner edge).
+- **Gaps.** Rows, cards and headers in a section are 2 apart, and under Projects 4 apart, whatever their kind. A closed project keeps the place and shape of an open one's header row; only the card around it goes.
 - **Every row leads with a 22-wide slot**, then a gap of 10, so titles share one line down the sidebar. A 16 navigation icon, a 20 project tile, a 22 bot avatar and a 14 agent icon each sit centered in it.
 - **How threads are grouped is a setting:** by status or by project.
 - **Grouped by status,** a thread row is one line, 32 high: its project's tile at 20, the title, then at the right either the needs-you icon, a spinner with the run's time, or the thread's age. The same tile repeating down the list is intended.
@@ -233,6 +239,8 @@ Each was tried and rejected. When a design reaches for one, rework the part so i
 - **In a prototype:** keep the surrounding app recognizable by building on the real sidebar and frame. Show labelled options side by side when the direction is not settled here.
 - **In a view:** name tokens and node properties only. A need the contract lacks becomes a token, a slot or a reusable node in `packages/contracts`, and Paper gets the same token.
 - **Before handing back:** look at the result at full size. Check that a long title is cut and does not wrap, that icons and trailing items share a vertical line across rows, that every string you added is needed, and that nothing in "Refuse these" came back.
+- **Measure, don't eyeball.** Read the artboard's numbers from Paper (padding, gap, radius, size), draw the outer and inner edges over a snapshot of the app at 2x, and compare it with the artboard part by part. An edge, gap or radius that differs from Paper is a bug unless this file decided it. Something that opens, closes or moves is checked frame by frame, not only where it lands.
+- **A visual bug becomes a rule.** When a review finds one, the fix adds the rule here or on the Components page, and to the app's geometry test, so the same kind of bug fails a test next time.
 
 ## Changing this file
 
