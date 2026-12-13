@@ -233,10 +233,9 @@ comes from. Any of them can be modified.
   - `spaces`: people and roles.
   - `git`: `threads` needs it for the worktree of each thread and for
     checkpoints.
-  - `source-control`: pull requests, checks and accounts, under every code
-    host.
+  - `source-control`: pull requests, checks, issues and accounts, under every
+    code host.
   - `connections`: the signed-in accounts that code hosts and trackers use.
-  - `issues`: the layer under every issue tracker.
 - **A required extension says so** with `"required": true` in its
   `extension.json`. The host honors that only from the built-in source, so
   nothing installed can make itself permanent, and the kernel still knows no
@@ -247,8 +246,8 @@ comes from. Any of them can be modified.
   says whether it starts on (the agents, `github`, `tailscale`, `terminal`) or
   off until the user asks for it (another code host, a language). Asking for
   one that is off downloads nothing.
-- **The last three are not listed on the Extensions page.** `source-control`,
-  `connections` and `issues` are layers under the extensions a user knows
+- **The last two are not listed on the Extensions page.** `source-control`
+  and `connections` are layers under the extensions a user knows
   (GitHub, Linear), with nothing of their own to turn on, so their manifests
   say `"listed": false`. One appears only once the user has modified it, so
   that it can be reset.
@@ -300,7 +299,7 @@ Points the kernel defines: `command`, `stream`, `setting`, `event`,
 | `machines/route`          | `machines`       | A way to reach a kernel: Tailscale, SSH, a tunnel        |
 | `machines/computer`       | `machines`       | A company that rents computers: boat.dev, Railway        |
 | `source-control/provider` | `source-control` | A code host: GitHub, GitLab, Azure DevOps                |
-| `issues/tracker`          | `issues`         | An issue tracker: GitHub issues, Linear, Jira            |
+| `threads/issues`          | `threads`        | What names an issue for a thread: the code hosts' issues |
 | `connections/service`     | `connections`    | A signed-in service and its accounts                     |
 | `inbox/source`            | `inbox`          | Where inbox items come from                              |
 | `automations/trigger`     | `automations`    | What can start an automation                             |
@@ -1972,8 +1971,9 @@ The `source-control` extension defines the `source-control/provider` point,
 with T3 Code's interface: list, read and create pull requests, checks and
 their logs, review threads, reviews, merge, and checking one out. `github` is
 the first provider. GitLab, Azure DevOps, Bitbucket and Forgejo follow as
-built-in extensions, each ported from its T3 Code package. Issue trackers work
-the same way through `issues/tracker`: GitHub issues, then Linear and Jira.
+built-in extensions, each ported from its T3 Code package. A code host's own
+issues come through the same point (see Issues below); trackers that are not
+code hosts, Linear and Jira, come later.
 
 - **Which host a repository belongs to** is read from its remote URL, and the
   same key identifies a project across machines.
@@ -2057,6 +2057,72 @@ settles the same way whatever that setting says, while it or
 `threads.autoSettleAfterDays` is on. `threads.read`,
 `threads.list` and the sidebar row carry its pull request and state as
 `pullRequest`.
+
+### Issues
+
+Upstream puts every tracker behind one interface,
+`packages/source-control-core/src/server/IssueTracker.ts` (`IssueTrackerApi`):
+list (with search, labels, assignee, involvement), read with the last
+hundred comments, older comments, create, comment, update, set a state by
+name, reactions, templates and candidates, each gated by its declared
+`capabilities`. A code host's tracker (`GitHubIssueTracker.ts`) reads with
+the checkout's credentials; a standalone one (Linear, Jira) is a
+`StandaloneIssueTrackerApi`, the same interface plus a credential probe and a
+URL parser, bound to a project by scope (`apps/server/src/issue/`). The
+server's `IssueService` serves them over RPC and its MCP toolkit
+(`apps/server/src/mcp/toolkits/issues/`) gives agents list, read, create,
+comment, set state, link, unlink and a thread's issues. A thread's issues are
+upstream's `thread.issue.link` and `unlink` commands on the orchestrator,
+kept in the thread's shell as `issues`, which nothing refreshes; upstream
+starts no thread from an issue on the server.
+
+Built: the ported interface and `GitHubIssueTracker` with its GraphQL
+documents, and a provider's connection carries its tracker as `issues`
+beside `pullRequests`. `source-control` serves `source-control.issues` (list
+and search, paged by cursor), `issue` (read), `createIssue`, `commentIssue`
+and `setIssueState` (a state by name from the read's `states`; GitHub's are
+Open, Completed, Not planned and Duplicate). Each resolves the folder's
+repository, its account and the caller's reach as the pull request commands
+do: reads at read access, writes at `auto` as upstream gates its writes, a
+thread's agent only in its own thread's folder, no link below full access.
+An issue is named by its key or its URL, and a URL must be an issue of the
+folder's repository, which the provider reads with `issueUrl` (GitHub's
+ported definition, loaded on first use); a fork's upstream issues are not
+reachable from the fork, unlike upstream, which reads them read-only. Every
+command reads the host when called: nothing polls an issue, no stream
+follows one, and the kernel reads none as it starts.
+
+`threads` defines `threads/issues` (offered as
+`@unblock/extension-threads/issues`): a contribution names an issue for a
+thread's folder, or returns null when it does not know it, and the next
+contribution is asked; one that knows the issue and fails fails the command
+with its own message, and when none knows it the command says so.
+`source-control` contributes the code hosts' and returns null for a folder
+with no remote on a code host, a URL of another host, and a key its
+provider's `isIssueKey` says its tracker could not name (GitHub's: a positive
+number). `threads.linkIssue` names the issue through it, proving it exists,
+and dispatches upstream's link with the name and title of that moment,
+`source` `agent` for an agent and `manual` otherwise (upstream's contract has
+no value for a bot or an automation, so theirs are `manual`); it refuses a
+thread's twenty-first issue before asking any tracker, since every link
+stores the whole thread and every row carries its issues.
+`threads.unlinkIssue` matches the thread's own links by key, display key or
+the page a URL names (without its fragment or a trailing slash) without
+asking the tracker. Both take `write` and the thread rules of the lifecycle
+commands (an agent only its own thread), and neither accepts a link below
+full access, since naming an issue reads the host with this machine's
+account. `threads.read` and `threads.list` carry `issues`, the sidebar row
+the same without each issue's `url`, and `threads.list` with `issue`
+(tracker, host, scope, key) finds an issue's threads in SQL over the thread's
+payload, settled ones too unless `settled` is given.
+
+A standalone tracker would add a point of its own in `source-control`
+contributing `IssueTrackerApi`s with their scopes and credentials, which the
+issue commands would read beside the folder's code host through an optional
+`tracker` or `scope` in their input, and contribute to `threads/issues` for
+its URLs and keys; no command or field is renamed. Not built: editing,
+labels, assignees, reactions, templates, older comment pages, issue
+statuses beyond what GitHub's REST state gives, and the inbox's issue feed.
 
 ### Accounts
 
@@ -4322,7 +4388,10 @@ not do before.
    and a fake GitHub API. So are the agent's own account in its
    environment, a thread tied to its branch's pull request and settled when
    it merges, and merging, answering review threads, re-running checks and
-   checking out, proven the same way. Issues and reviews are not built. On
+   checking out, proven the same way. Issues are built: listing, searching,
+   reading, opening, commenting on, closing and reopening a repository's issues,
+   and a thread tied to an issue and found from it, proven the same way. Reviews
+   are not built. On
    2026-12-13 one run went against real GitHub, on this project's own
    private repository with the owner's `gh`: the host and its account
    listed, a pull request opened into a throwaway base branch, read, found,

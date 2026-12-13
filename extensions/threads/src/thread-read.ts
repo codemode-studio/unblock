@@ -26,6 +26,7 @@ import {
   RuntimeMode,
   RuntimeRequestId,
   ThreadId,
+  ThreadIssueLinkSource,
   type ThreadPullRequestLink,
 } from "@unblock/orchestration-contracts";
 import {
@@ -131,6 +132,35 @@ export const pullRequestOf = (
   };
 };
 
+export const ThreadIssue = Schema.Struct({
+  tracker: Schema.String,
+  host: Schema.String,
+  scope: Schema.String,
+  key: Schema.String,
+  url: Schema.String,
+  displayKey: Schema.String,
+  title: Schema.String.annotate({ description: "As the tracker named it when it was linked." }),
+  source: ThreadIssueLinkSource,
+});
+export type ThreadIssue = typeof ThreadIssue.Type;
+
+/** The issues linked to a thread, oldest link first; nothing while it has none. */
+export const issuesOf = (
+  shell: Pick<OrchestrationV2ThreadShell, "issues">,
+): ReadonlyArray<ThreadIssue> | undefined =>
+  shell.issues === undefined || shell.issues.length === 0
+    ? undefined
+    : shell.issues.map(({ tracker, host, scope, key, url, displayKey, title, source }) => ({
+        tracker,
+        host,
+        scope,
+        key,
+        url,
+        displayKey,
+        title,
+        source,
+      }));
+
 const OwnerText = Schema.String.check(
   Schema.isTrimmed(),
   Schema.isMinLength(1),
@@ -176,6 +206,7 @@ export const ThreadListItem = Schema.Struct({
   updatedAt: IsoDateTime,
   move: Schema.optional(ThreadMove),
   pullRequest: Schema.optional(ThreadPullRequest),
+  issues: Schema.optional(Schema.Array(ThreadIssue)),
   owner: Schema.optional(ThreadOwner),
   forkOf: Schema.optional(ForkOf),
 });
@@ -299,6 +330,7 @@ const threadStatus = (shell: OrchestrationV2ThreadShell) => shell.activityRunSta
 export const listItem = (shell: OrchestrationV2ThreadShell): ThreadListItem => {
   const move = moveOf(shell.handoff);
   const pullRequest = pullRequestOf(shell);
+  const issues = issuesOf(shell);
   const owner = ownerOf(shell);
   const fork = forkOf(shell);
   return {
@@ -317,6 +349,7 @@ export const listItem = (shell: OrchestrationV2ThreadShell): ThreadListItem => {
     updatedAt: iso(shell.updatedAt),
     ...(move === undefined ? {} : { move }),
     ...(pullRequest === undefined ? {} : { pullRequest }),
+    ...(issues === undefined ? {} : { issues }),
     ...(owner === undefined ? {} : { owner }),
     ...(fork === undefined ? {} : { forkOf: fork }),
   };

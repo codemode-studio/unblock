@@ -447,6 +447,37 @@ describe("work from a link", () => {
     },
   );
 
+  it(
+    "keeps a link below full access off issues: it neither reads them nor ties one to a thread",
+    SLOW,
+    async () => {
+      const reasons = await run(
+        Effect.gen(function* () {
+          const below = yield* linkAs("issues-below", "auto-accept-edits");
+          const threadId = "thread-of-issues-below";
+          return yield* Effect.all([
+            why(below.call("source-control.issues", { folder: folder() })),
+            why(below.call("source-control.issue", { folder: folder(), issue: "1" })),
+            why(below.call("threads.linkIssue", { threadId, issue: "1" })),
+            why(below.call("threads.unlinkIssue", { threadId, issue: "1" })),
+          ]);
+        }),
+      );
+
+      expect(reasons).toEqual(
+        [
+          "source-control.issues",
+          "source-control.issue",
+          "threads.linkIssue",
+          "threads.unlinkIssue",
+        ].map(
+          (id) =>
+            `${id} isn't open to work that came from issues-below through a link below full access. Its owner can run it on the machine this ran on.`,
+        ),
+      );
+    },
+  );
+
   const regenerateRefused =
     "Work from a link can't have a title regenerated; the owner of the machine this ran on can regenerate it.";
 

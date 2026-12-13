@@ -1,4 +1,8 @@
-import { type OrchestrationV2ThreadShell, ThreadId } from "@unblock/orchestration-contracts";
+import {
+  type OrchestrationV2ThreadShell,
+  ThreadId,
+  type ThreadIssueKey,
+} from "@unblock/orchestration-contracts";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 
@@ -23,7 +27,8 @@ export interface ThreadListPage {
  * index of migration 98, whose expressions `field` repeats, and only the page's threads are read.
  */
 export const listThreadPage = Effect.fn("listThreadPage")(function* (input: {
-  readonly settled: boolean;
+  /** Settled threads or the others; both when left out. */
+  readonly settled?: boolean | undefined;
   readonly after: ThreadListPosition | undefined;
   readonly limit: number;
   /** Only steps: of every run, of this extension's runs, or of one run; without it, no run's steps. */
@@ -35,6 +40,8 @@ export const listThreadPage = Effect.fn("listThreadPage")(function* (input: {
   readonly waitingForPerson?: boolean;
   /** Only the forks made of this thread. */
   readonly forksOf?: ThreadId;
+  /** Only threads this issue is linked to. */
+  readonly issue?: ThreadIssueKey;
 }) {
   const sql = yield* SqlClient.SqlClient;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -68,11 +75,25 @@ export const listThreadPage = Effect.fn("listThreadPage")(function* (input: {
       : sql` AND ${sql.literal(field("$.lineage.parentThreadId"))} = ${input.forksOf} AND ${sql.literal(
           field("$.lineage.relationshipToParent"),
         )} = 'fork'`;
-  const listed = sql`t.deleted_at IS NULL AND t.archived_at IS NULL AND ${
-    input.settled
-      ? sql`(${settledOverride} IS 'settled' OR ${settledAt} IS NOT NULL)`
-      : sql`${settledOverride} IS NOT 'settled' AND ${settledAt} IS NULL`
-  }${owned}${waiting}${forks}`;
+  const linked =
+    input.issue === undefined
+      ? sql``
+      : sql` AND EXISTS (
+          SELECT 1 FROM json_each(
+            CASE WHEN json_valid(t.payload_json) THEN t.payload_json END, '$.issues'
+          ) link
+          WHERE json_extract(link.value, '$.key') = ${input.issue.key.trim()}
+            AND json_extract(link.value, '$.tracker') = ${input.issue.tracker}
+            AND lower(json_extract(link.value, '$.host')) = ${input.issue.host.trim().toLowerCase()}
+            AND lower(json_extract(link.value, '$.scope')) = ${input.issue.scope.trim().toLowerCase()}
+        )`;
+  const listed = sql`t.deleted_at IS NULL AND t.archived_at IS NULL${
+    input.settled === undefined
+      ? sql``
+      : input.settled
+        ? sql` AND (${settledOverride} IS 'settled' OR ${settledAt} IS NOT NULL)`
+        : sql` AND ${settledOverride} IS NOT 'settled' AND ${settledAt} IS NULL`
+  }${owned}${waiting}${forks}${linked}`;
   const rows = yield* sql<{ readonly thread_id: string }>`
     SELECT t.thread_id FROM orchestration_v2_projection_threads t
     WHERE ${listed}${

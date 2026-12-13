@@ -123,6 +123,16 @@
       "patch": "Errors name our fixes, `source-control.chooseAccount`, `source-control.token` and `gh auth login`, instead of upstream's Settings page, and the access hint no longer tells an agent that the user needs to know."
     },
     {
+      "upstream": "packages/source-control-github/src/server/GitHubIssueTracker.test.ts",
+      "local": "src/server/GitHubIssueTracker.test.ts",
+      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
+    },
+    {
+      "upstream": "packages/source-control-github/src/server/GitHubIssueTracker.ts",
+      "local": "src/server/GitHubIssueTracker.ts",
+      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
+    },
+    {
       "upstream": "packages/source-control-github/src/server/GitHubPullRequestApi.ts",
       "local": "src/server/GitHubPullRequestApi.ts",
       "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
@@ -193,6 +203,16 @@
       "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
+      "upstream": "packages/source-control-github/src/server/gitHubIssueJson.ts",
+      "local": "src/server/gitHubIssueJson.ts",
+      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
+    },
+    {
+      "upstream": "packages/source-control-github/src/server/gitHubIssueTemplates.ts",
+      "local": "src/server/gitHubIssueTemplates.ts",
+      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
+    },
+    {
       "upstream": "packages/source-control-github/src/server/gitHubPullRequestEvents.test.ts",
       "local": "src/server/gitHubPullRequestEvents.test.ts",
       "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
@@ -236,6 +256,11 @@
       "upstream": "packages/source-control-github/src/server/githubStackRebase.ts",
       "local": "src/server/githubStackRebase.ts",
       "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "packages/source-control-github/src/server/issues.graphql.ts",
+      "local": "src/server/issues.graphql.ts",
+      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
     },
     {
       "upstream": "packages/source-control-github/src/server/pullRequestBatches.graphql.ts",
@@ -311,6 +336,7 @@
     }
   ],
   "portOnly": [
+    "src/server/GitHubIssueTracker.test.ts",
     "src/server/GitHubQuota.test.ts",
     "src/server/gitHubPullRequestJson.test.ts",
     "src/server/gitHubRepositoryResolution.test.ts",

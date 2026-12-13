@@ -38,6 +38,7 @@ import {
   RuntimeRequestId,
   type RuntimeMode,
   ThreadId,
+  ThreadIssueKey,
   TrimmedNonEmptyString,
 } from "@unblock/orchestration-contracts";
 import { deriveThreadTitleSeed } from "@unblock/orchestration-client-runtime/operations/threadTitle";
@@ -349,6 +350,12 @@ const List = Command.make("threads.list", {
       }).annotate({
         description:
           "Only steps of extensions' runs: of this extension's, or of every extension's when extension is left out.",
+      }),
+    ),
+    issue: Schema.optional(
+      ThreadIssueKey.annotate({
+        description:
+          "Only threads this issue is linked to, settled ones too unless settled is given; source-control.issue gives its fields.",
       }),
     ),
   }),
@@ -1180,23 +1187,25 @@ export const register = Effect.fnUntraced(function* (
   yield* Command.handle(
     List,
     ({
-      settled = false,
+      settled,
       cursor,
       limit = ThreadRead.DEFAULT_LIST_LIMIT,
       owner,
       waitingForPerson,
       forksOf,
+      issue,
     }) =>
       Effect.gen(function* () {
         const after = cursor === undefined ? undefined : ThreadRead.decodeListCursor(cursor);
         if (after === null) return yield* refuse("That cursor is not one threads.list gave.");
         const page = yield* listThreadPage({
-          settled,
+          settled: settled ?? (issue === undefined ? false : undefined),
           after,
           limit,
           ...(owner === undefined ? {} : { owner }),
           ...(waitingForPerson === undefined ? {} : { waitingForPerson }),
           ...(forksOf === undefined ? {} : { forksOf }),
+          ...(issue === undefined ? {} : { issue }),
         }).pipe(Effect.mapError(failure));
         const last = page.threads.at(-1);
         return {

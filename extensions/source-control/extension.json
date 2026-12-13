@@ -1,7 +1,7 @@
 {
   "name": "Source control",
   "version": "0.1.0",
-  "description": "Pull requests, checks and reviews on your code hosts, with the account you choose for each host and project.",
+  "description": "Pull requests, checks, reviews and issues on your code hosts, with the account you choose for each host and project.",
   "capabilities": ["secrets"],
   "offers": ["@unblock/extension-source-control/provider", "@unblock/source-control-core"]
 }

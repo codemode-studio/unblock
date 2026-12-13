@@ -44,6 +44,7 @@ import * as EffectStream from "effect/Stream";
 import * as Accounts from "./accounts.ts";
 import * as AgentDeadline from "./agent-deadline.ts";
 import * as Follower from "./follower.ts";
+import * as Issues from "./issues.ts";
 import * as Provider from "./provider.ts";
 import * as PullRequestReads from "./pull-request-reads.ts";
 import { Detail, detailOf, Entry, entryOf } from "./schemas.ts";
@@ -484,21 +485,25 @@ export default Extension.make({
       return first.implementation;
     });
 
-    const identityAt = Effect.fnUntraced(function* (root: string) {
+    const remoteAt = Effect.fnUntraced(function* (root: string) {
       const identity = yield* (yield* services).identity(root);
       const resolved =
         identity === null ? null : parseGitRemoteHost(`https://${identity.canonicalKey}`);
-      if (identity === null || resolved === null) {
-        return yield* new Command.Failure({
-          reason: `The repository at ${root} has no remote on a code host. Add one with git remote add origin <url>.`,
-        });
-      }
+      if (identity === null || resolved === null) return null;
       return {
         root,
         identity,
         host: resolved.hostname.toLowerCase(),
         info: sourceControlDefinitions.recognizeRemote(resolved.remoteUrl),
       };
+    });
+
+    const identityAt = Effect.fnUntraced(function* (root: string) {
+      const found = yield* remoteAt(root);
+      if (found !== null) return found;
+      return yield* new Command.Failure({
+        reason: `The repository at ${root} has no remote on a code host. Add one with git remote add origin <url>.`,
+      });
     });
 
     const identityOf = Effect.fnUntraced(function* (folder: string, caller: Caller) {
@@ -653,6 +658,7 @@ export default Extension.make({
           [identity.owner, identity.name].filter((part) => part !== undefined).join("/"),
         account,
         connection,
+        issues: connection.issues,
         ...(context === undefined ? {} : { context }),
       };
     });
@@ -857,6 +863,16 @@ export default Extension.make({
           }).pipe(Effect.provideService(Registry, registry), Effect.mapError(unavailable)),
         changes: EffectStream.fromPubSub(changes),
       },
+    });
+
+    yield* Issues.register({
+      at: (folder, caller) =>
+        repositoryAt(folder, caller).pipe(Effect.provideService(Registry, registry)),
+      forThread: (folder) =>
+        remoteAt(folder).pipe(
+          Effect.flatMap((found) => (found === null ? Effect.succeed(null) : repositoryOf(found))),
+          Effect.provideService(Registry, registry),
+        ),
     });
 
     yield* Command.handle(Hosts, () =>

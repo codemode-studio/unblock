@@ -33,13 +33,14 @@ interface Measured {
 }
 
 const FLEET = { settled: 40, active: 8 };
+const MAX_THREAD_ISSUES = 20;
 const SIDEBAR_SNAPSHOT_ROWS = FLEET.active + 25;
 const BIG_TOOL_OUTPUT_BYTES = 200 * 1024;
 const LONG_THREAD_TURNS = [30, 60] as const;
 
 const CEILINGS = {
-  "sidebar cold": { bytes: 17_200 },
-  "sidebar one change": { bytes: 530 },
+  "sidebar cold": { bytes: 21_500 },
+  "sidebar one change": { bytes: 4_900 },
   "sidebar, nothing changed": { bytes: 19, rows: 0 },
   "thread during a plain turn": { items: 25, bytes: 32_050 },
   "thread during a 200-delta turn": { items: 26, bytes: 35_850 },
@@ -53,12 +54,12 @@ const CEILINGS = {
   "threads.history page": { bytes: 145_200 },
   "big tool output in the lists": { bytes: 0 },
   "big tool output on the thread": { items: 24, bytes: 31_150 },
-  "agent's MCP tools": { bytes: 64_500, tools: 111 },
+  "agent's MCP tools": { bytes: 68_400, tools: 118 },
   "agent's short MCP tools": { bytes: 8_935, tools: 7 },
   "agent's tool search page": { bytes: 8_060, tools: 8 },
   "kernel.hello": { bytes: 184 },
-  "command.list": { bytes: 46_850 },
-  "command.list with input schemas": { bytes: 96_890 },
+  "command.list": { bytes: 48_850 },
+  "command.list with input schemas": { bytes: 101_350 },
   "threads.search of a common word": { bytes: 8_750 },
   "threads.queue of long messages": { bytes: 45_000 },
   "threads.queue of one long message": { bytes: 16_500 },
@@ -402,6 +403,12 @@ describe("what the kernel sends stays within its budget", () => {
           }
           for (const threadId of threadIds.slice(0, FLEET.settled)) {
             yield* invokeRaw("threads.settle", { threadId });
+          }
+          for (let n = 1; n <= MAX_THREAD_ISSUES; n++) {
+            yield* invokeRaw("threads.linkIssue", {
+              threadId: threadIds.at(-1),
+              issue: `SCR-${n}`,
+            });
           }
           const sidebar = yield* follow("threads.sidebar", {});
           const [snapshot] = yield* sidebar.until(isSnapshot);
