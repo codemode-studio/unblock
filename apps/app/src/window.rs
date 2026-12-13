@@ -268,6 +268,11 @@ fn view(state: &Window, cx: &mut Cx<Window>) -> El {
         .w_full()
         .h_full()
         .child(window)
+        .child(
+            rune::el()
+                .pin(Some(0.), Some(0.), Some(0.), Some(0.))
+                .overlay_target(crate::view::FLOATING),
+        )
         .on_any_press(|window: &mut Window, _, _, tx| {
             window.hover.due = None;
             if window.hover.shown.take().is_none() {
@@ -982,6 +987,51 @@ mod tests {
         let created = rt.find("thread-new-1").unwrap().1;
         let next = rt.find("thread-002").unwrap().1;
         assert!(group < created && created < next, "the thread starts in its group");
+
+        rt.click("options-project-unblock-group-rune-client");
+        rt.frame(0.3);
+        rt.click("group-snooze");
+        rt.frame(0.3);
+        assert!(rt.find("group-snooze-menu").is_none(), "a group that waits on you stays awake");
+        press(&mut rt, rune::Key::Escape);
+        rt.frame(0.3);
+
+        let shows = |rt: &Runtime<Window>, key: &str| {
+            rt.elements().iter().any(|e| e.key.as_deref() == Some(key) && !e.exiting)
+        };
+        rt.click("options-project-vorea-group-release");
+        rt.frame(0.3);
+        rt.click("group-snooze");
+        rt.frame(0.3);
+        let (menu, _) = rt.find("group-options-menu").unwrap();
+        let (times, _) = rt.find("group-snooze-menu").expect("the times open beside the menu");
+        assert!(times > menu, "to its right");
+        let edge = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("group-snooze-tomorrow"))
+            .map(|e| [e.rect[0] + e.rect[2] - 4., e.rect[1] + e.rect[3] / 2.])
+            .unwrap();
+        let hit = rt
+            .element_at_with(edge[0], edge[1], rune::Pick::default().interactive(true))
+            .and_then(|e| e.key().map(str::to_owned));
+        assert_eq!(hit.as_deref(), Some("group-snooze-tomorrow"), "past the sidebar's edge");
+        rt.click("group-snooze-tomorrow");
+        rt.frame(0.5);
+        assert!(!shows(&rt, "group-options-menu") && !shows(&rt, "group-snooze-menu"));
+        assert!(!shows(&rt, "project-vorea-group-release"), "the group leaves its project");
+        rt.click("snoozed");
+        rt.frame(0.5);
+        rt.click("options-snoozed-group-release");
+        rt.frame(0.3);
+        assert!(shows(&rt, "group-wake"), "for Snoozed, where it wakes");
+        rt.click("group-wake");
+        rt.frame(0.5);
+        rt.click("options-project-vorea-group-release");
+        rt.frame(0.3);
+        assert!(shows(&rt, "group-snooze"), "and woke");
+        press(&mut rt, rune::Key::Escape);
+        rt.frame(0.3);
 
         rt.click("options-project-unblock-group-rune-client");
         rt.frame(0.3);

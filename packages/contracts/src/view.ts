@@ -20,10 +20,12 @@ export type ViewSlot = typeof ViewSlot.Type;
 
 /**
  * Position a single floating child beside a keyed element in the window, its `align` edge
- * lined up with the anchor's. With `onDismiss` it is a popover: the rest of the window takes
- * no input while it shows, and a press outside it or Escape calls `onDismiss`. With
- * `focusReturn`, focus inside it goes to that keyed element when it closes, however it closes,
- * instead of back to what opened it: a composer's menu hands focus back to its text field.
+ * lined up with the anchor's. It draws in a layer over the whole window, so no clip around it
+ * cuts it off: a sidebar's submenu reaches over the page. With `onDismiss` it is a popover: the
+ * rest of the window takes no input while it shows, and a press outside it or Escape calls
+ * `onDismiss`. With `focusReturn`, focus inside it goes to that keyed element when it closes,
+ * however it closes, instead of back to what opened it: a composer's menu hands focus back to
+ * its text field.
  */
 export const ViewAnchor = Schema.Struct({
   anchor: Schema.NonEmptyString,

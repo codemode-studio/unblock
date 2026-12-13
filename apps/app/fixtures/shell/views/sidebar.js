@@ -186,12 +186,49 @@ let spacesOpen = false;
 let currentSpace;
 let projectMenu = null;
 let groupMenu = null;
+let groupSub = null;
 let renamingGroup = null;
 const pinnedProjects = new Set();
+const snoozedFrom = new Map();
+const weekdays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
 function closeMenu() {
   projectMenu = null;
   groupMenu = null;
+  groupSub = null;
+}
+
+function clock(date) {
+  return date.getHours() + ":" + String(date.getMinutes()).padStart(2, "0");
+}
+
+function dayAt(days, hour) {
+  const date = new Date(fixtureNow);
+  date.setDate(date.getDate() + days);
+  date.setHours(hour, 0, 0, 0);
+  return date;
+}
+
+function snoozeTimes() {
+  const today = new Date(fixtureNow).getDate();
+  const time = (id, title, until) => ({
+    id,
+    title,
+    until,
+    when: until.getDate() === today ? clock(until) : weekdays[until.getDay()] + " " + clock(until),
+  });
+  const untilMonday = (8 - new Date(fixtureNow).getDay()) % 7 || 7;
+  return [
+    time("1h", "In 1 hour", new Date(fixtureNow + 3600000)),
+    time("3h", "In 3 hours", new Date(fixtureNow + 3 * 3600000)),
+    time("evening", "This evening", dayAt(0, 18)),
+    time("tomorrow", "Tomorrow", dayAt(1, 9)),
+    time("next-week", "Next week", dayAt(untilMonday, 9)),
+  ].filter((entry) => entry.until.getTime() > fixtureNow);
+}
+
+function waitsOnYou(thread) {
+  return ["approval", "input", "request"].includes(thread.needsYou);
 }
 
 function each(members, fields) {
@@ -202,6 +239,7 @@ function groupOptions({ key, members }, select, edit) {
   const first = members[0];
   const pinned = members.every((thread) => thread.section === "pinned");
   const busy = members.some((thread) => thread.working || thread.needsYou);
+  const snoozed = members.every((thread) => thread.section === "snoozed");
   const act = (run) => () => {
     closeMenu();
     run();
@@ -225,6 +263,32 @@ function groupOptions({ key, members }, select, edit) {
             edit(each(members, () => ({ section: pinned ? "active" : "pinned" }))),
           ),
         }),
+        snoozed
+          ? menuItem({
+              key: "group-wake",
+              symbol: "snoozed",
+              title: "Wake group",
+              onPress: act(() =>
+                edit(
+                  each(members, (thread) => ({
+                    section: snoozedFrom.get(thread.threadId) ?? "active",
+                    wakesAt: null,
+                  })),
+                ),
+              ),
+            })
+          : menuItem({
+              key: "group-snooze",
+              symbol: "snoozed",
+              title: "Snooze group",
+              active: groupSub === "snooze",
+              trailing: [row({ w: 10, h: 10, center: true }, [icon("right", "text-weaker", 10)])],
+              onPress: members.some(waitsOnYou)
+                ? undefined
+                : () => {
+                    groupSub = groupSub === "snooze" ? null : "snooze";
+                  },
+            }),
         menuItem({
           key: "group-settle",
           symbol: "settled",
@@ -251,6 +315,26 @@ function groupOptions({ key, members }, select, edit) {
       ]),
     ],
   );
+}
+
+function groupSnooze({ members }, edit) {
+  return anchored({ anchor: "group-snooze", side: "right", align: "start", gap: 4 }, [
+    menu(
+      { key: "group-snooze-menu", width: 220, label: "Snooze group" },
+      snoozeTimes().map((time) =>
+        menuItem({
+          key: "group-snooze-" + time.id,
+          title: time.title,
+          trailing: [label(time.when, "meta")],
+          onPress: () => {
+            closeMenu();
+            for (const thread of members) snoozedFrom.set(thread.threadId, thread.section);
+            edit(each(members, () => ({ section: "snoozed", wakesAt: time.until.toISOString() })));
+          },
+        }),
+      ),
+    ),
+  ]);
 }
 
 function hoverActions(status, actions, held) {
@@ -993,6 +1077,7 @@ function render(snapshot, layout, selection, select, sidebarHeight, reducedMotio
         ? projectOptions(snapshot.projectById.get(projectMenu), select)
         : null,
       groupMenu ? groupOptions(groupMenu, select, edit) : null,
+      groupMenu && groupSub === "snooze" ? groupSnooze(groupMenu, edit) : null,
     ],
   );
   return sidebar;

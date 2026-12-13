@@ -171,6 +171,7 @@ Copy the artboard "Sidebar · one line" on the Components page, then mark the op
 - Every item leads with its 15 icon, and a label names the thing it acts on: "Pin thread", "Rename title". Delete is just "Delete".
 - No label ends with "…". An item that opens a submenu ends with a chevron; a shortcut sits at the right in mono.
 - A submenu opens to the right of its item, which stays highlighted while it shows. A snooze time shows when it wakes at the right.
+- A group's menu snoozes and wakes all its threads at once, and can't snooze while one of them waits on you.
 - Delete asks first, in place of the menu, naming the thread and what goes with it; Cancel and Delete are its only actions.
 - Move to project is a submenu of the projects, the current one checked. Continue on another machine replaces the menu like Delete: the linked machines, one that can't take the thread greyed with the reason under its name, what moving sends, and Cancel and Move to <machine>. A moved thread's composer becomes one line naming where it continues.
 - The chosen item of a menu or dropdown carries a check at its right in `text-interactive`, never a dot before its icon.

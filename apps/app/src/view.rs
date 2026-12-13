@@ -471,6 +471,8 @@ fn hover_intent() -> HostNode {
     .props(|p| matches!(p, "id" | "openDelay" | "closeDelay" | "pressOnDown"))
 }
 
+pub(crate) const FLOATING: rune::OverlayTarget = rune::OverlayTarget::new("floating");
+
 fn anchored() -> HostNode {
     HostNode::new("anchored", |args| {
         let [child]: [El; 1] = std::mem::take(&mut args.children)
@@ -500,7 +502,7 @@ fn anchored() -> HostNode {
         if let Some(key) = args.string("focusReturn").filter(|key| !key.is_empty()) {
             child = child.focus_return(key);
         }
-        Ok(match args.press_later("onDismiss") {
+        let child = match args.press_later("onDismiss") {
             Some(dismiss) => {
                 child
                     .raise()
@@ -509,7 +511,8 @@ fn anchored() -> HostNode {
                     })
             }
             None => child,
-        })
+        };
+        Ok(el().absolute(0., 0.).portal(FLOATING, child))
     })
     .props(|p| matches!(p, "anchor" | "side" | "gap" | "align" | "onDismiss" | "focusReturn"))
 }
