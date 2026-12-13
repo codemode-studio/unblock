@@ -12,6 +12,14 @@ const type = {
   meta: { size: 12, lineHeight: 16, weight: 400, color: "text-weaker" },
 };
 
+const sidebarLayout = {
+  edge: 10,
+  inner: 10,
+  rowPad: 1,
+  card: { pad: 2, radius: radius.xl },
+  gap: { status: 2, projects: 4 },
+};
+
 function label(content, style = "body", props = {}) {
   return ui.text(content, { ...type[style], ...props });
 }
@@ -50,7 +58,7 @@ function face(key, pin, corner, fill) {
 }
 
 function item(key, title, selected, onPress, children, options = {}) {
-  const { inset = 0, preview, height = 32, top = 1, bottom = 1 } = options;
+  const { inset = 0, preview, height = 32, top = 1, bottom = 1, end = "inner" } = options;
   const node = ui.row(
     {
       key,
@@ -69,7 +77,8 @@ function item(key, title, selected, onPress, children, options = {}) {
       pt: top,
       pb: bottom,
       shrink: false,
-      px: 10,
+      pl: sidebarLayout.inner,
+      pr: end === "outer" ? 0 : sidebarLayout.inner,
       gap: 10,
       align: "center",
     },
@@ -81,6 +90,13 @@ function item(key, title, selected, onPress, children, options = {}) {
   return preview
     ? ui.hoverIntent({ id: key, pressOnDown: true, openDelay: 350, closeDelay: 80 }, [node])
     : node;
+}
+
+function titlebar(children) {
+  return ui.row(
+    { key: "titlebar", w: "full", h: 48, shrink: false, align: "center", gap: 8 },
+    children,
+  );
 }
 
 function action(onPress) {
@@ -154,7 +170,7 @@ function disclosure(key, title, count, open, leading) {
       w: "full",
       h: 26,
       shrink: false,
-      px: 10,
+      px: sidebarLayout.inner,
       gap: 6,
       align: "center",
     },
@@ -357,6 +373,8 @@ function virtualRows(props, source, before = []) {
 }
 
 module.exports = {
+  sidebarLayout,
+  titlebar,
   label,
   icon,
   item,

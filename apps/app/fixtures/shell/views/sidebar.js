@@ -19,12 +19,13 @@ const {
   disclosureEnd,
   hideOnHover,
   lead,
-  radius,
   slot,
+  sidebarLayout,
+  titlebar: titlebarRow,
 } = require("./view");
 
-const groupInset = 4;
-const cardGap = 3;
+const { rowPad } = sidebarLayout;
+const cardPad = sidebarLayout.card.pad;
 const navigationHeight = 3 * 30 + 2;
 const navigationGap = 12;
 const fixtureNow = Date.parse("2026-12-11T15:00:00.000Z");
@@ -74,14 +75,14 @@ function buckets(entries, key) {
 
 const cardFrame = {
   fill: "bg-base",
-  radius: radius.panel,
+  radius: sidebarLayout.card.radius,
   border: "border-base",
   borderWidth: 0.5,
 };
 
 function cardLip() {
-  return box({ pin: { left: 0, right: 0, bottom: 0 }, h: 2.5, clip: true }, [
-    box({ ...cardFrame, pin: { left: 0, right: 0, bottom: 0 }, h: radius.panel * 2 }),
+  return box({ pin: { left: 0, right: 0, bottom: 0 }, h: cardPad, clip: true }, [
+    box({ ...cardFrame, pin: { left: 0, right: 0, bottom: 0 }, h: sidebarLayout.card.radius * 2 }),
   ]);
 }
 
@@ -90,22 +91,19 @@ function rowList(model, drawRow, switching, expanding) {
   const { entries, versions } = model;
   const rowFill = switching ? undefined : "bg-weak";
   function cardRow(entry, order) {
-    const { key, open, children } = entry;
+    const { key, open, children, above, below } = entry;
     const painted = !entry.project || open;
-    const outer = groupInset + cardGap;
-    const lastBottom = (i, count) => (i === count - 1 ? outer : 0);
+    const inset = cardPad;
+    const end = cardPad + below;
+    const lastBottom = (i, count) => (i === count - 1 ? end : 0);
     const contents = children.map((child, i) => {
       const bottom = lastBottom(i, children.length);
-      if (child.thread) return drawRow(child, { top: 0, bottom, inset: groupInset });
+      if (child.thread) return drawRow(child, { top: 0, bottom, inset });
       const members = child.children;
       return fold({ keepOnScreen: child.key, w: "full" }, [
-        drawRow(child, { top: 0, bottom: members.length ? 0 : bottom, inset: groupInset }),
+        drawRow(child, { top: 0, bottom: members.length ? 0 : bottom, inset }),
         ...members.map((member, j) =>
-          drawRow(member, {
-            top: 0,
-            bottom: bottom && lastBottom(j, members.length),
-            inset: groupInset,
-          }),
+          drawRow(member, { top: 0, bottom: bottom && lastBottom(j, members.length), inset }),
         ),
       ]);
     });
@@ -117,17 +115,13 @@ function rowList(model, drawRow, switching, expanding) {
         enter,
         exit: "none",
         w: "full",
-        pt: groupInset,
-        pb: groupInset,
+        pt: cardPad,
+        pb: cardPad,
         ...(painted ? cardFrame : { ...cardFrame, fill: rowFill, border: "bg-weak" }),
         edge: painted,
       },
       [
-        drawRow(entry, {
-          top: outer,
-          bottom: children.length ? 0 : outer,
-          inset: groupInset,
-        }),
+        drawRow(entry, { top: cardPad + above, bottom: children.length ? 0 : end, inset }),
         ...contents,
         ...(painted ? [cardLip()] : []),
       ],
@@ -151,10 +145,25 @@ function rowList(model, drawRow, switching, expanding) {
         const leading = key === "snoozed" || key === "settled" ? icon(key, "icon-weak", 13) : null;
         const heading =
           key === "projects"
-            ? row({ w: "full", h: 26, shrink: false, align: "center", gap: 6, px: 10 }, [
-                label("Projects", "section", { grow: 1 }),
-                iconButton({ key: "add-project", title: "Add project", symbol: "plus", size: 22 }),
-              ])
+            ? row(
+                {
+                  w: "full",
+                  h: 26,
+                  shrink: false,
+                  align: "center",
+                  gap: 6,
+                  px: sidebarLayout.inner,
+                },
+                [
+                  label("Projects", "section", { grow: 1 }),
+                  iconButton({
+                    key: "add-project",
+                    title: "Add project",
+                    symbol: "plus",
+                    size: 22,
+                  }),
+                ],
+              )
             : disclosure(key, key[0].toUpperCase() + key.slice(1), count, open, leading);
         return fold(
           {
@@ -181,10 +190,10 @@ function rowList(model, drawRow, switching, expanding) {
           enter,
           exit: "none",
           w: "full",
-          pt: 1,
-          pb: 1,
+          pt: rowPad,
+          pb: rowPad,
         },
-        [drawRow(entry, { top: 1, bottom: 1 })],
+        [drawRow(entry, { top: rowPad, bottom: rowPad })],
       );
     },
   };
@@ -219,9 +228,9 @@ function threadsOf(entries, scope) {
 function heightOf(entry) {
   if (entry.spacer) return entry.spacer;
   if (entry.section) return 27 + entry.gap;
-  if (!entry.children) return 34;
+  if (!entry.children) return 32 + 2 * rowPad;
   const rows = entry.children.reduce((n, child) => n + 1 + (child.children?.length ?? 0), 1);
-  return rows * 32 + 2 * groupInset;
+  return rows * 32 + 2 * cardPad;
 }
 
 function versionOf(entry) {
@@ -237,23 +246,34 @@ function versionOf(entry) {
 function buildList(snapshot, layout, height) {
   const entries = [];
 
+  let gap = sidebarLayout.gap.status;
   function push(entry) {
-    if (!entry.children) return entries.push(entry);
-    entries.push({ key: "gap-before-" + entry.key, spacer: cardGap });
+    const previous = entries.at(-1);
+    entry.above = entry.below = 0;
+    if (previous && !previous.spacer && !entry.section) {
+      const own = (e) => (e.children ? 0 : rowPad);
+      const room = gap - own(previous) - own(entry);
+      if (room > 0) {
+        const shared = previous.children && entry.children ? room / 2 : room;
+        if (previous.children) previous.below = shared;
+        if (entry.children) entry.above = room - (previous.children ? shared : 0);
+        entries.push({ key: "gap-" + entry.key, spacer: room });
+      }
+    }
     entries.push(entry);
-    entries.push({ key: "gap-after-" + entry.key, spacer: cardGap });
   }
-  function shelf(key, gap) {
+  function shelf(key, sectionGap) {
     const rows = snapshot.bySection.get(key) ?? [];
     const extra = key === "settled" ? snapshot.olderSettled.reduce((n, p) => n + p.count, 0) : 0;
     if (!rows.length && !extra) return;
     const open = isOpen(key, key !== "snoozed" && key !== "settled");
-    entries.push({ key, section: true, open, count: rows.length + extra, gap });
+    push({ key, section: true, open, count: rows.length + extra, gap: sectionGap });
     if (open) threadsOf(rows, key).forEach(push);
   }
   shelf("pinned", 0);
   if (layout === "by-project") {
-    entries.push({ key: "projects", section: true, gap: entries.length ? 12 : 0 });
+    push({ key: "projects", section: true, gap: entries.length ? 12 : 0 });
+    gap = sidebarLayout.gap.projects;
     snapshot.projectRows.forEach((rows, id) => {
       const project = header(id, rows, snapshot.projectById.get(id));
       push({ ...project, children: project.open ? threadsOf(rows, id) : [] });
@@ -261,6 +281,7 @@ function buildList(snapshot, layout, height) {
   } else shelf("active", entries.length ? 12 : 0);
   const bottom = entries.length;
   entries.push({ key: "spacer", spacer: 24 });
+  gap = sidebarLayout.gap.status;
   if (layout !== "by-project") shelf("working", 0);
   shelf("snoozed", 0);
   shelf("settled", 0);
@@ -496,9 +517,9 @@ function render(snapshot, layout, selection, select, sidebarHeight, reducedMotio
                   grow: 1,
                   color: selection === name ? "text-strong" : "text-weak",
                 }),
-                name === "Inbox" ? row({ key: "inbox-count", mr: -10 }, [badge(3)]) : null,
+                name === "Inbox" ? row({ key: "inbox-count" }, [badge(3)]) : null,
               ],
-              { height: 30, top: 0 },
+              { height: 30, top: 0, end: name === "Inbox" ? "outer" : "inner" },
             ),
           ),
         ),
@@ -506,26 +527,11 @@ function render(snapshot, layout, selection, select, sidebarHeight, reducedMotio
     ],
   );
   const titlebar = windowDrag([
-    row(
-      {
-        key: "titlebar",
-        w: "full",
-        h: 48,
-        shrink: false,
-        align: "center",
-        gap: 8,
-      },
-      [
-        box({ grow: 1 }),
-        iconButton({ key: "search", title: "Search", symbol: "search" }),
-        button({
-          key: "new-thread",
-          title: "New thread",
-          symbol: "compose",
-          primary: true,
-        }),
-      ],
-    ),
+    titlebarRow([
+      box({ grow: 1 }),
+      iconButton({ key: "search", title: "Search", symbol: "search" }),
+      button({ key: "new-thread", title: "New thread", symbol: "compose", primary: true }),
+    ]),
   ]);
   const sidebar = motion(
     {
@@ -537,7 +543,7 @@ function render(snapshot, layout, selection, select, sidebarHeight, reducedMotio
       directionalFocus: true,
       w: 280,
       h: "full",
-      px: 10,
+      px: sidebarLayout.edge,
       pb: 2,
     },
     [titlebar, body],

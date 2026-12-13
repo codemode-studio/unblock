@@ -849,8 +849,8 @@ mod tests {
             rt.presented("entry-active-group-rune-client").unwrap();
         let ([row_x, _, row_width, _], _) = rt.presented("highlight-thread-002").unwrap();
         let group_end = group_x + group_width;
-        assert_eq!(row_x - group_x, 4.);
-        assert_eq!(group_end - (row_x + row_width), 4.);
+        assert_eq!(row_x - group_x, 2.);
+        assert_eq!(group_end - (row_x + row_width), 2.);
         assert_eq!(x - group_end, 4.);
         let (window_width, window_height) = spec().size;
         assert!(x + width <= window_width && y >= 0. && y + height <= window_height);
@@ -949,7 +949,7 @@ mod tests {
                 return Err(format!("{} overlaps {}", pair[1].path, pair[0].path));
             }
         }
-        for row in rows.iter().filter(|r| r.radius == 12.) {
+        for row in rows.iter().filter(|r| r.radius == 10.) {
             let [_, top, _, height] = row.rect;
             let inside = format!("{}/", row.path);
             for e in elements
@@ -980,7 +980,7 @@ mod tests {
                 let surfaces = sidebar_surfaces(&rt);
                 let cards: Vec<_> = surfaces
                     .iter()
-                    .filter(|e| e.radius == 12. && e.path.contains("/sidebar-rows/"))
+                    .filter(|e| e.radius == 10. && e.path.contains("/sidebar-rows/"))
                     .collect();
                 let faces = surfaces.iter().filter(|e| {
                     e.key
@@ -1029,6 +1029,39 @@ mod tests {
                     right("sidebar-rows"),
                     "{layout}: the Inbox count ends off the rows' edge"
                 );
+                let outer = right("sidebar-rows").unwrap();
+                let inner = outer - 10.;
+                for row in surfaces.iter().filter(|e| {
+                    e.role == "button" && e.rect[2] == 260. && e.rect[0] + e.rect[2] == outer
+                }) {
+                    let prefix = format!("{}/", row.path);
+                    let inside: Vec<_> = surfaces
+                        .iter()
+                        .filter(|e| e.path.starts_with(&prefix) && e.opacity > 0.01)
+                        .collect();
+                    let Some(title) = inside.iter().find(|e| e.text == row.label) else {
+                        continue;
+                    };
+                    let title_end = title.rect[0] + title.rect[2];
+                    let trailing = inside
+                        .iter()
+                        .filter(|e| e.rect[0] >= title_end && e.rect[2] > 0.)
+                        .filter(|e| e.text.is_some() || e.role == "icon" || e.fill.a > 0.)
+                        .map(|e| e.rect[0] + e.rect[2])
+                        .fold(f32::NEG_INFINITY, f32::max);
+                    if trailing.is_finite() {
+                        let edge = if row.key.as_deref() == Some("Inbox") {
+                            outer
+                        } else {
+                            inner
+                        };
+                        prop_assert!(
+                            (trailing - edge).abs() < 0.01,
+                            "{layout}: {}'s trailing items end at {trailing}, off {edge}",
+                            row.path
+                        );
+                    }
+                }
                 let buttons: Vec<_> = surfaces.iter().filter(|e| e.role == "button").collect();
                 for a in &buttons {
                     for b in &buttons {
