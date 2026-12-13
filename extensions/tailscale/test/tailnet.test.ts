@@ -175,6 +175,22 @@ describe("where this machine listens", () => {
     });
   });
 
+  it.each([
+    ["Stopped", "stopped"],
+    ["NeedsLogin", "logged-out"],
+    ["NoState", "logged-out"],
+    ["NeedsMachineAuth", "needs-approval"],
+  ])("binds nothing while Tailscale is %s", (state, reason) => {
+    const exposure = Tailnet.exposureOf(parsed(status({ BackendState: state })), 7300, false);
+    expect({
+      reason: exposure.status._tag === "Unavailable" && exposure.status.reason,
+      binds: exposure.binds,
+    }).toEqual({
+      reason,
+      binds: [],
+    });
+  });
+
   it("binds nothing without an address or with Shields Up", () => {
     const bare = parsed(status({ Self: { TailscaleIPs: [] } }));
     expect(Tailnet.exposureOf(bare, 7300, false).status).toEqual({

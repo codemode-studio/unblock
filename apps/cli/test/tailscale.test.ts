@@ -184,13 +184,8 @@ const listening = async (server: NodeNet.Server) => {
   return (server.address() as NodeNet.AddressInfo).port;
 };
 
-const freePort = async () => {
-  const server = NodeNet.createServer();
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const { port } = server.address() as NodeNet.AddressInfo;
-  await new Promise<void>((resolve) => server.close(() => resolve()));
-  return port;
-};
+/** A port outside every ephemeral range, which nothing here listens on or is ever given. */
+const NEVER_ANSWERS = 1;
 
 const portOf = (url: string) => Number(new URL(url).port);
 const decodeReply = Schema.decodeUnknownSync(Schema.fromJsonString(Reply));
@@ -228,27 +223,7 @@ const keyOf = (home: string, name: string) =>
 const said = (reason: string, message: string) => ({ _tag: "Unavailable", reason, message });
 
 describe("the tailscale route", () => {
-  it("runs no tailscale command in a kernel that never turns it on", async () => {
-    const a = await startKernel("a");
-    tailnet(a.home, { "status.json": status() });
-    const shown = await a.run(
-      Effect.gen(function* () {
-        const route = yield* routeWhen(() => true);
-        const machine = (yield* invoke("machines.status")) as {
-          routes: ReadonlyArray<RouteState>;
-        };
-        return { route, listed: tailscaleOf(machine.routes) };
-      }),
-    );
-
-    expect({ ...shown, calls: callsOf(a.home) }).toEqual({
-      route: { _tag: "Off" },
-      listed: { _tag: "Off" },
-      calls: [],
-    });
-  });
-
-  it("listens on this machine's Tailscale addresses, name first, labels what arrives with the route, and hints from whois to full access", async () => {
+  it("runs no tailscale command until it is turned on, then listens on this machine's Tailscale addresses, name first, labels what arrives with the route, and hints from whois to full access", async () => {
     const a = await startKernel("a");
     tailnet(a.home, {
       "status.json": status(),
@@ -259,6 +234,11 @@ describe("the tailscale route", () => {
     });
     const result = await a.run(
       Effect.gen(function* () {
+        const off = yield* routeWhen(() => true);
+        const machine = (yield* invoke("machines.status")) as {
+          routes: ReadonlyArray<RouteState>;
+        };
+        const before = { route: off, listed: tailscaleOf(machine.routes), calls: callsOf(a.home) };
         yield* expose(0);
         const ready = yield* routeWhen((route) => route._tag === "Ready");
         const addresses = ready._tag === "Ready" ? ready.addresses : [];
@@ -278,11 +258,12 @@ describe("the tailscale route", () => {
         };
         asking.ws.terminate();
         device.ws.terminate();
-        return { ready, byIp, paired, listed };
+        return { before, ready, byIp, paired, listed };
       }),
     );
 
     const port = portOf(result.byIp);
+    expect(result.before).toEqual({ route: { _tag: "Off" }, listed: { _tag: "Off" }, calls: [] });
     expect({
       ready: result.ready,
       paired: result.paired,
@@ -336,7 +317,7 @@ describe("the tailscale route", () => {
         "no-address",
       ],
     ];
-    const ports = await Promise.all(states.map(freePort));
+    const held = await Promise.all(states.map(() => listening(NodeNet.createServer())));
     const seen = await a.run(
       Effect.forEach(states, ([state, { program, ...files }, reason], index) =>
         Effect.gen(function* () {
@@ -345,7 +326,7 @@ describe("the tailscale route", () => {
             id: "tailscale.program",
             value: typeof program === "string" ? program : "tailscale",
           });
-          yield* expose(ports[index] ?? 0);
+          yield* expose(held[index] ?? 0);
           const route = yield* routeWhen(
             (found) => found._tag === "Unavailable" && found.reason === reason,
           );
@@ -356,8 +337,6 @@ describe("the tailscale route", () => {
         }),
       ),
     );
-    const listened = await Promise.all(ports.map(accepts));
-
     expect(seen).toEqual([
       {
         state: "missing",
@@ -424,7 +403,6 @@ describe("the tailscale route", () => {
         addresses: [],
       },
     ]);
-    expect(listened).toEqual(states.map(() => false));
   });
 
   it("names a Tailscale Serve entry that holds its port, never touching it, and another program otherwise", async () => {
@@ -540,7 +518,7 @@ describe("the tailscale route", () => {
         );
       }),
     );
-    const closed = await freePort();
+    const closed = NEVER_ANSWERS;
     const b = await startKernel("b");
     tailnet(b.home, {
       "status.json": status({
@@ -756,7 +734,7 @@ describe("the un command on a tailnet", () => {
     await b.run(expose(web, false));
     const other = await un(b.home, "connect", "unblock", "--request");
     const away = await un(b.home, "connect", "bot-box", "--request");
-    const closed = await freePort();
+    const closed = NEVER_ANSWERS;
     await b.run(expose(closed, false));
     const none = await un(b.home, "connect", "unblock", "--request");
 
@@ -840,7 +818,7 @@ describe("the un command on a tailnet", () => {
         },
       }),
     });
-    await b.run(expose(await freePort(), false));
+    await b.run(expose(NEVER_ANSWERS, false));
 
     expect(await un(b.home, "connect")).toEqual({
       code: 0,
