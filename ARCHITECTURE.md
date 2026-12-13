@@ -1314,9 +1314,14 @@ Upstream's own tests for the ported files run beside it.
   upstream deletes only subagents and side chats with a thread. Refused: a
   delegated task (fork the thread that delegated it), a side chat, a step of
   an extension's run (its run decides what it does), a thread moving or moved
-  away, and, from a link, any thread its own link did not start, so a fork
-  from a link is that link's and stays fenced as its source is; a link's
-  fork counts against its thread caps. As with any change, a thread's agent
+  away, a thread that arrived from another machine until a person adopts it
+  (a fork of it could never be adopted, so it would stay fenced for good),
+  and, from a link, any thread its own link did not start, or one outside
+  `threads.linkFolders` when the link is below full access, so a fork from a
+  link is that link's and stays fenced as its source is; a link's fork counts
+  against its thread caps. A fork keeps its source's link origin whoever makes
+  it, so a person here who forks a thread a link started makes a thread that
+  link may read and drive and that counts against its caps. As with any change, a thread's agent
   forks only its own thread, and the caller needs the source's access mode.
   `threads.mergeBack` (`write`, open to agents) dispatches upstream's
   `thread.merge_back` from a fork into its parent, up to the run named or its

@@ -2,6 +2,7 @@ import { type Caller, fenced } from "@unblock/contracts/caller";
 import {
   CommandId,
   isDelegatedAppThread,
+  isMovedThreadId,
   type OrchestrationV2AppThread,
   OrchestrationV2DispatchCommandResult,
   type OrchestrationV2Run,
@@ -100,6 +101,16 @@ const forkable = (thread: OrchestrationV2AppThread) =>
           )
         : Effect.void;
 
+/** A fork of a thread that arrived and was not adopted would keep its fence for good. */
+const adoptedIfArrived = (thread: OrchestrationV2AppThread) =>
+  isMovedThreadId(thread.id) &&
+  thread.linkOrigin !== undefined &&
+  thread.linkOrigin.adopted !== true
+    ? refuse(
+        `Thread ${thread.id} arrived from ${thread.linkOrigin.label} and isn't adopted yet. Adopt it first with threads.adopt, then fork it.`,
+      )
+    : Effect.void;
+
 /**
  * A fork keeps its source's link origin. A caller that came through a link forks only threads its
  * own link started, so the fork is that link's too and stays fenced as its source is.
@@ -120,6 +131,7 @@ export const register = Effect.fnUntraced(function* (drive: Drive) {
     Effect.gen(function* () {
       const source = yield* drive.mayDrive(caller, threadId, "forking it");
       yield* notMoved(source, "forking it");
+      yield* adoptedIfArrived(source);
       yield* forkable(source);
       yield* sameOrigin(caller, source);
       if (caller.origin !== undefined) {

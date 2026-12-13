@@ -1525,7 +1525,7 @@ describe("work from a link", () => {
   );
 
   it(
-    "refuses a thirty-third thread from one link, even at full access and with one settled, until one is deleted",
+    "refuses a thirty-third thread or fork from one link, even at full access and with one settled, until one is deleted",
     SLOW,
     async () => {
       const result = await run(
@@ -1540,16 +1540,22 @@ describe("work from a link", () => {
             Effect.map(create, ({ threadId }) => threadId),
           );
           const thirtyThird = yield* why(create);
+          const fork = yield* why(link.call("threads.fork", { threadId: threads[1] }));
           yield* link.call("threads.settle", { threadId: threads[0] });
           const afterSettle = yield* why(create);
           yield* link.call("threads.delete", { threadId: threads[0] });
           const afterDelete = yield* create;
-          return { thirtyThird, afterSettle, afterDelete: afterDelete.threadId !== undefined };
+          return {
+            thirtyThird,
+            fork,
+            afterSettle,
+            afterDelete: afterDelete.threadId !== undefined,
+          };
         }),
       );
       const kept =
         "32 threads started through bot-box-kept's link are kept on the machine this ran on, settled ones included, so nothing was started. Its owner can delete them there.";
-      expect(result).toEqual({ thirtyThird: kept, afterSettle: kept, afterDelete: true });
+      expect(result).toEqual({ thirtyThird: kept, fork: kept, afterSettle: kept, afterDelete: true });
     },
   );
 });
