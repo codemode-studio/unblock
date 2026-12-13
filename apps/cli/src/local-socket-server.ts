@@ -1,3 +1,9 @@
+// Adapted from Effect's @effect/platform-node-shared 4.2.1 (https://github.com/Effect-TS/effect),
+// src/NodeSocketServer.ts: its Unix socket server, `make` and the connection handling in `run`.
+// Copyright (c) 2023 Effectful Technologies Inc. MIT License: see apps/cli/LICENSE-EFFECT.
+// Changed for Unblock: it stops listening before it closes a connection, destroys its connections
+// instead of flushing them, offers `dropStalled`, and logs a client that went away at debug.
+
 import * as NodeNet from "node:net";
 
 import * as NodeSocket from "@effect/platform-node/NodeSocket";
