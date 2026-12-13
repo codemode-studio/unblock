@@ -1000,8 +1000,10 @@ name: the header, the license, upstream links and package names in
   (`vp run test:port`, and `vp run check` and CI decide by the diff). A
   patch of ours is proven by a test of our own that runs every time.
 
-**Catching up is routine.** Every ported file and stand-in is pinned to one
-upstream commit, now `fc9d1b57`, so `port status` is one diff per package.
+**Catching up is routine.** Every ported file and stand-in is current with
+one upstream commit, now `fc9d1b57`: each records the commit it was last
+copied at, and none differs between that commit and `fc9d1b57`, so
+`port status --against fc9d1b57` lists nothing.
 A catch-up fetches the clone, then moves one package at a time: first the
 unpatched files, then each patched file alone, reading upstream's diff and
 our patch side by side, since a patch that still applies can still collide
