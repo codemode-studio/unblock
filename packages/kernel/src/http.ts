@@ -12,6 +12,7 @@ import { Commands } from "./commands.ts";
 import { Credentials } from "./credentials.ts";
 import { ExtensionHost } from "./extension-host.ts";
 import * as McpTools from "./mcp-tools.ts";
+import { Start } from "./start.ts";
 
 /** Who sent the request, as its bearer token says. It is the ceiling for everything the request runs. */
 export class RequestCaller extends Context.Service<RequestCaller, Caller>()(
@@ -75,14 +76,16 @@ const Guard = HttpRouter.middleware<{ provides: RequestCaller | ShortToolList | 
 const tools = Layer.unwrap(
   Effect.gen(function* () {
     const commands = yield* Commands;
+    const start = yield* Start;
+    const afterStart = <A, E>(self: (caller: Caller) => Effect.Effect<A, E>) =>
+      Effect.flatMap(RequestCaller, (caller) => start.gate(caller.thread ?? "mcp", self(caller)));
     return McpTools.tools<RequestCaller | ShortToolList | NamedTools>({
-      list: commands.list,
-      listed: Effect.flatMap(RequestCaller, commands.listFor),
+      list: afterStart(() => commands.list),
+      listed: afterStart(commands.listFor),
       level: Effect.map(RequestCaller, (caller) => caller.level),
       short: Effect.service(ShortToolList),
       named: Effect.service(NamedTools),
-      invoke: (id, input) =>
-        Effect.flatMap(RequestCaller, (caller) => commands.invoke(id, input, caller)),
+      invoke: (id, input) => afterStart((caller) => commands.invoke(id, input, caller)),
     });
   }),
 );

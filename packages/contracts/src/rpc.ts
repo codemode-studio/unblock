@@ -19,6 +19,7 @@ import {
   KernelHello,
   KernelInfo,
   KernelStop,
+  KernelStopping,
   ProtocolUnsupported,
   StopRefused,
 } from "./kernel.ts";
@@ -48,22 +49,22 @@ export class KernelRpcs extends RpcGroup.make(
   Rpc.make("command.list", {
     payload: Listing,
     success: Schema.Array(CommandEntry),
-    error: CredentialInvalid,
+    error: Schema.Union([CredentialInvalid, ConnectionBusy, KernelStopping]),
   }),
   Rpc.make("command.invoke", {
     payload: CommandInvocation,
     success: Schema.Unknown,
-    error: Schema.Union([CommandError, ConnectionBusy, CredentialInvalid]),
+    error: Schema.Union([CommandError, ConnectionBusy, CredentialInvalid, KernelStopping]),
   }),
   Rpc.make("stream.list", {
     payload: Listing,
     success: Schema.Array(StreamEntry),
-    error: CredentialInvalid,
+    error: Schema.Union([CredentialInvalid, ConnectionBusy, KernelStopping]),
   }),
   Rpc.make("stream.subscribe", {
     payload: StreamSubscription,
     success: StreamItem,
-    error: Schema.Union([StreamError, ConnectionBusy, CredentialInvalid]),
+    error: Schema.Union([StreamError, ConnectionBusy, CredentialInvalid, KernelStopping]),
     stream: true,
   }),
   Rpc.make("extension.list", {

@@ -25,6 +25,7 @@ import { Devices } from "./devices.ts";
 import { ExtensionHost } from "./extension-host.ts";
 import { KernelProcess } from "./kernel-process.ts";
 import { MachineIdentity } from "./machine-identity.ts";
+import { Start } from "./start.ts";
 import { Streams } from "./streams.ts";
 
 /**
@@ -173,6 +174,7 @@ const handlersFor = (transport: Caller, limits?: Limits) =>
       const credentials = yield* Credentials;
       const devices = yield* Devices;
       const { id: machine } = yield* MachineIdentity;
+      const start = yield* Start;
 
       /**
        * The most this request may do: the transport's caller, or on the local
@@ -198,38 +200,52 @@ const handlersFor = (transport: Caller, limits?: Limits) =>
             const current = yield* capped(devices.linkLevelOf, narrowed(ceiling, caller));
             const { version } = yield* process.info;
             const name = yield* devices.name;
+            const starting = yield* start.progress;
             return {
               protocol: PROTOCOL_VERSION,
               version,
               machine: { id: machine, ...(name === undefined ? {} : { name }) },
               caller: summaryOf(current),
+              ...(starting === undefined ? {} : { starting }),
             };
           }),
-        "command.list": (listing, { headers }) =>
-          Effect.flatMap(ceilingOf(headers), (ceiling) =>
-            commands
-              .listFor(narrowed(ceiling, listing?.caller))
-              .pipe(Effect.map((all) => all.map(commandEntry(listing?.schemas)))),
+        "command.list": (listing, { headers, client }) =>
+          start.gate(
+            limits ?? client,
+            Effect.flatMap(ceilingOf(headers), (ceiling) =>
+              commands
+                .listFor(narrowed(ceiling, listing?.caller))
+                .pipe(Effect.map((all) => all.map(commandEntry(listing?.schemas)))),
+            ),
           ),
-        "command.invoke": ({ id, input, caller }, { headers }) => {
+        "command.invoke": ({ id, input, caller }, { headers, client }) => {
           const invoked = Effect.flatMap(ceilingOf(headers), (ceiling) =>
             commands.invoke(id, input, narrowed(ceiling, caller)),
           );
-          return limits === undefined ? invoked : queued(limits, invoked);
+          return start.gate(
+            limits ?? client,
+            limits === undefined ? invoked : queued(limits, invoked),
+          );
         },
-        "stream.list": (listing, { headers }) =>
-          Effect.flatMap(ceilingOf(headers), (ceiling) =>
-            streams
-              .listFor(narrowed(ceiling, listing?.caller))
-              .pipe(Effect.map((all) => all.map(streamEntry(listing?.schemas)))),
+        "stream.list": (listing, { headers, client }) =>
+          start.gate(
+            limits ?? client,
+            Effect.flatMap(ceilingOf(headers), (ceiling) =>
+              streams
+                .listFor(narrowed(ceiling, listing?.caller))
+                .pipe(Effect.map((all) => all.map(streamEntry(listing?.schemas)))),
+            ),
           ),
-        "stream.subscribe": ({ caller, ...subscription }, { headers }) => {
+        "stream.subscribe": ({ caller, ...subscription }, { headers, client }) => {
           const stream = Stream.unwrap(
             Effect.map(ceilingOf(headers), (ceiling) =>
               streams.subscribe(subscription, narrowed(ceiling, caller)),
             ),
           );
-          return limits === undefined ? stream : opened(limits, stream);
+          return start.gateStream(
+            limits ?? client,
+            limits === undefined ? stream : opened(limits, stream),
+          );
         },
         "extension.list": (_, { headers }) =>
           Effect.flatMap(ceilingOf(headers), (ceiling) =>

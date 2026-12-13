@@ -21,6 +21,7 @@ import { KernelProcess } from "./kernel-process.ts";
 import { MachineIdentity } from "./machine-identity.ts";
 import type { RemoteConnection } from "./remote-listener.ts";
 import * as Rpc from "./rpc.ts";
+import { Start } from "./start.ts";
 import { Streams } from "./streams.ts";
 
 const decodeOpen = Schema.decodeUnknownExit(Schema.fromJsonString(Open));
@@ -144,9 +145,17 @@ export const layer = Layer.effectDiscard(
       Streams,
       ExtensionHost,
       KernelProcess,
+      Start,
     )(
       yield* Effect.context<
-        Devices | MachineIdentity | Commands | Credentials | Streams | ExtensionHost | KernelProcess
+        | Devices
+        | MachineIdentity
+        | Commands
+        | Credentials
+        | Streams
+        | ExtensionHost
+        | KernelProcess
+        | Start
       >(),
     );
     yield* devices.serveWith((connection) =>

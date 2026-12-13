@@ -318,7 +318,9 @@ const lineFor = (home: string, log: string, summary: Summary, uptime: number) =>
     `version ${summary.version}`,
     `protocol ${summary.hello.protocol}`,
     `as ${summary.hello.caller.who} at ${summary.hello.caller.level}${summary.hello.caller.fenced ? ", fenced" : ""}`,
-    `${plural(extensions.active.length, "extension")} active`,
+    summary.hello.starting === undefined
+      ? `${plural(extensions.active.length, "extension")} active`
+      : `starting, ${summary.hello.starting.loaded} of ${plural(summary.hello.starting.extensions, "extension")} loaded`,
     ...(extensions.failed.length === 0
       ? []
       : [
@@ -360,7 +362,7 @@ export const status = (json: boolean) =>
         const hello = yield* KernelClient.hello();
         const info = yield* kernel["kernel.status"]();
         const extensions = extensionsSummary(yield* kernel["extension.list"]());
-        const active = new Set<string>(extensions.active);
+        const active = new Set<string>(hello.starting === undefined ? extensions.active : []);
         const machines = active.has("machines") ? yield* machinesSummary : null;
         const threads = active.has("threads") ? yield* threadsSummary : null;
         return { ...info, hello, extensions, machines, threads };
@@ -378,6 +380,7 @@ export const status = (json: boolean) =>
             caller: summary.hello.caller,
             startedAt: new Date(summary.startedAt).toISOString(),
             uptimeSeconds: uptime,
+            ...(summary.hello.starting === undefined ? {} : { starting: summary.hello.starting }),
             extensions: summary.extensions,
             machines: summary.machines,
             threads: summary.threads,

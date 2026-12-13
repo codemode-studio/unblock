@@ -38,6 +38,7 @@ import {
   RemoteListener,
   Rpc,
   Settings,
+  Start,
   Streams,
 } from "../src/index.ts";
 
@@ -71,6 +72,12 @@ const kernel = Remote.layer.pipe(
       watch: Stream.empty,
       unloading: Effect.succeed([]),
     }),
+  ),
+  Layer.provideMerge(
+    Layer.effect(
+      Start.Start,
+      Effect.tap(Start.make, (start) => start.finish),
+    ),
   ),
   Layer.provideMerge(Layer.succeed(MachineIdentity.MachineIdentity, { id: MACHINE })),
   Layer.provideMerge(

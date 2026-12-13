@@ -253,7 +253,7 @@ const decodeCall = Schema.decodeUnknownEffect(CallInput);
  * answers its one-line message as an error result.
  */
 export const tools = <R>(kernel: {
-  readonly list: Effect.Effect<ReadonlyArray<CommandEntry>, Failure>;
+  readonly list: Effect.Effect<ReadonlyArray<CommandEntry>, Failure, R>;
   readonly listed: Effect.Effect<ReadonlyArray<CommandEntry>, Failure, R>;
   readonly level: Effect.Effect<AccessLevel, never, R>;
   readonly short: Effect.Effect<boolean, never, R>;

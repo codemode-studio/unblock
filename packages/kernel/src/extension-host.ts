@@ -47,6 +47,7 @@ import { ExtensionLoadError, ExtensionLoader } from "./extension-loader.ts";
 import { Links } from "./links.ts";
 import * as KernelRegistry from "./registry.ts";
 import { Settings } from "./settings.ts";
+import * as Start from "./start.ts";
 import { memory, Store as KernelStore } from "./store.ts";
 import { Streams } from "./streams.ts";
 
@@ -146,9 +147,11 @@ const make = Effect.gen(function* () {
   const links = yield* Links;
   const commands = yield* Commands;
   const streams = yield* Streams;
+  const start = yield* Start.Start;
   const spawner = BoundedSpawner.bounded(yield* ChildProcessSpawner.ChildProcessSpawner);
   const { sources, typechecker, dataDirectory, home, watcher } = yield* ExtensionHostConfig;
   const hostScope = yield* Effect.scope;
+  const extensionsScope = yield* Scope.fork(hostScope);
 
   const loaded = new Map<ExtensionId, Loaded>();
   const filesAtLoad = new Map<ExtensionId, string | undefined>();
@@ -314,7 +317,7 @@ const make = Effect.gen(function* () {
    */
   const unloading = new Set<ExtensionId>();
   const extensionScopes = Effect.fnUntraced(function* (id: ExtensionId) {
-    const outer = yield* Scope.fork(hostScope);
+    const outer = yield* Scope.fork(extensionsScope);
     const inner = yield* Scope.fork(outer);
     yield* Scope.addFinalizerExit(outer, (exit) =>
       Effect.gen(function* () {
@@ -611,21 +614,38 @@ const make = Effect.gen(function* () {
   for (const { directory } of watched) {
     for (const id of yield* idsIn(directory)) initial.add(id);
   }
-  yield* Effect.forEach(
-    initial,
-    (id) =>
-      Effect.flatMap(locate(id), (location) =>
-        location === undefined
-          ? Effect.void
-          : Effect.map(filesOf(location.root), (files) => {
-              filesAtStart.set(location.root, files);
-            }),
-      ),
-    { concurrency: "unbounded", discard: true },
+  yield* start.expect(initial.size);
+  yield* Effect.gen(function* () {
+    yield* Effect.forEach(
+      initial,
+      (id) =>
+        Effect.flatMap(locate(id), (location) =>
+          location === undefined
+            ? Effect.void
+            : Effect.map(filesOf(location.root), (files) => {
+                filesAtStart.set(location.root, files);
+              }),
+        ),
+      { concurrency: "unbounded", discard: true },
+    );
+    yield* Effect.forEach(initial, (id) => Effect.ensuring(syncQueued(id), start.loadedOne), {
+      discard: true,
+    });
+  }).pipe(
+    Effect.catchCause((cause) =>
+      Cause.hasInterruptsOnly(cause)
+        ? Effect.failCause(cause)
+        : Effect.logError("Loading extensions at start failed", cause),
+    ),
+    Effect.andThen(
+      Effect.sync(() => {
+        filesAtStart.clear();
+      }),
+    ),
+    Effect.andThen(Deferred.succeed(loadedAtStart, undefined)),
+    Effect.andThen(start.finish),
+    Effect.forkIn(hostScope, { startImmediately: true }),
   );
-  yield* Effect.forEach(initial, syncQueued, { discard: true });
-  filesAtStart.clear();
-  yield* Deferred.succeed(loadedAtStart, undefined);
 
   return ExtensionHost.of({
     list: statuses,
@@ -640,4 +660,11 @@ const make = Effect.gen(function* () {
   });
 });
 
-export const layer = Layer.effect(ExtensionHost, make);
+/** Loads the extensions found at start in the background; `Start` says when they have. */
+export const layerStarting = Layer.effect(ExtensionHost, make);
+
+/** Returns once every extension found at start has loaded, with a `Start` of its own. */
+export const layer = Layer.effect(
+  ExtensionHost,
+  Effect.tap(make, () => Effect.flatMap(Start.Start, (start) => Effect.orDie(start.started))),
+).pipe(Layer.provideMerge(Start.layer));

@@ -32,11 +32,17 @@ export const CallerSummary = Schema.Struct({
 });
 export type CallerSummary = typeof CallerSummary.Type;
 
+/** How far a starting kernel is: `loaded` of the `extensions` it found at start have loaded or failed. */
+export const KernelStarting = Schema.Struct({ extensions: Schema.Int, loaded: Schema.Int });
+export type KernelStarting = typeof KernelStarting.Type;
+
 export const KernelHello = Schema.Struct({
   protocol: Schema.Int,
   version: Schema.String,
   machine: Schema.Struct({ id: MachineId, name: Schema.optional(Schema.String) }),
   caller: CallerSummary,
+  /** Present only while the kernel is starting; commands and streams wait until it has started. */
+  starting: Schema.optional(KernelStarting),
 });
 export type KernelHello = typeof KernelHello.Type;
 
@@ -57,13 +63,22 @@ export type KernelStop = typeof KernelStop.Type;
 
 /** One remote connection asked for more than it may have at once; nothing was run or opened. */
 export class ConnectionBusy extends Schema.TaggedError<ConnectionBusy>()("ConnectionBusy", {
-  limit: Schema.Literals(["waiting", "streams"]),
+  limit: Schema.Literals(["waiting", "streams", "starting"]),
   count: Schema.Int,
 }) {
   override get message() {
     return this.limit === "waiting"
       ? `This connection already has ${this.count} commands waiting to run. Wait for some to finish, then send again.`
-      : `This connection already has ${this.count} streams open. Close one before opening another.`;
+      : this.limit === "streams"
+        ? `This connection already has ${this.count} streams open. Close one before opening another.`
+        : `The kernel is starting and already holds ${this.count} calls waiting for it. Send again once it has started.`;
+  }
+}
+
+/** The kernel stopped before it finished starting, while this call waited for it; nothing was run. */
+export class KernelStopping extends Schema.TaggedError<KernelStopping>()("KernelStopping", {}) {
+  override get message() {
+    return "The kernel stopped before it finished starting, so nothing was run. Start it again with `un serve`.";
   }
 }
 

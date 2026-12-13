@@ -1,0 +1,5 @@
+{
+  "name": "Held start",
+  "version": "0.1.0",
+  "description": "For tests: its activation writes held-start.holding in the kernel's home and waits until held-start.release is there."
+}

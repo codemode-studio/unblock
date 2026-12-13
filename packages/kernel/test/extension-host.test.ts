@@ -55,6 +55,7 @@ import {
   Rpc,
   Settings,
   Store,
+  Start,
   Streams,
 } from "../src/index.ts";
 
@@ -478,6 +479,7 @@ const run = <A, E>(
     | ExtensionHost.ExtensionHost
     | Settings.Settings
     | Store.Store
+    | Start.Start
     | Scope.Scope
   >,
 ) => Effect.runPromise(effect.pipe(Effect.provide(kernel()), Effect.scoped));
