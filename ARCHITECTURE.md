@@ -4065,8 +4065,10 @@ Invariants we hold, each with the code that holds it:
   turns on Node's compile cache in `<home>/cache/compile` before it imports
   the CLI, so `un` and the kernel strip types and compile each module once,
   until its source changes. `NODE_COMPILE_CACHE` names another folder and
-  `NODE_DISABLE_COMPILE_CACHE` turns it off. Tests and scratch kernels share
-  `.scratch/cache/compile`, since each has a home of its own.
+  `NODE_DISABLE_COMPILE_CACHE` turns it off. Since each has a home of its own,
+  scratch kernels share `.scratch/cache/compile` and tests share
+  `node_modules/.vitest-cache/compile`, a folder `vp test` reports as its own,
+  so the cache is never an input of a test task's `vp run` cache.
 - **A command that only talks to a kernel loads no kernel code.** `un run`,
   `watch`, `status`, `stop`, `pair`, `connect`, `link` and the rest, and the
   `serve --detach` parent, import neither `@unblock/kernel`, the SQLite
