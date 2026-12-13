@@ -134,30 +134,30 @@ function detailsMenu(machine, repo) {
   ]);
 }
 
-function options() {
-  const item = (key, symbol, title, more = false) =>
-    menuItem({ key: "options-" + key, symbol, title, trailing: more ? [chevron()] : [] });
-  return menu({ key: "thread-options-menu", width: 280, label: "Thread options" }, [
+function options(thread) {
+  const item = (key, title, more = false) =>
+    menuItem({ key: "options-" + key, title, trailing: more ? [chevron()] : [] });
+  return menu({ key: "thread-options-menu", width: 240, label: "Thread options" }, [
     menuItem({
       key: "options-find",
-      symbol: "find",
       title: "Find in thread",
       trailing: [label("Ctrl F", "reference", { size: 11, lineHeight: 14 })],
     }),
-    item("pin", "pin", "Pin thread"),
-    item("settle", "settled", "Settle thread"),
-    item("snooze", "snoozed", "Snooze", true),
     menuDivider(),
-    item("rename", "rename", "Rename thread"),
-    item("regenerate", "regenerate", "Regenerate title"),
-    item("move", "move", "Move to project…"),
-    item("handoff", "handoff", "Continue on another machine…"),
-    item("auto-settle", "clock", "Auto-settle behavior", true),
+    item("pin", "Pin"),
+    item("unread", thread.unread ? "Mark read" : "Mark unread"),
+    item("snooze", "Snooze", true),
+    item("settle", "Settle"),
+    item("auto-settle", "Auto-settle", true),
     menuDivider(),
-    item("copy", "copy", "Copy", true),
-    item("project-settings", "settings", "Project settings"),
+    item("rename", "Rename…"),
+    item("regenerate", "Regenerate title"),
+    item("move", "Move to project…"),
     menuDivider(),
-    menuItem({ key: "options-delete", symbol: "delete", title: "Delete", danger: true }),
+    item("handoff", "Continue on another machine…"),
+    item("copy", "Copy", true),
+    menuDivider(),
+    menuItem({ key: "options-delete", title: "Delete…", danger: true }),
   ]);
 }
 
@@ -219,7 +219,7 @@ module.exports = function header(view, { thread, project }, machine) {
           symbol: "panel",
         }),
       ]),
-      open === "options" ? popover("thread-options", "start", options()) : null,
+      open === "options" ? popover("thread-options", "start", options(thread)) : null,
       open === "details" && machine
         ? popover("thread-details", "end", detailsMenu(machine, git(thread.threadId)))
         : null,

@@ -133,7 +133,9 @@ function menuItem({ key, symbol, title, trailing, danger, disabled, height = 32,
       hover: disabled ? undefined : "surface-hover",
     },
     [
-      icon(symbol, danger ? "status-danger" : disabled ? "text-weaker" : "text-weak", 15),
+      symbol
+        ? icon(symbol, danger ? "status-danger" : disabled ? "text-weaker" : "text-weak", 15)
+        : null,
       label(title, "control", { grow: 1, truncate: true, color: ink }),
       ...(trailing ?? []),
     ],

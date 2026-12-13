@@ -163,6 +163,11 @@ Copy the artboard "Sidebar · one line" on the Components page, then mark the op
 - **Hovering a row** opens a floating card: title, repository, machine, branch, worktree, model, then linked pull requests.
 - **Footer:** the spaces' avatars at the left (avatars only, even with one space; a space that needs you carries a dot), then Usage; Update at the far right. Settings lives in the spaces menu.
 
+## Menus
+
+- A menu is text, grouped by what its items act on and divided between groups: finding in the thread; its attention (pin, unread, snooze, settle); its name and place; where it goes (another machine, copy); delete last, in `status-danger`. Labels share one edge, so menu items carry no icons. The artboard "Thread options" on the Thread page is stale there.
+- An item that opens a dialog ends with "…"; one that opens a submenu ends with a chevron; a shortcut sits at the right in mono.
+
 ## Thread
 
 - **Header:** the title, then at the right "⋯" for the thread's options, a thread-details icon, and the right-panel toggle. Details open in a popover from the header. The header never repeats the thread's machine.
