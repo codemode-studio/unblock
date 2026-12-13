@@ -2,6 +2,7 @@ const {
   anchored,
   box,
   button,
+  chord,
   col,
   icon,
   iconButton,
@@ -156,7 +157,7 @@ function options(thread) {
       key: "options-find",
       symbol: "find",
       title: "Find in thread",
-      trailing: [label("Ctrl F", "reference", { size: 11, lineHeight: 14 })],
+      trailing: [label(chord("F"), "reference", { size: 11, lineHeight: 14 })],
     }),
     menuDivider(),
     item(

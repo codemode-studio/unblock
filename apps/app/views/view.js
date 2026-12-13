@@ -1,6 +1,7 @@
 const ui = require("@rune/ui");
 const prepareRows = require("@unblock/prepareRows");
 const radius = require("./radius");
+const platform = require("./platform");
 
 const type = {
   title: { size: 19, lineHeight: 25, weight: 600, color: "text-strong" },
@@ -92,6 +93,10 @@ function item(key, title, selected, onPress, children, options = {}) {
     : node;
 }
 
+function chord(key) {
+  return platform.mac ? "⌘" + key : "Ctrl " + key;
+}
+
 function titlebar(children) {
   return ui.row(
     { key: "titlebar", w: "full", h: 48, shrink: false, align: "center", gap: 8 },
@@ -106,6 +111,9 @@ function menu({ key, width, label: name }, children) {
       role: "menu",
       label: name,
       w: width,
+      minH: 0,
+      shrink: true,
+      scrollY: true,
       pad: 6,
       fill: "surface-floating",
       radius: radius.panel,
@@ -495,6 +503,7 @@ function virtualRows(props, source, before = []) {
 }
 
 module.exports = {
+  chord,
   sidebarLayout,
   titlebar,
   label,

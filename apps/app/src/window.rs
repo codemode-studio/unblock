@@ -1518,6 +1518,15 @@ mod tests {
                 && !elements[at].raised
         });
         assert!(!covered, "something paints over the menu");
+        let focused = |rt: &Runtime<Window>| {
+            rt.elements()
+                .into_iter()
+                .find(|e| e.focused)
+                .and_then(|e| e.key)
+        };
+        assert_eq!(focused(&rt).as_deref(), Some("options-pin"), "the first action takes focus");
+        press(&mut rt, rune::Key::Down);
+        assert_eq!(focused(&rt).as_deref(), Some("options-unread"), "Down walks the menu");
         let (x, y) = rt.find("options-pin").unwrap();
         let topmost = rt
             .element_at_with(x, y, rune::Pick::default().interactive(true))

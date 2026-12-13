@@ -122,7 +122,7 @@ function botRow(bot, selected, onPress, options) {
     onPress,
     [
       lead(
-        motion({ pad: 2.5, m: -2.5, matched: "bot-avatar-" + bot.id }, [
+        motion({ pad: 2.5, m: -2.5, matched: "bot-avatar-" + bot.id, foldPace: true }, [
           avatar(bot.name, bot.avatar.color, 22, { working: bot.state.kind === "working" }),
         ]),
       ),
@@ -142,7 +142,12 @@ function botStack(bots) {
   const size = 24;
   const faces = bots.map((bot, i) =>
     motion(
-      { pin: { left: i * step - 3.5, top: -3.5 }, pad: 3.5, matched: "bot-avatar-" + bot.id },
+      {
+        pin: { left: i * step - 3.5, top: -3.5 },
+        pad: 3.5,
+        matched: "bot-avatar-" + bot.id,
+        foldPace: true,
+      },
       [
         avatar(bot.name, bot.avatar.color, size, {
           halo: 2,

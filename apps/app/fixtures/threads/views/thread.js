@@ -353,25 +353,30 @@ function drawRow(entry, first, last, threadId) {
 }
 
 function composerFrame(children, props = {}) {
-  return col({ key: "composer-area", w: "full", shrink: false, align: "center", px: 24, pb: 16 }, [
-    col(
-      {
-        key: "composer",
-        w: "full",
-        maxW: column,
-        fill: "surface-1",
-        radius: radius.panel,
-        shadow: "floating",
-        pt: 14,
-        pl: 16,
-        pr: 10,
-        pb: 10,
-        gap: 12,
-        ...props,
-      },
-      children,
-    ),
-  ]);
+  return col(
+    { key: "composer-area", w: "full", minH: 0, shrink: true, align: "center", px: 24, pb: 16 },
+    [
+      col(
+        {
+          key: "composer",
+          w: "full",
+          minH: 0,
+          shrink: true,
+          maxW: column,
+          fill: "surface-1",
+          radius: radius.panel,
+          shadow: "floating",
+          pt: 14,
+          pl: 16,
+          pr: 10,
+          pb: 10,
+          gap: 12,
+          ...props,
+        },
+        children,
+      ),
+    ],
+  );
 }
 
 function derive(threadId) {
@@ -432,11 +437,14 @@ function requestComposer(threadId, request) {
         );
   return composerFrame(
     [
-      ...card.body,
+      col(
+        { key: "request-body", w: "full", gap: 12, minH: 0, shrink: true, scrollY: true },
+        card.body,
+      ),
       textField({
         id: field,
         placeholder: card.placeholder,
-        maxLines: 8,
+        maxLines: 5,
         autoFocus: true,
         onSubmit: ({ text: note }) => card.reply(note),
         onSubmitBlank: card.primary,
@@ -510,7 +518,7 @@ module.exports = {
     const { rows, live, request } = derive(threadId);
     const list = "transcript-" + threadId;
     const body = virtualRows(
-      { stickBottom: live || stateOf(threadId).sent > 0, grow: 1, minH: 0, w: "full" },
+      { stickBottom: live || stateOf(threadId).sent > 0, grow: 1, minH: 96, w: "full" },
       {
         key: list,
         scrollY: false,

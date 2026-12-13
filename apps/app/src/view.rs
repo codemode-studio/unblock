@@ -396,9 +396,14 @@ fn motion() -> HostNode {
                 .transition(Transition::opacity())
                 .transition_motion(Spring::new(0.1, 0.), Spring::new(0.1, 0.)));
         }
+        let spring = if args.flag("foldPace") {
+            FOLD_SPRING
+        } else {
+            Spring::new(0.16, 0.)
+        };
         let child = child
             .animated_changes()
-            .motion(Spring::new(0.16, 0.))
+            .motion(spring)
             .transition(Transition::none());
         Ok(if move_frame {
             child
@@ -406,7 +411,12 @@ fn motion() -> HostNode {
             child.frame_motion(Anim::INSTANT)
         })
     })
-    .props(|p| matches!(p, "moveFrame" | "instantEntrances" | "directionalFocus"))
+    .props(|p| {
+        matches!(
+            p,
+            "moveFrame" | "instantEntrances" | "directionalFocus" | "foldPace"
+        )
+    })
 }
 
 fn scroll_origin() -> HostNode {
@@ -485,7 +495,7 @@ fn anchored() -> HostNode {
             Some("end") => Align::End,
             _ => return Err("Invalid anchor align".into()),
         };
-        let child = child.anchored_fit(anchor, side, align, gap);
+        let child = child.directional_focus().anchored_fit(anchor, side, align, gap);
         Ok(match args.press_later("onDismiss") {
             Some(dismiss) => {
                 child
@@ -844,6 +854,13 @@ impl View {
         }
         let sources = sources
             .with("view.js", include_str!("../views/view.js"))
+            .with(
+                "platform.js",
+                format!(
+                    "module.exports = {{ mac: {} }};",
+                    cfg!(target_os = "macos")
+                ),
+            )
             .with(
                 "radius.js",
                 format!(

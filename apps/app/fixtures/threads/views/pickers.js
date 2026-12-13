@@ -1,5 +1,6 @@
 const {
   agentIcon,
+  chord,
   anchored,
   box,
   button,
@@ -214,11 +215,12 @@ function traitsOf(model, options) {
 }
 
 function shortcutLabel(index) {
-  return index < limit ? "Ctrl " + (index + 1) : "";
+  return index < limit ? chord(String(index + 1)) : "";
 }
 
 function section(title) {
-  return row({ w: "full", h: 28, pt: 6, px: 10, align: "center", shrink: false }, [
+  const props = { w: "full", h: 28, pt: 6, px: 10, align: "center", shrink: false };
+  return row({ ...props, key: "section-" + title, enter: "none", exit: "none" }, [
     label(title, "section"),
   ]);
 }
@@ -236,6 +238,8 @@ function choiceRow({ key, title, selected, onPress, leading, trailing }) {
       selected,
       focusable: true,
       onPress,
+      enter: "none",
+      exit: "none",
       w: "full",
       h: 30,
       shrink: false,
@@ -445,6 +449,8 @@ function modelMenu(pick, providers) {
       row(
         {
           key: "presets-edit",
+          enter: "none",
+          exit: "none",
           role: "menuitem",
           label: "Edit presets",
           focusable: true,
@@ -470,7 +476,7 @@ function modelMenu(pick, providers) {
       .map((entry) => modelRow(entry, pick, choose, false));
   }
   const tallest = Math.max(
-    presets.length * rowPitch + 39,
+    presets.length * rowPitch + 40,
     ...providers.map((provider) => provider.models.length * rowPitch),
   );
   const words = mode.words.join(" · ") || "Standard";
