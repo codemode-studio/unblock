@@ -21,6 +21,7 @@ import "./fake-codex.ts";
 import "./fake-tailscale.ts";
 import { connect } from "./http-mcp.ts";
 import { relay } from "./relay.ts";
+import { runOptions } from "./test-signal.ts";
 
 const REPO = NodeURL.fileURLToPath(new URL("../../../", import.meta.url));
 const MAIN = NodePath.join(REPO, "apps/cli/src/main.ts");
@@ -163,6 +164,7 @@ const startKernel = async (name: string): Promise<Kernel> => {
           ),
           Effect.scoped,
         ),
+        runOptions(),
       ),
   };
   await serve(kernel);
@@ -249,14 +251,15 @@ const open = () => {
 };
 
 const scripted = { instanceId: "scripted", model: "scripted-model" };
-const nextTurn = invoke<{
-  turn: number;
-  runId: string;
-  text: string;
-  accessMode: string;
-  cwd: string | null;
-  mcp?: { url: string; authorization: string };
-}>("scripted.next-turn");
+const nextTurn = (threadId: string) =>
+  invoke<{
+    turn: number;
+    runId: string;
+    text: string;
+    accessMode: string;
+    cwd: string | null;
+    mcp?: { url: string; authorization: string };
+  }>("scripted.next-turn", { threadId });
 const complete = (turn: number) => invoke("scripted.complete", { turn });
 
 interface Move {
@@ -389,7 +392,7 @@ describe("moving a thread between two real kernels", () => {
       Effect.gen(function* () {
         const { thread } = yield* invoke<Read>("threads.read", { threadId });
         for (;;) {
-          const turn = yield* nextTurn;
+          const turn = yield* nextTurn(threadId);
           yield* complete(turn.turn);
           if (turn.runId === thread.latestRunId) break;
         }
@@ -485,7 +488,7 @@ describe("moving a thread between two real kernels", () => {
       await fsearch.run(
         Effect.gen(function* () {
           yield* invoke("threads.send", { threadId, text: "Make search faster." });
-          const { turn } = yield* nextTurn;
+          const { turn } = yield* nextTurn(threadId);
           yield* invoke("scripted.text", {
             turn,
             itemId: "reply",
@@ -526,7 +529,7 @@ describe("moving a thread between two real kernels", () => {
           const history = JSON.stringify(
             yield* invoke("threads.read", { threadId: arrivedId, afterPosition: -1 }),
           );
-          const turn = yield* nextTurn;
+          const turn = yield* nextTurn(arrivedId);
           const agent = yield* Effect.promise(() =>
             connect(turn.mcp?.url ?? "", turn.mcp?.authorization ?? ""),
           );
@@ -648,7 +651,7 @@ describe("moving a thread between two real kernels", () => {
       const byAgent = await fsearch.run(
         Effect.gen(function* () {
           yield* invoke("threads.send", { threadId: busy, text: "Move yourself." });
-          const turn = yield* nextTurn;
+          const turn = yield* nextTurn(busy);
           const agent = yield* Effect.promise(() =>
             connect(turn.mcp?.url ?? "", turn.mcp?.authorization ?? ""),
           );

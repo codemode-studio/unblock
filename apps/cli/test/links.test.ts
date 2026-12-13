@@ -23,6 +23,7 @@ import "./fake-codex.ts";
 import "./fake-tailscale.ts";
 import { connect } from "./http-mcp.ts";
 import { forwarding } from "./relay.ts";
+import { runOptions } from "./test-signal.ts";
 
 const REPO = NodeURL.fileURLToPath(new URL("../../../", import.meta.url));
 const MAIN = NodePath.join(REPO, "apps/cli/src/main.ts");
@@ -151,6 +152,7 @@ const startKernel = async (name: string) => {
         ),
         Effect.scoped,
       ),
+      runOptions(),
     );
   /** The next line the kernel logs that holds every one of `parts`. */
   const logged = (...parts: ReadonlyArray<string>) =>
@@ -261,7 +263,7 @@ interface Turn {
   readonly mcp?: { readonly url: string; readonly authorization: string };
 }
 
-const nextTurn = invoke<Turn>("scripted.next-turn");
+const nextTurn = (threadId: string) => invoke<Turn>("scripted.next-turn", { threadId });
 const complete = (turn: number) => invoke("scripted.complete", { turn });
 
 /** Runs `command` on the machine linked as `machine`, from this machine's local person. */
@@ -281,7 +283,7 @@ const agentOn = (kernel: Kernel, accessMode: string) =>
         accessMode,
       });
       yield* invoke("threads.send", { threadId, text: "Go" });
-      const turn = yield* nextTurn;
+      const turn = yield* nextTurn(threadId);
       const agent = yield* Effect.promise(() =>
         connect(turn.mcp?.url ?? "", turn.mcp?.authorization ?? ""),
       );
@@ -372,7 +374,7 @@ describe("links between kernels", () => {
       });
       const threadId = String(created.output.threadId);
       await callThere("threads.send", { threadId, text: "Index the files" });
-      const turn = await b.run(nextTurn);
+      const turn = await b.run(nextTurn(threadId));
       await b.run(complete(turn.turn));
       const waited = await callThere("threads.wait", { threadId, timeoutSeconds: 60 });
       const origin = await b.run(
@@ -482,7 +484,7 @@ describe("links between kernels", () => {
         accessMode: "auto-accept-edits",
       });
       await tool("threads.send", { threadId, text: "Fix the parser" });
-      const turn = await b.run(nextTurn);
+      const turn = await b.run(nextTurn(threadId));
       await b.run(complete(turn.turn));
       const waited = await tool<{ status: string }>("threads.wait", {
         threadId,
@@ -588,7 +590,7 @@ describe("links between kernels", () => {
         }),
       );
       await a.run(call("bot-box", "threads.send", { threadId, text: "Ask monodrive" }));
-      const turn = await b.run(nextTurn);
+      const turn = await b.run(nextTurn(threadId));
       const agent = await connect(turn.mcp?.url ?? "", turn.mcp?.authorization ?? "");
       const byAgent = await agent.call("machines_call", onward);
       await b.run(complete(turn.turn));

@@ -118,7 +118,7 @@ describe("attachments on threads.send", () => {
               sizeBytes: number;
               sha256: string | null;
             }>;
-          }>("scripted.next-turn", {});
+          }>("scripted.next-turn", { threadId });
           yield* invoke("scripted.complete", { turn: turn.turn });
           yield* invoke("threads.wait", {
             threadId,

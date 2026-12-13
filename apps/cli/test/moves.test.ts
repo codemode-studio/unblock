@@ -18,6 +18,7 @@ import { socketPaths } from "../src/paths.ts";
 import "./fake-claude.ts";
 import "./fake-codex.ts";
 import "./fake-tailscale.ts";
+import { runOptions } from "./test-signal.ts";
 
 const REPO = NodeURL.fileURLToPath(new URL("../../../", import.meta.url));
 const MAIN = NodePath.join(REPO, "apps/cli/src/main.ts");
@@ -105,6 +106,7 @@ const startKernel = async (name: string) => {
         ),
         Effect.scoped,
       ),
+      runOptions(),
     );
   const url = await run(
     Effect.gen(function* () {
@@ -234,7 +236,7 @@ describe("moving a thread to a linked machine", () => {
             text: "Follow the plan.",
             attachments: [begun.attachmentId],
           });
-          yield* invoke("scripted.next-turn");
+          yield* invoke("scripted.next-turn", { threadId: made.threadId });
           yield* invoke("threads.interrupt", { threadId: made.threadId });
           yield* invoke("threads.wait", { threadId: made.threadId, timeoutSeconds: 60 });
           const options = yield* invoke<{
@@ -272,7 +274,7 @@ describe("moving a thread to a linked machine", () => {
               turn: number;
               runId: string;
               attachments: ReadonlyArray<{ name: string; sha256: string | null }>;
-            }>("scripted.next-turn");
+            }>("scripted.next-turn", { threadId: arrived });
             yield* invoke("scripted.complete", { turn: turn.turn });
             if (turn.runId === thread.latestRunId) return turn;
           }

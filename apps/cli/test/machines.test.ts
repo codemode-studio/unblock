@@ -30,6 +30,7 @@ import { forwarding, terminating } from "./relay.ts";
 import "./fake-claude.ts";
 import "./fake-codex.ts";
 import "./fake-tailscale.ts";
+import { steadyPort } from "./steady-port.ts";
 
 const REPO = NodeURL.fileURLToPath(new URL("../../../", import.meta.url));
 const MAIN = NodePath.join(REPO, "apps/cli/src/main.ts");
@@ -186,9 +187,11 @@ describe("the machines extension", () => {
     const context = Effect.runSync(Tls.secureContext(client));
     const override = NodePath.join(a.home, "spaces", "default", "extensions", "machines");
 
+    const port = await steadyPort(22_000);
+
     const result = await a.run(
       Effect.gen(function* () {
-        yield* listenOn(0);
+        yield* listenOn(port);
         const before = yield* status;
         if (before.listen._tag !== "Listening") return yield* Effect.die(before.listen);
         const url = before.listen.url;
@@ -210,7 +213,7 @@ describe("the machines extension", () => {
         yield* Effect.promise(() => device.closed);
         const unloaded = {
           statusCommand: (yield* Effect.flip(status))._tag,
-          listening: yield* Effect.promise(() => accepts(portOf(url))),
+          listening: yield* Effect.promise(() => accepts(port)),
         };
 
         NodeFS.rmSync(override, { recursive: true });
@@ -221,13 +224,14 @@ describe("the machines extension", () => {
         yield* again.send('{"_tag":"Connect"}\n');
         const reconnected = decodeReply(yield* Effect.orDie(again.reply))._tag;
         again.ws.terminate();
-        return { paired, unloaded, reconnected };
+        return { paired, unloaded, relistened: portOf(after.listen.url), reconnected };
       }),
     );
 
     expect(result).toEqual({
       paired: "Accepted",
       unloaded: { statusCommand: "CommandNotFound", listening: false },
+      relistened: port,
       reconnected: "Accepted",
     });
   });
@@ -305,11 +309,12 @@ describe("routes to the machine", () => {
         ),
       );
     installRoute(a.home);
+    const port = await steadyPort(22_000);
 
     const loaded = await a.run(
       Effect.gen(function* () {
         const before = loopback(yield* routesWhen((routes) => loopback(routes) !== undefined));
-        yield* exposeLoopback(0);
+        yield* exposeLoopback(port);
         const url = yield* loopbackUrl;
         const shown = (yield* status) as Status & { addresses: ReadonlyArray<RouteAddress> };
 
@@ -343,7 +348,7 @@ describe("routes to the machine", () => {
         const routes = yield* routesWhen((all) => loopback(all) === undefined);
         yield* Effect.promise(() => loaded.device.closed);
         return {
-          listening: yield* Effect.promise(() => accepts(portOf(loaded.url))),
+          listening: yield* Effect.promise(() => accepts(port)),
           routes: routes.map((route) => route.id),
         };
       }),
@@ -352,7 +357,17 @@ describe("routes to the machine", () => {
     installRoute(a.home);
     const reloaded = await a.run(
       Effect.gen(function* () {
-        const url = yield* loopbackUrl;
+        const settled = loopback(
+          yield* routesWhen((routes) => {
+            const found = loopback(routes);
+            return (
+              found?._tag === "Ready" ||
+              (found?._tag === "Unavailable" && found.reason === "port-taken")
+            );
+          }),
+        );
+        if (settled?._tag !== "Ready") return settled;
+        const url = settled.addresses[0]?.url ?? "";
         const again = yield* Effect.orDie(dial(url, key("client")));
         yield* again.send('{"_tag":"Connect"}\n');
         const reply = decodeReply(yield* Effect.orDie(again.reply))._tag;
@@ -399,6 +414,7 @@ describe("routes to the machine", () => {
       Tls.secureContext(Effect.runSync(Identity.load(NodePath.join(a.home, "device", "c.key")))),
     );
     installRoute(a.home);
+    const shared = await steadyPort(22_000);
     const lastRoute = Effect.map(
       invoke("machines.devices"),
       (listed) => (listed as Listed).devices[0]?.lastRoute,
@@ -416,9 +432,6 @@ describe("routes to the machine", () => {
             }),
           );
 
-          yield* listenOn(0);
-          const picked = (yield* status).listen;
-          const shared = picked._tag === "Listening" ? portOf(picked.url) : 0;
           yield* listenOn(shared);
           const listen = (yield* status).listen;
           yield* exposeLoopback(shared);
@@ -442,18 +455,16 @@ describe("routes to the machine", () => {
           const afterwards = yield* lastRoute;
           again.ws.terminate();
           device.ws.terminate();
-          return { blocked, shared, url, listen, viaShared, connections, afterwards };
+          return { blocked, url, listen, viaShared, connections, afterwards };
         }),
       );
 
-      const shared = result.shared;
       expect(result).toEqual({
         blocked: {
           _tag: "Unavailable",
           reason: "port-taken",
           message: `Loopback says 127.0.0.1:${takenPort} belongs to another program.`,
         },
-        shared,
         url: `ws://127.0.0.1:${shared}/ws`,
         listen: { _tag: "Listening", url: `ws://127.0.0.1:${shared}/ws` },
         viaShared: "direct",

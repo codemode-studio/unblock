@@ -25,6 +25,7 @@ import { breakClaude, holdClaude, lastPrint } from "./fake-claude.ts";
 import "./fake-codex.ts";
 import "./fake-tailscale.ts";
 import { connect } from "./http-mcp.ts";
+import { runOptions } from "./test-signal.ts";
 
 const REPO = NodeURL.fileURLToPath(new URL("../../../", import.meta.url));
 const MAIN = NodePath.join(REPO, "apps/cli/src/main.ts");
@@ -101,6 +102,7 @@ const run = <A, E>(effect: Effect.Effect<A, E, KernelClient.KernelClient | Scope
       ),
       Effect.scoped,
     ),
+    runOptions(),
   );
 
 type Extensions = ReadonlyMap<string, ExtensionStatus>;
@@ -317,18 +319,19 @@ interface Sent {
 }
 const send = (threadId: string, text: string, mode?: string) =>
   invoke<Sent>("threads.send", { threadId, text, ...(mode === undefined ? {} : { mode }) });
-const nextTurn = invoke<{
-  turn: number;
-  runId: string;
-  text: string;
-  accessMode: string;
-  model: string;
-  cwd: string | null;
-  extraRoots: ReadonlyArray<string>;
-  instructions: string;
-  mcp?: { url: string; authorization: string; readOnlyTools: ReadonlyArray<string> };
-  environment: Record<string, string>;
-}>("scripted.next-turn", {});
+const nextTurn = (threadId: string) =>
+  invoke<{
+    turn: number;
+    runId: string;
+    text: string;
+    accessMode: string;
+    model: string;
+    cwd: string | null;
+    extraRoots: ReadonlyArray<string>;
+    instructions: string;
+    mcp?: { url: string; authorization: string; readOnlyTools: ReadonlyArray<string> };
+    environment: Record<string, string>;
+  }>("scripted.next-turn", { threadId });
 const complete = (turn: number) => invoke("scripted.complete", { turn });
 const userMessages = (threadId: string) =>
   Effect.map(
@@ -341,7 +344,7 @@ const userMessages = (threadId: string) =>
 const sendAndFinish = (threadId: string, text: string, messageId: string) =>
   Effect.gen(function* () {
     yield* invoke("threads.send", { threadId, text, messageId });
-    yield* complete((yield* nextTurn).turn);
+    yield* complete((yield* nextTurn(threadId)).turn);
     yield* invoke("threads.wait", { threadId, timeoutSeconds: 60 });
   });
 const longAnswer = (turn: number) => `Turn ${turn} answer. ${"x".repeat(150_000)}`;
@@ -430,7 +433,7 @@ describe("the threads extension", () => {
           yield* thread.waitFor((item) => item.kind === "snapshot");
 
           yield* send(threadId, "List the files");
-          const { turn, runId, text } = yield* nextTurn;
+          const { turn, runId, text } = yield* nextTurn(threadId);
           yield* shell.waitFor(threadStatus(threadId, "running"));
 
           const step = (command: string, input: object, predicate: (item: Item) => boolean) =>
@@ -511,7 +514,7 @@ describe("the threads extension", () => {
           yield* live.waitFor((item) => item.kind === "snapshot");
 
           yield* send(threadId, "Stream a paced answer.");
-          const { turn, runId } = yield* nextTurn;
+          const { turn, runId } = yield* nextTurn(threadId);
           yield* invoke("scripted.text-deltas", {
             turn,
             itemId: "paced",
@@ -549,14 +552,14 @@ describe("the threads extension", () => {
         Effect.gen(function* () {
           const threadId = yield* createThread;
           const started = yield* send(threadId, "List the files");
-          const first = yield* nextTurn;
+          const first = yield* nextTurn(threadId);
 
           const queued = yield* send(threadId, "Then run the tests", "queue");
           const steered = yield* send(threadId, "Skip hidden files");
           const steer = yield* invoke<{ runId: string; text: string }>("scripted.next-steer", {});
 
           yield* complete(first.turn);
-          const second = yield* nextTurn;
+          const second = yield* nextTurn(threadId);
           yield* complete(second.turn);
           return {
             started: { ...started, isFirst: started.runId === first.runId },
@@ -593,7 +596,7 @@ describe("the threads extension", () => {
               messageId: "message:retried",
             });
           const first = yield* sendOnce("List the files");
-          const turn = yield* nextTurn;
+          const turn = yield* nextTurn(threadId);
           const repeated = yield* sendOnce("List the files");
           const changed = yield* refusalOf(sendOnce("List the files again"));
           yield* complete(turn.turn);
@@ -641,7 +644,7 @@ describe("the threads extension", () => {
           const first = yield* createThread;
           for (const text of ["The first original", "The second original"]) {
             yield* send(first, text);
-            yield* complete((yield* nextTurn).turn);
+            yield* complete((yield* nextTurn(first)).turn);
             yield* invoke("threads.wait", { threadId: first, timeoutSeconds: 60 });
           }
           const originals = yield* userMessages(first);
@@ -687,7 +690,7 @@ describe("the threads extension", () => {
           const threadId = yield* createThread;
           for (let ordinal = 1; ordinal <= 12; ordinal++) {
             yield* send(threadId, `Turn ${ordinal}`);
-            const turn = yield* nextTurn;
+            const turn = yield* nextTurn(threadId);
             yield* invoke("scripted.text", {
               turn: turn.turn,
               itemId: `answer-${ordinal}`,
@@ -779,7 +782,7 @@ describe("the threads extension", () => {
           yield* shellRow((row) => row.runtimeMode === "auto-accept-edits");
 
           yield* send(threadId, "Carry on");
-          const turn = yield* nextTurn;
+          const turn = yield* nextTurn(threadId);
           const asCaller = (id: string, input: object, level: AccessLevel) =>
             refusalOf(
               Effect.flatMap(KernelClient.KernelClient, (client) =>
@@ -882,7 +885,7 @@ describe("the threads extension", () => {
           const threadId = yield* createThread;
           const thread = yield* watchThread(threadId);
           yield* send(threadId, "Keep working");
-          const turn = yield* nextTurn;
+          const turn = yield* nextTurn(threadId);
           const during = yield* Effect.result(
             invoke("threads.setAccessMode", { threadId, accessMode: "approval-required" }),
           );
@@ -923,7 +926,7 @@ describe("the threads extension", () => {
           const shell = yield* follow("threads.shell", {});
           const thread = yield* watchThread(threadId);
           yield* send(threadId, "List the files");
-          const { runId } = yield* nextTurn;
+          const { runId } = yield* nextTurn(threadId);
           const stopped = yield* invoke<{ runId: string | null; status: string }>(
             "threads.interrupt",
             { threadId },
@@ -964,7 +967,7 @@ describe("the threads extension", () => {
             invoke<Waited>("threads.wait", { threadId, ...input });
           const idle = yield* wait();
           yield* send(threadId, "Delete the build folder");
-          const { turn, runId } = yield* nextTurn;
+          const { turn, runId } = yield* nextTurn(threadId);
           const peek = yield* wait({ timeoutSeconds: 0 });
 
           const asking = yield* Effect.forkScoped(wait({ afterSequence: peek.sequence }));
@@ -1021,7 +1024,7 @@ describe("the threads extension", () => {
         Effect.gen(function* () {
           const created = yield* createThread;
           yield* send(created, "Take your time");
-          return { threadId: created, ...(yield* nextTurn) };
+          return { threadId: created, ...(yield* nextTurn(created)) };
         }),
       );
       if (mcp === undefined) throw new Error("No MCP session.");
@@ -1084,7 +1087,7 @@ describe("the threads extension", () => {
         await run(
           Effect.gen(function* () {
             yield* send(threadId, "Anything new?");
-            yield* complete((yield* nextTurn).turn);
+            yield* complete((yield* nextTurn(threadId)).turn);
           }),
         );
         const printed = JSON.parse(await firstLine) as { sequence: number; item: Item };
@@ -1119,7 +1122,7 @@ describe("the threads extension", () => {
           });
           yield* live.waitFor((item) => item.kind === "snapshot");
           yield* send(created, "Answer at length");
-          const { turn } = yield* nextTurn;
+          const { turn } = yield* nextTurn(created);
           let text = "";
           for (const paragraph of paragraphs) {
             text += paragraph;
@@ -1177,7 +1180,7 @@ describe("the threads extension", () => {
             const threadId = yield* createThread;
             const thread = yield* watchThread(threadId);
             yield* send(threadId, "Work for a while");
-            const turn = yield* nextTurn;
+            const turn = yield* nextTurn(threadId);
             yield* thread.waitFor(
               event("provider-turn.updated", (taken) => taken.status === "running"),
             );
@@ -1204,7 +1207,7 @@ describe("the threads extension", () => {
       const on = await cutShort(true);
       const continued = await run(
         Effect.gen(function* () {
-          const turn = yield* nextTurn;
+          const turn = yield* nextTurn(on.started.threadId);
           yield* complete(turn.turn);
           return turn;
         }),
@@ -1258,7 +1261,7 @@ describe("the threads extension", () => {
         const sent = await writer.call("threads_send", { threadId, text: "From an agent" });
         const written = await run(
           Effect.gen(function* () {
-            yield* complete((yield* nextTurn).turn);
+            yield* complete((yield* nextTurn(threadId)).turn);
             const detail = yield* invoke<{ projection: { messages: ReadonlyArray<Payload> } }>(
               "threads.get",
               { threadId },
@@ -1374,7 +1377,7 @@ describe("the threads extension", () => {
           Effect.gen(function* () {
             const approving = yield* createThread;
             yield* send(approving, "Delete the build folder");
-            return { threadId: approving, ...(yield* nextTurn) };
+            return { threadId: approving, ...(yield* nextTurn(approving)) };
           }),
         );
         if (mcp === undefined) throw new Error("No MCP session.");
@@ -1447,7 +1450,7 @@ describe("the threads extension", () => {
           const thread = yield* watchThread(created);
           for (let ordinal = -RUNS + 5; ordinal <= 4; ordinal++) {
             yield* send(created, ordinal > 0 ? `Turn ${ordinal}` : "A short turn");
-            const { turn, runId } = yield* nextTurn;
+            const { turn, runId } = yield* nextTurn(created);
             if (ordinal > 0) {
               yield* invoke("scripted.text", {
                 turn,
@@ -1525,7 +1528,7 @@ describe("the threads extension", () => {
           const first = yield* listPage();
           const thread = yield* watchThread(oldest);
           yield* send(oldest, "Move to the top");
-          const turn = yield* nextTurn;
+          const turn = yield* nextTurn(oldest);
           yield* complete(turn.turn);
           yield* thread.waitFor(runEnded(turn.runId, "completed"));
           const second = yield* listPage(first.nextCursor ?? undefined);
@@ -1581,7 +1584,7 @@ describe("the threads extension", () => {
           Effect.gen(function* () {
             const threadId = yield* createThreadIn(accessMode, title);
             yield* send(threadId, "Look around");
-            return { threadId, ...(yield* nextTurn) };
+            return { threadId, ...(yield* nextTurn(threadId)) };
           }),
         );
       const own = await turnOf("auto-accept-edits", "Own thread");
@@ -1632,7 +1635,7 @@ describe("the threads extension", () => {
       const next = await run(
         Effect.gen(function* () {
           yield* complete(own.turn);
-          return yield* nextTurn;
+          return yield* nextTurn(own.threadId);
         }),
       );
       const interrupted = JSON.parse((await agent.call("threads_interrupt", {})).text) as {
@@ -1759,7 +1762,7 @@ describe("the threads extension", () => {
         Effect.gen(function* () {
           const threadId = yield* createThreadIn("auto-accept-edits", "Shell thread");
           yield* send(threadId, "Run un");
-          return { threadId, ...(yield* nextTurn) };
+          return { threadId, ...(yield* nextTurn(threadId)) };
         }),
       );
       const credential = own.environment.UNBLOCK_THREAD_CREDENTIAL ?? "";
@@ -1867,7 +1870,7 @@ describe("the threads extension", () => {
           const threadId = yield* createThread;
           const thread = yield* watchThread(threadId);
           yield* send(threadId, "List the files");
-          const { runId } = yield* nextTurn;
+          const { runId } = yield* nextTurn(threadId);
 
           NodeFS.rmSync(NodePath.join(extensions(), "scripted"), { recursive: true });
           yield* until((all) => !all.has("scripted"));
@@ -1881,7 +1884,7 @@ describe("the threads extension", () => {
           copyScripted();
           yield* bothActive;
           yield* send(threadId, "Back again?");
-          const again = yield* nextTurn;
+          const again = yield* nextTurn(threadId);
           yield* complete(again.turn);
           yield* thread.waitFor(runEnded(again.runId, "completed"));
           return {
@@ -1912,7 +1915,7 @@ describe("the threads extension", () => {
         Effect.gen(function* () {
           const threadId = yield* createThreadIn("auto");
           yield* send(threadId, "Look around");
-          const turn = yield* nextTurn;
+          const turn = yield* nextTurn(threadId);
           yield* complete(turn.turn);
           return turn.accessMode;
         }),
@@ -1932,7 +1935,7 @@ describe("the threads extension", () => {
           const idle = yield* createThread;
           const thread = yield* watchThread(running);
           yield* send(running, "List the files");
-          const { turn, runId } = yield* nextTurn;
+          const { turn, runId } = yield* nextTurn(running);
 
           yield* invoke("scripted.offer-again", { unavailable: "It is being rebuilt." });
           const refused = yield* Effect.flip(send(idle, "Hello"));
@@ -1941,7 +1944,7 @@ describe("the threads extension", () => {
 
           yield* invoke("scripted.offer-again", {});
           yield* send(idle, "Hello again");
-          const again = yield* nextTurn;
+          const again = yield* nextTurn(idle);
           yield* complete(again.turn);
           return {
             refused: refused._tag === "CommandFailed" ? refused.reason : refused._tag,
@@ -1976,7 +1979,7 @@ describe("the threads extension", () => {
           NodeFS.rmSync(twin);
           yield* until((all) => !all.has("scripted-twin"));
           yield* send(threadId, "Still you?");
-          const turn = yield* nextTurn;
+          const turn = yield* nextTurn(threadId);
           yield* complete(turn.turn);
           return {
             listed: listed
@@ -2302,7 +2305,7 @@ const turnWriting = (
 ) =>
   Effect.gen(function* () {
     yield* send(threadId, `Turn ${ordinal}`);
-    const turn = yield* nextTurn;
+    const turn = yield* nextTurn(threadId);
     for (const [path, content] of Object.entries(files)) {
       yield* invoke("scripted.write", { turn: turn.turn, path, content });
     }
@@ -2378,7 +2381,8 @@ const titleSettled = (threadId: string) => (item: Item) =>
 const holdTitles = (held: boolean) => invoke("scripted.hold-titles", { held });
 const answerTitle = (answer: { readonly title?: string; readonly failure?: string }) =>
   invoke<{ prompt: string }>("scripted.answer-title", answer);
-const endTurn = Effect.flatMap(nextTurn, ({ turn }) => complete(turn));
+const endTurn = (threadId: string) =>
+  Effect.flatMap(nextTurn(threadId), ({ turn }) => complete(turn));
 
 const turnWith = (text: string, outputSchema?: object) =>
   run(
@@ -2389,7 +2393,7 @@ const turnWith = (text: string, outputSchema?: object) =>
         text,
         ...(outputSchema === undefined ? {} : { outputSchema }),
       });
-      return { threadId, ...(yield* nextTurn) };
+      return { threadId, ...(yield* nextTurn(threadId)) };
     }),
   );
 
@@ -2572,7 +2576,7 @@ describe("a thread that is a step of another extension's run", () => {
             ),
           );
           yield* send(threadId, "Review the change");
-          const turn = yield* nextTurn;
+          const turn = yield* nextTurn(threadId);
           if (turn.mcp === undefined) throw new Error("No MCP session.");
           const agent = yield* Effect.promise(() =>
             connect(turn.mcp?.url ?? "", turn.mcp?.authorization ?? ""),
@@ -2680,7 +2684,7 @@ describe("a thread's title", () => {
           const { prompt } = yield* answerTitle({ title: "README cleanup" });
           yield* shell.waitFor(titled(threadId, "README cleanup"));
           yield* sidebar.waitFor(rowTitled(threadId, "README cleanup"));
-          yield* endTurn;
+          yield* endTurn(threadId);
           const page = yield* invoke<{
             threads: ReadonlyArray<{ threadId: string; title: string }>;
           }>("threads.list", { limit: 100 });
@@ -2710,7 +2714,7 @@ describe("a thread's title", () => {
           yield* shell.waitFor(titled(unwritten, "Count the TODOs"));
           yield* answerTitle({ failure: "usage limit reached" });
           const { item: seed } = yield* shell.waitFor(titleSettled(unwritten));
-          yield* endTurn;
+          yield* endTurn(unwritten);
 
           const threadId = yield* createThread;
           yield* send(threadId, "Rename the config loader");
@@ -2730,7 +2734,7 @@ describe("a thread's title", () => {
           yield* answerTitle({ title: "Config loader rename" });
           yield* shell.waitFor(titled(threadId, "Config loader rename"));
           const neither = yield* refusalOf(invoke("threads.rename", { threadId }));
-          yield* endTurn;
+          yield* endTurn(threadId);
           return { seed: seed.thread?.title, kept: kept.thread?.title, neither };
         }).pipe(Effect.ensuring(Effect.ignore(holdTitles(false)))),
       );
@@ -2754,7 +2758,7 @@ describe("a thread's title", () => {
           const threadId = yield* createThread;
           yield* send(threadId, "Say hi");
           yield* shell.waitFor(titled(threadId, "Fake Claude title"));
-          yield* endTurn;
+          yield* endTurn(threadId);
           return "Fake Claude title";
         }).pipe(Effect.ensuring(Effect.ignore(invoke("scripted.offer-again", {})))),
       );
@@ -2972,13 +2976,13 @@ describe("a thread in a Git repository", () => {
           const resumed = yield* watchThread(streamedId, before);
           yield* send(streamedId, "Still there?");
           const firstAfter = yield* resumed.next;
-          yield* complete((yield* nextTurn).turn);
+          yield* complete((yield* nextTurn(streamedId)).turn);
 
           const detail = yield* invoke<{
             projection: { thread: { worktreePath: string | null; branch: string | null } };
           }>("threads.get", { threadId: created.threadId });
           yield* send(created.threadId, "Still there?");
-          const turn = yield* nextTurn;
+          const turn = yield* nextTurn(created.threadId);
           const recreated = {
             cwd: turn.cwd === worktree,
             exists: NodeFS.existsSync(NodePath.join(worktree, "README.md")),
@@ -3079,7 +3083,7 @@ describe("a thread in a Git repository", () => {
           const worktree = created.worktreePath ?? "";
           const thread = yield* watchThread(created.threadId);
           yield* send(created.threadId, "Turn 1");
-          const first = yield* nextTurn;
+          const first = yield* nextTurn(created.threadId);
           yield* invoke("scripted.write", { turn: first.turn, path: "local.txt", content: "in\n" });
           NodeFS.writeFileSync(NodePath.join(worktree, "root.txt"), "outside the package\n");
           yield* complete(first.turn);
@@ -3097,7 +3101,7 @@ describe("a thread in a Git repository", () => {
           });
           NodeFS.rmSync(worktree, { recursive: true, force: true });
           yield* send(created.threadId, "Turn 2");
-          const second = yield* nextTurn;
+          const second = yield* nextTurn(created.threadId);
           yield* complete(second.turn);
           return {
             created,
@@ -3215,7 +3219,7 @@ describe("a thread in a Git repository", () => {
           const thread = yield* watchThread(created.threadId);
           yield* turnWriting(thread, created.threadId, 1, { "notes.txt": "one\n" });
           yield* send(created.threadId, "Turn 2");
-          const turn = yield* nextTurn;
+          const turn = yield* nextTurn(created.threadId);
           yield* invoke("scripted.write", { turn: turn.turn, path: "notes.txt", content: "two\n" });
           const rollback = yield* refusalOf(
             invoke("threads.rollback", { threadId: created.threadId, turn: 1 }),
@@ -3458,7 +3462,7 @@ describe("a thread in a Git repository", () => {
           const threadId = yield* createThread;
           const thread = yield* watchThread(threadId);
           yield* send(threadId, "Work");
-          const turn = yield* nextTurn;
+          const turn = yield* nextTurn(threadId);
           const whileRunning = yield* refusalOf(invoke("threads.settle", { threadId }));
           yield* complete(turn.turn);
           yield* thread.waitFor(runEnded(turn.runId, "completed"));
@@ -3502,7 +3506,7 @@ describe("a thread in a Git repository", () => {
           const threadId = yield* createThread;
           const thread = yield* watchThread(threadId);
           yield* send(threadId, "Work");
-          const turn = yield* nextTurn;
+          const turn = yield* nextTurn(threadId);
           yield* complete(turn.turn);
           yield* thread.waitFor(runEnded(turn.runId, "completed"));
           const shell = yield* follow("threads.shell", {});
@@ -3707,7 +3711,7 @@ describe("a thread in a Git repository", () => {
                 );
 
               yield* send(threadId, "Tidy the sidebar");
-              const turn = yield* nextTurn;
+              const turn = yield* nextTurn(threadId);
               const working = yield* rowWhere((row) => row.working);
               const { requestId } = yield* invoke<{ requestId: string }>("scripted.approval", {
                 turn: turn.turn,
@@ -3915,7 +3919,7 @@ describe("a thread in a Git repository", () => {
           const thread = yield* watchThread(created.threadId);
           yield* turnWriting(thread, created.threadId, 1, { "notes.txt": "one\n" });
           yield* send(created.threadId, "Turn 2");
-          const turn = yield* nextTurn;
+          const turn = yield* nextTurn(created.threadId);
           yield* invoke("scripted.write", { turn: turn.turn, path: "notes.txt", content: "two\n" });
           const deleted = yield* deleteThread(created.threadId, true);
           const stopped = yield* thread.waitFor(runSettled(turn.runId));
@@ -4014,7 +4018,7 @@ describe("a thread in a Git repository", () => {
         Effect.gen(function* () {
           const threadId = yield* createThread;
           yield* send(threadId, "Tidy up");
-          return { threadId, ...(yield* nextTurn) };
+          return { threadId, ...(yield* nextTurn(threadId)) };
         }),
       );
       if (own.mcp === undefined) throw new Error("No MCP session.");

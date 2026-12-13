@@ -21,6 +21,7 @@ import { socketPaths } from "../src/paths.ts";
 import "./fake-claude.ts";
 import "./fake-codex.ts";
 import "./fake-tailscale.ts";
+import { runOptions } from "./test-signal.ts";
 
 const REPO = NodeURL.fileURLToPath(new URL("../../../", import.meta.url));
 const MAIN = NodePath.join(REPO, "apps/cli/src/main.ts");
@@ -90,7 +91,7 @@ const startKernel = async (name: string, fixture = "git-folders") => {
       Effect.scoped,
     );
   const run = <A, E>(effect: Effect.Effect<A, E, KernelClient.KernelClient | Scope.Scope>) =>
-    Effect.runPromise(connected(effect));
+    Effect.runPromise(connected(effect), runOptions());
   /** Runs `effect` on a connection of its own, which interrupting the fiber closes. */
   const fork = <A, E>(effect: Effect.Effect<A, E, KernelClient.KernelClient | Scope.Scope>) =>
     Effect.runFork(connected(effect));
@@ -816,7 +817,9 @@ describe("git in threads' folders", () => {
           threadId: inFolder.threadId,
           text: "Index the home folder",
         });
-        const turn = (yield* invoke("scripted.next-turn", {})) as { readonly turn: number };
+        const turn = (yield* invoke("scripted.next-turn", { threadId: inFolder.threadId })) as {
+          readonly turn: number;
+        };
         const busy = yield* refusal("git.switch", { folder: work, name: "index" });
         const inWorktree = (yield* invoke("git.switch", {
           folder: worktree,

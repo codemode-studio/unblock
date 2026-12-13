@@ -25,6 +25,7 @@ import { dial } from "./channel-client.ts";
 import "./fake-claude.ts";
 import "./fake-codex.ts";
 import { tailnetOf } from "./fake-tailscale.ts";
+import { steadyPort } from "./steady-port.ts";
 
 const REPO = NodeURL.fileURLToPath(new URL("../../../", import.meta.url));
 const MAIN = NodePath.join(REPO, "apps/cli/src/main.ts");
@@ -452,22 +453,27 @@ describe("the tailscale route", () => {
     const a = await startKernel("a");
     tailnet(a.home, { "status.json": status() });
     const override = NodePath.join(a.home, "spaces", "default", "extensions", "tailscale");
-    const readyUrl = Effect.map(
-      routeWhen((route) => route._tag === "Ready"),
-      (route) => (route._tag === "Ready" ? (route.addresses.at(-1)?.url ?? "") : ""),
+    const listensOn = Effect.map(
+      routeWhen(
+        (route) =>
+          route._tag === "Ready" || (route._tag === "Unavailable" && route.reason === "port-taken"),
+      ),
+      (route) => (route._tag === "Ready" ? portOf(route.addresses.at(-1)?.url ?? "") : route),
     );
+
+    const port = await steadyPort(21_000);
 
     const result = await a.run(
       Effect.gen(function* () {
-        yield* expose(0);
-        const first = yield* readyUrl;
-        const whileOn = yield* Effect.promise(() => accepts(portOf(first)));
-        yield* expose(0, false);
+        yield* expose(port);
+        const first = yield* listensOn;
+        const whileOn = yield* Effect.promise(() => accepts(port));
+        yield* expose(port, false);
         yield* routeWhen((route) => route._tag === "Off");
-        const turnedOff = yield* Effect.promise(() => accepts(portOf(first)));
+        const turnedOff = yield* Effect.promise(() => accepts(port));
 
-        yield* expose(0);
-        const second = yield* readyUrl;
+        yield* expose(port);
+        const second = yield* listensOn;
         NodeFS.mkdirSync(NodePath.join(override, "src"), { recursive: true });
         NodeFS.writeFileSync(
           NodePath.join(override, "src", "index.ts"),
@@ -484,25 +490,31 @@ describe("the tailscale route", () => {
           Stream.filter((all) => tailscaleOf(all) === undefined),
           Stream.runHead,
         );
-        const removed = yield* Effect.promise(() => accepts(portOf(second)));
+        const removed = yield* Effect.promise(() => accepts(port));
 
         NodeFS.rmSync(override, { recursive: true });
         yield* until((all) => all.get("tailscale")?.source === "builtin");
-        const third = yield* readyUrl;
-        return { whileOn, turnedOff, routes: Option.getOrThrow(routes), removed, third };
+        const third = yield* listensOn;
+        const routesGone = Option.getOrThrow(routes);
+        return { first, whileOn, turnedOff, second, routes: routesGone, removed, third };
       }),
     );
-    const third = portOf(result.third);
-    const reachable = await accepts(third);
+    const reachable = await accepts(port);
     a.process.kill();
     await new Promise((resolve) => a.process.once("exit", resolve));
 
-    expect({ ...result, third: undefined, reachable, stopped: await accepts(third) }).toEqual({
+    expect({
+      ...result,
+      reachable,
+      stopped: await accepts(port),
+    }).toEqual({
+      first: port,
       whileOn: true,
       turnedOff: false,
+      second: port,
       routes: [],
       removed: false,
-      third: undefined,
+      third: port,
       reachable: true,
       stopped: false,
     });
