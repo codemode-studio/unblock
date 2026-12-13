@@ -158,7 +158,10 @@ Rules:
   and edit. Only the built-in and space sources are implemented.
 - A file change reloads that extension only, in both halves. If the new
   version fails to load, the last good version stays active and the error is
-  shown.
+  shown. A watcher's event only makes the host look: it reloads when the
+  extension's own files (outside `node_modules` and dot-folders) differ in
+  path, size, time or inode from what it last loaded, since macOS reports
+  writes made shortly before a watcher started.
 - One load queue for the whole host, so two loads never interleave.
 - The user's extension folder, and each space's, is a Git repository. Edits
   are live as soon as they are saved; they become a change when they are

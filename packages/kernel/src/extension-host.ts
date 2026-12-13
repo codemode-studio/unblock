@@ -26,6 +26,7 @@ import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Latch from "effect/Latch";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as PubSub from "effect/PubSub";
@@ -91,8 +92,10 @@ const WATCH_RETRY_LIMIT = 5_000;
 const isExtensionId = Schema.is(ExtensionId);
 const decodeManifest = Schema.decodeUnknownEffect(Schema.fromJsonString(ExtensionManifest));
 
+const isIgnored = (name: string) => name === "node_modules" || name.startsWith(".");
+
 const extensionChangedBy = ([id, ...inside]: ReadonlyArray<string>) =>
-  inside.some((part) => part === "node_modules" || part.startsWith(".")) ? undefined : id;
+  inside.some(isIgnored) ? undefined : id;
 
 const deactivate = (active: Active | undefined) =>
   active === undefined ? Effect.void : Scope.close(active.scope, Exit.void);
@@ -131,6 +134,7 @@ const make = Effect.gen(function* () {
   const hostScope = yield* Effect.scope;
 
   const loaded = new Map<ExtensionId, Loaded>();
+  const filesAtLoad = new Map<ExtensionId, string>();
   let loads = 0;
   const changes = yield* PubSub.unbounded<ExtensionEvent>();
   const oneAtATime = yield* Semaphore.make(1);
@@ -149,6 +153,32 @@ const make = Effect.gen(function* () {
     }
     return undefined;
   });
+
+  /** Each of an extension's own files with its size, time and inode, as one string. */
+  const filesOf = (root: string) => {
+    const walk = (directory: string): Effect.Effect<ReadonlyArray<string>> =>
+      fs.readDirectoryEntries(directory).pipe(
+        Effect.catch(() => Effect.succeed([])),
+        Effect.flatMap((entries) =>
+          Effect.forEach(
+            entries.filter((entry) => !isIgnored(entry.name)),
+            (entry) => {
+              const file = path.join(directory, entry.name);
+              if (entry.type === "Directory") return walk(file);
+              return fs.stat(file).pipe(
+                Effect.map(({ size, mtime, ino }) => [
+                  `${path.relative(root, file)} ${size} ${Option.getOrUndefined(mtime)?.getTime()} ${Option.getOrUndefined(ino)}`,
+                ]),
+                Effect.catch(() => Effect.succeed([])),
+              );
+            },
+            { concurrency: 8 },
+          ),
+        ),
+        Effect.map((lists) => lists.flat()),
+      );
+    return Effect.map(walk(root), (files) => `${root}\n${files.toSorted().join("\n")}`);
+  };
 
   const entryOf = (root: string, manifest: ExtensionManifest) =>
     path.resolve(root, manifest.entry ?? "src/index.ts");
@@ -265,10 +295,15 @@ const make = Effect.gen(function* () {
       if (current === undefined) return;
       yield* deactivate(current.active);
       loaded.delete(id);
+      filesAtLoad.delete(id);
       yield* Effect.logDebug("Extension removed").pipe(Effect.annotateLogs({ extension: id }));
       yield* PubSub.publish(changes, { _tag: "Removed", id });
       return;
     }
+
+    const files = yield* filesOf(location.root);
+    if (current !== undefined && filesAtLoad.get(id) === files) return;
+    filesAtLoad.set(id, files);
 
     const previous = current?.active;
     const place = { id, source: location.source, path: location.root };

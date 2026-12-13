@@ -25,6 +25,7 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
 import * as RpcClient from "effect/rpc/RpcClient";
 import * as RpcServer from "effect/rpc/RpcServer";
 import * as Schema from "effect/Schema";
@@ -239,6 +240,38 @@ const loader = Layer.succeed(ExtensionLoader.ExtensionLoader, {
 let breakWatchers = Deferred.makeUnsafe<void>();
 
 /**
+ * The paths a watcher on a directory reports as soon as it starts, as macOS's
+ * watcher reports writes made shortly before it started.
+ */
+let replayed = new Map<string, ReadonlyArray<string>>();
+
+const reporters = new Set<(directory: string, path: string) => void>();
+
+/**
+ * Reports a change to the watchers on `directory`, since macOS's watcher can
+ * lose one made while another watcher in the process starts or stops.
+ */
+const changed = (directory: string, id: string) => {
+  for (const report of reporters) report(directory, id);
+};
+
+const extraEvents = (directory: string) =>
+  Stream.merge(
+    Stream.fromIterable(
+      (replayed.get(directory) ?? []).map((path) => ({ _tag: "Update" as const, path })),
+    ),
+    Stream.callback<FileSystem.WatchEvent>((queue) => {
+      const report = (changedIn: string, path: string) => {
+        if (changedIn === directory) Queue.offerUnsafe(queue, { _tag: "Update", path });
+      };
+      return Effect.acquireRelease(
+        Effect.sync(() => reporters.add(report)),
+        () => Effect.sync(() => reporters.delete(report)),
+      );
+    }),
+  );
+
+/**
  * Completed the next time the settings file is checked or the store returns a
  * row. Settings and the store take a stream's snapshot that way while holding
  * their write lock, so a write made once this completes lands after it.
@@ -273,12 +306,13 @@ const fileSystem = Layer.effect(
           fs.exists(path),
         ),
       watch: (path, options) => {
-        if (broken.has(path)) return fs.watch(path, options);
+        const events = Stream.merge(fs.watch(path, options), extraEvents(path));
+        if (broken.has(path)) return events;
         broken.add(path);
         const failure = Stream.unwrap(
           Effect.as(Deferred.await(breakWatchers), fs.watch(`${path}/gone`)),
         );
-        return Stream.merge(fs.watch(path, options), failure, { haltStrategy: "either" });
+        return Stream.merge(events, failure, { haltStrategy: "either" });
       },
     };
   }),
@@ -435,6 +469,7 @@ const setup = () => {
   home = NodeFS.mkdtempSync(NodePath.join(SCRATCH, "host-"));
   NodeFS.mkdirSync(builtin());
   breakWatchers = Deferred.makeUnsafe<void>();
+  replayed = new Map();
   seenHost = undefined;
   holding = undefined;
 };
@@ -484,6 +519,7 @@ describe("ExtensionHost", () => {
       Effect.gen(function* () {
         const replaced = yield* say("notes");
         NodeFS.rmSync(NodePath.join(space(), "notes"), { recursive: true });
+        changed(space(), "notes");
         yield* until((extensions) => extensions.get("notes")?.source === "builtin");
         return { replaced, restored: yield* say("notes") };
       }),
@@ -502,16 +538,19 @@ describe("ExtensionHost", () => {
         const status = Effect.map(host.list, (all) => all.find((entry) => entry.id === "notes"));
 
         write(space(), "notes", "broken");
+        changed(space(), "notes");
         yield* until((extensions) => extensions.get("notes")?.error === "Could not load it.");
         const afterBroken = { answer: yield* say("notes"), state: (yield* status)?.state };
 
         write(space(), "notes", "refuses");
+        changed(space(), "notes");
         yield* until(
           (extensions) => extensions.get("notes")?.error?.startsWith("Activation failed") === true,
         );
         const afterRefusal = { answer: yield* say("notes"), state: (yield* status)?.state };
 
         write(space(), "notes", "v2");
+        changed(space(), "notes");
         yield* until((extensions) => extensions.get("notes")?.error === undefined);
         const afterFix = { answer: yield* say("notes"), error: (yield* status)?.error };
 
@@ -547,7 +586,7 @@ describe("ExtensionHost", () => {
     expect(result).toEqual({ notes: "after", added: "new" });
   });
 
-  it("reloads an extension for its own files, not for node_modules or dot-folders in it", async () => {
+  it("reloads an extension for its own files, not for node_modules, dot-folders or files it already loaded", async () => {
     setup();
     write(space(), "notes", "v1");
     write(space(), "other", "v1");
@@ -555,6 +594,7 @@ describe("ExtensionHost", () => {
     const dotFolder = NodePath.join(space(), "notes", ".cache");
     NodeFS.mkdirSync(cache, { recursive: true });
     NodeFS.mkdirSync(dotFolder);
+    replayed.set(space(), ["space", "notes", "notes/extension.json", "notes/behavior"]);
 
     const result = await run(
       Effect.gen(function* () {
@@ -562,9 +602,11 @@ describe("ExtensionHost", () => {
         NodeFS.writeFileSync(NodePath.join(cache, "results.json"), "{}");
         NodeFS.writeFileSync(NodePath.join(dotFolder, "entry"), "cached");
         write(space(), "other", "v2");
+        changed(space(), "other");
         yield* until((extensions) => extensions.get("other")?.generation === 2);
         const afterTools = (yield* host.list).find((status) => status.id === "notes")?.generation;
         write(space(), "notes", "v2");
+        changed(space(), "notes");
         yield* until((extensions) => extensions.get("notes")?.generation === 2);
         return { afterTools, afterSource: yield* say("notes") };
       }),
