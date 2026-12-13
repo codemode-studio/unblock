@@ -1004,9 +1004,12 @@ runs there. The built-in `mcp-servers` extension keeps them and runs them.
   What it costs: an agent sees the user's tools through those two tools, not
   as its own, so its harness's per-tool permission rules do not apply to
   them; the kernel's do.
-- **What a server is.** A program started over stdio: `command`, `args` and
-  `env`, each variable a plain `value` or a `secret`. At most 50, named as
-  upstream names them (lowercase, digits, `-`, `_`, up to 48). They live in
+- **What a server is.** A program started over stdio (`command`, `args` and
+  `env`, each variable a plain `value` or a `secret`), or an HTTP server
+  (`url` and `headers`, each header a plain string or a `secret`), never
+  both: `mcp-servers.set` refuses a server that names both or neither. At
+  most 50, named as upstream names them (lowercase, digits, `-`, `_`, up to
+  48). They live in
   the extension's own store, not in a setting, because `settings.set` is open
   to anything at full access, an agent included, and a setting cannot hold a
   secret per variable.
@@ -1060,14 +1063,50 @@ runs there. The built-in `mcp-servers` extension keeps them and runs them.
   minutes without a call, when its thread is deleted, at unload and at
   `un stop`; a kernel killed with SIGKILL closes its input, which ends a
   server that follows the protocol, and leaves behind one that ignores that.
-  At most 16 run at once, a new one stopping the least recently used idle
-  one, and refused while every one is busy. A program that cannot start is
-  reported as such. Kernel startup only subscribes to thread deletions.
+  A program that cannot start is reported as such. Kernel startup only
+  subscribes to thread deletions.
+- **An HTTP server gets one session per thread, and only what a person
+  named.** Effect's `McpClient` speaks streamable HTTP: each message is a
+  POST whose answer is JSON or an SSE stream read up to its response, a
+  session id the server assigns is sent back, and closing sends the session's
+  `DELETE`, which Effect bounds at five seconds. It opens no GET stream
+  for messages the server starts, resumes no stream, and has no fallback to
+  the older HTTP+SSE transport. It runs on `fetch` through Effect's
+  `FetchHttpClient`, loaded with the transport (`src/http.ts`) only for the
+  first HTTP session. A session opens when the thread's agent first lists or
+  calls, and closes as a process stops. The URL is `https://`, or `http://`
+  only to `127.0.0.1`, `[::1]` or `localhost`, refused at `set` otherwise,
+  since a header's secret would cross the network in clear text; it holds no
+  user or password. A redirect is never followed, to the same origin or
+  another, for every request the transport makes: the client sends with
+  `redirect: "manual"` and fails a 3xx, and the call says the server
+  redirected and to which origin, so a header goes only where the person
+  named. Nothing about the thread leaves the machine: no thread id, folder
+  or project in a header, the URL or the client's info, and no trace header
+  (propagation is off). A 401 or 403 is reported as the server refusing the
+  headers it was sent, with `mcp-servers.set` as the fix.
+- **At most 16 at once, processes and sessions together**, a new one
+  stopping the least recently used idle one, and refused while every one is
+  busy. A session costs the kernel little, but the cap bounds what the kernel
+  keeps open for threads and what servers keep for it, and an idle session
+  stopped for room costs one `initialize` to open again, so one cap and one
+  eviction order serve both.
 - **Bounded.** Each `tools` and `call` takes `timeoutSeconds` (60 by default,
-  300 at most) for the whole call, starting included: a listing asks four
-  servers at a time within that one limit and names each server that had not
-  answered by then, which is stopped. A message over 1 MB stops the server,
-  and one that exits mid-call is reported and started again on the next call.
+  300 at most) for the whole call, starting or connecting included, and the
+  caller has its answer at that limit: a listing asks four servers at a time
+  within that one limit and names each server that had not answered by then,
+  which is stopped. Each call and listing runs on a fiber in the runtime's own
+  set and the caller only joins it, so a call that runs out of time, or whose
+  caller leaves, is interrupted in the background, where its process is
+  stopped or its session ended too: Effect's client bounds the cancel it sends
+  and the session's `DELETE` at five seconds each, and the process is killed
+  two seconds after it is asked to stop. Unloading the extension or `un stop`
+  closes those sessions and then interrupts that set and waits for it, so a
+  server that never answers holds a stop only those seconds. A message over
+  1 MB stops the server or ends the session: an HTTP answer in JSON is read
+  only up to that bound, and an event stream is bounded per event, and as a
+  whole only by `timeoutSeconds`. A server that exits mid-call is reported and
+  started again on the next call.
   A result reaches the agent as text, images, audio and binary resources left
   out with a note, cut at 32,000 characters with `truncated`; a listing gives
   input schemas only when one server is named and fits 24,000 characters,
@@ -1075,15 +1114,27 @@ runs there. The built-in `mcp-servers` extension keeps them and runs them.
   to the agent as a tool's result.
 - **Secrets.** A secret variable is kept with `Secrets` as
   `<space>/secrets/mcp-servers/<server>.env.<VARIABLE>` (a variable's name is
-  at most 64 characters), never returned by a read and never logged (the
-  kernel logs no command's input). A server that echoes one in a result, a
-  tool's description or an error has each of its secret values replaced with
-  `[secret]` before the agent sees it, so it never reaches a thread's events.
-  Sending `{ "secret": "stored" }` keeps it, leaving the variable out removes
-  it, and removing the server removes them all.
-- **Not built.** HTTP servers (Effect's `McpClient` has the transport; it needs
-  an HTTP client for extensions and headers read from `Secrets`), OAuth
-  sign-in for remote servers (upstream's client sign-in and its gateway),
+  at most 64 characters), and a secret header as
+  `<server>.header.<header>` (a header's name is kept in lowercase, up to 64
+  letters, digits, `-` and `_`, never one the client sets itself or `fetch`
+  refuses, and its value only tab, visible ASCII and `\x80`-`\xff`, each
+  refused at `set` with the header's name), never returned by a read and never
+  logged (the kernel logs no command's input). The URL can be a secret too,
+  for one that carries a token: kept as `<server>.url`, checked by the same
+  rule as a plain one, and listed as `{ "secret": "stored", "origin" }`, its
+  scheme, host and port. A server that echoes one in a result, a tool's
+  description or an error has each of its secret values replaced with
+  `[secret]` before the agent sees it, and with them a secret header's part
+  after its first space (the token after `Bearer`) and a secret URL's path and
+  query, each when 8 characters or more, so it never reaches a thread's
+  events; an HTTP failure reaches the agent as its status or the transport's
+  own description, never the request. Sending `{ "secret": "stored" }` keeps
+  it, leaving the variable or header out or sending the URL plain removes it,
+  and removing the server removes them all.
+- **Not built.** OAuth sign-in for remote servers (upstream's client sign-in
+  and its gateway), the older HTTP+SSE transport, a GET stream for messages
+  an HTTP server starts and resuming a cut stream (Effect's transport has
+  neither),
   importing the servers agents' own config files name, prompts and resources,
   roots, telling a thread's agent in its instructions which servers it has,
   leaving `mcp-servers.tools` off the short list of a thread offered none
@@ -4574,10 +4625,12 @@ code".
   check names only cut short), and never tells the agent to act; the agent
   reads the words through `source-control_read`, as a tool's result.
 - **A user's MCP server acts with the user's power.** It is a program the
-  user chose, run as the user, so only a person at full access here adds,
-  changes or offers one, its secrets stay in the kernel and its process, and
-  no thread a link started or that arrived unadopted is offered one (see The
-  user's MCP servers).
+  user chose, run as the user, or an HTTP server reached with the headers
+  the user gave it, so only a person at full access here adds, changes or
+  offers one, its secrets stay in the kernel and its process or go only to
+  the URL the person named (never over plain HTTP off this machine, never
+  after a redirect), and no thread a link started or that arrived unadopted
+  is offered one (see The user's MCP servers).
 - **A workflow is code the user installed.** Its `call` runs at the
   definition's `accessMode`, whoever started the run, so it may reach
   commands an agent could not call directly and threads other than the

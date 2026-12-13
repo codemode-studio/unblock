@@ -44,6 +44,56 @@ const Transport = {
   args: Schema.Array(Schema.String.check(Schema.isMaxLength(4096))).check(Schema.isMaxLength(64)),
 };
 
+const Url = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(2048));
+
+const headerNameProblem = (name: string) =>
+  /^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(name)
+    ? UNSENDABLE_HEADERS.has(name.toLowerCase())
+      ? `${name} is a header an MCP server is not sent: the client sets it or fetch refuses it`
+      : undefined
+    : `a header's name is up to 64 letters, digits, - and _, starting with a letter, and ${name.slice(0, 64)} is not`;
+
+const headerValueProblem = (name: string, value: string) =>
+  /^[\t\x20-\x7e\x80-\xff]*$/.test(value)
+    ? undefined
+    : `${name}'s value holds a character a header cannot carry`;
+
+const UNSENDABLE_HEADERS = new Set([
+  "accept",
+  "content-type",
+  "content-length",
+  "host",
+  "connection",
+  "mcp-session-id",
+  "mcp-protocol-version",
+  "upgrade",
+  "transfer-encoding",
+  "keep-alive",
+  "te",
+  "expect",
+  "trailer",
+]);
+
+const HeaderValue = Schema.String.check(Schema.isMaxLength(8192));
+
+export const HeaderInput = Schema.Union([HeaderValue, Schema.Struct({ secret: HeaderValue })]);
+
+const Headers = Schema.Record(Schema.String, HeaderInput).check(
+  Schema.makeFilter((headers) => {
+    const entries = Object.entries(headers);
+    if (entries.length > 32) return "a server takes at most 32 headers";
+    if (new Set(entries.map(([name]) => name.toLowerCase())).size !== entries.length) {
+      return "each header is named once, whatever its case";
+    }
+    const problems = entries.map(
+      ([name, value]) =>
+        headerNameProblem(name) ??
+        headerValueProblem(name, typeof value === "string" ? value : value.secret),
+    );
+    return problems.find((problem) => problem !== undefined) ?? true;
+  }),
+);
+
 /** The tools a thread below the auto access mode may run, as the person chose them. */
 const ReadOnlyTools = Schema.Array(Schema.String.check(Schema.isMaxLength(128))).check(
   Schema.isMaxLength(500),
@@ -51,9 +101,11 @@ const ReadOnlyTools = Schema.Array(Schema.String.check(Schema.isMaxLength(128)))
 
 export const ServerInput = Schema.Struct({
   name: ServerName,
-  ...Transport,
+  command: Schema.optional(Transport.command),
   args: Schema.optional(Transport.args),
   env: Schema.optional(Variables(VariableInput)),
+  url: Schema.optional(Schema.Union([Url, Schema.Struct({ secret: Url })])),
+  headers: Schema.optional(Headers),
   readOnlyTools: Schema.optional(ReadOnlyTools),
   /** Offered to every thread unless a project or thread says otherwise. */
   enabled: Schema.optional(Schema.Boolean),
@@ -64,16 +116,33 @@ const StoredVariable = Schema.Union([
   Schema.Struct({ secret: Schema.Literal(STORED) }),
 ]);
 
+const StoredHeader = Schema.Union([
+  Schema.String,
+  Schema.Struct({ secret: Schema.Literal(STORED) }),
+]);
+
 export const Server = Schema.Struct({
   name: ServerName,
-  ...Transport,
+  command: Schema.optional(Transport.command),
+  args: Transport.args,
   env: Variables(StoredVariable),
+  url: Schema.optional(
+    Schema.Union([Url, Schema.Struct({ secret: Schema.Literal(STORED), origin: Schema.String })]),
+  ),
+  headers: Schema.optional(Schema.Record(Schema.String, StoredHeader)),
   readOnlyTools: ReadOnlyTools,
   enabled: Schema.Boolean,
   /** Each project's own switch, by project id. */
   projects: Schema.Record(Schema.String, Schema.Boolean),
 });
 export type Server = typeof Server.Type;
+
+export const kindOf = (server: Server) =>
+  server.url !== undefined
+    ? { kind: "http" as const, url: server.url }
+    : server.command !== undefined
+      ? { kind: "program" as const, command: server.command }
+      : undefined;
 
 export const ThreadSwitches = Schema.Struct({
   threadId: Schema.String,
@@ -89,8 +158,69 @@ export const fail = (reason: string) => new Command.Failure({ reason });
 export const scrub = (text: string, secrets: ReadonlyArray<string>) =>
   secrets.reduce((current, secret) => current.replaceAll(secret, "[secret]"), text);
 
+const SCRUBBED_PART_LEAST = 8;
+
+const credentialOf = (headerValue: string) => {
+  const space = headerValue.indexOf(" ");
+  const credential = space === -1 ? "" : headerValue.slice(space + 1);
+  return credential.length >= SCRUBBED_PART_LEAST ? [credential] : [];
+};
+
 /** The name a variable's secret is kept under. */
 const secretName = (server: string, variable: string) => `${server}.env.${variable}`;
+const headerSecretName = (server: string, header: string) => `${server}.header.${header}`;
+const urlSecretName = (server: string) => `${server}.url`;
+
+const droppedSecrets = (before: Server | undefined, after: Server) => [
+  ...Object.entries(before?.env ?? {})
+    .filter(([variable, value]) => "secret" in value && !("secret" in (after.env[variable] ?? {})))
+    .map(([variable]) => secretName(after.name, variable)),
+  ...Object.entries(before?.headers ?? {})
+    .filter(([header, value]) => {
+      const now = after.headers?.[header];
+      return typeof value !== "string" && (now === undefined || typeof now === "string");
+    })
+    .map(([header]) => headerSecretName(after.name, header)),
+  ...(typeof before?.url === "object" && typeof after.url !== "object"
+    ? [urlSecretName(after.name)]
+    : []),
+];
+
+const LOOPBACK = new Set(["127.0.0.1", "[::1]", "localhost"]);
+
+export const urlProblem = (url: string, secret = false) => {
+  const parsed = URL.parse(url);
+  if (parsed === null)
+    return secret ? "The secret url is not a URL." : `${url.slice(0, 200)} is not a URL.`;
+  if (parsed.username !== "" || parsed.password !== "") {
+    return "A server's URL holds no user or password: send them as a secret header.";
+  }
+  if (parsed.protocol === "https:") return undefined;
+  if (parsed.protocol === "http:") {
+    return LOOPBACK.has(parsed.hostname)
+      ? undefined
+      : `An http:// URL is taken only for this machine (127.0.0.1, [::1] or localhost): a header's secret would cross the network in clear text to ${parsed.host}. Use https://.`;
+  }
+  return `A server's URL starts with https://, not ${parsed.protocol}//.`;
+};
+
+const kindProblem = (input: typeof ServerInput.Type) => {
+  if (input.command !== undefined && input.url !== undefined) {
+    return "Send command for a program or url for an HTTP server, not both.";
+  }
+  if (input.command === undefined && input.url === undefined) {
+    return "Send command (with args and env) for a program, or url (with headers) for an HTTP server.";
+  }
+  if (input.url !== undefined && (input.args !== undefined || input.env !== undefined)) {
+    return "An HTTP server takes headers, not args or env.";
+  }
+  if (input.command !== undefined && input.headers !== undefined) {
+    return "A program takes env, not headers.";
+  }
+  if (input.url === undefined) return undefined;
+  if (typeof input.url === "string") return urlProblem(input.url);
+  return input.url.secret === STORED ? undefined : urlProblem(input.url.secret, true);
+};
 
 const storeFailed = (error: { readonly message: string }) => fail(error.message);
 const secretFailed = (error: Secrets.SecretsUnavailable) => fail(error.reason);
@@ -114,55 +244,122 @@ export const make = Effect.gen(function* () {
 
   const all = Effect.mapError(servers.query(), storeFailed);
 
+  const storeSecrets = Effect.fnUntraced(function* (
+    server: string,
+    given: Readonly<Record<string, string | { readonly secret: string }>>,
+    nameOf: (server: string, key: string) => string,
+    what: string,
+  ) {
+    const kept: Record<string, string | { readonly secret: typeof STORED }> = {};
+    const writes: Array<Effect.Effect<void, Command.Failure>> = [];
+    for (const [key, value] of Object.entries(given)) {
+      if (typeof value === "string") {
+        kept[key] = value;
+        continue;
+      }
+      const name = nameOf(server, key);
+      if (value.secret === STORED) {
+        const found = yield* Effect.mapError(secrets.get(name), secretFailed);
+        if (found === undefined) {
+          return yield* fail(
+            `${key} has no stored secret for ${server}. Send its value as { "secret": "…" }.`,
+          );
+        }
+      } else if (value.secret !== "") {
+        writes.push(Effect.mapError(secrets.set(name, value.secret), secretFailed));
+      } else {
+        return yield* fail(`${key}'s secret is empty. Leave the ${what} out to remove it.`);
+      }
+      kept[key] = { secret: STORED };
+    }
+    return { kept, writes };
+  });
+
+  const keptUrl = Effect.fnUntraced(function* (
+    input: typeof ServerInput.Type,
+    before: Server | undefined,
+  ): Effect.fn.Return<
+    {
+      readonly kept: Server["url"];
+      readonly writes: ReadonlyArray<Effect.Effect<void, Command.Failure>>;
+    },
+    Command.Failure
+  > {
+    const given = input.url;
+    if (given === undefined || typeof given === "string") return { kept: given, writes: [] };
+    if (given.secret !== STORED) {
+      return {
+        kept: { secret: STORED, origin: new URL(given.secret).origin },
+        writes: [
+          Effect.mapError(secrets.set(urlSecretName(input.name), given.secret), secretFailed),
+        ],
+      };
+    }
+    const found = yield* Effect.mapError(secrets.get(urlSecretName(input.name)), secretFailed);
+    if (typeof before?.url !== "object" || found === undefined) {
+      return yield* fail(
+        `${input.name} has no stored secret url. Send it as { "secret": "https://…" }.`,
+      );
+    }
+    return { kept: before.url, writes: [] };
+  });
+
   const save = (input: typeof ServerInput.Type) =>
     Effect.gen(function* () {
+      const problem = kindProblem(input);
+      if (problem !== undefined) return yield* fail(problem);
       const before = Option.getOrUndefined(
         yield* Effect.mapError(servers.get(input.name), storeFailed),
       );
       if (before === undefined && (yield* all).length >= MAX_SERVERS) {
         return yield* fail(`There are ${MAX_SERVERS} MCP servers already. Remove one first.`);
       }
-      const env: Record<string, typeof StoredVariable.Type> = {};
-      const writes: Array<Effect.Effect<void, Command.Failure>> = [];
-      for (const [variable, given] of Object.entries(input.env ?? {})) {
-        if ("value" in given) {
-          env[variable] = { value: given.value };
-          continue;
-        }
-        const name = secretName(input.name, variable);
-        if (given.secret === STORED) {
-          const kept = yield* Effect.mapError(secrets.get(name), secretFailed);
-          if (kept === undefined) {
-            return yield* fail(
-              `${variable} has no stored secret for ${input.name}. Send its value as { "secret": "…" }.`,
-            );
-          }
-        } else if (given.secret !== "") {
-          writes.push(Effect.mapError(secrets.set(name, given.secret), secretFailed));
-        } else {
-          return yield* fail(`${variable}'s secret is empty. Leave the variable out to remove it.`);
-        }
-        env[variable] = { secret: STORED };
-      }
-      const dropped = Object.keys(before?.env ?? {}).filter(
-        (variable) => !("secret" in (env[variable] ?? {})),
+      const variables = yield* storeSecrets(
+        input.name,
+        Object.fromEntries(
+          Object.entries(input.env ?? {}).map(([variable, given]) => [
+            variable,
+            "value" in given ? given.value : given,
+          ]),
+        ),
+        secretName,
+        "variable",
       );
-      yield* Effect.all(writes, { discard: true });
-      yield* Effect.forEach(
-        dropped,
-        (variable) =>
-          Effect.mapError(secrets.remove(secretName(input.name, variable)), secretFailed),
-        { discard: true },
+      const headers = yield* storeSecrets(
+        input.name,
+        Object.fromEntries(
+          Object.entries(input.headers ?? {}).map(([header, value]) => [
+            header.toLowerCase(),
+            value,
+          ]),
+        ),
+        headerSecretName,
+        "header",
+      );
+      const url = yield* keptUrl(input, before);
+      const env = Object.fromEntries(
+        Object.entries(variables.kept).map(([variable, value]) => [
+          variable,
+          typeof value === "string" ? { value } : value,
+        ]),
       );
       const server: Server = {
         name: input.name,
-        command: input.command,
-        args: input.args ?? [],
-        env,
+        ...(input.url === undefined
+          ? { command: input.command, args: input.args ?? [], env }
+          : { url: url.kept, args: [], env: {}, headers: headers.kept }),
         readOnlyTools: input.readOnlyTools ?? [],
         enabled: input.enabled ?? before?.enabled ?? false,
         projects: before?.projects ?? {},
       };
+      yield* Effect.all([...variables.writes, ...headers.writes, ...url.writes], {
+        discard: true,
+      });
+      yield* Effect.forEach(
+        droppedSecrets(before, server),
+        (name) => Effect.mapError(secrets.remove(name), secretFailed),
+        { discard: true },
+      );
       yield* Effect.mapError(servers.put(server), storeFailed);
       return server;
     });
@@ -171,8 +368,8 @@ export const make = Effect.gen(function* () {
     Effect.gen(function* () {
       const server = yield* get(name);
       yield* Effect.forEach(
-        Object.keys(server.env).filter((variable) => "secret" in server.env[variable]!),
-        (variable) => Effect.mapError(secrets.remove(secretName(name, variable)), secretFailed),
+        droppedSecrets(server, { ...server, env: {}, headers: {}, url: undefined }),
+        (secret) => Effect.mapError(secrets.remove(secret), secretFailed),
         { discard: true },
       );
       yield* Effect.mapError(servers.delete(name), storeFailed);
@@ -267,6 +464,17 @@ export const make = Effect.gen(function* () {
 
   const forgetThread = (threadId: string) => Effect.mapError(threads.delete(threadId), storeFailed);
 
+  const revealSecret = (server: string, name: string, what: string) =>
+    Effect.flatMap(Effect.mapError(secrets.get(name), secretFailed), (secret) =>
+      secret === undefined
+        ? Effect.fail(
+            fail(
+              `${server}'s secret ${what} is missing. A person can set it again with mcp-servers.set.`,
+            ),
+          )
+        : Effect.succeed(secret),
+    );
+
   /** The server's variables with their secrets in place, for its process only, and those secrets. */
   const environment = (server: Server) =>
     Effect.gen(function* () {
@@ -277,20 +485,54 @@ export const make = Effect.gen(function* () {
           env[variable] = stored.value;
           continue;
         }
-        const secret = yield* Effect.mapError(
-          secrets.get(secretName(server.name, variable)),
-          secretFailed,
+        const secret = yield* revealSecret(
+          server.name,
+          secretName(server.name, variable),
+          variable,
         );
-        if (secret === undefined) {
-          return yield* fail(
-            `${server.name}'s secret ${variable} is missing. A person can set it again with mcp-servers.set.`,
-          );
-        }
         env[variable] = secret;
         secretValues.push(secret);
       }
       return { env, secrets: secretValues };
     });
+
+  const headersToSend = (server: Server) =>
+    Effect.gen(function* () {
+      const sent: Record<string, string> = {};
+      const secretValues: Array<string> = [];
+      for (const [header, stored] of Object.entries(server.headers ?? {})) {
+        if (typeof stored === "string") {
+          sent[header] = stored;
+          continue;
+        }
+        const secret = yield* revealSecret(
+          server.name,
+          headerSecretName(server.name, header),
+          header,
+        );
+        sent[header] = secret;
+        secretValues.push(secret, ...credentialOf(secret));
+      }
+      return { headers: sent, secrets: secretValues };
+    });
+
+  const address = (server: Server, url: NonNullable<Server["url"]>) =>
+    typeof url === "string"
+      ? Effect.succeed({ url, secrets: [] })
+      : Effect.map(revealSecret(server.name, urlSecretName(server.name), "url"), (secret) => {
+          const parsed = new URL(secret);
+          const pathAndQuery = `${parsed.pathname}${parsed.search}`;
+          return {
+            url: secret,
+            secrets: [
+              ...new Set([
+                secret,
+                parsed.href,
+                ...(pathAndQuery.length >= SCRUBBED_PART_LEAST ? [pathAndQuery] : []),
+              ]),
+            ],
+          };
+        });
 
   return {
     get,
@@ -303,6 +545,8 @@ export const make = Effect.gen(function* () {
     threadsWithSwitches,
     forgetThread,
     environment,
+    headersToSend,
+    address,
   };
 });
 

@@ -23,9 +23,11 @@ const Timeout = Schema.optional(
 
 const Listed = Schema.Struct({
   name: Servers.ServerName,
-  command: Schema.String,
+  command: Schema.optional(Schema.String),
   args: Schema.Array(Schema.String),
   env: Servers.Server.fields.env,
+  url: Servers.Server.fields.url,
+  headers: Servers.Server.fields.headers,
   readOnlyTools: Servers.Server.fields.readOnlyTools,
   enabled: Schema.Boolean,
   projects: Schema.Record(Schema.String, Schema.Boolean),
@@ -49,7 +51,7 @@ const List = Command.make("mcp-servers.list", {
 const Save = Command.make("mcp-servers.set", {
   title: "Add or change an MCP server",
   description:
-    'Saves a stdio MCP server for the threads you offer it to. Each variable is { "value" } or { "secret" }; { "secret": "stored" } keeps the saved one. readOnlyTools run below auto; enabled offers it to every thread.',
+    'Saves an MCP server for the threads you offer it to: a program (command, args, env) or an HTTP server (url, headers). Each variable is { "value" } or { "secret" }, each header a string or { "secret" }, the url too; { "secret": "stored" } keeps the saved one. Send a url that carries a token as a secret. readOnlyTools run below auto; enabled offers it to every thread.',
   input: Servers.ServerInput,
   output: Listed,
   access: "admin",
@@ -242,7 +244,46 @@ export default Extension.make({
       ...(offered === undefined ? {} : { offered }),
     });
 
-    /** The servers offered to a thread, as their processes would be started there. */
+    const specOf = (
+      server: Servers.Server,
+      threadId: string,
+      threadFolder: string,
+    ): Effect.Effect<Runtime.Spec, Command.Failure> => {
+      const kind = Servers.kindOf(server);
+      switch (kind?.kind) {
+        case "program":
+          return Effect.map(store.environment(server), ({ env, secrets }) => ({
+            server: server.name,
+            threadId,
+            secrets,
+            transport: {
+              kind: "program",
+              command: kind.command,
+              args: server.args,
+              env,
+              folder: folderOf(server.name),
+              threadFolder,
+            },
+          }));
+        case "http":
+          return Effect.all([store.address(server, kind.url), store.headersToSend(server)]).pipe(
+            Effect.map(([address, sent]) => ({
+              server: server.name,
+              threadId,
+              secrets: [...address.secrets, ...sent.secrets],
+              transport: { kind: "http", url: address.url, headers: sent.headers },
+            })),
+          );
+        case undefined:
+          return Effect.fail(
+            fail(
+              `${server.name} has neither a command nor a url. A person can set it again with mcp-servers.set.`,
+            ),
+          );
+      }
+    };
+
+    /** The servers offered to a thread, as each would be reached there. */
     const specsFor = (threadId: string, only: string | undefined) =>
       Effect.gen(function* () {
         const found = yield* workspace(threadId);
@@ -257,16 +298,7 @@ export default Extension.make({
         }
         return offered.map((server) => ({
           server,
-          spec: Effect.map(store.environment(server), ({ env, secrets }): Runtime.Spec => ({
-            server: server.name,
-            threadId,
-            command: server.command,
-            args: server.args,
-            env,
-            secrets,
-            folder: folderOf(server.name),
-            threadFolder: found.folder,
-          })),
+          spec: specOf(server, threadId, found.folder),
         }));
       });
 
@@ -425,7 +457,13 @@ export default Extension.make({
       Stream.runForEach((threadId) =>
         store
           .forgetThread(threadId)
-          .pipe(Effect.ignore, Effect.andThen(whenLoaded((live) => live.stopThread(threadId)))),
+          .pipe(
+            Effect.ignore,
+            Effect.andThen(whenLoaded((live) => live.stopThread(threadId))),
+            Effect.andThen(
+              Effect.logDebug(`Stopped the MCP servers of deleted thread ${threadId}`),
+            ),
+          ),
       ),
       Effect.provideService(Registry, registry),
       Effect.forkScoped,

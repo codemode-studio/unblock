@@ -1,3 +1,4 @@
+import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
@@ -6,6 +7,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as Option from "effect/Option";
 import * as TestClock from "effect/testing/TestClock";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -13,6 +15,9 @@ import * as Runtime from "../src/runtime.ts";
 
 const SERVER = NodeURL.fileURLToPath(
   new URL("../../../apps/cli/test/fixtures/fake-mcp/server.mjs", import.meta.url),
+);
+const HTTP_SERVER = NodeURL.fileURLToPath(
+  new URL("../../../apps/cli/test/fixtures/fake-mcp/http-server.mjs", import.meta.url),
 );
 const SCRATCH = NodeURL.fileURLToPath(new URL("../../../.scratch/tmp/", import.meta.url));
 
@@ -48,13 +53,130 @@ const exited = (state: string) => logged(state, "exit");
 const specOf = (server: string, state: string): Runtime.Spec => ({
   server,
   threadId: "thread-monodrive",
-  command: process.execPath,
-  args: [SERVER, state],
-  env: {},
   secrets: [],
-  folder: state,
-  threadFolder: state,
+  transport: {
+    kind: "program",
+    command: process.execPath,
+    args: [SERVER, state],
+    env: {},
+    folder: state,
+    threadFolder: state,
+  },
 });
+
+const lines = (state: string) => {
+  const file = NodePath.join(state, "log");
+  return NodeFS.existsSync(file) ? NodeFS.readFileSync(file, "utf8").split("\n") : [];
+};
+
+/** Resolves once the HTTP fake logged `line` `times` times, as its folder reports changes. */
+const loggedLine = (state: string, line: string, times = 1) =>
+  Effect.promise(
+    () =>
+      new Promise<void>((resolve) => {
+        const done = () => lines(state).filter((each) => each === line).length >= times;
+        const watcher = NodeFS.watch(state, () => {
+          if (done()) {
+            watcher.close();
+            resolve();
+          }
+        });
+        if (done()) {
+          watcher.close();
+          resolve();
+        }
+      }),
+  );
+
+const httpFake = (state: string) => {
+  const child = NodeChildProcess.spawn(process.execPath, [HTTP_SERVER, state], {
+    stdio: ["ignore", "pipe", "inherit"],
+  });
+  const port = new Promise<string>((resolve) => {
+    let printed = "";
+    child.stdout.on("data", (chunk: Buffer) => {
+      printed += chunk.toString("utf8");
+      if (printed.includes("\n")) resolve(printed.trim());
+    });
+  });
+  return { child, port };
+};
+
+const LIMIT = Duration.seconds(1);
+
+/**
+ * Opens an HTTP session, makes `hang` hang with the session's end held, runs `work` with a limit as
+ * the commands do, and reports what its caller had while the end was held and after its release.
+ */
+const heldEnd = async (
+  hang: "hang" | "hang-list",
+  work: (runtime: Runtime.Runtime, spec: Runtime.Spec) => Effect.Effect<unknown, unknown>,
+) => {
+  NodeFS.mkdirSync(SCRATCH, { recursive: true });
+  const state = NodeFS.mkdtempSync(NodePath.join(SCRATCH, "mcp-held-end-"));
+  const fake = httpFake(state);
+  try {
+    const port = await fake.port;
+    const spec: Runtime.Spec = {
+      server: "remote",
+      threadId: "thread-monodrive",
+      secrets: [],
+      transport: { kind: "http", url: `http://127.0.0.1:${port}/mcp`, headers: {} },
+    };
+    return await Effect.gen(function* () {
+      const runtime = yield* Runtime.make;
+      yield* runtime.call(spec, "echo", { text: "warm" });
+      NodeFS.writeFileSync(NodePath.join(state, "mode"), `${hang} hang-close`);
+      const caller = yield* Effect.forkChild(
+        work(runtime, spec).pipe(
+          Effect.timeoutOrElse({
+            duration: LIMIT,
+            orElse: () => Effect.as(runtime.hung(spec.server, spec.threadId), "at its limit"),
+          }),
+        ),
+      );
+      yield* hang === "hang"
+        ? loggedLine(state, "call echo session-1", 2)
+        : loggedLine(state, "list session-1", 2);
+      yield* TestClock.adjust(LIMIT);
+      yield* loggedLine(state, "end session-1");
+      const joined = yield* Effect.forkChild(
+        Fiber.join(caller).pipe(Effect.timeoutOption(Duration.seconds(1))),
+      );
+      yield* TestClock.adjust(Duration.seconds(1));
+      const answered = yield* Fiber.join(joined);
+      const whileHeld = {
+        running: runtime.running(spec.server),
+        ends: lines(state).filter((line) => /^(end|released) /.test(line)),
+      };
+      yield* Effect.promise(() => fetch(`http://127.0.0.1:${port}/release`, { method: "POST" }));
+      yield* loggedLine(state, "released 1");
+      NodeFS.rmSync(NodePath.join(state, "mode"));
+      const next = yield* runtime.call(spec, "echo", { text: "next" });
+      return {
+        answered: Option.getOrUndefined(answered),
+        whileHeld,
+        next: next.text,
+        sessions: lines(state).filter((line) => line.startsWith("start ")),
+      };
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(TestClock.layer()),
+      Effect.provide(NodeServices.layer),
+      Effect.runPromise,
+    );
+  } finally {
+    fake.child.kill();
+    NodeFS.rmSync(state, { recursive: true, force: true });
+  }
+};
+
+const heldEndAnswer = {
+  answered: "at its limit",
+  whileHeld: { running: 0, ends: ["end session-1"] },
+  next: "next",
+  sessions: ["start session-1", "start session-2"],
+};
 
 describe("the servers' runtime", () => {
   it(
@@ -146,6 +268,28 @@ describe("the servers' runtime", () => {
       } finally {
         NodeFS.rmSync(root, { recursive: true, force: true });
       }
+    },
+  );
+
+  it(
+    "answers a call that hangs past its limit while the session's end is still held, and starts a new session once it ends",
+    { timeout: 30_000 },
+    async () => {
+      const result = await heldEnd("hang", (runtime, spec) =>
+        runtime.call(spec, "echo", { text: "never" }),
+      );
+
+      expect(result).toEqual(heldEndAnswer);
+    },
+  );
+
+  it(
+    "answers a listing that hangs past its limit while the session's end is still held, and starts a new session once it ends",
+    { timeout: 30_000 },
+    async () => {
+      const result = await heldEnd("hang-list", (runtime, spec) => runtime.tools(spec));
+
+      expect(result).toEqual(heldEndAnswer);
     },
   );
 });
