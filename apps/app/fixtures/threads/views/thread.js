@@ -1,15 +1,19 @@
 const {
+  anchored,
   box,
   col,
   fold,
   icon,
   iconButton,
   label,
+  menu,
+  menuItem,
   radius,
   rich,
   row,
   submitField,
   textField,
+  tile,
   virtualRows,
 } = require("./view");
 const { approval, pending, question } = require("./request");
@@ -24,6 +28,8 @@ const choices = new Map();
 const local = new Map();
 const unacknowledged = [];
 let patched = 0;
+const fixtureNow = "2026-12-11T15:00:00.000Z";
+const drafting = { from: null, projectId: null, worktree: true, open: null, started: 0 };
 
 function patch(threadId, fields) {
   patched++;
@@ -375,7 +381,7 @@ function drawRow(entry, first, last, threadId) {
   );
 }
 
-function composerFrame(children, props = {}) {
+function composerFrame(children, props = {}, below = null) {
   return col(
     { key: "composer-area", w: "full", minH: 0, shrink: true, align: "center", px: 24, pb: 16 },
     [
@@ -398,6 +404,7 @@ function composerFrame(children, props = {}) {
         },
         children,
       ),
+      below,
     ],
   );
 }
@@ -489,7 +496,7 @@ function movedNotice(thread) {
     [
       row({ w: "full", align: "center", gap: 10 }, [
         icon("handoff", "text-weak", 15),
-        label("This thread continues on " + thread.movedTo, "control", {
+        label("This thread continues on " + thread.move.machine, "control", {
           grow: 1,
           minW: 0,
           truncate: true,
@@ -501,9 +508,195 @@ function movedNotice(thread) {
   );
 }
 
+function sendButton(field) {
+  return submitField({ field }, [
+    row(
+      {
+        key: "send",
+        role: "button",
+        label: "Send",
+        focusable: true,
+        hover: "surface-inverse-hover",
+        press: "surface-inverse-hover",
+        pressScale: 0.94,
+        w: 28,
+        h: 28,
+        center: true,
+        radius: radius.lg,
+        fill: "surface-inverse",
+        shadow: "raised",
+      },
+      [icon("send", "text-on-inverse", 14)],
+    ),
+  ]);
+}
+
+function toolbarButton(key, title, leading, onPress) {
+  return row(
+    {
+      key,
+      role: "button",
+      label: title,
+      focusable: true,
+      onPress,
+      h: 26,
+      px: 6,
+      gap: 6,
+      align: "center",
+      radius: radius.md,
+      fill: drafting.open === key ? "surface-press" : undefined,
+      hover: "surface-hover",
+    },
+    [
+      leading,
+      label(title, "control", { color: "text-weak" }),
+      row({ w: 10, h: 10, center: true, rotate: 90 }, [icon("right", "text-weaker", 10)]),
+    ],
+  );
+}
+
+function startThread(project, message, selection) {
+  drafting.started++;
+  const threadId = "thread-new-" + drafting.started;
+  send({ threadId }, message, selection);
+  const title = firstLine(message.trim());
+  patch(threadId, {
+    created: true,
+    threadId,
+    projectId: project.id,
+    title: title.length > 60 ? title.slice(0, 59).trimEnd() + "…" : title,
+    section: "active",
+    orderKey: "a!" + String(999 - drafting.started).padStart(3, "0"),
+    needsYou: null,
+    unread: false,
+    woke: false,
+    working: true,
+    workingSince: fixtureNow,
+    updatedAt: fixtureNow,
+    wakesAt: null,
+    settledAt: null,
+    branch: drafting.worktree ? "un/new-" + drafting.started : null,
+    worktreePath: drafting.worktree
+      ? project.workspaceRoot + "/.un/worktrees/" + threadId
+      : project.workspaceRoot,
+    group: null,
+  });
+}
+
+function draft(view, { project: asked, projects, template }, providers) {
+  if (drafting.from !== asked.id) {
+    drafting.from = asked.id;
+    drafting.projectId = asked.id;
+    drafting.open = null;
+  }
+  const project = projects.find((entry) => entry.id === drafting.projectId) ?? asked;
+  const thread = {
+    threadId: "draft",
+    modelSelection: template.modelSelection,
+    runtimeMode: template.runtimeMode,
+  };
+  const picked = controls(thread, providers);
+  const field = "composer-draft";
+  const toggleMenu = (key) => () => {
+    drafting.open = drafting.open === key ? null : key;
+  };
+  const choose = (run) => () => {
+    run();
+    drafting.open = null;
+  };
+  const dismiss = () => {
+    drafting.open = null;
+  };
+  const toolbar = row({ key: "draft-toolbar", w: "full", maxW: column, gap: 2, pt: 6, px: 4 }, [
+    toolbarButton("draft-project", project.title, tile(project, 14), toggleMenu("draft-project")),
+    toolbarButton(
+      "draft-workspace",
+      drafting.worktree ? "New worktree" : "Project folder",
+      icon(drafting.worktree ? "branch" : "folder", "text-weaker", 13),
+      toggleMenu("draft-workspace"),
+    ),
+  ]);
+  const overlay =
+    drafting.open === "draft-project"
+      ? menu(
+          { key: "draft-project-menu", width: 220, label: "Project" },
+          projects.map((entry) =>
+            menuItem({
+              key: "draft-project-" + entry.id,
+              leading: tile(entry, 16),
+              title: entry.title,
+              marked: entry.id === project.id,
+              onPress: choose(() => {
+                drafting.projectId = entry.id;
+              }),
+            }),
+          ),
+        )
+      : drafting.open === "draft-workspace"
+        ? menu({ key: "draft-workspace-menu", width: 220, label: "Workspace" }, [
+            menuItem({
+              key: "draft-worktree",
+              symbol: "branch",
+              title: "New worktree",
+              marked: drafting.worktree,
+              onPress: choose(() => {
+                drafting.worktree = true;
+              }),
+            }),
+            menuItem({
+              key: "draft-folder",
+              symbol: "folder",
+              title: "Project folder",
+              marked: !drafting.worktree,
+              onPress: choose(() => {
+                drafting.worktree = false;
+              }),
+            }),
+          ])
+        : null;
+  return col({ key: "draft", w: "full", grow: 1, minH: 0 }, [
+    box({ grow: 1, minH: 0 }),
+    composerFrame(
+      [
+        textField({
+          id: field,
+          placeholder: "Ask anything, @ files, $ skills, / commands",
+          maxLines: 8,
+          autoFocus: true,
+          onSubmit: ({ text: message }) => {
+            if (message.trim()) startThread(project, message, picked.selection());
+          },
+        }),
+        row({ w: "full", align: "center", gap: 4 }, [
+          iconButton({
+            key: "attach",
+            title: "Attach files",
+            symbol: "attach",
+            color: "text-weak",
+          }),
+          picked.access,
+          box({ grow: 1 }),
+          picked.model,
+          sendButton(field),
+        ]),
+        picked.overlay,
+        picked.floating,
+      ],
+      {},
+      toolbar,
+    ),
+    overlay
+      ? anchored(
+          { anchor: drafting.open, side: "top", align: "start", gap: 6, onDismiss: dismiss },
+          [overlay],
+        )
+      : null,
+  ]);
+}
+
 function composer(thread, request, providers) {
   const threadId = thread.threadId;
-  if (thread.movedTo) return movedNotice(thread);
+  if (thread.move?.state === "departed") return movedNotice(thread);
   if (request) return requestComposer(threadId, request);
   const field = "composer-" + threadId;
   const picked = controls(thread, providers);
@@ -519,26 +712,7 @@ function composer(thread, request, providers) {
       picked.access,
       box({ grow: 1 }),
       picked.model,
-      submitField({ field }, [
-        row(
-          {
-            key: "send",
-            role: "button",
-            label: "Send",
-            focusable: true,
-            hover: "surface-inverse-hover",
-            press: "surface-inverse-hover",
-            pressScale: 0.94,
-            w: 28,
-            h: 28,
-            center: true,
-            radius: radius.lg,
-            fill: "surface-inverse",
-            shadow: "raised",
-          },
-          [icon("send", "text-on-inverse", 14)],
-        ),
-      ]),
+      sendButton(field),
     ]),
     picked.overlay,
     picked.floating,
@@ -556,6 +730,7 @@ module.exports = {
     transcripts = fixture?.threads ?? {};
   },
   patch,
+  draft,
   changes: patchesSince,
   render(view, { thread }, providers) {
     const threadId = thread.threadId;

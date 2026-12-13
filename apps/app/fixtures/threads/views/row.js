@@ -4,6 +4,7 @@ module.exports = {
   preview: require("./preview"),
   header: require("./header"),
   thread: require("./thread").render,
+  draft: require("./thread").draft,
   initialize: require("./thread").initialize,
   changes: require("./thread").changes,
   render(view, { thread, project, selected, age, byProject, driver }) {

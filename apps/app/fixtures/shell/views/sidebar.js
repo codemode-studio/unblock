@@ -714,6 +714,7 @@ function render(snapshot, layout, selection, select, sidebarHeight, reducedMotio
             title: "New thread in " + project.title,
             symbol: "plus",
             size: 22,
+            onPress: () => select("new:" + project.id),
           }),
           iconButton({
             key: "options-" + key,
@@ -781,7 +782,13 @@ function render(snapshot, layout, selection, select, sidebarHeight, reducedMotio
     titlebarRow([
       box({ grow: 1 }),
       iconButton({ key: "search", title: "Search", symbol: "search" }),
-      button({ key: "new-thread", title: "New thread", symbol: "compose", primary: true }),
+      button({
+        key: "new-thread",
+        title: "New thread",
+        symbol: "compose",
+        primary: true,
+        onPress: () => select("new"),
+      }),
     ]),
   ]);
   const sidebar = motion(

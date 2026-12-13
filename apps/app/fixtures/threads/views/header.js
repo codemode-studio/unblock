@@ -23,6 +23,7 @@ let sub = null;
 let renaming = null;
 let target = null;
 const pinnedFrom = new Map();
+const snoozedFrom = new Map();
 const neverSettles = new Set();
 const fixtureNow = Date.parse("2026-12-11T15:00:00.000Z");
 const weekdays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -201,6 +202,7 @@ function act(run) {
 
 function options(thread) {
   const threadId = thread.threadId;
+  const departed = thread.move?.state === "departed";
   const pinned = thread.section === "pinned";
   const item = (key, symbol, title, onPress) =>
     menuItem({ key: "options-" + key, symbol, title, onPress });
@@ -248,7 +250,9 @@ function options(thread) {
           "wake",
           "snoozed",
           "Wake thread",
-          act(() => patch(threadId, { section: "active", wakesAt: null })),
+          act(() =>
+            patch(threadId, { section: snoozedFrom.get(threadId) ?? "active", wakesAt: null }),
+          ),
         )
       : more("snooze", "snoozed", "Snooze", waitsOnYou(thread)),
     item(
@@ -265,18 +269,20 @@ function options(thread) {
       "rename",
       "rename",
       "Rename title",
-      act(() => {
-        renaming = threadId;
-      }),
+      departed
+        ? undefined
+        : act(() => {
+            renaming = threadId;
+          }),
     ),
     item("regenerate", "regenerate", "Regenerate title"),
-    more("move", "move", "Move to project", thread.working),
+    more("move", "move", "Move to project", thread.working || departed),
     menuDivider(),
     item(
       "handoff",
       "handoff",
       "Continue on another machine",
-      thread.working || thread.movedTo
+      thread.working || waitsOnYou(thread) || thread.move
         ? undefined
         : () => {
             open = "handoff";
@@ -312,9 +318,10 @@ function submenu(thread, projects) {
           key: "snooze-" + time.id,
           title: time.title,
           trailing: [label(time.when, "meta")],
-          onPress: act(() =>
-            patch(threadId, { section: "snoozed", wakesAt: time.until.toISOString() }),
-          ),
+          onPress: act(() => {
+            snoozedFrom.set(threadId, thread.section);
+            patch(threadId, { section: "snoozed", wakesAt: time.until.toISOString() });
+          }),
         }),
       ),
     );
@@ -448,9 +455,7 @@ function handoff(thread, project) {
             label(
               "Moving sends " +
                 chosen.label +
-                " this thread's conversation and its work in " +
-                project.title +
-                ", committed or not, and " +
+                " this thread's conversation and its work, committed or not, and " +
                 chosen.label +
                 "'s owner can read all of it. This copy becomes read-only.",
               "meta",
@@ -466,7 +471,9 @@ function handoff(thread, project) {
           primary: true,
           compact: true,
           onPress: chosen
-            ? act(() => patch(thread.threadId, { movedTo: chosen.label }))
+            ? act(() =>
+                patch(thread.threadId, { move: { state: "departed", machine: chosen.label } }),
+              )
             : undefined,
         }),
       ]),
@@ -565,9 +572,6 @@ module.exports = function header(view, { thread, project, projects }, machine) {
               side: "right",
               align: "start",
               gap: 4,
-              onDismiss: () => {
-                sub = null;
-              },
             },
             [submenu(thread, projects)],
           )

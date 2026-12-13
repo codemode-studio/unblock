@@ -5,6 +5,7 @@ let snapshot = sidebarView.indexSidebar({ rows: [], projects: [], olderSettled: 
 let source;
 const applied = new Map();
 let selection;
+let lastThread = null;
 let showSidebar = true;
 let layout = "by-status";
 
@@ -22,17 +23,27 @@ module.exports = {
   },
   patch(patches) {
     if (patches[selection]?.deleted) {
-      const order = [...snapshot.threads.keys()];
+      const order = snapshot.list.focusOrder
+        .map((entry) => entry.id)
+        .filter((id) => snapshot.threads.has(id));
       const index = order.indexOf(selection);
       selection = order[index + 1] ?? order[index - 1] ?? "Inbox";
     }
-    for (const [threadId, fields] of Object.entries(patches))
+    for (const [threadId, fields] of Object.entries(patches)) {
+      if (fields.created && !applied.has(threadId) && selection.startsWith("new"))
+        selection = threadId;
       applied.set(threadId, { ...applied.get(threadId), ...fields });
-    const rows = source.data.rows
-      .map((thread) =>
-        applied.has(thread.threadId) ? { ...thread, ...applied.get(thread.threadId) } : thread,
-      )
-      .filter((thread) => !thread.deleted);
+    }
+    const known = new Set(source.data.rows.map((thread) => thread.threadId));
+    const created = [...applied.values()].filter(
+      (thread) => thread.created && !known.has(thread.threadId),
+    );
+    const rows = [];
+    for (const thread of [...created, ...source.data.rows]) {
+      const fields = applied.get(thread.threadId);
+      const merged = fields ? Object.assign({}, thread, fields) : thread;
+      if (!merged.deleted) rows.push(merged);
+    }
     snapshot = sidebarView.indexSidebar(
       { ...source.data, rows },
       source.agents,
@@ -52,10 +63,20 @@ module.exports = {
   render(view, chrome) {
     selection ??= snapshot.rows[0]?.threadId ?? "Inbox";
     const current = snapshot.threads.get(selection);
+    if (current) lastThread = current;
+    const drafting = selection.startsWith("new");
+    const template = lastThread ?? snapshot.rows[0];
+    const draftProject = drafting
+      ? (snapshot.projectById.get(selection.slice(4)) ??
+        snapshot.projectById.get(template?.projectId) ??
+        snapshot.projects[0])
+      : null;
     const bot = snapshot.bots.find((candidate) => candidate.id === selection);
     const glyph = (size) =>
-      bot ? ui.avatar(bot.name, bot.avatar.color, size) : icon(selection.toLowerCase());
-    const title = bot ? bot.name : selection;
+      bot
+        ? ui.avatar(bot.name, bot.avatar.color, size)
+        : icon(drafting ? "compose" : selection.toLowerCase());
+    const title = bot ? bot.name : drafting ? "New thread" : selection;
     function toggleSidebar() {
       showSidebar = !showSidebar;
     }
@@ -260,7 +281,20 @@ module.exports = {
                 id: "thread-" + current.threadId,
                 input: { thread: current, project },
               })
-            : gallery(),
+            : drafting
+              ? ui.slot({
+                  name: "thread.draft",
+                  id: "draft",
+                  input: {
+                    project: draftProject,
+                    projects: snapshot.projects,
+                    template: {
+                      modelSelection: template.modelSelection,
+                      runtimeMode: template.runtimeMode,
+                    },
+                  },
+                })
+              : gallery(),
         ],
       ),
       ui.row({ raise: true, pin: { left: toggleLeft, top: 18 } }, [

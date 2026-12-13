@@ -192,6 +192,9 @@ impl Window {
                 Some("thread.content") => {
                     Ok(renderer.slot("thread", key, &[input, providers.clone()]))
                 }
+                Some("thread.draft") => {
+                    Ok(renderer.slot("draft", key, &[input, providers.clone()]))
+                }
                 Some("sidebar.thread-preview") => {
                     Ok(renderer.slot("preview", key, &[input, machine.clone(), providers.clone()]))
                 }
@@ -1631,6 +1634,11 @@ mod tests {
             rt.frame(0.3);
         };
         open(&mut rt, "options-copy");
+        rt.click("options-snooze");
+        rt.frame(0.3);
+        assert!(rt.find("snooze-tomorrow").is_some(), "one press moves to another submenu");
+        rt.click("options-copy");
+        rt.frame(0.3);
         rt.click("copy-thread-id");
         rt.frame(0.3);
         let copied = rt.take_copy_request().map(|w| w.content().text().to_owned());
@@ -1677,6 +1685,32 @@ mod tests {
                 .any(|e| e.key.as_deref().is_some_and(|k| k.starts_with("header-thread-"))),
             "a neighbouring thread opens"
         );
+    }
+
+    #[test]
+    fn a_new_thread_starts_in_the_project_chosen_and_opens() {
+        let mut rt = gallery();
+        rt.click("thread-003");
+        rt.frame(0.5);
+        rt.click("new-thread");
+        rt.frame(0.5);
+        rt.click("draft-project");
+        rt.frame(0.3);
+        rt.click("draft-project-project-vorea");
+        rt.frame(0.3);
+        rt.click("composer-draft");
+        rt.paste("Plan the sync engine");
+        press(&mut rt, rune::Key::Enter);
+        rt.frame(0.5);
+        assert!(rt.find("thread-new-1").is_some(), "its row is in the sidebar");
+        assert!(rt.find("header-thread-new-1").is_some(), "and it opens");
+        let shows = |text: &str| {
+            rt.elements()
+                .iter()
+                .any(|e| e.text.as_deref() == Some(text) && !e.exiting)
+        };
+        assert!(shows("vorea"));
+        assert!(shows("Plan the sync engine"));
     }
 
     #[test]

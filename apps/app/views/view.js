@@ -152,6 +152,7 @@ function menuItem({
       key,
       role: "menuitem",
       label: title,
+      selected: marked,
       ...action(inert ? undefined : onPress),
       w: "full",
       ...(detail ? { py: 7 } : { h: height }),
