@@ -462,7 +462,8 @@ Secrets:
   `<space>/secrets/<extension id>/`, through the same store as settings'
   secrets. It needs the `secrets` capability, no client or other extension
   reads one, and an extension being tried by `extensions.check` reads them
-  and changes none.
+  and changes none. They are the extension's stored data: they survive its
+  removal, as its store and data folder do, and the person removes them.
 - **When an agent needs a secret from the user** it asks through a command.
   The user types it into a private field, the value goes to the store behind a
   one-use reference, and it never enters the conversation.
@@ -967,7 +968,7 @@ runs there. The built-in `mcp-servers` extension keeps them and runs them.
   `mcp-servers.call` runs one. That keeps one place in control and works the
   same for every provider: each call is a command, so the thread's access
   mode, the link fence and the offering are checked on every call; a server's
-  secrets go only into the server's process, never an agent's; and the
+  secrets go only into the server's process, never an agent's program; and the
   agent's tool list holds two tools however many servers and tools exist.
   What it costs: an agent sees the user's tools through those two tools, not
   as its own, so its harness's per-tool permission rules do not apply to
@@ -979,12 +980,14 @@ runs there. The built-in `mcp-servers` extension keeps them and runs them.
   to anything at full access, an agent included, and a setting cannot hold a
   secret per variable.
 - **Only a person at full access adds, changes, offers or removes one.**
-  `mcp-servers.set`, `remove` and `offer` are `admin`, exposed to the palette
-  and the CLI only, and refuse every caller but a person with no link: no
-  agent, automation, bot or extension, and no machine over a link. An agent
-  cannot propose one either; there is no approval flow yet, so it asks the
-  person, who runs the command. `mcp-servers.list` reads them for anyone with
-  a read level, secrets shown as `{ "secret": "stored" }`.
+  `mcp-servers.set`, `remove` and `offer` are `admin` and exposed to the
+  palette and the CLI only, so the kernel refuses every other caller: an
+  agent and a machine over a link (held as agents), and an automation, bot or
+  extension (`Calls` refuses admin commands). An agent cannot propose one
+  either; there is no approval flow yet, so it asks the person, who runs the
+  command. `mcp-servers.list` reads them for anyone with a read level,
+  secrets shown as `{ "secret": "stored" }`. A project's switch is refused
+  for an id no project has.
 - **Who gets which server: nobody until the person says.** A new server is
   offered to no thread. `mcp-servers.offer` turns it on or off for every
   thread (the server's `enabled`), for a project, or for one thread, and the
@@ -995,21 +998,44 @@ runs there. The built-in `mcp-servers` extension keeps them and runs them.
   machine and was not adopted get none, and neither does any caller that came
   through a link. Switching a server, changing it or removing it stops its
   processes; they start again on the next call where it is still offered.
-- **A tool that may change something needs what a shell command needs.** A
-  tool the server marks `readOnlyHint` runs at any level; any other needs the
-  `auto` access mode, and is refused below it with what to do. The server is
-  the user's own choice, so its own marking is trusted.
+- **Who uses a thread's servers.** A thread's agent uses only its own
+  thread's. A person names a thread and needs the `auto` level, since both
+  commands start programs: a paired device narrowed below it cannot start
+  them. Automations and bots are refused; they reach a server through a
+  thread's agent.
+- **Below `auto`, only the tools the person chose.** A thread below the
+  `auto` access mode runs only the tools the person listed in the server's
+  `readOnlyTools` when they added or changed it (none by default), and is
+  refused any other with how a person allows it; at `auto` and above every
+  tool of an offered server runs, as a shell command would. The server's own
+  `readOnlyHint` is only shown in the listing, for the person to choose by:
+  a server, or a launcher that fetches its newest release, can change it at
+  any listing.
 - **One process per server and thread, started when the thread first needs
-  it.** It runs in the thread's folder, with the kernel's environment and the
-  server's variables, on the spawner the host gives extensions (killed two
-  seconds after a stop), through Effect's `McpClient` over stdio, loaded only
-  on first use. It stops after ten minutes without a call, when its thread is
-  deleted, at unload and at `un stop`; at most 16 run at once, a new one
-  stopping the least recently used idle one, and refused while every one is
-  busy. Kernel startup only subscribes to thread deletions.
+  it, never in a folder an agent or a repository controls.** A thread's
+  worktree is where an agent at `auto-accept-edits` writes without approval,
+  and launchers read code and configuration from the folder they start in
+  (`npx` reads `./.npmrc`, `python -m` puts it first on its path, servers load
+  `.env`), so a server starts in a folder of its own,
+  `<data>/servers/<server>`, which the extension makes and removes with the
+  server. It learns the thread's folder only as data, in
+  `UNBLOCK_THREAD_FOLDER` (Effect's client speaks no roots on the protocol
+  version it uses). Its environment is the user's, as the kernel was given
+  it, less every `UNBLOCK_*` variable (the kernel's own and a thread's
+  credential), plus the server's variables: the user's shell environment
+  otherwise reaches it, as with any MCP client. It runs on the spawner the
+  host gives extensions (killed two seconds after a stop), through Effect's
+  `McpClient` over stdio, loaded only on first use. It stops after ten
+  minutes without a call, when its thread is deleted, at unload and at
+  `un stop`; a kernel killed with SIGKILL closes its input, which ends a
+  server that follows the protocol, and leaves behind one that ignores that.
+  At most 16 run at once, a new one stopping the least recently used idle
+  one, and refused while every one is busy. A program that cannot start is
+  reported as such. Kernel startup only subscribes to thread deletions.
 - **Bounded.** Each `tools` and `call` takes `timeoutSeconds` (60 by default,
-  300 at most) for starting the server and the call together; a server that
-  has not answered by then is stopped. A message over 1 MB stops the server,
+  300 at most) for the whole call, starting included: a listing asks four
+  servers at a time within that one limit and names each server that had not
+  answered by then, which is stopped. A message over 1 MB stops the server,
   and one that exits mid-call is reported and started again on the next call.
   A result reaches the agent as text, images, audio and binary resources left
   out with a note, cut at 32,000 characters with `truncated`; a listing gives
@@ -1017,17 +1043,22 @@ runs there. The built-in `mcp-servers` extension keeps them and runs them.
   dropping schemas, then tools. What a server returns is untrusted text, given
   to the agent as a tool's result.
 - **Secrets.** A secret variable is kept with `Secrets` as
-  `<space>/secrets/mcp-servers/<server>.env.<VARIABLE>`, never returned by a
-  read, never logged (the kernel logs no command's input), never in a
-  thread's events, since the agent never sees it. Sending
-  `{ "secret": "stored" }` keeps it, leaving the variable out removes it, and
-  removing the server removes them all.
+  `<space>/secrets/mcp-servers/<server>.env.<VARIABLE>` (a variable's name is
+  at most 64 characters), never returned by a read and never logged (the
+  kernel logs no command's input). A server that echoes one in a result, a
+  tool's description or an error has each of its secret values replaced with
+  `[secret]` before the agent sees it, so it never reaches a thread's events.
+  Sending `{ "secret": "stored" }` keeps it, leaving the variable out removes
+  it, and removing the server removes them all.
 - **Not built.** HTTP servers (Effect's `McpClient` has the transport; it needs
   an HTTP client for extensions and headers read from `Secrets`), OAuth
   sign-in for remote servers (upstream's client sign-in and its gateway),
   importing the servers agents' own config files name, prompts and resources,
-  telling a thread's agent in its instructions which servers it has, and a
-  view.
+  roots, telling a thread's agent in its instructions which servers it has,
+  leaving `mcp-servers.tools` off the short list of a thread offered none
+  (the kernel builds the short list from each command's fixed
+  `listedToAgents`; it would need a per-thread question to the extension on
+  every listing), and a view.
 
 ## Orchestration
 
