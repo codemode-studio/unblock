@@ -2143,9 +2143,16 @@ command with `watching` where upstream has two tools.
   and reviews from anyone but the account the kernel reads with (so the
   thread's own agent's comments and reviews never wake it), conflicts,
   and a merge or close, each told once since the watch's state advances
-  with the same dispatch. The message is upstream's, naming
-  `threads_watchPullRequest` (a patch to the ported `pullRequestWatch.ts`),
-  with a last line saying to read it with `source-control_read`. A merge or
+  with the same dispatch. The message is upstream's with two changes (a
+  patch to the ported `pullRequestWatch.ts`): it names
+  `threads_watchPullRequest`, and it carries no text another person wrote.
+  Upstream quotes up to ten comments, check names of any length with their
+  URLs and the merge queue's reason, and ends "act on it as your task
+  requires"; here a wake says what kind of thing happened, how many and by
+  which logins ("A review requesting changes by @donnes-work", "3 new
+  comments by @a and @b", checks finished with up to ten failing names of
+  at most 80 characters), and tells the agent to read the pull request with
+  `source-control_read`, where the words arrive as a tool's result. A merge or
   close the thread's own agent made here (`source-control.merge` from that
   thread) ends its watch without a message.
 - **What bounds it.** Each read is at most one per cadence step per pull
@@ -4138,6 +4145,15 @@ code".
   caller, and `automations` adds the automation's id. The caller carries
   that id as `extension`, which a command can trust: `threads.create` lets
   an extension mark only its own runs' step threads with it.
+- **A watched pull request lets strangers start a turn.** On a public
+  repository anyone can comment on a pull request, and a thread watching it
+  wakes for that comment with a turn at the thread's own access mode, which
+  may be `auto` or full access. What bounds it: comment-only wakes end the
+  watch after ten in a row, each change wakes once, and the thread's own
+  account's comments never wake it. What it does not carry: a wake holds no
+  text another person wrote (no comment, path, URL, merge queue reason, and
+  check names only cut short), and never tells the agent to act; the agent
+  reads the words through `source-control_read`, as a tool's result.
 - **A workflow is code the user installed.** Its `call` runs at the
   definition's `accessMode`, whoever started the run, so it may reach
   commands an agent could not call directly and threads other than the

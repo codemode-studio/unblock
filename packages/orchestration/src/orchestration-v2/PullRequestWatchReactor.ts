@@ -196,17 +196,13 @@ export const make = Effect.gen(function* () {
         }
         const report = evaluatePullRequestWatch(target.watch, detail, remarks, now);
         if (report.changes.length > 0) {
-          const message = pullRequestWatchMessage({
+          const wake = pullRequestWatchMessage({
             number: target.link.number,
             url: target.link.url,
             baseBranch: detail.baseBranch,
             headSha: report.next.headSha,
             report,
           });
-          const wake = {
-            ...message,
-            text: `${message.text}\nRead it with source-control_read, number ${target.link.number}.`,
-          };
           return report.exhausted
             ? record(target, null, wake, report.next)
             : record(target, report.next, wake);
