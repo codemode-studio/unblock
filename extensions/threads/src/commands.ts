@@ -39,6 +39,7 @@ import {
   type RuntimeMode,
   ThreadId,
   ThreadIssueKey,
+  ThreadPullRequestKey,
   TrimmedNonEmptyString,
 } from "@unblock/orchestration-contracts";
 import { deriveThreadTitleSeed } from "@unblock/orchestration-client-runtime/operations/threadTitle";
@@ -356,6 +357,12 @@ const List = Command.make("threads.list", {
       ThreadIssueKey.annotate({
         description:
           "Only threads this issue is linked to, settled ones too unless settled is given; source-control.issue gives its fields.",
+      }),
+    ),
+    pullRequest: Schema.optional(
+      ThreadPullRequestKey.annotate({
+        description:
+          "Only threads this pull request is linked to, settled ones too unless settled is given; repository is owner/name.",
       }),
     ),
   }),
@@ -1194,18 +1201,21 @@ export const register = Effect.fnUntraced(function* (
       waitingForPerson,
       forksOf,
       issue,
+      pullRequest,
     }) =>
       Effect.gen(function* () {
         const after = cursor === undefined ? undefined : ThreadRead.decodeListCursor(cursor);
         if (after === null) return yield* refuse("That cursor is not one threads.list gave.");
         const page = yield* listThreadPage({
-          settled: settled ?? (issue === undefined ? false : undefined),
+          settled:
+            settled ?? (issue === undefined && pullRequest === undefined ? false : undefined),
           after,
           limit,
           ...(owner === undefined ? {} : { owner }),
           ...(waitingForPerson === undefined ? {} : { waitingForPerson }),
           ...(forksOf === undefined ? {} : { forksOf }),
           ...(issue === undefined ? {} : { issue }),
+          ...(pullRequest === undefined ? {} : { pullRequest }),
         }).pipe(Effect.mapError(failure));
         const last = page.threads.at(-1);
         return {

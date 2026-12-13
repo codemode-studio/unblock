@@ -20,7 +20,7 @@ import { socketPaths } from "../src/paths.ts";
 import "./fake-claude.ts";
 import "./fake-codex.ts";
 import { ghCalls, signInGh } from "./fake-gh.ts";
-import { makeFakeGitHub } from "./fake-github.ts";
+import { type FakeCheck, makeFakeGitHub } from "./fake-github.ts";
 import { connect } from "./http-mcp.ts";
 import "./fake-tailscale.ts";
 import { runOptions } from "./test-signal.ts";
@@ -539,6 +539,12 @@ describe("source control", () => {
     );
     const from = github.requests.length;
     const read = await kernel.run(invoke("source-control.read", target));
+    const edited = await kernel.run(
+      invoke("source-control.update", { ...target, title: "Quiet hours at night" }),
+    );
+    await kernel.run(
+      invoke("source-control.review", { ...target, verdict: "comment", body: "Noted." }),
+    );
     const tokens = [...tokensSeen(from)];
     await kernel.run(
       invoke("source-control.chooseAccount", { host: "github.com", login: null, folder: work }),
@@ -548,6 +554,8 @@ describe("source control", () => {
     expect(refused).toContain("choose it with `source-control.chooseAccount`");
     expect(refused).not.toContain("Settings");
     expect(read).toMatchObject({ number: pull.number, title: "Quiet hours" });
+    expect(edited).toMatchObject({ title: "Quiet hours at night" });
+    expect(github.reviewSubmissions.at(-1)).toMatchObject({ by: "donnes-work", body: "Noted." });
     expect(tokens).toEqual([WORK]);
   });
 
@@ -1260,6 +1268,11 @@ export default Extension.make({
       [
         ["source-control.respond", { folder, number: pull.number, body: "Held." }],
         ["source-control.rerunChecks", { folder, number: pull.number }],
+        [
+          "source-control.review",
+          { folder, number: pull.number, verdict: "comment", body: "Held." },
+        ],
+        ["source-control.update", { folder, number: pull.number, title: "Hold agents here" }],
         ["source-control.merge", { folder, number: pull.number, expectedHeadSha: pull.headSha }],
       ] as const;
     const seen = await kernel.run(
@@ -1302,11 +1315,16 @@ export default Extension.make({
     for (const reason of [...seen.neighbours, ...seen.project]) {
       expect(reason).toContain("runs Git only in its own thread's folder");
     }
-    expect(seen.neighbours).toHaveLength(3);
-    expect(seen.project).toHaveLength(3);
+    expect(seen.neighbours).toHaveLength(5);
+    expect(seen.project).toHaveLength(5);
     expect(seen.reached).toEqual([
       { replied: true, resolved: null },
       [{ name: "test", rerun: true, detail: null }],
+      {
+        number: pull.number,
+        url: `https://github.com/donnes-personal/unblock-held/pull/${pull.number}`,
+      },
+      expect.objectContaining({ number: pull.number, title: "Hold agents here" }),
       { number: pull.number, state: "merged" },
     ]);
   });
@@ -1770,6 +1788,215 @@ export default Extension.make({
     expect(seen.tokens).toEqual([WORK]);
   });
 
+  it("reviews a pull request with comments on lines of its diff, and refuses approving one's own with GitHub's reason", async () => {
+    const repository = github.repository("donnes-personal", "monodrive-reviewed");
+    const patch = [
+      "@@ -10,3 +10,4 @@ export const sync = () => {",
+      " const workers = 4;",
+      "-const retries = 1;",
+      "+const retries = 3;",
+      "+const backoff = 200;",
+      " return workers;",
+    ].join("\n");
+    const theirs = github.pull(repository, {
+      title: "Retry uploads",
+      head: "retry",
+      author: "donnes-work",
+      files: [{ filename: "src/sync.ts", status: "modified", patch }],
+    });
+    const own = github.pull(repository, {
+      title: "Own change",
+      head: "own",
+      author: "donnes-personal",
+    });
+    const work = await checkout(kernel, "donnes-personal", "monodrive-reviewed");
+    const from = github.requests.length;
+    const result = await kernel.run(
+      Effect.gen(function* () {
+        const requested = yield* invoke("source-control.review", {
+          folder: work,
+          number: theirs.number,
+          verdict: "request-changes",
+          body: "Two things.",
+          comments: [
+            { path: "src/sync.ts", line: 12, body: "Make the backoff grow." },
+            { path: "src/sync.ts", line: 11, side: "old", body: "Why was this one?" },
+            { path: "src/sync.ts", line: 10, startLine: 10, body: "Fine as it is." },
+          ],
+        });
+        const afterChanges = (yield* invoke("source-control.read", {
+          folder: work,
+          number: theirs.number,
+        })) as { reviewDecision: string; reviewThreads: ReadonlyArray<{ path: string }> };
+        yield* invoke("source-control.review", {
+          folder: work,
+          number: theirs.number,
+          verdict: "comment",
+          body: "Looking again.",
+        });
+        const approved = yield* invoke("source-control.review", {
+          folder: work,
+          number: theirs.number,
+          verdict: "approve",
+          expectedHeadSha: theirs.headSha,
+        });
+        const afterApproval = (yield* invoke("source-control.read", {
+          folder: work,
+          number: theirs.number,
+        })) as { reviewDecision: string; reviews: ReadonlyArray<{ body: string }> };
+        return {
+          requested,
+          afterChanges,
+          approved,
+          afterApproval,
+          unpinned: yield* refusal("source-control.review", {
+            folder: work,
+            number: theirs.number,
+            verdict: "approve",
+          }),
+          offDiff: yield* refusal("source-control.review", {
+            folder: work,
+            number: theirs.number,
+            verdict: "comment",
+            comments: [{ path: "src/sync.ts", line: 40, body: "Not shown." }],
+          }),
+          ownApproval: yield* refusal("source-control.review", {
+            folder: work,
+            number: own.number,
+            verdict: "approve",
+            expectedHeadSha: own.headSha,
+          }),
+        };
+      }),
+    );
+
+    expect(result.requested).toEqual({
+      number: theirs.number,
+      url: `https://github.com/donnes-personal/monodrive-reviewed/pull/${theirs.number}`,
+    });
+    expect(github.reviewSubmissions.filter((each) => each.number === theirs.number)).toEqual([
+      {
+        number: theirs.number,
+        by: "donnes-personal",
+        event: "REQUEST_CHANGES",
+        body: "Two things.",
+        commitId: null,
+        comments: [
+          { path: "src/sync.ts", line: 12, side: "RIGHT", body: "Make the backoff grow." },
+          { path: "src/sync.ts", line: 11, side: "LEFT", body: "Why was this one?" },
+          { path: "src/sync.ts", line: 10, side: "RIGHT", body: "Fine as it is." },
+        ],
+      },
+      {
+        number: theirs.number,
+        by: "donnes-personal",
+        event: "COMMENT",
+        body: "Looking again.",
+        commitId: null,
+        comments: [],
+      },
+      {
+        number: theirs.number,
+        by: "donnes-personal",
+        event: "APPROVE",
+        body: "",
+        commitId: theirs.headSha,
+        comments: [],
+      },
+    ]);
+    expect(result.afterChanges.reviewDecision).toBe("changes-requested");
+    expect(result.afterChanges.reviewThreads.map((thread) => thread.path)).toEqual([
+      "src/sync.ts",
+      "src/sync.ts",
+      "src/sync.ts",
+    ]);
+    expect(result.afterApproval.reviews.map((review) => review.body)).toEqual([
+      "Two things.",
+      "Looking again.",
+      "",
+    ]);
+    expect(result.unpinned).toContain("Approving needs expectedHeadSha");
+    expect(result.offDiff).toContain(
+      "src/sync.ts line 40 (new side) is not in this pull request's diff. Comment on a changed line or one shown around it.",
+    );
+    expect(result.ownApproval).toContain("Can not approve your own pull request");
+    expect(
+      new Set(
+        github.requests
+          .slice(from)
+          .filter(
+            (each) =>
+              each.path.includes("/monodrive-reviewed/") ||
+              each.variables?.name === "monodrive-reviewed",
+          )
+          .map((each) => each.token),
+      ),
+    ).toEqual(new Set([PERSONAL]));
+  });
+
+  it("edits a pull request's title, body and base, and moves it between draft and ready", async () => {
+    const repository = github.repository("donnes-personal", "vorea-edited");
+    const pull = github.pull(repository, {
+      title: "Draft the map",
+      head: "map",
+      author: "donnes-personal",
+      isDraft: true,
+    });
+    const work = await checkout(kernel, "donnes-personal", "vorea-edited");
+    const result = await kernel.run(
+      Effect.gen(function* () {
+        const edited = yield* invoke("source-control.update", {
+          folder: work,
+          number: pull.number,
+          title: "Draw the map",
+          body: "Tiles first.",
+          base: "release",
+        });
+        const ready = yield* invoke("source-control.update", {
+          folder: work,
+          number: pull.number,
+          ready: true,
+        });
+        const back = yield* invoke("source-control.update", {
+          folder: work,
+          number: pull.number,
+          ready: false,
+        });
+        const read = (yield* invoke("source-control.read", {
+          folder: work,
+          number: pull.number,
+        })) as { body: string };
+        return {
+          edited,
+          ready,
+          back,
+          body: read.body,
+          nothing: yield* refusal("source-control.update", { folder: work, number: pull.number }),
+          ontoItself: yield* refusal("source-control.update", {
+            folder: work,
+            number: pull.number,
+            base: "map",
+          }),
+        };
+      }),
+    );
+
+    expect(result.edited).toEqual({
+      number: pull.number,
+      title: "Draw the map",
+      url: `https://github.com/donnes-personal/vorea-edited/pull/${pull.number}`,
+      state: "open",
+      isDraft: true,
+      headBranch: "map",
+      baseBranch: "release",
+    });
+    expect(result.ready).toMatchObject({ isDraft: false });
+    expect(result.back).toMatchObject({ isDraft: true, title: "Draw the map" });
+    expect(result.body).toBe("Tiles first.");
+    expect(result.nothing).toContain("Pass title, body, base or ready.");
+    expect(result.ontoItself).toContain("Cannot change the base branch to the head branch.");
+  });
+
   it("never writes a token to the home or the debug log", async () => {
     const leaks = filesHolding(
       kernel.home,
@@ -1782,8 +2009,16 @@ export default Extension.make({
       logged: log.includes(PERSONAL) || log.includes(WORK),
       followed: log.includes("command=source-control.read"),
       issues: log.includes("command=source-control.commentIssue"),
+      reviewed: log.includes("command=source-control.review"),
       agentsStarted: log.includes("command=scripted.next-turn"),
-    }).toEqual({ leaks: [], logged: false, followed: true, issues: true, agentsStarted: true });
+    }).toEqual({
+      leaks: [],
+      logged: false,
+      followed: true,
+      issues: true,
+      reviewed: true,
+      agentsStarted: true,
+    });
   });
 });
 
@@ -2028,6 +2263,314 @@ describe("issues on threads", () => {
         }),
       );
       expect(result).toEqual({ unlinked: [{ wasLinked: true }, { wasLinked: true }], left: [] });
+    });
+  });
+});
+
+const pullRequestsOf = (threadId: string) =>
+  Effect.map(
+    invoke("threads.pullRequests", { threadId }),
+    (listed) =>
+      (
+        listed as {
+          pullRequests: ReadonlyArray<{
+            number: number;
+            source: string;
+            watching: boolean;
+            state: string | null;
+          }>;
+        }
+      ).pullRequests,
+  );
+
+const threadsOfPullRequest = (pullRequest: { host: string; repository: string; number: number }) =>
+  Effect.map(invoke("threads.list", { pullRequest }), (listed) =>
+    (listed as { threads: ReadonlyArray<{ threadId: string }> }).threads.map(
+      (thread) => thread.threadId,
+    ),
+  );
+
+describe("pull requests on threads", () => {
+  it("ties pull requests to a thread by number and URL, finds the thread from one, and keeps the ties across a restart", async () => {
+    const first = await startKernel("pull-links");
+    const repository = github.repository("donnes-personal", "fsearch-links");
+    const index = github.pull(repository, {
+      title: "Index faster",
+      head: "index",
+      author: "donnes-personal",
+    });
+    const rank = github.pull(repository, {
+      title: "Rank better",
+      head: "rank",
+      author: "donnes-work",
+    });
+    github.repository("donnes-personal", "fsearch-elsewhere");
+    const work = await checkout(first, "donnes-personal", "fsearch-links");
+    const key = {
+      host: "github.com",
+      repository: "donnes-personal/fsearch-links",
+      number: index.number,
+    };
+    const before = await first.run(
+      Effect.gen(function* () {
+        const linked = yield* createThread(work);
+        const other = yield* createThread(work);
+        const agent = { who: "agent", thread: linked, level: "auto" } as const;
+        const link = yield* invoke("threads.linkPullRequest", {
+          threadId: linked,
+          pullRequest: String(index.number),
+        });
+        const again = yield* invoke("threads.linkPullRequest", {
+          threadId: linked,
+          pullRequest: `https://github.com/donnes-personal/fsearch-links/pull/${index.number}/files`,
+        });
+        const byAgent = yield* invoke(
+          "threads.linkPullRequest",
+          { pullRequest: `#${rank.number}` },
+          agent,
+        );
+        return {
+          linked,
+          link,
+          again,
+          byAgent,
+          notOwn: yield* refusal(
+            "threads.linkPullRequest",
+            { threadId: other, pullRequest: String(rank.number) },
+            agent,
+          ),
+          elsewhere: yield* refusal("threads.linkPullRequest", {
+            threadId: other,
+            pullRequest: "https://github.com/donnes-personal/fsearch-elsewhere/pull/1",
+          }),
+          missing: yield* refusal("threads.linkPullRequest", {
+            threadId: other,
+            pullRequest: "999",
+          }),
+          found: yield* threadsOfPullRequest(key),
+          shown: yield* pullRequestsOf(linked),
+          listed: (
+            (yield* invoke("threads.list", {})) as {
+              threads: ReadonlyArray<{ threadId: string; pullRequest?: { others?: number } }>;
+            }
+          ).threads.find((thread) => thread.threadId === linked)?.pullRequest,
+        };
+      }),
+    );
+    await stopKernel(first.home);
+    const second = await startKernel("pull-links", first.home);
+    const after = await second.run(
+      Effect.gen(function* () {
+        const found = yield* threadsOfPullRequest(key);
+        const shown = yield* pullRequestsOf(before.linked);
+        const unlink = yield* invoke("threads.unlinkPullRequest", {
+          threadId: before.linked,
+          pullRequest: `#${index.number}`,
+        });
+        const unlinkAgain = yield* invoke("threads.unlinkPullRequest", {
+          threadId: before.linked,
+          pullRequest: String(index.number),
+        });
+        return {
+          found,
+          shown,
+          unlink,
+          unlinkAgain,
+          foundAfterUnlink: yield* threadsOfPullRequest(key),
+          left: yield* pullRequestsOf(before.linked),
+        };
+      }),
+    );
+    await stopKernel(second.home);
+
+    expect(before.link).toEqual({
+      pullRequest: {
+        ...key,
+        url: `https://github.com/donnes-personal/fsearch-links/pull/${index.number}`,
+      },
+      alreadyLinked: false,
+    });
+    expect(before.again).toMatchObject({ alreadyLinked: true });
+    expect(before.byAgent).toMatchObject({
+      pullRequest: { number: rank.number },
+      alreadyLinked: false,
+    });
+    expect(before.notOwn).toContain("can act only on its own thread");
+    expect(before.elsewhere).toContain("is not a pull request of donnes-personal/fsearch-links");
+    expect(before.missing).toContain("GitHub could not find");
+    expect(before.found).toEqual([before.linked]);
+    expect(before.shown).toMatchObject([
+      { number: index.number, source: "manual", watching: false },
+      { number: rank.number, source: "agent", watching: false },
+    ]);
+    expect(before.listed).toMatchObject({ others: 1 });
+    expect(after.found).toEqual([before.linked]);
+    expect(after.shown.map(({ number, source }) => ({ number, source }))).toEqual(
+      before.shown.map(({ number, source }) => ({ number, source })),
+    );
+    expect(after.unlink).toEqual({ wasLinked: true });
+    expect(after.unlinkAgain).toEqual({ wasLinked: false });
+    expect(after.foundAfterUnlink).toEqual([]);
+    expect(after.left).toMatchObject([{ number: rank.number }]);
+  });
+
+  it("wakes a watching thread once when its checks finish and once when a review arrives, not for its own comment, across a restart, and stops at the merge", async () => {
+    const first = await startKernel("pull-watch");
+    const repository = github.repository("donnes-personal", "monodrive-watched");
+    const work = await checkout(first, "donnes-personal", "monodrive-watched");
+    const created = (await first.run(
+      invoke("threads.create", {
+        folder: work,
+        modelSelection: { instanceId: "scripted", model: "scripted-model" },
+        accessMode: "auto",
+      }),
+    )) as { threadId: string; branch: string };
+    const { threadId } = created;
+    const agent = { who: "agent", thread: threadId, level: "auto" } as const;
+    const check: FakeCheck = { name: "test", status: "IN_PROGRESS", conclusion: null, job: 91 };
+    const pull = github.pull(repository, {
+      title: "Watch uploads",
+      head: created.branch,
+      author: "donnes-personal",
+      checks: [check],
+    });
+    const changed = () => {
+      pull.updatedAt = new Date().toISOString();
+    };
+    const wake = (kernel: typeof first) =>
+      Effect.gen(function* () {
+        yield* invoke("source-control.refresh", { folder: work, number: pull.number });
+        const turn = (yield* invoke("scripted.next-turn", { threadId })) as {
+          turn: number;
+          text: string;
+        };
+        yield* invoke("scripted.complete", { turn: turn.turn });
+        yield* invoke("threads.wait", { threadId, timeoutSeconds: 60 });
+        return turn.text;
+      }).pipe(kernel.run);
+
+    const byAutomation = await first.run(
+      refusal(
+        "threads.watchPullRequest",
+        { threadId, pullRequest: String(pull.number) },
+        { who: "automation", level: "auto" },
+      ),
+    );
+    const watched = await first.run(
+      invoke("threads.watchPullRequest", { pullRequest: String(pull.number) }, agent),
+    );
+    check.status = "COMPLETED";
+    check.conclusion = "SUCCESS";
+    changed();
+    const checksWake = await wake(first);
+    pull.reviews.push({
+      id: "R_watch",
+      author: "donnes-work",
+      state: "CHANGES_REQUESTED",
+      body: "Bound the retries.",
+      submittedAt: new Date().toISOString(),
+    });
+    changed();
+    const reviewWake = await wake(first);
+    await stopKernel(first.home);
+
+    const second = await startKernel("pull-watch", first.home);
+    const restored = await second.run(pullRequestsOf(threadId));
+    const worktree = await second.run(
+      Effect.map(
+        invoke("threads.read", { threadId }),
+        (read) => (read as { thread: { worktreePath: string } }).thread.worktreePath,
+      ),
+    );
+    await second.run(
+      invoke(
+        "source-control.respond",
+        { folder: worktree, number: pull.number, body: "Bounded at five." },
+        agent,
+      ),
+    );
+    await second.run(
+      invoke("source-control.merge", {
+        folder: work,
+        number: pull.number,
+        expectedHeadSha: pull.headSha,
+      }),
+    );
+    const mergeWake = await wake(second);
+    const ended = await second.run(pullRequestsOf(threadId));
+    await stopKernel(second.home);
+
+    expect(watched).toEqual({
+      pullRequest: {
+        host: "github.com",
+        repository: "donnes-personal/monodrive-watched",
+        number: pull.number,
+        url: `https://github.com/donnes-personal/monodrive-watched/pull/${pull.number}`,
+      },
+      watching: true,
+      wasWatching: false,
+    });
+    expect(byAutomation).toContain("Only a person or a thread's own agent watches a pull request");
+    expect(checksWake).toContain(`Update on pull request #${pull.number}`);
+    expect(checksWake).toContain("passed");
+    expect(checksWake).toContain("threads_watchPullRequest");
+    expect(reviewWake).toContain("Bound the retries.");
+    expect(reviewWake).not.toContain("passed");
+    expect(restored).toMatchObject([{ number: pull.number, watching: true }]);
+    expect(mergeWake).toContain(`Pull request #${pull.number}`);
+    expect(mergeWake).toContain("was merged into main");
+    expect(mergeWake).not.toContain("Bounded at five.");
+    expect(ended).toMatchObject([{ number: pull.number, watching: false, state: "merged" }]);
+    expect(
+      filesHolding(first.home, [PERSONAL, WORK], [NodePath.join(first.home, "fake-gh", "tokens")]),
+    ).toEqual([]);
+    expect([...first.log, ...second.log].some((line) => line.includes(PERSONAL))).toBe(false);
+  });
+
+  it("refuses a thread's twenty-first pull request before reading it", async () => {
+    const kernel = await startKernel("pull-cap");
+    const repository = github.repository("donnes-personal", "bot-box-capped");
+    const pulls = Array.from({ length: 21 }, (_, index) =>
+      github.pull(repository, {
+        title: `Change ${index}`,
+        head: `change-${index}`,
+        author: "donnes-personal",
+      }),
+    );
+    const work = await checkout(kernel, "donnes-personal", "bot-box-capped");
+    const result = await kernel.run(
+      Effect.gen(function* () {
+        const threadId = yield* createThread(work);
+        for (const pull of pulls.slice(0, 20)) {
+          yield* invoke("threads.linkPullRequest", { threadId, pullRequest: String(pull.number) });
+        }
+        const from = github.requests.length;
+        return {
+          overCap: yield* refusal("threads.linkPullRequest", {
+            threadId,
+            pullRequest: String(pulls[20]!.number),
+          }),
+          linkedAgain: yield* invoke("threads.linkPullRequest", {
+            threadId,
+            pullRequest: String(pulls[0]!.number),
+          }),
+          requests: github.requests
+            .slice(from)
+            .filter(
+              (each) =>
+                each.path.endsWith(`/pulls/${pulls[20]!.number}`) ||
+                Object.values(each.variables ?? {}).includes(pulls[20]!.number),
+            ).length,
+          count: (yield* pullRequestsOf(threadId)).length,
+        };
+      }),
+    );
+    await stopKernel(kernel.home);
+    expect(result).toEqual({
+      overCap: expect.stringContaining("Unlink one first."),
+      linkedAgain: expect.objectContaining({ alreadyLinked: true }),
+      requests: 0,
+      count: 20,
     });
   });
 });

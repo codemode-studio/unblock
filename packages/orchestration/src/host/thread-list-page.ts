@@ -2,6 +2,7 @@ import {
   type OrchestrationV2ThreadShell,
   ThreadId,
   type ThreadIssueKey,
+  type ThreadPullRequestKey,
 } from "@unblock/orchestration-contracts";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -42,6 +43,8 @@ export const listThreadPage = Effect.fn("listThreadPage")(function* (input: {
   readonly forksOf?: ThreadId;
   /** Only threads this issue is linked to. */
   readonly issue?: ThreadIssueKey;
+  /** Only threads this pull request is linked to. */
+  readonly pullRequest?: ThreadPullRequestKey;
 }) {
   const sql = yield* SqlClient.SqlClient;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -87,13 +90,25 @@ export const listThreadPage = Effect.fn("listThreadPage")(function* (input: {
             AND lower(json_extract(link.value, '$.host')) = ${input.issue.host.trim().toLowerCase()}
             AND lower(json_extract(link.value, '$.scope')) = ${input.issue.scope.trim().toLowerCase()}
         )`;
+  const pullRequest =
+    input.pullRequest === undefined
+      ? sql``
+      : sql` AND EXISTS (
+          SELECT 1 FROM json_each(
+            CASE WHEN json_valid(t.payload_json) THEN t.payload_json END, '$.pullRequests'
+          ) link
+          WHERE json_extract(link.value, '$.number') = ${input.pullRequest.number}
+            AND json_extract(link.value, '$.source') IS NOT 'stack-dismissed'
+            AND lower(json_extract(link.value, '$.host')) = ${input.pullRequest.host.trim().toLowerCase()}
+            AND lower(json_extract(link.value, '$.repository')) = ${input.pullRequest.repository.trim().toLowerCase()}
+        )`;
   const listed = sql`t.deleted_at IS NULL AND t.archived_at IS NULL${
     input.settled === undefined
       ? sql``
       : input.settled
         ? sql` AND (${settledOverride} IS 'settled' OR ${settledAt} IS NOT NULL)`
         : sql` AND ${settledOverride} IS NOT 'settled' AND ${settledAt} IS NULL`
-  }${owned}${waiting}${forks}${linked}`;
+  }${owned}${waiting}${forks}${linked}${pullRequest}`;
   const rows = yield* sql<{ readonly thread_id: string }>`
     SELECT t.thread_id FROM orchestration_v2_projection_threads t
     WHERE ${listed}${

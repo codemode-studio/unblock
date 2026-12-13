@@ -1089,7 +1089,8 @@
     {
       "upstream": "apps/server/src/orchestration-v2/pullRequestWatch.ts",
       "local": "src/orchestration-v2/pullRequestWatch.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169",
+      "patch": "Name the tool that watches and stops watching in Unblock, threads_watchPullRequest, in the wake's words. Proven by apps/cli/test/source-control.test.ts, which reads each wake (\"wakes a watching thread\")."
     },
     {
       "upstream": "apps/server/src/orchestration-v2/restartSteerPrompt.ts",
@@ -4074,6 +4075,26 @@
       "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
+      "upstream": "apps/server/src/pullRequest/pullRequestReviewGuideNormalize.test.ts",
+      "local": "src/pullRequest/pullRequestReviewGuideNormalize.test.ts",
+      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
+    },
+    {
+      "upstream": "apps/server/src/pullRequest/pullRequestReviewGuideNormalize.ts",
+      "local": "src/pullRequest/pullRequestReviewGuideNormalize.ts",
+      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
+    },
+    {
+      "upstream": "apps/server/src/pullRequest/pullRequestReviewPosition.test.ts",
+      "local": "src/pullRequest/pullRequestReviewPosition.test.ts",
+      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
+    },
+    {
+      "upstream": "apps/server/src/pullRequest/pullRequestReviewPosition.ts",
+      "local": "src/pullRequest/pullRequestReviewPosition.ts",
+      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
+    },
+    {
       "upstream": "apps/server/src/resourceTelemetry/ResourceAttribution.ts",
       "local": "src/resourceTelemetry/ResourceAttribution.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
@@ -4422,6 +4443,11 @@
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
+      "upstream": "apps/server/src/orchestration-v2/PullRequestWatchReactor.ts",
+      "local": "src/orchestration-v2/PullRequestWatchReactor.ts",
+      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
+    },
+    {
       "upstream": "apps/server/src/orchestration-v2/runtimeLayer.ts",
       "local": "src/orchestration-v2/runtimeLayer.ts",
       "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
@@ -4612,6 +4638,8 @@
     "src/provider/claudeUsageLimits.test.ts",
     "src/provider/codexLaunchArgs.test.ts",
     "src/provider/codexModelCatalog.test.ts",
+    "src/pullRequest/pullRequestReviewGuideNormalize.test.ts",
+    "src/pullRequest/pullRequestReviewPosition.test.ts",
     "src/scheduledTasks/Schedule.test.ts",
     "src/vcs/GitVcsDriver.test.ts",
     "src/vcs/GitVcsDriverCore.test.ts",

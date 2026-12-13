@@ -21,6 +21,8 @@ export interface FakeReview {
   readonly author: string;
   readonly state: "APPROVED" | "CHANGES_REQUESTED" | "COMMENTED";
   readonly body: string;
+  /** When it was submitted; the pull request's last update when left out. */
+  readonly submittedAt?: string;
 }
 
 export interface FakeThread {
@@ -31,6 +33,32 @@ export interface FakeThread {
   comments: ReadonlyArray<{
     readonly id: string;
     readonly author: string;
+    readonly body: string;
+    readonly createdAt?: string;
+  }>;
+}
+
+/** A changed file as GitHub's files API lists it. */
+export interface FakeFile {
+  readonly filename: string;
+  readonly status: "added" | "modified" | "removed" | "renamed";
+  readonly patch: string;
+  readonly previous_filename?: string;
+}
+
+/** A review as GitHub received it, with each line comment's placement. */
+export interface FakeReviewSubmission {
+  readonly number: number;
+  readonly by: string;
+  readonly event: string;
+  readonly body: string;
+  readonly commitId: string | null;
+  readonly comments: ReadonlyArray<{
+    readonly path: string;
+    readonly line: number;
+    readonly side: string;
+    readonly start_line?: number;
+    readonly start_side?: string;
     readonly body: string;
   }>;
 }
@@ -50,6 +78,9 @@ export interface FakePull {
   checks: Array<FakeCheck>;
   reviews: Array<FakeReview>;
   threads: Array<FakeThread>;
+  files: Array<FakeFile>;
+  /** Comments on the conversation, outside reviews. */
+  comments: Array<FakeIssueComment>;
 }
 
 export interface FakeIssueComment {
@@ -90,6 +121,8 @@ export interface FakeRequest {
   /** The bearer token the request carried. */
   readonly token: string | null;
   readonly operations: ReadonlyArray<string>;
+  /** A GraphQL request's variables. */
+  readonly variables?: Readonly<Record<string, unknown>>;
 }
 
 type Value =
@@ -451,6 +484,7 @@ export const makeFakeGitHub = async () => {
   const requests: Array<FakeRequest> = [];
   const viewers = new Map<string, string>();
   const merges: Array<{ number: number; method: string; by: string }> = [];
+  const reviewSubmissions: Array<FakeReviewSubmission> = [];
   const reruns: Array<{ job: number; by: string }> = [];
   let nextNumber = 1;
 
@@ -553,13 +587,24 @@ export const makeFakeGitHub = async () => {
         },
       },
     ]),
-    comments: connection([]),
+    comments: connection(
+      pull.comments.map((comment) => ({
+        id: comment.id,
+        body: comment.body,
+        createdAt: comment.createdAt,
+        lastEditedAt: null,
+        url: `https://github.com/${repository.owner}/${repository.name}/pull/${pull.number}#issuecomment-${comment.id}`,
+        isMinimized: false,
+        author: user(comment.author),
+        reactionGroups: noReactions,
+      })),
+    ),
     reviews: connection(
       pull.reviews.map((review) => ({
         id: review.id,
         body: review.body,
         state: review.state,
-        submittedAt: pull.updatedAt,
+        submittedAt: review.submittedAt ?? pull.updatedAt,
         lastEditedAt: null,
         url: `https://github.com/${repository.owner}/${repository.name}/pull/${pull.number}#${review.id}`,
         isMinimized: false,
@@ -587,7 +632,7 @@ export const makeFakeGitHub = async () => {
             id: comment.id,
             author: user(comment.author),
             body: comment.body,
-            createdAt: pull.updatedAt,
+            createdAt: comment.createdAt ?? pull.updatedAt,
             lastEditedAt: null,
             url: `https://github.com/${repository.owner}/${repository.name}/pull/${pull.number}#${comment.id}`,
             isMinimized: false,
@@ -729,6 +774,49 @@ export const makeFakeGitHub = async () => {
       found.pull.updatedAt = new Date().toISOString();
       return { comment: { id: comment.id } };
     },
+    addComment: (args: Node) => {
+      const input = inputOf(args);
+      const found = pullById(input.subjectId, viewer);
+      if (found === undefined) throw new Error("Could not resolve to a node with that id.");
+      const now = new Date().toISOString();
+      found.pull.comments.push({
+        id: `IC_${nextNumber++}`,
+        author: viewer,
+        body: String(input.body),
+        createdAt: now,
+      });
+      found.pull.updatedAt = now;
+      return { clientMutationId: null };
+    },
+    updatePullRequest: (args: Node) => {
+      const input = inputOf(args);
+      const found = pullById(input.pullRequestId, viewer);
+      if (found === undefined) throw new Error("Could not resolve to a PullRequest.");
+      if (typeof input.title === "string") found.pull.title = input.title;
+      if (typeof input.body === "string") found.pull.body = input.body;
+      if (typeof input.baseRefName === "string") {
+        if (input.baseRefName === found.pull.head) {
+          throw new Error("Cannot change the base branch to the head branch.");
+        }
+        found.pull.base = input.baseRefName;
+      }
+      found.pull.updatedAt = new Date().toISOString();
+      return { pullRequest: { id: input.pullRequestId } };
+    },
+    markPullRequestReadyForReview: (args: Node) => {
+      const found = pullById(inputOf(args).pullRequestId, viewer);
+      if (found === undefined) throw new Error("Could not resolve to a PullRequest.");
+      found.pull.isDraft = false;
+      found.pull.updatedAt = new Date().toISOString();
+      return { pullRequest: pullNode(found.repository, found.pull, viewer) };
+    },
+    convertPullRequestToDraft: (args: Node) => {
+      const found = pullById(inputOf(args).pullRequestId, viewer);
+      if (found === undefined) throw new Error("Could not resolve to a PullRequest.");
+      found.pull.isDraft = true;
+      found.pull.updatedAt = new Date().toISOString();
+      return { pullRequest: pullNode(found.repository, found.pull, viewer) };
+    },
     resolveReviewThread: (args: Node) => {
       const found = threadById(inputOf(args).threadId, viewer);
       if (found === undefined) throw new Error("Could not resolve to a PullRequestReviewThread.");
@@ -836,6 +924,8 @@ export const makeFakeGitHub = async () => {
     body: Node,
     viewer: string,
     response: NodeHttp.ServerResponse,
+    query: URLSearchParams,
+    accept: string | undefined,
   ) => {
     if (method === "GET" && path === "/user") return json(response, 200, { login: viewer, id: 1 });
     const repo = /^\/repos\/([^/]+)\/([^/]+)(\/.*)?$/.exec(path);
@@ -884,6 +974,8 @@ export const makeFakeGitHub = async () => {
         checks: [],
         reviews: [],
         threads: [],
+        files: [],
+        comments: [],
       };
       repository.pulls.push(pull);
       return json(response, 201, {
@@ -912,6 +1004,93 @@ export const makeFakeGitHub = async () => {
         number: issue.number,
         html_url: issueUrl(repository, issue),
       });
+    }
+    const pullPath = /^\/pulls\/(\d+)(?:\/(reviews|files))?$/.exec(below);
+    const reviewed = repository.pulls.find((each) => String(each.number) === pullPath?.[1]);
+    if (pullPath !== null && reviewed === undefined) {
+      return json(response, 404, { message: "Not Found" });
+    }
+    if (method === "GET" && reviewed !== undefined && pullPath?.[2] === undefined) {
+      if (accept !== "application/vnd.github.diff") {
+        return json(response, 404, { message: `fake GitHub has no ${method} ${path} as JSON` });
+      }
+      response.writeHead(200, { "content-type": "text/plain; charset=utf-8" });
+      response.end(
+        reviewed.files
+          .map((file) => {
+            const from = file.previous_filename ?? file.filename;
+            return [
+              `diff --git a/${from} b/${file.filename}`,
+              `--- ${file.status === "added" ? "/dev/null" : `a/${from}`}`,
+              `+++ ${file.status === "removed" ? "/dev/null" : `b/${file.filename}`}`,
+              file.patch,
+              "",
+            ].join("\n");
+          })
+          .join(""),
+      );
+      return;
+    }
+    if (method === "GET" && reviewed !== undefined && pullPath?.[2] === "files") {
+      const perPage = Number(query.get("per_page") ?? 30);
+      const start = (Number(query.get("page") ?? 1) - 1) * perPage;
+      return json(
+        response,
+        200,
+        reviewed.files.slice(start, start + perPage).map((file) => {
+          const lines = file.patch.split("\n");
+          const additions = lines.filter((line) => line.startsWith("+")).length;
+          const deletions = lines.filter((line) => line.startsWith("-")).length;
+          return Object.assign({}, file, { additions, deletions, changes: additions + deletions });
+        }),
+      );
+    }
+    if (method === "POST" && reviewed !== undefined && pullPath?.[2] === "reviews") {
+      if (body.event === "APPROVE" && reviewed.author === viewer) {
+        return json(response, 422, {
+          message: "Unprocessable Entity",
+          errors: ["Can not approve your own pull request"],
+          status: "422",
+        });
+      }
+      const comments = Array.isArray(body.comments)
+        ? (body.comments as ReadonlyArray<FakeReviewSubmission["comments"][number]>)
+        : [];
+      const now = new Date().toISOString();
+      const id = `R_${nextNumber++}`;
+      reviewed.reviews.push({
+        id,
+        author: viewer,
+        state:
+          body.event === "APPROVE"
+            ? "APPROVED"
+            : body.event === "REQUEST_CHANGES"
+              ? "CHANGES_REQUESTED"
+              : "COMMENTED",
+        body: String(body.body ?? ""),
+        submittedAt: now,
+      });
+      for (const comment of comments) {
+        reviewed.threads.push({
+          id: `T_${nextNumber++}`,
+          path: comment.path,
+          line: comment.line,
+          resolved: false,
+          comments: [
+            { id: `C_${nextNumber++}`, author: viewer, body: comment.body, createdAt: now },
+          ],
+        });
+      }
+      reviewed.updatedAt = now;
+      reviewSubmissions.push({
+        number: reviewed.number,
+        by: viewer,
+        event: String(body.event),
+        body: String(body.body ?? ""),
+        commitId: typeof body.commit_id === "string" ? body.commit_id : null,
+        comments,
+      });
+      return json(response, 200, { id, state: body.event });
     }
     const issuePath = /^\/issues\/(\d+)(\/comments)?$/.exec(below);
     const issue = repository.issues.find((each) => String(each.number) === issuePath?.[1]);
@@ -989,7 +1168,8 @@ export const makeFakeGitHub = async () => {
       const authorization = request.headers.authorization ?? "";
       const token = /^(?:bearer|token) (.+)$/i.exec(authorization)?.[1] ?? null;
       const viewer = token === null ? undefined : viewers.get(token);
-      const path = new URL(request.url ?? "/", "http://fake").pathname;
+      const address = new URL(request.url ?? "/", "http://fake");
+      const path = address.pathname;
       const text = Buffer.concat(chunks).toString("utf8");
       const body = text === "" ? {} : (JSON.parse(text) as Node);
       const method = request.method ?? "GET";
@@ -1000,6 +1180,7 @@ export const makeFakeGitHub = async () => {
           path,
           token,
           operations: document.operations.map((operation) => operation.name),
+          ...(isNode(body.variables) ? { variables: body.variables } : {}),
         });
         if (viewer === undefined) return json(response, 401, { message: "Bad credentials" });
         const select = execute(document, isNode(body.variables) ? body.variables : {});
@@ -1017,7 +1198,7 @@ export const makeFakeGitHub = async () => {
       }
       requests.push({ method, path, token, operations: [] });
       if (viewer === undefined) return json(response, 401, { message: "Bad credentials" });
-      rest(method, path, body, viewer, response);
+      rest(method, path, body, viewer, response, address.searchParams, request.headers.accept);
     });
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -1054,6 +1235,8 @@ export const makeFakeGitHub = async () => {
     requests,
     /** The merges GitHub made, with the method and the login that asked. */
     merges,
+    /** The reviews GitHub received, as they were sent. */
+    reviewSubmissions,
     /** The check jobs re-run, with the login that asked. */
     reruns,
     /** Requests to the log storage GitHub redirects a check's log to, on another origin. */
@@ -1096,6 +1279,8 @@ export const makeFakeGitHub = async () => {
         checks: [],
         reviews: [],
         threads: [],
+        files: [],
+        comments: [],
         ...pull,
       };
       repository.pulls.push(made);

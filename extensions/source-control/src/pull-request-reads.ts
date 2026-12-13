@@ -39,6 +39,13 @@ interface Entry<P> {
   readonly failure: { readonly reason: string; readonly backoffMs: number } | undefined;
 }
 
+/** What every kind of read shares per account: a rate limit's pause and the budget of reads. */
+export const makeAccounts = () => ({
+  pausedUntil: new Map<string, number>(),
+  spent: new Map<string, Array<number>>(),
+});
+export type Accounts = ReturnType<typeof makeAccounts>;
+
 /**
  * What threads' pull requests read, kept per pull request: each is read at
  * most once however many threads link to it, again only when its cadence
@@ -48,12 +55,11 @@ interface Entry<P> {
  * account has made `READS_PER_MINUTE` in the last minute, and an account's
  * pull requests are spread out so they all fit in that budget.
  */
-export const make = <P extends Pulled>() =>
+export const make = <P extends Pulled>(accounts: Accounts = makeAccounts()) =>
   Effect.sync(() => {
     const entries = new Map<string, Entry<P>>();
     const reading = new Map<string, Deferred.Deferred<P, Unread>>();
-    const pausedUntil = new Map<string, number>();
-    const spent = new Map<string, Array<number>>();
+    const { pausedUntil, spent } = accounts;
 
     const spacing = (account: string) => {
       let followed = 0;

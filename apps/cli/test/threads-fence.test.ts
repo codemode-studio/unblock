@@ -448,7 +448,7 @@ describe("work from a link", () => {
   );
 
   it(
-    "keeps a link below full access off issues: it neither reads them nor ties one to a thread",
+    "keeps a link below full access off issues and off reviewing, editing, tying and watching pull requests",
     SLOW,
     async () => {
       const reasons = await run(
@@ -460,6 +460,17 @@ describe("work from a link", () => {
             why(below.call("source-control.issue", { folder: folder(), issue: "1" })),
             why(below.call("threads.linkIssue", { threadId, issue: "1" })),
             why(below.call("threads.unlinkIssue", { threadId, issue: "1" })),
+            why(
+              below.call("source-control.review", {
+                folder: folder(),
+                number: 1,
+                verdict: "comment",
+              }),
+            ),
+            why(below.call("source-control.update", { folder: folder(), number: 1, title: "x" })),
+            why(below.call("threads.linkPullRequest", { threadId, pullRequest: "1" })),
+            why(below.call("threads.unlinkPullRequest", { threadId, pullRequest: "1" })),
+            why(below.call("threads.watchPullRequest", { threadId, pullRequest: "1" })),
           ]);
         }),
       );
@@ -470,9 +481,15 @@ describe("work from a link", () => {
           "source-control.issue",
           "threads.linkIssue",
           "threads.unlinkIssue",
-        ].map(
-          (id) =>
-            `${id} isn't open to work that came from issues-below through a link below full access. Its owner can run it on the machine this ran on.`,
+          "source-control.review",
+          "source-control.update",
+          "threads.linkPullRequest",
+          "threads.unlinkPullRequest",
+          "threads.watchPullRequest",
+        ].map((id) =>
+          id === "source-control.review" || id === "source-control.update"
+            ? `${id} needs the auto level; this caller has auto-accept-edits.`
+            : `${id} isn't open to work that came from issues-below through a link below full access. Its owner can run it on the machine this ran on.`,
         ),
       );
     },

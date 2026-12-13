@@ -7,6 +7,8 @@ import * as Stream from "effect/Stream";
 
 export type PullRequest = PullRequestHost.PullRequest;
 export type Change = PullRequestHost.Change;
+export type Named = PullRequestHost.Named;
+export type WatchRead = PullRequestHost.WatchRead;
 export const Unavailable = PullRequestHost.PullRequestHostError;
 
 /** An extension that finds and reads threads' pull requests on the code hosts it reaches. */
@@ -51,6 +53,15 @@ export const layer = (registry: Registry["Service"]) => {
           ? Effect.fail(none)
           : Effect.firstSuccessOf(all.map((each) => each.read(input))),
       ),
+    watchRead: (input) =>
+      Effect.flatMap(implementations, (all) => {
+        const readers = all.flatMap((each) =>
+          each.watchRead === undefined ? [] : [each.watchRead],
+        );
+        return readers.length === 0
+          ? Effect.fail(none)
+          : Effect.firstSuccessOf(readers.map((watchRead) => watchRead(input)));
+      }),
     changes: ExtensionPoint.watch(point).pipe(
       Stream.provideService(Registry, registry),
       Stream.switchMap((all) =>

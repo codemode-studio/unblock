@@ -135,7 +135,8 @@
     {
       "upstream": "packages/source-control-github/src/server/GitHubPullRequestApi.ts",
       "local": "src/server/GitHubPullRequestApi.ts",
-      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
+      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0",
+      "patch": "Carry a pull request's new base: source-control.update moves a pull request to another base branch, which upstream's edit leaves out. Proven by apps/cli/test/source-control.test.ts (\"edits a pull request's title, body and base\")."
     },
     {
       "upstream": "packages/source-control-github/src/server/GitHubPullRequestProvider.test.ts",
@@ -145,7 +146,8 @@
     {
       "upstream": "packages/source-control-github/src/server/GitHubPullRequestProvider.ts",
       "local": "src/server/GitHubPullRequestProvider.ts",
-      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
+      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0",
+      "patch": "Carry a pull request's new base: source-control.update moves a pull request to another base branch, which upstream's edit leaves out. Proven by apps/cli/test/source-control.test.ts (\"edits a pull request's title, body and base\")."
     },
     {
       "upstream": "packages/source-control-github/src/server/GitHubQuota.test.ts",
@@ -275,7 +277,8 @@
     {
       "upstream": "packages/source-control-github/src/server/pullRequestMutations.graphql.ts",
       "local": "src/server/pullRequestMutations.graphql.ts",
-      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
+      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0",
+      "patch": "Carry a pull request's new base: source-control.update moves a pull request to another base branch, which upstream's edit leaves out. Proven by apps/cli/test/source-control.test.ts (\"edits a pull request's title, body and base\")."
     },
     {
       "upstream": "packages/source-control-github/src/server/pullRequestReads.graphql.ts",
