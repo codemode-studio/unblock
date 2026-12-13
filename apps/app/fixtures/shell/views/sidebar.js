@@ -255,7 +255,7 @@ function groupOptions({ key, members }, select, edit) {
 
 function hoverActions(status, actions, held) {
   return row(
-    { minW: 48, h: 22, shrink: false, align: "center", justify: "end" },
+    { minW: 22, h: 22, shrink: false, align: "center", justify: "end" },
     held
       ? actions(true)
       : [
@@ -825,8 +825,7 @@ function render(snapshot, layout, selection, select, sidebarHeight, reducedMotio
       : working
         ? icon("working", "text-interactive", 11)
         : null;
-    const actions = (title, onNew, menuOpen, toggleMenu) => (held) => [
-      iconButton({ key: "new-" + key, title, symbol: "plus", size: 22, onPress: onNew }),
+    const actions = (menuOpen, toggleMenu) => (held) => [
       iconButton({
         key: "options-" + key,
         title: project ? "Project options" : "Group options",
@@ -885,15 +884,10 @@ function render(snapshot, layout, selection, select, sidebarHeight, reducedMotio
           label(title, "body", { grow: 1, color: "text-strong", weight: 500, truncate: true }),
           hoverActions(
             [urgent ?? label(ageOf(first), "meta"), label(String(members.length), "meta")],
-            actions(
-              "New thread in " + title,
-              () => select("new:" + first.projectId + "/" + first.group.id),
-              menuOpen,
-              () => {
-                groupMenu = groupMenu?.key === key ? null : { key, members };
-                projectMenu = null;
-              },
-            ),
+            actions(menuOpen, () => {
+              groupMenu = groupMenu?.key === key ? null : { key, members };
+              projectMenu = null;
+            }),
             menuOpen,
           ),
           row({ w: 10, h: 10, center: true, rotate: open ? 90 : 0, shrink: false }, [
@@ -906,15 +900,10 @@ function render(snapshot, layout, selection, select, sidebarHeight, reducedMotio
     const menuOpen = projectMenu === key;
     const trailing = hoverActions(
       [urgent, label(String(members.length), "meta")],
-      actions(
-        "New thread in " + project.title,
-        () => select("new:" + project.id),
-        menuOpen,
-        () => {
-          projectMenu = projectMenu === key ? null : key;
-          groupMenu = null;
-        },
-      ),
+      actions(menuOpen, () => {
+        projectMenu = projectMenu === key ? null : key;
+        groupMenu = null;
+      }),
       menuOpen,
     );
     return item(

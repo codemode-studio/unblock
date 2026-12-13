@@ -970,7 +970,9 @@ mod tests {
             "the draft starts in monodrive"
         );
 
-        rt.click("new-project-unblock-group-rune-client");
+        rt.click("options-project-unblock-group-rune-client");
+        rt.frame(0.3);
+        rt.click("group-new-thread");
         rt.frame(0.3);
         rt.click("composer-draft");
         rt.paste("Measure the scroll budget");
