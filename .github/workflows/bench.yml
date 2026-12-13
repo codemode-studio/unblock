@@ -1,21 +1,22 @@
 name: Bench
 
-# vp run bench on the quiet Mac: a self-hosted runner labeled `bench` that
-# runs nothing else. A self-hosted runner must never run code from an
-# untrusted pull request, so this runs only for pushes to main and a
-# maintainer's dispatch, and the Mac holds no credentials. It stays off until
-# the repository variable BENCH_RUNNER is "true". That Mac keeps its noise
-# floors outside the checkout, which each run cleans, at
-# ~/bench-floors.json, written by `vp run bench noise --out ~/bench-floors.json`
-# from a checkout of main; a run without it uses the default floors.
+# `vp run bench` on a Blacksmith runner, started by hand: after a big change
+# lands on main, or whenever two commits need comparing. Pick the branch or
+# tag to measure in the "Run workflow" menu, or pass it to
+# `gh workflow run bench.yml --ref <branch>`. It runs for no push and no pull
+# request. A runner is a virtual machine on a shared host, so compare runs
+# from the same runner type only, and never with numbers from a laptop.
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
     inputs:
       against:
         description: "Commit to compare against (empty: the one before this)"
         required: false
+      profile:
+        description: "quick takes a few minutes; full is what to trust"
+        type: choice
+        options: [full, quick]
+        default: full
       only:
         description: "Scenarios, space separated (empty: all)"
         required: false
@@ -30,9 +31,8 @@ concurrency:
 jobs:
   bench:
     name: Benchmarks
-    if: vars.BENCH_RUNNER == 'true'
-    runs-on: [self-hosted, macOS, bench]
-    timeout-minutes: 240
+    runs-on: blacksmith-8vcpu-ubuntu-2404
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
         with:
@@ -40,24 +40,29 @@ jobs:
       - uses: ./.github/actions/setup
       - name: Run
         env:
-          AGAINST: ${{ inputs.against || github.event.before }}
+          AGAINST: ${{ inputs.against }}
+          PROFILE: ${{ inputs.profile }}
           ONLY: ${{ inputs.only }}
         run: |
+          against=${AGAINST:-$(git rev-parse HEAD^)}
           args=""
           for scenario in $ONLY; do args="$args --only $scenario"; done
-          if git cat-file -e "$AGAINST^{commit}" 2>/dev/null && git cat-file -e "$AGAINST:scripts/bench/main.ts" 2>/dev/null; then
-            if [ -f "$HOME/bench-floors.json" ]; then args="$args --floors $HOME/bench-floors.json"; fi
-            vp run bench export "$AGAINST" --to "$PWD/.scratch/bench/base"
-            vp run bench ab .scratch/bench/base . $args
-          else
-            vp run bench run $args
-          fi
+          if [ "$PROFILE" = quick ]; then args="$args --quick"; fi
+          vp run bench export "$against" --to "$PWD/.scratch/bench/base"
+          status=0
+          vp run bench ab .scratch/bench/base . $args | tee "$RUNNER_TEMP/ab.txt" || status=$?
+          {
+            echo "### $(git rev-parse --short HEAD) against $(git rev-parse --short "$against") ($PROFILE)"
+            echo
+            grep '^|' "$RUNNER_TEMP/ab.txt" || echo "No table: see the log."
+            echo
+            grep -E '^(worse|nothing gated|skipped|before: |after: |warning: )' "$RUNNER_TEMP/ab.txt" | sed 's/^/- /' || true
+          } >>"$GITHUB_STEP_SUMMARY"
+          exit $status
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: bench-${{ github.sha }}
-          path: |
-            .scratch/bench/ab-*/*.json
-            .scratch/bench/full-*.json
+          path: .scratch/bench/ab-*/*.json
           include-hidden-files: true
           if-no-files-found: ignore

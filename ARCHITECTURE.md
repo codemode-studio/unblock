@@ -3984,10 +3984,14 @@ paced answer's stored rows and bytes (`streaming.paced.eventRows`,
 `streaming.paced.eventBytes`), which are counts and do not depend on timing.
 
 CI runs `vp run check` on Linux x86_64 and arm64 and on macOS, so the budgets
-test fails a pull request that sends more bytes. Timing gates only `main`: a
-pull request gets `bench ab --quick` against its base on a shared Mac as a
-comment that never fails, and each push to `main` runs the full profile on a
-quiet self-hosted Mac against the commit before, failing on a regression.
+test fails a pull request that sends more bytes. Timing is measured by hand:
+no push and no pull request runs the benchmark. `workflows/bench.yml` runs
+`bench ab` on a Blacksmith Linux runner when someone starts it, after a big
+change lands on `main` or when two commits need comparing, and fails when a
+gated metric got worse. The owner decided this on 2026-12-13: his own
+computer is too busy to time anything, and a benchmark on every push costs
+more than it tells. Its runs compare with each other, never with numbers from
+another machine.
 
 The full check first ran on macOS on 2026-12-12: macOS 27.2.1 on Apple
 silicon, Node 24.22, Apple Git 2.54. What it found, and what still differs
