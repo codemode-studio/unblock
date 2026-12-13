@@ -81,6 +81,8 @@ export interface FakePull {
   files: Array<FakeFile>;
   /** Comments on the conversation, outside reviews. */
   comments: Array<FakeIssueComment>;
+  /** Who merged it, once merged. */
+  mergedBy?: string;
 }
 
 export interface FakeIssueComment {
@@ -538,7 +540,7 @@ export const makeFakeGitHub = async () => {
     mergedAt: pull.state === "MERGED" ? pull.updatedAt : null,
     closedAt: pull.state === "OPEN" ? null : pull.updatedAt,
     mergeCommit: null,
-    mergedBy: null,
+    mergedBy: pull.mergedBy === undefined ? null : user(pull.mergedBy),
     headRefName: pull.head,
     baseRefName: pull.base,
     headRefOid: pull.headSha,
@@ -761,6 +763,7 @@ export const makeFakeGitHub = async () => {
         throw new Error("Head branch was modified. Review and try the merge again.");
       }
       found.pull.state = "MERGED";
+      found.pull.mergedBy = viewer;
       found.pull.updatedAt = new Date().toISOString();
       merges.push({ number: found.pull.number, method: String(input.mergeMethod), by: viewer });
       return { pullRequest: pullNode(found.repository, found.pull, viewer) };

@@ -1302,7 +1302,7 @@ export default Extension.make({
       }),
     );
 
-    const acted = (repository: Repository, number: number, caller: Caller) =>
+    const acted = (repository: Repository, number: number) =>
       repository.connection.pullRequests.getChangeRequest({ ...ref(repository), number }).pipe(
         Effect.flatMap((read) =>
           reads.remember(repository.key, accountOf(repository), pullRequestOf(repository, read)),
@@ -1318,7 +1318,6 @@ export default Extension.make({
             host: repository.host,
             repository: repository.repository,
             number,
-            ...(caller.thread === undefined ? {} : { threadId: caller.thread }),
           }),
         ),
         Effect.map(Option.getOrUndefined),
@@ -1337,7 +1336,7 @@ export default Extension.make({
             ...(method === undefined ? {} : { mergeMethod: method }),
           })
           .pipe(Effect.mapError(explain));
-        const after = yield* acted(repository, target, caller);
+        const after = yield* acted(repository, target);
         return after === undefined
           ? {
               number: target,
@@ -1381,7 +1380,7 @@ export default Extension.make({
               ),
             );
         }
-        yield* acted(repository, target.number, caller);
+        yield* acted(repository, target.number);
         return { replied: body !== undefined, resolved: resolved ?? null };
       }),
     );
@@ -1419,7 +1418,7 @@ export default Extension.make({
             nativeId === undefined ? { name, url } : { name, url, nativeId },
           ),
         }).pipe(Effect.mapError(explain));
-        yield* acted(repository, target, caller);
+        yield* acted(repository, target);
         return outcomes;
       }),
     );
@@ -1487,7 +1486,7 @@ export default Extension.make({
               ...(expectedHeadSha === undefined ? {} : { expectedHeadSha }),
             })
             .pipe(Effect.mapError(explain));
-          const after = yield* acted(repository, target, caller);
+          const after = yield* acted(repository, target);
           return { number: target, url: after?.url ?? "" };
         }),
     );
@@ -1533,7 +1532,7 @@ export default Extension.make({
               ),
             );
         }
-        const after = yield* acted(repository, target, caller);
+        const after = yield* acted(repository, target);
         if (after === undefined) {
           return yield* new Command.Failure({
             reason: `${repository.host} accepted the edit, but reading the pull request afterwards failed. source-control.read shows it.`,

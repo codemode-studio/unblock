@@ -5,9 +5,10 @@
 // thread that watches it, on its own cadence and budget. Nothing runs while no thread watches: one
 // read of the projections at start restores the watches that exist, and the sweep, a minute apart,
 // stops once none is left. A new watch is read at once, as upstream reads it for its baseline, and so
-// is a pull request someone acted on here. A merge or close made by the thread's own agent ends its
-// watch without waking it. There are no fingerprints, comment tails past a host's first page, wakes
-// combined across pull requests, or merge-command detection in shells.
+// is a pull request someone acted on here. A merge made as the account the host reads with ends a
+// watch without waking its thread, as that account's own comments never wake it, whichever read
+// sees it first. There are no fingerprints, wakes combined across pull requests, or merge-command
+// detection in shells.
 
 import {
   CommandId,
@@ -79,6 +80,11 @@ const endsWithoutRead = ({ thread }: Target) =>
   thread.settledAt !== null ||
   thread.lineage.relationshipToParent === "subagent";
 
+const mergedByReader = (detail: PullRequestHost.WatchDetail) =>
+  detail.state === "merged" &&
+  detail.viewer != null &&
+  detail.mergedBy?.login.toLowerCase() === detail.viewer.toLowerCase();
+
 const logged = (what: string, target: Target) =>
   Effect.catchCauseIf(
     (cause: Cause.Cause<unknown>) => !Cause.hasInterruptsOnly(cause),
@@ -142,7 +148,6 @@ export const make = Effect.gen(function* () {
     key: string,
     targets: ReadonlyArray<Target>,
     fresh: boolean,
-    actor: string | undefined,
   ) {
     const first = targets[0]!;
     const project = Option.getOrUndefined(yield* projects.getShell(first.thread.projectId));
@@ -185,7 +190,7 @@ export const make = Effect.gen(function* () {
           return record(
             target,
             null,
-            actor === target.thread.id
+            mergedByReader(detail)
               ? undefined
               : pullRequestWatchEndMessage({
                   number: target.link.number,
@@ -213,10 +218,13 @@ export const make = Effect.gen(function* () {
       },
       { discard: true },
     ).pipe(Effect.catchCauseIf((cause) => !Cause.hasInterruptsOnly(cause), Effect.logDebug));
+    yield* Effect.logDebug(
+      `Read watched pull request #${first.link.number} of ${first.link.repository}${fresh ? " fresh" : ""}`,
+    );
   });
 
   /** Reads every watch, or only pull request `only`'s; says how many watches are left. */
-  const pass = (only: string | undefined, fresh: boolean, actor?: string) =>
+  const pass = (only: string | undefined, fresh: boolean) =>
     passes.withPermits(1)(
       Effect.gen(function* () {
         const threads = yield* projections.getThreadsWithPullRequests();
@@ -249,15 +257,15 @@ export const make = Effect.gen(function* () {
         yield* Effect.forEach(
           groups,
           ([key, members]) =>
-            readGroup(key, members, fresh, actor).pipe(logged("watch read failed", members[0]!)),
+            readGroup(key, members, fresh).pipe(logged("watch read failed", members[0]!)),
           { concurrency: GROUP_READS, discard: true },
         );
         return left;
       }),
     );
 
-  const readNow = (pullRequest: string, actor?: string) =>
-    pass(pullRequest, true, actor).pipe(
+  const readNow = (pullRequest: string) =>
+    pass(pullRequest, true).pipe(
       Effect.catchCauseIf(
         (cause) => !Cause.hasInterruptsOnly(cause),
         (cause) => Effect.logDebug("pull request watch read failed", Cause.pretty(cause)),
@@ -331,10 +339,7 @@ export const make = Effect.gen(function* () {
             Deferred.await(restored),
             Effect.suspend(() =>
               running
-                ? readNow(
-                    threadPullRequestKeyOf(normalizeThreadPullRequestKey(change)),
-                    change.threadId,
-                  )
+                ? readNow(threadPullRequestKeyOf(normalizeThreadPullRequestKey(change)))
                 : Effect.void,
             ),
           ),

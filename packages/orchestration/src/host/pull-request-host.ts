@@ -30,8 +30,6 @@ export interface Change {
   readonly host: string;
   readonly repository: string;
   readonly number: number;
-  /** The thread whose agent acted, when one did. */
-  readonly threadId?: string;
 }
 
 /** A pull request a thread may be tied to, as its host names it. */

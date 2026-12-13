@@ -2152,9 +2152,13 @@ command with `watching` where upstream has two tools.
   which logins ("A review requesting changes by @donnes-work", "3 new
   comments by @a and @b", checks finished with up to ten failing names of
   at most 80 characters), and tells the agent to read the pull request with
-  `source-control_read`, where the words arrive as a tool's result. A merge or
-  close the thread's own agent made here (`source-control.merge` from that
-  thread) ends its watch without a message.
+  `source-control_read`, where the words arrive as a tool's result. A merge
+  the code host says was made as the account the kernel reads with ends the
+  watch without a message, as that account's comments never wake it, so it
+  makes no difference which read sees the merge first: the thread's own
+  agent's merge, and a person's here or on the host as that account. A close
+  wakes the thread, since the host does not say who closed it and Unblock
+  has no command that closes one.
 - **What bounds it.** Each read is at most one per cadence step per pull
   request, and each change is told once. Comment-only wakes are bounded
   by upstream's `PULL_REQUEST_WATCH_WAKE_LIMIT`: after 10 in a row with no
