@@ -256,7 +256,15 @@ const extListCommand = Command.make("list", { machine: machineFlag }).pipe(
   Command.withHandler(({ machine }) =>
     Effect.gen(function* () {
       const kernel = yield* KernelClient.KernelClient;
-      const extensions = yield* kernel["extension.list"]();
+      const [hello, extensions] = yield* Effect.all(
+        [KernelClient.hello(), kernel["extension.list"]()],
+        { concurrency: "unbounded" },
+      );
+      if (hello.starting !== undefined) {
+        yield* Console.log(
+          `starting, ${hello.starting.loaded} of ${hello.starting.extensions} extensions loaded`,
+        );
+      }
       for (const extension of extensions.toSorted((a, b) => a.id.localeCompare(b.id))) {
         const version = extension.version === undefined ? "" : ` ${extension.version}`;
         yield* Console.log(

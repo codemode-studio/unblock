@@ -754,7 +754,8 @@ export class KernelRpcs extends RpcGroup.make(
   `ConnectionBusy` (`limit: "starting"`). Once started, the gate is one
   boolean read per call. `un serve --detach` still returns only once the
   kernel has started, and `un status` says `starting, 9 of 16 extensions
-  loaded` (with `--json`, `starting`) and leaves out what needs commands.
+  loaded` (with `--json`, `starting`) and leaves out what needs commands;
+  `un ext list` puts the same line before the extensions loaded so far.
 - **`kernel.hello` is a client's first call** on any transport. The client
   sends the protocol it speaks (`PROTOCOL_VERSION`, now 1) and may send a
   caller, narrowed as for `command.list`. The kernel answers with its
@@ -3223,7 +3224,7 @@ later it carries delegation.
   "Nothing was sent" and why: unreachable, another machine at its
   addresses, expired, no longer linked there, busy, an input over 256 KiB,
   or a peer too old to know links. A refusal or failure there names the
-  machine and passes its message. A request B answers with \`KernelStopping\`
+  machine and passes its message. A request B answers with `KernelStopping`
   (it stopped before it finished starting, so nothing ran) also says
   "Nothing was sent". Once written, a lost connection, 330
   seconds without an answer (so `threads.wait`'s 300 fit) or an unlink in

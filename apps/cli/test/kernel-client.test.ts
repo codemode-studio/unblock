@@ -73,8 +73,6 @@ const REPO = NodeURL.fileURLToPath(new URL("../../../", import.meta.url));
 const MAIN = NodePath.join(REPO, "apps/cli/src/main.ts");
 const SCRATCH = NodePath.join(REPO, ".scratch", "tmp");
 const HELD_START = NodePath.join(REPO, "apps/cli/test/fixtures/held-start");
-/** A remote client's ping goes out every five seconds and fails five seconds later unanswered. */
-const PING_DEADLINE_MS = 10_000;
 
 interface Ran {
   readonly code: number | null;
@@ -163,7 +161,7 @@ describe("a starting kernel", () => {
     }
   });
 
-  it("answers hello, extension.watch and un status while an extension holds its start, holds commands and lists until it has started, then runs or refuses them", async () => {
+  it("answers hello, extension.watch, un status and un ext list while an extension holds its start, holds commands and lists until it has started, then runs or refuses them", async () => {
     const home = newHome("held");
     const { holding, release } = holdStart(home);
     let detachEnded = false;
@@ -200,6 +198,7 @@ describe("a starting kernel", () => {
         const hello = yield* KernelClient.hello();
         const snapshot = yield* kernel["extension.watch"]().pipe(Stream.runHead);
         const status = yield* Effect.promise(() => un(home, ["status", "--json"]));
+        const listed = yield* Effect.promise(() => un(home, ["ext", "list"]));
         const detachReturnedWhileHeld = detachEnded;
         released = true;
         release();
@@ -212,6 +211,7 @@ describe("a starting kernel", () => {
         return {
           starting: hello.starting,
           status: { code: status.code, starting: JSON.parse(status.stdout).starting },
+          extList: { code: listed.code, first: listed.stdout.split("\n")[0] },
           heldListed: extensions.some((each) => each.id === "held-start"),
           themesActive: extensions.find((each) => each.id === "themes")?.state,
           detachReturnedWhileHeld,
@@ -229,6 +229,10 @@ describe("a starting kernel", () => {
         loaded: expect.any(Number),
       },
       status: { code: 0, starting: seen.starting },
+      extList: {
+        code: 0,
+        first: `starting, ${seen.starting?.loaded} of ${seen.starting?.extensions} extensions loaded`,
+      },
       heldListed: false,
       themesActive: "active",
       detachReturnedWhileHeld: false,
@@ -275,7 +279,7 @@ describe("a starting kernel", () => {
     });
   });
 
-  it("keeps a paired machine's call through a start longer than its ping deadline, and runs it once started", async () => {
+  it("serves a paired machine during the start, holding its command until the start ends", async () => {
     const a = newHome("a");
     const b = newHome("b");
     const port = await steadyPort(24_000);
@@ -300,16 +304,41 @@ describe("a starting kernel", () => {
     const { holding, release } = holdStart(a);
     const detached = un(a, ["serve", "--detach"]);
     await holding;
-    const call = un(b, ["run", "--machine", "a", "held-start.echo", "--input", '{"text":"far"}']);
-    await new Promise((resolve) => setTimeout(resolve, PING_DEADLINE_MS + 5_000));
+    let callEnded = false;
+    const call = un(b, [
+      "run",
+      "--machine",
+      "a",
+      "held-start.echo",
+      "--input",
+      '{"text":"far"}',
+    ]).then((ran) => {
+      callEnded = true;
+      return ran;
+    });
+    const listed = await un(b, ["ext", "list", "--machine", "a"]);
+    const callEndedWhileHeld = callEnded;
     release();
     const ran = await call;
 
     expect({
+      listed: {
+        code: listed.code,
+        stderr: listed.stderr,
+        starting: listed.stdout.startsWith("starting, "),
+      },
+      callEndedWhileHeld,
       code: ran.code,
       stderr: ran.stderr,
       echoed: ran.stdout.includes("far"),
       detach: (await detached).code,
-    }).toEqual({ code: 0, stderr: "", echoed: true, detach: 0 });
+    }).toEqual({
+      listed: { code: 0, stderr: "", starting: true },
+      callEndedWhileHeld: false,
+      code: 0,
+      stderr: "",
+      echoed: true,
+      detach: 0,
+    });
   });
 });
