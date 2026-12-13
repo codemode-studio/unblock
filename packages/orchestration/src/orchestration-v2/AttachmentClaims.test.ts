@@ -1,9 +1,9 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/orchestration-v2/AttachmentClaims.test.ts
-// at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
+// at commit fc9d1b57cf517bac7375d82b9d6fffec1985aef0.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
 import * as DocumentText from "../provider/DocumentText.ts";
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- seeds and lists attachment files synchronously to assert what a claim keeps
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 

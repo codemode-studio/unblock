@@ -36,7 +36,6 @@ import * as Tracer from "effect/Tracer";
 
 import { CodexProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/CodexAdapterV2.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
-import * as ThreadSettlementService from "../orchestration-v2/ThreadSettlementService.ts";
 import { withLiveTextDeltas } from "../orchestration-v2/ThreadStream.ts";
 import { threadStreamEventItem } from "../orchestration-v2/WireProjection.ts";
 import * as AssistantTextHub from "./assistant-text-hub.ts";
@@ -106,7 +105,7 @@ const withRuntime = <A, E>(
     E,
     | AssistantTextHub.AssistantTextHub
     | Orchestrator.OrchestratorV2
-    | ThreadSettlementService.ThreadSettlementServiceV2
+    | OrchestrationRuntime.ThreadSettlement
     | FileSystem.FileSystem
     | SqlClient.SqlClient
     | Scope.Scope
@@ -1125,7 +1124,7 @@ const settledOverride = (id: ThreadId) =>
  * next step: a sweep reads the time before its real I/O, which the clock does not wait for.
  */
 const idleFor = Effect.gen(function* () {
-  const settlement = yield* ThreadSettlementService.ThreadSettlementServiceV2;
+  const settlement = yield* OrchestrationRuntime.ThreadSettlement;
   yield* settlement.drain;
   yield* TestClock.adjust("1 day");
   yield* settlement.drain;
@@ -1263,7 +1262,7 @@ it.effect(
           yield* idleFor;
           yield* thread.until("thread.settled");
           yield* movedEvents.until("thread.settled");
-          yield* (yield* ThreadSettlementService.ThreadSettlementServiceV2).drain;
+          yield* (yield* OrchestrationRuntime.ThreadSettlement).drain;
           for (const id of [pinned, snoozed, kept, running, asking, moving]) {
             assert.strictEqual(yield* settledOverride(id), null, id);
           }
@@ -1376,7 +1375,7 @@ it.effect("with the setting off nothing settles, and turning it on settles witho
       (_provider, thread) =>
         Effect.gen(function* () {
           yield* idleFor;
-          yield* (yield* ThreadSettlementService.ThreadSettlementServiceV2).drain;
+          yield* (yield* OrchestrationRuntime.ThreadSettlement).drain;
           assert.strictEqual(yield* settledOverride(threadId), null);
 
           yield* Ref.set(settings, settleAfter(1));

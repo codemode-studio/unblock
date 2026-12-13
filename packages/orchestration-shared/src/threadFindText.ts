@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/shared/src/threadFindText.ts
-// at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
+// at commit fc9d1b57cf517bac7375d82b9d6fffec1985aef0.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration-shared/LICENSE-T3CODE.
 
 import { shouldPreserveAssistantLineBreaks } from "./assistantInsights.ts";
@@ -26,6 +26,7 @@ import {
   shouldRenderMarkdownImageAsFileLink,
 } from "./markdownLinks.ts";
 import { mediaKindFromPath } from "./mediaPreview.ts";
+import { fileBasename } from "./path.ts";
 import { upgradeLegacyContextMessage } from "./composerContextLegacy.ts";
 import {
   isAttachmentOnlyBootstrapPrompt,
@@ -108,6 +109,7 @@ interface TextTree {
     readonly id?: unknown;
     readonly className?: unknown;
     readonly href?: unknown;
+    readonly alt?: unknown;
     readonly dataInlineCode?: unknown;
   };
   readonly children?: ReadonlyArray<TextTree>;
@@ -143,8 +145,8 @@ function markdownThreadFindText(
     : processor;
   const tree = renderer.runSync(renderer.parse(markdown), markdown);
   const paths = [
-    ...extractMarkdownLinkHrefs(renderCodexInlineDirectivesAsMarkdown(markdown)).map((href) =>
-      encodeMarkdownLinkBoundaryWhitespace(decodeMarkdownLinkEscapes(href), true),
+    ...extractMarkdownLinkHrefs(renderCodexInlineDirectivesAsMarkdown(markdown, { gfm: true })).map(
+      (href) => encodeMarkdownLinkBoundaryWhitespace(decodeMarkdownLinkEscapes(href), true),
     ),
     ...extractInlineCodeSpans(markdown).flatMap((span) => inlineCodeFilePathCandidate(span) ?? []),
   ].flatMap((href) => {
@@ -218,12 +220,13 @@ function markdownThreadFindText(
       }
       const resolved = candidate ? resolveMarkdownFileLink(candidate, cwd) : null;
       if (candidate && resolved) {
-        const label = labelText(node);
-        if (node.tagName === "a" && !isMarkdownFileLinkLabel(label, candidate)) {
+        // A descriptive link label is the link itself; path, empty, and image-only labels are chips.
+        if (node.tagName === "a" && !isMarkdownFileLinkLabel(labelText(node), candidate)) {
           node.children?.forEach((child) => visit(child, inPre, false, true, rawBreak));
-          text += " ";
-        }
-        text += fileLinkLabel(resolved.position, parentSuffixes);
+        } else if (node.tagName === "img" && inAnchor) {
+          // A chip inside a link would nest links, so ChatMarkdown shows the alt text instead.
+          text += String(node.properties?.alt ?? "") || fileBasename(resolved.position.path);
+        } else text += fileLinkLabel(resolved.position, parentSuffixes);
         return;
       }
     }

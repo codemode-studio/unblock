@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/orchestration-v2/story/Report.ts
-// at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
+// at commit fc9d1b57cf517bac7375d82b9d6fffec1985aef0.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
 import type { QuiescenceSnapshot } from "@unblock/orchestration-shared/Quiescence";
@@ -50,6 +50,8 @@ export const describeStep = (step: Step): string => {
       return `${step.event.threadId}: ${step.event.label}`;
     case "Projection":
       return step.threadId;
+    case "Shell":
+      return `${step.threadId} shell`;
     case "Events":
       return `${step.threadId} events`;
     case "Runs":

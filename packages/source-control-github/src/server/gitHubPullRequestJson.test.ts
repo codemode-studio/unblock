@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/source-control-github/src/server/gitHubPullRequestJson.test.ts
-// at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
+// at commit fc9d1b57cf517bac7375d82b9d6fffec1985aef0.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/source-control-github/LICENSE-T3CODE.
 
 import * as Result from "effect/Result";
@@ -50,6 +50,7 @@ const user = (login: string, fields: Record<string, unknown> = {}) => ({
 });
 
 const row = (fields: Record<string, unknown>) => ({
+  id: "PR_1",
   number: 1,
   title: "Add the pull requests page",
   url: "https://github.com/pingdotgg/t3code/pull/1",
@@ -385,6 +386,8 @@ describe("pull request detail decoding", () => {
             headRef: null,
             author: null,
             autoMergeRequest: null,
+            isInMergeQueue: false,
+            mergeQueueEntry: null,
             viewerCanUpdate: true,
             viewerDidAuthor: false,
             viewerCanUpdateBranch: false,
@@ -787,7 +790,6 @@ describe("viewer permission decoding", () => {
         ),
       ),
     ).toEqual({
-      mergeCapabilities: { merge: true, squash: false, rebase: true },
       autoMergeAllowed: true,
       canWrite: false,
       canTriage: false,

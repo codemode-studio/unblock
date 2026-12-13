@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/scheduledTasks/Schedule.ts
-// at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
+// at commit fc9d1b57cf517bac7375d82b9d6fffec1985aef0.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
 import { MIN_SCHEDULED_TASK_INTERVAL_MS, type ScheduledTaskSchedule } from "@unblock/orchestration-contracts";
@@ -39,14 +39,16 @@ export function nextScheduledRunAt(
   if (time === null) return null;
   const weekdays =
     schedule.weekdays && schedule.weekdays.length > 0 ? new Set(schedule.weekdays) : null;
+  const fromWeekday = DateTime.toParts(from).weekDay;
   for (let offset = -1; offset <= 7; offset += 1) {
-    const targetDay = DateTime.add(from, { days: offset });
-    if (weekdays !== null && !weekdays.has(DateTime.toParts(targetDay).weekDay)) continue;
-    // Resolve the wall time afresh: keeping the offset of `from` would pick the
-    // repeated fall-back hour once `from` is in it, scheduling the slot twice.
-    const candidate = DateTime.mutate(targetDay, (date) =>
-      date.setUTCHours(time.hour, time.minute, 0, 0),
-    );
+    if (weekdays !== null && !weekdays.has((fromWeekday + offset + 7) % 7)) continue;
+    // Set day and time together so the zone resolves once, for the final wall time: an
+    // intermediate time in a DST gap could shift the weekday, and keeping the offset of
+    // `from` would pick the repeated fall-back hour twice.
+    const candidate = DateTime.mutate(from, (date) => {
+      date.setUTCDate(date.getUTCDate() + offset);
+      date.setUTCHours(time.hour, time.minute, 0, 0);
+    });
     if (DateTime.toEpochMillis(candidate) <= DateTime.toEpochMillis(from)) continue;
     return candidate;
   }

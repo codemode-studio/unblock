@@ -1,19 +1,9 @@
 --- a/src/vcs/GitVcsDriverCore.test.ts
 +++ b/src/vcs/GitVcsDriverCore.test.ts
-@@ -186,7 +186,7 @@ it.effect("runs background Git in its own lane so user commands never queue behi
-     }).pipe(Effect.forkChild);
- 
-     yield* TestClock.adjust("2 seconds");
--    const started = yield* Queue.takeAll(starts);
-+    const started = yield* Queue.takeN(starts, 6);
-     assert.deepStrictEqual([...started].toSorted(), [
-       "background",
-       "background",
-@@ -7934,34 +7934,6 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
-         assert.include(yield* git(cwd, ["worktree", "list", "--porcelain"]), worktreePath);
+@@ -8193,34 +8193,6 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
        }),
      );
--
+ 
 -    it.effect("prunes stale registrations when removing an already-gone worktree", () =>
 -      Effect.gen(function* () {
 -        const cwd = yield* makeTmpDir();
@@ -41,6 +31,7 @@
 -        assert.notInclude(registered, "stale");
 -      }),
 -    );
-   });
- 
-   describe("remote operations", () => {
+-
+     it.effect("removes a worktree when git worktree remove emits over 1 MB of output", () =>
+       Effect.gen(function* () {
+         const cwd = yield* makeTmpDir();

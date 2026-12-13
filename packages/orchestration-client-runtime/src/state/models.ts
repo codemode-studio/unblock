@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/client-runtime/src/state/models.ts
-// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// at commit fc9d1b57cf517bac7375d82b9d6fffec1985aef0.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration-client-runtime/LICENSE-T3CODE.
 
 import {
@@ -303,7 +303,8 @@ export function shellRuntime(thread: OrchestrationV2ThreadShell): ThreadRuntimeS
   const parkAtIdle =
     backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? []) &&
     thread.status !== "failed";
-  if (thread.latestRunId === null && !parkAtIdle) {
+  // A provider-native subagent's work has no run; the server reports it as activity alone.
+  if (thread.latestRunId === null && !parkAtIdle && thread.activityRunStatus == null) {
     return null;
   }
   const status = parkAtIdle ? "idle" : (thread.activityRunStatus ?? thread.status);

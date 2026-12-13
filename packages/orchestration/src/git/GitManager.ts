@@ -1,4 +1,4 @@
-// Stand-in for T3 Code's apps/server/src/git/GitManager.ts at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
+// Stand-in for T3 Code's apps/server/src/git/GitManager.ts at commit fc9d1b57cf517bac7375d82b9d6fffec1985aef0.
 // Worktrees: creation in the worktrees folder the settings name, without the copy-on-write cache or a
 // code host to tell the base branch to. Submodules follow the settings' worktreeSubmodules alone, never a
 // project's unblock.json, and stay empty when it is unset. Status follows upstream's local and remote reads
@@ -35,12 +35,14 @@ import * as PullRequestHost from "../host/pull-request-host.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { isNonRepositoryGitStderr } from "../vcs/GitVcsDriverCore.ts";
+import type { WithLocalChanges } from "../workspace/workspaceLease.ts";
 
 export interface GitActionProgressReporter {
   readonly publish: (event: GitActionProgressEvent) => Effect.Effect<void, never>;
 }
 
 export interface GitRunStackedActionOptions {
+  readonly withLocalChanges?: WithLocalChanges;
   readonly actionId?: string;
   readonly progressReporter?: GitActionProgressReporter;
   readonly beforeCheckout?: Effect.Effect<void, GitManagerServiceError>;
@@ -275,7 +277,7 @@ export const layer = Layer.effect(
     const runStackedAction: GitManager["Service"]["runStackedAction"] = Effect.fn(
       "runStackedAction",
     )(
-      function* (input) {
+      function* (input, options) {
         const wantsCommit = input.action === "commit" || input.action === "commit_push";
         const wantsPush = input.action === "push" || input.action === "commit_push";
         if (!wantsCommit && !wantsPush) {
@@ -297,42 +299,48 @@ export const layer = Layer.effect(
             "A commit needs a message. Give one in commitMessage.",
           );
         }
-        const initialStatus = yield* git.statusDetails(input.cwd);
-        if (wantsPush && !initialStatus.branch) {
-          return yield* stackedActionFailure(input.cwd, "Cannot push from detached HEAD.");
-        }
-        if (input.expectedBranch !== undefined && initialStatus.branch !== input.expectedBranch) {
-          return yield* stackedActionFailure(
-            input.cwd,
-            `${input.expectedBranch} is no longer checked out at ${input.cwd}. Nothing was changed.`,
-          );
-        }
+        const prepare = Effect.gen(function* () {
+          const initialStatus = yield* git.statusDetails(input.cwd);
+          if (wantsPush && !initialStatus.branch) {
+            return yield* stackedActionFailure(input.cwd, "Cannot push from detached HEAD.");
+          }
+          if (input.expectedBranch !== undefined && initialStatus.branch !== input.expectedBranch) {
+            return yield* stackedActionFailure(
+              input.cwd,
+              `${input.expectedBranch} is no longer checked out at ${input.cwd}. Nothing was changed.`,
+            );
+          }
 
-        const commit =
-          wantsCommit && customCommit !== null
-            ? yield* git
-                .commit(input.cwd, customCommit.subject, customCommit.body, {
-                  timeoutMs: COMMIT_TIMEOUT_MS,
-                  ...(input.expectedBranch !== undefined
-                    ? { expectedBranch: input.expectedBranch }
-                    : {}),
-                  stage: {
-                    ...(input.filePaths ? { filePaths: input.filePaths } : {}),
-                    unverified: true,
-                  },
-                })
-                .pipe(
-                  Effect.map(({ commitSha }) => ({
-                    status: "created" as const,
-                    commitSha,
-                    subject: customCommit.subject,
-                  })),
-                  Effect.catchTags({
-                    GitNothingToCommitError: () =>
-                      Effect.succeed({ status: "skipped_no_changes" as const }),
-                  }),
-                )
-            : { status: "skipped_not_requested" as const };
+          const commit =
+            wantsCommit && customCommit !== null
+              ? yield* git
+                  .commit(input.cwd, customCommit.subject, customCommit.body, {
+                    timeoutMs: COMMIT_TIMEOUT_MS,
+                    ...(input.expectedBranch !== undefined
+                      ? { expectedBranch: input.expectedBranch }
+                      : {}),
+                    stage: {
+                      ...(input.filePaths ? { filePaths: input.filePaths } : {}),
+                      unverified: true,
+                    },
+                  })
+                  .pipe(
+                    Effect.map(({ commitSha }) => ({
+                      status: "created" as const,
+                      commitSha,
+                      subject: customCommit.subject,
+                    })),
+                    Effect.catchTags({
+                      GitNothingToCommitError: () =>
+                        Effect.succeed({ status: "skipped_no_changes" as const }),
+                    }),
+                  )
+              : { status: "skipped_not_requested" as const };
+          return { initialStatus, commit };
+        });
+        const { initialStatus, commit } = yield* options?.withLocalChanges
+          ? options.withLocalChanges(prepare)
+          : prepare;
 
         const push = wantsPush
           ? yield* git

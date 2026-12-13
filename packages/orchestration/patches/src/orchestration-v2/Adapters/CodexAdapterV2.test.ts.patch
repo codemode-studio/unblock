@@ -1,6 +1,6 @@
 --- a/src/orchestration-v2/Adapters/CodexAdapterV2.test.ts
 +++ b/src/orchestration-v2/Adapters/CodexAdapterV2.test.ts
-@@ -27,7 +27,6 @@ import {
+@@ -28,7 +28,6 @@ import {
    type ProviderApprovalDecision,
    ProviderInstanceId,
    ProviderSessionId,
@@ -8,7 +8,7 @@
    ProviderThreadId,
    ProviderTurnId,
    RunAttemptId,
-@@ -74,9 +73,7 @@ import * as Orchestrator from "../Orchestrator.ts";
+@@ -75,9 +74,7 @@ import * as Orchestrator from "../Orchestrator.ts";
  import * as ProviderReplayHarness from "../testkit/ProviderReplayHarness.ts";
  import * as ProviderAdapter from "@unblock/provider-core/server/ProviderAdapter";
  import type * as ProviderContinuationRequests from "@unblock/provider-core/server/ProviderContinuationRequests";
@@ -18,8 +18,8 @@
  import * as CodexAdapterV2 from "./CodexAdapterV2.ts";
  import { withCodexReplayChildMetadata } from "./CodexAdapterV2.testkit.ts";
  import * as CodexAdapterV2Testkit from "./CodexAdapterV2.testkit.ts";
-@@ -1226,59 +1223,6 @@ describe("CodexAdapterV2 session initialize", () => {
-     ),
+@@ -1257,49 +1254,6 @@ describe("CodexAdapterV2 session initialize", () => {
+     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
    );
  
 -  it.effect("refuses to open a session on a Codex version marked broken", () =>
@@ -62,23 +62,13 @@
 -        failure.cause.message,
 -        "Codex 0.144.3 does not work with this Unblock release. Update Codex to >=0.159.0, then retry.",
 -      );
--    }).pipe(
--      Effect.scoped,
--      Effect.provide(
--        Layer.mergeAll(
--          IdAllocator.layer,
--          McpProviderSessions.layer,
--          NodeServices.layer,
--          NodeCrypto.layer,
--        ),
--      ),
--    ),
+-    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
 -  );
 -
    it.effect("fails the open when initialize never answers during open", () =>
      Effect.gen(function* () {
        const initializeAwaitingResponse = yield* Deferred.make<void>();
-@@ -2735,6 +2679,10 @@ describe("CodexAdapterV2 post-settle continuation", () => {
+@@ -2738,6 +2692,10 @@ describe("CodexAdapterV2 post-settle continuation", () => {
          endpoint: "http://127.0.0.1:43123/mcp",
          authorizationHeader: "Bearer secret-codex-token",
          browserToolsAvailable: true,
@@ -89,7 +79,7 @@
          tools: {
            servers: [
              {
-@@ -2818,6 +2766,8 @@ describe("CodexAdapterV2 post-settle continuation", () => {
+@@ -2821,6 +2779,8 @@ describe("CodexAdapterV2 post-settle continuation", () => {
              mcp_optional_startup_grace_ms: 10_000,
              "features.concurrent_reasoning_summaries": true,
              "shell_environment_policy.set.UNBLOCK_THREAD_ID": `thread-${scenario}`,
@@ -98,7 +88,7 @@
              "mcp_servers.envprobe.env.UNBLOCK_THREAD_ID": `thread-${scenario}`,
              "mcp_servers.shared": {
                command: "node",
-@@ -2835,16 +2785,16 @@ describe("CodexAdapterV2 post-settle continuation", () => {
+@@ -2838,16 +2798,16 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                url: "http://127.0.0.1:43123/mcp",
                tool_timeout_sec: 3_900,
                http_headers: { Authorization: "Bearer secret-codex-token" },
@@ -118,7 +108,7 @@
                omit_tools_from: ["code_mode", "deferred"],
              },
            },
-@@ -4045,10 +3995,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
+@@ -3959,10 +3919,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
          hasUnblockMcp: true,
          cyberAccess: { defaultProgram: "daybreakBlue" },
        });

@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/shared/src/git.test.ts
-// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// at commit fc9d1b57cf517bac7375d82b9d6fffec1985aef0.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration-shared/LICENSE-T3CODE.
 
 import { SourceControlProviderKind } from "@unblock/orchestration-contracts";
@@ -164,6 +164,35 @@ describe("parseOriginUrlFromGitConfig", () => {
       "\tremote = origin",
     ].join("\n");
     expect(parseOriginUrlFromGitConfig(config)).toBe("git@github.com:pingdotgg/t3code.git");
+  });
+
+  it("forgets only the remote whose URL list Git resets", () => {
+    const config = [
+      '[remote "origin"]',
+      "url = https://example.com/acme/old.git",
+      '[remote "upstream"]',
+      "url = https://example.com/acme/upstream.git",
+      '[remote "origin"]',
+      "url =",
+    ].join("\n");
+    expect(parseOriginUrlFromGitConfig(config)).toBe("https://example.com/acme/upstream.git");
+    const moved = [
+      config,
+      "url = https://example.com/acme/new.git",
+      "url = https://example.com/acme/mirror.git",
+    ].join("\n");
+    expect(parseOriginUrlFromGitConfig(moved)).toBe("https://example.com/acme/new.git");
+    expect(parseOriginUrlFromGitConfig(`${moved}\nurl = " " # keep`)).toBe(
+      "https://example.com/acme/new.git",
+    );
+    expect(parseOriginUrlFromGitConfig(`${moved}\nurl = "" # clear`)).toBe(
+      "https://example.com/acme/upstream.git",
+    );
+  });
+
+  it("reads a remote header that follows a UTF-8 BOM", () => {
+    const config = '\uFEFF[remote "origin"]\n\turl = https://github.com/acme/repo.git';
+    expect(parseOriginUrlFromGitConfig(config)).toBe("https://github.com/acme/repo.git");
   });
 
   it.each(["upstream"])(

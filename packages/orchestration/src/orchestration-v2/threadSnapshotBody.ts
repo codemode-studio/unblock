@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/orchestration-v2/threadSnapshotBody.ts
-// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// at commit fc9d1b57cf517bac7375d82b9d6fffec1985aef0.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
 import {
@@ -97,6 +97,7 @@ const tooLargeForOneString = (root: Json) => {
       }
     } else {
       budget -= 2;
+      // oxlint-disable-next-line typescript/no-for-in-array -- the Array.isArray branch above took the arrays, so this is a plain JSON object; for-in walks its keys without allocating a key list
       for (const key in value) {
         if ((budget -= key.length + 3) < 0) break;
         pending.push([(value as Readonly<Record<string, Json>>)[key]!, depth + 1]);

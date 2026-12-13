@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/orchestration-v2/CheckpointCaptureService.ts
-// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// at commit fc9d1b57cf517bac7375d82b9d6fffec1985aef0.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
 import {
@@ -85,7 +85,10 @@ export const layer: Layer.Layer<
         context;
       // Runs settle before capture; `waiting` is a run persisted before captures ran after settling.
       const settled =
-        run?.status === "completed" || run?.status === "interrupted" || run?.status === "cancelled";
+        run?.status === "completed" ||
+        run?.status === "interrupted" ||
+        run?.status === "cancelled" ||
+        run?.status === "failed";
 
       // A checkpoint on a settled run proves this at-least-once effect already committed.
       if (run !== undefined && run.checkpointId !== null && settled) {
@@ -263,7 +266,8 @@ export const layer: Layer.Layer<
             !legacyWaiting &&
             currentRun.status !== "completed" &&
             currentRun.status !== "interrupted" &&
-            currentRun.status !== "cancelled"
+            currentRun.status !== "cancelled" &&
+            currentRun.status !== "failed"
           ) {
             return;
           }

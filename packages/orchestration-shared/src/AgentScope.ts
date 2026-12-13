@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/shared/src/AgentScope.ts
-// at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
+// at commit fc9d1b57cf517bac7375d82b9d6fffec1985aef0.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration-shared/LICENSE-T3CODE.
 
 import * as Context from "effect/Context";
@@ -149,6 +149,8 @@ export function agentScopeCommand(input: {
       "--user",
       "--scope",
       "--quiet",
+      // systemd < 250 forks pkttyagent when stdin is a tty, and it stays as the command's child.
+      "--no-ask-password",
       `--slice=${scope.slice}`,
       `--unit=${scope.unit}`,
       ...scope.options,

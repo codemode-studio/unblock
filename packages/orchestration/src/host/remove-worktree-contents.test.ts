@@ -27,7 +27,7 @@ const folderWith = (root: string, name: string, makeGit: (gitPath: string) => vo
   return folder;
 };
 
-it("empties only a linked worktree named by an absolute, normalized path, keeping its .git file", () => {
+it("removes only a linked worktree named by an absolute, normalized path", () => {
   const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "worktree-contents-"));
   try {
     const linked = folderWith(root, "linked", (gitPath) =>
@@ -48,7 +48,7 @@ it("empties only a linked worktree named by an absolute, normalized path, keepin
       refused,
       kept: [contents(checkout), contents(plain), before],
       emptied,
-      after: contents(linked),
+      after: NodeFS.existsSync(linked),
     }).toEqual({
       refused: { checkout: 1, plain: 1, relative: 1, unnormalized: 1 },
       kept: [
@@ -57,7 +57,7 @@ it("empties only a linked worktree named by an absolute, normalized path, keepin
         [".git", "README.md", "src"],
       ],
       emptied: 0,
-      after: [".git"],
+      after: false,
     });
   } finally {
     NodeFS.rmSync(root, { recursive: true, force: true });

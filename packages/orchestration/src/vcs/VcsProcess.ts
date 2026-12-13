@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/vcs/VcsProcess.ts
-// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// at commit fc9d1b57cf517bac7375d82b9d6fffec1985aef0.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
 import * as Context from "effect/Context";
@@ -32,6 +32,7 @@ export interface VcsProcessInput {
   readonly operation: string;
   readonly command: string;
   readonly args: ReadonlyArray<string>;
+  readonly shell?: ProcessRunner.ProcessRunInput["shell"];
   readonly cwd: string;
   readonly spawnCwd?: string;
   readonly stdin?: string;
@@ -349,6 +350,7 @@ export const make = Effect.gen(function* () {
       .run({
         command: input.command,
         args: input.args,
+        ...(input.shell !== undefined ? { shell: input.shell } : {}),
         cwd: input.cwd,
         ...(input.spawnCwd !== undefined ? { spawnCwd: input.spawnCwd } : {}),
         ...(input.stdin !== undefined ? { stdin: input.stdin } : {}),

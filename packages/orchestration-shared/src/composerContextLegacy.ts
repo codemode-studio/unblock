@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/shared/src/composerContextLegacy.ts
-// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// at commit fc9d1b57cf517bac7375d82b9d6fffec1985aef0.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration-shared/LICENSE-T3CODE.
 
 import {
@@ -12,7 +12,10 @@ import {
 } from "@unblock/orchestration-contracts";
 import * as Schema from "effect/Schema";
 
-import { formatComposerContextReference } from "./composerContextReferences.ts";
+import {
+  formatComposerContextReference,
+  sanitizeComposerContextLabel,
+} from "./composerContextReferences.ts";
 
 /** Converts in memory on read; never rewrites event history. */
 
@@ -248,7 +251,7 @@ function reviewRecord(
     version: 1,
     contextId: legacyId("review-comment", index),
     kind: "review-comment",
-    label: `${basename} ${rangeLabel}`,
+    label: sanitizeComposerContextLabel(`${basename} ${rangeLabel}`, "review-comment"),
     sectionId,
     sectionTitle: attributes.sectionTitle?.trim() || "Review",
     filePath,

@@ -16,4 +16,7 @@ case "$1" in
     fi
     echo '{"structured_output": {"title": "Fake Claude title"}}'
     ;;
+  *)
+    if [ -n "$state" ]; then env > "$state/session-env"; fi
+    ;;
 esac

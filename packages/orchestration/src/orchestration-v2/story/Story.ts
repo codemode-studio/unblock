@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/orchestration-v2/story/Story.ts
-// at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
+// at commit fc9d1b57cf517bac7375d82b9d6fffec1985aef0.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
 import * as ProviderOps from "./ProviderOps.ts";
@@ -22,6 +22,7 @@ export const Story = {
   fail: Step.fail,
   emit: Step.emit,
   projection: Step.projection,
+  shell: Step.shell,
   events: Step.events,
   runs: Step.runs,
   absent: Step.absent,
@@ -41,6 +42,7 @@ export const Provider = {
   steerError: ProviderOps.steerError,
   steerDeclined: ProviderOps.steerDeclined,
   startError: ProviderOps.startError,
+  openSessionError: ProviderOps.openSessionError,
   interruptError: ProviderOps.interruptError,
   forkError: ProviderOps.forkError,
 };

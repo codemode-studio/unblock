@@ -1,8 +1,9 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/orchestration-v2/story/regressions/steering-and-stop.story.ts
-// at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
+// at commit fc9d1b57cf517bac7375d82b9d6fffec1985aef0.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
 import { describe, it } from "@effect/vitest";
+import { EnvironmentId } from "@unblock/orchestration-contracts";
 
 import { Provider, Story, Thread } from "../Story.ts";
 
@@ -12,6 +13,88 @@ import { Provider, Story, Thread } from "../Story.ts";
  */
 describe("Regressions: Steering & Stop Safety", () => {
   const story = Story.make({ name: "steering-stop-regressions" });
+
+  it.effect(
+    "a restart delivers pending agent steers once and leaves the sender free to continue",
+    () => {
+      const t = Thread.ref("restart-steers");
+      const sender = {
+        createdBy: "agent",
+        creationSource: "mcp",
+        senderThreadId: Thread.ref("worker"),
+        deliveryIntent: "auto",
+      } as const;
+      const steer = (text: string) => [
+        Story.when(Thread.send(t, text, sender)),
+        Story.call(Provider.steerTurn, { threadId: t }),
+        Story.succeed(Provider.steerTurn),
+        Story.emit(Provider.steerUpdated(t, { status: "pending" })),
+      ];
+      return story(
+        Story.runningTurn(t, "first"),
+        ...steer("update one"),
+        ...steer("update two"),
+        Story.when(Thread.restart(t, "replacement")),
+        Story.turnInterrupts(t),
+        Story.turnStarts(
+          t,
+          /worker[^\n]*\n\nupdate one\n\n[^\n]*worker[^\n]*\n\nupdate two\n\nUser message:\nreplacement$/,
+        ),
+        Story.emit(Provider.restartPromptRecorded(t)),
+        Story.emit(Provider.turnCompleted(t)),
+        Story.runs(t, ["completed"]),
+        Story.when(Thread.send(t, "next", sender)),
+        Story.turnStarts(t, /next$/),
+        Story.runs(t, ["completed", "running"]),
+      );
+    },
+  );
+
+  it.effect("requeues an unread steer when the replacement drops its prompt", () => {
+    const t = Thread.ref("dropped-restart");
+    return story(
+      Story.runningTurn(t, "first"),
+      Story.when(Thread.steer(t, "update")),
+      Story.call(Provider.steerTurn, { threadId: t }),
+      Story.succeed(Provider.steerTurn),
+      Story.emit(Provider.steerUpdated(t, { status: "pending" })),
+      Story.when(Thread.restart(t, "replacement")),
+      Story.turnInterrupts(t),
+      Story.turnStarts(t, "update\n\nreplacement"),
+      Story.emit(Provider.turnInterrupted(t, { promptDropped: true })),
+      Story.turnStarts(t, /update$/),
+      Story.runs(t, ["interrupted", "running"]),
+    );
+  });
+
+  it.effect("a linked agent's queued command only holds back its own auto sends", () => {
+    const target = Thread.ref("target");
+    const agent = { createdBy: "agent", creationSource: "mcp", deliveryIntent: "auto" } as const;
+    const sender = {
+      environmentId: EnvironmentId.make("one"),
+      threadId: Thread.ref("sender"),
+      title: "Sender",
+    };
+    const send = (text: string, linkedSender = sender) =>
+      Story.when(Thread.send(target, text, { ...agent, linkedSender }));
+    return story(
+      Story.runningTurn(target, "first"),
+      send("/context"),
+      send("same sender", { ...sender, title: "Renamed" }),
+      Story.runs(target, ["running", "queued", "queued"]),
+
+      send("other thread", { ...sender, threadId: Thread.ref("other") }),
+      Story.call(Provider.steerTurn, { threadId: target, text: /other thread$/ }),
+      Story.succeed(Provider.steerTurn),
+      send("other environment", { ...sender, environmentId: EnvironmentId.make("two") }),
+      Story.call(Provider.steerTurn, { threadId: target, text: /other environment$/ }),
+      Story.succeed(Provider.steerTurn),
+
+      Story.when(Thread.send(target, "/help", agent)),
+      Story.when(Thread.send(target, "unknown sender", agent)),
+      Story.runs(target, ["running", "queued", "queued", "queued", "queued"]),
+    );
+  });
 
   it.effect("[PR #16926] refuses a steer after Stop so a stopped run is never resurrected", () => {
     const t1 = Thread.ref("no-steer-after-stop");

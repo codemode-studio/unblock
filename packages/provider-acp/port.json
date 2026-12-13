@@ -112,7 +112,7 @@
     {
       "upstream": "packages/provider-acp/src/server/AcpSessionRuntime.ts",
       "local": "src/server/AcpSessionRuntime.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
     },
     {
       "upstream": "packages/provider-acp/src/server/adapter.test.ts",
@@ -122,18 +122,18 @@
     {
       "upstream": "packages/provider-acp/src/server/adapter.ts",
       "local": "src/server/adapter.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282",
+      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0",
       "patch": "The ACP agent's process environment carries the session's agent device variables (agentDeviceVariables), as the Claude adapter's does, so its shell acts as its thread; upstream applies them only for Claude."
     },
     {
       "upstream": "packages/provider-acp/src/server/clientPolicy.test.ts",
       "local": "src/server/clientPolicy.test.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
     },
     {
       "upstream": "packages/provider-acp/src/server/clientPolicy.ts",
       "local": "src/server/clientPolicy.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
     },
     {
       "upstream": "packages/provider-acp/src/server/clientTerminals.test.ts",
@@ -164,7 +164,7 @@
     {
       "upstream": "packages/provider-acp/src/server/mcpOverAcpBridge.ts",
       "local": "src/server/mcpOverAcpBridge.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
     },
     {
       "upstream": "packages/provider-acp/src/server/nativeLogging.test.ts",

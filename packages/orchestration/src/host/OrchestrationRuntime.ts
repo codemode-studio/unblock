@@ -40,6 +40,7 @@ import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
+import * as BackgroundCompactionService from "../orchestration-v2/BackgroundCompactionService.ts";
 import * as CheckpointCaptureService from "../orchestration-v2/CheckpointCaptureService.ts";
 import * as CheckpointRollbackService from "../orchestration-v2/CheckpointRollbackService.ts";
 import * as CheckpointService from "../orchestration-v2/CheckpointService.ts";
@@ -325,6 +326,12 @@ const sessionMembers = {
   mcpSignIn: "kept",
   rollbackThread: "kept",
   forkThread: "moved",
+  compactionRequiresUnpinnedHead: "kept",
+  prepareCompaction: "kept",
+  applyPreparedCompaction: "kept",
+  compactionThreshold: "kept",
+  discardPreparedCompaction: "kept",
+  supportsRestartSteerReceipts: "kept",
 } as const satisfies { readonly [K in keyof SessionRuntime]-?: "kept" | "moved" };
 
 type MovedMember = {
@@ -344,10 +351,11 @@ const keepingSecretsOut = (adapter: Adapter, secrets: () => ReadonlyArray<string
       ...(subscribeEvents === undefined
         ? {}
         : {
-            subscribeEvents: Effect.map(subscribeEvents, (subscription) => ({
-              ...subscription,
-              events: events(subscription.events),
-            })),
+            subscribeEvents: (accept) =>
+              Effect.map(subscribeEvents(accept), (subscription) => ({
+                ...subscription,
+                events: events(subscription.events),
+              })),
           }),
     };
   };
@@ -421,6 +429,11 @@ const startingAgentsInTheirFolders = (
   };
 };
 
+export class ThreadSettlement extends Context.Service<
+  ThreadSettlement,
+  Effect.Success<typeof ThreadSettlementService.make>
+>()("un/orchestration/host/ThreadSettlement") {}
+
 class LiveAdapters extends Context.Service<LiveAdapters, Effect.Success<typeof makeAdapters>>()(
   "un/orchestration/host/LiveAdapters",
 ) {}
@@ -464,16 +477,12 @@ export const layer = <E>(options: OrchestrationRuntimeOptions<E>) => {
     ServerSettings.ServerSettingsService,
     Effect.map(LiveAdapters, ({ hostSettings }) => {
       const getSettings = Effect.map(options.settings, hostSettings);
-      return {
-        getSettings,
-        subscribeChanges: Effect.succeed(
-          (options.settingsChanged ?? Stream.empty).pipe(
-            Stream.mapEffect(() => Effect.option(getSettings)),
-            Stream.filter(Option.isSome),
-            Stream.map((settings) => settings.value),
-          ),
-        ),
-      };
+      const changes = (options.settingsChanged ?? Stream.empty).pipe(
+        Stream.mapEffect(() => Effect.option(getSettings)),
+        Stream.filter(Option.isSome),
+        Stream.map((settings) => settings.value),
+      );
+      return { getSettings, streamChanges: changes, subscribeChanges: Effect.succeed(changes) };
     }),
   ).pipe(Layer.provide(layerLiveAdapters));
 
@@ -627,6 +636,7 @@ export const layer = <E>(options: OrchestrationRuntimeOptions<E>) => {
   const layerProviderTurnStartService = ProviderTurnStartService.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
+        BackgroundCompactionService.layer,
         layerContextHandoffService,
         layerEventSink,
         IdAllocator.layer,
@@ -763,7 +773,7 @@ export const layer = <E>(options: OrchestrationRuntimeOptions<E>) => {
     Layer.provide(layerPullRequestHost),
   );
   const layerThreadSettlement = Layer.effect(
-    ThreadSettlementService.ThreadSettlementServiceV2,
+    ThreadSettlement,
     Effect.tap(ThreadSettlementService.make, (settlement) => settlement.start()),
   ).pipe(
     Layer.provide(

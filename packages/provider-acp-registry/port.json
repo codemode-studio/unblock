@@ -145,7 +145,7 @@
     {
       "upstream": "packages/provider-acp-registry/src/server/adapter.ts",
       "local": "src/server/adapter.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282",
+      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0",
       "patch": "Exports acpRegistryCapabilities, the capabilities the adapter declares from its settings alone, so an agent's listing carries them without starting its program."
     },
     {
@@ -256,7 +256,7 @@
     {
       "upstream": "packages/provider-acp-registry/src/server/subagentSessions.ts",
       "local": "src/server/subagentSessions.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
     },
     {
       "upstream": "packages/provider-acp-registry/src/server/testing/AcpRegistrySupport.npm.fixture.sh",

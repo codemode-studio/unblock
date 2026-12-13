@@ -337,7 +337,7 @@
          const trustedHeadModules = fenced
            ? yield* readGitmodules(repoRoot, "HEAD")
            : yield* readGitmodules(repoRoot, "HEAD").pipe(
-@@ -2180,6 +2395,12 @@ const make = Effect.gen(function* () {
+@@ -2181,6 +2396,12 @@ const make = Effect.gen(function* () {
                allowNonZeroExit: true,
              });
              const previous = existing.exitCode === 0 ? existing.stdout.trim() : null;
@@ -347,10 +347,10 @@
 +                detail: `${name} already exists here, and work from a limited link lands only on a new branch.`,
 +              });
 +            }
-             if (previous === commit) {
-               if (name === targetBranch && !(yield* branchAvailable)) targetBranch = null;
-               continue;
-@@ -2256,9 +2477,11 @@ const make = Effect.gen(function* () {
+             if (!(yield* branchAvailable)) {
+               if (name === targetBranch) {
+                 targetBranch = null;
+@@ -2259,9 +2480,11 @@ const make = Effect.gen(function* () {
            ...(yield* readConfiguredHookDisables(input.worktreePath)),
          ]).entries(),
        );
@@ -363,7 +363,7 @@
            ["core.hooksPath", "/dev/null"],
            ...worktreeHookDisables,
            ["submodule.recurse", "false"],
-@@ -2304,6 +2527,50 @@ const make = Effect.gen(function* () {
+@@ -2307,6 +2530,50 @@ const make = Effect.gen(function* () {
            0,
          );
        }

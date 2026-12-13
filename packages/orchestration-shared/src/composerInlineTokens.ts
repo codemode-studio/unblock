@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/shared/src/composerInlineTokens.ts
-// at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
+// at commit fc9d1b57cf517bac7375d82b9d6fffec1985aef0.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration-shared/LICENSE-T3CODE.
 
 import { collectComposerContextReferences } from "./composerContextReferences.ts";
@@ -216,9 +216,16 @@ export function composerMathRanges(
   for (const { start, end } of links) {
     masked = masked.slice(0, start) + "x".repeat(end - start) + masked.slice(end);
   }
+  // CJK writes `$a，$b` without an ASCII space; after a `$` on the same line, read the mark as one
+  // so the skill's `$` cannot close a formula (the earlier `$` keeps the line from indenting).
+  masked = masked.replace(SKILL_MENTION_PATTERN, (match, prefix: string, _: string, at: number) => {
+    if (!/^[^ \r\n]/.test(prefix) || match[prefix.length] !== "$") return match;
+    const opener = masked.lastIndexOf("$", at);
+    return opener >= 0 && !/[\r\n]/.test(masked.slice(opener, at)) ? ` ${match.slice(1)}` : match;
+  });
   // A `$` after emphasis markers opens a skill (`*$review*`), so a formula closing on it is prose.
   const markedSkills = new Set(
-    [...text.matchAll(SKILL_TOKEN_REGEX)]
+    [...text.matchAll(SKILL_MENTION_PATTERN)]
       .filter((match) => /[*~]$/.test(match[1] ?? ""))
       .map((match) => match.index + (match[1] ?? "").length),
   );

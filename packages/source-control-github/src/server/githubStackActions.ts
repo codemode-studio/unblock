@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/source-control-github/src/server/githubStackActions.ts
-// at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
+// at commit fc9d1b57cf517bac7375d82b9d6fffec1985aef0.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/source-control-github/LICENSE-T3CODE.
 
 import type {
@@ -112,7 +112,7 @@ const MergeResponse = Schema.Struct({
 
 const decodeMergeResponse = Schema.decodeEffect(Schema.fromJsonString(MergeResponse));
 
-export const runGitHubStackAction = Effect.fn("runGitHubStackAction")(function* (input: {
+export const runGitHubStackAction = Effect.fn("runGitHubStackAction")(function* <E>(input: {
   cwd: string;
   repository: string;
   host: string;
@@ -120,7 +120,9 @@ export const runGitHubStackAction = Effect.fn("runGitHubStackAction")(function* 
   stackNumber: number;
   expectedStackHeads?: ReadonlyArray<PullRequestStackHead>;
   action: PullRequestAction;
-  mergeMethod?: PullRequestMergeMethod;
+  resolveMergeMethod: (
+    branch: string,
+  ) => Effect.Effect<Exclude<PullRequestMergeMethod, "fast-forward">, E>;
 }) {
   const api = yield* GitHubRest.GitHubRest;
   const identity = {
@@ -238,8 +240,9 @@ export const runGitHubStackAction = Effect.fn("runGitHubStackAction")(function* 
   }
   if (open.some((layer) => layer.isDraft))
     return yield* new GitHubStackUnsupportedError({ ...identity });
+  const mergeMethod = yield* input.resolveMergeMethod(stack.base);
   // Auto-merge is armed by the caller's GraphQL mutation once the layers are pinned here.
-  if (input.action === "enable-auto-merge") return;
+  if (input.action === "enable-auto-merge") return mergeMethod;
   const decode = (raw: string) =>
     decodeMergeResponse(raw).pipe(
       Effect.mapError((cause) => new GitHubStackResponseInvalidError({ ...identity, cause })),
@@ -250,7 +253,7 @@ export const runGitHubStackAction = Effect.fn("runGitHubStackAction")(function* 
     method: "PUT",
     path: `${endpoint}/pulls/${input.number}/merge-async`,
     body: {
-      merge_method: input.mergeMethod ?? "merge",
+      merge_method: mergeMethod,
       merge_action: "default",
       sha: target.headSha,
     },

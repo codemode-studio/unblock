@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/scheduledTasks/Schedule.test.ts
-// at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
+// at commit fc9d1b57cf517bac7375d82b9d6fffec1985aef0.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
 import { describe, expect, it } from "@effect/vitest";
@@ -28,6 +28,15 @@ describe("scheduled task schedule calculation", () => {
     expect(parts?.weekDay).toBe(1);
     expect(parts?.hour).toBe(9);
     expect(parts?.minute).toBe(0);
+  });
+
+  it("does not lose a Saturday run when a clock change skips the starting wall hour", () => {
+    const next = nextScheduledRunAt(
+      { type: "fixed_time", timeOfDay: "09:00", weekdays: [6] },
+      // Friday at 23:30. The following Saturday has no 23:30 because the clock jumps to Sunday.
+      DateTime.makeZonedUnsafe("2026-03-28T01:30:00.000Z", { timeZone: "America/Nuuk" }),
+    );
+    expect(next ? DateTime.formatIso(next) : null).toBe("2026-03-28T11:00:00.000Z");
   });
 
   it.each([

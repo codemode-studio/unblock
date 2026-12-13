@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/contracts/src/issue.ts
-// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// at commit fc9d1b57cf517bac7375d82b9d6fffec1985aef0.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration-contracts/LICENSE-T3CODE.
 
 import * as Schema from "effect/Schema";
@@ -138,6 +138,17 @@ export const IssueSummary = Schema.Struct({
   commentCount: NonNegativeInt,
 });
 export type IssueSummary = typeof IssueSummary.Type;
+
+/** One bounded read for links in the same tracker project. A missing key stays unknown. */
+export const ISSUE_SUMMARY_BATCH_LIMIT = 64;
+export const IssueSummariesInput = Schema.Struct({
+  ...IssueScopeRef.fields,
+  keys: Schema.Array(TrimmedNonEmptyString.check(Schema.isMaxLength(128))).check(
+    Schema.isMinLength(1),
+    Schema.isMaxLength(ISSUE_SUMMARY_BATCH_LIMIT),
+  ),
+});
+export type IssueSummariesInput = typeof IssueSummariesInput.Type;
 
 export const IssueListEntry = Schema.Struct({
   ...IssueSummary.fields,
