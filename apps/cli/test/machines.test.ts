@@ -292,13 +292,8 @@ interface Listed {
   readonly requests: ReadonlyArray<Record<string, unknown>>;
 }
 
-const freePort = async () => {
-  const server = NodeNet.createServer();
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const { port } = server.address() as NodeNet.AddressInfo;
-  await new Promise<void>((resolve) => server.close(() => resolve()));
-  return port;
-};
+/** A port outside every ephemeral range, which nothing here listens on or is ever given. */
+const NEVER_ANSWERS = 1;
 
 describe("routes to the machine", () => {
   it("listens where a route says, labels what arrives with the route, hints only to full access, and closes the route's listeners with its extension", async () => {
@@ -400,7 +395,6 @@ describe("routes to the machine", () => {
     const taken = NodeNet.createServer();
     await new Promise<void>((resolve) => taken.listen(0, "127.0.0.1", resolve));
     const takenPort = (taken.address() as NodeNet.AddressInfo).port;
-    const shared = await freePort();
     const client = Effect.runSync(
       Tls.secureContext(Effect.runSync(Identity.load(NodePath.join(a.home, "device", "c.key")))),
     );
@@ -422,10 +416,13 @@ describe("routes to the machine", () => {
             }),
           );
 
+          yield* listenOn(0);
+          const picked = (yield* status).listen;
+          const shared = picked._tag === "Listening" ? portOf(picked.url) : 0;
           yield* listenOn(shared);
+          const listen = (yield* status).listen;
           yield* exposeLoopback(shared);
           const url = yield* loopbackUrl;
-          const listen = (yield* status).listen;
           const { code } = (yield* invoke("machines.pair")) as { code: string };
           const device = yield* Effect.orDie(dial(url, client));
           yield* device.send(`${JSON.stringify({ _tag: "Redeem", code, name: "fsearch" })}\n`);
@@ -445,16 +442,18 @@ describe("routes to the machine", () => {
           const afterwards = yield* lastRoute;
           again.ws.terminate();
           device.ws.terminate();
-          return { blocked, url, listen, viaShared, connections, afterwards };
+          return { blocked, shared, url, listen, viaShared, connections, afterwards };
         }),
       );
 
+      const shared = result.shared;
       expect(result).toEqual({
         blocked: {
           _tag: "Unavailable",
           reason: "port-taken",
           message: `Loopback says 127.0.0.1:${takenPort} belongs to another program.`,
         },
+        shared,
         url: `ws://127.0.0.1:${shared}/ws`,
         listen: { _tag: "Listening", url: `ws://127.0.0.1:${shared}/ws` },
         viaShared: "direct",
@@ -468,34 +467,7 @@ describe("routes to the machine", () => {
 });
 
 describe("finding machines, bounded", () => {
-  it("lists at most 256 machines per route and says how many it left out", async () => {
-    const a = await startKernel("a");
-    installRoute(a.home);
-    const peers = Array.from({ length: 300 }, (_, index) => ({
-      name: `bot-box-${index}`,
-      addresses: [`ws://127.0.0.1:${7300 + index}/ws`],
-      online: false,
-    }));
-    const found = (await a.run(
-      Effect.gen(function* () {
-        yield* routesWhen((routes) => loopback(routes) !== undefined);
-        yield* invoke("settings.set", { id: "loopback-route.peers", value: peers });
-        return yield* invoke("machines.nearby");
-      }),
-    )) as { machines: ReadonlyArray<{ name: string }>; leftOut?: ReadonlyArray<object> };
-
-    expect({
-      listed: found.machines.length,
-      last: found.machines.at(-1)?.name,
-      leftOut: found.leftOut,
-    }).toEqual({
-      listed: 256,
-      last: "bot-box-255",
-      leftOut: [{ route: "loopback-route", count: 44 }],
-    });
-  });
-
-  it("probes again on refresh only for full access on this machine, never for a paired device", async () => {
+  it("lists at most 256 machines per route, saying how many it left out, and probes again on refresh only for full access on this machine, never for a paired device", async () => {
     const { a, b } = await paired("read-only");
     let probes = 0;
     const web = NodeNet.createServer((socket) => {
@@ -504,18 +476,23 @@ describe("finding machines, bounded", () => {
     });
     await new Promise<void>((resolve) => web.listen(0, "127.0.0.1", resolve));
     const webUrl = `ws://127.0.0.1:${(web.address() as NodeNet.AddressInfo).port}/ws`;
+    const offline = Array.from({ length: 300 }, (_, index) => ({
+      name: `bot-box-${index}`,
+      addresses: [`ws://127.0.0.1:${7300 + index}/ws`],
+      online: false,
+    }));
     installRoute(a.home);
     try {
-      await a.run(
+      const found = (await a.run(
         Effect.gen(function* () {
           yield* routesWhen((routes) => loopback(routes) !== undefined);
           yield* invoke("settings.set", {
             id: "loopback-route.peers",
-            value: [{ name: "web", addresses: [webUrl], online: true }],
+            value: [{ name: "web", addresses: [webUrl], online: true }, ...offline],
           });
-          yield* invoke("machines.nearby");
+          return yield* invoke("machines.nearby");
         }),
-      );
+      )) as { machines: ReadonlyArray<{ name: string }>; leftOut?: ReadonlyArray<object> };
       const first = probes;
       const remote = await un(
         b,
@@ -529,6 +506,15 @@ describe("finding machines, bounded", () => {
       const afterRemote = probes;
       await a.run(invoke("machines.nearby", { refresh: true }));
 
+      expect({
+        listed: found.machines.length,
+        last: found.machines.at(-1)?.name,
+        leftOut: found.leftOut,
+      }).toEqual({
+        listed: 256,
+        last: "bot-box-254",
+        leftOut: [{ route: "loopback-route", count: 45 }],
+      });
       expect({ first, remote: remote.code, afterRemote, afterLocal: probes }).toEqual({
         first: 1,
         remote: 0,
@@ -945,8 +931,8 @@ describe("the un command as a remote client", () => {
     await c.run(listenOn(0));
     const elsewhere = await c.run(status);
     const otherUrl = elsewhere.listen._tag === "Listening" ? elsewhere.listen.url : "";
-    const dead = `ws://127.0.0.1:${await freePort()}/ws`;
-    const alsoDead = `ws://127.0.0.1:${await freePort()}/ws`;
+    const dead = `ws://127.0.0.1:${NEVER_ANSWERS}/ws`;
+    const alsoDead = `ws://127.0.0.1:${NEVER_ANSWERS + 1}/ws`;
     const file = NodePath.join(b, "machines.json");
     const withAddresses = (urls: ReadonlyArray<string>) => {
       const known = JSON.parse(NodeFS.readFileSync(file, "utf8")) as {
@@ -987,17 +973,21 @@ describe("the un command as a remote client", () => {
     });
   });
 
-  it("connects to a machine it already paired with at its new address, sending no code, and saves the address", async () => {
+  it("connects to a machine it already paired with at its new address, sending no code and not waiting on a pipe left open, and saves the address", async () => {
     const { a, b } = await paired("read-only");
     const devices = Effect.map(
       invoke("machines.devices"),
       (listed) => (listed as { devices: ReadonlyArray<{ id: string; pairedAt: number }> }).devices,
     );
     const before = await a.run(devices);
-    const moved = await freePort();
-    await a.run(listenOn(moved));
+    await a.run(listenOn(0, false));
     const stale = await un(b, "run", "--machine", "a", "themes.list");
-    const again = await un(b, "connect", `127.0.0.1:${moved}`);
+    await a.run(listenOn(0));
+    const listen = (await a.run(status)).listen;
+    const moved = listen._tag === "Listening" ? portOf(listen.url) : 0;
+    const again = await finished(
+      spawnUnblock(b, ["connect", `127.0.0.1:${moved}`], { holdStdin: true }),
+    );
     const ran = await un(b, "run", "--machine", "a", "themes.list");
     const known = JSON.parse(NodeFS.readFileSync(NodePath.join(b, "machines.json"), "utf8")) as {
       machines: ReadonlyArray<{ alias: string; url: string }>;
@@ -1015,17 +1005,6 @@ describe("the un command as a remote client", () => {
       ran: 0,
       devices: before,
       known: [{ alias: "a", url: `ws://127.0.0.1:${moved}/ws` }],
-    });
-  });
-
-  it("connects to a known machine when stdin is a pipe left open with no code, without waiting for it to close", async () => {
-    const { b, url } = await paired("read-only");
-    const again = await finished(spawnUnblock(b, ["connect", url], { holdStdin: true }));
-
-    expect(again).toEqual({
-      code: 0,
-      stdout: "Already paired with a; its address is updated.\n",
-      stderr: "",
     });
   });
 
@@ -1132,7 +1111,7 @@ const pairedDevices = Effect.map(
 );
 
 describe("a relay in the middle", () => {
-  it("carries the channel without seeing what it carries", async () => {
+  it("carries the channel without seeing what it carries, and a replay of what it recorded pairs nothing", async () => {
     const { a, url, code } = await listeningWithCode("full-access");
     const relay = await forwarding(url);
     try {
@@ -1162,6 +1141,21 @@ describe("a relay in the middle", () => {
     } finally {
       await relay.close();
     }
+
+    const before = await a.run(pairedDevices);
+    const replay = new WebSocket(url, "unblock.1");
+    const closed = new Promise<void>((resolve) => replay.once("close", () => resolve()));
+    const answered: Array<Buffer> = [];
+    replay.on("message", (data: Buffer) => answered.push(data));
+    await new Promise((resolve) => replay.once("open", resolve));
+    for (const message of relay.recorded.toKernel) replay.send(message);
+    await closed;
+
+    expect({
+      before,
+      after: await a.run(pairedDevices),
+      answeredBytes: Buffer.concat(answered).length < Buffer.concat(relay.recorded.toDevice).length,
+    }).toEqual({ before: 1, after: 1, answeredBytes: true });
   });
 
   it("ends the connection when one byte of a request is changed, and the request changes nothing", async () => {
@@ -1307,29 +1301,5 @@ describe("a relay in the middle", () => {
     } finally {
       await relay.close();
     }
-  });
-
-  it("refuses a replay of a pairing it recorded", async () => {
-    const { a, url, code } = await listeningWithCode("read-only");
-    const relay = await forwarding(url);
-    const b = newHome("b");
-    const connected = await connectWith(b, relay.url, code, "--as", "a");
-    await relay.close();
-    const before = await a.run(pairedDevices);
-
-    const replay = new WebSocket(url, "unblock.1");
-    const closed = new Promise<void>((resolve) => replay.once("close", () => resolve()));
-    const answered: Array<Buffer> = [];
-    replay.on("message", (data: Buffer) => answered.push(data));
-    await new Promise((resolve) => replay.once("open", resolve));
-    for (const message of relay.recorded.toKernel) replay.send(message);
-    await closed;
-
-    expect({
-      connected: connected.code,
-      before,
-      after: await a.run(pairedDevices),
-      answeredBytes: Buffer.concat(answered).length < Buffer.concat(relay.recorded.toDevice).length,
-    }).toEqual({ connected: 0, before: 1, after: 1, answeredBytes: true });
   });
 });
