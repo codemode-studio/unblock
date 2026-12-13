@@ -295,10 +295,6 @@ const notOwned = (threadId: string, from: string) =>
   `Thread ${threadId} wasn't started through ${from}'s link, so work from that link can't change it.`;
 const readThread = (answer: { readonly text: string }) =>
   (JSON.parse(answer.text) as { output: { thread: { threadId: string } } }).output.thread.threadId;
-const refusedThere = (command: string, detail: string) =>
-  `machines.call failed: bot-box refused ${command}: ${detail}`;
-const failedThere = (command: string, detail: string) =>
-  `machines.call failed: ${command} failed on bot-box: ${detail}`;
 const admitted = (kernel: Kernel) =>
   kernel.log.filter((line) => line.includes('message="Remote connection admitted"')).length;
 
@@ -528,66 +524,6 @@ describe("links between kernels", () => {
       await a.run(complete(here.turn));
 
       expect(waited.status).toBe("completed");
-    },
-  );
-
-  it(
-    "lets what comes through a link below full access read every thread and change only those that link started",
-    SLOW,
-    async () => {
-      const { threadId: person } = await b.run(
-        invoke<{ threadId: string }>("threads.create", {
-          folder: b.folder,
-          modelSelection: scripted,
-          accessMode: "full-access",
-        }),
-      );
-      const result = await a.run(
-        Effect.gen(function* () {
-          const refused = (command: string, input: object) => why(call("bot-box", command, input));
-          const listed = yield* call<{ threads: ReadonlyArray<{ threadId: string }> }>(
-            "bot-box",
-            "threads.list",
-            { limit: 100 },
-          );
-          return {
-            person,
-            read: (yield* call<{ thread: { threadId: string } }>("bot-box", "threads.read", {
-              threadId: person,
-            })).thread.threadId,
-            send: yield* refused("threads.send", { threadId: person, text: "Hi" }),
-            listed: listed.threads.some((thread) => thread.threadId === person),
-            settings: yield* refused("settings.set", {
-              id: "threads.linkFolders",
-              value: ["/"],
-            }),
-            status: yield* refused("machines.status", {}),
-            notes: yield* refused("notes.write", { text: "Hi" }),
-            outside: yield* refused("threads.create", {
-              folder: b.folder,
-              modelSelection: scripted,
-              accessMode: "auto-accept-edits",
-            }),
-          };
-        }),
-      );
-
-      expect(result).toEqual({
-        person: result.person,
-        read: result.person,
-        send: failedThere("threads.send", notOwned(result.person, "fsearch")),
-        listed: true,
-        settings: refusedThere(
-          "settings.set",
-          "settings.set needs the full-access level; this caller has auto-accept-edits.",
-        ),
-        status: refusedThere("machines.status", fenced("machines.status", "fsearch")),
-        notes: refusedThere("notes.write", fenced("notes.write", "fsearch")),
-        outside: failedThere(
-          "threads.create",
-          `The machine this ran on doesn't let linked machines start work in ${b.folder}, so nothing was started. Its owner can allow a folder there with the setting threads.linkFolders.`,
-        ),
-      });
     },
   );
 

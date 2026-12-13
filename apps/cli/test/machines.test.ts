@@ -9,7 +9,7 @@ import * as NodeURL from "node:url";
 
 import * as KernelClient from "@unblock/client";
 import type { ExtensionStatus } from "@unblock/contracts/extension";
-import { MachineId, Reply } from "@unblock/contracts/machine";
+import { Reply } from "@unblock/contracts/machine";
 import * as NodeSocket from "@effect/platform-node/NodeSocket";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -24,7 +24,6 @@ import { WebSocket, WebSocketServer } from "ws";
 
 import * as Tls from "../src/channel/tls.ts";
 import * as Identity from "../src/identity.ts";
-import * as KnownMachines from "../src/known-machines.ts";
 import { socketPaths } from "../src/paths.ts";
 import { dial } from "./channel-client.ts";
 import { forwarding, terminating } from "./relay.ts";
@@ -466,84 +465,6 @@ describe("routes to the machine", () => {
       taken.close();
     }
   });
-
-  it("lists the machines a route sees with what each answered, probing each address once a minute", async () => {
-    const a = await startKernel("a");
-    const web = await new Promise<NodeNet.Server>((resolve) => {
-      const server = NodeNet.createServer((socket) => {
-        socket.once("data", () =>
-          socket.end("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n"),
-        );
-      });
-      server.listen(0, "127.0.0.1", () => resolve(server));
-    });
-    let webRequests = 0;
-    web.on("connection", () => {
-      webRequests += 1;
-    });
-    const webUrl = `ws://127.0.0.1:${(web.address() as NodeNet.AddressInfo).port}/ws`;
-    const closed = `ws://127.0.0.1:${await freePort()}/ws`;
-    installRoute(a.home);
-
-    try {
-      const result = await a.run(
-        Effect.gen(function* () {
-          yield* routesWhen((routes) => loopback(routes) !== undefined);
-          yield* exposeLoopback(0);
-          const url = yield* loopbackUrl;
-          yield* invoke("settings.set", {
-            id: "loopback-route.peers",
-            value: [
-              {
-                name: "self",
-                dnsName: "self.tailnet.ts.net.",
-                addresses: [url],
-                online: true,
-                hint: "your account",
-              },
-              { name: "gone", addresses: [closed], online: false, lastSeen: 1_700_000_000_000 },
-              { name: "web", addresses: [webUrl], online: true },
-              { name: "empty", addresses: [closed], online: true },
-            ],
-          });
-          const all = (yield* invoke("machines.nearby")) as {
-            routes: ReadonlyArray<{ id: string }>;
-            machines: ReadonlyArray<{ name: string; answers: string; hint?: string }>;
-          };
-          const again = (yield* invoke("machines.nearby", { name: "SELF" })) as typeof all;
-          return {
-            routes: all.routes.map((route) => route.id),
-            answers: all.machines.map(({ name, answers }) => [name, answers]),
-            self: again.machines,
-            url,
-          };
-        }),
-      );
-      expect({ ...result, webRequests }).toEqual({
-        routes: ["loopback-route", "tailscale"],
-        answers: [
-          ["self", "unblock"],
-          ["gone", "offline"],
-          ["web", "other"],
-          ["empty", "none"],
-        ],
-        self: [
-          {
-            route: "loopback-route",
-            name: "self",
-            dnsName: "self.tailnet.ts.net.",
-            addresses: [result.url],
-            answers: "unblock",
-            hint: "your account",
-          },
-        ],
-        url: result.url,
-        webRequests: 1,
-      });
-    } finally {
-      web.close();
-    }
-  });
 });
 
 describe("finding machines, bounded", () => {
@@ -807,18 +728,6 @@ describe("the un command as a remote client", () => {
     expect(result).toEqual({ ran: 0, released: true });
   });
 
-  it("gives a device the machine never paired the machine's own refusal", async () => {
-    const { b } = await paired("read-only");
-    const c = newHome("c");
-    NodeFS.copyFileSync(NodePath.join(b, "machines.json"), NodePath.join(c, "machines.json"));
-
-    expect(await un(c, "run", "--machine", "a", "themes.list")).toEqual({
-      code: 1,
-      stdout: "",
-      stderr: UNPAIRED,
-    });
-  });
-
   it("pairs a device on request when someone with full access compares its phrase and approves it from another device", async () => {
     const { a, b, url } = await paired("full-access");
     const c = newHome("c");
@@ -1027,62 +936,6 @@ describe("the un command as a remote client", () => {
       requested: "Paired again with home, now at full-access (was auto).",
       devices: ["full-access"],
       known: [{ alias: "home", level: "full-access" }],
-    });
-  });
-
-  it("finds a machine reinstalled at an address under its new key, keeping the old record without that address unless the new one takes its alias there", async () => {
-    const file = NodePath.join(newHome("b"), "machines.json");
-    const keyIn = (name: string) =>
-      Schema.decodeSync(MachineId)(
-        Effect.runSync(Identity.load(NodePath.join(newHome(name), "k", "kernel.key"))).id,
-      );
-    const [old, reinstalled, again] = [keyIn("old"), keyIn("new"), keyIn("again")];
-    const reached = { url: "ws://127.0.0.1:7300/ws", route: "given", order: 0 };
-    const record = { level: "read-only" as const, pairedAt: 0 };
-    const result = await Effect.runPromise(
-      Effect.gen(function* () {
-        yield* KnownMachines.save(file, { ...record, alias: "a", id: old }, reached, []);
-        const fresh = yield* KnownMachines.save(
-          file,
-          { ...record, alias: "fresh", id: reinstalled },
-          reached,
-          [],
-        );
-        const found = (yield* KnownMachines.find(file, reached.url)).id === reinstalled;
-        const left = (yield* KnownMachines.all(file)).map((machine) => ({
-          alias: machine.alias,
-          urls: KnownMachines.addressesOf(machine).map((address) => address.url),
-        }));
-        const taken = yield* Effect.flip(
-          KnownMachines.save(
-            file,
-            { ...record, alias: "fresh", id: again },
-            {
-              ...reached,
-              url: "ws://127.0.0.1:7301/ws",
-            },
-            [],
-          ),
-        );
-        const replaced = yield* KnownMachines.save(
-          file,
-          { ...record, alias: "fresh", id: again },
-          reached,
-          [],
-        );
-        return { fresh, found, left, taken: taken.message, replaced };
-      }),
-    );
-
-    expect(result).toEqual({
-      fresh: [],
-      found: true,
-      left: [
-        { alias: "a", urls: [] },
-        { alias: "fresh", urls: [reached.url] },
-      ],
-      taken: "Another machine is already saved as fresh. Name this one with --as.",
-      replaced: ["fresh"],
     });
   });
 

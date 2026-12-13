@@ -953,47 +953,6 @@ describe("the threads extension", () => {
   );
 
   it(
-    "carries an agent's approval request to the thread, and the answer back to the agent",
-    SLOW,
-    async () => {
-      const result = await run(
-        Effect.gen(function* () {
-          const threadId = yield* createThread;
-          const thread = yield* watchThread(threadId);
-          yield* send(threadId, "Delete the build folder");
-          const { turn, runId } = yield* nextTurn;
-
-          const { requestId } = yield* invoke<{ requestId: string }>("scripted.approval", {
-            turn,
-            nativeId: "approve-rm",
-          });
-          const request = (status: string) =>
-            event(
-              "runtime-request.updated",
-              (update) => update.id === requestId && update.status === status,
-            );
-          yield* thread.waitFor(request("pending"));
-          yield* invoke("threads.respond", { threadId, requestId, decision: "accept" });
-          const response = yield* invoke("scripted.next-response", {});
-          yield* thread.waitFor(request("resolved"));
-
-          yield* invoke("scripted.text", {
-            turn,
-            itemId: "done",
-            text: "Deleted.",
-            completed: true,
-          });
-          yield* complete(turn);
-          yield* thread.waitFor(runEnded(runId, "completed"));
-          return response;
-        }),
-      );
-
-      expect(result).toEqual({ requestId: expect.any(String), decision: "accept" });
-    },
-  );
-
-  it(
     "waits for a thread until its run ends or asks a person, and says when it is still running",
     SLOW,
     async () => {

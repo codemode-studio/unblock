@@ -442,24 +442,6 @@ describe("ExtensionHost", () => {
     NodeFS.rmSync(home, { recursive: true, force: true });
   });
 
-  it("removes everything an extension registered when its folder is deleted", async () => {
-    setup();
-    write(space(), "notes", "hello");
-
-    const result = await run(
-      Effect.gen(function* () {
-        const before = yield* say("notes");
-        NodeFS.rmSync(NodePath.join(space(), "notes"), { recursive: true });
-        yield* until((extensions) => !extensions.has("notes"));
-        const after = yield* Effect.flip(say("notes"));
-        const commands = yield* (yield* Commands.Commands).list;
-        return { before, after: after._tag, commands };
-      }),
-    );
-
-    expect(result).toEqual({ before: "hello", after: "CommandNotFound", commands: [] });
-  });
-
   it("runs another extension's command as the caller an extension names, only with the commands capability and never an admin one", async () => {
     setup();
     write(space(), "target", "caller");

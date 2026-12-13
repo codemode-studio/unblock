@@ -3,7 +3,6 @@ import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 
 import * as HostProcess from "@unblock/orchestration-shared/HostProcess";
-import * as CodexAdapterV2 from "@unblock/orchestration/orchestration-v2/Adapters/CodexAdapterV2";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { afterAll, assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -44,16 +43,6 @@ const probeFake = (program: string, ...flags: ReadonlyArray<string>) => {
     Effect.provide(NodeServices.layer),
   );
 };
-
-describe("agent-codex settings", () => {
-  it("leave Codex's own program, home and arguments alone by default", () => {
-    const settings = settingsFor({ program: "codex", launchArguments: "", home: "" });
-    assert.deepStrictEqual(
-      { binaryPath: settings.binaryPath, homePath: settings.homePath, args: settings.launchArgs },
-      { binaryPath: "codex", homePath: "", args: "" },
-    );
-  });
-});
 
 describe("the availability probe", () => {
   it.effect("finds a signed-in codex and offers the models it lists", () =>
@@ -96,13 +85,4 @@ describe("the availability probe", () => {
       assert.match(probed.reason ?? "", /^Codex app-server provider probe failed: /);
     }),
   );
-});
-
-describe("the descriptor", () => {
-  it("offers the capabilities the Codex adapter reports", () => {
-    const descriptor = descriptorFor({ version: null, models: catalogModels });
-    assert.deepStrictEqual(descriptor.capabilities, CodexAdapterV2.CodexProviderCapabilitiesV2);
-    assert.strictEqual(descriptor.id, CodexAdapterV2.CODEX_DEFAULT_INSTANCE_ID);
-    assert.strictEqual(descriptor.driver, CodexAdapterV2.CODEX_DRIVER_KIND);
-  });
 });

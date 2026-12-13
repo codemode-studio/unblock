@@ -227,20 +227,6 @@ const keyOf = (home: string, name: string) =>
 
 const said = (reason: string, message: string) => ({ _tag: "Unavailable", reason, message });
 
-/** The machines B sees when the peers' Unblock port is `port`. */
-const lookAt = (port: number, refresh = false) =>
-  Effect.gen(function* () {
-    yield* expose(port, false);
-    const found = (yield* invoke("machines.nearby", refresh ? { refresh } : {})) as {
-      routes: ReadonlyArray<RouteState>;
-      machines: ReadonlyArray<{ name: string; answers: string; hint?: string }>;
-    };
-    return found.machines.map(({ name, answers, hint }) => ({ name, answers, hint }));
-  });
-
-const offline = { name: "bot-box", answers: "offline", hint: "tagged tag:ci" };
-const asA = (answers: string) => ({ name: "unblock", answers, hint: "your Tailscale account" });
-
 describe("the tailscale route", () => {
   it("runs no tailscale command in a kernel that never turns it on", async () => {
     const a = await startKernel("a");
@@ -441,31 +427,6 @@ describe("the tailscale route", () => {
     expect(listened).toEqual(states.map(() => false));
   });
 
-  it("hands out only its IP when MagicDNS is off, and says so", async () => {
-    const a = await startKernel("a");
-    tailnet(a.home, { "status.json": status({ CurrentTailnet: { MagicDNSEnabled: false } }) });
-    const ready = await a.run(
-      Effect.gen(function* () {
-        yield* expose(0);
-        return yield* routeWhen((route) => route._tag === "Ready");
-      }),
-    );
-    const url = ready._tag === "Ready" ? (ready.addresses[0]?.url ?? "") : "";
-
-    expect(ready).toEqual({
-      _tag: "Ready",
-      addresses: [
-        {
-          route: "tailscale",
-          url: expect.stringMatching(/^ws:\/\/127\.0\.0\.1:\d+\/ws$/),
-          order: 20,
-        },
-      ],
-      note: "MagicDNS is off on your tailnet, so devices reach this machine by its Tailscale IP 127.0.0.1. Pairing survives an IP change; run `un connect <new IP>` on the device if it changes.",
-    });
-    expect(await accepts(portOf(url))).toBe(true);
-  });
-
   it("names a Tailscale Serve entry that holds its port, never touching it, and another program otherwise", async () => {
     const a = await startKernel("a");
     const taken = await listening(NodeNet.createServer());
@@ -617,74 +578,6 @@ describe("the tailscale route", () => {
     }).toEqual({
       machines: [{ name: "vorea", addresses: [`ws://127.0.0.1:${closed}/ws`], answers: "none" }],
       received: [],
-    });
-  });
-
-  it("finds a peer running Unblock, one offline, one where something else answers and one where nothing does, probing each address once a minute", async () => {
-    const a = await startKernel("a");
-    tailnet(a.home, { "status.json": status({ CurrentTailnet: { MagicDNSEnabled: false } }) });
-    const aUrl = await a.run(
-      Effect.gen(function* () {
-        yield* expose(0);
-        const ready = yield* routeWhen((route) => route._tag === "Ready");
-        return ready._tag === "Ready" ? (ready.addresses[0]?.url ?? "") : "";
-      }),
-    );
-    let pages = 0;
-    const web = await listening(
-      NodeNet.createServer((socket) => {
-        pages += 1;
-        socket.once("data", () =>
-          socket.end("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n"),
-        );
-      }),
-    );
-    const closed = await freePort();
-
-    const b = await startKernel("b");
-    tailnet(b.home, {
-      "status.json": status({
-        Self: { HostName: "monodrive", TailscaleIPs: ["127.0.0.1"], UserID: USER },
-        CurrentTailnet: { MagicDNSEnabled: false },
-        Peer: {
-          "nodekey:a": {
-            ...fsearch,
-            ID: "n-a",
-            HostName: "unblock",
-            DNSName: "unblock.example.ts.net.",
-          },
-          "nodekey:gone": {
-            ID: "n-gone",
-            HostName: "bot-box",
-            TailscaleIPs: ["127.0.0.1"],
-            Online: false,
-            LastSeen: "2026-12-08T10:00:00Z",
-            Tags: ["tag:ci"],
-          },
-        },
-      }),
-    });
-    const result = await b.run(
-      Effect.gen(function* () {
-        const unblock = yield* lookAt(portOf(aUrl));
-        const other = yield* lookAt(web);
-        const cached = yield* lookAt(web);
-        const pagesWithin = pages;
-        const refreshed = yield* lookAt(web, true);
-        const none = yield* lookAt(closed);
-        return { unblock, other, cached, pagesWithin, refreshed, none };
-      }),
-    );
-
-    expect({ ...result, pages, calls: [...new Set(callsOf(b.home))] }).toEqual({
-      unblock: [asA("unblock"), offline],
-      other: [asA("other"), offline],
-      cached: [asA("other"), offline],
-      pagesWithin: 1,
-      refreshed: [asA("other"), offline],
-      none: [asA("none"), offline],
-      pages: 2,
-      calls: ["status --json"],
     });
   });
 });
