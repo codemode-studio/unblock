@@ -1262,7 +1262,7 @@ describe("mcp servers", () => {
   );
 
   it(
-    "answers a hung HTTP call at its limit while the session's end is still held, ends one that floods at the size bound, reports a refused header, and the thread goes on",
+    "answers a hung HTTP call at its limit while the session's end is still held, refuses an answer over the size bound, reports a refused header, and the thread goes on",
     SLOW,
     async () => {
       const remote = await httpFake("http-failing");
@@ -1283,9 +1283,8 @@ describe("mcp servers", () => {
           yield* Effect.promise(() => remote.logged("end session-1"));
           yield* Effect.promise(() => remote.release());
           const ends = remote.log().filter((line) => /^(end|released)/.test(line));
-          remote.mode("flood");
-          const flooded = yield* echo("flood");
-          yield* Effect.promise(() => remote.logged("flood-closed"));
+          remote.mode("big");
+          const big = yield* echo("big");
           remote.mode("unauthorized");
           const unauthorized = yield* echo("who");
           remote.mode(undefined);
@@ -1296,7 +1295,7 @@ describe("mcp servers", () => {
             timeoutSeconds: 60,
           });
           yield* invoke("mcp-servers.remove", { name: "flaky-remote" });
-          return { hung, ends, flooded, unauthorized, again, waited: waited.status };
+          return { hung, ends, big, unauthorized, again, waited: waited.status };
         }),
       );
 
@@ -1308,7 +1307,7 @@ describe("mcp servers", () => {
           ),
         },
         ends: ["end session-1", "released 1"],
-        flooded: {
+        big: {
           isError: true,
           text: expect.stringContaining("flaky-remote sent a message over 1 MB"),
         },

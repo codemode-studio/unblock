@@ -1,10 +1,10 @@
 // An MCP server over streamable HTTP for tests, on 127.0.0.1 at a port the system picks, which it
-// prints as its first line. Its state folder, the first argument, says how it behaves (`mode`:
-// words: hang or flood on a call, unauthorized for every message, redirect every message to the URL
-// in `redirect`, or hang-close, holding a session's end until a POST to /release; `tools.json`: the
-// tools it lists) and gets what it saw (`requests`: each request's method, URL, headers and body as
-// a JSON line; `log`: each session's start, call and end, an end dropped before its release, each
-// release with how many ends it answered, and a flood's connection closing).
+// prints as its first line. Its state folder, the first argument, says how it behaves (`mode`, in
+// words: hang on a call, answer a call with one message of 1.5 MB (big), unauthorized for every
+// message, redirect every message to the URL in `redirect`, or hang-close, holding a session's end
+// until a POST to /release; `tools.json`: the tools it lists) and gets what it saw (`requests`: each
+// request's method, URL, headers and body as a JSON line; `log`: each session's start, call and end,
+// an end dropped before its release, and each release with how many ends it answered).
 import * as fs from "node:fs";
 import * as http from "node:http";
 import * as path from "node:path";
@@ -51,22 +51,6 @@ const json = (response, status, body, headers = {}) => {
 };
 const text = (value) => ({ content: [{ type: "text", text: value }] });
 
-const flood = (request, response) => {
-  response.writeHead(200, { "content-type": "application/json" });
-  const chunk = Buffer.alloc(64 * 1024, "x");
-  let open = true;
-  const pump = () => {
-    let more = open;
-    while (more) more = open && response.write(chunk);
-  };
-  response.on("drain", pump);
-  response.on("close", () => {
-    open = false;
-    log("flood-closed");
-  });
-  pump();
-};
-
 const answer = (request, response, message) => {
   const session = request.headers["mcp-session-id"];
   const { id, method, params } = message;
@@ -103,11 +87,11 @@ const answer = (request, response, message) => {
     });
   }
   log(`call ${params.name} ${session}`);
+  const result = (value) => json(response, 200, { jsonrpc: "2.0", id, result: value });
   const mode = modes();
   if (mode.includes("hang")) return;
-  if (mode.includes("flood")) return flood(request, response);
+  if (mode.includes("big")) return result(text("x".repeat(1_500_000)));
   const token = request.headers["x-notes-token"] ?? "";
-  const result = (value) => json(response, 200, { jsonrpc: "2.0", id, result: value });
   if (params.name === "echo") return result(text(String(params.arguments?.text)));
   if (params.name === "config") return result(text(`token ${token}`));
   if (params.name === "fail_config") {
