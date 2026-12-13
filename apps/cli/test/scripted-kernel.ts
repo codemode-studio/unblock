@@ -38,6 +38,9 @@ export interface ScriptedKernel {
   readonly restart: () => Promise<ScriptedKernel>;
 }
 
+const running = (child: NodeChildProcess.ChildProcess) =>
+  child.exitCode === null && child.signalCode === null;
+
 export const start = async (
   prefix: string,
   env: Record<string, string> = {},
@@ -51,21 +54,18 @@ export const start = async (
     NodePath.join(SCRIPTED, "extension.json"),
     NodePath.join(target, "extension.json"),
   );
-  return launch(home, env);
-};
-
-const launch = async (home: string, env: Record<string, string>): Promise<ScriptedKernel> => {
-  const kernel = NodeChildProcess.spawn(process.execPath, [MAIN, "serve"], {
-    env: { ...process.env, ...env, UNBLOCK_HOME: home },
-    stdio: ["ignore", "pipe", "inherit"],
-  });
-  const lines = NodeReadline.createInterface({ input: kernel.stdout! });
-  await new Promise<void>((resolve, reject) => {
-    lines.on("line", (line) => {
-      if (line.includes("Kernel listening")) resolve();
-    });
-    kernel.once("exit", (code) => reject(new Error(`The kernel exited with code ${code}.`)));
-  });
+  let kernel: NodeChildProcess.ChildProcess | undefined;
+  /** Stops the current kernel with SIGTERM and answers its exit code. */
+  const halt = async () => {
+    const child = kernel;
+    if (child === undefined) return null;
+    return running(child)
+      ? await new Promise<number | null>((resolve) => {
+          child.once("exit", resolve);
+          child.kill();
+        })
+      : child.exitCode;
+  };
   const run = <A, E>(effect: Effect.Effect<A, E, Client>) =>
     Effect.runPromise(
       effect.pipe(
@@ -78,54 +78,74 @@ const launch = async (home: string, env: Record<string, string>): Promise<Script
       ),
       runOptions(),
     );
-  await run(
-    Effect.gen(function* () {
-      const client = yield* KernelClient.KernelClient;
-      yield* client["extension.watch"]().pipe(
-        Stream.scan(
-          (): ReadonlyMap<string, ExtensionStatus> => new Map(),
-          (current, event) => {
-            if (event._tag === "Snapshot") {
-              return new Map(event.extensions.map((status) => [status.id, status]));
-            }
-            const next = new Map(current);
-            if (event._tag === "Removed") next.delete(event.id);
-            else next.set(event.status.id, event.status);
-            return next;
-          },
-        ),
-        Stream.drop(1),
-        Stream.filter((all) =>
-          ["threads", "projects", "scripted"].every((id) => all.get(id)?.state === "active"),
-        ),
-        Stream.runHead,
-      );
-    }),
-  );
-  /** Stops the kernel with SIGTERM and answers its exit code. */
-  const halt = async () =>
-    kernel.exitCode === null && kernel.signalCode === null
-      ? await new Promise<number | null>((resolve) => {
-          kernel.once("exit", resolve);
-          kernel.kill();
-        })
-      : kernel.exitCode;
-  /** Stops the kernel with SIGTERM, removes its home and answers its exit code. */
-  const stop = async () => {
-    const code = await halt();
-    NodeFS.rmSync(home, { recursive: true, force: true });
-    return code;
+  const launch = async () => {
+    const child = NodeChildProcess.spawn(process.execPath, [MAIN, "serve"], {
+      env: { ...process.env, ...env, UNBLOCK_HOME: home },
+      stdio: ["ignore", "pipe", "inherit"],
+    });
+    kernel = child;
+    const lines = NodeReadline.createInterface({ input: child.stdout! });
+    await new Promise<void>((resolve, reject) => {
+      lines.on("line", (line) => {
+        if (line.includes("Kernel listening")) resolve();
+      });
+      child.once("exit", (code) => reject(new Error(`The kernel exited with code ${code}.`)));
+    });
+    await run(
+      Effect.gen(function* () {
+        const client = yield* KernelClient.KernelClient;
+        yield* client["extension.watch"]().pipe(
+          Stream.scan(
+            (): ReadonlyMap<string, ExtensionStatus> => new Map(),
+            (current, event) => {
+              if (event._tag === "Snapshot") {
+                return new Map(event.extensions.map((status) => [status.id, status]));
+              }
+              const next = new Map(current);
+              if (event._tag === "Removed") next.delete(event.id);
+              else next.set(event.status.id, event.status);
+              return next;
+            },
+          ),
+          Stream.drop(1),
+          Stream.filter((all) =>
+            ["threads", "projects", "scripted"].every((id) => all.get(id)?.state === "active"),
+          ),
+          Stream.runHead,
+        );
+      }),
+    );
   };
-  /** Stops the kernel as `un stop` does and starts a new one on the same home. */
-  const restart = async () => {
-    await halt();
-    return launch(home, env);
+  const handle: ScriptedKernel = {
+    home,
+    get pid() {
+      return kernel?.pid;
+    },
+    run,
+    /** Stops the current kernel with SIGTERM, removes its home and answers its exit code. */
+    stop: async () => {
+      const code = await halt();
+      NodeFS.rmSync(home, { recursive: true, force: true });
+      return code;
+    },
+    /** Kills a kernel that did not stop, as a test that timed out leaves it. */
+    kill: () => {
+      if (kernel !== undefined && running(kernel)) kernel.kill("SIGKILL");
+    },
+    /** Stops the kernel as `un stop` does and starts a new one on the same home, in this handle. */
+    restart: async () => {
+      await halt();
+      await launch();
+      return handle;
+    },
   };
-  /** Kills a kernel that did not stop, as a test that timed out leaves it. */
-  const kill = () => {
-    if (kernel.exitCode === null && kernel.signalCode === null) kernel.kill("SIGKILL");
-  };
-  return { home, pid: kernel.pid, run, stop, kill, restart };
+  try {
+    await launch();
+  } catch (error) {
+    handle.kill();
+    throw error;
+  }
+  return handle;
 };
 
 export const invoke = <A>(id: string, input: object) =>
