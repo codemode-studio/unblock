@@ -78,4 +78,5 @@ export const make = (folder: string) =>
   Effect.map(Layer.build(layer(folder)), (context) => ({
     host: Context.get(context, SourceControlHost.SourceControlHost),
     identity: Context.get(context, RepositoryIdentityResolver.RepositoryIdentityResolver).resolve,
+    git: Context.get(context, GitVcsDriver.GitVcsDriver),
   }));

@@ -40,6 +40,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as Access from "./access.ts";
 import * as Checkouts from "./checkouts.ts";
 import * as Watch from "./watch.ts";
+import * as Writer from "./writer.ts";
 
 const FetchInterval = Setting.make("git.fetchInterval", {
   title: "Fetch in the background every (seconds)",
@@ -217,6 +218,20 @@ const FileContents = Command.make("git.fileContents", {
     ...fields,
   })),
   output: ReviewDiffFileContentsResult,
+});
+
+const WriteCommitMessage = Command.make("git.writeCommitMessage", {
+  title: "Write a commit message",
+  description:
+    "Has the agent threads.writer names write a message for committing every change, or only files, as git.commit would. Sends the changes to that agent and commits nothing.",
+  access: "write",
+  expose: ["palette", "cli"],
+  input: Schema.Struct({
+    folder: Folder,
+    files: Schema.optional(Files),
+    timeoutSeconds: Schema.optional(Writer.TimeoutSeconds),
+  }),
+  output: Schema.Struct({ message: Schema.String, writtenBy: Writer.WrittenBy }),
 });
 
 const explain = (error: { readonly message: string; readonly detail?: unknown }) =>
@@ -506,6 +521,64 @@ export default Extension.make({
 
     yield* Command.handle(Push, ({ folder, message, files }, caller) =>
       stacked(folder, caller, message === undefined ? "push" : "commit_push", message, files),
+    );
+
+    yield* Command.handle(WriteCommitMessage, ({ folder, files, timeoutSeconds }, caller) =>
+      Effect.gen(function* () {
+        const [writer] = yield* ExtensionPoint.contributions(Writer.point);
+        if (writer === undefined) {
+          return yield* new Command.Failure({
+            reason: "No extension writes text for Git. Turn the threads extension on.",
+          });
+        }
+        const { driver } = yield* git;
+        const { folder: real, root } = yield* Access.repository(driver, folder, caller, "read");
+        const filePaths = yield* Access.filesFromRoot(real, root, files);
+        const context = yield* driver
+          .prepareCommitContext(root, filePaths)
+          .pipe(Effect.mapError(explain));
+        if (context === null) {
+          return yield* new Command.Failure({ reason: `${folder} has no changes to commit.` });
+        }
+        const branch = yield* driver
+          .execute({
+            operation: "git.writeCommitMessage.branch",
+            cwd: root,
+            args: ["symbolic-ref", "--quiet", "--short", "HEAD"],
+            allowNonZeroExit: true,
+          })
+          .pipe(
+            Effect.map((result) => (result.exitCode === 0 ? result.stdout.trim() : null)),
+            Effect.orElseSucceed(() => null),
+          );
+        const subjects = yield* driver
+          .execute({
+            operation: "git.writeCommitMessage.subjects",
+            cwd: root,
+            args: [...Writer.RECENT_SUBJECTS_ARGS],
+            allowNonZeroExit: true,
+          })
+          .pipe(
+            Effect.map((result) => (result.exitCode === 0 ? Writer.subjectsOf(result.stdout) : [])),
+            Effect.orElseSucceed(() => []),
+          );
+        const written = yield* writer.implementation.commitMessage(
+          {
+            cwd: root,
+            branch,
+            stagedSummary: Writer.limitContext(context.stagedSummary, Writer.limits.stagedSummary),
+            stagedPatch: Writer.limitContext(context.stagedPatch, Writer.limits.stagedPatch),
+          },
+          {
+            conventions: yield* Writer.conventions(root, subjects),
+            timeoutSeconds: timeoutSeconds ?? Writer.DEFAULT_TIMEOUT_SECONDS,
+          },
+        );
+        return {
+          message: written.body === "" ? written.subject : `${written.subject}\n\n${written.body}`,
+          writtenBy: written.writtenBy,
+        };
+      }),
     );
 
     yield* Command.handle(Commits, ({ folder, ...input }, caller) =>

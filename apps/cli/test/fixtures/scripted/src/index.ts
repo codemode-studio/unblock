@@ -5,7 +5,7 @@ import * as NodePath from "node:path";
 import * as ThreadIssues from "@unblock/extension-threads/issues";
 import * as Provider from "@unblock/extension-threads/provider";
 import { CodexProviderCapabilitiesV2 } from "@unblock/orchestration/orchestration-v2/Adapters/CodexAdapterV2";
-import type * as OrchestrationRuntime from "@unblock/orchestration/host/OrchestrationRuntime";
+import * as TextWriter from "@unblock/orchestration/host/text-writer";
 import * as ScriptedProvider from "@unblock/orchestration/host/testing/scripted-provider";
 import {
   IssueTrackerKind,
@@ -138,9 +138,12 @@ export default Extension.make({
         if (held) yield* Queue.offer(titles, { prompt: request.prompt, answer });
         else yield* Deferred.succeed(answer, "Scripted title");
         const title = yield* Deferred.await(answer);
-        return yield* Schema.decodeUnknownEffect(request.outputSchema)({ title }).pipe(
-          Effect.orDie,
-        );
+        return yield* Schema.decodeUnknownEffect(request.outputSchema)({
+          title,
+          subject: "Scripted commit",
+          body: "Written by the scripted agent.",
+          branch: "scripted/branch",
+        }).pipe(Effect.orDie);
       }),
     );
     const usage = Provider.reportedUsageLimits();
@@ -169,17 +172,9 @@ export default Extension.make({
           implementation: {
             adapter: provider.adapter,
             usageLimits: usage.usageLimits,
-            textGeneration: Effect.succeed({
-              ...writer,
-              generateThreadTitle: (input: OrchestrationRuntime.TitleInput) =>
-                writer.generateThreadTitle({
-                  ...input,
-                  modelSelection: input.modelSelection ?? {
-                    instanceId: id,
-                    model: "scripted-model",
-                  },
-                }),
-            }),
+            textGeneration: Effect.succeed(
+              TextWriter.withDefaultModel(writer, { instanceId: id, model: "scripted-model" }),
+            ),
           },
         }).pipe(Scope.provide(offered));
       }).pipe(Effect.orDie);

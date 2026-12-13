@@ -7,7 +7,7 @@ import {
   type ServerProviderAuth,
 } from "@unblock/orchestration-contracts";
 import * as HostProcess from "@unblock/orchestration-shared/HostProcess";
-import type * as OrchestrationRuntime from "@unblock/orchestration/host/OrchestrationRuntime";
+import * as TextWriter from "@unblock/orchestration/host/text-writer";
 import * as ClaudeAdapterV2 from "@unblock/orchestration/orchestration-v2/Adapters/ClaudeAdapterV2";
 import {
   BUNDLED_CLAUDE_MODEL_CATALOG,
@@ -183,13 +183,6 @@ const smallModel: ModelSelection = {
   model: DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER[ClaudeAdapterV2.CLAUDE_PROVIDER] ?? "haiku",
 };
 
-const onSmallModel = <I extends { readonly modelSelection?: ModelSelection | undefined }>(
-  input: I,
-) => ({
-  ...input,
-  modelSelection: smallModel,
-});
-
 export const textGenerationFor = (settings: ClaudeSettings) =>
   Effect.gen(function* () {
     const {
@@ -198,14 +191,5 @@ export const textGenerationFor = (settings: ClaudeSettings) =>
       ...environment
     } = yield* mergeClaudeProcessEnvironment(settings, undefined, yield* HostProcess.Environment);
     const claude = yield* makeClaudeTextGeneration(settings, environment);
-    return {
-      generateCommitMessage: (input) => claude.generateCommitMessage(onSmallModel(input)),
-      generatePrContent: (input) => claude.generatePrContent(onSmallModel(input)),
-      generateBranchName: (input) => claude.generateBranchName(onSmallModel(input)),
-      generateThreadTitle: (input: OrchestrationRuntime.TitleInput) =>
-        claude.generateThreadTitle(onSmallModel(input)),
-      generateReviewGuide: (input) => claude.generateReviewGuide(onSmallModel(input)),
-      generateTranscriptionPostProcessing: (input) =>
-        claude.generateTranscriptionPostProcessing(onSmallModel(input)),
-    } satisfies OrchestrationRuntime.TextWriter;
+    return TextWriter.withDefaultModel(claude, smallModel);
   });

@@ -3,7 +3,7 @@ import { THREAD_CREDENTIAL_ENV, THREAD_SOCKET_ENV } from "@unblock/contracts/ker
 import type { CodexSettings, ModelSelection } from "@unblock/orchestration-contracts";
 import { DEFAULT_TEXT_GENERATION_MODEL } from "@unblock/orchestration-contracts";
 import * as HostProcess from "@unblock/orchestration-shared/HostProcess";
-import type * as OrchestrationRuntime from "@unblock/orchestration/host/OrchestrationRuntime";
+import * as TextWriter from "@unblock/orchestration/host/text-writer";
 import * as CodexAdapterV2 from "@unblock/orchestration/orchestration-v2/Adapters/CodexAdapterV2";
 import type { ProviderUsageLimitsReport } from "@unblock/provider-core/server/snapshot";
 import { applyCodexModelCatalog } from "@unblock/orchestration/provider/codexModelCatalog";
@@ -81,13 +81,6 @@ const smallModel: ModelSelection = {
   model: DEFAULT_TEXT_GENERATION_MODEL,
 };
 
-const onSmallModel = <I extends { readonly modelSelection?: ModelSelection | undefined }>(
-  input: I,
-) => ({
-  ...input,
-  modelSelection: smallModel,
-});
-
 export const textGenerationFor = (settings: CodexSettings) =>
   Effect.gen(function* () {
     const {
@@ -96,14 +89,5 @@ export const textGenerationFor = (settings: CodexSettings) =>
       ...environment
     } = yield* HostProcess.Environment;
     const codex = yield* makeCodexTextGeneration(settings, environment);
-    return {
-      generateCommitMessage: (input) => codex.generateCommitMessage(onSmallModel(input)),
-      generatePrContent: (input) => codex.generatePrContent(onSmallModel(input)),
-      generateBranchName: (input) => codex.generateBranchName(onSmallModel(input)),
-      generateThreadTitle: (input: OrchestrationRuntime.TitleInput) =>
-        codex.generateThreadTitle(onSmallModel(input)),
-      generateReviewGuide: (input) => codex.generateReviewGuide(onSmallModel(input)),
-      generateTranscriptionPostProcessing: (input) =>
-        codex.generateTranscriptionPostProcessing(onSmallModel(input)),
-    } satisfies OrchestrationRuntime.TextWriter;
+    return TextWriter.withDefaultModel(codex, smallModel);
   });

@@ -2,5 +2,9 @@
   "name": "Git",
   "version": "0.1.0",
   "description": "A repository's status as it changes, its branches, commits and diffs, and commit, push, pull and switch with your own Git.",
-  "offers": ["@unblock/extension-git/checkouts", "@unblock/extension-git/folders"]
+  "offers": [
+    "@unblock/extension-git/checkouts",
+    "@unblock/extension-git/folders",
+    "@unblock/extension-git/writer"
+  ]
 }

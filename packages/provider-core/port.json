@@ -394,7 +394,8 @@
     {
       "upstream": "packages/provider-core/src/server/textGenerationOperations.ts",
       "local": "src/server/textGenerationOperations.ts",
-      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
+      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0",
+      "patch": "Refuse an empty commit subject, pull request title or branch name instead of upstream's placeholder (\"Update project files\"), so a person asking Unblock to write one is told the model wrote nothing."
     },
     {
       "upstream": "packages/provider-core/src/server/textGenerationPolicy.ts",
