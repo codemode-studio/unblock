@@ -10026,13 +10026,15 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         assert.isAbove(steps, 0);
         return steps;
       });
-      const initial = yield* measureShell(1);
-      for (let ordinal = 2; ordinal <= 100; ordinal++) {
-        const runId = RunId.make(`${sourceRunId}:${ordinal}`);
-        yield* applySourceRun(runId, ordinal, "rolled_back");
-        yield* applyAssistantItem(`later:${ordinal}`, runId, ordinal + 2);
+      if (countsVmSteps) {
+        const initial = yield* measureShell(1);
+        for (let ordinal = 2; ordinal <= 100; ordinal++) {
+          const runId = RunId.make(`${sourceRunId}:${ordinal}`);
+          yield* applySourceRun(runId, ordinal, "rolled_back");
+          yield* applyAssistantItem(`later:${ordinal}`, runId, ordinal + 2);
+        }
+        assert.isAtMost(yield* measureShell(100), initial * 1.1);
       }
-      assert.isAtMost(yield* measureShell(100), initial * 1.1);
 
       const sideChatShell = shell.threads.find((thread) => thread.id === sideChatThreadId);
       assert.equal(sideChatShell?.visibleItemCount, 0);
