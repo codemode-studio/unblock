@@ -6849,7 +6849,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const madeGroup =
       groupsFork && sourceGroup === undefined ? newGroupFor(sourceProjection.thread) : undefined;
     const group = groupsFork ? (sourceGroup ?? madeGroup) : undefined;
-    const { targetThread, transfer } = yield* threadForkService
+    const { targetThread: planned, transfer } = yield* threadForkService
       .plan({
         sourceProjection,
         sourceRun,
@@ -6872,6 +6872,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         createdAt: now,
       })
       .pipe(mapDispatchError(command));
+    const targetThread =
+      command.workspace === undefined ? planned : { ...planned, ...command.workspace };
 
     yield* emitEvent({
       type: "thread.created",

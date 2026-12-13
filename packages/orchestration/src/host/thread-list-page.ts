@@ -33,6 +33,8 @@ export const listThreadPage = Effect.fn("listThreadPage")(function* (input: {
   };
   /** Only threads with a request pending a person's answer, steps of any run included. */
   readonly waitingForPerson?: boolean;
+  /** Only the forks made of this thread. */
+  readonly forksOf?: ThreadId;
 }) {
   const sql = yield* SqlClient.SqlClient;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -60,11 +62,17 @@ export const listThreadPage = Effect.fn("listThreadPage")(function* (input: {
           WHERE request.thread_id = t.thread_id AND request.status = 'pending'
         )`
       : sql``;
+  const forks =
+    input.forksOf === undefined
+      ? sql``
+      : sql` AND ${sql.literal(field("$.lineage.parentThreadId"))} = ${input.forksOf} AND ${sql.literal(
+          field("$.lineage.relationshipToParent"),
+        )} = 'fork'`;
   const listed = sql`t.deleted_at IS NULL AND t.archived_at IS NULL AND ${
     input.settled
       ? sql`(${settledOverride} IS 'settled' OR ${settledAt} IS NOT NULL)`
       : sql`${settledOverride} IS NOT 'settled' AND ${settledAt} IS NULL`
-  }${owned}${waiting}`;
+  }${owned}${waiting}${forks}`;
   const rows = yield* sql<{ readonly thread_id: string }>`
     SELECT t.thread_id FROM orchestration_v2_projection_threads t
     WHERE ${listed}${

@@ -739,7 +739,7 @@ describe("receiving a moved thread", () => {
   );
 
   it(
-    "lets only a person here adopt a thread that arrived, and only such a thread",
+    "lets only a person here adopt a thread that arrived, and only such a thread, and forks none before it is adopted",
     SLOW,
     async () => {
       const work = await packed((laptop) => {
@@ -764,6 +764,7 @@ describe("receiving a moved thread", () => {
             accessMode: "full-access",
           });
           return {
+            forkFirst: yield* why(invoke("threads.fork", { threadId: imported.threadId })),
             fromLink: yield* why(link.call("threads.adopt", { threadId: imported.threadId })),
             offered: tools.includes("threads_adopt"),
             notMoved: yield* why(invoke("threads.adopt", { threadId: local })),
@@ -777,6 +778,7 @@ describe("receiving a moved thread", () => {
         }),
       );
       expect(result).toEqual({
+        forkFirst: expect.stringContaining("Adopt it first with threads.adopt"),
         fromLink: "threads.adopt is not available to agents.",
         offered: false,
         notMoved: `Thread ${result.local} didn't arrive from another machine, so there is nothing to adopt.`,

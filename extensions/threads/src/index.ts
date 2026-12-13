@@ -43,6 +43,7 @@ import * as Attachments from "./attachments.ts";
 import { register } from "./commands.ts";
 import * as Delegation from "./delegation.ts";
 import * as Environment from "./environment.ts";
+import * as Fork from "./fork.ts";
 import * as Clone from "./clone.ts";
 import * as Composer from "./composer.ts";
 import * as GitFolders from "./git-folders.ts";
@@ -390,6 +391,7 @@ export default Extension.make({
     yield* Queue.register(drive).pipe(Effect.provideContext(services));
     yield* Search.register(drive).pipe(Effect.provideContext(services));
     yield* Delegation.register(drive).pipe(Effect.provideContext(services));
+    yield* Fork.register(drive).pipe(Effect.provideContext(services));
     const folders = yield* GitFolders.register.pipe(Effect.provideContext(services));
     yield* offerWorkspaces(machine).pipe(Effect.provideContext(services));
     yield* Projects.register(folders).pipe(Effect.provideContext(services));

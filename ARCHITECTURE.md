@@ -964,8 +964,8 @@ At T3 Code commit `21ac11ad` the folder `apps/server/src/orchestration-v2` is
 about 128,000 lines without tests: `Orchestrator.ts` 19,000 in one function,
 the Claude adapter 17,000, `ProjectionStore.ts` 12,000. Its big files hold
 every feature interleaved, so none can be cut down without editing it in
-dozens of places. They are ported whole, and what we have not built (forks,
-workflows, delegating to another machine) is simply not exposed as commands. The Git driver
+dozens of places. They are ported whole, and what we have not built (side
+chats, delegating to another machine) is simply not exposed as commands. The Git driver
 is ported the same way: status, review diffs, commit and push sit in its files
 unreachable from any command. So is upstream's archive: `thread.archive`,
 `thread.unarchive`, `archivedAt`, the `archive` shell location and the
@@ -1290,6 +1290,58 @@ Upstream's own tests for the ported files run beside it.
   `settled` or `settledAt` is set), and with `settled` the settled ones;
   `threads.read` says `settled`, and `threads.get` and `threads.shell` carry
   upstream's fields.
+- **A thread can be forked,** as upstream's timeline forks a response
+  (`apps/web/src/components/chat/useTimelineRewind.ts`, through
+  `forkThreadFromRun` in `packages/client-runtime/src/operations/commands.ts`)
+  and its thread transfer MCP tool forks at the latest stable point
+  (`apps/server/src/mcp/toolkits/thread/handlers.ts`). `threads.fork`
+  (`extensions/threads/src/fork.ts`, `write`, open to agents) dispatches
+  upstream's `thread.fork` from a run that ended, the one named or the latest
+  completed: the fork is a new thread with the source's agent, model, access
+  mode, project and link origin, `lineage` naming the source as its parent
+  (`relationshipToParent` `fork`) and the source's root, and `forkedFrom` the
+  run; its timeline shows the source's items up to that run, and its first
+  turn forks the agent's own session natively when the agent can (Claude and
+  Codex), or is given the conversation otherwise, as upstream decides
+  (`CommandPolicy.decideForkExecution`). Upstream's fork works in its
+  source's worktree; ours gets its own, so deleting either never takes the
+  other's files: a new `un/…` branch from the commit the run's checkpoint was
+  taken on, with that checkpoint's files restored, uncommitted
+  (`ThreadWorkspaces.prepareFork`), or from the source's HEAD when the run
+  kept no checkpoint, which `files` says. The worktree is made first and
+  `thread.fork` carries it (`workspace`, a recorded patch of the ported
+  command and `Orchestrator.ts`), so the fork is created in it and never
+  recorded in its source's. Its submodules are checked out as
+  `threads.worktreeSubmodules` says when it forks, and `submodules` says how,
+  as `threads.create` does. A thread in its project folder
+  forks into the same folder, as upstream's does. Deleting a fork removes its
+  worktree and branch; deleting its source leaves each fork its own, as
+  upstream deletes only subagents and side chats with a thread. Refused: a
+  delegated task (fork the thread that delegated it), a side chat, a step of
+  an extension's run (its run decides what it does), a thread moving or moved
+  away, a thread that arrived from another machine until a person adopts it
+  (a fork of it could never be adopted, so it would stay fenced for good),
+  and, from a link, any thread its own link did not start, or one outside
+  `threads.linkFolders` when the link is below full access, so a fork from a
+  link is that link's and stays fenced as its source is; a link's fork counts
+  against its thread caps. A fork keeps its source's link origin whoever makes
+  it, so a person here who forks a thread a link started makes a thread that
+  link may read and drive and that counts against its caps. As with any change, a thread's agent
+  forks only its own thread, and the caller needs the source's access mode.
+  `threads.mergeBack` (`write`, open to agents) dispatches upstream's
+  `thread.merge_back` from a fork into its parent, up to the run named or its
+  latest stable one: the parent's next turn gets what the fork did since it
+  forked as context. Files stay on the fork's branch: upstream merges no
+  files either, and merging a branch is Git's. It is refused while the parent
+  has a run in progress or queued (upstream's rule), for a thread that is no
+  fork, and when the parent was deleted; the caller drives the fork and needs
+  the parent's access mode and, from a link, a parent its link started, so a
+  fork's own agent may merge it back. A client tells a fork from its source by
+  `forkOf { threadId, runId }` on `threads.list` rows, `threads.read` and
+  `threads.sidebar` rows (the shell stream carries upstream's `lineage` and
+  `forkedFrom`), and finds a thread's forks with `threads.list` `forksOf`.
+  Side chats (upstream's hidden forks that share the worktree and go with
+  their thread) are not built.
 - **A thread can be a step of another extension's run,** as a workflow's
   agent step is upstream. `threads.create` takes `owner { extension,
   reference }`, recorded as upstream's `workflowRun` (the extension as
@@ -1528,6 +1580,14 @@ groups, task analytics and `orchestrator_capabilities` are not ported:
   user does it.
 - Attachments: a document (docx, xlsx) reaches the agent without the
   extracted text upstream writes beside it.
+- Idle compaction: upstream's `IdleCompactionService.ts` and
+  `IdleCompaction.ts` (not ported) send `/compact` to an idle Claude thread
+  shortly before its prompt cache expires, or when its scheduled task fires
+  again after expiry. Porting it needs a capability in place of their check
+  for the `claudeAgent` driver, `automations` in place of upstream's
+  scheduled tasks, and a timer kept off startup. The ported Claude adapter
+  already answers Claude's own resume-compaction question from the
+  `idleCompaction` setting, which is upstream's default.
 - Of pull requests, only a thread's own branch's is linked: there are no
   link and unlink commands, watches, stacks, reviews or edits, the
   tracked repositories of a project are not looked at, and no URL is read
@@ -1714,7 +1774,14 @@ Instances belong to a space, so Personal and Work keep separate sign-ins.
   no model by name.
 - **A thread stores its selection:** instance, model and options. Changing it
   mid-thread applies on the next turn when the agent can, and otherwise starts
-  a new session seeded with the history.
+  a new session seeded with the history. `threads.setModel` is the one command
+  for both, as upstream's thread configure MCP tool is: it dispatches
+  `thread.model-selection.set` for another model of the same agent and
+  `provider.switch` for another agent (`modelSelectionCommandType`), which
+  upstream's `ProviderSwitchService` plans; the next turn opens a session on
+  the new agent with the conversation handed over, and the switch is refused
+  while a run is in progress and for an agent that is off, not installed or
+  signed out, with the agent's own reason.
 - **Favorites, hidden models and their order** are space settings. The default
   model is a space setting a project can override.
 - **Usage.** Each turn records its tokens. A thread shows how full its context
@@ -2521,8 +2588,9 @@ later it carries delegation.
   thread on this machine, the user's own included, with their whole
   conversations and tool output, as a paired device at its level would.
   What limits it is what it may change: it sends to, answers, interrupts,
-  renames, settles, pins, snoozes, rolls back, deletes and changes the
-  model or access mode of only threads its own link started
+  renames, settles, pins, snoozes, rolls back, deletes, forks, merges a
+  fork into, and changes the model or access mode of only threads its own
+  link started
   (`linkOrigin.sessionId` is the link device's key; `fence.ts` decides), and
   its level still applies, so a `read-only` link reads and changes nothing.
   `threads.browse` and `threads.branches` read the file system rather than
@@ -3535,7 +3603,8 @@ AutomationRun {
   `<` in it escaped so it cannot close the block. A kind strips credentials
   before it fires.
 - **Loops.** A firing names the thread it is about, its ancestors (a fork's
-  or subagent's `lineage`) and whether an agent made it. A run fired by a
+  or subagent's `lineage`: `threads.fork` names the source as the fork's
+  parent and keeps its root) and whether an agent made it. A run fired by a
   schedule, by hand or by a thread no automation made is depth 0; a thread
   of a depth-0 run, or a descendant of one, fires depth-1 runs; nothing a
   depth-1 run made fires anything. Each run's thread and depth is kept in

@@ -146,6 +146,20 @@ export const ownerOf = (shell: Pick<OrchestrationV2ThreadShell, "workflowRun">) 
     ? undefined
     : { extension: shell.workflowRun.workflow, reference: shell.workflowRun.runId };
 
+/** The thread and run a fork continues from. */
+export const ForkOf = Schema.Struct({ threadId: ThreadId, runId: Schema.NullOr(RunId) });
+export type ForkOf = typeof ForkOf.Type;
+
+export const forkOf = (
+  shell: Pick<OrchestrationV2ThreadShell, "lineage" | "forkedFrom">,
+): ForkOf | undefined =>
+  shell.lineage.relationshipToParent === "fork" && shell.lineage.parentThreadId !== null
+    ? {
+        threadId: shell.lineage.parentThreadId,
+        runId: shell.forkedFrom?.type === "run" ? shell.forkedFrom.runId : null,
+      }
+    : undefined;
+
 export const ThreadListItem = Schema.Struct({
   threadId: ThreadId,
   title: Schema.String,
@@ -163,6 +177,7 @@ export const ThreadListItem = Schema.Struct({
   move: Schema.optional(ThreadMove),
   pullRequest: Schema.optional(ThreadPullRequest),
   owner: Schema.optional(ThreadOwner),
+  forkOf: Schema.optional(ForkOf),
 });
 export type ThreadListItem = typeof ThreadListItem.Type;
 
@@ -285,6 +300,7 @@ export const listItem = (shell: OrchestrationV2ThreadShell): ThreadListItem => {
   const move = moveOf(shell.handoff);
   const pullRequest = pullRequestOf(shell);
   const owner = ownerOf(shell);
+  const fork = forkOf(shell);
   return {
     threadId: shell.id,
     title: shell.title,
@@ -302,6 +318,7 @@ export const listItem = (shell: OrchestrationV2ThreadShell): ThreadListItem => {
     ...(move === undefined ? {} : { move }),
     ...(pullRequest === undefined ? {} : { pullRequest }),
     ...(owner === undefined ? {} : { owner }),
+    ...(fork === undefined ? {} : { forkOf: fork }),
   };
 };
 

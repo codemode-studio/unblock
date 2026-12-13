@@ -9,6 +9,7 @@ import {
   ThreadId,
   TrimmedNonEmptyString,
 } from "@unblock/orchestration-contracts";
+import { modelSelectionCommandType } from "@unblock/orchestration-shared/model";
 import * as ThreadManagementService from "@unblock/orchestration/orchestration-v2/ThreadManagementService";
 import {
   decodeThreadHistoryCursor,
@@ -36,7 +37,7 @@ export const HISTORY_PAGE_MAX_BYTES = 256 * 1024;
 const SetModel = Command.make("threads.setModel", {
   title: "Change a thread's model",
   description:
-    "Sets the agent and model a thread's next turns run with, from threads.providers. Switching to another agent is refused while a run is in progress.",
+    "Sets the agent and model a thread's next turns run with, from threads.providers. Switching to another agent starts its next turn in a new session there that is given the conversation so far, and is refused while a run is in progress.",
   access: "write",
   expose: ["palette", "cli", "agent"],
   acceptsLinks: true,
@@ -128,13 +129,11 @@ export const register = Effect.fnUntraced(function* (
 
   yield* Command.handle(SetModel, ({ threadId, modelSelection }, caller) =>
     Effect.gen(function* () {
-      yield* notMoved(
-        yield* mayDrive(caller, threadId, "changing its model"),
-        "changing its model",
-      );
+      const thread = yield* mayDrive(caller, threadId, "changing its model");
+      yield* notMoved(thread, "changing its model");
       yield* checkModel(modelSelection);
       return yield* dispatch({
-        type: "thread.model-selection.set",
+        type: modelSelectionCommandType(thread.providerInstanceId, modelSelection),
         commandId: CommandId.make(newId("command")),
         threadId,
         modelSelection,
