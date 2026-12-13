@@ -135,7 +135,13 @@ export const serve = (options: { readonly version: string; readonly level: Level
       Layer.provide(Layer.succeed(Kernel.Links.LinksConfig, { file: paths.links })),
       Layer.provide(NodeRemoteListener.layer(key)),
       Layer.provide(NodeRemoteDialer.layer(key)),
-      Layer.provide(NodeHttpServer.layer(NodeHttp.createServer, { host: "127.0.0.1", port: 0 })),
+      Layer.provide(
+        NodeHttpServer.layer(NodeHttp.createServer, {
+          host: "127.0.0.1",
+          port: 0,
+          disablePreemptiveShutdown: true,
+        }),
+      ),
       Layer.provide(
         Layer.succeed(Kernel.ExtensionHost.ExtensionHostConfig, {
           sources: [
