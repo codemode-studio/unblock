@@ -49,8 +49,7 @@ const Fork = Command.make("threads.fork", {
     submodules: Schema.NullOr(ThreadWorkspaces.SubmodulesOutcome),
     files: Schema.optional(
       Schema.Literals(["checkpoint", "head"]).annotate({
-        description:
-          "checkpoint: as the run left them; head: the thread's last commit, as the run kept none.",
+        description: "head: the run kept no checkpoint.",
       }),
     ),
     next: Schema.String,
@@ -60,7 +59,7 @@ const Fork = Command.make("threads.fork", {
 const MergeBack = Command.make("threads.mergeBack", {
   title: "Merge a fork back",
   description:
-    "Gives the thread a fork came from what the fork did (up to runId, default its latest completed run) as context for that thread's next turn. Files stay on the fork's branch. Refused while that thread runs or has a queue.",
+    "Gives the thread a fork came from what the fork did (up to runId, default its latest completed run) as context for that thread's next turn. Refused while that thread runs or has a queue.",
   access: "write",
   expose: ["palette", "cli", "agent"],
   acceptsLinks: true,
