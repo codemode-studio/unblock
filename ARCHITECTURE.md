@@ -4396,11 +4396,10 @@ that works is built first. Each is his to overturn:
   missed `machines.call` and every command that calls others; marking what is
   safe to run unattended fails closed.
 - **Upstream's tests of upstream code we did not change run only when the
-  port changes.** 142 ported test files (1,424 tests, 205 s of a check, 155 s
-  of it the two Git driver files) are listed under `portOnly` in their
-  `port.json`, and `vp run check` and CI run them when a `port.json`, a
-  patch, a ported file or a stand-in changed since the base. Each patch of
-  ours that only they proved has a test of our own that runs every time.
+  port changes.** They are listed under `portOnly` in their `port.json`, and
+  `vp run check` and CI run them when the port, a dependency or the test setup
+  changed since the base. Each patch of ours that only they proved has a test
+  of our own that runs every time.
 
 Waiting on the user, about moving threads (each answered for now as
 recommended):
