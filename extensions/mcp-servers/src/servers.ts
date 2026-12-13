@@ -1,4 +1,3 @@
-import type { Caller } from "@unblock/contracts/caller";
 import type * as Workspaces from "@unblock/extension-threads/workspaces";
 import { Collection, Command, Secrets, Store } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
@@ -14,20 +13,23 @@ export const ServerName = Schema.String.check(
   }),
 );
 
-const VariableName = Schema.String.check(
-  Schema.isPattern(/^[A-Za-z_][A-Za-z0-9_]{0,127}$/, {
-    message: "a variable's name is letters, digits and _, not starting with a digit",
-  }),
-);
+const variableNameProblem = (name: string) =>
+  name.length > 64
+    ? `a variable's name is at most 64 characters, and ${name.slice(0, 16)}… is longer`
+    : /^[A-Za-z_][A-Za-z0-9_]*$/.test(name)
+      ? undefined
+      : `a variable's name is letters, digits and _, not starting with a digit, and ${name.slice(0, 64)} is not`;
 
 /** `stored` in place of a secret's value keeps the one saved. */
 export const STORED = "stored";
 
 const Variables = <Value extends Schema.Top>(value: Value) =>
-  Schema.Record(VariableName, value).check(
-    Schema.makeFilter((variables) =>
-      Object.keys(variables).length <= 64 ? true : "a server takes at most 64 variables",
-    ),
+  Schema.Record(Schema.String, value).check(
+    Schema.makeFilter((variables) => {
+      const names = Object.keys(variables);
+      if (names.length > 64) return "a server takes at most 64 variables";
+      return names.map(variableNameProblem).find((problem) => problem !== undefined) ?? true;
+    }),
   );
 
 const Text = Schema.String.check(Schema.isMaxLength(16_384));
@@ -42,11 +44,17 @@ const Transport = {
   args: Schema.Array(Schema.String.check(Schema.isMaxLength(4096))).check(Schema.isMaxLength(64)),
 };
 
+/** The tools a thread below the auto access mode may run, as the person chose them. */
+const ReadOnlyTools = Schema.Array(Schema.String.check(Schema.isMaxLength(128))).check(
+  Schema.isMaxLength(500),
+);
+
 export const ServerInput = Schema.Struct({
   name: ServerName,
   ...Transport,
   args: Schema.optional(Transport.args),
   env: Schema.optional(Variables(VariableInput)),
+  readOnlyTools: Schema.optional(ReadOnlyTools),
   /** Offered to every thread unless a project or thread says otherwise. */
   enabled: Schema.optional(Schema.Boolean),
 });
@@ -60,6 +68,7 @@ export const Server = Schema.Struct({
   name: ServerName,
   ...Transport,
   env: Variables(StoredVariable),
+  readOnlyTools: ReadOnlyTools,
   enabled: Schema.Boolean,
   /** Each project's own switch, by project id. */
   projects: Schema.Record(Schema.String, Schema.Boolean),
@@ -76,26 +85,12 @@ export const Threads = Collection.make("threads", { schema: ThreadSwitches, key:
 
 export const fail = (reason: string) => new Command.Failure({ reason });
 
+/** `text` with each of a server's secret values replaced, so what the server says never carries one. */
+export const scrub = (text: string, secrets: ReadonlyArray<string>) =>
+  secrets.reduce((current, secret) => current.replaceAll(secret, "[secret]"), text);
+
 /** The name a variable's secret is kept under. */
 const secretName = (server: string, variable: string) => `${server}.env.${variable}`;
-
-/**
- * What only a person changes: a server runs as the user with the user's power,
- * so an agent, an automation, a bot or work from a link never adds, changes or
- * offers one.
- */
-export const requirePerson = (caller: Caller, id: string) =>
-  (caller.who ?? "person") === "person" &&
-  caller.origin === undefined &&
-  caller.sentForAgent !== true &&
-  caller.extension === undefined &&
-  caller.level === "full-access"
-    ? Effect.void
-    : Effect.fail(
-        fail(
-          `${id} is for a person at full access: an MCP server runs with your power, so only you add, change or offer one.`,
-        ),
-      );
 
 const storeFailed = (error: { readonly message: string }) => fail(error.message);
 const secretFailed = (error: Secrets.SecretsUnavailable) => fail(error.reason);
@@ -164,6 +159,7 @@ export const make = Effect.gen(function* () {
         command: input.command,
         args: input.args ?? [],
         env,
+        readOnlyTools: input.readOnlyTools ?? [],
         enabled: input.enabled ?? before?.enabled ?? false,
         projects: before?.projects ?? {},
       };
@@ -271,10 +267,11 @@ export const make = Effect.gen(function* () {
 
   const forgetThread = (threadId: string) => Effect.mapError(threads.delete(threadId), storeFailed);
 
-  /** The server's variables with their secrets in place, for its process only. */
+  /** The server's variables with their secrets in place, for its process only, and those secrets. */
   const environment = (server: Server) =>
     Effect.gen(function* () {
       const env: Record<string, string> = {};
+      const secretValues: Array<string> = [];
       for (const [variable, stored] of Object.entries(server.env)) {
         if ("value" in stored) {
           env[variable] = stored.value;
@@ -290,8 +287,9 @@ export const make = Effect.gen(function* () {
           );
         }
         env[variable] = secret;
+        secretValues.push(secret);
       }
-      return env;
+      return { env, secrets: secretValues };
     });
 
   return {

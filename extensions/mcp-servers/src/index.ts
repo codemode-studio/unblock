@@ -1,6 +1,9 @@
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
+
 import { type Caller, rank } from "@unblock/contracts/caller";
 import * as Workspaces from "@unblock/extension-threads/workspaces";
-import { Command, Extension, ExtensionPoint, Registry } from "@unblock/sdk";
+import { Command, DataDirectory, Extension, ExtensionPoint, Registry } from "@unblock/sdk";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -23,6 +26,7 @@ const Listed = Schema.Struct({
   command: Schema.String,
   args: Schema.Array(Schema.String),
   env: Servers.Server.fields.env,
+  readOnlyTools: Servers.Server.fields.readOnlyTools,
   enabled: Schema.Boolean,
   projects: Schema.Record(Schema.String, Schema.Boolean),
   running: Schema.Number,
@@ -45,7 +49,7 @@ const List = Command.make("mcp-servers.list", {
 const Save = Command.make("mcp-servers.set", {
   title: "Add or change an MCP server",
   description:
-    'Saves a stdio MCP server that agents in the threads you offer it to can use. Each variable is { "value" } or { "secret" }; { "secret": "stored" } keeps the saved one. enabled offers it to every thread.',
+    'Saves a stdio MCP server for the threads you offer it to. Each variable is { "value" } or { "secret" }; { "secret": "stored" } keeps the saved one. readOnlyTools run below auto; enabled offers it to every thread.',
   input: Servers.ServerInput,
   output: Listed,
   access: "admin",
@@ -111,7 +115,7 @@ const Tools = Command.make("mcp-servers.tools", {
 const Call = Command.make("mcp-servers.call", {
   title: "Call a tool of the user's MCP server",
   description:
-    "Runs one tool of the user's MCP server offered to this thread. A tool not marked read-only needs the auto access mode.",
+    "Runs one tool of the user's MCP server offered to this thread. Below auto, only tools the user allowed.",
   input: Schema.Struct({
     server: Servers.ServerName,
     tool: Schema.String,
@@ -130,7 +134,7 @@ const Call = Command.make("mcp-servers.call", {
 
 const fail = Servers.fail;
 
-/** The thread whose servers a call uses: an agent's own, or the one a person names. */
+/** The thread whose servers a call uses: an agent's own, or the one a person at auto names. */
 const threadOf = (caller: Caller, threadId: string | undefined) => {
   const who = caller.who ?? "person";
   if (caller.origin !== undefined) {
@@ -147,37 +151,38 @@ const threadOf = (caller: Caller, threadId: string | undefined) => {
       fail("Only a thread's agent, or a person naming a thread, uses MCP servers."),
     );
   }
+  if (rank(caller.level) < rank("auto")) {
+    return Effect.fail(
+      fail(
+        `Using a thread's MCP servers starts programs as the user, so it needs the auto level; this caller has ${caller.level}.`,
+      ),
+    );
+  }
   return threadId === undefined
     ? Effect.fail(fail("Name the thread whose MCP servers to use with threadId."))
     : Effect.succeed(threadId);
 };
 
-/** A tool that may change something needs what a shell command needs: the auto access mode. */
-const mayRun =
-  (caller: Caller, server: string) =>
-  (tool: {
-    readonly name: string;
-    readonly annotations?: { readonly readOnlyHint?: boolean } | undefined;
-  }) =>
-    tool.annotations?.readOnlyHint === true || rank(caller.level) >= rank("auto")
-      ? Effect.void
-      : Effect.fail(
-          fail(
-            `${server}'s ${tool.name} is not marked read-only, so it needs the auto access mode, as a shell command does; this caller has ${caller.level}. A person can raise the thread's access mode.`,
-          ),
-        );
+/** Below the auto access mode a thread runs only the tools the person allowed for the server. */
+const mayRun = (caller: Caller, server: Servers.Server, tool: string) =>
+  rank(caller.level) >= rank("auto") || server.readOnlyTools.includes(tool)
+    ? Effect.void
+    : Effect.fail(
+        fail(
+          `${server.name}'s ${tool} is not one the user allowed below the auto access mode; this thread has ${caller.level}. A person can allow it in the server's readOnlyTools with mcp-servers.set, or raise the thread's access mode.`,
+        ),
+      );
 
 const cut = (text: string, most: number) =>
   text.length <= most ? text : `${text.slice(0, most - 1)}…`;
 
 const bounded = <A>(
-  seconds: number | undefined,
+  limit: number,
   effect: Effect.Effect<A, Command.Failure>,
   onTimeout: Effect.Effect<void>,
   what: string,
-) => {
-  const limit = seconds ?? TIMEOUT_DEFAULT;
-  return effect.pipe(
+) =>
+  effect.pipe(
     Effect.timeoutOrElse({
       duration: Duration.seconds(limit),
       orElse: () =>
@@ -188,7 +193,6 @@ const bounded = <A>(
         ),
     }),
   );
-};
 
 export default Extension.make({
   activate: Effect.gen(function* () {
@@ -196,6 +200,8 @@ export default Extension.make({
     const scope = yield* Effect.scope;
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const store = yield* Servers.make;
+    const { path: data } = yield* DataDirectory;
+    const folderOf = (server: string) => NodePath.join(data, "servers", server);
 
     let loaded: Runtime.Runtime | undefined;
     const runtimeOnce = yield* Effect.cached(
@@ -213,11 +219,15 @@ export default Extension.make({
     const whenLoaded = (use: (live: Runtime.Runtime) => Effect.Effect<void>) =>
       Effect.suspend(() => (loaded === undefined ? Effect.void : use(loaded)));
 
+    const workspaces = Effect.map(
+      ExtensionPoint.contributions(Workspaces.point),
+      ([offer]) => offer?.implementation,
+    ).pipe(Effect.provideService(Registry, registry));
+
     const workspaceOf = (threadId: string) =>
-      Effect.gen(function* () {
-        const [offer] = yield* ExtensionPoint.contributions(Workspaces.point);
-        return offer === undefined ? undefined : yield* offer.implementation.thread(threadId);
-      }).pipe(Effect.provideService(Registry, registry));
+      Effect.flatMap(workspaces, (offer) =>
+        offer === undefined ? Effect.undefined : offer.thread(threadId),
+      );
 
     const workspace = (threadId: string) =>
       Effect.flatMap(workspaceOf(threadId), (found) =>
@@ -247,14 +257,16 @@ export default Extension.make({
         }
         return offered.map((server) => ({
           server,
-          spec: (env: Readonly<Record<string, string>>): Runtime.Spec => ({
+          spec: Effect.map(store.environment(server), ({ env, secrets }): Runtime.Spec => ({
             server: server.name,
             threadId,
             command: server.command,
             args: server.args,
             env,
-            folder: found.folder,
-          }),
+            secrets,
+            folder: folderOf(server.name),
+            threadFolder: found.folder,
+          })),
         }));
       });
 
@@ -284,31 +296,39 @@ export default Extension.make({
       }),
     );
 
-    yield* Command.handle(Save, (input, caller) =>
+    yield* Command.handle(Save, (input) =>
       Effect.gen(function* () {
-        yield* Servers.requirePerson(caller, Save.id);
         const server = yield* store.save(input);
         yield* whenLoaded((live) => live.stopServer(server.name));
         return listed(server);
       }),
     );
 
-    yield* Command.handle(Remove, (input, caller) =>
+    yield* Command.handle(Remove, (input) =>
       Effect.gen(function* () {
-        yield* Servers.requirePerson(caller, Remove.id);
         yield* store.remove(input.name);
         yield* whenLoaded((live) => live.stopServer(input.name));
+        yield* Effect.sync(() =>
+          NodeFS.rmSync(folderOf(input.name), { recursive: true, force: true }),
+        );
         return {};
       }),
     );
 
-    yield* Command.handle(Offer, (input, caller) =>
+    yield* Command.handle(Offer, (input) =>
       Effect.gen(function* () {
-        yield* Servers.requirePerson(caller, Offer.id);
         if (input.threadId !== undefined && input.projectId !== undefined) {
           return yield* fail("Name a project or a thread, not both.");
         }
         if (input.threadId !== undefined) yield* workspace(input.threadId);
+        const projectId = input.projectId;
+        if (projectId !== undefined) {
+          const offer = yield* workspaces;
+          const exists = offer === undefined ? false : yield* offer.projectExists(projectId);
+          if (!exists) {
+            return yield* fail(`There is no project ${projectId}. projects.list lists them.`);
+          }
+        }
         const server = yield* store.offer(input);
         yield* whenLoaded((live) => live.stopServer(server.name));
         return listed(server);
@@ -321,41 +341,55 @@ export default Extension.make({
         const specs = yield* specsFor(threadId, input.server);
         const live = yield* runtimeOnce;
         const detailed = input.server !== undefined;
-        const servers = yield* Effect.forEach(
-          specs,
-          ({ server, spec }) =>
-            Effect.gen(function* () {
-              const made = spec(yield* store.environment(server));
-              const tools = yield* bounded(
-                input.timeoutSeconds,
-                live.tools(made),
-                live.hung(server.name, threadId),
-                server.name,
-              );
-              return {
-                name: server.name,
-                toolCount: tools.length,
-                tools: tools.map((tool) => ({
-                  name: tool.name,
-                  ...(tool.description === undefined
-                    ? {}
-                    : { description: cut(tool.description, detailed ? 2000 : 200) }),
-                  readOnly: tool.annotations?.readOnlyHint === true,
-                  ...(detailed ? { inputSchema: tool.inputSchema } : {}),
-                })),
-              };
-            }).pipe(
-              Effect.catch((failure) =>
-                Effect.succeed({
-                  name: server.name,
-                  toolCount: 0,
-                  tools: [],
-                  error: failure.reason,
-                }),
-              ),
+        const limit = input.timeoutSeconds ?? TIMEOUT_DEFAULT;
+        const answers = new Map<string, Listing>();
+        const listingOf = (
+          server: Servers.Server,
+          spec: Effect.Effect<Runtime.Spec, Command.Failure>,
+        ) =>
+          Effect.gen(function* () {
+            const made = yield* spec;
+            const tools = yield* live.tools(made);
+            return {
+              name: server.name,
+              toolCount: tools.length,
+              tools: tools.map((tool) => ({
+                name: tool.name,
+                ...(tool.description === undefined
+                  ? {}
+                  : {
+                      description: cut(
+                        Servers.scrub(tool.description, made.secrets),
+                        detailed ? 2000 : 200,
+                      ),
+                    }),
+                readOnly: tool.annotations?.readOnlyHint === true,
+                ...(detailed ? { inputSchema: tool.inputSchema } : {}),
+              })),
+            };
+          }).pipe(
+            Effect.catch((failure) =>
+              Effect.succeed({ name: server.name, toolCount: 0, tools: [], error: failure.reason }),
             ),
-          { concurrency: 4 },
+            Effect.tap((answer) => Effect.sync(() => answers.set(server.name, answer))),
+          );
+        yield* Effect.forEach(specs, ({ server, spec }) => listingOf(server, spec), {
+          concurrency: 4,
+          discard: true,
+        }).pipe(
+          Effect.timeoutOrElse({ duration: Duration.seconds(limit), orElse: () => Effect.void }),
         );
+        const servers = yield* Effect.forEach(specs, ({ server }) => {
+          const answer = answers.get(server.name);
+          return answer !== undefined
+            ? Effect.succeed(answer)
+            : Effect.as(live.hung(server.name, threadId), {
+                name: server.name,
+                toolCount: 0,
+                tools: [],
+                error: `${server.name} did not answer within the call's ${limit} seconds, so it was stopped.`,
+              });
+        });
         return fitted(servers);
       }),
     );
@@ -365,17 +399,12 @@ export default Extension.make({
         const threadId = yield* threadOf(caller, input.threadId);
         const [found] = yield* specsFor(threadId, input.server);
         if (found === undefined) return yield* fail(`${input.server} is not offered here.`);
+        yield* mayRun(caller, found.server, input.tool);
         const live = yield* runtimeOnce;
+        const limit = input.timeoutSeconds ?? TIMEOUT_DEFAULT;
         return yield* bounded(
-          input.timeoutSeconds,
-          Effect.flatMap(store.environment(found.server), (env) =>
-            live.call(
-              found.spec(env),
-              input.tool,
-              input.arguments ?? {},
-              mayRun(caller, input.server),
-            ),
-          ),
+          limit,
+          Effect.flatMap(found.spec, (spec) => live.call(spec, input.tool, input.arguments ?? {})),
           live.hung(input.server, threadId),
           input.server,
         );
@@ -403,6 +432,18 @@ export default Extension.make({
     );
   }),
 });
+
+interface Listing {
+  readonly name: string;
+  readonly toolCount: number;
+  readonly tools: ReadonlyArray<{
+    readonly name: string;
+    readonly description?: string;
+    readonly readOnly: boolean;
+    readonly inputSchema?: unknown;
+  }>;
+  readonly error?: string;
+}
 
 const LISTING_MOST = 24_000;
 

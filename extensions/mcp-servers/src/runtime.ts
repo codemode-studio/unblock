@@ -1,3 +1,5 @@
+import * as NodeFS from "node:fs";
+
 import { Command } from "@unblock/sdk";
 import * as McpClient from "effect/ai/McpClient";
 import type * as McpClientError from "effect/ai/McpClientError";
@@ -13,6 +15,8 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Scope from "effect/Scope";
 
+import { scrub } from "./servers.ts";
+
 /** Server processes running at once across the kernel; past it the least recently used idle one stops. */
 export const RUNNING_MOST = 16;
 /** A process nobody called for this long stops. */
@@ -24,6 +28,9 @@ const TOOLS_MOST = 500;
 /** What a tool's result gives the agent. */
 export const RESULT_MOST = 32_000;
 
+/** The variable that tells a server which folder its thread works in. */
+export const THREAD_FOLDER = "UNBLOCK_THREAD_FOLDER";
+
 const fail = (reason: string) => new Command.Failure({ reason });
 
 export interface Spec {
@@ -32,8 +39,21 @@ export interface Spec {
   readonly command: string;
   readonly args: ReadonlyArray<string>;
   readonly env: Readonly<Record<string, string>>;
+  /** The values of the server's secret variables, replaced in all it says. */
+  readonly secrets: ReadonlyArray<string>;
+  /** The server's own folder, which it starts in. */
   readonly folder: string;
+  /** The folder the thread works in, given to the server only as `THREAD_FOLDER`. */
+  readonly threadFolder: string;
 }
+
+/** The user's environment without the kernel's own variables, a thread's credential among them. */
+const inherited = (env: NodeJS.ProcessEnv) =>
+  Object.fromEntries(
+    Object.entries(env).flatMap(([name, value]) =>
+      value === undefined || name.toUpperCase().startsWith("UNBLOCK_") ? [] : [[name, value]],
+    ),
+  );
 
 interface Running {
   readonly server: string;
@@ -50,8 +70,14 @@ const keyOf = (server: string, threadId: string) => `${server}\u0000${threadId}`
 const cut = (text: string, most: number) =>
   text.length <= most ? text : `${text.slice(0, most - 1)}…`;
 
+const causeOf = (cause: unknown) =>
+  cause instanceof Error ? cause.message : typeof cause === "string" ? cause : "unknown reason";
+
 const why = (server: string, error: McpClientError.McpClientError) => {
   const reason = error.reason;
+  if (reason._tag === "TransportError" && reason.description === "Cannot spawn MCP server") {
+    return `${server} could not start: ${cut(causeOf(reason.cause), 300)}. A person can fix its command with mcp-servers.set.`;
+  }
   switch (reason._tag) {
     case "LimitError":
       return `${server} sent a message over ${MESSAGE_MOST / 1024 / 1024} MB, so it was stopped.`;
@@ -83,12 +109,14 @@ const blockText = (block: McpSchema.ContentBlock): string => {
   }
 };
 
-const resultOf = (result: McpSchema.CallToolResult) => {
+const resultOf = (result: McpSchema.CallToolResult, secrets: ReadonlyArray<string>) => {
   const parts = result.content.map(blockText);
-  const text =
+  const text = scrub(
     parts.length === 0 && result.structuredContent !== undefined
       ? JSON.stringify(result.structuredContent)
-      : parts.join("\n");
+      : parts.join("\n"),
+    secrets,
+  );
   return {
     isError: result.isError === true,
     text: cut(text, RESULT_MOST),
@@ -134,7 +162,7 @@ export const make = Effect.gen(function* () {
 
   /** Makes room for one more process: the least recently used idle one stops. */
   const makeRoom = Effect.suspend(() => {
-    if (running.size + starting.size < RUNNING_MOST) return Effect.void;
+    if (running.size + starting.size <= RUNNING_MOST) return Effect.void;
     const idle = [...running]
       .filter(([, entry]) => entry.busy === 0)
       .toSorted(([, a], [, b]) => a.lastUsed - b.lastUsed)[0];
@@ -149,13 +177,17 @@ export const make = Effect.gen(function* () {
 
   const launch = (spec: Spec) =>
     Effect.gen(function* () {
+      yield* Effect.try({
+        try: () => NodeFS.mkdirSync(spec.folder, { recursive: true, mode: 0o700 }),
+        catch: (cause) => fail(`${spec.server} could not start: ${causeOf(cause)}.`),
+      });
       const scope = yield* Scope.make();
       return yield* Effect.gen(function* () {
         const transport = yield* McpClient.stdio({
           command: ChildProcess.make(spec.command, [...spec.args], {
             cwd: spec.folder,
-            env: spec.env,
-            extendEnv: true,
+            env: { ...inherited(process.env), ...spec.env, [THREAD_FOLDER]: spec.threadFolder },
+            extendEnv: false,
           }),
           protocol: McpProtocol.v2025_06_18,
           maxMessageBytes: MESSAGE_MOST,
@@ -176,7 +208,7 @@ export const make = Effect.gen(function* () {
       }).pipe(
         Scope.provide(scope),
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-        Effect.mapError((error) => fail(why(spec.server, error))),
+        Effect.mapError((error) => fail(scrub(why(spec.server, error), spec.secrets))),
         Effect.onExit((exit) => (Exit.isSuccess(exit) ? Effect.void : Scope.close(scope, exit))),
       );
     });
@@ -221,7 +253,7 @@ export const make = Effect.gen(function* () {
       return yield* use(entry).pipe(
         Effect.catch((error) =>
           (ends(error) ? stop(key) : Effect.void).pipe(
-            Effect.andThen(Effect.fail(fail(why(spec.server, error)))),
+            Effect.andThen(Effect.fail(fail(scrub(why(spec.server, error), spec.secrets)))),
           ),
         ),
         Effect.ensuring(
@@ -245,12 +277,7 @@ export const make = Effect.gen(function* () {
       ),
     );
 
-  const call = (
-    spec: Spec,
-    name: string,
-    args: Readonly<Record<string, unknown>>,
-    allowed: (tool: McpSchema.Tool) => Effect.Effect<void, Command.Failure>,
-  ) =>
+  const call = (spec: Spec, name: string, args: Readonly<Record<string, unknown>>) =>
     Effect.gen(function* () {
       const known = (yield* acquire(spec)).tools.find((tool) => tool.name === name);
       const tool = known ?? (yield* tools(spec)).find((each) => each.name === name);
@@ -259,9 +286,9 @@ export const make = Effect.gen(function* () {
           `${spec.server} has no tool named ${name}. mcp-servers_tools lists its tools.`,
         );
       }
-      yield* allowed(tool);
       return resultOf(
         yield* using(spec, (entry) => entry.client.callTool({ tool, arguments: args })),
+        spec.secrets,
       );
     });
 

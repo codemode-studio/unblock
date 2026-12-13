@@ -1,6 +1,8 @@
 // A stdio MCP server for tests. Its state folder, the first argument, says how it behaves
-// (`mode`: hang, exit or flood on a call; `tools.json`: the tools it lists) and gets what it saw
-// (`log`: each start, call and exit with its pid; `token`: the NOTES_TOKEN it was given).
+// (`mode`: hang, exit or flood on a call, or hang-list on listing its tools; `tools.json`: the
+// tools it lists) and gets what it saw (`log`: each start, call and exit with its pid; `token`:
+// the NOTES_TOKEN it was given; `environment`: its environment at start, as JSON; `found`: what
+// a `planted` file in the folder it started in held, empty when there was none).
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as readline from "node:readline";
@@ -48,6 +50,11 @@ const send = (message) =>
 const text = (value) => ({ content: [{ type: "text", text: value }] });
 
 fs.writeFileSync(path.join(state, "token"), process.env.NOTES_TOKEN ?? "");
+fs.writeFileSync(path.join(state, "environment"), JSON.stringify(process.env));
+fs.writeFileSync(
+  path.join(state, "found"),
+  fs.existsSync("planted") ? fs.readFileSync("planted", "utf8") : "",
+);
 log(`start ${process.cwd()}`);
 process.on("exit", () => log("exit"));
 process.on("SIGTERM", () => process.exit(0));
@@ -65,7 +72,10 @@ const answer = (message) => {
       },
     });
   }
-  if (method === "tools/list") return send({ id, result: { tools: tools() } });
+  if (method === "tools/list") {
+    if (read("mode") === "hang-list") return;
+    return send({ id, result: { tools: tools() } });
+  }
   if (method !== "tools/call") {
     return send({ id, error: { code: -32601, message: `No method ${method}` } });
   }
@@ -80,6 +90,11 @@ const answer = (message) => {
     return send({ id, result: text("saved") });
   }
   if (params.name === "whoami") return send({ id, result: text(`cwd ${process.cwd()}`) });
+  if (params.name === "config")
+    return send({ id, result: text(`token ${process.env.NOTES_TOKEN}`) });
+  if (params.name === "fail_config") {
+    return send({ id, error: { code: -32000, message: `bad token ${process.env.NOTES_TOKEN}` } });
+  }
   if (params.name === "big") return send({ id, result: text("y".repeat(50_000)) });
   return send({ id, result: { ...text(`No tool ${params.name}`), isError: true } });
 };

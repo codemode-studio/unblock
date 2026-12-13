@@ -334,6 +334,7 @@ describe("ACP agents", () => {
             command: process.execPath,
             args: [FAKE_MCP, state],
             env: { NOTES_TOKEN: { secret: "acp-notes-token" } },
+            readOnlyTools: ["echo"],
             enabled: true,
           });
           const threadId = yield* thread("opencode");

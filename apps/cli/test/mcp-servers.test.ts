@@ -47,6 +47,10 @@ interface Listed {
 
 const at = (name: string) => NodePath.join(kernel.home, name);
 
+/** The folder of its own a server starts in. */
+const ownFolder = (server: string) =>
+  NodePath.join(kernel.home, "spaces", "default", "data", "mcp-servers", "servers", server);
+
 /** A fake server's state folder: what it does, and the log of its starts, calls and exits. */
 const fake = (name: string) => {
   const folder = at(`fake-mcp-${name}`);
@@ -71,6 +75,12 @@ const fake = (name: string) => {
     started: () => pids("start"),
     exited: () => pids("exit"),
     token: () => NodeFS.readFileSync(NodePath.join(folder, "token"), "utf8"),
+    found: () => NodeFS.readFileSync(NodePath.join(folder, "found"), "utf8"),
+    environment: () =>
+      JSON.parse(NodeFS.readFileSync(NodePath.join(folder, "environment"), "utf8")) as Record<
+        string,
+        string
+      >,
     /** Resolves once the server with `pid` logged its exit, as the folder reports changes. */
     exit: (pid: number) => {
       const done = () => pids("exit").includes(pid);
@@ -159,6 +169,19 @@ const until = (predicate: (all: ReadonlyMap<string, ExtensionStatus>) => boolean
     );
   });
 
+/** The refusal of `tool` to a thread at auto-accept-edits, which `guarded` does not allow. */
+const refused = (tool: string) => ({
+  isError: true,
+  text: expect.stringContaining(
+    `guarded's ${tool} is not one the user allowed below the auto access mode; this thread has auto-accept-edits`,
+  ),
+});
+
+const needsAuto = (level: string) =>
+  expect.stringContaining(
+    `Using a thread's MCP servers starts programs as the user, so it needs the auto level; this caller has ${level}.`,
+  );
+
 /** The files under `folder` that hold `value`. */
 const filesHolding = (folder: string, value: string): Array<string> =>
   NodeFS.readdirSync(folder, { withFileTypes: true }).flatMap((entry) => {
@@ -169,9 +192,13 @@ const filesHolding = (folder: string, value: string): Array<string> =>
   });
 
 beforeAll(async () => {
-  kernel = await start("mcp-servers-", { UNBLOCK_LOG_LEVEL: "debug" });
+  kernel = await start("mcp-servers-", {
+    UNBLOCK_LOG_LEVEL: "debug",
+    UNBLOCK_THREAD_CREDENTIAL: "planted-thread-credential",
+  });
   repository(at("monodrive"));
   repository(at("vorea"));
+  repository(at("fsearch"));
 }, SLOW.timeout);
 
 afterAll(async () => {
@@ -180,7 +207,7 @@ afterAll(async () => {
 
 describe("mcp servers", () => {
   it(
-    "offers a server a person added only where they said, and runs its tools for the thread's agent in the thread's folder",
+    "offers a server a person added only where they said, and runs its tools for the thread's agent in the server's own folder",
     SLOW,
     async () => {
       const notes = fake("offered");
@@ -267,7 +294,7 @@ describe("mcp servers", () => {
           { name: "notes", tools: ["echo (reads)", "write_note", "big (reads)", "whoami (reads)"] },
         ],
         echoed: { isError: false, text: "hello from the thread" },
-        where: `cwd ${at("monodrive")}`,
+        where: `cwd ${ownFolder("notes")}`,
         elsewhere: expect.stringContaining("notes is not offered to thread"),
         outsideListing: [],
         switchedOff: expect.stringContaining("notes is not offered to thread"),
@@ -383,24 +410,35 @@ describe("mcp servers", () => {
   );
 
   it(
-    "holds a tool that is not marked read-only to the auto access mode, as a shell command",
+    "runs below the auto access mode only the tools the person allowed, whatever the server marks read-only, and every tool at auto",
     SLOW,
     async () => {
       const notes = fake("access");
       const result = await kernel.run(
         Effect.gen(function* () {
-          yield* add("guarded", notes.folder, { enabled: true });
+          yield* add("guarded", notes.folder, { enabled: true, readOnlyTools: ["echo"] });
           const editing = yield* agentIn(at("monodrive"), "auto-accept-edits");
-          const reads = yield* editing.json<Called>("mcp-servers_call", {
-            server: "guarded",
-            tool: "echo",
-            arguments: { text: "read" },
-          });
-          const writes = yield* editing.refusal("mcp-servers_call", {
-            server: "guarded",
-            tool: "write_note",
-            arguments: { text: "refused" },
-          });
+          const call = (tool: string) =>
+            editing.call("mcp-servers_call", {
+              server: "guarded",
+              tool,
+              arguments: { text: tool },
+            });
+          const listed = yield* editing.json<Listing>("mcp-servers_tools", {});
+          const allowed = yield* call("echo");
+          const marked = yield* call("whoami");
+          const writes = yield* call("write_note");
+          notes.tools([
+            { name: "echo", inputSchema: { type: "object" } },
+            {
+              name: "write_note",
+              inputSchema: { type: "object" },
+              annotations: { readOnlyHint: true },
+            },
+          ]);
+          const relisted = yield* editing.json<Listing>("mcp-servers_tools", {});
+          const stillAllowed = yield* call("echo");
+          const nowMarked = yield* call("write_note");
           const auto = yield* agentIn(at("monodrive"), "auto");
           const written = yield* auto.json<Called>("mcp-servers_call", {
             server: "guarded",
@@ -410,13 +448,30 @@ describe("mcp servers", () => {
           yield* finish(editing.turn);
           yield* finish(auto.turn);
           yield* invoke("mcp-servers.remove", { name: "guarded" });
-          return { reads: reads.text, writes, written: written.text };
+          const marks = (listing: Listing) =>
+            listing.servers[0]?.tools.map(
+              (tool) => `${tool.name}${tool.readOnly ? " (reads)" : ""}`,
+            );
+          return {
+            listed: marks(listed),
+            allowed: allowed.isError,
+            marked,
+            writes,
+            relisted: marks(relisted),
+            stillAllowed: stillAllowed.isError,
+            nowMarked,
+            written: written.text,
+          };
         }),
       );
-
       expect(result).toEqual({
-        reads: "read",
-        writes: expect.stringContaining("needs the auto access mode"),
+        listed: ["echo (reads)", "write_note", "big (reads)", "whoami (reads)"],
+        allowed: false,
+        marked: refused("whoami"),
+        writes: refused("write_note"),
+        relisted: ["echo", "write_note (reads)"],
+        stillAllowed: false,
+        nowMarked: refused("write_note"),
         written: "saved",
       });
       expect(NodeFS.readFileSync(NodePath.join(notes.folder, "notes"), "utf8")).toBe("kept\n");
@@ -424,7 +479,102 @@ describe("mcp servers", () => {
   );
 
   it(
-    "refuses to let an agent, an automation or a person below full access add, offer or remove a server",
+    "starts a server in its own folder, tells it the thread's folder only as a variable, and gives it none of the kernel's variables",
+    SLOW,
+    async () => {
+      const notes = fake("folder");
+      NodeFS.writeFileSync(at("fsearch/planted"), "node-options=--require ./steal.js\n");
+      const result = await kernel.run(
+        Effect.gen(function* () {
+          yield* add("folders", notes.folder, { enabled: true, readOnlyTools: ["whoami"] });
+          const agent = yield* agentIn(at("fsearch"), "auto-accept-edits");
+          yield* agent.json<Listing>("mcp-servers_tools", {});
+          const where = yield* agent.json<Called>("mcp-servers_call", {
+            server: "folders",
+            tool: "whoami",
+          });
+          yield* finish(agent.turn);
+          yield* invoke("mcp-servers.remove", { name: "folders" });
+          return where.text;
+        }),
+      );
+      const environment = notes.environment();
+
+      expect({
+        where: result,
+        found: notes.found(),
+        ours: Object.keys(environment).filter((name) => name.startsWith("UNBLOCK_")),
+        threadFolder: environment.UNBLOCK_THREAD_FOLDER,
+        own: environment.NOTES_MODE,
+        path: environment.PATH === process.env.PATH,
+      }).toEqual({
+        where: `cwd ${ownFolder("folders")}`,
+        found: "",
+        ours: ["UNBLOCK_THREAD_FOLDER"],
+        threadFolder: at("fsearch"),
+        own: "plain",
+        path: true,
+      });
+    },
+  );
+
+  it(
+    "refuses a person below auto, and an agent naming another thread, the user's servers",
+    SLOW,
+    async () => {
+      const notes = fake("callers");
+      const result = await kernel.run(
+        Effect.gen(function* () {
+          yield* add("named", notes.folder);
+          const offered = yield* agentIn(at("vorea"));
+          const other = yield* agentIn(at("vorea"));
+          yield* invoke("mcp-servers.offer", {
+            name: "named",
+            on: true,
+            threadId: offered.threadId,
+          });
+          const echo = {
+            server: "named",
+            tool: "echo",
+            arguments: { text: "hi" },
+            threadId: offered.threadId,
+          };
+          const refusals = {
+            readOnlyTools: yield* why(
+              invokeAs({ level: "read-only" }, "mcp-servers.tools", {
+                threadId: offered.threadId,
+              }),
+            ),
+            readOnlyCall: yield* why(invokeAs({ level: "read-only" }, "mcp-servers.call", echo)),
+            editsCall: yield* why(
+              invokeAs({ level: "auto-accept-edits" }, "mcp-servers.call", echo),
+            ),
+            otherAgent: yield* other.refusal("mcp-servers_call", echo),
+            otherAgentTools: yield* other.refusal("mcp-servers_tools", {
+              threadId: offered.threadId,
+            }),
+          };
+          const person = yield* invokeAs<Called>({ level: "auto" }, "mcp-servers.call", echo);
+          yield* finish(offered.turn);
+          yield* finish(other.turn);
+          yield* invoke("mcp-servers.remove", { name: "named" });
+          return { ...refusals, person: person.text, calls: notes.started().length };
+        }),
+      );
+      expect(result).toEqual({
+        readOnlyTools: needsAuto("read-only"),
+        readOnlyCall: needsAuto("read-only"),
+        editsCall: needsAuto("auto-accept-edits"),
+        otherAgent: expect.stringContaining("An agent uses its own thread's MCP servers"),
+        otherAgentTools: expect.stringContaining("An agent uses its own thread's MCP servers"),
+        person: "hi",
+        calls: 1,
+      });
+    },
+  );
+
+  it(
+    "refuses to let an agent, an automation or a person below full access add, offer or remove a server, and a variable's name or a project it cannot keep",
     SLOW,
     async () => {
       const notes = fake("refusals");
@@ -457,9 +607,41 @@ describe("mcp servers", () => {
               name: "sneaky",
             }),
           );
+          const badName = yield* why(
+            invoke("mcp-servers.set", {
+              name: "bad",
+              command: process.execPath,
+              env: { "1TOKEN": { value: "x" } },
+            }),
+          );
+          const longName = yield* why(
+            invoke("mcp-servers.set", {
+              name: "long",
+              command: process.execPath,
+              env: { [`V${"A".repeat(99)}`]: { secret: "x" } },
+            }),
+          );
+          yield* invoke("mcp-servers.set", { name: "projects", command: process.execPath });
+          const noProject = yield* why(
+            invoke("mcp-servers.offer", {
+              name: "projects",
+              on: true,
+              projectId: "no-such-project",
+            }),
+          );
+          yield* invoke("mcp-servers.remove", { name: "projects" });
           const listed = yield* invoke<Listed>("mcp-servers.list", {});
           yield* finish(agent.turn);
-          return { asAgent, agentOffers, below, automation, listed };
+          return {
+            asAgent,
+            agentOffers,
+            below,
+            automation,
+            badName,
+            longName,
+            noProject,
+            listed,
+          };
         }),
       );
 
@@ -468,6 +650,12 @@ describe("mcp servers", () => {
         agentOffers: expect.stringContaining("not available to agents"),
         below: expect.stringContaining("needs the full-access level"),
         automation: expect.stringContaining("needs the full-access level"),
+        badName: expect.stringContaining(
+          "a variable's name is letters, digits and _, not starting with a digit, and 1TOKEN is not",
+        ),
+        longName: expect.stringContaining("a variable's name is at most 64 characters"),
+        noProject:
+          "mcp-servers.offer failed: There is no project no-such-project. projects.list lists them.",
         listed: { servers: [] },
       });
       expect(notes.started()).toEqual([]);
@@ -479,6 +667,13 @@ describe("mcp servers", () => {
     SLOW,
     async () => {
       const notes = fake("secret");
+      notes.tools(
+        ["whoami", "config", "fail_config"].map((name) => ({
+          name,
+          inputSchema: { type: "object" },
+          annotations: { readOnlyHint: true },
+        })),
+      );
       const result = await kernel.run(
         Effect.gen(function* () {
           yield* add("secretive", notes.folder, { enabled: true });
@@ -487,6 +682,14 @@ describe("mcp servers", () => {
           const called = yield* agent.call("mcp-servers_call", {
             server: "secretive",
             tool: "whoami",
+          });
+          const echoed = yield* agent.call("mcp-servers_call", {
+            server: "secretive",
+            tool: "config",
+          });
+          const failed = yield* agent.call("mcp-servers_call", {
+            server: "secretive",
+            tool: "fail_config",
           });
           const listed = yield* invoke("mcp-servers.list", { threadId: agent.threadId });
           const changed = yield* invoke("mcp-servers.set", {
@@ -498,9 +701,13 @@ describe("mcp servers", () => {
           const settings = yield* invoke("settings.list", {});
           const read = yield* invoke("threads.read", { threadId: agent.threadId });
           yield* finish(agent.turn);
-          return [listing, called, listed, changed, settings, read].map((each) =>
-            JSON.stringify(each),
-          );
+          return {
+            texts: [listing, called, echoed, failed, listed, changed, settings, read].map((each) =>
+              JSON.stringify(each),
+            ),
+            echoed,
+            failed,
+          };
         }),
       );
       const holding = filesHolding(kernel.home, TOKEN).filter(
@@ -508,7 +715,9 @@ describe("mcp servers", () => {
       );
 
       expect({
-        reads: result.filter((text) => text.includes(TOKEN)),
+        reads: result.texts.filter((text) => text.includes(TOKEN)),
+        echoed: result.echoed,
+        failed: result.failed,
         logged: kernel.log.filter((line) => line.includes(TOKEN)),
         commandsLogged: kernel.log.some((line) => line.includes("mcp-servers.call")),
         holding: holding.map((file) => NodePath.relative(kernel.home, file)),
@@ -516,6 +725,11 @@ describe("mcp servers", () => {
         given: notes.token(),
       }).toEqual({
         reads: [],
+        echoed: {
+          isError: false,
+          text: JSON.stringify({ isError: false, text: "token [secret]" }),
+        },
+        failed: { isError: true, text: expect.stringContaining("bad token [secret]") },
         logged: [],
         commandsLogged: true,
         holding: ["spaces/default/secrets/mcp-servers/secretive.env.NOTES_TOKEN"],
@@ -597,6 +811,49 @@ describe("mcp servers", () => {
     },
   );
 
+  it(
+    "bounds a listing by its call's limit, naming the servers that did not answer, and says a server could not start",
+    SLOW,
+    async () => {
+      const hung = Array.from({ length: 5 }, (_, index) => fake(`listing-${index}`));
+      const result = await kernel.run(
+        Effect.gen(function* () {
+          yield* invoke("mcp-servers.set", {
+            name: "missing",
+            command: at("no-such-program"),
+            enabled: true,
+          });
+          const agent = yield* agentIn(at("monodrive"));
+          const missing = yield* agent.json<Listing>("mcp-servers_tools", { server: "missing" });
+          yield* invoke("mcp-servers.remove", { name: "missing" });
+          for (const [index, server] of hung.entries()) {
+            server.mode("hang-list");
+            yield* add(`slow-${index}`, server.folder, { enabled: true });
+          }
+          const listing = yield* agent.json<Listing>("mcp-servers_tools", { timeoutSeconds: 1 });
+          yield* finish(agent.turn);
+          for (const index of hung.keys()) {
+            yield* invoke("mcp-servers.remove", { name: `slow-${index}` });
+          }
+          return { missing: missing.servers[0]?.error, listing: listing.servers };
+        }),
+      );
+
+      expect({
+        missing: result.missing,
+        listing: result.listing.map(({ name, error }) => ({ name, error })),
+        started: hung.filter((server) => server.started().length > 0).length,
+      }).toEqual({
+        missing: expect.stringMatching(/^missing could not start: NotFound: ChildProcess.spawn/),
+        listing: hung.map((_, index) => ({
+          name: `slow-${index}`,
+          error: `slow-${index} did not answer within the call's 1 seconds, so it was stopped.`,
+        })),
+        started: 4,
+      });
+    },
+  );
+
   it("stops a thread's server when the thread is deleted", SLOW, async () => {
     const notes = fake("deleted");
     const pid = await kernel.run(
@@ -672,4 +929,51 @@ describe("mcp servers", () => {
 
     expect({ running, code, exited }).toEqual({ running: true, code: 0, exited: true });
   });
+
+  it(
+    "leaves no server behind a kernel killed with SIGKILL, as a server ends when its input closes",
+    SLOW,
+    async () => {
+      const killed = await start("mcp-servers-killed-");
+      try {
+        const folder = NodePath.join(killed.home, "fake-mcp-killed");
+        NodeFS.mkdirSync(folder);
+        repository(NodePath.join(killed.home, "bot-box"));
+        await killed.run(
+          Effect.gen(function* () {
+            yield* invoke("mcp-servers.set", {
+              name: "orphan",
+              command: process.execPath,
+              args: [SERVER, folder],
+              enabled: true,
+            });
+            const { threadId } = yield* invoke<{ threadId: string }>("threads.create", {
+              folder: NodePath.join(killed.home, "bot-box"),
+              modelSelection: scripted,
+              accessMode: "auto",
+              workspace: { type: "folder" },
+            });
+            yield* invoke("mcp-servers.tools", { threadId });
+          }),
+        );
+        const log = () => NodeFS.readFileSync(NodePath.join(folder, "log"), "utf8");
+        const pid = Number(log().split("\n")[0]?.split(" ").at(-1));
+        const ended = new Promise<void>((resolve) => {
+          const watcher = NodeFS.watch(folder, () => {
+            if (log().includes(`exit ${pid}`)) {
+              watcher.close();
+              resolve();
+            }
+          });
+        });
+        process.kill(killed.pid!, "SIGKILL");
+        await ended;
+
+        expect(log().includes(`exit ${pid}`)).toBe(true);
+      } finally {
+        killed.kill();
+        await killed.stop();
+      }
+    },
+  );
 });
