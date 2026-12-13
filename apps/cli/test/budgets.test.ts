@@ -58,12 +58,13 @@ const CEILINGS = {
   "threads.history page": { bytes: 145_200 },
   "big tool output in the lists": { bytes: 0 },
   "big tool output on the thread": { items: 24, bytes: 31_150 },
-  "agent's MCP tools": { bytes: 73_000, tools: 125 },
-  "agent's short MCP tools": { bytes: 8_935, tools: 7 },
+  "agent's MCP tools": { bytes: 74_000, tools: 127 },
+  "agent's short MCP tools": { bytes: 9_400, tools: 8 },
+  "agent's listing of the user's MCP tools": { bytes: 24_500 },
   "agent's tool search page": { bytes: 8_060, tools: 8 },
   "kernel.hello": { bytes: 184 },
-  "command.list": { bytes: 52_450 },
-  "command.list with input schemas": { bytes: 109_850 },
+  "command.list": { bytes: 54_200 },
+  "command.list with input schemas": { bytes: 113_200 },
   "threads.search of a common word": { bytes: 8_750 },
   "threads.queue of long messages": { bytes: 45_000 },
   "threads.queue of one long message": { bytes: 16_500 },
@@ -114,6 +115,7 @@ const violations = (scenario: Scenario, observed: Measured) => {
 const REPO = NodeURL.fileURLToPath(new URL("../../../", import.meta.url));
 const MAIN = NodePath.join(REPO, "apps/cli/src/main.ts");
 const SCRIPTED = NodeURL.fileURLToPath(new URL("./fixtures/scripted", import.meta.url));
+const FAKE_MCP = NodeURL.fileURLToPath(new URL("./fixtures/fake-mcp/server.mjs", import.meta.url));
 const SLOW = { timeout: 120_000 };
 const MODEL = { instanceId: "scripted", model: "scripted-model" };
 
@@ -693,36 +695,76 @@ describe("what the kernel sends stays within its budget", () => {
     expect(result).toEqual([]);
   });
 
-  it("gives a thread's agent a tool list of bounded size", SLOW, async () => {
-    const result = await run(
-      Effect.gen(function* () {
-        const threadId = yield* createIn("mcp", "Tools");
-        const thread = yield* followThread(threadId);
-        let tools: ReadonlyArray<unknown> = [];
-        let short: ReadonlyArray<unknown> = [];
-        let page: { readonly tools: ReadonlyArray<unknown> } = { tools: [] };
-        yield* turnOn(thread, threadId, (next) =>
-          Effect.promise(async () => {
-            if (next.mcp === undefined) throw new Error("The scripted turn got no MCP endpoint.");
-            tools = await toolsOf(next.mcp.url, next.mcp.authorization);
-            short = await toolsOf(next.mcp.url, next.mcp.authorization, SHORT_LIST);
-            const agent = await connect(next.mcp.url, next.mcp.authorization, SHORT_LIST);
-            const found = await agent.call("searchTools", { query: "thread" });
-            page = JSON.parse(found.text) as typeof page;
-          }),
+  it(
+    "gives a thread's agent a tool list of bounded size, however many tools the user's MCP servers have",
+    SLOW,
+    async () => {
+      const servers = ["files", "issues", "designs"];
+      for (const name of servers) {
+        const state = NodePath.join(home, `fake-mcp-${name}`);
+        NodeFS.mkdirSync(state, { recursive: true });
+        NodeFS.writeFileSync(
+          NodePath.join(state, "tools.json"),
+          JSON.stringify(
+            Array.from({ length: 200 }, (_, index) => ({
+              name: `${name}_tool_${index}`,
+              description: `Does the ${index}th thing with ${name}. `.repeat(20),
+              inputSchema: { type: "object", properties: { text: { type: "string" } } },
+            })),
+          ),
         );
-        return [
-          ...violations("agent's MCP tools", { bytes: bytesOf(tools), tools: tools.length }),
-          ...violations("agent's short MCP tools", { bytes: bytesOf(short), tools: short.length }),
-          ...violations("agent's tool search page", {
-            bytes: bytesOf(page),
-            tools: page.tools.length,
-          }),
-        ];
-      }),
-    );
-    expect(result).toEqual([]);
-  });
+      }
+      const result = await run(
+        Effect.gen(function* () {
+          for (const name of servers) {
+            yield* invokeRaw("mcp-servers.set", {
+              name,
+              command: process.execPath,
+              args: [FAKE_MCP, NodePath.join(home, `fake-mcp-${name}`)],
+              enabled: true,
+            });
+          }
+          const threadId = yield* createIn("mcp", "Tools");
+          const thread = yield* followThread(threadId);
+          let tools: ReadonlyArray<unknown> = [];
+          let short: ReadonlyArray<unknown> = [];
+          let page: { readonly tools: ReadonlyArray<unknown> } = { tools: [] };
+          let listing = "";
+          yield* turnOn(thread, threadId, (next) =>
+            Effect.promise(async () => {
+              if (next.mcp === undefined) throw new Error("The scripted turn got no MCP endpoint.");
+              tools = await toolsOf(next.mcp.url, next.mcp.authorization);
+              short = await toolsOf(next.mcp.url, next.mcp.authorization, SHORT_LIST);
+              const agent = await connect(next.mcp.url, next.mcp.authorization, SHORT_LIST);
+              const found = await agent.call("searchTools", { query: "thread" });
+              page = JSON.parse(found.text) as typeof page;
+              listing = (await agent.call("callTool", { name: "mcp-servers_tools", arguments: {} }))
+                .text;
+            }),
+          );
+          for (const name of servers) yield* invokeRaw("mcp-servers.remove", { name });
+          return [
+            ...violations("agent's MCP tools", { bytes: bytesOf(tools), tools: tools.length }),
+            ...violations("agent's short MCP tools", {
+              bytes: bytesOf(short),
+              tools: short.length,
+            }),
+            ...violations("agent's tool search page", {
+              bytes: bytesOf(page),
+              tools: page.tools.length,
+            }),
+            ...violations("agent's listing of the user's MCP tools", {
+              bytes: Buffer.byteLength(listing),
+            }),
+            ...(listing.includes('"truncated":true')
+              ? []
+              : [`The listing was not cut: ${listing.slice(0, 200)}`]),
+          ];
+        }),
+      );
+      expect(result).toEqual([]);
+    },
+  );
 
   it("sends a terminal's redraw and its output within a bound", SLOW, async () => {
     const result = await run(

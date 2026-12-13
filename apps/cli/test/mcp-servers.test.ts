@@ -8,6 +8,7 @@ import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 
+import { lastSessionArguments, lastSessionEnvironment } from "./fake-claude.ts";
 import { connect } from "./http-mcp.ts";
 import { invoke, invokeAs, repository, scripted, start, why } from "./scripted-kernel.ts";
 
@@ -280,6 +281,104 @@ describe("mcp servers", () => {
         ],
       });
       expect(notes.token()).toBe(TOKEN);
+    },
+  );
+
+  it(
+    "gives a delegated task what its delegating thread was offered, and no other thread",
+    SLOW,
+    async () => {
+      const notes = fake("delegated");
+      const result = await kernel.run(
+        Effect.gen(function* () {
+          yield* add("handed", notes.folder);
+          const parent = yield* agentIn(at("vorea"), "full-access");
+          const sibling = yield* agentIn(at("vorea"));
+          yield* invoke("mcp-servers.offer", {
+            name: "handed",
+            on: true,
+            threadId: parent.threadId,
+          });
+          const task = yield* parent.json<{ childThreadId: string }>("threads_delegate", {
+            task: "Read the notes",
+            title: "Notes",
+          });
+          const taskTurn = yield* invoke<Turn>("scripted.next-turn", {
+            parentThreadId: parent.threadId,
+          });
+          const session = yield* Effect.promise(() =>
+            connect(taskTurn.mcp?.url ?? "", taskTurn.mcp?.authorization ?? ""),
+          );
+          const fromTask = yield* Effect.promise(() =>
+            session.call("mcp-servers_call", {
+              server: "handed",
+              tool: "echo",
+              arguments: { text: "from the task" },
+            }),
+          );
+          const fromSibling = yield* sibling.refusal("mcp-servers_call", {
+            server: "handed",
+            tool: "echo",
+            arguments: { text: "no" },
+          });
+          const offered = yield* invoke<Listed>("mcp-servers.list", {
+            threadId: task.childThreadId,
+          });
+          yield* finish(taskTurn.turn);
+          yield* finish(parent.turn);
+          yield* finish(sibling.turn);
+          yield* invoke("mcp-servers.remove", { name: "handed" });
+          return {
+            fromTask: JSON.parse(fromTask.text) as Called,
+            fromSibling,
+            offered: offered.servers.map(({ name, offered: on }) => ({ name, on })),
+          };
+        }),
+      );
+
+      expect(result).toEqual({
+        fromTask: { isError: false, text: "from the task" },
+        fromSibling: expect.stringContaining("handed is not offered to thread"),
+        offered: [{ name: "handed", on: true }],
+      });
+    },
+  );
+
+  it(
+    "starts no server for a Claude Code session and hands its program neither the server nor its secret",
+    SLOW,
+    async () => {
+      const notes = fake("claude");
+      await kernel.run(
+        Effect.gen(function* () {
+          yield* until((all) => all.get("agent-claude")?.state === "active");
+          yield* invoke("agent-claude.refresh", {});
+          yield* add("handed-to-claude", notes.folder, { enabled: true });
+          const { threadId } = yield* invoke<{ threadId: string }>("threads.create", {
+            folder: at("vorea"),
+            modelSelection: { instanceId: "claudeAgent", model: "claude-sonnet-4-6" },
+            accessMode: "full-access",
+          });
+          const sent = yield* invoke<{ sequence: number }>("threads.send", {
+            threadId,
+            text: "Use the notes.",
+          });
+          yield* invoke("threads.wait", {
+            threadId,
+            afterSequence: sent.sequence,
+            timeoutSeconds: 30,
+          });
+          yield* invoke("mcp-servers.remove", { name: "handed-to-claude" });
+        }),
+      );
+      const session = `${lastSessionArguments() ?? ""}${lastSessionEnvironment() ?? ""}`;
+
+      expect({
+        sessionStarted: session !== "",
+        named: session.includes("handed-to-claude"),
+        secret: session.includes(TOKEN),
+        started: notes.started(),
+      }).toEqual({ sessionStarted: true, named: false, secret: false, started: [] });
     },
   );
 

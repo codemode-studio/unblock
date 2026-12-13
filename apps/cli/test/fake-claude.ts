@@ -49,6 +49,12 @@ export const lastSessionEnvironment = () => {
   return NodeFS.existsSync(file) ? NodeFS.readFileSync(file, "utf8") : undefined;
 };
 
+/** The arguments of the last Claude Code session a kernel started, or undefined when none did. */
+export const lastSessionArguments = () => {
+  const file = NodePath.join(folder, "session-args");
+  return NodeFS.existsSync(file) ? NodeFS.readFileSync(file, "utf8") : undefined;
+};
+
 /** The prompt the last `claude -p` read on its standard input. */
 export const lastPrompt = () => printed("prompt");
 

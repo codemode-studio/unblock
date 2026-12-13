@@ -28,6 +28,6 @@ case "$1" in
     fi
     ;;
   *)
-    if [ -n "$state" ]; then env > "$state/session-env"; fi
+    if [ -n "$state" ]; then env > "$state/session-env"; printf '%s\n' "$@" > "$state/session-args"; fi
     ;;
 esac
