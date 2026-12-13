@@ -325,39 +325,6 @@ const linksSeenBy = (kernel: Kernel, kind: "client" | "link") =>
     }),
   );
 
-describe("Remote.connect", () => {
-  it(
-    "talks to the machine it dialed even where a client for this machine's own kernel was built",
-    SLOW,
-    async () => {
-      const b = await startKernel("bot-box");
-      const answered = await b.run(
-        Effect.gen(function* () {
-          const { code } = yield* invoke<{ code: string }>("machines.pair", {
-            kind: "link",
-            level: "auto-accept-edits",
-          });
-          const key = yield* Effect.orDie(Identity.load(NodePath.join(b.home, "fsearch.key")));
-          const linked = yield* Effect.orDie(
-            Remote.connect({
-              url: b.url,
-              key,
-              pin: { _tag: "Code", fingerprint: code.split("-")[1] ?? "" },
-              open: { _tag: "Redeem", code, name: "fsearch" },
-            }),
-          );
-          const remote = Context.get(linked.client, KernelClient.KernelClient);
-          return yield* why(remote["command.invoke"]({ id: "machines.status", input: {} }));
-        }),
-      );
-
-      expect(answered).toBe(
-        "machines.status isn't open to work that came from fsearch through a link below full access. Its owner can run it on the machine this ran on.",
-      );
-    },
-  );
-});
-
 describe("links between kernels", () => {
   let a: Kernel;
   let b: Kernel;
@@ -770,6 +737,34 @@ describe("links between kernels", () => {
           "machines.unlink failed: Unlinking needs a person at the machine this ran on, not an agent, a paired device or a linked machine. Ask its owner to run `un unlink <name>` there.\n",
         stillLinked: ["bot-box", "monodrive"],
       });
+    },
+  );
+
+  it(
+    "talks to the machine it dialed even where a client for this machine's own kernel was built",
+    SLOW,
+    async () => {
+      const answered = await b.run(
+        Effect.gen(function* () {
+          const { code } = yield* invoke<{ code: string }>("machines.pair", {
+            kind: "link",
+            level: "auto-accept-edits",
+          });
+          const key = yield* Effect.orDie(Identity.load(NodePath.join(b.home, "vorea.key")));
+          const linked = yield* Effect.orDie(
+            Remote.connect({
+              url: b.url,
+              key,
+              pin: { _tag: "Code", fingerprint: code.split("-")[1] ?? "" },
+              open: { _tag: "Redeem", code, name: "vorea" },
+            }),
+          );
+          const remote = Context.get(linked.client, KernelClient.KernelClient);
+          return yield* why(remote["command.invoke"]({ id: "machines.status", input: {} }));
+        }),
+      );
+
+      expect(answered).toBe(fenced("machines.status", "vorea"));
     },
   );
 });
