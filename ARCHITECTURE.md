@@ -937,6 +937,10 @@ name: the header, the license, upstream links and package names in
   which the tool re-applies when a file is updated. An agent carrying an
   upstream change over reads both and reconciles them where the patch no
   longer applies.
+- A ported test of upstream code we did not change in a way that matters is
+  listed under `portOnly` and runs only when the port changed
+  (`vp run test:port`, and `vp run check` and CI decide by the diff). A
+  patch of ours is proven by a test of our own that runs every time.
 
 **Catching up is routine.** Every ported file and stand-in is pinned to one
 upstream commit, now `ecc3ba72`, so `port status` is one diff per package.
@@ -4391,6 +4395,12 @@ that works is built first. Each is his to overturn:
   accept automations** (`acceptsAutomations`). A list of refused prefixes
   missed `machines.call` and every command that calls others; marking what is
   safe to run unattended fails closed.
+- **Upstream's tests of upstream code we did not change run only when the
+  port changes.** 142 ported test files (1,424 tests, 205 s of a check, 155 s
+  of it the two Git driver files) are listed under `portOnly` in their
+  `port.json`, and `vp run check` and CI run them when a `port.json`, a
+  patch, a ported file or a stand-in changed since the base. Each patch of
+  ours that only they proved has a test of our own that runs every time.
 
 Waiting on the user, about moving threads (each answered for now as
 recommended):
