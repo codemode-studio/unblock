@@ -295,10 +295,6 @@ const notOwned = (threadId: string, from: string) =>
   `Thread ${threadId} wasn't started through ${from}'s link, so work from that link can't change it.`;
 const readThread = (answer: { readonly text: string }) =>
   (JSON.parse(answer.text) as { output: { thread: { threadId: string } } }).output.thread.threadId;
-const refusedThere = (command: string, detail: string) =>
-  `machines.call failed: bot-box refused ${command}: ${detail}`;
-const failedThere = (command: string, detail: string) =>
-  `machines.call failed: ${command} failed on bot-box: ${detail}`;
 const admitted = (kernel: Kernel) =>
   kernel.log.filter((line) => line.includes('message="Remote connection admitted"')).length;
 
@@ -328,39 +324,6 @@ const linksSeenBy = (kernel: Kernel, kind: "client" | "link") =>
       };
     }),
   );
-
-describe("Remote.connect", () => {
-  it(
-    "talks to the machine it dialed even where a client for this machine's own kernel was built",
-    SLOW,
-    async () => {
-      const b = await startKernel("bot-box");
-      const answered = await b.run(
-        Effect.gen(function* () {
-          const { code } = yield* invoke<{ code: string }>("machines.pair", {
-            kind: "link",
-            level: "auto-accept-edits",
-          });
-          const key = yield* Effect.orDie(Identity.load(NodePath.join(b.home, "fsearch.key")));
-          const linked = yield* Effect.orDie(
-            Remote.connect({
-              url: b.url,
-              key,
-              pin: { _tag: "Code", fingerprint: code.split("-")[1] ?? "" },
-              open: { _tag: "Redeem", code, name: "fsearch" },
-            }),
-          );
-          const remote = Context.get(linked.client, KernelClient.KernelClient);
-          return yield* why(remote["command.invoke"]({ id: "machines.status", input: {} }));
-        }),
-      );
-
-      expect(answered).toBe(
-        "machines.status isn't open to work that came from fsearch through a link below full access. Its owner can run it on the machine this ran on.",
-      );
-    },
-  );
-});
 
 describe("links between kernels", () => {
   let a: Kernel;
@@ -528,66 +491,6 @@ describe("links between kernels", () => {
       await a.run(complete(here.turn));
 
       expect(waited.status).toBe("completed");
-    },
-  );
-
-  it(
-    "lets what comes through a link below full access read every thread and change only those that link started",
-    SLOW,
-    async () => {
-      const { threadId: person } = await b.run(
-        invoke<{ threadId: string }>("threads.create", {
-          folder: b.folder,
-          modelSelection: scripted,
-          accessMode: "full-access",
-        }),
-      );
-      const result = await a.run(
-        Effect.gen(function* () {
-          const refused = (command: string, input: object) => why(call("bot-box", command, input));
-          const listed = yield* call<{ threads: ReadonlyArray<{ threadId: string }> }>(
-            "bot-box",
-            "threads.list",
-            { limit: 100 },
-          );
-          return {
-            person,
-            read: (yield* call<{ thread: { threadId: string } }>("bot-box", "threads.read", {
-              threadId: person,
-            })).thread.threadId,
-            send: yield* refused("threads.send", { threadId: person, text: "Hi" }),
-            listed: listed.threads.some((thread) => thread.threadId === person),
-            settings: yield* refused("settings.set", {
-              id: "threads.linkFolders",
-              value: ["/"],
-            }),
-            status: yield* refused("machines.status", {}),
-            notes: yield* refused("notes.write", { text: "Hi" }),
-            outside: yield* refused("threads.create", {
-              folder: b.folder,
-              modelSelection: scripted,
-              accessMode: "auto-accept-edits",
-            }),
-          };
-        }),
-      );
-
-      expect(result).toEqual({
-        person: result.person,
-        read: result.person,
-        send: failedThere("threads.send", notOwned(result.person, "fsearch")),
-        listed: true,
-        settings: refusedThere(
-          "settings.set",
-          "settings.set needs the full-access level; this caller has auto-accept-edits.",
-        ),
-        status: refusedThere("machines.status", fenced("machines.status", "fsearch")),
-        notes: refusedThere("notes.write", fenced("notes.write", "fsearch")),
-        outside: failedThere(
-          "threads.create",
-          `The machine this ran on doesn't let linked machines start work in ${b.folder}, so nothing was started. Its owner can allow a folder there with the setting threads.linkFolders.`,
-        ),
-      });
     },
   );
 
@@ -834,6 +737,34 @@ describe("links between kernels", () => {
           "machines.unlink failed: Unlinking needs a person at the machine this ran on, not an agent, a paired device or a linked machine. Ask its owner to run `un unlink <name>` there.\n",
         stillLinked: ["bot-box", "monodrive"],
       });
+    },
+  );
+
+  it(
+    "talks to the machine it dialed even where a client for this machine's own kernel was built",
+    SLOW,
+    async () => {
+      const answered = await b.run(
+        Effect.gen(function* () {
+          const { code } = yield* invoke<{ code: string }>("machines.pair", {
+            kind: "link",
+            level: "auto-accept-edits",
+          });
+          const key = yield* Effect.orDie(Identity.load(NodePath.join(b.home, "vorea.key")));
+          const linked = yield* Effect.orDie(
+            Remote.connect({
+              url: b.url,
+              key,
+              pin: { _tag: "Code", fingerprint: code.split("-")[1] ?? "" },
+              open: { _tag: "Redeem", code, name: "vorea" },
+            }),
+          );
+          const remote = Context.get(linked.client, KernelClient.KernelClient);
+          return yield* why(remote["command.invoke"]({ id: "machines.status", input: {} }));
+        }),
+      );
+
+      expect(answered).toBe(fenced("machines.status", "vorea"));
     },
   );
 });

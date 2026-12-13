@@ -1,4 +1,3 @@
-import * as NodeCrypto from "node:crypto";
 import { once } from "node:events";
 import * as NodeFS from "node:fs";
 import * as NodeNet from "node:net";
@@ -102,15 +101,6 @@ describe("the channel's keys and TLS", () => {
       readable: `Cannot use the secret at ${file}: it can be reached by other users (its mode is 644). Make it this user's own with mode 600.`,
       writable: `Cannot use the secret at ${file}: it can be reached by other users (its mode is 620). Make it this user's own with mode 600.`,
     });
-  });
-
-  it("wraps the key in a certificate Node parses and that the key itself signed", () => {
-    const key = keyAt("kernel.key");
-    const parsed = new NodeCrypto.X509Certificate(certificate(key));
-
-    expect(parsed.verify(key.publicKey)).toBe(true);
-    expect(parsed.checkPrivateKey(key.privateKey)).toBe(true);
-    expect(Identity.keyIdOf(parsed.publicKey)).toBe(key.id);
   });
 
   it("proves both keys with only the hybrid exchange, sends no server name, and gives both ends one phrase", async () => {

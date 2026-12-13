@@ -911,7 +911,7 @@ describe("work from a link", () => {
   );
 
   it(
-    "shows links at auto-accept-edits and read-only a person's thread in the list, the sidebar and a read, and lets neither change it",
+    "shows links at auto-accept-edits and read-only a person's thread in the list, the sidebar and a read, lists every older settled thread as the snapshot counts them, and lets neither change it",
     SLOW,
     async () => {
       const repo = repository("sidebar");
@@ -919,6 +919,9 @@ describe("work from a link", () => {
       const laterFolder = NodePath.join(home, "sidebar-later");
       NodeFS.mkdirSync(otherFolder, { recursive: true });
       NodeFS.mkdirSync(laterFolder, { recursive: true });
+      interface Page {
+        readonly threads: ReadonlyArray<{ readonly id: string }>;
+      }
       interface SidebarItem {
         readonly kind: string;
         readonly rows?: ReadonlyArray<{ readonly threadId: string; readonly projectId: string }>;
@@ -1014,6 +1017,11 @@ describe("work from a link", () => {
           const title = (yield* invoke<{ thread: { title: string } }>("threads.read", {
             threadId: otherActive,
           })).thread.title;
+          const olderSeen = yield* link.call<Page>("threads.olderSettled", { limit: 50 });
+          const olderAll = yield* invoke<Page>("threads.olderSettled", { limit: 50 });
+          const shell = Option.getOrThrow(yield* link.firstOf("threads.shell", {})).item as {
+            snapshot: object;
+          };
           yield* Effect.forEach([...people, otherActive, later], (threadId) =>
             invoke("threads.delete", { threadId }),
           );
@@ -1027,6 +1035,11 @@ describe("work from a link", () => {
               ),
             },
             readerSees: readerSidebar.rows?.some((row) => row.threadId === otherActive),
+            own,
+            olderPerson: people[0],
+            olderSeen: olderSeen.threads.map((thread) => thread.id),
+            olderAll: olderAll.threads.map((thread) => thread.id),
+            olderCounted: "olderSettled" in shell.snapshot,
             liveRows: [
               ...new Set(
                 live.flatMap((item) => (item.row === undefined ? [] : [item.row.threadId])),
@@ -1052,6 +1065,9 @@ describe("work from a link", () => {
           ownCount: { projectId: result.ownProject, count: 1 },
         },
         readerSees: true,
+        olderSeen: result.olderAll,
+        olderAll: expect.arrayContaining([result.own, result.olderPerson]),
+        olderCounted: true,
         liveRows: expect.arrayContaining([result.later, result.otherActive, result.sentinel]),
         laterFolder: true,
         linkReads: { listed: true, read: result.otherActive },
@@ -1071,58 +1087,6 @@ describe("work from a link", () => {
           delete: readOnly("threads.delete", "auto"),
         },
         title: "Not theirs",
-      });
-    },
-  );
-
-  it(
-    "lists to a link below full access every older settled thread, as its snapshot counts them",
-    SLOW,
-    async () => {
-      const repo = repository("older-settled");
-      interface Page {
-        readonly threads: ReadonlyArray<{ readonly id: string }>;
-      }
-      const result = await run(
-        Effect.gen(function* () {
-          yield* allowRepos;
-          const link = yield* linkAs("monodrive-settled", "auto-accept-edits");
-          const { threadId: own } = yield* link.call<{ threadId: string }>("threads.create", {
-            folder: repo,
-            modelSelection: scripted,
-            accessMode: "auto-accept-edits",
-          });
-          yield* link.call("threads.settle", { threadId: own });
-          const createPerson = Effect.map(
-            invoke<{ threadId: string }>("threads.create", {
-              folder: folder(),
-              modelSelection: scripted,
-              accessMode: "full-access",
-            }),
-            ({ threadId }) => threadId,
-          );
-          const people = yield* Effect.forEach(Array.from({ length: 26 }), () => createPerson);
-          yield* Effect.forEach(people, (threadId) => invoke("threads.settle", { threadId }));
-          const seen = yield* link.call<Page>("threads.olderSettled", { limit: 50 });
-          const all = yield* invoke<Page>("threads.olderSettled", { limit: 50 });
-          const first = Option.getOrThrow(yield* link.firstOf("threads.shell", {})).item as {
-            snapshot: object;
-          };
-          yield* Effect.forEach(people, (threadId) => invoke("threads.delete", { threadId }));
-          return {
-            own,
-            olderPerson: people[0],
-            seen: seen.threads.map((thread) => thread.id),
-            all: all.threads.map((thread) => thread.id),
-            counted: "olderSettled" in first.snapshot,
-          };
-        }),
-      );
-      expect(result).toEqual({
-        ...result,
-        seen: result.all,
-        all: expect.arrayContaining([result.own, result.olderPerson]),
-        counted: true,
       });
     },
   );

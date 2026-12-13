@@ -322,8 +322,28 @@ const handle = (message) => {
   }
 };
 
+const held = [];
+let watching = false;
+const holdFile = (method) => `hold-${method.replace("/", "-")}`;
+const release = () => {
+  if (held.length === 0 || flag(holdFile(held[0].method))) return;
+  for (const message of held.splice(0)) handle(message);
+};
+const receive = (message) => {
+  if (held.length === 0 && (message.method === undefined || !flag(holdFile(message.method)))) {
+    handle(message);
+    return;
+  }
+  if (held.length === 0) {
+    log(`held ${message.method}`);
+    if (!watching) fs.watch(state, release);
+    watching = true;
+  }
+  held.push(message);
+};
+
 if (cli === undefined) {
   readline.createInterface({ input: process.stdin }).on("line", (line) => {
-    if (line.trim() !== "") handle(JSON.parse(line));
+    if (line.trim() !== "") receive(JSON.parse(line));
   });
 }

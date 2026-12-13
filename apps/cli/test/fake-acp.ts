@@ -13,6 +13,30 @@ export const breakAcp = (isBroken: boolean) => flag("broken", isBroken);
 
 export const signOutAcp = (signedOut: boolean) => flag("signed-out", signedOut);
 
+/** Holds every message a fake agent reads from the first one calling `method` until let go. */
+export const holdAcp = (method: string, held: boolean) =>
+  flag(`hold-${method.replace("/", "-")}`, held);
+
+const timesLogged = (line: string) => acpCalls().filter((each) => each === line).length;
+
+/** Resolves once a fake agent logs `line` again, as the state folder reports changes. */
+export const acpLogs = (line: string) =>
+  new Promise<void>((resolve) => {
+    NodeFS.mkdirSync(folder(), { recursive: true });
+    const before = timesLogged(line);
+    const done = () => timesLogged(line) > before;
+    const watcher = NodeFS.watch(folder(), () => {
+      if (done()) {
+        watcher.close();
+        resolve();
+      }
+    });
+    if (done()) {
+      watcher.close();
+      resolve();
+    }
+  });
+
 /** The lines the fake agents logged: each start with its program and arguments, prompts and answers. */
 export const acpCalls = () => {
   const file = NodePath.join(folder(), "calls.log");
