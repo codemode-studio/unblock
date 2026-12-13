@@ -310,6 +310,22 @@ describe("inbox engine", () => {
       }),
     ));
 
+  it("reads again on its cadence after a refresh whose caller left while a source hung", () =>
+    run(
+      Effect.gen(function* () {
+        const source = fakeSource("source-control");
+        const { engine } = yield* setup({ sources: [source.contribution] });
+        source.answers(Effect.never);
+        const leaving = yield* Effect.forkScoped(engine.refresh(true));
+        yield* advance(0);
+        expect(source.reads).toHaveLength(1);
+        yield* Fiber.interrupt(leaving);
+        source.lists([]);
+        yield* advance(10 * MINUTE);
+        expect(source.reads.length).toBeGreaterThan(1);
+      }),
+    ));
+
   it("keeps an account's items when its read fails, and says why", () =>
     run(
       Effect.gen(function* () {

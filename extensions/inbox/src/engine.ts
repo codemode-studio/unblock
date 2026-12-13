@@ -4,9 +4,11 @@ import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
@@ -154,6 +156,7 @@ export const overCap = (items: ReadonlyArray<Item>, cap = MAX_ITEMS) =>
     .slice(0, Math.max(0, items.length - cap));
 
 export const make = Effect.fnUntraced(function* (options: Options) {
+  const scope = yield* Scope.Scope;
   const items = yield* Store.collection(Items);
   const statuses = yield* Store.collection(Sources);
   const lastRead = yield* Store.value("lastRead", Schema.Number);
@@ -287,31 +290,46 @@ export const make = Effect.fnUntraced(function* (options: Options) {
     all.toSorted((a, b) => a.id.localeCompare(b.id)),
   );
 
-  /** Reads every source now, or waits for the read already going. */
-  const read = (fresh: boolean): Effect.Effect<ReadonlyArray<SourceStatus>, Unread> =>
+  const readEverySource = (fresh: boolean) =>
     Effect.gen(function* () {
-      if (reading !== undefined) return yield* Deferred.await(reading);
-      const done = yield* Deferred.make<ReadonlyArray<SourceStatus>, Unread>();
-      reading = done;
-      const now = yield* Clock.currentTimeMillis;
-      lastStarted = now;
-      yield* lastRead.set(now).pipe(Effect.ignore);
-      const outcome = yield* Effect.gen(function* () {
-        const projects = yield* options.projects;
-        const sources = yield* options.sources;
-        yield* Effect.forEach(sources, (source) => readSource(source, projects, fresh), {
-          concurrency: "unbounded",
-          discard: true,
-        });
-        return yield* status.pipe(Effect.orElseSucceed(() => []));
-      }).pipe(
-        Effect.mapError((reason) => new Unread({ reason: `The inbox was not read: ${reason}` })),
-        Effect.exit,
-      );
-      reading = undefined;
-      yield* Deferred.done(done, outcome);
-      return yield* outcome;
-    });
+      const projects = yield* options.projects;
+      const sources = yield* options.sources;
+      yield* Effect.forEach(sources, (source) => readSource(source, projects, fresh), {
+        concurrency: "unbounded",
+        discard: true,
+      });
+      return yield* status.pipe(Effect.orElseSucceed(() => []));
+    }).pipe(Effect.mapError((reason) => new Unread({ reason: `The inbox was not read: ${reason}` })));
+
+  const settle = (done: Deferred.Deferred<ReadonlyArray<SourceStatus>, Unread>) =>
+    (exit: Exit.Exit<ReadonlyArray<SourceStatus>, Unread>) =>
+      Effect.suspend(() => {
+        if (reading === done) reading = undefined;
+        return Deferred.done(
+          done,
+          Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)
+            ? Exit.fail(new Unread({ reason: "The inbox read was stopped." }))
+            : exit,
+        );
+      });
+
+  const readInScope = (fresh: boolean) =>
+    Effect.uninterruptible(
+      Effect.suspend(() => {
+        if (reading !== undefined) return Effect.succeed(reading);
+        const done = Deferred.makeUnsafe<ReadonlyArray<SourceStatus>, Unread>();
+        reading = done;
+        return Effect.gen(function* () {
+          const now = yield* Clock.currentTimeMillis;
+          lastStarted = now;
+          yield* lastRead.set(now).pipe(Effect.ignore);
+          return yield* readEverySource(fresh);
+        }).pipe(Effect.onExit(settle(done)), Effect.forkIn(scope, { startImmediately: true }), Effect.as(done));
+      }),
+    );
+
+  const read = (fresh: boolean): Effect.Effect<ReadonlyArray<SourceStatus>, Unread> =>
+    Effect.flatMap(readInScope(fresh), Deferred.await);
 
   /** Reads now unless a read began within `REFRESH_SPACING_MS`, and returns where each source stands. */
   const refresh = (fresh: boolean) =>
