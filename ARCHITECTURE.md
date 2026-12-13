@@ -153,12 +153,18 @@ Rules:
   cleanup code.
 - A process an extension starts through the SDK's `ChildProcessSpawner` ends
   with the scope that started it, a command's or the extension's: it gets
-  SIGTERM, and SIGKILL two seconds later unless its command or `kill` names
-  its own `forceKillAfter`. Each is sent to the process's group, which it leads
-  unless its command sets `detached: false`, so what it started ends with it.
-  So no program that ignores SIGTERM keeps a command, an unload or a stop
-  waiting; a built-in's layers spawn through that service too, never through
-  a `NodeServices` of their own.
+  SIGTERM, and SIGKILL two seconds later. A `kill` that names its own
+  `forceKillAfter` takes that, else the command's own, else the two seconds;
+  a command opts out with `forceKillAfter: Duration.infinity`, which waits
+  with no limit, and asks for a longer grace with a longer time. Each signal
+  is sent to the process's group, which it leads unless its command sets
+  `detached: false`, so what it started ends with it. So no program that
+  ignores SIGTERM keeps a command, an unload or a stop waiting; a built-in's
+  layers spawn through that service too, never through a `NodeServices` of
+  their own, and a built-in that uses `node:child_process` directly gets no
+  bound from the kernel and names its own (`github/src/gh.ts`,
+  `projects/src/files.ts` and `index.ts`,
+  `orchestration/src/host/thread-moves.ts`, `terminal/src/daemon.ts`).
 - Sources, in order: built in (`extensions/` in this repo), the user's own
   (`~/.un/extensions`), a space's (`~/.un/spaces/<space>/extensions`), a
   project's (`.un/extensions`). A later source with the same id replaces an
