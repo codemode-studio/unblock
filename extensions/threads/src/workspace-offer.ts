@@ -1,17 +1,23 @@
 import { DeviceId } from "@unblock/contracts/machine";
 import {
-  type EnvironmentId,
+  CommandId,
+  EnvironmentId,
+  IsoDateTime,
   type OrchestrationV2AppThread,
   type OrchestrationV2LinkOrigin,
   ProjectId,
   ThreadId,
+  TrimmedNonEmptyString,
 } from "@unblock/orchestration-contracts";
 import * as ThreadFolders from "@unblock/orchestration/host/thread-folders";
 import * as ThreadLinks from "@unblock/orchestration/host/thread-links";
 import * as OrchestrationEventStore from "@unblock/orchestration/persistence/OrchestrationEventStore";
 import * as ProjectStore from "@unblock/orchestration/orchestration-v2/ProjectStore";
 import * as ProjectionStore from "@unblock/orchestration/orchestration-v2/ProjectionStore";
+import * as ThreadImportService from "@unblock/orchestration/orchestration-v2/ThreadImportService";
+import * as ThreadManagementService from "@unblock/orchestration/orchestration-v2/ThreadManagementService";
 import { ExtensionPoint } from "@unblock/sdk";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -23,6 +29,8 @@ import * as Workspaces from "./workspaces.ts";
 const decodeDevice = Schema.decodeUnknownEffect(DeviceId);
 const decodeThreadId = Schema.decodeUnknownEffect(ThreadId);
 const decodeProjectId = Schema.decodeUnknownEffect(ProjectId);
+const decodeModelSelection = Schema.decodeUnknownEffect(Workspaces.AgentModelSelection);
+const decodeIsoDateTime = Schema.decodeUnknownOption(IsoDateTime);
 
 const originOf = (linkOrigin: OrchestrationV2LinkOrigin | undefined) =>
   linkOrigin === undefined || linkOrigin.adopted === true
@@ -53,6 +61,8 @@ export const register = (machine: EnvironmentId) =>
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     const projects = yield* ProjectStore.ProjectStoreV2;
     const events = yield* OrchestrationEventStore.OrchestrationEventStore;
+    const importer = yield* ThreadImportService.ThreadImportService;
+    const threads = yield* ThreadManagementService.ThreadManagementService;
     const exists = (threadId: string) =>
       ThreadFolders.ofThread(threadId).pipe(
         Effect.map((folders) => folders.length > 0),
@@ -90,6 +100,63 @@ export const register = (machine: EnvironmentId) =>
           Effect.provideService(SqlClient.SqlClient, sql),
           Effect.orElseSucceed(() => new Map<string, string>()),
         ),
+      importThread: (input) =>
+        Effect.gen(function* () {
+          const projectId = yield* decodeProjectId(input.projectId).pipe(
+            Effect.mapError((error) => error.message),
+          );
+          const modelSelection = yield* decodeModelSelection(input.modelSelection).pipe(
+            Effect.mapError((error) => error.message),
+          );
+          const nowIso = DateTime.formatIso(yield* DateTime.now);
+          const fallbackAt = IsoDateTime.make(nowIso);
+          const messages = input.messages.map((message) => {
+            const parsed = decodeIsoDateTime(message.createdAt);
+            return {
+              role: message.role,
+              text: message.text,
+              createdAt: Option.isSome(parsed) ? parsed.value : fallbackAt,
+            };
+          });
+          const title = TrimmedNonEmptyString.make(input.title.trim() || "Imported thread");
+          const result = yield* importer
+            .importThread({
+              source: {
+                environmentId: EnvironmentId.make(`import:${input.source}`),
+                threadId: ThreadId.make(input.sourceThreadId),
+                handoffId: "import-v1",
+              },
+              projectId,
+              title,
+              modelSelection,
+              runtimeMode: input.accessMode,
+              interactionMode: "default",
+              linkOrigin: undefined,
+              messages,
+            })
+            .pipe(Effect.mapError((error) => error.message));
+          if (result.created) {
+            if (input.pinned) {
+              yield* threads
+                .dispatch({
+                  type: "thread.pin",
+                  commandId: CommandId.make(`import:pin:${result.threadId}`),
+                  threadId: result.threadId,
+                })
+                .pipe(Effect.ignore);
+            }
+            if (input.settled) {
+              yield* threads
+                .dispatch({
+                  type: "thread.settle",
+                  commandId: CommandId.make(`import:settle:${result.threadId}`),
+                  threadId: result.threadId,
+                })
+                .pipe(Effect.ignore);
+            }
+          }
+          return { threadId: result.threadId, created: result.created };
+        }),
       removed: (known) =>
         Stream.unwrap(
           Effect.gen(function* () {

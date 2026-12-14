@@ -33,6 +33,32 @@ export interface Workspace {
   readonly delegatedBy?: string;
 }
 
+export interface LocalImportedMessage {
+  readonly role: "user" | "assistant";
+  readonly text: string;
+  readonly createdAt: string;
+}
+
+export interface LocalImportInput {
+  readonly source: string;
+  readonly sourceThreadId: string;
+  readonly projectId: string;
+  readonly title: string;
+  readonly modelSelection: {
+    readonly instanceId: string;
+    readonly model: string;
+  };
+  readonly accessMode: "approval-required" | "auto-accept-edits" | "auto" | "full-access";
+  readonly pinned: boolean;
+  readonly settled: boolean;
+  readonly messages: ReadonlyArray<LocalImportedMessage>;
+}
+
+export interface LocalImportResult {
+  readonly threadId: string;
+  readonly created: boolean;
+}
+
 export interface Implementation {
   /** The thread's workspace, or undefined when there is no such thread. */
   readonly thread: (threadId: string) => Effect.Effect<Workspace | undefined>;
@@ -43,6 +69,8 @@ export interface Implementation {
     items: ReadonlyArray<ThreadLinks.Item>,
     projectId?: string,
   ) => Effect.Effect<ReadonlyMap<string, string>>;
+  /** Imports a run-less conversation by stable source id so the first message starts a fresh session seeded with history. */
+  readonly importThread?: (input: LocalImportInput) => Effect.Effect<LocalImportResult, string>;
   /**
    * Of the threads given, those that no longer exist, then each thread deleted from now on, whose
    * worktree goes with it.

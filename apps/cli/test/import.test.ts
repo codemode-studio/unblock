@@ -1,0 +1,451 @@
+import * as NodeChildProcess from "node:child_process";
+import * as NodeCrypto from "node:crypto";
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
+import * as NodeReadline from "node:readline";
+import * as NodeURL from "node:url";
+import { DatabaseSync } from "node:sqlite";
+
+import * as KernelClient from "@unblock/client";
+import type { ExtensionStatus } from "@unblock/contracts/extension";
+import * as NodeSocket from "@effect/platform-node/NodeSocket";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import type * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
+import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
+
+import { socketPaths } from "../src/paths.ts";
+import "./fake-claude.ts";
+import "./fake-codex.ts";
+import "./fake-tailscale.ts";
+import { invoke, invokeAs, repository, scripted, why } from "./scripted-kernel.ts";
+import { overMcp } from "./stdio-mcp.ts";
+import { runOptions } from "./test-signal.ts";
+
+const REPO = NodeURL.fileURLToPath(new URL("../../../", import.meta.url));
+const MAIN = NodePath.join(REPO, "apps/cli/src/main.ts");
+const SCRATCH = NodePath.join(REPO, ".scratch", "tmp");
+const FIXTURES = NodeURL.fileURLToPath(new URL("./fixtures/", import.meta.url));
+const SLOW = { timeout: 90_000 };
+
+const BUILT_IN = ["git", "threads", "projects", "automations", "import", "scripted"];
+const children: Array<NodeChildProcess.ChildProcess> = [];
+const homes: Array<string> = [];
+
+const sha256 = (file: string) =>
+  NodeCrypto.createHash("sha256").update(NodeFS.readFileSync(file)).digest("hex");
+
+const install = (home: string, fixture: string) => {
+  const target = NodePath.join(home, "spaces", "default", "extensions", fixture);
+  NodeFS.cpSync(NodePath.join(FIXTURES, fixture, "src"), NodePath.join(target, "src"), {
+    recursive: true,
+  });
+  NodeFS.copyFileSync(
+    NodePath.join(FIXTURES, fixture, "extension.json"),
+    NodePath.join(target, "extension.json"),
+  );
+};
+
+const until = (predicate: (extensions: ReadonlyMap<string, ExtensionStatus>) => boolean) =>
+  Effect.gen(function* () {
+    const client = yield* KernelClient.KernelClient;
+    yield* client["extension.watch"]().pipe(
+      Stream.scan(
+        () => new Map<string, ExtensionStatus>(),
+        (current, event) => {
+          if (event._tag === "Snapshot") {
+            return new Map(event.extensions.map((extension) => [extension.id, extension]));
+          }
+          const next = new Map(current);
+          if (event._tag === "Removed") next.delete(event.id);
+          else next.set(event.status.id, event.status);
+          return next;
+        },
+      ),
+      Stream.filter(predicate),
+      Stream.runHead,
+    );
+  });
+
+const startKernel = async (name: string) => {
+  NodeFS.mkdirSync(SCRATCH, { recursive: true });
+  const home = NodeFS.mkdtempSync(NodePath.join(SCRATCH, `import-${name}-`));
+  homes.push(home);
+  install(home, "scripted");
+  const kernel = NodeChildProcess.spawn(process.execPath, [MAIN, "serve", "--log-level", "debug"], {
+    env: { ...process.env, UNBLOCK_HOME: home },
+    stdio: ["ignore", "pipe", "inherit"],
+  });
+  children.push(kernel);
+  const lines = NodeReadline.createInterface({ input: kernel.stdout! });
+  await new Promise<void>((resolve, reject) => {
+    lines.on("line", (line) => {
+      if (line.includes("Kernel listening")) resolve();
+    });
+    kernel.once("exit", (code) => reject(new Error(`The kernel exited with code ${code}.`)));
+  });
+  const run = <A, E>(effect: Effect.Effect<A, E, KernelClient.KernelClient | Scope.Scope>) =>
+    Effect.runPromise(
+      effect.pipe(
+        Effect.provide(
+          KernelClient.layerLocalSocket.pipe(
+            Layer.provide(NodeSocket.layerNet({ path: socketPaths(home).socket })),
+          ),
+        ),
+        Effect.scoped,
+      ),
+      runOptions(),
+    );
+  await run(until((all) => BUILT_IN.every((id) => all.get(id)?.state === "active")));
+  return { home, run };
+};
+
+const buildSourceDb = (home: string, existingFolder: string) => {
+  const dbPath = NodePath.join(home, "source-t3.sqlite");
+  const db = new DatabaseSync(dbPath);
+  db.exec(`
+    CREATE TABLE projection_projects (
+      project_id TEXT PRIMARY KEY,
+      title TEXT NOT NULL,
+      workspace_root TEXT NOT NULL,
+      pinned_at TEXT,
+      created_at TEXT NOT NULL,
+      deleted_at TEXT
+    );
+    CREATE TABLE orchestration_v2_projection_threads (
+      thread_id TEXT PRIMARY KEY,
+      project_id TEXT NOT NULL,
+      title TEXT NOT NULL,
+      default_provider TEXT NOT NULL,
+      runtime_mode TEXT NOT NULL,
+      interaction_mode TEXT NOT NULL,
+      active_provider_thread_id TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      archived_at TEXT,
+      deleted_at TEXT,
+      payload_json TEXT NOT NULL
+    );
+    CREATE TABLE orchestration_v2_projection_turn_items (
+      turn_item_id TEXT PRIMARY KEY,
+      thread_id TEXT NOT NULL,
+      ordinal INTEGER NOT NULL,
+      type TEXT NOT NULL,
+      status TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      payload_json TEXT NOT NULL
+    );
+    CREATE TABLE scheduled_tasks (
+      task_id TEXT PRIMARY KEY,
+      title TEXT NOT NULL,
+      prompt TEXT NOT NULL,
+      enabled INTEGER NOT NULL,
+      schedule_json TEXT NOT NULL,
+      project_id TEXT NOT NULL,
+      workspace_strategy_json TEXT NOT NULL,
+      model_selection_json TEXT NOT NULL,
+      runtime_mode TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+  `);
+
+  db.prepare("INSERT INTO projection_projects VALUES (?, ?, ?, ?, ?, ?)").run(
+    "proj-1",
+    "Monodrive",
+    existingFolder,
+    "2026-12-01T10:00:00Z",
+    "2026-12-01T10:00:00Z",
+    null,
+  );
+  db.prepare("INSERT INTO projection_projects VALUES (?, ?, ?, ?, ?, ?)").run(
+    "proj-missing",
+    "Missing Repo",
+    NodePath.join(home, "does-not-exist"),
+    null,
+    "2026-12-02T10:00:00Z",
+    null,
+  );
+  db.prepare(
+    "INSERT INTO orchestration_v2_projection_threads VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+  ).run(
+    "thr-1",
+    "proj-1",
+    "Imported conversation",
+    "scripted",
+    "full-access",
+    "default",
+    "stale-session",
+    "2026-12-10T10:00:00Z",
+    "2026-12-10T11:00:00Z",
+    null,
+    null,
+    JSON.stringify({
+      pinnedAt: "2026-12-10T10:15:00Z",
+      modelSelection: scripted,
+    }),
+  );
+  db.prepare(
+    "INSERT INTO orchestration_v2_projection_threads VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+  ).run(
+    "thr-archived",
+    "proj-1",
+    "Archived thread",
+    "scripted",
+    "auto-accept-edits",
+    "default",
+    null,
+    "2026-12-09T10:00:00Z",
+    "2026-12-09T11:00:00Z",
+    "2026-12-09T12:00:00Z",
+    null,
+    JSON.stringify({ archivedAt: "2026-12-09T12:00:00Z", modelSelection: scripted }),
+  );
+  db.prepare("INSERT INTO orchestration_v2_projection_turn_items VALUES (?, ?, ?, ?, ?, ?, ?)").run(
+    "m1",
+    "thr-1",
+    1,
+    "user_message",
+    "completed",
+    "2026-12-10T10:01:00Z",
+    JSON.stringify({ text: "Remember our design constraint: read-only source." }),
+  );
+  db.prepare("INSERT INTO orchestration_v2_projection_turn_items VALUES (?, ?, ?, ?, ?, ?, ?)").run(
+    "m2",
+    "thr-1",
+    2,
+    "assistant_message",
+    "completed",
+    "2026-12-10T10:02:00Z",
+    JSON.stringify({ text: "Noted: source database stays untouched." }),
+  );
+  db.prepare("INSERT INTO scheduled_tasks VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").run(
+    "sched-1",
+    "Weekly triage",
+    "Check open issues.",
+    1,
+    JSON.stringify({ type: "interval", everyMs: 3_600_000 }),
+    "proj-1",
+    JSON.stringify({ type: "worktree" }),
+    JSON.stringify(scripted),
+    "full-access",
+    "2026-12-10T09:00:00Z",
+  );
+  db.close();
+  return dbPath;
+};
+
+afterAll(async () => {
+  await Promise.all(
+    children.splice(0).map((child) => {
+      if (child.exitCode !== null || child.signalCode !== null) return undefined;
+      const exited = new Promise((resolve) => child.once("exit", resolve));
+      child.kill();
+      return exited;
+    }),
+  );
+  for (const home of homes.splice(0)) NodeFS.rmSync(home, { recursive: true, force: true });
+});
+
+describe("importing from other apps", () => {
+  let kernel: Awaited<ReturnType<typeof startKernel>>;
+  let folder: string;
+  let dbPath: string;
+
+  beforeAll(async () => {
+    kernel = await startKernel("main");
+    folder = repository(kernel.home);
+    dbPath = buildSourceDb(kernel.home, folder);
+  }, 60_000);
+
+  it(
+    "previews and imports T3 Code projects, threads (archived as settled), and disabled schedules idempotently, continues imported threads, and survives reload",
+    SLOW,
+    async () => {
+      const hashBefore = sha256(dbPath);
+
+      interface RunResult {
+        readonly projects: {
+          readonly imported: number;
+          readonly existing: number;
+          readonly skipped: number;
+        };
+        readonly threads: {
+          readonly imported: number;
+          readonly existing: number;
+          readonly skipped: number;
+        };
+        readonly schedules: {
+          readonly imported: number;
+          readonly existing: number;
+          readonly skipped: number;
+        };
+        readonly threadIds: ReadonlyArray<string>;
+        readonly automationIds: ReadonlyArray<string>;
+        readonly warnings: ReadonlyArray<string>;
+      }
+
+      const result = await kernel.run(
+        Effect.gen(function* () {
+          const { sources } = yield* invoke<{ sources: ReadonlyArray<{ id: string }> }>(
+            "import.sources",
+            {},
+          );
+          const preview = yield* invoke<{
+            source: string;
+            preview: {
+              projects: ReadonlyArray<unknown>;
+              threads: ReadonlyArray<unknown>;
+              schedules: ReadonlyArray<unknown>;
+            };
+          }>("import.preview", { source: "t3code", from: dbPath });
+
+          // Caller at auto-accept-edits caps imported full-access threads/schedules!
+          const first = yield* invokeAs<RunResult>(
+            { who: "person", level: "auto-accept-edits" },
+            "import.run",
+            { source: "t3code", from: dbPath, fallbackModel: scripted },
+          );
+          const second = yield* invokeAs<RunResult>(
+            { who: "person", level: "auto-accept-edits" },
+            "import.run",
+            { source: "t3code", from: dbPath, fallbackModel: scripted },
+          );
+
+          const activeThreadId = first.threadIds[1]!;
+          const archivedThreadId = first.threadIds[0]!;
+
+          const activeDetail = yield* invoke<{
+            projection: {
+              thread: {
+                title: string;
+                runtimeMode: string;
+                pinnedAt: string | null;
+                settledOverride: string | null;
+              };
+              messages: ReadonlyArray<{ role: string; text: string }>;
+            };
+          }>("threads.get", { threadId: activeThreadId });
+          const archivedDetail = yield* invoke<{
+            projection: {
+              thread: { title: string; settledOverride: string | null; settledAt: string | null };
+            };
+          }>("threads.get", { threadId: archivedThreadId });
+
+          // Imported schedule stays off (enabled: false) and capped at auto-accept-edits.
+          const { automation } = yield* invoke<{
+            automation: { name: string; enabled: boolean; accessMode: string };
+          }>("automations.get", { automationId: first.automationIds[0] });
+
+          // Continuing an imported thread starts a fresh session seeded with the imported history!
+          yield* invoke("threads.send", {
+            threadId: activeThreadId,
+            text: "Continue from the imported history.",
+          });
+          const turn = yield* invoke<{ turn: number; text: string }>("scripted.next-turn", {
+            threadId: activeThreadId,
+          });
+          yield* invoke("scripted.complete", { turn: turn.turn });
+          yield* invoke("threads.wait", { threadId: activeThreadId, timeoutSeconds: 30 });
+
+          const unknownSource = yield* why(invoke("import.preview", { source: "nope" }));
+
+          return {
+            sources: sources.map((s) => s.id),
+            previewCounts: {
+              projects: preview.preview.projects.length,
+              threads: preview.preview.threads.length,
+              schedules: preview.preview.schedules.length,
+            },
+            first,
+            second,
+            activeThread: activeDetail.projection.thread,
+            activeMessages: activeDetail.projection.messages.map((m) => ({
+              role: m.role,
+              text: m.text,
+            })),
+            archivedThread: archivedDetail.projection.thread,
+            automation,
+            continuedTurnText: turn.text,
+            unknownSource,
+          };
+        }),
+      );
+
+      expect(sha256(dbPath)).toBe(hashBefore);
+      expect(result.sources).toContain("t3code");
+      expect(result.previewCounts).toEqual({ projects: 2, threads: 2, schedules: 1 });
+      expect(result.first.projects).toEqual({ imported: 1, existing: 0, skipped: 1 });
+      expect(result.first.threads).toEqual({ imported: 2, existing: 0, skipped: 0 });
+      expect(result.first.schedules).toEqual({ imported: 1, existing: 0, skipped: 0 });
+      expect(result.second.projects).toEqual({ imported: 0, existing: 1, skipped: 1 });
+      expect(result.second.threads).toEqual({ imported: 0, existing: 2, skipped: 0 });
+      expect(result.second.schedules).toEqual({ imported: 0, existing: 1, skipped: 0 });
+      expect(result.second.threadIds).toEqual(result.first.threadIds);
+      expect(result.second.automationIds).toEqual(result.first.automationIds);
+      expect(result.activeThread).toMatchObject({
+        title: "Imported conversation",
+        runtimeMode: "auto-accept-edits",
+      });
+      expect(result.activeThread.pinnedAt).not.toBeNull();
+      expect(result.archivedThread.settledAt).not.toBeNull();
+      expect(result.activeMessages).toEqual([
+        { role: "user", text: "Remember our design constraint: read-only source." },
+        { role: "assistant", text: "Noted: source database stays untouched." },
+      ]);
+      expect(result.automation).toMatchObject({
+        name: "Weekly triage",
+        enabled: false,
+        accessMode: "auto-accept-edits",
+      });
+      expect(result.continuedTurnText).toContain("Continue from the imported history.");
+      expect(result.unknownSource).toContain("No import source named nope".toLowerCase().slice(3));
+
+      // MCP access: preview allowed at read-only, run refused at read-only.
+      const mcpSources = (await overMcp(
+        kernel.home,
+        (req) => req("tools/call", { name: "import_sources", arguments: {} }),
+        "read-only",
+      )) as { content: ReadonlyArray<{ text: string }> };
+      expect(
+        JSON.parse(mcpSources.content[0]!.text).sources.map((s: { id: string }) => s.id),
+      ).toContain("t3code");
+      const mcpRefused = (await overMcp(
+        kernel.home,
+        (req) =>
+          req("tools/call", { name: "import_run", arguments: { source: "t3code", from: dbPath } }),
+        "read-only",
+      )) as { isError?: boolean } | undefined;
+      expect(mcpRefused?.isError).toBe(true);
+
+      // Disable via space override -> import.* disappears; restore -> comes back.
+      const override = NodePath.join(kernel.home, "spaces", "default", "extensions", "import");
+      NodeFS.mkdirSync(NodePath.join(override, "src"), { recursive: true });
+      NodeFS.writeFileSync(
+        NodePath.join(override, "src", "index.ts"),
+        'import { Extension } from "@unblock/sdk";\nimport * as Effect from "effect/Effect";\n\nexport default Extension.make({ activate: Effect.void });\n',
+      );
+      NodeFS.writeFileSync(
+        NodePath.join(override, "extension.json"),
+        JSON.stringify({ name: "Import, turned off", version: "0.1.0" }),
+      );
+      const offCommands = await kernel.run(
+        Effect.gen(function* () {
+          yield* until((all) => all.get("import")?.name === "Import, turned off");
+          const client = yield* KernelClient.KernelClient;
+          return (yield* client["command.list"]()).filter(({ id }) => id.startsWith("import."));
+        }),
+      );
+      expect(offCommands).toEqual([]);
+
+      NodeFS.rmSync(override, { recursive: true });
+      const backSources = await kernel.run(
+        Effect.gen(function* () {
+          yield* until((all) => all.get("import")?.name === "Import");
+          return yield* invoke<{ sources: ReadonlyArray<{ id: string }> }>("import.sources", {});
+        }),
+      );
+      expect(backSources.sources.map((s) => s.id)).toContain("t3code");
+    },
+  );
+});

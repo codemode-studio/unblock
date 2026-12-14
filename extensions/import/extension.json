@@ -1,0 +1,7 @@
+{
+  "name": "Import",
+  "version": "0.1.0",
+  "description": "Import projects, conversations and schedules from other coding tools without touching their files.",
+  "capabilities": ["commands"],
+  "offers": ["@unblock/extension-import/source"]
+}
