@@ -7,7 +7,7 @@ import * as NodeTLS from "node:tls";
 import * as NodeURL from "node:url";
 
 import { ExtensionId } from "@unblock/contracts/extension";
-import { CHANNEL_SUBPROTOCOL, MachineId, Reply } from "@unblock/contracts/machine";
+import { CHANNEL_SUBPROTOCOL, MachineId, Open, Reply } from "@unblock/contracts/machine";
 import { KernelRpcs, serialization } from "@unblock/contracts/rpc";
 import * as Kernel from "@unblock/kernel";
 import * as NodeSocket from "@effect/platform-node/NodeSocket";
@@ -28,6 +28,7 @@ import { certificate } from "../src/channel/certificate.ts";
 import * as Tls from "../src/channel/tls.ts";
 import * as FileSecretStore from "../src/file-secret-store.ts";
 import * as Identity from "../src/identity.ts";
+import * as NodeRemoteDialer from "../src/node-remote-dialer.ts";
 import * as NodeRemoteListener from "../src/node-remote-listener.ts";
 import * as Remote from "../src/remote.ts";
 import { dial } from "./channel-client.ts";
@@ -621,6 +622,43 @@ const connectEnds = (
   });
 
 describe("the client", () => {
+  it("reports a missing reply when the last address received the link code before the overall timeout", async () => {
+    const result = await Effect.runPromise(
+      listening(
+        ({ url, kernel, accepted }) =>
+          Effect.gen(function* () {
+            const earlier = yield* Effect.forEach(Array.from({ length: 7 }), () => silent("tcp"));
+            const dialer = yield* Kernel.RemoteDialer.RemoteDialer.pipe(
+              Effect.provide(NodeRemoteDialer.layer(keyAt("client.key"))),
+            );
+            const attempt = yield* dialer
+              .dial({
+                urls: [...earlier.map((server) => server.url), url],
+                pin: { _tag: "Key", id: Schema.decodeSync(MachineId)(kernel.id) },
+                open: {
+                  _tag: "Redeem",
+                  code: "ul1-aaaaaaaaaaaaaaaaaaaaaaaaaa-aaaaaaaaaaaaaaaa",
+                  name: "laptop",
+                },
+              })
+              .pipe(Effect.flip, Effect.forkChild);
+            for (const server of earlier) {
+              yield* Effect.promise(() => server.arrived);
+              yield* TestClock.adjust("3 seconds");
+            }
+            const { opening } = yield* Queue.take(accepted);
+            yield* TestClock.adjust("10 seconds");
+            return {
+              opening: Schema.decodeSync(Schema.fromJsonString(Open))(opening)._tag,
+              reason: (yield* Fiber.join(attempt)).reason,
+            };
+          }),
+        (connection) => connection.closed,
+      ).pipe(Effect.provide(TestClock.layer())),
+    );
+    expect(result).toEqual({ opening: "Redeem", reason: "no-answer" });
+  });
+
   it("gives up after ten seconds, as unreachable before the WebSocket opens and with its own line after", async () => {
     const result = await Effect.runPromise(
       Effect.gen(function* () {

@@ -469,6 +469,43 @@ describe("Devices", () => {
     expect(seventeenth).toMatchObject({ _tag: "Refused", reason: "busy" });
   });
 
+  it("leaves a link unpaired and its code usable when all 256 connections are taken", async () => {
+    const result = await run(
+      Effect.gen(function* () {
+        const devices = yield* Devices.Devices;
+        const full = yield* Scope.make();
+        for (let index = 0; index < 16; index++) {
+          const client = peer();
+          yield* paired(client);
+          for (let n = 0; n < 16; n++) {
+            yield* devices
+              .admit(client, { _tag: "Connect" }, () => Effect.void)
+              .pipe(Scope.provide(full));
+          }
+        }
+        const bot = peer();
+        const { code } = yield* (yield* machine).pair({
+          level: "read-only",
+          by: owner,
+          kind: "link",
+        });
+        const redeem = tried(bot, { _tag: "Redeem", code, name: "box" });
+        const refused = yield* redeem;
+        yield* Scope.close(full, Exit.void);
+        return {
+          refused,
+          beforeRetry: yield* tried(bot, { _tag: "Connect" }),
+          retry: yield* redeem,
+        };
+      }),
+    );
+    expect(result).toMatchObject({
+      refused: { _tag: "Refused", reason: "busy" },
+      beforeRetry: { _tag: "Refused", reason: "unpaired" },
+      retry: { accepted: "read-only" },
+    });
+  });
+
   it("keeps paired devices across a restart, and refuses everyone without writing when the file is unreadable", async () => {
     const laptop = peer();
     const files = new Map<string, string>();

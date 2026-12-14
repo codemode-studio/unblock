@@ -52,17 +52,37 @@ export const layer = (key: KeyPair) =>
   Layer.succeed(RemoteDialer.RemoteDialer, {
     dial: ({ urls, pin, open }) =>
       Effect.gen(function* () {
+        let openingAt: string | undefined;
         const found = yield* Remote.firstOf(
           urls,
           (url, reachWithin) =>
-            Remote.connect({ url, key, pin, open, reachWithin, answerLimit: ANSWER_LIMIT }),
+            Remote.connect({
+              url,
+              key,
+              pin,
+              open: () => {
+                openingAt = url;
+                return open;
+              },
+              reachWithin,
+              answerLimit: ANSWER_LIMIT,
+            }),
           (error) => error._tag === "CantReach",
         ).pipe(
+          Effect.mapError((error) => failed(urls, error)),
           Effect.timeoutOrElse({
             duration: ALL_ADDRESSES,
-            orElse: () => Effect.fail(new Remote.CantReach({ url: urls.join(", ") })),
+            orElse: () =>
+              Effect.fail(
+                openingAt === undefined
+                  ? failed(urls, new Remote.CantReach({ url: urls.join(", ") }))
+                  : new DialFailed({
+                      reason: "no-answer",
+                      urls,
+                      detail: `The machine at ${openingAt} took the connection but didn't answer before the deadline.`,
+                    }),
+              ),
           }),
-          Effect.mapError((error) => failed(urls, error)),
         );
         if (found._tag === "Unreached") {
           return yield* failed(

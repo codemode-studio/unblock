@@ -244,6 +244,7 @@ const make = Effect.gen(function* () {
   );
 
   const live = new Map<DeviceId, Set<Deferred.Deferred<void>>>();
+  const slots = new Map<DeviceId, number>();
   let connections = 0;
   const codes = new Set<Code>();
   const requests = new Map<RequestId, Request>();
@@ -332,6 +333,36 @@ const make = Effect.gen(function* () {
       });
     }).pipe(Effect.catch((error) => Effect.logWarning(error.message)));
 
+  const reserve = (id: DeviceId) =>
+    Effect.acquireRelease(
+      Effect.suspend(() => {
+        const count = slots.get(id) ?? 0;
+        if (count >= PER_DEVICE) {
+          return Effect.fail(
+            refused(
+              "busy",
+              "This device has too many connections to this machine. Close some and try again.",
+            ),
+          );
+        }
+        if (connections >= IN_ALL) {
+          return Effect.fail(
+            refused("busy", "This machine has too many connections. Try again later."),
+          );
+        }
+        slots.set(id, count + 1);
+        connections += 1;
+        return Effect.void;
+      }),
+      () =>
+        Effect.sync(() => {
+          const remaining = (slots.get(id) ?? 1) - 1;
+          if (remaining === 0) slots.delete(id);
+          else slots.set(id, remaining);
+          connections -= 1;
+        }),
+    );
+
   const register = (id: DeviceId, route: string) =>
     Effect.gen(function* () {
       const ended = yield* Deferred.make<void>();
@@ -340,22 +371,8 @@ const make = Effect.gen(function* () {
           const current = records.get(id);
           if (current === undefined) return Effect.fail(refused("unpaired"));
           const own = live.get(id) ?? new Set();
-          if (own.size >= PER_DEVICE) {
-            return Effect.fail(
-              refused(
-                "busy",
-                "This device has too many connections to this machine. Close some and try again.",
-              ),
-            );
-          }
-          if (connections >= IN_ALL) {
-            return Effect.fail(
-              refused("busy", "This machine has too many connections. Try again later."),
-            );
-          }
           own.add(ended);
           live.set(id, own);
-          connections += 1;
           return Effect.as(changed(current), current);
         }),
         () =>
@@ -363,7 +380,6 @@ const make = Effect.gen(function* () {
             const own = live.get(id);
             own?.delete(ended);
             if (own?.size === 0) live.delete(id);
-            connections -= 1;
             const current = records.get(id);
             return current === undefined ? Effect.void : changed(current);
           }),
@@ -503,9 +519,10 @@ const make = Effect.gen(function* () {
           return yield* Effect.fail(refused("expired"));
         }
       }
+      if (open._tag === "Request") yield* request(peer, open.name, waiting);
+      yield* reserve(peer.key);
       const replaced =
         open._tag === "Redeem" ? yield* redeem(peer, open.code, open.name) : undefined;
-      if (open._tag === "Request") yield* request(peer, open.name, waiting);
       const admitted = yield* register(peer.key, peer.route);
       return replaced === undefined ? admitted : { ...admitted, replaced };
     });
