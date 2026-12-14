@@ -7,6 +7,8 @@ import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
+import { ClaudeCodeSource } from "./claude-code.ts";
+import { CodexSource } from "./codex.ts";
 import * as Source from "./source.ts";
 import { T3CodeSource } from "./t3code.ts";
 
@@ -154,6 +156,8 @@ export default Extension.make({
     const scheduleStore = yield* Store.collection(ImportedSchedules);
 
     yield* ExtensionPoint.contribute(Source.point, T3CodeSource);
+    yield* ExtensionPoint.contribute(Source.point, ClaudeCodeSource);
+    yield* ExtensionPoint.contribute(Source.point, CodexSource);
 
     const sources = ExtensionPoint.contributions(Source.point).pipe(Effect.provideContext(context));
     const workspaces = Effect.map(

@@ -446,6 +446,100 @@ describe("importing from other apps", () => {
         }),
       );
       expect(backSources.sources.map((s) => s.id)).toContain("t3code");
+      expect(backSources.sources.map((s) => s.id)).toContain("claude-code");
+      expect(backSources.sources.map((s) => s.id)).toContain("codex");
+
+      // Import synthetic Claude Code and Codex JSONL histories idempotently.
+      const claudeDir = NodePath.join(kernel.home, "fake-claude-history", "projects", "repo");
+      NodeFS.mkdirSync(claudeDir, { recursive: true });
+      NodeFS.writeFileSync(
+        NodePath.join(claudeDir, "claude-s1.jsonl"),
+        [
+          JSON.stringify({
+            type: "user",
+            sessionId: "claude-s1",
+            cwd: folder,
+            timestamp: "2026-12-11T10:00:00Z",
+            message: { role: "user", content: "Review Claude session" },
+          }),
+          JSON.stringify({
+            type: "assistant",
+            sessionId: "claude-s1",
+            cwd: folder,
+            timestamp: "2026-12-11T10:01:00Z",
+            message: { role: "assistant", model: "claude-sonnet-4-6", content: "Looks good." },
+          }),
+        ].join("\n") + "\n",
+      );
+      const codexDir = NodePath.join(
+        kernel.home,
+        "fake-codex-history",
+        "sessions",
+        "2026",
+        "12",
+        "11",
+      );
+      NodeFS.mkdirSync(codexDir, { recursive: true });
+      NodeFS.writeFileSync(
+        NodePath.join(codexDir, "rollout-1.jsonl"),
+        [
+          JSON.stringify({
+            timestamp: "2026-12-11T11:00:00Z",
+            type: "session_meta",
+            payload: { id: "codex-s1", cwd: folder },
+          }),
+          JSON.stringify({
+            timestamp: "2026-12-11T11:01:00Z",
+            type: "response_item",
+            payload: {
+              type: "message",
+              role: "user",
+              content: [{ type: "input_text", text: "Review Codex rollout" }],
+            },
+          }),
+          JSON.stringify({
+            timestamp: "2026-12-11T11:02:00Z",
+            type: "response_item",
+            payload: {
+              type: "message",
+              role: "assistant",
+              content: [{ type: "output_text", text: "Verified rollout." }],
+            },
+          }),
+        ].join("\n") + "\n",
+      );
+
+      const agentImports = await kernel.run(
+        Effect.gen(function* () {
+          const c1 = yield* invoke<RunResult>("import.run", {
+            source: "claude-code",
+            from: NodePath.join(kernel.home, "fake-claude-history"),
+            fallbackModel: scripted,
+          });
+          const c2 = yield* invoke<RunResult>("import.run", {
+            source: "claude-code",
+            from: NodePath.join(kernel.home, "fake-claude-history"),
+            fallbackModel: scripted,
+          });
+          const x1 = yield* invoke<RunResult>("import.run", {
+            source: "codex",
+            from: NodePath.join(kernel.home, "fake-codex-history"),
+            fallbackModel: scripted,
+          });
+          const x2 = yield* invoke<RunResult>("import.run", {
+            source: "codex",
+            from: NodePath.join(kernel.home, "fake-codex-history"),
+            fallbackModel: scripted,
+          });
+          return { c1, c2, x1, x2 };
+        }),
+      );
+      expect(agentImports.c1.threads).toEqual({ imported: 1, existing: 0, skipped: 0 });
+      expect(agentImports.c2.threads).toEqual({ imported: 0, existing: 1, skipped: 0 });
+      expect(agentImports.c2.threadIds).toEqual(agentImports.c1.threadIds);
+      expect(agentImports.x1.threads).toEqual({ imported: 1, existing: 0, skipped: 0 });
+      expect(agentImports.x2.threads).toEqual({ imported: 0, existing: 1, skipped: 0 });
+      expect(agentImports.x2.threadIds).toEqual(agentImports.x1.threadIds);
     },
   );
 });
