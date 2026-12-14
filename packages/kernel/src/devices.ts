@@ -32,11 +32,12 @@ import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Base64Url from "effect/encoding/Base64Url";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
-import type * as Scope from "effect/Scope";
+import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
@@ -168,6 +169,7 @@ interface Code {
 interface Request {
   readonly request: PendingRequest;
   readonly decision: Deferred.Deferred<void, Refused>;
+  readonly reserve: Effect.Effect<void, Refused>;
 }
 
 /** Who granted a device, as the device record keeps it. */
@@ -333,30 +335,31 @@ const make = Effect.gen(function* () {
       });
     }).pipe(Effect.catch((error) => Effect.logWarning(error.message)));
 
+  const atCapacity = (id: DeviceId) => {
+    if ((slots.get(id) ?? 0) >= PER_DEVICE) {
+      return refused(
+        "busy",
+        "This device has too many connections to this machine. Close some and try again.",
+      );
+    }
+    if (connections >= IN_ALL) {
+      return refused("busy", "This machine has too many connections. Try again later.");
+    }
+    return undefined;
+  };
+
   const reserve = (id: DeviceId) =>
     Effect.acquireRelease(
       Effect.suspend(() => {
-        const count = slots.get(id) ?? 0;
-        if (count >= PER_DEVICE) {
-          return Effect.fail(
-            refused(
-              "busy",
-              "This device has too many connections to this machine. Close some and try again.",
-            ),
-          );
-        }
-        if (connections >= IN_ALL) {
-          return Effect.fail(
-            refused("busy", "This machine has too many connections. Try again later."),
-          );
-        }
-        slots.set(id, count + 1);
+        const busy = atCapacity(id);
+        if (busy) return Effect.fail(busy);
+        slots.set(id, (slots.get(id) ?? 0) + 1);
         connections += 1;
         return Effect.void;
       }),
       () =>
         Effect.sync(() => {
-          const remaining = (slots.get(id) ?? 1) - 1;
+          const remaining = slots.get(id)! - 1;
           if (remaining === 0) slots.delete(id);
           else slots.set(id, remaining);
           connections -= 1;
@@ -465,6 +468,8 @@ const make = Effect.gen(function* () {
     waiting: (reply: Waiting) => Effect.Effect<void>,
   ) =>
     Effect.gen(function* () {
+      const busy = atCapacity(peer.key);
+      if (busy) return yield* Effect.fail(busy);
       const now = yield* Clock.currentTimeMillis;
       for (const [id, entry] of requests) {
         if (entry.request.device === peer.key) {
@@ -492,7 +497,12 @@ const make = Effect.gen(function* () {
         address: peer.address,
       };
       const decision = yield* Deferred.make<void, Refused>();
-      requests.set(id, { request: pending, decision });
+      const scope = yield* Effect.scope;
+      requests.set(id, {
+        request: pending,
+        decision,
+        reserve: reserve(peer.key).pipe(Scope.provide(scope)),
+      });
       yield* publish({ _tag: "RequestAdded", request: pending });
       yield* Effect.gen(function* () {
         yield* Effect.forkScoped(
@@ -507,7 +517,7 @@ const make = Effect.gen(function* () {
       }).pipe(Effect.scoped, Effect.ensuring(endRequest(id, "withdrawn")));
     });
 
-  const admit: Devices["Service"]["admit"] = (peer, open, waiting) =>
+  const connect: Devices["Service"]["admit"] = (peer, open, waiting) =>
     Effect.gen(function* () {
       if (broken !== undefined) return yield* Effect.fail(refused("unavailable"));
       if (peer.key === `${machine}`) return yield* Effect.fail(refused("self"));
@@ -520,11 +530,20 @@ const make = Effect.gen(function* () {
         }
       }
       if (open._tag === "Request") yield* request(peer, open.name, waiting);
-      yield* reserve(peer.key);
+      else yield* reserve(peer.key);
       const replaced =
         open._tag === "Redeem" ? yield* redeem(peer, open.code, open.name) : undefined;
       const admitted = yield* register(peer.key, peer.route);
       return replaced === undefined ? admitted : { ...admitted, replaced };
+    });
+
+  const admit: Devices["Service"]["admit"] = (peer, open, waiting) =>
+    Effect.gen(function* () {
+      const scope = yield* Scope.fork(yield* Effect.scope);
+      return yield* connect(peer, open, waiting).pipe(
+        Scope.provide(scope),
+        Effect.onError((cause) => Scope.close(scope, Exit.failCause(cause))),
+      );
     });
 
   const remove = <E = never>(
@@ -651,6 +670,11 @@ const make = Effect.gen(function* () {
         yield* notLinked(records);
         const entry = take(id);
         if (entry === undefined) return yield* new RequestNotWaiting({ id });
+        const reserved = yield* Effect.result(entry.reserve);
+        if (Result.isFailure(reserved)) {
+          yield* settle(entry, "withdrawn", Effect.fail(reserved.failure));
+          return yield* new RequestNotWaiting({ id });
+        }
         const now = yield* Clock.currentTimeMillis;
         const device: Device = {
           id: entry.request.device,

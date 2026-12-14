@@ -647,7 +647,7 @@ describe("the client", () => {
               yield* TestClock.adjust("3 seconds");
             }
             const { opening } = yield* Queue.take(accepted);
-            yield* TestClock.adjust("10 seconds");
+            yield* TestClock.adjust("9 seconds");
             return {
               opening: Schema.decodeSync(Schema.fromJsonString(Open))(opening)._tag,
               reason: (yield* Fiber.join(attempt)).reason,

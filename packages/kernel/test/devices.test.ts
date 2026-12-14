@@ -455,18 +455,65 @@ describe("Devices", () => {
     });
   });
 
-  it("keeps each device to sixteen connections", async () => {
+  it("returns a failed redemption's slot before the connection scope closes", async () => {
     const laptop = peer();
-
-    const seventeenth = await run(
+    const result = await run(
       Effect.gen(function* () {
+        const devices = yield* Devices.Devices;
         yield* paired(laptop);
-        for (let index = 0; index < 16; index++) yield* held(laptop);
-        return yield* tried(laptop, { _tag: "Connect" });
+        for (let index = 0; index < 15; index++) yield* held(laptop);
+        const invalid = yield* Effect.flip(
+          devices.admit(
+            laptop,
+            { _tag: "Redeem", code: "invalid", name: "laptop" },
+            () => Effect.void,
+          ),
+        );
+        return { invalid, next: yield* tried(laptop, { _tag: "Connect" }) };
       }),
     );
+    expect(result).toMatchObject({
+      invalid: { reason: "code-invalid" },
+      next: { accepted: "auto" },
+    });
+  });
 
-    expect(seventeenth).toMatchObject({ _tag: "Refused", reason: "busy" });
+  it("keeps each device to sixteen connections without replacing its grant at capacity", async () => {
+    const laptop = peer();
+    const result = await run(
+      Effect.gen(function* () {
+        const service = yield* machine;
+        yield* paired(laptop);
+        const pending = yield* asking(laptop);
+        const first = yield* held(laptop);
+        for (let index = 1; index < 16; index++) yield* held(laptop);
+        const approval = yield* Effect.result(
+          service.approve(pending.request!, { level: "read-only", by: owner }),
+        );
+        const { code } = yield* service.pair({ level: "read-only", by: owner });
+        const redeem = tried(laptop, { _tag: "Redeem", code, name: "again" });
+        const busy = yield* tried(laptop, { _tag: "Connect" });
+        const refused = yield* redeem;
+        const previous = (yield* service.devices)[0]!.level;
+        yield* first.close;
+        return {
+          busy,
+          refused,
+          previous,
+          approval: approval._tag,
+          waiting: yield* Fiber.join(pending.fiber),
+          retry: yield* redeem,
+        };
+      }),
+    );
+    expect(result).toMatchObject({
+      busy: { reason: "busy" },
+      refused: { reason: "busy" },
+      previous: "auto",
+      approval: "Failure",
+      waiting: { reason: "busy" },
+      retry: { accepted: "read-only" },
+    });
   });
 
   it("leaves a link unpaired and its code usable when all 256 connections are taken", async () => {
