@@ -1,4 +1,5 @@
 import type { Caller } from "@unblock/contracts/caller";
+import * as AutomationsTrigger from "@unblock/extension-automations/trigger";
 import * as Workspaces from "@unblock/extension-threads/workspaces";
 import {
   Calls,
@@ -19,6 +20,7 @@ import * as EffectStream from "effect/Stream";
 import * as Engine from "./engine.ts";
 import { Item, Items, listed, ListedItem, SourceStatus } from "./model.ts";
 import * as Source from "./source.ts";
+import * as InboxTrigger from "./trigger.ts";
 
 const PollInterval = Setting.make("inbox.pollInterval", {
   title: "Read the inbox in the background every (seconds)",
@@ -242,6 +244,10 @@ export default Extension.make({
       started,
     });
     yield* engine.start;
+    yield* ExtensionPoint.contribute(
+      AutomationsTrigger.point,
+      InboxTrigger.make(engine.subscribeChanges),
+    );
 
     const workspaces = Effect.map(
       ExtensionPoint.contributions(Workspaces.point),

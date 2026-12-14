@@ -6,6 +6,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
+import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
@@ -47,6 +48,12 @@ export type Mark =
   | { readonly _tag: "snooze"; readonly until: string }
   | { readonly _tag: "done" }
   | { readonly _tag: "reopen" };
+
+export interface ItemChange {
+  readonly previous: Item | undefined;
+  readonly item: Item;
+  readonly projects: ReadonlyArray<string>;
+}
 
 export class Unread extends Schema.TaggedError<Unread>()("InboxUnread", {
   reason: Schema.String,
@@ -219,6 +226,7 @@ export const make = Effect.fnUntraced(function* (options: Options) {
   const serially = Semaphore.withPermits(writing, 1);
   const wake = yield* Queue.dropping<void>(1);
   const snoozes = yield* Queue.dropping<void>(1);
+  const changes = yield* Effect.acquireRelease(PubSub.unbounded<ItemChange>(), PubSub.shutdown);
   let followers = 0;
   let reading: Deferred.Deferred<ReadonlyArray<SourceStatus>, Unread> | undefined;
   let lastStarted: number | undefined;
@@ -291,6 +299,34 @@ export const make = Effect.fnUntraced(function* (options: Options) {
           }
         }
         yield* rememberProjects(source, read);
+        const projectsByRepo = new Map<string, ReadonlyArray<string>>();
+        for (const account of read.accounts) {
+          if ("error" in account) continue;
+          for (const repository of account.repositories) {
+            projectsByRepo.set(
+              repositoryKey(account.account, repository.repository),
+              repository.projects,
+            );
+          }
+        }
+        const emitted: Array<ItemChange> = [];
+        for (const item of next.values()) {
+          if (evicted.has(item.id) || item.goneAt !== null) continue;
+          const previous = before.get(item.id);
+          const changed =
+            previous === undefined ||
+            previous.goneAt !== null ||
+            at(item.updatedAt) > at(previous.updatedAt) ||
+            item.reason !== previous.reason ||
+            item.state !== previous.state;
+          if (!changed) continue;
+          const projects =
+            projectsByRepo.get(repositoryKey(item.account, item.repository)) ??
+            (item.project === null ? [] : [item.project]);
+          emitted.push({ previous, item, projects });
+        }
+        emitted.sort((a, b) => newestFirst(a.item, b.item));
+        for (const change of emitted) yield* PubSub.publish(changes, change);
         yield* Queue.offer(snoozes, undefined);
       }),
     );
@@ -595,7 +631,21 @@ export const make = Effect.fnUntraced(function* (options: Options) {
       ),
     );
 
-  return { start, list, unreadCount, read, refresh, forThread, mark, status, followed, items };
+  const subscribeChanges = PubSub.subscribe(changes);
+
+  return {
+    start,
+    list,
+    unreadCount,
+    read,
+    refresh,
+    forThread,
+    mark,
+    status,
+    followed,
+    items,
+    subscribeChanges,
+  };
 });
 
 export type Engine = Effect.Success<ReturnType<typeof make>>;

@@ -11,6 +11,7 @@
   },
   "dependencies": {
     "@unblock/contracts": "workspace:*",
+    "@unblock/extension-automations": "workspace:*",
     "@unblock/extension-threads": "workspace:*",
     "@unblock/sdk": "workspace:*",
     "effect": "catalog:"
