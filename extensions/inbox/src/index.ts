@@ -30,7 +30,7 @@ const PollInterval = Setting.make("inbox.pollInterval", {
 
 const MAX_IDS = 100;
 const YEAR_MS = 365 * 24 * 60 * 60 * 1_000;
-const human = ["palette", "cli"] as const;
+const everyone = ["palette", "cli", "agent"] as const;
 
 const Ids = Schema.Array(Schema.String.check(Schema.isMaxLength(1_024))).check(
   Schema.isMinLength(1),
@@ -46,7 +46,7 @@ const List = Command.make("inbox.list", {
   description:
     "Pull requests and issues on your code hosts that need you, newest change first, with when each source was last read and its error. Titles are written by other people.",
   access: "read",
-  expose: ["palette", "cli", "agent"],
+  expose: everyone,
   input: Schema.Struct({
     kind: Schema.optional(Source.Kind),
     reason: Schema.optional(Source.Reason),
@@ -70,7 +70,7 @@ const Refresh = Command.make("inbox.refresh", {
   description:
     "Reads every source now, unless a read began in the last ten seconds, and says where each stands.",
   access: "read",
-  expose: human,
+  expose: everyone,
   acceptsAutomations: true,
   input: Schema.Struct({}),
   output: Schema.Struct({ read: Schema.Boolean, sources: Schema.Array(SourceStatus) }),
@@ -80,7 +80,7 @@ const MarkSeen = Command.make("inbox.markSeen", {
   title: "Mark inbox items seen",
   description: "Until they change upstream.",
   access: "write",
-  expose: human,
+  expose: everyone,
   acceptsAutomations: true,
   input: Schema.Struct({ ids: Ids }),
   output: Marked,
@@ -90,7 +90,7 @@ const Snooze = Command.make("inbox.snooze", {
   title: "Snooze inbox items",
   description: "Hides them until a time within a year; they come back unseen.",
   access: "write",
-  expose: human,
+  expose: everyone,
   acceptsAutomations: true,
   input: Schema.Struct({
     ids: Ids,
@@ -103,7 +103,7 @@ const MarkDone = Command.make("inbox.markDone", {
   title: "Mark inbox items done",
   description: "Hides them until they change upstream.",
   access: "write",
-  expose: human,
+  expose: everyone,
   acceptsAutomations: true,
   input: Schema.Struct({ ids: Ids }),
   output: Marked,
@@ -113,7 +113,7 @@ const Reopen = Command.make("inbox.reopen", {
   title: "Bring inbox items back",
   description: "Undoes done and snoozed.",
   access: "write",
-  expose: human,
+  expose: everyone,
   acceptsAutomations: true,
   input: Schema.Struct({ ids: Ids }),
   output: Marked,
@@ -132,8 +132,17 @@ const refuse = (reason: string) => new Command.Failure({ reason });
 
 const storeFailure = (error: Store.StoreError) => refuse(error.message);
 
-const FOR_PEOPLE =
-  "Following the inbox is for people and automations, not a thread's agent: read it with inbox_list.";
+const ONLY_LISTS =
+  "A thread's agent cannot change or refresh the inbox. Use inbox_list to read this project's items.";
+const NOT_FOLLOWED =
+  "The inbox stream includes every project. Use inbox_list to read this thread's project.";
+const OTHER_PROJECT = "A thread's agent can list inbox items only for its own project.";
+
+const threadAgent = (caller: Caller) => caller.thread !== undefined && caller.origin === undefined;
+
+const actsAsPerson = (caller: Caller) =>
+  (caller.who ?? "person") === "person" ||
+  (caller.origin !== undefined && caller.level === "full-access");
 
 export default Extension.make({
   activate: Effect.gen(function* () {
@@ -184,10 +193,9 @@ export default Extension.make({
       ([offer]) => offer?.implementation,
     ).pipe(Effect.provideContext(context));
 
-    /** The project a thread's agent may read the inbox of; undefined for everyone else. */
     const projectOf = (caller: Caller) =>
       Effect.gen(function* () {
-        if (caller.thread === undefined) return undefined;
+        if (caller.thread === undefined || caller.origin !== undefined) return undefined;
         const offer = yield* workspaces;
         const found = offer === undefined ? undefined : yield* offer.thread(caller.thread);
         if (found === undefined) {
@@ -200,27 +208,34 @@ export default Extension.make({
       Effect.gen(function* () {
         const project = yield* projectOf(caller);
         if (project !== undefined && input.project !== undefined && input.project !== project) {
-          return yield* refuse("A thread's agent reads only its own project's inbox.");
+          return yield* refuse(OTHER_PROJECT);
         }
         return yield* engine
           .list({ ...input, project: project ?? input.project, limit: input.limit ?? 50 })
-          .pipe(Effect.mapError(storeFailure));
+          .pipe(
+            Effect.map((result) => (project === undefined ? result : { ...result, sources: [] })),
+            Effect.mapError(storeFailure),
+          );
       }),
     );
 
     yield* Command.handle(Refresh, (_input, caller) =>
-      engine
-        .refresh((caller.who ?? "person") === "person")
-        .pipe(Effect.mapError((error) => refuse(error.message))),
+      threadAgent(caller)
+        ? Effect.fail(refuse(ONLY_LISTS))
+        : engine
+            .refresh(actsAsPerson(caller))
+            .pipe(Effect.mapError((error) => refuse(error.message))),
     );
 
-    const marking = (ids: ReadonlyArray<string>, mark: Engine.Mark) =>
-      engine.mark(ids, mark).pipe(Effect.mapError(storeFailure));
+    const marking = (caller: Caller, ids: ReadonlyArray<string>, mark: Engine.Mark) =>
+      threadAgent(caller)
+        ? Effect.fail(refuse(ONLY_LISTS))
+        : engine.mark(ids, mark).pipe(Effect.mapError(storeFailure));
 
-    yield* Command.handle(MarkSeen, ({ ids }) => marking(ids, { _tag: "seen" }));
-    yield* Command.handle(MarkDone, ({ ids }) => marking(ids, { _tag: "done" }));
-    yield* Command.handle(Reopen, ({ ids }) => marking(ids, { _tag: "reopen" }));
-    yield* Command.handle(Snooze, ({ ids, until }) =>
+    yield* Command.handle(MarkSeen, ({ ids }, caller) => marking(caller, ids, { _tag: "seen" }));
+    yield* Command.handle(MarkDone, ({ ids }, caller) => marking(caller, ids, { _tag: "done" }));
+    yield* Command.handle(Reopen, ({ ids }, caller) => marking(caller, ids, { _tag: "reopen" }));
+    yield* Command.handle(Snooze, ({ ids, until }, caller) =>
       Effect.gen(function* () {
         const time = Date.parse(until);
         const now = yield* Clock.currentTimeMillis;
@@ -229,13 +244,16 @@ export default Extension.make({
             "until must be an ISO time in the next year, such as 2026-12-14T09:00:00Z.",
           );
         }
-        return yield* marking(ids, { _tag: "snooze", until: new Date(time).toISOString() });
+        return yield* marking(caller, ids, {
+          _tag: "snooze",
+          until: new Date(time).toISOString(),
+        });
       }),
     );
 
     yield* Stream.handle(All, (_input, { after, caller }) =>
-      caller.thread !== undefined
-        ? EffectStream.fail(refuse(FOR_PEOPLE))
+      threadAgent(caller)
+        ? EffectStream.fail(refuse(NOT_FOLLOWED))
         : engine.followed(
             EffectStream.unwrap(
               Effect.map(Store.collection(Items), (stored) =>

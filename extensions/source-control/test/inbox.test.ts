@@ -1,5 +1,5 @@
 import type * as InboxSource from "@unblock/extension-inbox/source";
-import { SourceControlProviderKind } from "@unblock/orchestration-contracts";
+import { IssueTrackerKind, SourceControlProviderKind } from "@unblock/orchestration-contracts";
 import { IssueTrackerError } from "@unblock/source-control-core/server/IssueTracker";
 import { PullRequestProviderError } from "@unblock/source-control-core/server/PullRequestProvider";
 import * as Effect from "effect/Effect";
@@ -45,7 +45,7 @@ const host = (hidden: Set<string>) => {
         refuses(input.scopes)
           ? Effect.fail(
               new IssueTrackerError({
-                tracker: "github",
+                tracker: IssueTrackerKind.make("github"),
                 operation: "listIssuesAcross",
                 reason: "failed",
                 detail: REFUSED,

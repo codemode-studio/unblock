@@ -1,3 +1,5 @@
+import { gen, property } from "@anomaly/tear/pbt";
+import { createVitestPropTest } from "@anomaly/tear/pbt/vitest";
 import { ExtensionId } from "@unblock/contracts/extension";
 import { Store } from "@unblock/sdk";
 import * as Clock from "effect/Clock";
@@ -108,6 +110,18 @@ const fakeSource = (id: string, account = "github.com/donnes") => {
   };
 };
 
+const hostAccount = (host: string): Source.AccountRead => ({
+  account: host + "/donnes",
+  repositories: [
+    {
+      repository: "donnes/unblock",
+      projects: [host],
+      items: [found(1, "2026-01-01T00:00:00Z", { project: host })],
+      reachedBack: null,
+    },
+  ],
+});
+
 const setup = (options: {
   readonly sources: ReadonlyArray<Engine.Contribution>;
   readonly background?: number;
@@ -151,6 +165,128 @@ const run = <A, E>(effect: Effect.Effect<A, E, Scope.Scope>) =>
 const advance = (millis: number) => TestClock.adjust(millis);
 
 describe("inbox engine", () => {
+  const steps = gen.array(
+    gen.constantFrom(
+      "list",
+      "omit",
+      "partial",
+      "truncated",
+      "failed",
+      "timeout",
+      "leave",
+      "seen",
+      "done",
+      "advance",
+      "overflow",
+    ),
+    { minLength: 1, maxLength: 9 },
+  );
+
+  createVitestPropTest(it)(
+    "protects marks across mixed reads, caller cancellation and clock changes",
+    { maxRuns: 60 },
+    property(steps, (actions) =>
+      run(
+        Effect.gen(function* () {
+          const account = "github.com/donnes";
+          const source = fakeSource("source-control", account);
+          const { engine, all } = yield* setup({ sources: [source.contribution], background: 0 });
+          const now = Effect.map(Clock.currentTimeMillis, (time) => new Date(time).toISOString());
+          source.lists([found(1, yield* now)]);
+          yield* engine.read(false);
+          const id = (yield* all)[0]!.id;
+          yield* engine.mark([id], { _tag: "seen" });
+          yield* engine.mark([id], { _tag: "done" });
+
+          for (const action of actions) {
+            if (action === "advance") {
+              yield* advance(MINUTE);
+              continue;
+            }
+            if (action === "seen" || action === "done") {
+              yield* engine.mark([id], { _tag: action });
+              continue;
+            }
+            const held = yield* all;
+            const previous = held.find((item) => item.id === id);
+            const time = yield* now;
+            if (action === "timeout" || action === "leave") {
+              source.answers(Effect.never);
+              const caller = yield* Effect.forkScoped(engine.read(false));
+              yield* advance(0);
+              if (action === "leave") yield* Fiber.interrupt(caller);
+              yield* advance(Engine.SOURCE_TIMEOUT_MS);
+              if (action === "timeout") yield* Fiber.join(caller);
+              expect(yield* all).toEqual(held);
+              source.lists([found(1, yield* now)]);
+              const count = source.reads.length;
+              const later = yield* Effect.forkScoped(engine.read(false));
+              yield* advance(0);
+              expect(source.reads).toHaveLength(count + 1);
+              yield* Fiber.join(later);
+              continue;
+            }
+
+            if (action === "failed") {
+              source.answers(
+                Effect.succeed({ accounts: [{ account, error: "Unavailable" }], unplaced: [] }),
+              );
+            } else if (action === "partial") {
+              source.answers(
+                Effect.succeed({
+                  accounts: [goodRead(account, [], ["donnes/fsearch"])],
+                  unplaced: [{ name: "unblock", error: "No repository" }],
+                }),
+              );
+            } else if (action === "truncated") {
+              source.answers(
+                Effect.succeed({
+                  accounts: [
+                    {
+                      account,
+                      repositories: [
+                        {
+                          repository: "donnes/unblock",
+                          projects: [],
+                          items: [],
+                          reachedBack: time,
+                        },
+                      ],
+                    },
+                  ],
+                  unplaced: [],
+                }),
+              );
+            } else {
+              const count = action === "omit" ? 0 : action === "overflow" ? MAX_ITEMS + 1 : 1;
+              source.lists(Array.from({ length: count }, (_, i) => found(i + 1, time)));
+            }
+
+            yield* engine.read(false);
+            const first = yield* all;
+            expect(first.length).toBeLessThanOrEqual(MAX_ITEMS);
+            const item = first.find((each) => each.id === id);
+            if (action === "omit") {
+              expect((yield* engine.list({ limit: MAX_ITEMS })).items).toHaveLength(0);
+            } else if (action === "overflow") {
+              expect(first).toHaveLength(MAX_ITEMS);
+            } else if (action === "list") {
+              const done = previous?.doneAt ?? null;
+              const seen = previous?.seenAt ?? null;
+              const reopened = done !== null && time > done;
+              expect(item?.doneAt).toBe(reopened ? null : done);
+              expect(item?.seenAt).toBe(reopened || (seen !== null && time > seen) ? null : seen);
+            } else {
+              expect(item).toEqual(previous);
+            }
+            yield* engine.read(false);
+            expect(yield* all).toEqual(first);
+          }
+        }),
+      ),
+    ),
+  );
+
   it("reads a minute after start, then every five minutes, every two while followed, and five again once nobody follows", () =>
     run(
       Effect.gen(function* () {
@@ -537,6 +673,28 @@ describe("inbox engine", () => {
         yield* advance(MINUTE);
         yield* engine.refresh(true);
         expect((yield* all).map((item) => item.number).toSorted()).toEqual([1, 2]);
+      }),
+    ));
+
+  it("keeps same-named repositories on different hosts apart when listing a project", () =>
+    run(
+      Effect.gen(function* () {
+        const source = fakeSource("source-control");
+        source.answers(
+          Effect.succeed({
+            accounts: [hostAccount("github.com"), hostAccount("git.example")],
+            unplaced: [],
+          }),
+        );
+        const { engine } = yield* setup({ sources: [source.contribution], background: 0 });
+        yield* engine.read(false);
+        const { items } = yield* engine.list({ project: "git.example", limit: 10 });
+        expect(items.map((item) => item.account)).toEqual(["git.example/donnes"]);
+        yield* engine.mark([items[0]!.id], { _tag: "done" });
+        source.answers(Effect.succeed({ accounts: [hostAccount("github.com")], unplaced: [] }));
+        yield* engine.read(false);
+        const removed = yield* engine.list({ project: "git.example", done: true, limit: 10 });
+        expect(removed.items).toHaveLength(0);
       }),
     ));
 

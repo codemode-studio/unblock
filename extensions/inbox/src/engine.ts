@@ -15,26 +15,18 @@ import * as Stream from "effect/Stream";
 import { type Item, Items, listed, MAX_ITEMS, type SourceStatus, Sources } from "./model.ts";
 import type * as Source from "./source.ts";
 
-/** How often the inbox is read while someone follows it. */
 export const FOLLOWED_MS = 2 * 60 * 1_000;
-/** How long after the kernel starts the first read in the background waits. */
 export const FIRST_BACKGROUND_MS = 60 * 1_000;
-/** How long one source's read may take before it counts as failed. */
 export const SOURCE_TIMEOUT_MS = 60 * 1_000;
-/** A refresh within this long of the last read's start reads nothing. */
 export const REFRESH_SPACING_MS = 10 * 1_000;
 
 export type Contribution = ExtensionPoint.Contribution<Source.Descriptor, Source.Implementation>;
 
 export interface Options {
   readonly sources: Effect.Effect<ReadonlyArray<Contribution>>;
-  /** The projects to read; a failure leaves every item as it is. */
   readonly projects: Effect.Effect<ReadonlyArray<Source.Project>, string>;
-  /** Seconds between reads in the background; 0 reads only while followed or asked. */
   readonly background: Effect.Effect<number>;
-  /** Fires when the background setting changes. */
   readonly backgroundChanges: Stream.Stream<unknown>;
-  /** Succeeds once the kernel has loaded its extensions. */
   readonly started: Effect.Effect<void>;
 }
 
@@ -70,10 +62,6 @@ const at = (time: string | null) => (time === null ? Number.NaN : Date.parse(tim
 export const idOf = (source: string, account: string, found: Source.Found) =>
   `${source}:${account}:${found.kind === "pull_request" ? "pr" : "issue"}:${found.repository}#${found.number}`;
 
-/**
- * An item as its source lists it now, keeping what the user marked: done and
- * seen are undone when it changed upstream after they were marked.
- */
 export const merged = (
   previous: Item | undefined,
   source: string,
@@ -104,14 +92,13 @@ export const merged = (
   };
 };
 
-/** Whether an item is in the listing a filter asks for. */
-const shown = (item: Item, filter: Filter) =>
+const shown = (item: Item, filter: Filter, projectsOf: (item: Item) => ReadonlyArray<string>) =>
   (filter.kind === undefined || item.kind === filter.kind) &&
   (filter.reason === undefined || item.reason === filter.reason) &&
   (filter.state === undefined || item.state === filter.state) &&
   (filter.repository === undefined ||
     item.repository.toLowerCase() === filter.repository.toLowerCase()) &&
-  (filter.project === undefined || item.project === filter.project) &&
+  (filter.project === undefined || projectsOf(item).includes(filter.project)) &&
   (filter.done === true || item.doneAt === null) &&
   (filter.snoozed === true || item.snoozedUntil === null);
 
@@ -120,7 +107,7 @@ const newestFirst = (a: Item, b: Item) =>
 
 const cursorOf = (item: Item) => `${item.updatedAt}|${item.id}`;
 
-const after = (cursor: string | undefined) => {
+const afterCursor = (cursor: string | undefined) => {
   if (cursor === undefined) return () => true;
   const split = cursor.indexOf("|");
   const updatedAt = cursor.slice(0, split);
@@ -129,7 +116,6 @@ const after = (cursor: string | undefined) => {
     item.updatedAt < updatedAt || (item.updatedAt === updatedAt && item.id > id);
 };
 
-/** An item with the user's mark applied at `now`. */
 const marked = (item: Item, mark: Mark, now: string): Item => {
   switch (mark._tag) {
     case "seen":
@@ -170,6 +156,9 @@ const closedOut = (item: Item, now: string): Item | undefined =>
 
 const repositoryKey = (account: string, repository: string) =>
   `${account}\n${repository.toLowerCase()}`;
+
+const projectsKey = (source: string, account: string, repository: string) =>
+  `${source}\n${repositoryKey(account, repository)}`;
 
 export const afterRead = (
   held: ReadonlyArray<Item>,
@@ -216,6 +205,10 @@ export const make = Effect.fnUntraced(function* (options: Options) {
   const items = yield* Store.collection(Items);
   const statuses = yield* Store.collection(Sources);
   const lastRead = yield* Store.value("lastRead", Schema.Number);
+  const repositoryProjects = yield* Store.value(
+    "repositoryProjects",
+    Schema.Record(Schema.String, Schema.Array(Schema.String)),
+  );
   const writing = yield* Semaphore.make(1);
   const serially = Semaphore.withPermits(writing, 1);
   const wake = yield* Queue.dropping<void>(1);
@@ -253,7 +246,10 @@ export const make = Effect.fnUntraced(function* (options: Options) {
         }
         const known = yield* statuses.query();
         const reported = new Set<string>();
-        const report = (name: string, change: Pick<SourceStatus, "error" | "unread"> & { readonly readAt?: string }) => {
+        const report = (
+          name: string,
+          change: Pick<SourceStatus, "error" | "unread"> & { readonly readAt?: string },
+        ) => {
           const id = `${source}:${name}`;
           reported.add(id);
           const previous = known.find((each) => each.id === id);
@@ -288,9 +284,34 @@ export const make = Effect.fnUntraced(function* (options: Options) {
             yield* statuses.delete(status.id);
           }
         }
+        yield* rememberProjects(source, read);
         yield* Queue.offer(snoozes, undefined);
       }),
     );
+
+  const knownProjects = repositoryProjects.get.pipe(
+    Effect.map(Option.getOrElse((): Readonly<Record<string, ReadonlyArray<string>>> => ({}))),
+    Effect.orElseSucceed((): Readonly<Record<string, ReadonlyArray<string>>> => ({})),
+  );
+
+  const rememberProjects = (source: string, read: Source.Read) =>
+    Effect.gen(function* () {
+      const known = yield* knownProjects;
+      const next: Record<string, ReadonlyArray<string>> = {};
+      for (const [key, projects] of Object.entries(known)) {
+        if (!key.startsWith(`${source}\n`)) next[key] = projects;
+      }
+      for (const account of read.accounts) {
+        if ("error" in account) continue;
+        for (const repository of account.repositories) {
+          const key = projectsKey(source, account.account, repository.repository);
+          next[key] = repository.projects;
+        }
+      }
+      if (JSON.stringify(next) !== JSON.stringify(known)) {
+        yield* repositoryProjects.set(next).pipe(Effect.ignore);
+      }
+    });
 
   const failSource = (source: string, reason: string) =>
     serially(
@@ -350,9 +371,12 @@ export const make = Effect.fnUntraced(function* (options: Options) {
         discard: true,
       });
       return yield* status.pipe(Effect.orElseSucceed(() => []));
-    }).pipe(Effect.mapError((reason) => new Unread({ reason: `The inbox was not read: ${reason}` })));
+    }).pipe(
+      Effect.mapError((reason) => new Unread({ reason: `The inbox was not read: ${reason}` })),
+    );
 
-  const settle = (done: Deferred.Deferred<ReadonlyArray<SourceStatus>, Unread>) =>
+  const settle =
+    (done: Deferred.Deferred<ReadonlyArray<SourceStatus>, Unread>) =>
     (exit: Exit.Exit<ReadonlyArray<SourceStatus>, Unread>) =>
       Effect.suspend(() => {
         if (reading === done) reading = undefined;
@@ -375,14 +399,17 @@ export const make = Effect.fnUntraced(function* (options: Options) {
           lastStarted = now;
           yield* lastRead.set(now).pipe(Effect.ignore);
           return yield* readEverySource(fresh);
-        }).pipe(Effect.onExit(settle(done)), Effect.forkIn(scope, { startImmediately: true }), Effect.as(done));
+        }).pipe(
+          Effect.onExit(settle(done)),
+          Effect.forkIn(scope, { startImmediately: true }),
+          Effect.as(done),
+        );
       }),
     );
 
   const read = (fresh: boolean): Effect.Effect<ReadonlyArray<SourceStatus>, Unread> =>
     Effect.flatMap(readInScope(fresh), Deferred.await);
 
-  /** Reads now unless a read began within `REFRESH_SPACING_MS`, and returns where each source stands. */
   const refresh = (fresh: boolean) =>
     Effect.gen(function* () {
       const now = yield* Clock.currentTimeMillis;
@@ -398,10 +425,13 @@ export const make = Effect.fnUntraced(function* (options: Options) {
 
   const list = (filter: Filter) =>
     Effect.gen(function* () {
+      const projects = filter.project === undefined ? undefined : yield* knownProjects;
+      const projectsOf = (item: Item) =>
+        projects?.[projectsKey(item.source, item.account, item.repository)] ?? [];
       const matching = (yield* items.query())
-        .filter((item) => shown(item, filter))
+        .filter((item) => shown(item, filter, projectsOf))
         .toSorted(newestFirst)
-        .filter(after(filter.cursor));
+        .filter(afterCursor(filter.cursor));
       const page = matching.slice(0, filter.limit);
       return {
         items: page.map(listed),
@@ -431,7 +461,6 @@ export const make = Effect.fnUntraced(function* (options: Options) {
       }),
     );
 
-  /** Ends every snooze that is due: the item comes back unseen, or goes when its source dropped it. */
   const endSnoozes = serially(
     Effect.gen(function* () {
       const now = yield* Clock.currentTimeMillis;
@@ -495,7 +524,6 @@ export const make = Effect.fnUntraced(function* (options: Options) {
 
   const nudge = Queue.offer(wake, undefined);
 
-  /** Starts the background reads and the snooze timer in the caller's scope. */
   const start = Effect.gen(function* () {
     yield* Effect.forkScoped(snoozeTimer);
     yield* Effect.forkScoped(poller);
@@ -505,7 +533,6 @@ export const make = Effect.fnUntraced(function* (options: Options) {
     );
   });
 
-  /** `stream`, counting its subscriber as someone following the inbox while it runs. */
   const followed = <A, E, R>(stream: Stream.Stream<A, E, R>) =>
     Stream.unwrap(
       Effect.sync(() => {

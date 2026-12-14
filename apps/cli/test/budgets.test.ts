@@ -59,13 +59,13 @@ const CEILINGS = {
   "threads.history page": { bytes: 145_200 },
   "big tool output in the lists": { bytes: 0 },
   "big tool output on the thread": { items: 24, bytes: 31_150 },
-  "agent's MCP tools": { bytes: 75_100, tools: 128 },
+  "agent's MCP tools": { bytes: 76_500, tools: 133 },
   "agent's short MCP tools": { bytes: 9_400, tools: 8 },
   "agent's listing of the user's MCP tools": { bytes: 24_500 },
   "agent's tool search page": { bytes: 8_060, tools: 8 },
   "kernel.hello": { bytes: 184 },
-  "command.list": { bytes: 56_400 },
-  "command.list with input schemas": { bytes: 117_800 },
+  "command.list": { bytes: 56_500 },
+  "command.list with input schemas": { bytes: 118_400 },
   "threads.search of a common word": { bytes: 8_750 },
   "threads.queue of long messages": { bytes: 45_000 },
   "threads.queue of one long message": { bytes: 16_500 },
@@ -711,39 +711,35 @@ describe("what the kernel sends stays within its budget", () => {
     expect(result).toEqual([]);
   });
 
-  it(
-    "sends a bounded inbox snapshot at the cap, and one item for one change",
-    SLOW,
-    async () => {
-      const result = await run(
-        Effect.gen(function* () {
-          const client = yield* KernelClient.KernelClient;
-          yield* invokeRaw("inbox-fixture.set", { count: INBOX_CAP });
-          yield* invokeRaw("inbox.refresh", {});
-          const received = yield* Queue.unbounded<StreamItem>();
-          yield* client["stream.subscribe"]({ id: "inbox.all", input: {} }).pipe(
-            Stream.runForEach((item) => Queue.offer(received, item)),
-            Effect.forkScoped,
-          );
-          const snapshot = yield* Queue.take(received);
-          const { items } = (yield* invokeRaw("inbox.list", { limit: 1 })) as {
-            items: ReadonlyArray<{ id: string }>;
-          };
-          yield* invokeRaw("inbox.markSeen", { ids: [items[0]!.id] });
-          const change = yield* Queue.take(received);
-          return {
-            documents: (snapshot.item as { documents: ReadonlyArray<unknown> }).documents.length,
-            violations: [
-              ...violations("inbox.all snapshot at the cap", { bytes: bytesOf(snapshot) }),
-              ...violations("inbox.all one change", { bytes: bytesOf(change) }),
-            ],
-          };
-        }),
-      );
-      expect(result.documents).toBe(INBOX_CAP);
-      expect(result.violations).toEqual([]);
-    },
-  );
+  it("sends a bounded inbox snapshot at the cap, and one item for one change", SLOW, async () => {
+    const result = await run(
+      Effect.gen(function* () {
+        const client = yield* KernelClient.KernelClient;
+        yield* invokeRaw("inbox-fixture.set", { count: INBOX_CAP });
+        yield* invokeRaw("inbox.refresh", {});
+        const received = yield* Queue.unbounded<StreamItem>();
+        yield* client["stream.subscribe"]({ id: "inbox.all", input: {} }).pipe(
+          Stream.runForEach((item) => Queue.offer(received, item)),
+          Effect.forkScoped,
+        );
+        const snapshot = yield* Queue.take(received);
+        const { items } = (yield* invokeRaw("inbox.list", { limit: 1 })) as {
+          items: ReadonlyArray<{ id: string }>;
+        };
+        yield* invokeRaw("inbox.markSeen", { ids: [items[0]!.id] });
+        const change = yield* Queue.take(received);
+        return {
+          documents: (snapshot.item as { documents: ReadonlyArray<unknown> }).documents.length,
+          violations: [
+            ...violations("inbox.all snapshot at the cap", { bytes: bytesOf(snapshot) }),
+            ...violations("inbox.all one change", { bytes: bytesOf(change) }),
+          ],
+        };
+      }),
+    );
+    expect(result.documents).toBe(INBOX_CAP);
+    expect(result.violations).toEqual([]);
+  });
 
   it(
     "gives a thread's agent a tool list of bounded size, however many tools the user's MCP servers have",

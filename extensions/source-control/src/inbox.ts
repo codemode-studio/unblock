@@ -234,7 +234,8 @@ const searchesOf = (connection: Searches, group: Group, slice: ReadonlyArray<Pla
 const requestsFor = (connection: Searches, repositories: ReadonlyArray<Placed>) => {
   const slices = slicesOf(repositories).length;
   const pullRequestSearches =
-    2 * (connection.pullRequests.listChangeRequestsAcross === undefined ? repositories.length : slices);
+    2 *
+    (connection.pullRequests.listChangeRequestsAcross === undefined ? repositories.length : slices);
   const issueSearches =
     connection.issues === undefined
       ? 0
@@ -401,9 +402,7 @@ const siftedRead = (
     return [...readable, ...unreadAll(sifted.unread, notReadNow(account))];
   });
 
-export const make = <P, A extends Account>(
-  options: Options<P, A>,
-): InboxSource.Implementation => {
+export const make = <P, A extends Account>(options: Options<P, A>): InboxSource.Implementation => {
   const groupsOf = Effect.fnUntraced(function* (projects: ReadonlyArray<InboxSource.Project>) {
     const groups = new Map<string, Group<P, A>>();
     const placed = new Map<string, Placed>();
@@ -429,9 +428,7 @@ export const make = <P, A extends Account>(
         unplaced.push({ name: host, error: provider.failure.reason });
         continue;
       }
-      const chosen = yield* options
-        .accountFor(provider.success, host, key)
-        .pipe(Effect.result);
+      const chosen = yield* options.accountFor(provider.success, host, key).pipe(Effect.result);
       if (chosen._tag === "Failure") {
         unplaced.push({ name: host, error: chosen.failure.reason });
         continue;
@@ -464,7 +461,9 @@ export const make = <P, A extends Account>(
       const listed = new Set(fingerprint.split("\n"));
       const repositories = new Map(
         [...(known?.repositories ?? new Map<string, Refusal>())].flatMap(([key, refusal]) =>
-          listed.has(key) ? [[key, { ...refusal, checkedAt: Number.NEGATIVE_INFINITY }] as const] : [],
+          listed.has(key)
+            ? [[key, { ...refusal, checkedAt: Number.NEGATIVE_INFINITY }] as const]
+            : [],
         ),
       );
       const next = { fingerprint, repositories };
@@ -474,10 +473,12 @@ export const make = <P, A extends Account>(
     return known.repositories;
   };
 
-  const readGroup = (group: Group<P, A>, fresh: boolean): Effect.Effect<InboxSource.AccountRead> => {
+  const readGroup = (
+    group: Group<P, A>,
+    fresh: boolean,
+  ): Effect.Effect<InboxSource.AccountRead> => {
     const account = `${group.host}/${group.account.login}`;
-    const spend = (count: number) =>
-      PullRequestReads.take(options.accounts, account, count, fresh);
+    const spend = (count: number) => PullRequestReads.take(options.accounts, account, count, fresh);
     return Effect.gen(function* () {
       const token = yield* group.account.token.pipe(Effect.result);
       if (token._tag === "Failure") return { account, error: token.failure.reason };
@@ -503,9 +504,7 @@ export const make = <P, A extends Account>(
         if (answer.ok) refusals.delete(key);
         else refusals.set(key, { ...refusal, reason: whyRefused(answer.error), checkedAt: now });
       }
-      const candidates = group.repositories.filter(
-        (each) => !refusals.has(lower(each.repository)),
-      );
+      const candidates = group.repositories.filter((each) => !refusals.has(lower(each.repository)));
       const refused = yield* spend(slicesOf(candidates).length);
       if (refused !== undefined) return { account, error: refused };
       const outcome = yield* Effect.forEach(

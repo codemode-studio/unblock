@@ -51,6 +51,7 @@ interface InboxItem {
 }
 
 interface Listed {
+  readonly next: string | null;
   readonly items: ReadonlyArray<InboxItem>;
   readonly sources: ReadonlyArray<{
     readonly account: string;
@@ -235,12 +236,18 @@ const SEARCHES = [
   "PullRequestSearchWithStacks",
 ];
 
+const onlyLists = (id: string) =>
+  `${id} failed: A thread's agent cannot change or refresh the inbox. Use inbox_list to read this project's items.`;
+
+const hoursAgo = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString();
+
 const later = (minutes: number) => new Date(Date.now() + minutes * 60_000).toISOString();
 
 describe("the inbox", () => {
   let kernel: Kernel;
   let monodrive: { folder: string; projectId: string };
   let vorea: { folder: string; projectId: string };
+  let monodriveAgain: { folder: string; projectId: string };
 
   beforeAll(async () => {
     kernel = await startKernel("main");
@@ -287,6 +294,7 @@ describe("the inbox", () => {
     await project(kernel, "donnes-personal", "unblock");
     monodrive = await project(kernel, "donnes-personal", "monodrive");
     vorea = await project(kernel, "donnes-work", "vorea");
+    monodriveAgain = await project(kernel, "donnes-personal", "monodrive");
     await kernel.run(
       invoke("settings.set", {
         id: "source-control.projectAccounts",
@@ -386,15 +394,16 @@ describe("the inbox", () => {
   });
 
   it(
-    "lets people list at any level and mark from auto-accept-edits, an automation mark, and a thread's agent only read its own project's items",
+    "lets people list at any level and mark from auto-accept-edits, an automation and an agent acting for a person mark and refresh, and a thread's agent only list its own project's repositories",
     SLOW,
     async () => {
       const seen = await kernel.run(
         Effect.gen(function* () {
           const { items } = yield* listed();
-          const one = items[0]!.id;
+          const one = items.find((item) => item.seenAt === null)!.id;
           const readOnly = { level: "read-only" } as const;
           const automation = { who: "automation", level: "auto-accept-edits" } as const;
+          const forPerson = { who: "agent", level: "auto-accept-edits" } as const;
           const listedReadOnly = (yield* listed({}, readOnly)).items.length;
           const markReadOnly = yield* refusal("inbox.markDone", { ids: [one] }, readOnly);
           const byAutomation = (yield* invoke<{ items: ReadonlyArray<InboxItem> }>(
@@ -403,8 +412,15 @@ describe("the inbox", () => {
             automation,
           )).items.map((item) => item.doneAt !== null);
           yield* invoke("inbox.reopen", { ids: [one] });
+          const byAgentForPerson = (yield* invoke<{ items: ReadonlyArray<InboxItem> }>(
+            "inbox.snooze",
+            { ids: [one], until: later(60) },
+            forPerson,
+          )).items.map((item) => item.snoozedUntil !== null);
+          yield* invoke("inbox.reopen", { ids: [one] }, forPerson);
+          const agentRefreshes = yield* invoke<{ read: boolean }>("inbox.refresh", {}, forPerson);
           const { threadId } = yield* invoke<{ threadId: string }>("threads.create", {
-            folder: monodrive.folder,
+            folder: monodriveAgain.folder,
             modelSelection: { instanceId: "scripted", model: "scripted-model" },
             accessMode: "auto",
           });
@@ -414,15 +430,15 @@ describe("the inbox", () => {
             { threadId },
           );
           const mcp = yield* Effect.promise(() => connect(turn.mcp.url, turn.mcp.authorization));
-          const tools = (yield* Effect.promise(() => mcp.tools())).filter((tool) =>
-            tool.startsWith("inbox_"),
-          );
           const overMcp = JSON.parse(
             (yield* Effect.promise(() => mcp.call("inbox_list", {}))).text,
           ) as Listed;
+          const marksOverMcp = (yield* Effect.promise(() =>
+            mcp.call("inbox_markSeen", { ids: [one] }),
+          )).text;
           const agent = { who: "agent", thread: threadId, level: "auto" } as const;
           const otherProject = yield* refusal("inbox.list", { project: vorea.projectId }, agent);
-          const agentMarks = yield* refusal("inbox.markSeen", { ids: [one] }, agent);
+          const agentRefreshesOwn = yield* refusal("inbox.refresh", {}, agent);
           const client = yield* KernelClient.KernelClient;
           const agentFollows = yield* client["stream.subscribe"]({
             id: "inbox.all",
@@ -433,30 +449,42 @@ describe("the inbox", () => {
             Effect.flip,
             Effect.map((error) => error.message),
           );
+          const stillUnseen = (yield* listed()).items.find((item) => item.id === one)!.seenAt;
           yield* invoke("scripted.complete", { turn: turn.turn });
           return {
             listedReadOnly,
             markReadOnly,
             byAutomation,
-            tools,
-            agentProjects: [...new Set(overMcp.items.map((item) => item.project))],
+            byAgentForPerson,
+            agentRefreshes: typeof agentRefreshes.read,
+            agentRepositories: [...new Set(overMcp.items.map((item) => item.repository))],
+            agentSources: overMcp.sources,
+            marksOverMcp,
             otherProject,
-            agentMarks,
+            agentRefreshesOwn,
             agentFollows,
+            stillUnseen,
           };
         }),
       );
 
-      expect(seen.listedReadOnly).toBe(7);
-      expect(seen.markReadOnly).toBe(
-        "inbox.markDone needs the auto-accept-edits level; this caller has read-only.",
-      );
-      expect(seen.byAutomation).toEqual([true]);
-      expect(seen.tools).toEqual(["inbox_list"]);
-      expect(seen.agentProjects).toEqual([monodrive.projectId]);
-      expect(seen.otherProject).toContain("A thread's agent reads only its own project's inbox.");
-      expect(seen.agentMarks).toBe("inbox.markSeen is not available to agents.");
-      expect(seen.agentFollows).toContain("not a thread's agent");
+      expect(seen).toEqual({
+        listedReadOnly: 7,
+        markReadOnly:
+          "inbox.markDone needs the auto-accept-edits level; this caller has read-only.",
+        byAutomation: [true],
+        byAgentForPerson: [true],
+        agentRefreshes: "boolean",
+        agentRepositories: ["donnes-personal/monodrive"],
+        agentSources: [],
+        marksOverMcp: onlyLists("inbox.markSeen"),
+        otherProject:
+          "inbox.list failed: A thread's agent can list inbox items only for its own project.",
+        agentRefreshesOwn: onlyLists("inbox.refresh"),
+        agentFollows:
+          "inbox.all failed: The inbox stream includes every project. Use inbox_list to read this thread's project.",
+        stillUnseen: null,
+      });
     },
   );
 
@@ -595,7 +623,8 @@ describe("the inbox across restarts and failures", () => {
       const hidden = github.repository("donnes-work", "configs", { members: ["donnes-work"] });
       github.issue(seen[0]!, { title: "Colour profiles drift", author: "donnes-personal" });
       github.issue(hidden, { title: "Never shown", author: "donnes-personal" });
-      for (const name of ["vorea", "fsearch"]) await project(kernel, "donnes-personal", name);
+      await project(kernel, "donnes-personal", "vorea");
+      await project(kernel, "donnes-personal", "fsearch");
       await project(kernel, "donnes-work", "configs");
       const read = Effect.gen(function* () {
         const refreshed = yield* invoke<{ sources: Listed["sources"] }>("inbox.refresh", {});
@@ -644,7 +673,6 @@ describe("the inbox across restarts and failures", () => {
     async () => {
       let kernel = await startKernel("hundred");
       const repository = github.repository("donnes-personal", "bot-box");
-      const hoursAgo = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString();
       const written = Array.from({ length: 100 }, (_, index) =>
         github.issue(repository, {
           title: `Reply to command ${index}`,
@@ -657,7 +685,7 @@ describe("the inbox across restarts and failures", () => {
         const all: Array<number> = [];
         let cursor: string | null | undefined;
         do {
-          const page: Listed & { readonly next: string | null } = yield* listed({
+          const page: Listed = yield* listed({
             limit: 100,
             ...(cursor ? { cursor } : {}),
           });
@@ -698,50 +726,46 @@ describe("the inbox across restarts and failures", () => {
     },
   );
 
-  it(
-    "keeps an account's items and says why when GitHub rate limits it",
-    SLOW,
-    async () => {
-      let kernel = await startKernel("limits");
-      const repository = github.repository("donnes-personal", "configs");
-      github.pull(repository, {
-        title: "Move the shell aliases",
-        head: "aliases",
-        author: "donnes-work",
-        reviewRequests: ["donnes-personal"],
-      });
-      await project(kernel, "donnes-personal", "configs");
-      const first = await kernel.run(
-        Effect.gen(function* () {
-          yield* invoke("inbox.refresh", {});
-          return (yield* listed()).items.length;
-        }),
-      );
-      await kernel.stop();
-      kernel = await startKernel("limits", kernel.home);
-      github.rateLimit("donnes-personal", true);
-      const limited = await kernel.run(
-        Effect.gen(function* () {
-          const refreshed = yield* invoke<{ read: boolean; sources: Listed["sources"] }>(
-            "inbox.refresh",
-            {},
-          );
-          return { refreshed, items: (yield* listed()).items.length };
-        }),
-      );
-      github.rateLimit("donnes-personal", false);
-      await kernel.stop();
+  it("keeps an account's items and says why when GitHub rate limits it", SLOW, async () => {
+    let kernel = await startKernel("limits");
+    const repository = github.repository("donnes-personal", "configs");
+    github.pull(repository, {
+      title: "Move the shell aliases",
+      head: "aliases",
+      author: "donnes-work",
+      reviewRequests: ["donnes-personal"],
+    });
+    await project(kernel, "donnes-personal", "configs");
+    const first = await kernel.run(
+      Effect.gen(function* () {
+        yield* invoke("inbox.refresh", {});
+        return (yield* listed()).items.length;
+      }),
+    );
+    await kernel.stop();
+    kernel = await startKernel("limits", kernel.home);
+    github.rateLimit("donnes-personal", true);
+    const limited = await kernel.run(
+      Effect.gen(function* () {
+        const refreshed = yield* invoke<{ read: boolean; sources: Listed["sources"] }>(
+          "inbox.refresh",
+          {},
+        );
+        return { refreshed, items: (yield* listed()).items.length };
+      }),
+    );
+    github.rateLimit("donnes-personal", false);
+    await kernel.stop();
 
-      expect(first).toBe(1);
-      expect(limited.refreshed.read).toBe(true);
-      expect(limited.refreshed.sources).toMatchObject([
-        {
-          account: "github.com/donnes-personal",
-          readAt: expect.any(String),
-          error: expect.stringContaining("rate limit"),
-        },
-      ]);
-      expect(limited.items).toBe(1);
-    },
-  );
+    expect(first).toBe(1);
+    expect(limited.refreshed.read).toBe(true);
+    expect(limited.refreshed.sources).toMatchObject([
+      {
+        account: "github.com/donnes-personal",
+        readAt: expect.any(String),
+        error: expect.stringContaining("rate limit"),
+      },
+    ]);
+    expect(limited.items).toBe(1);
+  });
 });

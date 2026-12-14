@@ -4018,112 +4018,88 @@ Each is an extension. The designs are in the Paper file.
 
 ### Inbox
 
-A feed of work from other services, not of agent questions; those stay on
-their threads.
+The inbox collects work from other services. Agent questions stay on their
+threads. The `inbox` extension owns the commands, the `inbox.all` stream
+and the `inbox/source` point (`@unblock/extension-inbox/source`). It knows
+no code host by name.
 
-```ts
-InboxItem {
-  id,                    // "<source>:<account>:<pr|issue>:<repository>#<number>"
-  source, account,       // the extension that read it, and the account it read as
-  kind,                  // pull_request | issue (alert later)
-  ref, number, title, url, // "unblock#21"
-  project, repository,
-  state,                 // open | closed | merged | draft
-  reason,                // review_requested | assigned | mentioned | authored
-  updatedAt,             // upstream
-  seenAt, snoozedUntil, doneAt, goneAt,   // ours
-}
-```
-
-The `inbox` extension builds the kernel half (`extensions/inbox`): the
-`inbox.*` commands, the `inbox.all` stream and the `inbox/source` point,
-offered as `@unblock/extension-inbox/source`. It never names a code host.
-
-- **What it reads.** Like upstream's pull request and issue lists, the inbox
-  reads the repositories of this machine's projects (`projects.list`, which
-  `inbox` runs through `Calls` as a read-only automation; archived projects
-  are left out), not everything an account can see on its host. It hands the
-  projects' folders to every source; a project whose folder has no remote on
-  a code host is skipped. `source-control` is the code hosts' source: it
-  resolves each folder's repository identity, picks the account with the
-  account order every other read uses (the repository's choice, then the
-  host's, then the one `gh` has active), and reads each account's
-  repositories in searches of up to a hundred repositories: the open pull
-  requests that ask the account's review (upstream's `reviewing`
-  involvement) or that it wrote (`authored`), through the ported
-  `listChangeRequestsAcross`, and the open issues assigned to it, written by
-  it or mentioning it, through `listIssuesAcross`. Upstream's
-  `IssueTrackerApi` lists one scope at a time, so the port adds
-  `listIssuesAcross` (optional, a recorded patch) and GitHub implements it
-  with one search naming each repository; a provider or tracker without the
-  across method is read one repository at a time. An item that several
-  searches find keeps its strongest reason: review_requested, assigned,
-  mentioned, authored. A search returns at most a hundred items, the most
-  recently updated. Five searches per hundred repositories per account each
-  read, so one read of ten projects on one account is five requests.
-- **The budget is the code host's.** Each account's reads are counted
-  before they are made in the same per-account budget and rate-limit pause
-  as threads' pull requests and watches (`pull-request-reads.ts`'s `take`
-  and `pause`, 20 reads a minute): a read that does not fit, or an account
-  paused by a rate limit, is not made, and the account reports why. A read
-  a person asked for (`inbox.refresh` by a person) is made past the budget,
-  never past a pause; a read that the host rate-limits pauses the account
-  for threads' reads too.
-- **Accounts stay apart.** An item belongs to the account it was read as,
-  which is in its id: a repository chosen for another account (a project's
-  choice) is read only as that account, so a private repository's items come
-  only from the login that can see it. No account signed in on a host, or a
-  chosen account whose token `gh` cannot give, is reported with its reason
-  and not read. A search that names a repository the account cannot see is
-  refused whole by GitHub, so that account's read fails with GitHub's words
-  until the project's account is chosen with `source-control.chooseAccount`.
-- **When it reads.** Every two minutes while someone follows `inbox.all`,
-  and every `inbox.pollInterval` seconds otherwise (300, five minutes; 0
-  reads only while followed or asked, as `git.fetchInterval` turns fetching
-  off), on the Effect clock. Nothing reads until `Extensions.started`, the
-  first read in the background waits a minute after that and for the
-  interval since the last read, which is kept in the store so a restart
-  does not read again early; a follower reads at once when the last read is
-  two minutes old. `inbox.refresh` reads now unless a read began in the
-  last ten seconds, as `source-control.refresh` does, and a read already
-  going is joined, not repeated. A kernel with no project reads no host.
-- **Sources fail on their own.** Each source is read at once beside the
-  others, given a minute, and its items stored as soon as it answers. A
-  source that fails, takes too long or dies, and an account whose read
-  failed or was refused, keep their last items; `inbox.list` and
-  `inbox.refresh` say per source and account when it was last read
-  (`readAt`) and its `error`.
-- **Seen, snoozed and done are ours,** kept per space in the extension's
-  store. Seen and done come back (cleared, so the item is unseen and in
-  the list again) when the item's `updatedAt` upstream is newer than when
-  they were marked. A snooze ends at its time, on one timer set for the
-  earliest; the item comes back unseen. Reopening clears done and snoozed.
-- **An item its source no longer lists** (merged, closed, no longer asking
-  the account, its project removed, or its account no longer read) is
-  closed out at that source's next good read: removed at once unless it is
-  done or snoozed, which is kept with `goneAt` so it can come back if the
-  source lists it again; a gone item whose snooze ends is removed. The store
-  keeps at most 500 items: past that, gone items go first, the oldest gone
-  first, then the least recently updated.
-- **Commands.** `inbox.list` (by kind, reason, state, repository and
-  project; done and snoozed ones only when asked; newest change first, 50
-  a page by default and at most 100, with a cursor), `inbox.refresh`,
-  `inbox.markSeen`, `inbox.snooze` (until a time within a year),
-  `inbox.markDone` and `inbox.reopen`, each mark taking up to 100 ids and
-  answering with the items it changed and the ids it did not find.
-  `inbox.all` is a snapshot of every item, done and snoozed ones too, then
-  each item that changed, one at a time.
-- **Who may.** Reading takes `read`: a person at any level, an automation
-  or a bot. Marking takes `write` (from `auto-accept-edits`) and changes
-  only this space's own state, never the host; marking and `inbox.refresh`
-  are for people and automations (`acceptsAutomations`) and are not agent
-  tools. A thread's agent gets `inbox_list`, which shows it only its own
-  thread's project, and cannot follow `inbox.all`. Nothing accepts a link
-  below full access, as the issue commands do not.
-- **Strangers' words.** An item's title is text anyone who can open an
-  issue or pull request wrote. It reaches an agent only as the result of
-  `inbox_list`, a tool the agent called; no inbox change wakes a thread,
-  sends a thread a message or starts one.
+- **What it reads.** After `Extensions.started`, the inbox gets this
+  machine's active projects through `projects.list` as a read-only
+  automation. It gives each source the project ids and folders. A folder
+  without a code host remote contributes nothing. The `source-control`
+  source groups checkouts by repository and chooses each repository's
+  account by repository, then host, then the active login. It records all
+  projects that share the repository under that account. A source, account,
+  kind, repository and number together identify an item.
+- **What a search costs.** On GitHub, a batch of up to 100 repositories on
+  one account takes five searches. Two find open pull requests asking for
+  the account's review or written by it, and three find open issues assigned
+  to it, mentioning it or written by it. `listChangeRequestsAcross` uses
+  `rowsOnly` to omit coverage and mergeability lookups.
+  `listIssuesAcross` is optional on the ported `IssueTrackerApi`. A
+  provider without a shared search reads repositories separately. An item
+  appears once, with its strongest reason in this order — review requested,
+  assigned, mentioned, authored.
+- **Unreadable repositories.** When the first pull request search fails,
+  the source probes each half of the batch with that one search, splitting
+  only failed groups. It reads the accessible repositories together and
+  reports each isolated repository and the host's reason in the account's
+  `unread` list. One bad repository in 100 takes at most 20 requests
+  including the failed search, 14 probes and five searches. A later read
+  skips known refusals until their hourly recheck or a change in the set
+  of repositories for the account. Authentication and rate-limit failures
+  stop the account's read. A failure in a remaining search keeps the batch
+  for a later read.
+- **Budget.** Every search and probe counts against the same 20 reads per
+  minute per account as threads' pull requests and watches. Work that
+  would exceed the budget waits for another read. A person can refresh
+  past that budget and still spends it. Nobody bypasses a rate-limit pause.
+  When a person joins a background read they get its budget-limited result.
+- **When it reads.** The first background read waits a minute after start
+  and for the interval since the stored last read. A future timestamp counts
+  as now. Reads run every two minutes while someone follows `inbox.all`,
+  otherwise every `inbox.pollInterval` seconds (default 300, 0 disables
+  background reads). A follower reads immediately if the last read is two
+  minutes old. `inbox.refresh` skips a new read within ten seconds of the
+  last start. Callers join a read already in progress. The extension owns
+  the read so it finishes even if a caller leaves.
+- **Partial results.** Sources run concurrently and have a minute each.
+  `inbox.list` and `inbox.refresh` report each account's last success,
+  errors and unread repositories. Failed or timed-out reads leave the
+  affected items and their marks intact. If a project cannot be placed,
+  accounts and repositories missing from the result keep their items too.
+  Each search returns the newest 100 changes. When searches are cut short,
+  an absent item can be closed out only if its change is strictly newer
+  than the most recent cutoff among the searches covering its repository.
+  A complete read closes out absent items, including those whose projects
+  or accounts no longer participate.
+- **What the space keeps.** A newer upstream `updatedAt` clears seen and
+  done marks. Even your own comment or review can bring an item back
+  because the list carries no author of the last change. A snooze ends
+  unseen when its timer fires. Reopening clears done and snoozed. Closing
+  out an item removes it unless it is done or snoozed, in which case it
+  gets a `goneAt` time. An expired snooze on a gone item removes it.
+  Before writing changes, the store picks at most 500 items. It evicts
+  gone items first, oldest departure first, then unmarked items, then
+  seen items, then done or snoozed items, oldest update first in each
+  group. Identical reads emit no item changes.
+- **Commands and stream.** `inbox.list` filters by kind, reason, state,
+  repository and project, includes done and snoozed items only on request
+  and returns the newest changes first (50 by default, up to 100, with a
+  cursor). `inbox.markSeen`, `inbox.snooze` (within one year),
+  `inbox.markDone` and `inbox.reopen` take up to 100 ids and return the
+  changed items and missing ids. `inbox.all` sends all stored items,
+  including done and snoozed, then individual changes. Only command
+  results include the display `ref` such as `unblock#21`.
+- **Who may.** Listing and refreshing take read access. Marks require
+  `auto-accept-edits` or higher and touch only this space. Agents acting
+  for a person without a thread credential can list, refresh and mark
+  at their level. Their refreshes stay within budget like automations'.
+  A full-access link acts as a person. Other links are refused. A thread's
+  agent may only list items in its project's repositories, including a
+  repository shared by several projects. It gets no account reports and
+  cannot follow the stream, refresh or mark. Titles come from strangers.
+  No inbox change wakes a thread, sends it a message or starts one.
 
 Not built: events on a bus for automations (`github.pull_request.opened`,
 each claimed once), alerts, trackers that are not code hosts (Linear, Jira,
