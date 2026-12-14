@@ -440,6 +440,21 @@ export const make = Effect.fnUntraced(function* (options: Options) {
       };
     });
 
+  const forThread = (id: string, requested?: string) =>
+    serially(
+      Effect.gen(function* () {
+        const found = yield* items.get(id);
+        if (Option.isNone(found) || found.value.goneAt !== null) return undefined;
+        const item = found.value;
+        const project = requested ?? item.project;
+        const projects = (yield* knownProjects)[
+          projectsKey(item.source, item.account, item.repository)
+        ];
+        if (project === null || !projects?.includes(project)) return undefined;
+        return { item, project };
+      }),
+    );
+
   const mark = (ids: ReadonlyArray<string>, change: Mark) =>
     serially(
       Effect.gen(function* () {
@@ -552,7 +567,7 @@ export const make = Effect.fnUntraced(function* (options: Options) {
       ),
     );
 
-  return { start, list, read, refresh, mark, status, followed, items };
+  return { start, list, read, refresh, forThread, mark, status, followed, items };
 });
 
 export type Engine = Effect.Success<ReturnType<typeof make>>;

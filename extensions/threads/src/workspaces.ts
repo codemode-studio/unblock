@@ -1,13 +1,26 @@
 import type { Caller } from "@unblock/contracts/caller";
+import { ProviderOptionSelections } from "@unblock/orchestration-contracts/model";
+import { ModelSelection } from "@unblock/orchestration-contracts/modelSelection";
 import type * as ThreadLinks from "@unblock/orchestration/host/thread-links";
 import { ExtensionPoint } from "@unblock/sdk";
 import type * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import * as SchemaTransformation from "effect/SchemaTransformation";
 import type * as Stream from "effect/Stream";
+
+export { RuntimeMode } from "@unblock/orchestration-contracts/providerPolicy";
 
 /** Where a thread works and who its agent is, which threads offers and no other extension can supply. */
 export const Descriptor = Schema.Struct({ title: Schema.String });
 export type Descriptor = typeof Descriptor.Type;
+
+export const AgentModelSelection = Schema.Struct({
+  instanceId: Schema.String.annotate({ description: "An agent's `id` from threads.providers." }),
+  model: Schema.String.annotate({
+    description: "The `slug` of one of that agent's `models` from threads.providers.",
+  }),
+  options: Schema.optional(Schema.NullOr(ProviderOptionSelections)),
+}).pipe(Schema.decodeTo(ModelSelection, SchemaTransformation.passthrough({ strict: false })));
 
 export interface Workspace {
   /** The thread's worktree, or its project's root when it has none. */

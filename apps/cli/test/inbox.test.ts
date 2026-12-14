@@ -442,6 +442,13 @@ describe("the inbox", () => {
           const marksOverMcp = (yield* Effect.promise(() =>
             mcp.call("inbox_markSeen", { ids: [one] }),
           )).text;
+          const startsOverMcp = (yield* Effect.promise(() =>
+            mcp.call("inbox_startThread", {
+              id: issue.id,
+              accessMode: "auto",
+              modelSelection: { instanceId: "scripted", model: "scripted-model" },
+            }),
+          )).text;
           const agent = { who: "agent", thread: threadId, level: "auto" } as const;
           const otherProject = yield* refusal("inbox.list", { project: vorea.projectId }, agent);
           const agentRefreshesOwn = yield* refusal("inbox.refresh", {}, agent);
@@ -469,6 +476,7 @@ describe("the inbox", () => {
               overMcp.items.find((item) => item.id === issue.id)?.threadId === threadId,
             agentSources: overMcp.sources,
             marksOverMcp,
+            startsOverMcp,
             otherProject,
             agentRefreshesOwn,
             agentFollows,
@@ -488,6 +496,7 @@ describe("the inbox", () => {
         agentSeesLink: true,
         agentSources: [],
         marksOverMcp: onlyLists("inbox.markSeen"),
+        startsOverMcp: onlyLists("inbox.startThread"),
         otherProject:
           "inbox.list failed: A thread's agent can list inbox items only for its own project.",
         agentRefreshesOwn: onlyLists("inbox.refresh"),
@@ -547,6 +556,57 @@ describe("the inbox", () => {
   );
 
   it(
+    "starts an empty thread for an issue or pull request in the item's project or another checkout of its repository",
+    SLOW,
+    async () => {
+      await kernel.run(invoke("inbox.refresh", {}));
+      const { items } = await kernel.run(listed({ project: monodrive.projectId }));
+      const issue = items.find((item) => item.kind === "issue" && !item.threadId)!;
+      const pull = items.find((item) => item.kind === "pull_request" && !item.threadId)!;
+      const count = async () =>
+        (await kernel.run(invoke<{ total: number }>("threads.list", {}))).total;
+      const before = await count();
+      const command = "inbox.startThread";
+      const input = {
+        modelSelection: { instanceId: "scripted", model: "scripted-model" },
+        accessMode: "auto",
+        workspace: "folder",
+      };
+      const start = async (item: InboxItem, checkout?: typeof monodrive) => {
+        const { threadId, linkError } = await kernel.run(
+          invoke<{ threadId: string; linkError: string | null }>(command, {
+            ...input,
+            id: item.id,
+            ...(checkout ? { project: checkout.projectId } : {}),
+          }),
+        );
+        expect(linkError).toBeNull();
+        const { folder, projectId } = checkout ?? monodrive;
+        const page = await kernel.run(listed({ project: projectId }));
+        expect(page.items.find(({ id }) => id === item.id)).toEqual({ ...item, threadId });
+        expect(await kernel.run(invoke("threads.get", { threadId }))).toMatchObject({
+          agentFolder: folder,
+          projection: { messages: [] },
+        });
+        return threadId;
+      };
+
+      const thread = await start(issue);
+      const request = { ...input, id: pull.id };
+      const agent = { who: "agent", thread, level: "auto" } as const;
+      expect(await kernel.run(refusal(command, request, agent))).toBe(onlyLists(command));
+      expect(await kernel.run(refusal(command, { ...request, project: vorea.projectId }))).toMatch(
+        /project/i,
+      );
+      expect(await kernel.run(refusal(command, request, { level: "auto-accept-edits" }))).toContain(
+        "needs the auto level",
+      );
+      expect(await count()).toBe(before + 1);
+      await start(pull, monodriveAgain);
+    },
+  );
+
+  it(
     "goes when it unloads, leaving no command or stream, and keeps its items for when it loads again",
     SLOW,
     async () => {
@@ -591,6 +651,30 @@ describe("the inbox", () => {
 });
 
 describe("the inbox across restarts and failures", () => {
+  it("keeps the new thread reachable if its issue disappears before linking", SLOW, async () => {
+    const kernel = await startKernel("missing-issue");
+    const repository = github.repository("donnes-personal", "inbox-links");
+    github.issue(repository, { title: "Keep local edits", author: "donnes-personal" });
+    const { folder } = await project(kernel, "donnes-personal", "inbox-links");
+    await kernel.run(invoke("inbox.refresh", {}));
+    const [item] = (await kernel.run(listed())).items;
+    repository.issues.pop();
+    const result = await kernel.run(
+      invoke<{ threadId: string; linkError: string | null }>("inbox.startThread", {
+        id: item!.id,
+        modelSelection: { instanceId: "scripted", model: "scripted-model" },
+        accessMode: "auto",
+        workspace: "folder",
+      }),
+    );
+    expect(result.linkError).toBeTruthy();
+    expect(await kernel.run(invoke("threads.get", { threadId: result.threadId }))).toMatchObject({
+      agentFolder: folder,
+      projection: { messages: [] },
+    });
+    await kernel.stop();
+  });
+
   it(
     "keeps seen, snoozed and done across un stop and a start, brings a done item back when it changes upstream, and closes out one that left",
     SLOW,

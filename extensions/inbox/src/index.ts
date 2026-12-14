@@ -65,6 +65,27 @@ const List = Command.make("inbox.list", {
   }),
 });
 
+const StartThread = Command.make("inbox.startThread", {
+  title: "Start a thread from an inbox item",
+  description:
+    "Creates a new thread and links the item without sending a message. If linkError is set, retry the link on the returned thread.",
+  access: "write",
+  expose: everyone,
+  input: Schema.Struct({
+    id: Schema.String,
+    project: Schema.optional(
+      Schema.String.annotate({ description: "Another checkout of the item's repository." }),
+    ),
+    modelSelection: Workspaces.AgentModelSelection,
+    accessMode: Workspaces.RuntimeMode,
+    workspace: Schema.optional(Schema.Literals(["worktree", "folder"])),
+  }),
+  output: Schema.Struct({
+    threadId: Schema.String,
+    linkError: Schema.NullOr(Schema.String),
+  }),
+});
+
 const Refresh = Command.make("inbox.refresh", {
   title: "Read the inbox now",
   description:
@@ -231,6 +252,52 @@ export default Extension.make({
           next: page.next,
           sources: own === undefined ? page.sources : [],
         };
+      }),
+    );
+
+    yield* Command.handle(StartThread, (input, caller) =>
+      Effect.gen(function* () {
+        if (threadAgent(caller)) return yield* refuse(ONLY_LISTS);
+        const found = yield* engine
+          .forThread(input.id, input.project)
+          .pipe(Effect.mapError(storeFailure));
+        if (found === undefined) {
+          return yield* refuse(
+            "No current inbox item matches this project. Refresh the inbox and check the project.",
+          );
+        }
+        const { item, project } = found;
+        const projects = yield* projectsToRead.pipe(Effect.mapError(refuse));
+        const checkout = projects.find((entry) => entry.projectId === project);
+        if (!checkout) return yield* refuse("This project is no longer active. Refresh the inbox.");
+        const as = { who: "automation", level: caller.level } as const;
+        const { threadId } = yield* calls
+          .run(
+            "threads.create",
+            {
+              folder: checkout.folder,
+              modelSelection: input.modelSelection,
+              accessMode: input.accessMode,
+              title: listed(item).ref,
+              ...(input.workspace === undefined ? {} : { workspace: { type: input.workspace } }),
+            },
+            as,
+          )
+          .pipe(
+            Effect.flatMap(Schema.decodeUnknownEffect(Schema.Struct({ threadId: Schema.String }))),
+            Effect.mapError((error) => refuse(error.message)),
+          );
+        const link =
+          item.kind === "issue"
+            ? calls.run("threads.linkIssue", { threadId, issue: item.url }, as)
+            : calls.run("threads.linkPullRequest", { threadId, pullRequest: item.url }, as);
+        const linkError = yield* link.pipe(
+          Effect.match({
+            onSuccess: () => null,
+            onFailure: (error) => error.message,
+          }),
+        );
+        return { threadId, linkError };
       }),
     );
 

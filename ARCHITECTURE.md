@@ -4147,22 +4147,29 @@ no code host by name.
   kind and page URL. The most recently updated thread wins. A project
   filter restricts the lookup too, including for a thread's agent.
   Relisting picks up link changes without refreshing the code host.
-- **Who may.** Listing and refreshing take read access. Marks require
-  `auto-accept-edits` or higher and touch only this space. Agents acting
-  for a person without a thread credential can list, refresh and mark
-  at their level. Their refreshes stay within budget like automations'.
+- **Starting a thread.** `inbox.startThread` creates a new thread in the
+  item's project or another active checkout the source reported for the
+  same repository and account. It calls `threads.create` at the caller's
+  level with the chosen agent, model and access mode, then links the stored
+  URL through `threads.linkPullRequest` or `threads.linkIssue`. If linking
+  fails, the caller gets the new `threadId` and `linkError` so it can retry
+  just the link. The item keeps its marks. No message is sent.
+- **Who may.** Listing and refreshing take read access. Marks and starting
+  a thread require `auto-accept-edits` or higher. Marks touch only this
+  space. Agents acting for a person without a thread credential can list,
+  refresh, mark and start threads at their level. Their refreshes stay
+  within budget like automations'.
   A full-access link acts as a person. Other links are refused. A thread's
   agent may only list items in its project's repositories, including a
   repository shared by several projects. It gets no account reports and
-  cannot follow the stream, refresh or mark. Titles come from strangers.
-  No inbox change wakes a thread, sends it a message or starts one.
+  cannot follow the stream, refresh, mark or start a thread from an item.
+  Titles come from strangers.
+  Refreshes and marks never wake a thread, send it a message or start one.
 
 Not built: events on a bus for automations (`github.pull_request.opened`,
 each claimed once), alerts, trackers that are not code hosts (Linear, Jira,
-Sentry), commands that start a thread from an item (`threads.create` with
-the item's `project`, then `threads.linkPullRequest` or `threads.linkIssue`
-with its `url`, already do it) and the view. Accounts come
-from `source-control`'s settings until the `connections` extension exists,
+Sentry) and the view. Accounts come from `source-control`'s settings
+until the `connections` extension exists,
 chosen per space and per project as described under Accounts.
 
 ### Automations

@@ -16,7 +16,7 @@ import {
   CommandId,
   type EnvironmentId,
   MessageId,
-  ModelSelection,
+  type ModelSelection,
   NonNegativeInt,
   OrchestrationGetTurnDiffResult,
   OrchestrationV2Command,
@@ -33,7 +33,6 @@ import {
   type ProjectId,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   isProviderNativeSubagentThread,
-  ProviderOptionSelections,
   RunId,
   RuntimeRequestId,
   type RuntimeMode,
@@ -63,13 +62,13 @@ import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import * as SchemaTransformation from "effect/SchemaTransformation";
 import * as Stream from "effect/Stream";
 
 import { ownerOf } from "./attachments.ts";
 import * as Fence from "./fence.ts";
 import * as Provider from "./provider.ts";
 import * as ThreadRead from "./thread-read.ts";
+import { AgentModelSelection } from "./workspaces.ts";
 
 type Member = (typeof OrchestrationV2Command.members)[number];
 type MemberOf<T extends string> = Extract<
@@ -105,14 +104,6 @@ export const withoutHooksFor =
     approvesShell(caller)
       ? Effect.provideService(effect, GitVcsDriver.RepositoryHooks, { _tag: "none" })
       : effect;
-
-export const AgentModelSelection = Schema.Struct({
-  instanceId: Schema.String.annotate({ description: "An agent's `id` from threads.providers." }),
-  model: Schema.String.annotate({
-    description: "The `slug` of one of that agent's `models` from threads.providers.",
-  }),
-  options: Schema.optional(Schema.NullOr(ProviderOptionSelections)),
-}).pipe(Schema.decodeTo(ModelSelection, SchemaTransformation.passthrough({ strict: false })));
 
 const OutputSchema = Schema.Record(Schema.String, Schema.Json);
 

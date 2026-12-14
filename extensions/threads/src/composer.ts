@@ -21,15 +21,8 @@ import { Command } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
-import {
-  AgentModelSelection,
-  atLeast,
-  type Drive,
-  newId,
-  notMoved,
-  notOwnAgent,
-  refuse,
-} from "./commands.ts";
+import { atLeast, type Drive, newId, notMoved, notOwnAgent, refuse } from "./commands.ts";
+import { AgentModelSelection } from "./workspaces.ts";
 import type * as Provider from "./provider.ts";
 
 export const HISTORY_PAGE_MAX_BYTES = 256 * 1024;

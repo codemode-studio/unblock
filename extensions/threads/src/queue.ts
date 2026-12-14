@@ -22,7 +22,6 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import {
-  AgentModelSelection,
   type Drive,
   newId,
   notMoved,
@@ -31,6 +30,7 @@ import {
   refuse,
   threadOf,
 } from "./commands.ts";
+import { AgentModelSelection } from "./workspaces.ts";
 
 const LIST_TEXT_MAX_CHARS = 2_000;
 const READ_TEXT_MAX_CHARS = 16_000;
