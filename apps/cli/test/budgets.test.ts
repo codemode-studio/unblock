@@ -75,6 +75,7 @@ const CEILINGS = {
   "workflows.all snapshot with a full-size run": { bytes: 1_600 },
   "inbox.all snapshot at the cap": { bytes: 243_500 },
   "inbox.all one change": { bytes: 570 },
+  "inbox.unread at the cap": { bytes: 40 },
 } satisfies Record<string, Measured>;
 
 type Scenario = keyof typeof CEILINGS;
@@ -723,14 +724,28 @@ describe("what the kernel sends stays within its budget", () => {
           Effect.forkScoped,
         );
         const snapshot = yield* Queue.take(received);
-        const { items } = (yield* invokeRaw("inbox.list", { limit: 1 })) as {
+        const { items, unread } = (yield* invokeRaw("inbox.list", { limit: 2 })) as {
           items: ReadonlyArray<{ id: string }>;
+          unread: number;
         };
+        const counts = yield* Queue.unbounded<StreamItem>();
+        yield* client["stream.subscribe"]({ id: "inbox.unread", input: {} }).pipe(
+          Stream.runForEach((item) => Queue.offer(counts, item)),
+          Effect.forkScoped,
+        );
+        const initial = yield* Queue.take(counts);
         yield* invokeRaw("inbox.markSeen", { ids: [items[0]!.id] });
+        const seen = yield* Queue.take(counts);
+        yield* invokeRaw("inbox.markDone", { ids: [items[0]!.id] });
+        yield* invokeRaw("inbox.markDone", { ids: [items[1]!.id] });
+        const done = yield* Queue.take(counts);
         const change = yield* Queue.take(received);
         return {
+          unread,
+          counts: [initial.item, seen.item, done.item],
           documents: (snapshot.item as { documents: ReadonlyArray<unknown> }).documents.length,
           violations: [
+            ...violations("inbox.unread at the cap", { bytes: bytesOf(initial) }),
             ...violations("inbox.all snapshot at the cap", { bytes: bytesOf(snapshot) }),
             ...violations("inbox.all one change", { bytes: bytesOf(change) }),
           ],
@@ -738,6 +753,12 @@ describe("what the kernel sends stays within its budget", () => {
       }),
     );
     expect(result.documents).toBe(INBOX_CAP);
+    expect(result.unread).toBe(INBOX_CAP);
+    expect(result.counts).toEqual([
+      { count: INBOX_CAP },
+      { count: INBOX_CAP - 1 },
+      { count: INBOX_CAP - 2 },
+    ]);
     expect(result.violations).toEqual([]);
   });
 

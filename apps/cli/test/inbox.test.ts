@@ -52,6 +52,7 @@ interface InboxItem {
 }
 
 interface Listed {
+  readonly unread: number;
   readonly next: string | null;
   readonly items: ReadonlyArray<InboxItem>;
   readonly sources: ReadonlyArray<{
@@ -453,15 +454,16 @@ describe("the inbox", () => {
           const otherProject = yield* refusal("inbox.list", { project: vorea.projectId }, agent);
           const agentRefreshesOwn = yield* refusal("inbox.refresh", {}, agent);
           const client = yield* KernelClient.KernelClient;
-          const agentFollows = yield* client["stream.subscribe"]({
-            id: "inbox.all",
-            input: {},
-            caller: agent,
-          }).pipe(
-            Stream.runHead,
-            Effect.flip,
-            Effect.map((error) => error.message),
-          );
+          const follow = (id: string) =>
+            client["stream.subscribe"]({
+              id,
+              input: {},
+              caller: agent,
+            }).pipe(
+              Stream.runHead,
+              Effect.flip,
+              Effect.map((error) => error.message),
+            );
           const stillUnseen = (yield* listed()).items.find((item) => item.id === one)!.seenAt;
           yield* invoke("scripted.complete", { turn: turn.turn });
           yield* invoke("threads.unlinkIssue", link);
@@ -475,17 +477,21 @@ describe("the inbox", () => {
             agentSeesLink:
               overMcp.items.find((item) => item.id === issue.id)?.threadId === threadId,
             agentSources: overMcp.sources,
+            countMatchesProject:
+              overMcp.unread === overMcp.items.filter((item) => item.seenAt === null).length,
             marksOverMcp,
             startsOverMcp,
             otherProject,
             agentRefreshesOwn,
-            agentFollows,
+            agentFollows: yield* follow("inbox.all"),
+            agentCounts: yield* follow("inbox.unread"),
             stillUnseen,
           };
         }),
       );
 
       expect(seen).toEqual({
+        countMatchesProject: true,
         listedReadOnly: 7,
         markReadOnly:
           "inbox.markDone needs the auto-accept-edits level; this caller has read-only.",
@@ -502,6 +508,8 @@ describe("the inbox", () => {
         agentRefreshesOwn: onlyLists("inbox.refresh"),
         agentFollows:
           "inbox.all failed: The inbox stream includes every project. Use inbox_list to read this thread's project.",
+        agentCounts:
+          "inbox.unread failed: The inbox stream includes every project. Use inbox_list to read this thread's project.",
         stillUnseen: null,
       });
     },
@@ -740,6 +748,8 @@ describe("the inbox across restarts and failures", () => {
       );
       await kernel.stop();
 
+      expect(kept.unread).toBe(0);
+      expect(after.all.unread).toBe(1);
       expect(marks(kept)).toEqual({
         [ids.review]: { seen: true, snoozed: false, done: false, gone: false },
         [ids.assigned]: { seen: false, snoozed: true, done: false, gone: false },

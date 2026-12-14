@@ -72,9 +72,10 @@ const Environment = S.Struct({ env: S.Record(S.String, S.String) });
 const started = S.decodeUnknownSync(
   S.Struct({ threadId: S.NonEmptyString, linkError: S.NullOr(S.String) }),
 );
-const inbox = async () =>
-  S.decodeUnknownSync(
+const inbox = async (expectedUnread: number) => {
+  const page = S.decodeUnknownSync(
     S.Struct({
+      unread: S.Int,
       items: S.Array(
         S.Struct({
           id: S.String,
@@ -86,7 +87,10 @@ const inbox = async () =>
         }),
       ),
     }),
-  )(await run("inbox.list")).items;
+  )(await run("inbox.list"));
+  assert.equal(page.unread, expectedUnread);
+  return page.items;
+};
 const emptyThread = async (threadId: string, url: string) => {
   const detail = S.decodeUnknownSync(
     S.Struct({
@@ -139,10 +143,10 @@ const verify = async () => {
     await run("projects.add", { folder: repo }),
   );
   await run("inbox.refresh");
-  const [firstItem] = await inbox();
+  const [firstItem] = await inbox(3);
   assert.ok(firstItem);
   await run("inbox.markSeen", { ids: [firstItem.id] });
-  const items = await inbox();
+  const items = await inbox(2);
   assert.ok(items.some((item) => item.seenAt !== null));
   assert.equal(items.length, 3);
   assert.ok(items.every((item) => item.threadId === undefined));
@@ -216,7 +220,7 @@ const verify = async () => {
     await run("inbox.startThread", { ...input, id: missing.id, workspace: "folder" }),
   );
   assert.match(partial.linkError ?? "", /could not find/i);
-  assert.equal((await inbox()).find((item) => item.id === missing.id)?.threadId, undefined);
+  assert.equal((await inbox(2)).find((item) => item.id === missing.id)?.threadId, undefined);
   repository.issues.push(removed);
   await run("threads.linkIssue", { threadId: partial.threadId, issue: missing.url });
   const expected = new Map([
@@ -227,7 +231,7 @@ const verify = async () => {
   assert.equal(new Set(expected.values()).size, 3);
   const checkLinks = async () => {
     assert.deepEqual(
-      await inbox(),
+      await inbox(2),
       items.map((item) => Object.assign({}, item, { threadId: expected.get(item.id) })),
     );
     assert.equal(
@@ -249,7 +253,9 @@ const verify = async () => {
   assert.notEqual(await status(), first);
   await checkLinks();
   await emptyThread(partial.threadId, missing.url);
-  passed("A new kernel process returned the same three links while GitHub was offline");
+  passed(
+    "A new kernel process returned the same three links and two unread items while GitHub was offline",
+  );
 
   const threadId = created.threadId;
   const text = "Check the linked issue.";

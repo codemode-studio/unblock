@@ -102,6 +102,12 @@ const shown = (item: Item, filter: Filter, projectsOf: (item: Item) => ReadonlyA
   (filter.done === true || item.doneAt === null) &&
   (filter.snoozed === true || item.snoozedUntil === null);
 
+const isUnread = (item: Item) =>
+  item.seenAt === null &&
+  item.snoozedUntil === null &&
+  item.doneAt === null &&
+  item.goneAt === null;
+
 const newestFirst = (a: Item, b: Item) =>
   b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id);
 
@@ -428,17 +434,39 @@ export const make = Effect.fnUntraced(function* (options: Options) {
       const projects = filter.project === undefined ? undefined : yield* knownProjects;
       const projectsOf = (item: Item) =>
         projects?.[projectsKey(item.source, item.account, item.repository)] ?? [];
-      const matching = (yield* items.query())
-        .filter((item) => shown(item, filter, projectsOf))
-        .toSorted(newestFirst)
-        .filter(afterCursor(filter.cursor));
+      const visible = (yield* items.query()).filter((item) => shown(item, filter, projectsOf));
+      const matching = visible.filter(afterCursor(filter.cursor)).toSorted(newestFirst);
       const page = matching.slice(0, filter.limit);
       return {
         items: page,
+        unread: visible.filter(isUnread).length,
         next: matching.length > filter.limit && page.length > 0 ? cursorOf(page.at(-1)!) : null,
         sources: yield* status,
       };
     });
+
+  const unreadCount = Stream.suspend(() => {
+    const ids = new Set<string>();
+    return items.watch().pipe(
+      Stream.map(({ sequence, item }) => {
+        switch (item._tag) {
+          case "Snapshot":
+            ids.clear();
+            for (const row of item.documents) if (isUnread(row)) ids.add(row.id);
+            break;
+          case "Put":
+            if (isUnread(item.document)) ids.add(item.document.id);
+            else ids.delete(item.document.id);
+            break;
+          case "Deleted":
+            ids.delete(item.key);
+            break;
+        }
+        return { sequence, item: { count: ids.size } };
+      }),
+      Stream.changesWith((a, b) => a.item.count === b.item.count),
+    );
+  });
 
   const forThread = (id: string, requested?: string) =>
     serially(
@@ -567,7 +595,7 @@ export const make = Effect.fnUntraced(function* (options: Options) {
       ),
     );
 
-  return { start, list, read, refresh, forThread, mark, status, followed, items };
+  return { start, list, unreadCount, read, refresh, forThread, mark, status, followed, items };
 });
 
 export type Engine = Effect.Success<ReturnType<typeof make>>;

@@ -60,6 +60,9 @@ const List = Command.make("inbox.list", {
   }),
   output: Schema.Struct({
     items: Schema.Array(ListedItem),
+    unread: Schema.Int.annotate({
+      description: "Unseen active items matching the filters across all pages.",
+    }),
     next: Schema.NullOr(Schema.String),
     sources: Schema.Array(SourceStatus),
   }),
@@ -138,6 +141,15 @@ const Reopen = Command.make("inbox.reopen", {
   acceptsAutomations: true,
   input: Schema.Struct({ ids: Ids }),
   output: Marked,
+});
+
+const Unread = Stream.make("inbox.unread", {
+  title: "Unread inbox count",
+  description:
+    "Unseen active items across projects, updated when the count changes. Uses the background refresh interval.",
+  input: Schema.Struct({}),
+  item: Schema.Struct({ count: Schema.Int }),
+  access: "read",
 });
 
 const All = Stream.make("inbox.all", {
@@ -249,6 +261,7 @@ export default Extension.make({
           .pipe(Effect.mapError(storeFailure));
         return {
           items: yield* listedItems(page.items, offer, project),
+          unread: page.unread,
           next: page.next,
           sources: own === undefined ? page.sources : [],
         };
@@ -336,6 +349,12 @@ export default Extension.make({
           until: new Date(time).toISOString(),
         });
       }),
+    );
+
+    yield* Stream.handle(Unread, (_input, { caller }) =>
+      threadAgent(caller)
+        ? EffectStream.fail(refuse(NOT_FOLLOWED))
+        : engine.unreadCount.pipe(EffectStream.mapError(storeFailure)),
     );
 
     yield* Stream.handle(All, (_input, { after, caller }) =>
