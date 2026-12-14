@@ -1,5 +1,5 @@
 ---
-name: verify-unblock
+name: verify
 description: Verify Unblock inbox and thread changes through the running kernel, CLI, Git and stdio MCP. Use before a PR or when reproducing an inbox failure.
 ---
 
