@@ -88,7 +88,7 @@ const INVOLVEMENT_QUALIFIER: Record<Exclude<IssueInvolvement, "all">, string> = 
 
 function searchQuery(
   input: IssueInvolvementFilter & {
-    readonly scope: string;
+    readonly scopes: ReadonlyArray<string>;
     readonly state: "all" | "open" | "closed";
     readonly query?: string | undefined;
     readonly labels?: ReadonlyArray<string> | undefined;
@@ -98,7 +98,7 @@ function searchQuery(
 ): string {
   return [
     "is:issue",
-    `repo:${input.scope.trim()}`,
+    ...input.scopes.map((scope) => `repo:${scope.trim()}`),
     ...(input.state === "all" ? [] : [`is:${input.state}`]),
     ...(input.involvement === "all"
       ? []
@@ -250,7 +250,7 @@ export const make = Effect.gen(function* () {
       repository(input.scope, "listIssues").pipe(
         Effect.flatMap(() => {
           const variables = {
-            q: searchQuery(input),
+            q: searchQuery({ ...input, scopes: [input.scope] }),
             cursor: input.cursor,
             rows: Math.min(Math.max(Math.trunc(input.limit), 1), 100),
           };
@@ -265,6 +265,35 @@ export const make = Effect.gen(function* () {
               )
             : legacy;
         }),
+      ),
+
+    listIssuesAcross: (input) =>
+      Effect.forEach(input.scopes, (scope) => repository(scope, "listIssuesAcross")).pipe(
+        Effect.flatMap(() => {
+          const variables = {
+            q: searchQuery({ ...input, sort: "updated" }),
+            rows: Math.min(Math.max(Math.trunc(input.limit), 1), 100),
+          };
+          const legacy = client
+            .IssueSearch(variables)
+            .pipe(graphql(input.host, "listIssuesAcross"), Effect.map(toIssueSearch));
+          return asksStatuses(input.host)
+            ? client.IssueSearchWithStatus(variables).pipe(
+                graphql(input.host, "listIssuesAcross"),
+                Effect.map(toIssueSearch),
+                Effect.catchIf(statusesRefused, () => legacy),
+              )
+            : legacy;
+        }),
+        Effect.map((page) => ({
+          items: page.items.flatMap((item) => {
+            const [owner, name] = new URL(item.url).pathname.split("/").slice(1, 3);
+            return owner === undefined || name === undefined
+              ? []
+              : [{ ...item, scope: `${owner}/${name}` }];
+          }),
+          truncated: page.nextCursor !== null,
+        })),
       ),
 
     getIssue: Effect.fn("GitHubIssueTracker.getIssue")(function* (input) {

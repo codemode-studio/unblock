@@ -39,6 +39,7 @@ const MAX_THREAD_TAGS = 8;
 const SIDEBAR_SNAPSHOT_ROWS = FLEET.active + 25;
 const BIG_TOOL_OUTPUT_BYTES = 200 * 1024;
 const LONG_THREAD_TURNS = [30, 60] as const;
+const INBOX_CAP = 500;
 
 const CEILINGS = {
   "sidebar cold": { bytes: 21_500 },
@@ -58,13 +59,13 @@ const CEILINGS = {
   "threads.history page": { bytes: 145_200 },
   "big tool output in the lists": { bytes: 0 },
   "big tool output on the thread": { items: 24, bytes: 31_150 },
-  "agent's MCP tools": { bytes: 74_000, tools: 127 },
+  "agent's MCP tools": { bytes: 76_500, tools: 133 },
   "agent's short MCP tools": { bytes: 9_400, tools: 8 },
   "agent's listing of the user's MCP tools": { bytes: 24_500 },
   "agent's tool search page": { bytes: 8_060, tools: 8 },
   "kernel.hello": { bytes: 184 },
-  "command.list": { bytes: 55_000 },
-  "command.list with input schemas": { bytes: 115_000 },
+  "command.list": { bytes: 56_500 },
+  "command.list with input schemas": { bytes: 118_400 },
   "threads.search of a common word": { bytes: 8_750 },
   "threads.queue of long messages": { bytes: 45_000 },
   "threads.queue of one long message": { bytes: 16_500 },
@@ -72,6 +73,8 @@ const CEILINGS = {
   "terminal.output of 30 KB": { bytes: 41_500 },
   "workflows.get of a full-size run": { bytes: 9_130 },
   "workflows.all snapshot with a full-size run": { bytes: 1_600 },
+  "inbox.all snapshot at the cap": { bytes: 243_500 },
+  "inbox.all one change": { bytes: 570 },
 } satisfies Record<string, Measured>;
 
 type Scenario = keyof typeof CEILINGS;
@@ -312,9 +315,15 @@ const activeExtensions = Effect.gen(function* () {
       },
     ),
     Stream.filter((states) =>
-      ["threads", "scripted", "terminal", "workflows", "workflow-fixture"].every(
-        (id) => states.get(id) === "active",
-      ),
+      [
+        "threads",
+        "scripted",
+        "terminal",
+        "workflows",
+        "workflow-fixture",
+        "inbox",
+        "inbox-fixture",
+      ].every((id) => states.get(id) === "active"),
     ),
     Stream.runHead,
   );
@@ -385,6 +394,13 @@ beforeAll(async () => {
   NodeFS.copyFileSync(
     NodePath.join(fixture, "extension.json"),
     NodePath.join(workflows, "extension.json"),
+  );
+  const inbox = NodePath.join(REPO, "apps/cli/test/fixtures/inbox-fixture");
+  const source = NodePath.join(home, "spaces", "default", "extensions", "inbox-fixture");
+  NodeFS.cpSync(NodePath.join(inbox, "src"), NodePath.join(source, "src"), { recursive: true });
+  NodeFS.copyFileSync(
+    NodePath.join(inbox, "extension.json"),
+    NodePath.join(source, "extension.json"),
   );
   await startKernel();
   await run(activeExtensions);
@@ -693,6 +709,36 @@ describe("what the kernel sends stays within its budget", () => {
       }),
     );
     expect(result).toEqual([]);
+  });
+
+  it("sends a bounded inbox snapshot at the cap, and one item for one change", SLOW, async () => {
+    const result = await run(
+      Effect.gen(function* () {
+        const client = yield* KernelClient.KernelClient;
+        yield* invokeRaw("inbox-fixture.set", { count: INBOX_CAP });
+        yield* invokeRaw("inbox.refresh", {});
+        const received = yield* Queue.unbounded<StreamItem>();
+        yield* client["stream.subscribe"]({ id: "inbox.all", input: {} }).pipe(
+          Stream.runForEach((item) => Queue.offer(received, item)),
+          Effect.forkScoped,
+        );
+        const snapshot = yield* Queue.take(received);
+        const { items } = (yield* invokeRaw("inbox.list", { limit: 1 })) as {
+          items: ReadonlyArray<{ id: string }>;
+        };
+        yield* invokeRaw("inbox.markSeen", { ids: [items[0]!.id] });
+        const change = yield* Queue.take(received);
+        return {
+          documents: (snapshot.item as { documents: ReadonlyArray<unknown> }).documents.length,
+          violations: [
+            ...violations("inbox.all snapshot at the cap", { bytes: bytesOf(snapshot) }),
+            ...violations("inbox.all one change", { bytes: bytesOf(change) }),
+          ],
+        };
+      }),
+    );
+    expect(result.documents).toBe(INBOX_CAP);
+    expect(result.violations).toEqual([]);
   });
 
   it(

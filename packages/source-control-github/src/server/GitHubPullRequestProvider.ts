@@ -502,9 +502,12 @@ export const make = Effect.gen(function* () {
         .pipe(
           Effect.mapError(fail("listChangeRequestsAcross")),
           Effect.flatMap((batch) =>
-            Effect.all(
-              [unresolvedBySearch(input, batch), resolveMergeability(input, batch.items)],
-              { concurrency: 2 },
+            (input.rowsOnly === true
+              ? Effect.succeed<[ReadonlyArray<string>, typeof batch.items]>([[], batch.items])
+              : Effect.all(
+                  [unresolvedBySearch(input, batch), resolveMergeability(input, batch.items)],
+                  { concurrency: 2 },
+                )
             ).pipe(
               Effect.map(([unresolved, items]) => ({
                 truncated: batch.truncated,

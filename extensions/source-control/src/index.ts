@@ -52,6 +52,7 @@ import * as EffectStream from "effect/Stream";
 import * as Accounts from "./accounts.ts";
 import * as AgentDeadline from "./agent-deadline.ts";
 import * as Follower from "./follower.ts";
+import * as Inbox from "./inbox.ts";
 import * as Issues from "./issues.ts";
 import * as Provider from "./provider.ts";
 import * as PullRequestReads from "./pull-request-reads.ts";
@@ -855,6 +856,26 @@ export default Extension.make({
       );
 
     const accounts = PullRequestReads.makeAccounts();
+    yield* Inbox.register({
+      remoteAt: (root) =>
+        Effect.map(remoteAt(root), (found) =>
+          found === null
+            ? null
+            : {
+                root,
+                host: found.host,
+                key: found.identity.canonicalKey,
+                repository: repositoryNameOf(found.identity),
+                kind: found.info?.kind,
+              },
+        ),
+      providerFor: (kind, host) =>
+        providerFor(kind, host).pipe(Effect.provideService(Registry, registry)),
+      accountFor: (provider, host, key) => withSettings(Accounts.choose(provider, host, key)),
+      connectionFor: (provider, account) =>
+        connectionFor(provider, account).pipe(Effect.provideService(Registry, registry)),
+      accounts,
+    });
     const reads = yield* PullRequestReads.make<PullRequests.PullRequest>(accounts);
     const watchReads = yield* PullRequestReads.make<Watched>(accounts);
     const branchNumbers = new Map<string, number>();

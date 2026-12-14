@@ -1,0 +1,5 @@
+{
+  "name": "Inbox fixture",
+  "version": "0.1.0",
+  "description": "For tests: an inbox source whose items, or whose failure, a command sets."
+}

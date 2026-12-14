@@ -12,6 +12,7 @@
     "@effect/platform-node": "catalog:",
     "@unblock/contracts": "workspace:*",
     "@unblock/extension-git": "workspace:*",
+    "@unblock/extension-inbox": "workspace:*",
     "@unblock/extension-threads": "workspace:*",
     "@unblock/orchestration": "workspace:*",
     "@unblock/orchestration-contracts": "workspace:*",

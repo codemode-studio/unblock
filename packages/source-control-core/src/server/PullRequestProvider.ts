@@ -437,6 +437,8 @@ export interface PullRequestProviderApi {
     readonly query?: string | undefined;
     readonly cursor?: ProviderAcrossListCursor | undefined;
     readonly filters?: PullRequestListFilters | undefined;
+    /** Only the rows one search returns: no further requests to vouch for silence or fill in rows. */
+    readonly rowsOnly?: boolean | undefined;
   }) => Effect.Effect<ProviderBatchedChangeRequestPage, PullRequestProviderError>;
 
   readonly listChangeRequestStats?: (input: {

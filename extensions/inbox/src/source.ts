@@ -1,0 +1,94 @@
+import { ExtensionPoint } from "@unblock/sdk";
+import type * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+
+/** What reads items for the inbox, such as the code hosts. */
+export const Descriptor = Schema.Struct({ title: Schema.String });
+export type Descriptor = typeof Descriptor.Type;
+
+export const Kind = Schema.Literals(["pull_request", "issue"]);
+export type Kind = typeof Kind.Type;
+
+export const State = Schema.Literals(["open", "closed", "merged", "draft"]);
+export type State = typeof State.Type;
+
+/** Why an item needs the user, the strongest when several apply. */
+export const Reason = Schema.Literals(["review_requested", "assigned", "mentioned", "authored"]);
+export type Reason = typeof Reason.Type;
+
+/** A pull request or issue as a source lists it. */
+export interface Found {
+  readonly kind: Kind;
+  /** The repository on its host, such as "donnes/unblock". */
+  readonly repository: string;
+  readonly number: number;
+  readonly title: string;
+  readonly url: string;
+  readonly state: State;
+  readonly reason: Reason;
+  /** When it last changed upstream, as an ISO time. */
+  readonly updatedAt: string;
+  /** The project whose repository it belongs to. */
+  readonly project?: string;
+}
+
+/** A project the inbox reads, and its folder on this machine. */
+export interface Project {
+  readonly projectId: string;
+  readonly folder: string;
+}
+
+/** One repository's part of an account's read: what it lists, or why it could not be read. */
+export type RepositoryRead =
+  | {
+      /** As the repository's items name it. */
+      readonly repository: string;
+      /** The projects whose folder is a checkout of it. */
+      readonly projects: ReadonlyArray<string>;
+      readonly items: ReadonlyArray<Found>;
+      /**
+       * The oldest change a search that was cut at its newest rows reached, as an ISO time, or
+       * null when nothing was cut. An item that last changed before it may be missing.
+       */
+      readonly reachedBack: string | null;
+    }
+  | {
+      readonly repository: string;
+      readonly projects: ReadonlyArray<string>;
+      readonly error: string;
+    };
+
+/** One account's read: each repository it read, or why none was read. */
+export type AccountRead =
+  | { readonly account: string; readonly repositories: ReadonlyArray<RepositoryRead> }
+  | { readonly account: string; readonly error: string };
+
+/** A project, folder or host a source could not place under an account, and why. */
+export interface Unplaced {
+  readonly name: string;
+  readonly error: string;
+}
+
+export interface Read {
+  readonly accounts: ReadonlyArray<AccountRead>;
+  /**
+   * While anything is unplaced, items of the accounts and repositories missing from `accounts`
+   * are kept as they are; once nothing is, they are closed out.
+   */
+  readonly unplaced: ReadonlyArray<Unplaced>;
+}
+
+export interface Implementation {
+  /**
+   * Reads, for each account the source reads `projects` with, every item that needs the user,
+   * per repository. `fresh` when a person asked, so a read the source would otherwise leave for
+   * later is made now. An account, repository or project that could not be read is reported
+   * with why, never left out.
+   */
+  readonly read: (input: {
+    readonly projects: ReadonlyArray<Project>;
+    readonly fresh: boolean;
+  }) => Effect.Effect<Read>;
+}
+
+export const point = ExtensionPoint.make<Descriptor, Implementation>("inbox/source");

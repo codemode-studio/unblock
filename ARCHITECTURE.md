@@ -2701,7 +2701,8 @@ issue commands would read beside the folder's code host through an optional
 `tracker` or `scope` in their input, and contribute to `threads/issues` for
 its URLs and keys; no command or field is renamed. Not built: editing,
 labels, assignees, reactions, templates, older comment pages, issue
-statuses beyond what GitHub's REST state gives, and the inbox's issue feed.
+statuses beyond what GitHub's REST state gives. The inbox reads a
+repository's issues through `listIssuesAcross` (see Inbox).
 
 ### Accounts
 
@@ -4068,37 +4069,100 @@ Each is an extension. The designs are in the Paper file.
 
 ### Inbox
 
-A feed of work from other services, not of agent questions; those stay on
-their threads.
+The inbox collects work from other services. Agent questions stay on their
+threads. The `inbox` extension owns the commands, the `inbox.all` stream
+and the `inbox/source` point (`@unblock/extension-inbox/source`). It knows
+no code host by name.
 
-```ts
-InboxItem {
-  id, source,            // which extension and which account
-  kind,                  // pull_request | issue | alert
-  ref, title, url,       // "unblock#21"
-  project, repository,
-  state,                 // open | closed | merged | draft
-  reason,                // review_requested | assigned | mentioned | authored | new
-  updatedAt,             // upstream
-  threadId,              // the thread working on it, if any
-  seenAt, snoozedUntil, doneAt,   // ours
-}
-```
+- **What it reads.** After `Extensions.started`, the inbox gets this
+  machine's active projects through `projects.list` as a read-only
+  automation. It gives each source the project ids and folders. A folder
+  without a code host remote contributes nothing. The `source-control`
+  source groups checkouts by repository and chooses each repository's
+  account by repository, then host, then the active login. It records all
+  projects that share the repository under that account. A source, account,
+  kind, repository and number together identify an item.
+- **What a search costs.** On GitHub, a batch of up to 100 repositories on
+  one account takes five searches. Two find open pull requests asking for
+  the account's review or written by it, and three find open issues assigned
+  to it, mentioning it or written by it. `listChangeRequestsAcross` uses
+  `rowsOnly` to omit coverage and mergeability lookups.
+  `listIssuesAcross` is optional on the ported `IssueTrackerApi`. A
+  provider without a shared search reads repositories separately. An item
+  appears once, with its strongest reason in this order — review requested,
+  assigned, mentioned, authored.
+- **Unreadable repositories.** When the first pull request search fails,
+  the source probes each half of the batch with that one search, splitting
+  only failed groups. It reads the accessible repositories together and
+  reports each isolated repository and the host's reason in the account's
+  `unread` list. One bad repository in 100 takes at most 20 requests
+  including the failed search, 14 probes and five searches. A later read
+  skips known refusals until their hourly recheck or a change in the set
+  of repositories for the account. Authentication and rate-limit failures
+  stop the account's read. A failure in a remaining search keeps the batch
+  for a later read.
+- **Budget.** Every search and probe counts against the same 20 reads per
+  minute per account as threads' pull requests and watches. Work that
+  would exceed the budget waits for another read. A person can refresh
+  past that budget and still spends it. Nobody bypasses a rate-limit pause.
+  When a person joins a background read they get its budget-limited result.
+- **When it reads.** The first background read waits a minute after start
+  and for the interval since the stored last read. A future timestamp counts
+  as now. Reads run every two minutes while someone follows `inbox.all`,
+  otherwise every `inbox.pollInterval` seconds (default 300, 0 disables
+  background reads). A follower reads immediately if the last read is two
+  minutes old. `inbox.refresh` skips a new read within ten seconds of the
+  last start. Callers join a read already in progress. The extension owns
+  the read so it finishes even if a caller leaves.
+- **Partial results.** Sources run concurrently and have a minute each.
+  `inbox.list` and `inbox.refresh` report each account's last success,
+  errors and unread repositories. Failed or timed-out reads leave the
+  affected items and their marks intact. If a project cannot be placed,
+  accounts and repositories missing from the result keep their items too.
+  Each search returns the newest 100 changes. When searches are cut short,
+  an absent item can be closed out only if its change is strictly newer
+  than the most recent cutoff among the searches covering its repository.
+  A complete read closes out absent items, including those whose projects
+  or accounts no longer participate.
+- **What the space keeps.** A newer upstream `updatedAt` clears seen and
+  done marks. Even your own comment or review can bring an item back
+  because the list carries no author of the last change. A snooze ends
+  unseen when its timer fires. Reopening clears done and snoozed. Closing
+  out an item removes it unless it is done or snoozed, in which case it
+  gets a `goneAt` time. An expired snooze on a gone item removes it.
+  Before writing changes, the store picks at most 500 items. It evicts
+  gone items first, oldest departure first, then unmarked items, then
+  seen items, then done or snoozed items, oldest update first in each
+  group. Identical reads emit no item changes.
+- **Commands and stream.** `inbox.list` filters by kind, reason, state,
+  repository and project, includes done and snoozed items only on request
+  and returns the newest changes first (50 by default, up to 100, with a
+  cursor). `inbox.markSeen`, `inbox.snooze` (within one year),
+  `inbox.markDone` and `inbox.reopen` take up to 100 ids and return the
+  changed items and missing ids. `inbox.all` sends all stored items,
+  including done and snoozed, then individual changes. Only command
+  results include the display `ref` such as `unblock#21`.
+- **Who may.** Listing and refreshing take read access. Marks require
+  `auto-accept-edits` or higher and touch only this space. Agents acting
+  for a person without a thread credential can list, refresh and mark
+  at their level. Their refreshes stay within budget like automations'.
+  A full-access link acts as a person. Other links are refused. A thread's
+  agent may only list items in its project's repositories, including a
+  repository shared by several projects. It gets no account reports and
+  cannot follow the stream, refresh or mark. Titles come from strangers.
+  No inbox change wakes a thread, sends it a message or starts one.
 
-- **Sources** contribute to `inbox/source`. The code hosts supply pull requests
-  the user must review or wrote, and the trackers supply issues assigned to,
-  written by or mentioning them. Those are T3 Code's own list filters. Sentry
-  alerts come later.
-- **It polls**, every two minutes while the inbox is open and every five
-  otherwise, through the same rate limits as the rest of the code host.
-- **Seen, snoozed and done are ours,** kept per space. A done item comes back
-  when something new happens to it upstream.
-- **A change becomes an event** on the bus (`github.pull_request.opened`), so
-  an automation can react to it. Each event is claimed once.
-- **Every action is a command**: start a thread to fix, plan or ask; comment;
-  snooze; mark done; for a pull request, check out, review, merge.
-- **Accounts** come from the `connections` extension, chosen per space and
-  per project as described under Accounts.
+Not built: events on a bus for automations (`github.pull_request.opened`,
+each claimed once), alerts, trackers that are not code hosts (Linear, Jira,
+Sentry), commands that start a thread from an item (`threads.create` with
+the item's `project`, then `threads.linkPullRequest` or `threads.linkIssue`
+with its `url`, already do it), the view, and `threadId`. An item's
+thread would need one read for all its items: `threads.list` filters by one
+pull request or one issue at a time, so it needs a filter that takes many
+(`pullRequests` and `issues` lists matched in the same SQL), or the sidebar
+row's links read in one query through an offer of `threads`. Accounts come
+from `source-control`'s settings until the `connections` extension exists,
+chosen per space and per project as described under Accounts.
 
 ### Automations
 
@@ -4969,8 +5033,9 @@ unblock/
 │   ├── mcp-servers/      the user's own MCP servers, run by the kernel for the threads offered them
 │   ├── automations/      triggers, timers and runs that start threads by themselves
 │   ├── workflows/        durable runs of the workflows space extensions define, on upstream's engine
+│   ├── inbox/            pull requests and issues that need the user, from the code hosts
 │   ├── spaces/           people, invitations, roles, presence, the audit view
-│   └── …                 connections, issues, inbox, bots, computer, ssh, railway
+│   └── …                 connections, issues, bots, computer, ssh, railway
 ├── crates/               Rust: the client's feature and shared crates, those copied from opencode-rune, the desktop helper
 ├── docs/
 ├── assets/               provider and brand icons
@@ -5071,7 +5136,11 @@ not do before.
    upstream's engine, started by `workflows.start` or an automation's command
    action, proven on `TestClock` by the ported engine tests and against a
    real kernel in `apps/cli/test/workflows.test.ts`, a run stopped with `un
-   stop` and continued included. The inbox and bots are not built.
+   stop` and continued included. The inbox's kernel half over the code
+   hosts is built (`extensions/inbox`, with `source-control` as its source),
+   proven on `TestClock` in `extensions/inbox/test` and against a real
+   kernel and a fake GitHub in `apps/cli/test/inbox.test.ts`; its view,
+   events for automations and other trackers are not. Bots are not built.
 10. **Importing.** T3 Code first, then the other apps. It can start as soon as
     threads exist, and has to be ready before anyone is asked to switch.
 11. **Sharing extensions.** The sandbox, the audit, the catalog. Proof: an

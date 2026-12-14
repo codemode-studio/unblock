@@ -46,6 +46,38 @@ export const makeAccounts = () => ({
 });
 export type Accounts = ReturnType<typeof makeAccounts>;
 
+const pauseOf = (accounts: Accounts, account: string, retryAt: number | undefined, now: number) => {
+  const until = Math.max(retryAt ?? now + RATE_LIMIT_PAUSE_MS, now);
+  accounts.pausedUntil.set(account, Math.max(until, accounts.pausedUntil.get(account) ?? 0));
+};
+
+/** Pauses every read `account` makes until a rate limit's reset, or a minute when the host names none. */
+export const pause = (accounts: Accounts, account: string, retryAt: number | undefined) =>
+  Effect.map(Clock.currentTimeMillis, (now) => pauseOf(accounts, account, retryAt, now));
+
+/**
+ * Counts `count` reads `account` is about to make together, from the same
+ * budget as every other read: refused while a rate limit pauses the account,
+ * and, unless `fresh`, when they do not all fit in its reads for this minute.
+ * Why it is refused, or undefined when the reads may go ahead.
+ */
+export const take = (accounts: Accounts, account: string, count: number, fresh: boolean) =>
+  Effect.map(Clock.currentTimeMillis, (now) => {
+    const paused = accounts.pausedUntil.get(account) ?? 0;
+    if (paused > now) {
+      return `${account} is rate limited until ${new Date(paused).toISOString()}.`;
+    }
+    const recent = (accounts.spent.get(account) ?? []).filter((at) => now - at < MINUTE_MS);
+    const fits = recent.length + count <= READS_PER_MINUTE;
+    accounts.spent.set(
+      account,
+      fits || fresh ? [...recent, ...Array.from({ length: count }, () => now)] : recent,
+    );
+    return fits || fresh
+      ? undefined
+      : `${account} has read its share of the code host for now; the inbox is read again later.`;
+  });
+
 /**
  * What threads' pull requests read, kept per pull request: each is read at
  * most once however many threads link to it, again only when its cadence
@@ -108,8 +140,7 @@ export const make = <P extends Pulled>(accounts: Accounts = makeAccounts()) =>
         const key = keyOf(repository, number);
         const entry = entries.get(key);
         if (error.reason === "rate-limited") {
-          const until = Math.max(error.retryAt ?? now + RATE_LIMIT_PAUSE_MS, now);
-          pausedUntil.set(account, Math.max(until, pausedUntil.get(account) ?? 0));
+          pauseOf(accounts, account, error.retryAt, now);
           return new Unread({ reason: error.message });
         }
         const backoffMs =
