@@ -9,7 +9,7 @@ const KEBAB = /^[a-z0-9]+(-[a-z0-9]+)*(\.[a-z0-9]+(-[a-z0-9]+)*)*$/;
 
 const FIXED_NAMES = [
   /^\./,
-  /^(README|AGENTS|ARCHITECTURE|CLAUDE|DESIGN)\.md$/,
+  /^(README|AGENTS|ARCHITECTURE|CLAUDE|DESIGN|SKILL)\.md$/,
   /^LICENSE/,
   /^(package|extension|port)\.json$/,
   /^tsconfig.*\.json$/,

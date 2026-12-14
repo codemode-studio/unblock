@@ -1,0 +1,59 @@
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
+
+export interface FakeAccount {
+  readonly login: string;
+  readonly token: string;
+  readonly active?: boolean;
+}
+
+const stateOf = (home: string) => NodePath.join(home, "fake-gh");
+
+/**
+ * Signs the fake `gh` of the kernel on `home` in to `accounts` on `host`, as
+ * `gh auth status --json hosts` reports them, each with the token
+ * `gh auth token --hostname <host> --user <login>` hands over, and the active
+ * one as `gh config get user --host <host>` names it. With `unreachable`,
+ * `gh auth status` says each check timed out, as when GitHub cannot be reached.
+ */
+export const signInGh = (
+  home: string,
+  accounts: ReadonlyArray<FakeAccount>,
+  { host = "github.com", unreachable = false } = {},
+) => {
+  const state = stateOf(home);
+  NodeFS.mkdirSync(NodePath.join(state, "tokens", host), { recursive: true });
+  NodeFS.mkdirSync(NodePath.join(state, "users"), { recursive: true });
+  for (const account of accounts) {
+    NodeFS.writeFileSync(NodePath.join(state, "tokens", host, account.login), `${account.token}\n`);
+  }
+  const active = accounts.find((account) => account.active === true);
+  if (active === undefined) NodeFS.rmSync(NodePath.join(state, "users", host), { force: true });
+  else NodeFS.writeFileSync(NodePath.join(state, "users", host), `${active.login}\n`);
+  NodeFS.writeFileSync(
+    NodePath.join(state, "status.json"),
+    JSON.stringify({
+      hosts: {
+        [host]: accounts.map((account) => ({
+          ...(unreachable
+            ? { state: "timeout", error: "timeout trying to check the token" }
+            : { state: "success" }),
+          active: account.active === true,
+          host,
+          login: account.login,
+          tokenSource: "keyring",
+          scopes: "repo, read:org",
+          gitProtocol: "https",
+        })),
+      },
+    }),
+  );
+};
+
+/** Every call the fake `gh` of `home` answered or refused, one line of arguments each. */
+export const ghCalls = (home: string) => {
+  const file = NodePath.join(stateOf(home), "calls.log");
+  return NodeFS.existsSync(file)
+    ? NodeFS.readFileSync(file, "utf8").split("\n").filter(Boolean)
+    : [];
+};

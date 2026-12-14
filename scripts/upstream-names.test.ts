@@ -54,8 +54,11 @@ it("names no file or part of the product after T3 Code outside its provenance an
   for (const file of listed.split("\0").filter(Boolean)) {
     if (UPSTREAM_NAME.test(file.replaceAll("LICENSE-T3CODE", ""))) found.push(file);
     const full = path.join(root, file);
-    if (!fs.existsSync(full)) continue;
-    const bytes = fs.readFileSync(full);
+    const stat = fs.lstatSync(full, { throwIfNoEntry: false });
+    if (!stat) continue;
+    const bytes = stat.isSymbolicLink()
+      ? fs.readlinkSync(full, { encoding: "buffer" })
+      : fs.readFileSync(full);
     if (bytes.includes(0)) continue;
     const allowed = [
       ...EVERYWHERE,

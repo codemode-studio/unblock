@@ -32,6 +32,7 @@ import { connect } from "./http-mcp.ts";
 import { repository } from "./scripted-kernel.ts";
 import "./fake-tailscale.ts";
 import { withShortFolder } from "./short-folder.ts";
+import { overMcp } from "./stdio-mcp.ts";
 
 const REPO = NodeURL.fileURLToPath(new URL("../../../", import.meta.url));
 const MAIN = NodePath.join(REPO, "apps/cli/src/main.ts");
@@ -172,49 +173,6 @@ const run = <A, E>(
       Effect.scoped,
     ),
   );
-
-/**
- * Opens an MCP session over `un mcp --level full-access` on `home`'s
- * kernel, runs `use` with a way to make requests, and closes it. A request
- * answers its result, or undefined when the server answered an error.
- */
-const overMcp = async <A>(
-  home: string,
-  use: (request: (method: string, params?: object) => Promise<unknown>) => Promise<A>,
-) => {
-  const child = NodeChildProcess.spawn(process.execPath, [MAIN, "mcp", "--level", "full-access"], {
-    env: { ...process.env, UNBLOCK_HOME: home, UNBLOCK_MACHINE: "" },
-    stdio: ["pipe", "pipe", "inherit"],
-  });
-  const exited = new Promise((resolve) => child.once("close", resolve));
-  const replies = new Map<number, (message: { result?: unknown }) => void>();
-  NodeReadline.createInterface({ input: child.stdout! }).on("line", (line) => {
-    const message = JSON.parse(line) as { id?: number; result?: unknown };
-    if (message.id !== undefined) replies.get(message.id)?.(message);
-  });
-  let nextId = 0;
-  const request = (method: string, params: object = {}) =>
-    new Promise<unknown>((resolve) => {
-      nextId += 1;
-      replies.set(nextId, (message) => resolve(message.result));
-      child.stdin!.write(`${JSON.stringify({ jsonrpc: "2.0", id: nextId, method, params })}\n`);
-    });
-  try {
-    await request("initialize", {
-      protocolVersion: "2025-06-18",
-      capabilities: {},
-      clientInfo: { name: "test", version: "0.0.0" },
-    });
-    child.stdin!.write(
-      `${JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" })}\n`,
-    );
-    return await use(request);
-  } finally {
-    child.stdin!.end();
-    child.kill();
-    await exited;
-  }
-};
 
 const modeOf = (folder: string) => NodeFS.statSync(folder).mode & 0o777;
 
