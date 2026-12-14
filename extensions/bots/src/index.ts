@@ -11,12 +11,26 @@ import type { AccessMode } from "./model.ts";
 const runLevel = (mode: AccessMode): AccessMode =>
   rank(mode) >= rank("auto-accept-edits") ? mode : "auto-accept-edits";
 
+const destructiveLevel = (mode: AccessMode): AccessMode =>
+  rank(mode) >= rank("auto") ? mode : "auto";
+
 const Created = Schema.Struct({ threadId: Schema.String });
 const Sent = Schema.Struct({ runId: Schema.String, sequence: Schema.Number });
 const ThreadDetail = Schema.Struct({
-  projection: Schema.Struct({ thread: Schema.Struct({ projectId: Schema.String }) }),
+  projection: Schema.Struct({
+    thread: Schema.Struct({ projectId: Schema.String }),
+    messages: Schema.Array(
+      Schema.Struct({
+        role: Schema.String,
+        text: Schema.String,
+        createdAt: Schema.String,
+      }),
+    ),
+  }),
 });
 const Project = Schema.Struct({ project: Schema.Struct({ workspaceRoot: Schema.String }) });
+const AddedProject = Schema.Struct({ project: Schema.Struct({ id: Schema.String }) });
+const CreatedAutomation = Schema.Struct({ automation: Schema.Struct({ id: Schema.String }) });
 
 const makeThreads = (calls: Calls.Calls["Service"]): Engine.Threads => {
   const call = <S extends Schema.Top>(
@@ -52,23 +66,46 @@ const makeThreads = (calls: Calls.Calls["Service"]): Engine.Threads => {
           Created,
         );
         // Hide the bot's internal memory-folder project from active projects and inbox.
-        yield* call(
+        const projectId = yield* call(
           bot.accessMode,
           "threads.get",
           { threadId: created.threadId },
           ThreadDetail,
         ).pipe(
           Effect.flatMap(({ projection }) =>
-            calls.run(
-              "projects.update",
-              { projectId: projection.thread.projectId, archived: true },
-              { who: "bot", level: "auto-accept-edits" },
-            ),
+            calls
+              .run(
+                "projects.update",
+                { projectId: projection.thread.projectId, archived: true },
+                { who: "bot", level: "auto-accept-edits" },
+              )
+              .pipe(Effect.as(projection.thread.projectId)),
           ),
-          Effect.ignore,
+          Effect.orElseSucceed(() => null),
         );
-        return created.threadId;
+        return { threadId: created.threadId, projectId };
       }),
+    ensureMemoryProject: (bot) =>
+      Effect.gen(function* () {
+        const added = yield* call(
+          bot.accessMode,
+          "projects.add",
+          { folder: bot.memoryPath, title: bot.name },
+          AddedProject,
+        );
+        yield* calls
+          .run(
+            "projects.update",
+            { projectId: added.project.id, archived: true },
+            { who: "bot", level: "auto-accept-edits" },
+          )
+          .pipe(Effect.ignore);
+        return added.project.id;
+      }),
+    readRecentMessages: (threadId) =>
+      call("approval-required", "threads.get", { threadId }, ThreadDetail).pipe(
+        Effect.map(({ projection }) => projection.messages.slice(-40)),
+      ),
     sendToBot: (bot, threadId, text, options) =>
       call(
         bot.accessMode,
@@ -111,6 +148,33 @@ const makeThreads = (calls: Calls.Calls["Service"]): Engine.Threads => {
         );
         return { threadId: created.threadId, runId: sent.runId };
       }),
+    createRoutine: (input) =>
+      call(
+        input.bot.accessMode,
+        "automations.create",
+        {
+          name: input.name,
+          triggers: input.triggers,
+          projectId: input.projectId,
+          accessMode: input.bot.accessMode,
+          enabled: input.enabled,
+          action: {
+            kind: "command",
+            command: input.command,
+            input: input.commandInput,
+            ...(input.dataField === undefined ? {} : { dataField: input.dataField }),
+          },
+        },
+        CreatedAutomation,
+      ).pipe(Effect.map(({ automation }) => automation.id)),
+    removeRoutine: (bot, automationId) =>
+      calls
+        .run(
+          "automations.remove",
+          { automationId },
+          { who: "bot", level: destructiveLevel(bot.accessMode) },
+        )
+        .pipe(Effect.asVoid, Effect.ignore),
   };
 };
 

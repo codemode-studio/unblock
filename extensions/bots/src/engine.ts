@@ -24,9 +24,21 @@ export class Refused extends Schema.TaggedError<Refused>()("BotRefused", {
   message: Schema.String,
 }) {}
 
+export interface RecentMessage {
+  readonly role: string;
+  readonly text: string;
+  readonly createdAt: string;
+}
+
 export interface Threads {
   readonly exists: (threadId: string) => Effect.Effect<boolean>;
-  readonly createBotThread: (bot: Bot) => Effect.Effect<string, Refused>;
+  readonly createBotThread: (
+    bot: Bot,
+  ) => Effect.Effect<{ readonly threadId: string; readonly projectId: string | null }, Refused>;
+  readonly ensureMemoryProject: (bot: Bot) => Effect.Effect<string, Refused>;
+  readonly readRecentMessages: (
+    threadId: string,
+  ) => Effect.Effect<ReadonlyArray<RecentMessage>, Refused>;
   readonly sendToBot: (
     bot: Bot,
     threadId: string,
@@ -45,6 +57,17 @@ export interface Threads {
     readonly workspace: "worktree" | "folder";
     readonly text?: string | undefined;
   }) => Effect.Effect<{ readonly threadId: string; readonly runId: string | null }, Refused>;
+  readonly createRoutine: (input: {
+    readonly bot: Bot;
+    readonly projectId: string;
+    readonly name: string;
+    readonly triggers: ReadonlyArray<Record<string, unknown>>;
+    readonly command: "bots.send" | "bots.consolidate";
+    readonly commandInput: Readonly<Record<string, Schema.Json>>;
+    readonly dataField?: string | undefined;
+    readonly enabled: boolean;
+  }) => Effect.Effect<string, Refused>;
+  readonly removeRoutine: (bot: Bot, automationId: string) => Effect.Effect<void>;
 }
 
 export interface CreateInput {
@@ -204,6 +227,9 @@ export const make = Effect.fnUntraced(function* (options: {
             threadId: null,
             memoryPath,
             chainDepth: 0,
+            routines: [],
+            memoryProjectId: null,
+            lastConsolidatedAt: null,
             createdAt: now,
             updatedAt: now,
           };
@@ -235,14 +261,155 @@ export const make = Effect.fnUntraced(function* (options: {
         }),
       ),
     remove: (botOrName: string) =>
-      lock.withPermit(
-        Effect.gen(function* () {
-          const bot = yield* requireLocked(botOrName);
-          yield* Effect.orDie(bots.delete(bot.id));
-          cache.delete(bot.id);
-          return bot;
-        }),
-      ),
+      Effect.gen(function* () {
+        const bot = yield* lock.withPermit(
+          Effect.gen(function* () {
+            const found = yield* requireLocked(botOrName);
+            yield* Effect.orDie(bots.delete(found.id));
+            cache.delete(found.id);
+            return found;
+          }),
+        );
+        for (const automationId of bot.routines ?? []) {
+          yield* options.threads.removeRoutine(bot, automationId);
+        }
+        return bot;
+      }),
+    addRoutine: (input: {
+      readonly botId: string;
+      readonly name: string;
+      readonly triggers: ReadonlyArray<Record<string, unknown>>;
+      readonly prompt?: string | undefined;
+      readonly command?: "bots.send" | "bots.consolidate" | undefined;
+      readonly projectId?: string | undefined;
+      readonly enabled?: boolean | undefined;
+      readonly dataField?: string | undefined;
+    }) =>
+      Effect.gen(function* () {
+        const bot = yield* lock.withPermit(requireLocked(input.botId));
+        let projectId = input.projectId ?? bot.memoryProjectId ?? undefined;
+        if (projectId === undefined) {
+          yield* Memory.ensureMemoryDir(bot.memoryPath).pipe(Effect.mapError(memoryRefusal));
+          projectId = yield* options.threads.ensureMemoryProject(bot);
+          const resolvedProjectId = projectId;
+          yield* lock.withPermit(
+            Effect.gen(function* () {
+              const latest = cache.get(bot.id);
+              if (latest !== undefined && latest.memoryProjectId !== resolvedProjectId) {
+                yield* saveLocked({ ...latest, memoryProjectId: resolvedProjectId });
+              }
+            }),
+          );
+        }
+        const command = input.command ?? "bots.send";
+        const commandInput: Readonly<Record<string, Schema.Json>> =
+          command === "bots.consolidate"
+            ? { bot: bot.id }
+            : { bot: bot.id, text: input.prompt ?? "" };
+        const automationId = yield* options.threads.createRoutine({
+          bot,
+          projectId,
+          name: input.name,
+          triggers: input.triggers,
+          command,
+          commandInput,
+          dataField: command === "bots.send" ? (input.dataField ?? "data") : undefined,
+          enabled: input.enabled ?? true,
+        });
+        const updated = yield* lock.withPermit(
+          Effect.gen(function* () {
+            const latest = yield* requireLocked(bot.id);
+            const routines = [...new Set([...(latest.routines ?? []), automationId])];
+            return yield* saveLocked({
+              ...latest,
+              routines,
+              updatedAt: yield* Clock.currentTimeMillis,
+            });
+          }),
+        );
+        return { botId: updated.id, automationId, routines: updated.routines ?? [] };
+      }),
+    removeRoutine: (botId: string, automationId: string) =>
+      Effect.gen(function* () {
+        const bot = yield* lock.withPermit(
+          Effect.gen(function* () {
+            const latest = yield* requireLocked(botId);
+            const existing = latest.routines ?? [];
+            if (!existing.includes(automationId)) {
+              return yield* refuse(
+                `Automation ${automationId} is not a routine owned by ${latest.name}.`,
+              );
+            }
+            const routines = existing.filter((id) => id !== automationId);
+            return yield* saveLocked({
+              ...latest,
+              routines,
+              updatedAt: yield* Clock.currentTimeMillis,
+            });
+          }),
+        );
+        yield* options.threads.removeRoutine(bot, automationId);
+        return { botId: bot.id, automationId, removed: true, routines: bot.routines ?? [] };
+      }),
+    consolidate: (input: { readonly botId: string; readonly force?: boolean | undefined }) =>
+      Effect.gen(function* () {
+        const bot = yield* lock.withPermit(requireLocked(input.botId));
+        if (bot.threadId === null || !(yield* options.threads.exists(bot.threadId))) {
+          return {
+            botId: bot.id,
+            consolidated: false,
+            reason: "This bot has no conversation yet.",
+            messageCount: 0,
+            threadId: null,
+            runId: null,
+          };
+        }
+        const messages = yield* options.threads.readRecentMessages(bot.threadId);
+        const watermark = bot.lastConsolidatedAt ?? null;
+        const recent =
+          watermark === null || input.force === true
+            ? messages
+            : messages.filter((msg) => {
+                const ts = Date.parse(msg.createdAt);
+                return Number.isNaN(ts) || ts > watermark;
+              });
+        if (recent.length === 0) {
+          return {
+            botId: bot.id,
+            consolidated: false,
+            reason: "No new messages since the last consolidation.",
+            messageCount: 0,
+            threadId: bot.threadId,
+            runId: null,
+          };
+        }
+        const index = yield* Memory.readIndex(bot.memoryPath).pipe(Effect.mapError(memoryRefusal));
+        const notes = yield* Memory.listNotes(bot.memoryPath).pipe(Effect.mapError(memoryRefusal));
+        const consolidationText = [
+          `Memory consolidation pass: review the ${recent.length} recent message(s) in this conversation and file anything durable (decisions, preferences, ongoing work, lessons learned) into your memory notes using bots.memoryWrite.`,
+          `Existing notes: ${notes.length === 0 ? "(none)" : notes.join(", ")}.`,
+          `Update index.md so future runs have a concise table of contents. Skip transient chatter.`,
+        ].join("\n");
+        const prompt = composePrompt({ bot, index, text: consolidationText });
+        const sent = yield* options.threads.sendToBot(bot, bot.threadId, prompt, { mode: "queue" });
+        const now = yield* Clock.currentTimeMillis;
+        yield* lock.withPermit(
+          Effect.gen(function* () {
+            const latest = cache.get(bot.id);
+            if (latest !== undefined) {
+              yield* saveLocked({ ...latest, lastConsolidatedAt: now, updatedAt: now });
+            }
+          }),
+        );
+        return {
+          botId: bot.id,
+          consolidated: true,
+          reason: null,
+          messageCount: recent.length,
+          threadId: bot.threadId,
+          runId: sent.runId,
+        };
+      }),
     send: (input: {
       readonly target: string;
       readonly text: string;
@@ -267,16 +434,20 @@ export const make = Effect.fnUntraced(function* (options: {
             }
             yield* Memory.ensureMemoryDir(target.memoryPath).pipe(Effect.mapError(memoryRefusal));
             let threadId = target.threadId;
+            let memoryProjectId = target.memoryProjectId ?? null;
             if (threadId !== null && !(yield* options.threads.exists(threadId))) {
               threadId = null;
             }
             if (threadId === null) {
-              threadId = yield* options.threads.createBotThread(target);
+              const created = yield* options.threads.createBotThread(target);
+              threadId = created.threadId;
+              if (created.projectId !== null) memoryProjectId = created.projectId;
             }
             const now = yield* Clock.currentTimeMillis;
             const saved = yield* saveLocked({
               ...target,
               threadId,
+              memoryProjectId,
               chainDepth: nextDepth,
               updatedAt: now,
             });

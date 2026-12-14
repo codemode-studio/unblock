@@ -48,7 +48,7 @@ const Get = Command.make("bots.get", {
 const Create = Command.make("bots.create", {
   title: "Create a bot",
   description:
-    "Creates a named bot with standing instructions, a persistent thread and an editable memory folder.",
+    "Creates a named bot with standing instructions, a persistent thread and an editable memory folder. dailyMemory adds a daily memory consolidation routine.",
   access: "write",
   expose: everyone,
   input: Schema.Struct({
@@ -58,6 +58,12 @@ const Create = Command.make("bots.create", {
     modelSelection: ModelSelection,
     accessMode: AccessMode,
     machine: Schema.optional(Machine),
+    dailyMemory: Schema.optional(Schema.Boolean),
+    dailyMemoryTime: Schema.optional(
+      Schema.String.check(Schema.isPattern(/^([01]?\d|2[0-3]):([0-5]\d)$/)).annotate({
+        description: "HH:MM 24-hour time for daily memory consolidation (default 03:00).",
+      }),
+    ),
   }),
   output: Schema.Struct({ bot: Bot }),
 });
@@ -80,11 +86,73 @@ const Update = Command.make("bots.update", {
 
 const Remove = Command.make("bots.remove", {
   title: "Delete a bot",
-  description: "Deletes the bot record. Its editable memory files stay on disk.",
+  description:
+    "Deletes the bot record and any routines it owns. Its editable memory files stay on disk.",
   access: "destructive",
   expose: everyone,
   input: Schema.Struct({ bot: BotRef }),
   output: Schema.Struct({ removed: Schema.Boolean }),
+});
+
+const AddRoutine = Command.make("bots.addRoutine", {
+  title: "Add a routine to a bot",
+  description:
+    "Creates an automation owned by this bot that messages its thread when a schedule or event trigger fires.",
+  access: "write",
+  expose: everyone,
+  input: Schema.Struct({
+    bot: Schema.optional(BotRef),
+    name: Schema.String.check(Schema.isTrimmed(), Schema.isMinLength(1), Schema.isMaxLength(200)),
+    triggers: Schema.Array(Schema.Record(Schema.String, Schema.Unknown)).check(
+      Schema.isMinLength(1),
+    ),
+    prompt: Schema.NonEmptyString,
+    projectId: Schema.optional(Schema.String),
+    enabled: Schema.optional(Schema.Boolean),
+  }),
+  output: Schema.Struct({
+    botId: BotId,
+    automationId: Schema.String,
+    routines: Schema.Array(Schema.String),
+  }),
+});
+
+const RemoveRoutine = Command.make("bots.removeRoutine", {
+  title: "Remove a bot's routine",
+  description: "Deletes an automation owned by this bot.",
+  access: "destructive",
+  expose: everyone,
+  input: Schema.Struct({
+    bot: Schema.optional(BotRef),
+    automationId: Schema.NonEmptyString,
+  }),
+  output: Schema.Struct({
+    botId: BotId,
+    automationId: Schema.String,
+    removed: Schema.Boolean,
+    routines: Schema.Array(Schema.String),
+  }),
+});
+
+const Consolidate = Command.make("bots.consolidate", {
+  title: "Consolidate a bot's memory",
+  description:
+    "Reviews messages since the last consolidation pass and prompts the bot to file durable notes into its memory folder.",
+  access: "write",
+  expose: everyone,
+  acceptsAutomations: true,
+  input: Schema.Struct({
+    bot: Schema.optional(BotRef),
+    force: Schema.optional(Schema.Boolean),
+  }),
+  output: Schema.Struct({
+    botId: BotId,
+    consolidated: Schema.Boolean,
+    reason: Schema.NullOr(Schema.String),
+    messageCount: Schema.Int,
+    threadId: Schema.NullOr(Schema.String),
+    runId: Schema.NullOr(Schema.String),
+  }),
 });
 
 const Send = Command.make("bots.send", {
@@ -236,7 +304,8 @@ export const register = Effect.fnUntraced(function* (options: {
     Effect.gen(function* () {
       yield* within(caller, input.accessMode, "This bot");
       yield* onThisMachine(input.machine);
-      const bot = yield* (yield* engine)
+      const ready = yield* engine;
+      let bot = yield* ready
         .create({
           name: input.name,
           avatar: input.avatar,
@@ -246,6 +315,18 @@ export const register = Effect.fnUntraced(function* (options: {
           machine: options.machine,
         })
         .pipe(Effect.mapError(explain));
+      if (input.dailyMemory === true) {
+        yield* ready
+          .addRoutine({
+            botId: bot.id,
+            name: `${bot.name} — daily memory`,
+            triggers: [{ kind: "schedule", timeOfDay: input.dailyMemoryTime ?? "03:00" }],
+            command: "bots.consolidate",
+            enabled: true,
+          })
+          .pipe(Effect.mapError(explain));
+        bot = yield* ready.find(bot.id).pipe(Effect.mapError(explain));
+      }
       return { bot };
     }),
   );
@@ -270,6 +351,60 @@ export const register = Effect.fnUntraced(function* (options: {
       yield* within(caller, before.accessMode, `Deleting ${before.name}, which`);
       yield* ready.remove(before.id).pipe(Effect.mapError(explain));
       return { removed: true };
+    }),
+  );
+
+  yield* Command.handle(AddRoutine, (input, caller) =>
+    Effect.gen(function* () {
+      const ready = yield* engine;
+      const bot = yield* resolveBot(ready, input.bot, caller);
+      yield* within(caller, bot.accessMode, `Adding a routine to ${bot.name}, which`);
+      const callerBot = yield* ready.findByThread(caller.thread);
+      if (callerBot !== undefined && callerBot.id !== bot.id) {
+        return yield* refuse(`Bot ${callerBot.name} cannot add routines to ${bot.name}.`);
+      }
+      return yield* ready
+        .addRoutine({
+          botId: bot.id,
+          name: input.name,
+          triggers: input.triggers,
+          prompt: input.prompt,
+          projectId: input.projectId,
+          enabled: input.enabled,
+        })
+        .pipe(Effect.mapError(explain));
+    }),
+  );
+
+  yield* Command.handle(RemoveRoutine, (input, caller) =>
+    Effect.gen(function* () {
+      const ready = yield* engine;
+      const bot = yield* resolveBot(ready, input.bot, caller);
+      yield* within(caller, bot.accessMode, `Removing a routine from ${bot.name}, which`);
+      const callerBot = yield* ready.findByThread(caller.thread);
+      if (callerBot !== undefined && callerBot.id !== bot.id) {
+        return yield* refuse(`Bot ${callerBot.name} cannot remove routines from ${bot.name}.`);
+      }
+      return yield* ready.removeRoutine(bot.id, input.automationId).pipe(Effect.mapError(explain));
+    }),
+  );
+
+  yield* Command.handle(Consolidate, (input, caller) =>
+    Effect.gen(function* () {
+      const ready = yield* engine;
+      const bot = yield* resolveBot(ready, input.bot, caller);
+      yield* within(caller, bot.accessMode, `Consolidating ${bot.name}'s memory, which`);
+      if (caller.thread !== undefined) {
+        const callerBot = yield* ready.findByThread(caller.thread);
+        if (callerBot === undefined || callerBot.id !== bot.id) {
+          return yield* refuse(
+            `A thread's agent can consolidate only its own bot's memory, not ${bot.name}'s.`,
+          );
+        }
+      }
+      return yield* ready
+        .consolidate({ botId: bot.id, force: input.force })
+        .pipe(Effect.mapError(explain));
     }),
   );
 

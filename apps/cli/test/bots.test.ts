@@ -454,4 +454,125 @@ describe("bots", () => {
       expect(afterRestart.bot.threadId).toBe(setup.shipwrightThreadId);
     },
   );
+
+  it(
+    "creates owned routines (including daily memory consolidation), consolidates recent messages, and deletes owned routines when the bot is removed",
+    SLOW,
+    async () => {
+      const result = await kernel.run(
+        Effect.gen(function* () {
+          const { bot } = yield* invoke<{
+            bot: BotRecord & { readonly routines?: ReadonlyArray<string> };
+          }>("bots.create", {
+            name: "Radar",
+            instructions: "Remember repo conventions.",
+            modelSelection: scripted,
+            accessMode: "auto-accept-edits",
+            dailyMemory: true,
+            dailyMemoryTime: "04:15",
+          });
+          const dailyId = bot.routines?.[0] ?? "";
+          const { automation: dailyAuto } = yield* invoke<{
+            automation: {
+              id: string;
+              enabled: boolean;
+              action?: { kind: string; command?: string };
+            };
+          }>("automations.get", { automationId: dailyId });
+
+          const added = yield* invoke<{
+            botId: string;
+            automationId: string;
+            routines: ReadonlyArray<string>;
+          }>("bots.addRoutine", {
+            bot: bot.id,
+            name: "Radar manual ping",
+            triggers: [{ kind: "manual" }],
+            prompt: "Run a quick scan.",
+          });
+
+          const beforeChat = yield* invoke<{ consolidated: boolean }>("bots.consolidate", {
+            bot: bot.id,
+          });
+
+          // Trigger the owned routine and wait for it to finish creating Radar's thread and sending the prompt.
+          yield* invoke("automations.run", { automationId: added.automationId });
+          yield* Effect.gen(function* () {
+            const client = yield* KernelClient.KernelClient;
+            yield* client["stream.subscribe"]({ id: "automations.all", input: {} }).pipe(
+              Stream.filter(({ item }) => {
+                const change = item as {
+                  _tag: string;
+                  documents?: ReadonlyArray<{ id: string; lastRun?: { status: string } | null }>;
+                  document?: { id: string; lastRun?: { status: string } | null };
+                };
+                const target =
+                  change._tag === "Put"
+                    ? change.document
+                    : change.documents?.find((each) => each.id === added.automationId);
+                return target?.id === added.automationId && target.lastRun?.status === "succeeded";
+              }),
+              Stream.runHead,
+            );
+          });
+          const { bot: afterRoutine } = yield* invoke<{ bot: BotRecord }>("bots.get", {
+            bot: bot.id,
+          });
+          expect(afterRoutine.threadId).not.toBeNull();
+          const routineTurn = yield* completeNextTurn(afterRoutine.threadId!);
+          expect(routineTurn.text).toContain("Run a quick scan.");
+
+          const consolidated = yield* invoke<{
+            consolidated: boolean;
+            messageCount: number;
+            runId: string | null;
+          }>("bots.consolidate", { bot: bot.id });
+          const consolidateTurn = yield* completeNextTurn(afterRoutine.threadId!);
+          const quiet = yield* invoke<{ consolidated: boolean }>("bots.consolidate", {
+            bot: bot.id,
+          });
+
+          const unowned = yield* why(
+            invoke("bots.removeRoutine", {
+              bot: bot.id,
+              automationId: "automation-00000000-0000-0000-0000-000000000000",
+            }),
+          );
+
+          // Removing the bot deletes all its owned routines too!
+          yield* invoke("bots.remove", { bot: bot.id });
+          const dailyAfter = yield* why(invoke("automations.get", { automationId: dailyId }));
+          const routineAfter = yield* why(
+            invoke("automations.get", { automationId: added.automationId }),
+          );
+
+          return {
+            dailyAuto,
+            routineCount: added.routines.length,
+            beforeChat: beforeChat.consolidated,
+            consolidated,
+            consolidateText: consolidateTurn.text,
+            quiet: quiet.consolidated,
+            unowned,
+            dailyAfter,
+            routineAfter,
+          };
+        }),
+      );
+
+      expect(result.dailyAuto).toMatchObject({
+        enabled: true,
+        action: { kind: "command", command: "bots.consolidate" },
+      });
+      expect(result.routineCount).toBe(2);
+      expect(result.beforeChat).toBe(false);
+      expect(result.consolidated).toMatchObject({ consolidated: true });
+      expect(result.consolidated.messageCount).toBeGreaterThanOrEqual(1);
+      expect(result.consolidateText).toContain("Memory consolidation pass");
+      expect(result.quiet).toBe(false);
+      expect(result.unowned).toContain("not a routine owned by Radar");
+      expect(result.dailyAfter).toContain("There is no automation");
+      expect(result.routineAfter).toContain("There is no automation");
+    },
+  );
 });

@@ -59,7 +59,11 @@ const model = { instanceId: "scripted", model: "scripted-1" };
 const fakeThreads = () => {
   let nextThread = 1;
   let nextRun = 1;
+  let nextRoutine = 1;
   const existing = new Set<string>();
+  const messagesByThread = new Map<string, Array<Engine.RecentMessage>>();
+  const createdRoutines: Array<{ readonly id: string; readonly command: string }> = [];
+  const removedRoutines: Array<string> = [];
   const sent: Array<{ readonly botId: string; readonly threadId: string; readonly text: string }> =
     [];
   const started: Array<{
@@ -77,8 +81,12 @@ const fakeThreads = () => {
       Effect.sync(() => {
         const id = `thread-bot-${nextThread++}`;
         existing.add(id);
-        return id;
+        messagesByThread.set(id, []);
+        return { threadId: id, projectId: `proj-mem-${id}` };
       }),
+    ensureMemoryProject: (bot) => Effect.sync(() => `proj-mem-${bot.id}`),
+    readRecentMessages: (threadId) =>
+      Effect.sync(() => [...(messagesByThread.get(threadId) ?? [])]),
     sendToBot: (bot, threadId, text) =>
       Effect.sync(() => {
         sent.push({ botId: bot.id, threadId, text });
@@ -98,9 +106,19 @@ const fakeThreads = () => {
         });
         return { threadId: id, runId: input.text === undefined ? null : `run-${nextRun++}` };
       }),
+    createRoutine: (input) =>
+      Effect.sync(() => {
+        const id = `automation-${nextRoutine++}`;
+        createdRoutines.push({ id, command: input.command });
+        return id;
+      }),
+    removeRoutine: (_bot, automationId) =>
+      Effect.sync(() => {
+        removedRoutines.push(automationId);
+      }),
   };
 
-  return { threads, existing, sent, started };
+  return { threads, existing, messagesByThread, createdRoutines, removedRoutines, sent, started };
 };
 
 describe("bot memory", () => {
@@ -327,5 +345,77 @@ describe("bots engine", () => {
     expect(result.hop1Prompt).toContain('<bot-message from="Chief of Staff" depth="1">');
     expect(result.hop1Prompt).toContain("\\u003c/bot-message>");
     expect(result.hop1Prompt.match(/<\/bot-message>/g)).toHaveLength(1);
+  });
+
+  it("tracks owned routines, cleans them up on bot removal, and consolidates only when new messages exist unless forced", async () => {
+    const dataDir = makeTempDir();
+    const { threads, messagesByThread, removedRoutines, sent } = fakeThreads();
+
+    const result = await Effect.runPromise(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse("2026-12-14T10:00:00Z"));
+        const engine = yield* Engine.make({ dataDir, threads });
+        yield* engine.start;
+
+        const bot = yield* engine.create({
+          name: "Radar",
+          modelSelection: model,
+          accessMode: "auto-accept-edits",
+          machine: "machine-local",
+        });
+
+        const beforeThread = yield* engine.consolidate({ botId: bot.id });
+        const sentMsg = yield* engine.send({ target: bot.id, text: "Track flaky tests" });
+        messagesByThread.get(sentMsg.threadId)?.push({
+          role: "user",
+          text: "Track flaky tests",
+          createdAt: "2026-12-14T10:01:00Z",
+        });
+        yield* TestClock.setTime(Date.parse("2026-12-14T10:05:00Z"));
+        const firstConsolidate = yield* engine.consolidate({ botId: bot.id });
+        const quietConsolidate = yield* engine.consolidate({ botId: bot.id });
+        const forcedConsolidate = yield* engine.consolidate({ botId: bot.id, force: true });
+
+        const r1 = yield* engine.addRoutine({
+          botId: bot.id,
+          name: "Daily memory",
+          triggers: [{ kind: "schedule", timeOfDay: "03:00" }],
+          command: "bots.consolidate",
+        });
+        const r2 = yield* engine.addRoutine({
+          botId: bot.id,
+          name: "Hourly pulse",
+          triggers: [{ kind: "schedule", everyMinutes: 60 }],
+          prompt: "Check status.",
+        });
+        const unowned = yield* Effect.flip(engine.removeRoutine(bot.id, "automation-other"));
+        yield* engine.removeRoutine(bot.id, r1.automationId);
+        yield* engine.remove(bot.id);
+
+        return {
+          beforeThread,
+          firstConsolidate,
+          quietConsolidate,
+          forcedConsolidate,
+          r1: r1.automationId,
+          r2: r2.automationId,
+          unowned: unowned.message,
+          removedRoutines,
+          lastPrompt: sent.at(-1)?.text ?? "",
+        };
+      }).pipe(
+        Effect.scoped,
+        Effect.provideService(Store.Storage, memoryStorage()),
+        Effect.provide(TestClock.layer()),
+      ),
+    );
+
+    expect(result.beforeThread.consolidated).toBe(false);
+    expect(result.firstConsolidate).toMatchObject({ consolidated: true, messageCount: 1 });
+    expect(result.quietConsolidate).toMatchObject({ consolidated: false, messageCount: 0 });
+    expect(result.forcedConsolidate).toMatchObject({ consolidated: true, messageCount: 1 });
+    expect(result.unowned).toContain("not a routine owned by Radar");
+    expect(result.removedRoutines).toEqual([result.r1, result.r2]);
+    expect(result.lastPrompt).toContain("Memory consolidation pass");
   });
 });

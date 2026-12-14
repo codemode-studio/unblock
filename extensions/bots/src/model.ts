@@ -87,6 +87,9 @@ export const Bot = Schema.Struct({
   threadId: Schema.NullOr(Schema.String),
   memoryPath: Schema.String,
   chainDepth: Schema.Int,
+  routines: Schema.optional(Schema.Array(Schema.String)),
+  memoryProjectId: Schema.optional(Schema.NullOr(Schema.String)),
+  lastConsolidatedAt: Schema.optional(Schema.NullOr(Schema.Number)),
   createdAt: Schema.Number,
   updatedAt: Schema.Number,
 });
