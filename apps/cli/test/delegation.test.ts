@@ -668,7 +668,7 @@ describe("delegation", () => {
       const ssh = NodePath.join(scratch, "ssh");
       NodeFS.writeFileSync(
         ssh,
-        `#!/bin/sh\nps -o pgid= $$ >> '${groups}'\necho reached > '${reached}'\nexec cat > /dev/null\n`,
+        `#!/bin/sh\nps -o pgid= $$ >> '${groups}'\necho reached > '${reached}'\nexec cat\n`,
         { mode: 0o755 },
       );
       const repo = repository(NodePath.join(scratch, "monodrive"));
@@ -744,7 +744,7 @@ describe("delegation", () => {
         }),
       );
 
-      expect({ ...result, afterStop: left() }).toEqual({
+      expect({ ...result, afterStop: left() }, own.log.slice(-12).join("\n")).toEqual({
         afterCut: { tasks: 1, child: "failed", worktrees: 1, branches: [] },
         stopped: 130,
         afterStop: { worktrees: 1, branches: [] },
