@@ -12,7 +12,7 @@ import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
-import { type Item, Items, listed, MAX_ITEMS, type SourceStatus, Sources } from "./model.ts";
+import { type Item, Items, MAX_ITEMS, type SourceStatus, Sources } from "./model.ts";
 import type * as Source from "./source.ts";
 
 export const FOLLOWED_MS = 2 * 60 * 1_000;
@@ -434,7 +434,7 @@ export const make = Effect.fnUntraced(function* (options: Options) {
         .filter(afterCursor(filter.cursor));
       const page = matching.slice(0, filter.limit);
       return {
-        items: page.map(listed),
+        items: page,
         next: matching.length > filter.limit && page.length > 0 ? cursorOf(page.at(-1)!) : null,
         sources: yield* status,
       };
@@ -457,7 +457,7 @@ export const make = Effect.fnUntraced(function* (options: Options) {
           changed.push(next);
         }
         yield* Queue.offer(snoozes, undefined);
-        return { items: changed.map(listed), missing };
+        return { items: changed, missing };
       }),
     );
 

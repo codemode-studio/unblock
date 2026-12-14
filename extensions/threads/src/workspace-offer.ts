@@ -7,6 +7,7 @@ import {
   ThreadId,
 } from "@unblock/orchestration-contracts";
 import * as ThreadFolders from "@unblock/orchestration/host/thread-folders";
+import * as ThreadLinks from "@unblock/orchestration/host/thread-links";
 import * as OrchestrationEventStore from "@unblock/orchestration/persistence/OrchestrationEventStore";
 import * as ProjectStore from "@unblock/orchestration/orchestration-v2/ProjectStore";
 import * as ProjectionStore from "@unblock/orchestration/orchestration-v2/ProjectionStore";
@@ -83,6 +84,11 @@ export const register = (machine: EnvironmentId) =>
           Effect.flatMap(projects.getShell),
           Effect.map(Option.isSome),
           Effect.orElseSucceed(() => false),
+        ),
+      linkedThreads: (items, projectId) =>
+        ThreadLinks.linkedThreads(items, projectId).pipe(
+          Effect.provideService(SqlClient.SqlClient, sql),
+          Effect.orElseSucceed(() => new Map<string, string>()),
         ),
       removed: (known) =>
         Stream.unwrap(

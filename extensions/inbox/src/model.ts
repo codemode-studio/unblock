@@ -25,12 +25,17 @@ export const Item = Schema.Struct({
 });
 export type Item = typeof Item.Type;
 
-export const ListedItem = Schema.Struct({ ...Item.fields, ref: Schema.String });
+export const ListedItem = Schema.Struct({
+  ...Item.fields,
+  ref: Schema.String,
+  threadId: Schema.optional(Schema.String),
+});
 export type ListedItem = typeof ListedItem.Type;
 
-export const listed = (item: Item): ListedItem => ({
+export const listed = (item: Item, threadId?: string): ListedItem => ({
   ...item,
   ref: `${item.repository.split("/").at(-1) ?? item.repository}#${item.number}`,
+  ...(threadId === undefined ? {} : { threadId }),
 });
 
 export const SourceStatus = Schema.Struct({

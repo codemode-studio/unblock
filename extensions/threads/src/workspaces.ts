@@ -1,4 +1,5 @@
 import type { Caller } from "@unblock/contracts/caller";
+import type * as ThreadLinks from "@unblock/orchestration/host/thread-links";
 import { ExtensionPoint } from "@unblock/sdk";
 import type * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -24,6 +25,11 @@ export interface Implementation {
   readonly thread: (threadId: string) => Effect.Effect<Workspace | undefined>;
   /** Whether a project, not deleted, has this id. */
   readonly projectExists: (projectId: string) => Effect.Effect<boolean>;
+  /** Each issue or pull request id mapped to its latest active thread, optionally within one project. */
+  readonly linkedThreads?: (
+    items: ReadonlyArray<ThreadLinks.Item>,
+    projectId?: string,
+  ) => Effect.Effect<ReadonlyMap<string, string>>;
   /**
    * Of the threads given, those that no longer exist, then each thread deleted from now on, whose
    * worktree goes with it.

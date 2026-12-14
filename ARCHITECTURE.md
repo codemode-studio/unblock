@@ -4141,7 +4141,12 @@ no code host by name.
   `inbox.markDone` and `inbox.reopen` take up to 100 ids and return the
   changed items and missing ids. `inbox.all` sends all stored items,
   including done and snoozed, then individual changes. Only command
-  results include the display `ref` such as `unblock#21`.
+  results include the display `ref` such as `unblock#21` and, when a
+  local active thread is linked to the item, its `threadId`. The
+  `threads/workspaces` offer looks up the whole result in one read by
+  kind and page URL. The most recently updated thread wins. A project
+  filter restricts the lookup too, including for a thread's agent.
+  Relisting picks up link changes without refreshing the code host.
 - **Who may.** Listing and refreshing take read access. Marks require
   `auto-accept-edits` or higher and touch only this space. Agents acting
   for a person without a thread credential can list, refresh and mark
@@ -4156,11 +4161,7 @@ Not built: events on a bus for automations (`github.pull_request.opened`,
 each claimed once), alerts, trackers that are not code hosts (Linear, Jira,
 Sentry), commands that start a thread from an item (`threads.create` with
 the item's `project`, then `threads.linkPullRequest` or `threads.linkIssue`
-with its `url`, already do it), the view, and `threadId`. An item's
-thread would need one read for all its items: `threads.list` filters by one
-pull request or one issue at a time, so it needs a filter that takes many
-(`pullRequests` and `issues` lists matched in the same SQL), or the sidebar
-row's links read in one query through an offer of `threads`. Accounts come
+with its `url`, already do it) and the view. Accounts come
 from `source-control`'s settings until the `connections` extension exists,
 chosen per space and per project as described under Accounts.
 

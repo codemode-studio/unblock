@@ -17,7 +17,7 @@ import * as Schema from "effect/Schema";
 import * as EffectStream from "effect/Stream";
 
 import * as Engine from "./engine.ts";
-import { Item, Items, ListedItem, SourceStatus } from "./model.ts";
+import { Item, Items, listed, ListedItem, SourceStatus } from "./model.ts";
 import * as Source from "./source.ts";
 
 const PollInterval = Setting.make("inbox.pollInterval", {
@@ -140,6 +140,28 @@ const OTHER_PROJECT = "A thread's agent can list inbox items only for its own pr
 
 const threadAgent = (caller: Caller) => caller.thread !== undefined && caller.origin === undefined;
 
+const projectOf = Effect.fnUntraced(function* (
+  caller: Caller,
+  offer: Workspaces.Implementation | undefined,
+) {
+  if (caller.thread === undefined || caller.origin !== undefined) return undefined;
+  const found = offer === undefined ? undefined : yield* offer.thread(caller.thread);
+  if (found === undefined) {
+    return yield* refuse(`There is no thread ${caller.thread} to read the inbox for.`);
+  }
+  return found.projectId;
+});
+
+const listedItems = Effect.fnUntraced(function* (
+  items: ReadonlyArray<Item>,
+  offer: Workspaces.Implementation | undefined,
+  project?: string,
+) {
+  if (items.length === 0) return [];
+  const links = offer?.linkedThreads ? yield* offer.linkedThreads(items, project) : undefined;
+  return items.map((item) => listed(item, links?.get(item.id)));
+});
+
 const actsAsPerson = (caller: Caller) =>
   (caller.who ?? "person") === "person" ||
   (caller.origin !== undefined && caller.level === "full-access");
@@ -193,29 +215,22 @@ export default Extension.make({
       ([offer]) => offer?.implementation,
     ).pipe(Effect.provideContext(context));
 
-    const projectOf = (caller: Caller) =>
-      Effect.gen(function* () {
-        if (caller.thread === undefined || caller.origin !== undefined) return undefined;
-        const offer = yield* workspaces;
-        const found = offer === undefined ? undefined : yield* offer.thread(caller.thread);
-        if (found === undefined) {
-          return yield* refuse(`There is no thread ${caller.thread} to read the inbox for.`);
-        }
-        return found.projectId;
-      });
-
     yield* Command.handle(List, (input, caller) =>
       Effect.gen(function* () {
-        const project = yield* projectOf(caller);
-        if (project !== undefined && input.project !== undefined && input.project !== project) {
+        const offer = yield* workspaces;
+        const own = yield* projectOf(caller, offer);
+        if (own !== undefined && input.project !== undefined && input.project !== own) {
           return yield* refuse(OTHER_PROJECT);
         }
-        return yield* engine
-          .list({ ...input, project: project ?? input.project, limit: input.limit ?? 50 })
-          .pipe(
-            Effect.map((result) => (project === undefined ? result : { ...result, sources: [] })),
-            Effect.mapError(storeFailure),
-          );
+        const project = own ?? input.project;
+        const page = yield* engine
+          .list({ ...input, project, limit: input.limit ?? 50 })
+          .pipe(Effect.mapError(storeFailure));
+        return {
+          items: yield* listedItems(page.items, offer, project),
+          next: page.next,
+          sources: own === undefined ? page.sources : [],
+        };
       }),
     );
 
@@ -230,7 +245,12 @@ export default Extension.make({
     const marking = (caller: Caller, ids: ReadonlyArray<string>, mark: Engine.Mark) =>
       threadAgent(caller)
         ? Effect.fail(refuse(ONLY_LISTS))
-        : engine.mark(ids, mark).pipe(Effect.mapError(storeFailure));
+        : Effect.gen(function* () {
+            const { items, missing } = yield* engine
+              .mark(ids, mark)
+              .pipe(Effect.mapError(storeFailure));
+            return { items: yield* listedItems(items, yield* workspaces), missing };
+          });
 
     yield* Command.handle(MarkSeen, ({ ids }, caller) => marking(caller, ids, { _tag: "seen" }));
     yield* Command.handle(MarkDone, ({ ids }, caller) => marking(caller, ids, { _tag: "done" }));

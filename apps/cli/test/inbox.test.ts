@@ -35,6 +35,7 @@ const WORK = "gho_inboxWorkTokenThatMustNeverLeak02";
 
 interface InboxItem {
   readonly id: string;
+  readonly threadId?: string;
   readonly account: string;
   readonly kind: string;
   readonly ref: string;
@@ -424,6 +425,11 @@ describe("the inbox", () => {
             modelSelection: { instanceId: "scripted", model: "scripted-model" },
             accessMode: "auto",
           });
+          const issue = items.find(
+            (item) => item.kind === "issue" && item.project === monodrive.projectId,
+          )!;
+          const link = { threadId, issue: String(issue.number) };
+          yield* invoke("threads.linkIssue", link);
           yield* invoke("threads.send", { threadId, text: "What needs me?" });
           const turn = yield* invoke<{ turn: number; mcp: { url: string; authorization: string } }>(
             "scripted.next-turn",
@@ -451,6 +457,7 @@ describe("the inbox", () => {
           );
           const stillUnseen = (yield* listed()).items.find((item) => item.id === one)!.seenAt;
           yield* invoke("scripted.complete", { turn: turn.turn });
+          yield* invoke("threads.unlinkIssue", link);
           return {
             listedReadOnly,
             markReadOnly,
@@ -458,6 +465,8 @@ describe("the inbox", () => {
             byAgentForPerson,
             agentRefreshes: typeof agentRefreshes.read,
             agentRepositories: [...new Set(overMcp.items.map((item) => item.repository))],
+            agentSeesLink:
+              overMcp.items.find((item) => item.id === issue.id)?.threadId === threadId,
             agentSources: overMcp.sources,
             marksOverMcp,
             otherProject,
@@ -476,6 +485,7 @@ describe("the inbox", () => {
         byAgentForPerson: [true],
         agentRefreshes: "boolean",
         agentRepositories: ["donnes-personal/monodrive"],
+        agentSeesLink: true,
         agentSources: [],
         marksOverMcp: onlyLists("inbox.markSeen"),
         otherProject:
@@ -485,6 +495,54 @@ describe("the inbox", () => {
           "inbox.all failed: The inbox stream includes every project. Use inbox_list to read this thread's project.",
         stillUnseen: null,
       });
+    },
+  );
+
+  it(
+    "shows active threads for issues and pull requests without crossing projects or waiting for a refresh",
+    SLOW,
+    async () => {
+      await kernel.run(invoke("inbox.refresh", {}));
+      const repository = "donnes-personal/monodrive";
+      const { items } = await kernel.run(listed({ repository }));
+      const issue = items.find((item) => item.kind === "issue")!;
+      const pull = items.find((item) => item.kind === "pull_request")!;
+      const create = (folder: string) =>
+        kernel.run(
+          invoke<{ threadId: string }>("threads.create", {
+            folder,
+            accessMode: "auto",
+            modelSelection: { instanceId: "scripted", model: "scripted-model" },
+          }),
+        );
+      const first = await create(monodrive.folder);
+      const second = await create(monodriveAgain.folder);
+      const agent = { who: "agent", thread: second.threadId, level: "auto" } as const;
+      const links = async (caller?: Caller) =>
+        (await kernel.run(listed({ repository }, caller))).items
+          .filter((item) => item.threadId !== undefined)
+          .map(({ id, threadId }) => [id, threadId]);
+      const key = { issue: String(issue.number) };
+      await kernel.run(invoke("threads.linkIssue", { ...first, ...key }));
+      await kernel.run(
+        invoke("threads.linkPullRequest", { ...second, pullRequest: String(pull.number) }),
+      );
+      expect(await links()).toEqual(
+        expect.arrayContaining([
+          [issue.id, first.threadId],
+          [pull.id, second.threadId],
+        ]),
+      );
+      expect(await links(agent)).toEqual([[pull.id, second.threadId]]);
+      await kernel.run(invoke("threads.linkIssue", { ...second, ...key }));
+      const marked = await kernel.run(
+        invoke<{ items: ReadonlyArray<InboxItem> }>("inbox.markSeen", { ids: [issue.id] }),
+      );
+      expect(marked.items[0]?.threadId).toBe(second.threadId);
+      await kernel.run(invoke("threads.unlinkIssue", { ...second, ...key }));
+      expect(await links(agent)).toEqual([[pull.id, second.threadId]]);
+      await kernel.run(invoke("threads.settle", second));
+      expect(await links()).toEqual([[issue.id, first.threadId]]);
     },
   );
 
