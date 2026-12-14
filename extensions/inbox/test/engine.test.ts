@@ -365,8 +365,9 @@ describe("inbox engine", () => {
         yield* advance(MINUTE);
         yield* engine.refresh(true);
         yield* advance(29 * MINUTE - 1);
-        expect((yield* engine.list({ limit: 10 })).items).toEqual([]);
+        expect(yield* engine.list({ limit: 10 })).toMatchObject({ items: [], unread: 0 });
         yield* advance(1);
+        expect((yield* engine.list({ limit: 10 })).unread).toBe(1);
         const back = (yield* all).map(({ number, seenAt, snoozedUntil }) => ({
           number,
           seenAt,

@@ -209,6 +209,16 @@ const project = async (kernel: Kernel, owner: string, name: string) => {
 const listed = (input: object = {}, caller?: Caller) =>
   invoke<Listed>("inbox.list", { done: true, snoozed: true, ...input }, caller);
 
+const watchUnread = Effect.gen(function* () {
+  const client = yield* KernelClient.KernelClient;
+  const counts = yield* Queue.unbounded<unknown>();
+  yield* client["stream.subscribe"]({ id: "inbox.unread", input: {} }).pipe(
+    Stream.runForEach(({ item }) => Queue.offer(counts, item)),
+    Effect.forkScoped,
+  );
+  return Queue.take(counts);
+});
+
 const summary = (items: ReadonlyArray<InboxItem>) =>
   items
     .map(({ account, ref, reason, state, kind }) => ({ account, ref, kind, reason, state }))
@@ -739,8 +749,11 @@ describe("the inbox across restarts and failures", () => {
       mine.state = "MERGED";
       const after = await kernel.run(
         Effect.gen(function* () {
+          const next = yield* watchUnread;
+          const initial = yield* next;
           yield* invoke("inbox.refresh", {});
           return {
+            counts: [initial, yield* next],
             all: yield* listed(),
             open: (yield* invoke<Listed>("inbox.list", {})).items.map((item) => item.id),
           };
@@ -748,6 +761,7 @@ describe("the inbox across restarts and failures", () => {
       );
       await kernel.stop();
 
+      expect(after.counts).toEqual([{ count: 0 }, { count: 1 }]);
       expect(kept.unread).toBe(0);
       expect(after.all.unread).toBe(1);
       expect(marks(kept)).toEqual({
@@ -835,19 +849,27 @@ describe("the inbox across restarts and failures", () => {
       await project(kernel, "donnes-personal", "bot-box");
       const numbers = Effect.gen(function* () {
         const all: Array<number> = [];
+        const totals = new Set<number>();
         let cursor: string | null | undefined;
         do {
           const page: Listed = yield* listed({
             limit: 100,
             ...(cursor ? { cursor } : {}),
           });
+          totals.add(page.unread);
           all.push(...page.items.map((item) => item.number));
           cursor = page.next;
         } while (cursor !== null);
+        expect(totals).toEqual(new Set([all.length]));
         return all.toSorted((a, b) => a - b);
       });
       const first = await kernel.run(
         Effect.gen(function* () {
+          const before = github.requests.length;
+          const next = yield* watchUnread;
+          expect(yield* next).toEqual({ count: 0 });
+          expect((yield* listed()).sources).toEqual([]);
+          expect(github.requests).toHaveLength(before);
           yield* invoke("inbox.refresh", {});
           return yield* numbers;
         }),
@@ -865,7 +887,11 @@ describe("the inbox across restarts and failures", () => {
       kernel = await startKernel("hundred", kernel.home);
       const afterCut = await kernel.run(
         Effect.gen(function* () {
+          const next = yield* watchUnread;
+          expect(yield* next).toEqual({ count: written.length });
           yield* invoke("inbox.refresh", {});
+          const changes = yield* Effect.all([next, next, next]);
+          expect(changes.at(-1)).toEqual({ count: written.length - 1 + newer.length });
           return yield* numbers;
         }),
       );
