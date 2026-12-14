@@ -1,0 +1,93 @@
+import * as Schema from "effect/Schema";
+
+export const BotId = Schema.String.check(Schema.isPattern(/^bot-[a-z0-9-]+$/)).pipe(
+  Schema.brand("BotId"),
+);
+export type BotId = typeof BotId.Type;
+
+export const AvatarColor = Schema.Literals([
+  "orange",
+  "yellow",
+  "cyan",
+  "green",
+  "red",
+  "pink",
+  "blue",
+  "purple",
+  "gray",
+]);
+export type AvatarColor = typeof AvatarColor.Type;
+
+export const AVATAR_COLORS: ReadonlyArray<AvatarColor> = [
+  "orange",
+  "yellow",
+  "cyan",
+  "green",
+  "red",
+  "pink",
+  "blue",
+  "purple",
+];
+
+export const colorForName = (name: string): AvatarColor => {
+  let hash = 0;
+  for (let i = 0; i < name.length; i++) {
+    hash = (hash * 31 + name.charCodeAt(i)) >>> 0;
+  }
+  return AVATAR_COLORS[hash % AVATAR_COLORS.length] ?? "blue";
+};
+
+export const Avatar = Schema.Struct({
+  color: AvatarColor,
+  glyph: Schema.optional(
+    Schema.String.check(Schema.isTrimmed(), Schema.isMinLength(1), Schema.isMaxLength(4)),
+  ),
+});
+export type Avatar = typeof Avatar.Type;
+
+export const AccessMode = Schema.Literals([
+  "approval-required",
+  "auto-accept-edits",
+  "auto",
+  "full-access",
+]);
+export type AccessMode = typeof AccessMode.Type;
+
+export const ModelSelection = Schema.Struct({
+  instanceId: Schema.String.annotate({ description: "An agent's id from threads.providers." }),
+  model: Schema.String.annotate({ description: "One of its models' slug." }),
+  options: Schema.optional(
+    Schema.Array(
+      Schema.Struct({ id: Schema.String, value: Schema.Union([Schema.String, Schema.Boolean]) }),
+    ),
+  ),
+});
+export type ModelSelection = typeof ModelSelection.Type;
+
+export const MAX_BOTS = 50;
+export const MAX_BOT_MESSAGE_DEPTH = 3;
+export const MAX_INSTRUCTIONS_CHARS = 16_000;
+
+export const BotName = Schema.String.check(
+  Schema.isTrimmed(),
+  Schema.isMinLength(1),
+  Schema.isMaxLength(80),
+);
+
+export const Instructions = Schema.String.check(Schema.isMaxLength(MAX_INSTRUCTIONS_CHARS));
+
+export const Bot = Schema.Struct({
+  id: BotId,
+  name: BotName,
+  avatar: Avatar,
+  instructions: Instructions,
+  modelSelection: ModelSelection,
+  accessMode: AccessMode,
+  machine: Schema.String,
+  threadId: Schema.NullOr(Schema.String),
+  memoryPath: Schema.String,
+  chainDepth: Schema.Int,
+  createdAt: Schema.Number,
+  updatedAt: Schema.Number,
+});
+export type Bot = typeof Bot.Type;

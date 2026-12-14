@@ -1,0 +1,457 @@
+import * as NodeChildProcess from "node:child_process";
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
+import * as NodeReadline from "node:readline";
+import * as NodeURL from "node:url";
+
+import * as KernelClient from "@unblock/client";
+import type { Caller } from "@unblock/contracts/caller";
+import type { ExtensionStatus } from "@unblock/contracts/extension";
+import * as NodeSocket from "@effect/platform-node/NodeSocket";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import type * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
+import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
+
+import { socketPaths } from "../src/paths.ts";
+import "./fake-claude.ts";
+import "./fake-codex.ts";
+import "./fake-tailscale.ts";
+import { invoke, invokeAs, repository, scripted, why } from "./scripted-kernel.ts";
+import { overMcp } from "./stdio-mcp.ts";
+import { runOptions } from "./test-signal.ts";
+
+const REPO = NodeURL.fileURLToPath(new URL("../../../", import.meta.url));
+const MAIN = NodePath.join(REPO, "apps/cli/src/main.ts");
+const SCRATCH = NodePath.join(REPO, ".scratch", "tmp");
+const FIXTURES = NodeURL.fileURLToPath(new URL("./fixtures/", import.meta.url));
+const SLOW = { timeout: 90_000 };
+
+interface BotRecord {
+  readonly id: string;
+  readonly name: string;
+  readonly avatar: { readonly color: string; readonly glyph?: string };
+  readonly instructions: string;
+  readonly accessMode: string;
+  readonly threadId: string | null;
+  readonly memoryPath: string;
+  readonly chainDepth: number;
+}
+
+const BUILT_IN = ["git", "threads", "projects", "automations", "bots", "scripted"];
+
+const children: Array<NodeChildProcess.ChildProcess> = [];
+const homes: Array<string> = [];
+
+const install = (home: string, fixture: string) => {
+  const target = NodePath.join(home, "spaces", "default", "extensions", fixture);
+  NodeFS.cpSync(NodePath.join(FIXTURES, fixture, "src"), NodePath.join(target, "src"), {
+    recursive: true,
+  });
+  NodeFS.copyFileSync(
+    NodePath.join(FIXTURES, fixture, "extension.json"),
+    NodePath.join(target, "extension.json"),
+  );
+};
+
+const until = (predicate: (extensions: ReadonlyMap<string, ExtensionStatus>) => boolean) =>
+  Effect.gen(function* () {
+    const client = yield* KernelClient.KernelClient;
+    yield* client["extension.watch"]().pipe(
+      Stream.scan(
+        () => new Map<string, ExtensionStatus>(),
+        (current, event) => {
+          if (event._tag === "Snapshot") {
+            return new Map(event.extensions.map((extension) => [extension.id, extension]));
+          }
+          const next = new Map(current);
+          if (event._tag === "Removed") next.delete(event.id);
+          else next.set(event.status.id, event.status);
+          return next;
+        },
+      ),
+      Stream.filter(predicate),
+      Stream.runHead,
+    );
+  });
+
+const startKernel = async (name: string, again?: string) => {
+  NodeFS.mkdirSync(SCRATCH, { recursive: true });
+  const home = again ?? NodeFS.mkdtempSync(NodePath.join(SCRATCH, `bots-${name}-`));
+  if (again === undefined) {
+    homes.push(home);
+    install(home, "scripted");
+  }
+  const kernel = NodeChildProcess.spawn(process.execPath, [MAIN, "serve", "--log-level", "debug"], {
+    env: { ...process.env, UNBLOCK_HOME: home },
+    stdio: ["ignore", "pipe", "inherit"],
+  });
+  children.push(kernel);
+  const lines = NodeReadline.createInterface({ input: kernel.stdout! });
+  await new Promise<void>((resolve, reject) => {
+    lines.on("line", (line) => {
+      if (line.includes("Kernel listening")) resolve();
+    });
+    kernel.once("exit", (code) => reject(new Error(`The kernel exited with code ${code}.`)));
+  });
+  const run = <A, E>(effect: Effect.Effect<A, E, KernelClient.KernelClient | Scope.Scope>) =>
+    Effect.runPromise(
+      effect.pipe(
+        Effect.provide(
+          KernelClient.layerLocalSocket.pipe(
+            Layer.provide(NodeSocket.layerNet({ path: socketPaths(home).socket })),
+          ),
+        ),
+        Effect.scoped,
+      ),
+      runOptions(),
+    );
+  await run(until((all) => BUILT_IN.every((id) => all.get(id)?.state === "active")));
+  const stop = () =>
+    new Promise<void>((resolve, reject) =>
+      NodeChildProcess.execFile(
+        process.execPath,
+        [MAIN, "stop"],
+        { env: { ...process.env, UNBLOCK_HOME: home } },
+        (error) => (error === null ? resolve() : reject(error)),
+      ),
+    );
+  return { home, run, stop };
+};
+type Kernel = Awaited<ReturnType<typeof startKernel>>;
+
+const completeNextTurn = (threadId: string) =>
+  Effect.gen(function* () {
+    const turn = yield* invoke<{ turn: number; text: string }>("scripted.next-turn", { threadId });
+    yield* invoke("scripted.complete", { turn: turn.turn });
+    yield* invoke("threads.wait", { threadId, timeoutSeconds: 30 });
+    return turn;
+  });
+
+afterAll(async () => {
+  await Promise.all(
+    children.splice(0).map((child) => {
+      if (child.exitCode !== null || child.signalCode !== null) return undefined;
+      const exited = new Promise((resolve) => child.once("exit", resolve));
+      child.kill();
+      return exited;
+    }),
+  );
+  for (const home of homes.splice(0)) NodeFS.rmSync(home, { recursive: true, force: true });
+});
+
+describe("bots", () => {
+  let kernel: Kernel;
+  let projectId: string;
+
+  beforeAll(async () => {
+    kernel = await startKernel("main");
+    const folder = repository(kernel.home);
+    const added = await kernel.run(invoke<{ project: { id: string } }>("projects.add", { folder }));
+    projectId = added.project.id;
+  }, 60_000);
+
+  it(
+    "creates a bot with editable memory, keeps its chat off the regular sidebar and projects list, and runs routines via automations",
+    SLOW,
+    async () => {
+      const result = await kernel.run(
+        Effect.gen(function* () {
+          const { bot } = yield* invoke<{ bot: BotRecord }>("bots.create", {
+            name: "Chief of Staff",
+            instructions: "Track releases and coordinate bots.",
+            avatar: { color: "blue", glyph: "C" },
+            modelSelection: scripted,
+            accessMode: "auto-accept-edits",
+          });
+          yield* invoke("bots.memoryWrite", {
+            bot: bot.id,
+            path: "index.md",
+            content: "- priorities.md: weekly priorities",
+          });
+          yield* invoke("bots.memoryWrite", {
+            bot: bot.id,
+            path: "priorities.md",
+            content: "Ship bots slice 1.",
+          });
+
+          const sent = yield* invoke<{
+            botId: string;
+            threadId: string;
+            runId: string;
+            depth: number;
+          }>("bots.send", {
+            bot: "chief of staff",
+            text: "What are our priorities?",
+          });
+          const firstTurn = yield* completeNextTurn(sent.threadId);
+
+          // Bot chat must stay out of regular threads.list and projects.list.
+          const { threads } = yield* invoke<{ threads: ReadonlyArray<{ threadId: string }> }>(
+            "threads.list",
+            {},
+          );
+          const { projects } = yield* invoke<{
+            projects: ReadonlyArray<{ id: string; workspaceRoot: string }>;
+          }>("projects.list", {});
+
+          // Automation routine drives the bot via bots.send with acceptsAutomations.
+          const { automation } = yield* invoke<{ automation: { id: string } }>(
+            "automations.create",
+            {
+              name: "Daily bot check-in",
+              triggers: [{ kind: "manual" }],
+              projectId,
+              accessMode: "auto-accept-edits",
+              action: {
+                kind: "command",
+                command: "bots.send",
+                input: { bot: "Chief of Staff", text: "Run daily check-in" },
+              },
+            },
+          );
+          yield* invoke("automations.run", { automationId: automation.id });
+          const routineTurn = yield* completeNextTurn(sent.threadId);
+
+          // Bot starts an ordinary coding thread in the project.
+          const coding = yield* invokeAs<{
+            botId: string;
+            threadId: string;
+            runId: string | null;
+          }>(
+            { who: "agent", level: "auto-accept-edits", thread: sent.threadId },
+            "bots.startThread",
+            {
+              projectId,
+              title: "Fix sidebar count",
+              workspace: "folder",
+              text: "Audit the sidebar count.",
+            },
+          );
+          const codingTurn = yield* completeNextTurn(coding.threadId);
+          const afterCoding = yield* invoke<{ threads: ReadonlyArray<{ threadId: string }> }>(
+            "threads.list",
+            {},
+          );
+
+          const memory = yield* invoke<{
+            notes: ReadonlyArray<string>;
+            content: string;
+          }>("bots.memoryRead", { bot: bot.id, path: "priorities.md" });
+
+          return {
+            bot,
+            sent,
+            firstTurn: firstTurn.text,
+            routineTurn: routineTurn.text,
+            botInThreads: threads.some((each) => each.threadId === sent.threadId),
+            botFolderInProjects: projects.some((each) => each.workspaceRoot === bot.memoryPath),
+            codingInThreads: afterCoding.threads.some((each) => each.threadId === coding.threadId),
+            codingTurn: codingTurn.text,
+            memory,
+          };
+        }),
+      );
+
+      expect(result.sent.depth).toBe(0);
+      expect(result.firstTurn).toContain("<bot-instructions>");
+      expect(result.firstTurn).toContain("Track releases and coordinate bots.");
+      expect(result.firstTurn).toContain("<bot-memory-index>");
+      expect(result.firstTurn).toContain("priorities.md: weekly priorities");
+      expect(result.routineTurn).toContain("Run daily check-in");
+      expect(result.botInThreads).toBe(false);
+      expect(result.botFolderInProjects).toBe(false);
+      expect(result.codingInThreads).toBe(true);
+      expect(result.codingTurn).toBe("Audit the sidebar count.");
+      expect(result.memory).toMatchObject({
+        notes: ["index.md", "priorities.md"],
+        path: "priorities.md",
+        content: "Ship bots slice 1.",
+      });
+    },
+  );
+
+  it(
+    "enforces caller access ceilings, memory isolation, bot-to-bot depth cap, MCP access, and survives reload and restart",
+    SLOW,
+    async () => {
+      const setup = await kernel.run(
+        Effect.gen(function* () {
+          const { bot: shipwright } = yield* invoke<{ bot: BotRecord }>("bots.create", {
+            name: "Shipwright",
+            modelSelection: scripted,
+            accessMode: "auto-accept-edits",
+          });
+          const { bot: courier } = yield* invoke<{ bot: BotRecord }>("bots.create", {
+            name: "Courier",
+            modelSelection: scripted,
+            accessMode: "auto-accept-edits",
+          });
+          const { bot: full } = yield* invoke<{ bot: BotRecord }>("bots.create", {
+            name: "Admin Bot",
+            modelSelection: scripted,
+            accessMode: "full-access",
+          });
+
+          const lowAgent: Caller = { who: "agent", level: "auto-accept-edits" };
+          const escalateCreate = yield* why(
+            invokeAs(lowAgent, "bots.create", {
+              name: "Too High",
+              modelSelection: scripted,
+              accessMode: "full-access",
+            }),
+          );
+          const escalateSend = yield* why(
+            invokeAs(lowAgent, "bots.send", { bot: full.id, text: "Run admin task" }),
+          );
+
+          // Start Shipwright (depth 0) -> Courier (depth 1) -> Shipwright (depth 2) -> Courier (depth 3) -> Shipwright (refused!).
+          const s0 = yield* invoke<{ threadId: string; depth: number }>("bots.send", {
+            bot: shipwright.id,
+            text: "Start chain",
+          });
+          yield* completeNextTurn(s0.threadId);
+
+          const shipCaller: Caller = {
+            who: "agent",
+            level: "auto-accept-edits",
+            thread: s0.threadId,
+          };
+          const otherMemory = yield* why(
+            invokeAs(shipCaller, "bots.memoryWrite", {
+              bot: courier.id,
+              path: "tamper.md",
+              content: "nope",
+            }),
+          );
+          const impersonateThread = yield* why(
+            invokeAs(shipCaller, "bots.startThread", {
+              bot: courier.id,
+              projectId,
+            }),
+          );
+          const selfSend = yield* why(
+            invokeAs(shipCaller, "bots.send", { bot: shipwright.id, text: "self" }),
+          );
+
+          const s1 = yield* invokeAs<{ threadId: string; depth: number }>(shipCaller, "bots.send", {
+            bot: courier.id,
+            text: "Hop 1",
+          });
+          yield* completeNextTurn(s1.threadId);
+
+          const courCaller: Caller = {
+            who: "agent",
+            level: "auto-accept-edits",
+            thread: s1.threadId,
+          };
+          const s2 = yield* invokeAs<{ threadId: string; depth: number }>(courCaller, "bots.send", {
+            bot: shipwright.id,
+            text: "Hop 2",
+          });
+          yield* completeNextTurn(s2.threadId);
+
+          const s3 = yield* invokeAs<{ threadId: string; depth: number }>(shipCaller, "bots.send", {
+            bot: courier.id,
+            text: "Hop 3",
+          });
+          yield* completeNextTurn(s3.threadId);
+
+          const s4Refused = yield* why(
+            invokeAs(courCaller, "bots.send", { bot: shipwright.id, text: "Hop 4" }),
+          );
+
+          // bots.all stream delivers snapshot.
+          const snapshotCount = yield* Effect.gen(function* () {
+            const client = yield* KernelClient.KernelClient;
+            const first = yield* client["stream.subscribe"]({ id: "bots.all", input: {} }).pipe(
+              Stream.runHead,
+            );
+            if (Option.isNone(first)) return 0;
+            const item = first.value.item as { _tag: string; documents?: ReadonlyArray<BotRecord> };
+            return item._tag === "Snapshot" ? (item.documents?.length ?? 0) : 0;
+          });
+
+          return {
+            shipwrightId: shipwright.id,
+            shipwrightThreadId: s0.threadId,
+            escalateCreate,
+            escalateSend,
+            otherMemory,
+            impersonateThread,
+            selfSend,
+            depths: [s0.depth, s1.depth, s2.depth, s3.depth],
+            s4Refused,
+            snapshotCount,
+          };
+        }),
+      );
+
+      expect(setup.escalateCreate).toContain("needs that level");
+      expect(setup.escalateSend).toContain("needs that level");
+      expect(setup.otherMemory).toContain("only its own bot's memory");
+      expect(setup.impersonateThread).toContain("cannot start a coding thread on behalf of");
+      expect(setup.selfSend).toContain("cannot message itself");
+      expect(setup.depths).toEqual([0, 1, 2, 3]);
+      expect(setup.s4Refused).toContain("depth 3");
+      expect(setup.snapshotCount).toBeGreaterThanOrEqual(3);
+
+      // Exercise over stdio MCP (list allowed at read-only, create refused at read-only).
+      const mcpListed = (await overMcp(
+        kernel.home,
+        (req) => req("tools/call", { name: "bots_list", arguments: {} }),
+        "read-only",
+      )) as { content: ReadonlyArray<{ text: string }> };
+      const mcpBots = JSON.parse(mcpListed.content[0]!.text) as { bots: ReadonlyArray<BotRecord> };
+      expect(mcpBots.bots.map((each) => each.name)).toContain("Shipwright");
+
+      const mcpRefused = (await overMcp(
+        kernel.home,
+        (req) =>
+          req("tools/call", {
+            name: "bots_create",
+            arguments: {
+              name: "Read Only Bot",
+              modelSelection: scripted,
+              accessMode: "approval-required",
+            },
+          }),
+        "read-only",
+      )) as { isError?: boolean; content?: ReadonlyArray<{ text: string }> } | undefined;
+      expect(mcpRefused?.isError).toBe(true);
+
+      // Disable bots via space override -> commands disappear; restore -> bots persist with same threadId.
+      const override = NodePath.join(kernel.home, "spaces", "default", "extensions", "bots");
+      NodeFS.mkdirSync(NodePath.join(override, "src"), { recursive: true });
+      NodeFS.writeFileSync(
+        NodePath.join(override, "src", "index.ts"),
+        'import { Extension } from "@unblock/sdk";\nimport * as Effect from "effect/Effect";\n\nexport default Extension.make({ activate: Effect.void });\n',
+      );
+      NodeFS.writeFileSync(
+        NodePath.join(override, "extension.json"),
+        JSON.stringify({ name: "Bots, turned off", version: "0.1.0" }),
+      );
+      const offCommands = await kernel.run(
+        Effect.gen(function* () {
+          yield* until((all) => all.get("bots")?.name === "Bots, turned off");
+          const client = yield* KernelClient.KernelClient;
+          return (yield* client["command.list"]()).filter(({ id }) => id.startsWith("bots."));
+        }),
+      );
+      expect(offCommands).toEqual([]);
+
+      NodeFS.rmSync(override, { recursive: true });
+      await kernel.run(until((all) => all.get("bots")?.name === "Bots"));
+
+      // Restart kernel -> bots and their thread links persist on disk.
+      await kernel.stop();
+      kernel = await startKernel("main", kernel.home);
+      const afterRestart = await kernel.run(
+        invoke<{ bot: BotRecord }>("bots.get", { bot: setup.shipwrightId }),
+      );
+      expect(afterRestart.bot.threadId).toBe(setup.shipwrightThreadId);
+    },
+  );
+});

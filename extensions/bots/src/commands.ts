@@ -1,0 +1,380 @@
+import { type Caller, rank } from "@unblock/contracts/caller";
+import { Collection, Command, Store, Stream } from "@unblock/sdk";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import * as EffectStream from "effect/Stream";
+
+import * as Engine from "./engine.ts";
+import * as Memory from "./memory.ts";
+import { AccessMode, Avatar, Bot, BotId, BotName, Instructions, ModelSelection } from "./model.ts";
+
+const BotRef = Schema.String.check(
+  Schema.isTrimmed(),
+  Schema.isMinLength(1),
+  Schema.isMaxLength(80),
+).annotate({ description: "A bot's id or name." });
+
+const Machine = Schema.String.annotate({
+  description: "Leave out: this machine, the only one for now.",
+});
+
+const everyone = ["palette", "cli", "agent"] as const;
+
+const List = Command.make("bots.list", {
+  title: "List bots",
+  description: "Every bot in this space, with its avatar, thread id and memory folder.",
+  access: "read",
+  expose: everyone,
+  acceptsAutomations: true,
+  input: Schema.Struct({}),
+  output: Schema.Struct({ bots: Schema.Array(Bot) }),
+});
+
+const Get = Command.make("bots.get", {
+  title: "Show a bot",
+  description: "One bot, its memory index and its note paths.",
+  access: "read",
+  expose: everyone,
+  acceptsAutomations: true,
+  input: Schema.Struct({ bot: BotRef }),
+  output: Schema.Struct({
+    bot: Bot,
+    index: Schema.String,
+    notes: Schema.Array(Schema.String),
+  }),
+});
+
+const Create = Command.make("bots.create", {
+  title: "Create a bot",
+  description:
+    "Creates a named bot with standing instructions, a persistent thread and an editable memory folder.",
+  access: "write",
+  expose: everyone,
+  input: Schema.Struct({
+    name: BotName,
+    avatar: Schema.optional(Avatar),
+    instructions: Schema.optional(Instructions),
+    modelSelection: ModelSelection,
+    accessMode: AccessMode,
+    machine: Schema.optional(Machine),
+  }),
+  output: Schema.Struct({ bot: Bot }),
+});
+
+const Update = Command.make("bots.update", {
+  title: "Change a bot",
+  description: "Changes what is given and keeps the rest.",
+  access: "write",
+  expose: everyone,
+  input: Schema.Struct({
+    bot: BotRef,
+    name: Schema.optionalKey(BotName),
+    avatar: Schema.optionalKey(Avatar),
+    instructions: Schema.optionalKey(Instructions),
+    modelSelection: Schema.optionalKey(ModelSelection),
+    accessMode: Schema.optionalKey(AccessMode),
+  }),
+  output: Schema.Struct({ bot: Bot }),
+});
+
+const Remove = Command.make("bots.remove", {
+  title: "Delete a bot",
+  description: "Deletes the bot record. Its editable memory files stay on disk.",
+  access: "destructive",
+  expose: everyone,
+  input: Schema.Struct({ bot: BotRef }),
+  output: Schema.Struct({ removed: Schema.Boolean }),
+});
+
+const Send = Command.make("bots.send", {
+  title: "Message a bot",
+  description:
+    "Sends a message to a bot's persistent thread with its instructions and memory index. Bot-to-bot chains stop at depth 3.",
+  access: "write",
+  expose: everyone,
+  acceptsAutomations: true,
+  input: Schema.Struct({
+    bot: BotRef,
+    text: Schema.NonEmptyString,
+    mode: Schema.optional(Schema.Literals(["auto", "queue", "steer", "restart"])),
+    messageId: Schema.optional(Schema.String.check(Schema.isPattern(/^[A-Za-z0-9._:-]{1,128}$/))),
+    data: Schema.optional(Schema.Json),
+  }),
+  output: Schema.Struct({
+    botId: BotId,
+    threadId: Schema.String,
+    runId: Schema.String,
+    sequence: Schema.Number,
+    depth: Schema.Int,
+  }),
+});
+
+const StartThread = Command.make("bots.startThread", {
+  title: "Start a coding thread for a bot",
+  description:
+    "Starts an ordinary coding thread in a project on behalf of a bot, capped at the bot's and caller's access level.",
+  access: "write",
+  expose: everyone,
+  acceptsAutomations: true,
+  input: Schema.Struct({
+    bot: Schema.optional(BotRef),
+    projectId: Schema.String,
+    title: Schema.optional(Schema.NonEmptyString),
+    modelSelection: Schema.optional(ModelSelection),
+    accessMode: Schema.optional(AccessMode),
+    workspace: Schema.optional(Schema.Literals(["worktree", "folder"])),
+    text: Schema.optional(Schema.NonEmptyString),
+  }),
+  output: Schema.Struct({
+    botId: BotId,
+    threadId: Schema.String,
+    runId: Schema.NullOr(Schema.String),
+  }),
+});
+
+const MemoryRead = Command.make("bots.memoryRead", {
+  title: "Read a bot's memory",
+  description: "Lists a bot's memory notes and index, or reads one note by relative path.",
+  access: "read",
+  expose: everyone,
+  acceptsAutomations: true,
+  input: Schema.Struct({
+    bot: Schema.optional(BotRef),
+    path: Schema.optional(Schema.String),
+  }),
+  output: Schema.Struct({
+    botId: BotId,
+    notes: Schema.Array(Schema.String),
+    path: Schema.NullOr(Schema.String),
+    content: Schema.String,
+  }),
+});
+
+const MemoryWrite = Command.make("bots.memoryWrite", {
+  title: "Write a bot's memory note",
+  description:
+    "Writes or deletes a plain-text note inside a bot's memory folder. A bot thread can edit only its own memory.",
+  access: "write",
+  expose: everyone,
+  acceptsAutomations: true,
+  input: Schema.Struct({
+    bot: Schema.optional(BotRef),
+    path: Schema.NonEmptyString,
+    content: Schema.optional(Schema.String),
+    delete: Schema.optional(Schema.Boolean),
+  }),
+  output: Schema.Struct({
+    botId: BotId,
+    path: Schema.String,
+    deleted: Schema.Boolean,
+  }),
+});
+
+const All = Stream.make("bots.all", {
+  title: "Bots",
+  description: "Every bot in this space: a snapshot, then each change.",
+  input: Schema.Struct({}),
+  item: Collection.Change(Bot),
+  access: "read",
+});
+
+const refuse = (reason: string) => Effect.fail(new Command.Failure({ reason }));
+const explain = (error: { readonly message: string }) =>
+  new Command.Failure({ reason: error.message });
+
+const within = (caller: Caller, mode: AccessMode, doing: string) =>
+  rank(caller.level) >= rank(mode)
+    ? Effect.void
+    : refuse(`${doing} works at ${mode}, which needs that level; this caller has ${caller.level}.`);
+
+const resolveBot = (
+  ready: Engine.Engine,
+  ref: string | undefined,
+  caller: Caller,
+): Effect.Effect<Bot, Command.Failure> =>
+  Effect.gen(function* () {
+    if (ref !== undefined) return yield* ready.find(ref).pipe(Effect.mapError(explain));
+    const own = yield* ready.findByThread(caller.thread);
+    if (own !== undefined) return own;
+    return yield* refuse("Specify bot (its id or name), or call from a bot's own thread.");
+  });
+
+export const register = Effect.fnUntraced(function* (options: {
+  readonly engine: Deferred.Deferred<Engine.Engine>;
+  readonly machine: string;
+}) {
+  const engine = Deferred.await(options.engine);
+
+  const onThisMachine = (machine: string | undefined) =>
+    machine === undefined || machine === options.machine
+      ? Effect.void
+      : refuse(
+          `A bot runs only on this machine (${options.machine}) for now. Running on ${machine === "new-computer" ? "a new computer" : machine} is not built yet.`,
+        );
+
+  yield* Command.handle(List, () =>
+    Effect.map(
+      Effect.flatMap(engine, (ready) => ready.list),
+      (bots) => ({ bots }),
+    ),
+  );
+
+  yield* Command.handle(Get, ({ bot }) =>
+    Effect.gen(function* () {
+      const ready = yield* engine;
+      const found = yield* ready.find(bot).pipe(Effect.mapError(explain));
+      const [index, notes] = yield* Effect.all([
+        Memory.readIndex(found.memoryPath),
+        Memory.listNotes(found.memoryPath),
+      ]).pipe(Effect.mapError(explain));
+      return { bot: found, index, notes };
+    }),
+  );
+
+  yield* Command.handle(Create, (input, caller) =>
+    Effect.gen(function* () {
+      yield* within(caller, input.accessMode, "This bot");
+      yield* onThisMachine(input.machine);
+      const bot = yield* (yield* engine)
+        .create({
+          name: input.name,
+          avatar: input.avatar,
+          instructions: input.instructions,
+          modelSelection: input.modelSelection,
+          accessMode: input.accessMode,
+          machine: options.machine,
+        })
+        .pipe(Effect.mapError(explain));
+      return { bot };
+    }),
+  );
+
+  yield* Command.handle(Update, ({ bot: ref, ...change }, caller) =>
+    Effect.gen(function* () {
+      const ready = yield* engine;
+      const before = yield* ready.find(ref).pipe(Effect.mapError(explain));
+      yield* within(caller, before.accessMode, `Changing ${before.name}, which`);
+      if (change.accessMode !== undefined) {
+        yield* within(caller, change.accessMode, "The change");
+      }
+      const bot = yield* ready.update(before.id, change).pipe(Effect.mapError(explain));
+      return { bot };
+    }),
+  );
+
+  yield* Command.handle(Remove, ({ bot: ref }, caller) =>
+    Effect.gen(function* () {
+      const ready = yield* engine;
+      const before = yield* ready.find(ref).pipe(Effect.mapError(explain));
+      yield* within(caller, before.accessMode, `Deleting ${before.name}, which`);
+      yield* ready.remove(before.id).pipe(Effect.mapError(explain));
+      return { removed: true };
+    }),
+  );
+
+  yield* Command.handle(Send, (input, caller) =>
+    Effect.gen(function* () {
+      const ready = yield* engine;
+      const target = yield* ready.find(input.bot).pipe(Effect.mapError(explain));
+      yield* within(caller, target.accessMode, `Messaging ${target.name}, which`);
+      return yield* ready
+        .send({
+          target: target.id,
+          text: input.text,
+          mode: input.mode,
+          messageId: input.messageId,
+          data: input.data,
+          callerThread: caller.thread,
+        })
+        .pipe(Effect.mapError(explain));
+    }),
+  );
+
+  yield* Command.handle(StartThread, (input, caller) =>
+    Effect.gen(function* () {
+      const ready = yield* engine;
+      const bot = yield* resolveBot(ready, input.bot, caller);
+      const callerBot = yield* ready.findByThread(caller.thread);
+      if (callerBot !== undefined && callerBot.id !== bot.id) {
+        return yield* refuse(
+          `Bot ${callerBot.name} cannot start a coding thread on behalf of ${bot.name}.`,
+        );
+      }
+      const accessMode = input.accessMode ?? bot.accessMode;
+      yield* within(caller, accessMode, "Starting this thread");
+      if (rank(accessMode) > rank(bot.accessMode)) {
+        return yield* refuse(
+          `${bot.name} works at ${bot.accessMode} and cannot start a thread at ${accessMode}.`,
+        );
+      }
+      const started = yield* ready
+        .startThread({
+          bot,
+          projectId: input.projectId,
+          title: input.title,
+          modelSelection: input.modelSelection,
+          accessMode,
+          workspace: input.workspace,
+          text: input.text,
+        })
+        .pipe(Effect.mapError(explain));
+      return { botId: bot.id, ...started };
+    }),
+  );
+
+  yield* Command.handle(MemoryRead, (input, caller) =>
+    Effect.gen(function* () {
+      const ready = yield* engine;
+      const bot = yield* resolveBot(ready, input.bot, caller);
+      const notes = yield* Memory.listNotes(bot.memoryPath).pipe(Effect.mapError(explain));
+      if (input.path !== undefined) {
+        const content = yield* Memory.readNote(bot.memoryPath, input.path).pipe(
+          Effect.mapError(explain),
+        );
+        return { botId: bot.id, notes, path: input.path, content };
+      }
+      const content = yield* Memory.readIndex(bot.memoryPath).pipe(Effect.mapError(explain));
+      return { botId: bot.id, notes, path: null, content };
+    }),
+  );
+
+  yield* Command.handle(MemoryWrite, (input, caller) =>
+    Effect.gen(function* () {
+      const ready = yield* engine;
+      const bot = yield* resolveBot(ready, input.bot, caller);
+      yield* within(caller, bot.accessMode, `Editing ${bot.name}'s memory, which`);
+      if (caller.thread !== undefined) {
+        const callerBot = yield* ready.findByThread(caller.thread);
+        if (callerBot === undefined || callerBot.id !== bot.id) {
+          return yield* refuse(
+            `A thread's agent can edit only its own bot's memory, not ${bot.name}'s.`,
+          );
+        }
+      }
+      if (input.delete === true) {
+        const deleted = yield* Memory.deleteNote(bot.memoryPath, input.path).pipe(
+          Effect.mapError(explain),
+        );
+        return { botId: bot.id, path: input.path, deleted };
+      }
+      if (input.content === undefined) {
+        return yield* refuse("content is required unless delete is true.");
+      }
+      yield* Memory.writeNote(bot.memoryPath, input.path, input.content).pipe(
+        Effect.mapError(explain),
+      );
+      return { botId: bot.id, path: input.path, deleted: false };
+    }),
+  );
+
+  yield* Stream.handle(All, (_input, { after }) =>
+    EffectStream.unwrap(
+      Effect.gen(function* () {
+        yield* engine;
+        const stored = yield* Store.collection(Engine.Bots);
+        return stored.watch(after === undefined ? {} : { after });
+      }),
+    ),
+  );
+});
