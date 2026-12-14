@@ -202,6 +202,32 @@ function menuItem({
   );
 }
 
+function menuItems(open, setOpen) {
+  return ({ submenu, ...props }) => {
+    const target = props.disabled ? null : (submenu ?? null);
+    const active = target && open === target;
+    const row = menuItem({
+      ...props,
+      active,
+      ...(submenu
+        ? {
+            trailing: [ui.row({ w: 10, h: 10, center: true }, [icon("right", "text-weaker", 10)])],
+            onPress: () => setOpen(active ? null : target),
+          }
+        : {}),
+    });
+    if (!open && !target) return row;
+    return ui.menuRow(
+      {
+        id: props.key,
+        submenu: target ? props.key + "-menu" : undefined,
+        onRest: open === target ? undefined : () => setOpen(target),
+      },
+      [row],
+    );
+  };
+}
+
 function menuDivider() {
   return ui.box({ w: "full", py: 4, shrink: false }, [
     ui.box({ w: "full", h: 1, fill: "border-weak" }),
@@ -563,6 +589,7 @@ module.exports = {
   textField: ui.textField,
   menu,
   menuItem,
+  menuItems,
   menuDivider,
   submitField: ui.submitField,
   copyText: ui.copyText,

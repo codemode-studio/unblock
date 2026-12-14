@@ -19,6 +19,7 @@ const {
   menu,
   menuDivider,
   menuItem,
+  menuItems,
   badge,
   disclosure,
   hideOnHover,
@@ -249,18 +250,19 @@ function groupOptions({ key, members }, select, edit) {
     closeMenu();
     run();
   };
+  const option = menuItems(groupSub, (next) => (groupSub = next));
   return anchored(
     { anchor: "options-" + key, side: "bottom", align: "end", gap: 4, onDismiss: closeMenu },
     [
       menu({ key: "group-options-menu", width: 220, label: "Group options" }, [
-        menuItem({
+        option({
           key: "group-new-thread",
           symbol: "compose",
           title: "New thread in group",
           onPress: act(() => select("new:" + first.projectId + "/" + first.group.id)),
         }),
         menuDivider(),
-        menuItem({
+        option({
           key: "group-pin",
           symbol: "pin",
           title: pinned ? "Unpin group" : "Pin group",
@@ -269,7 +271,7 @@ function groupOptions({ key, members }, select, edit) {
           ),
         }),
         snoozed
-          ? menuItem({
+          ? option({
               key: "group-wake",
               symbol: "snoozed",
               title: "Wake group",
@@ -282,19 +284,14 @@ function groupOptions({ key, members }, select, edit) {
                 ),
               ),
             })
-          : menuItem({
+          : option({
               key: "group-snooze",
               symbol: "snoozed",
               title: "Snooze group",
-              active: groupSub === "snooze",
-              trailing: [row({ w: 10, h: 10, center: true }, [icon("right", "text-weaker", 10)])],
-              onPress: members.some(waitsOnYou)
-                ? undefined
-                : () => {
-                    groupSub = groupSub === "snooze" ? null : "snooze";
-                  },
+              submenu: "snooze",
+              disabled: members.some(waitsOnYou),
             }),
-        menuItem({
+        option({
           key: "group-settle",
           symbol: "settled",
           title: "Settle group",
@@ -303,7 +300,7 @@ function groupOptions({ key, members }, select, edit) {
             : act(() => edit(each(members, () => ({ section: "settled" })))),
         }),
         menuDivider(),
-        menuItem({
+        option({
           key: "group-rename",
           symbol: "rename",
           title: "Rename group",
@@ -311,7 +308,7 @@ function groupOptions({ key, members }, select, edit) {
             renamingGroup = key;
           }),
         }),
-        menuItem({
+        option({
           key: "group-ungroup",
           symbol: "group",
           title: "Ungroup threads",
@@ -323,23 +320,34 @@ function groupOptions({ key, members }, select, edit) {
 }
 
 function groupSnooze({ members }, edit) {
-  return anchored({ anchor: "group-snooze", side: "right", align: "start", gap: 4 }, [
-    menu(
-      { key: "group-snooze-menu", width: 220, label: "Snooze group" },
-      snoozeTimes().map((time) =>
-        menuItem({
-          key: "group-snooze-" + time.id,
-          title: time.title,
-          trailing: [label(time.when, "meta")],
-          onPress: () => {
-            closeMenu();
-            for (const thread of members) snoozedFrom.set(thread.threadId, thread.section);
-            edit(each(members, () => ({ section: "snoozed", wakesAt: time.until.toISOString() })));
-          },
-        }),
+  return anchored(
+    {
+      anchor: "group-snooze",
+      side: "right",
+      align: "start",
+      gap: 4,
+      onClose: () => (groupSub = null),
+    },
+    [
+      menu(
+        { key: "group-snooze-menu", width: 220, label: "Snooze group" },
+        snoozeTimes().map((time) =>
+          menuItem({
+            key: "group-snooze-" + time.id,
+            title: time.title,
+            trailing: [label(time.when, "meta")],
+            onPress: () => {
+              closeMenu();
+              for (const thread of members) snoozedFrom.set(thread.threadId, thread.section);
+              edit(
+                each(members, () => ({ section: "snoozed", wakesAt: time.until.toISOString() })),
+              );
+            },
+          }),
+        ),
       ),
-    ),
-  ]);
+    ],
+  );
 }
 
 function hoverActions(status, actions, held) {

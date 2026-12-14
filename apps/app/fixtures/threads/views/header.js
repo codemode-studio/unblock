@@ -11,6 +11,7 @@ const {
   menu,
   menuDivider,
   menuItem,
+  menuItems,
   radius,
   row,
   textField,
@@ -204,23 +205,13 @@ function options(thread) {
   const threadId = thread.threadId;
   const departed = thread.move?.state === "departed";
   const pinned = thread.section === "pinned";
+  const option = menuItems(sub, (key) => (sub = key));
   const item = (key, symbol, title, onPress) =>
-    menuItem({ key: "options-" + key, symbol, title, onPress });
+    option({ key: "options-" + key, symbol, title, onPress });
   const more = (key, symbol, title, disabled) =>
-    menuItem({
-      key: "options-" + key,
-      symbol,
-      title,
-      active: sub === key,
-      trailing: [chevron()],
-      onPress: disabled
-        ? undefined
-        : () => {
-            sub = sub === key ? null : key;
-          },
-    });
+    option({ key: "options-" + key, symbol, title, submenu: key, disabled });
   return menu({ key: "thread-options-menu", width: 280, label: "Thread options" }, [
-    menuItem({
+    option({
       key: "options-find",
       symbol: "find",
       title: "Find in thread",
@@ -292,7 +283,7 @@ function options(thread) {
     ),
     more("copy", "copy", "Copy"),
     menuDivider(),
-    menuItem({
+    option({
       key: "options-delete",
       symbol: "delete",
       title: "Delete",
@@ -569,6 +560,7 @@ module.exports = function header(view, { thread, project, projects }, machine) {
         ? anchored(
             {
               anchor: "options-" + sub,
+              onClose: () => (sub = null),
               side: "right",
               align: "start",
               gap: 4,

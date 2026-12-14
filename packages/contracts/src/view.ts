@@ -25,7 +25,8 @@ export type ViewSlot = typeof ViewSlot.Type;
  * rest of the window takes no input while it shows, and a press outside it or Escape calls
  * `onDismiss`. With `focusReturn`, focus inside it goes to that keyed element when it closes,
  * however it closes, instead of back to what opened it: a composer's menu hands focus back to
- * its text field.
+ * its text field. A submenu uses `onClose` instead of `onDismiss`. Escape or the arrow back
+ * toward its anchor closes just the submenu and focuses the anchor.
  */
 export const ViewAnchor = Schema.Struct({
   anchor: Schema.NonEmptyString,
@@ -35,6 +36,18 @@ export const ViewAnchor = Schema.Struct({
   focusReturn: Schema.optionalKey(Schema.NonEmptyString),
 });
 export type ViewAnchor = typeof ViewAnchor.Type;
+
+/**
+ * Calls `onRest` after the pointer rests on the item named `id` for `delay` milliseconds
+ * (default 120). If `submenu` names a menu, Right calls `onRest` immediately and focuses
+ * its first available item. An already open item can omit `onRest`.
+ */
+export const ViewMenuRow = Schema.Struct({
+  id: Schema.NonEmptyString,
+  submenu: Schema.optionalKey(Schema.NonEmptyString),
+  delay: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))),
+});
+export type ViewMenuRow = typeof ViewMenuRow.Type;
 
 /** Lets the empty parts of its single child move the window, as a titlebar does. */
 export const ViewWindowDrag = Schema.Struct({});

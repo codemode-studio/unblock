@@ -471,6 +471,53 @@ fn hover_intent() -> HostNode {
     .props(|p| matches!(p, "id" | "openDelay" | "closeDelay" | "pressOnDown"))
 }
 
+fn plain(event: &rune::KeyEvent) -> bool {
+    event.mods == rune::Mods::default()
+}
+
+fn menu_row() -> HostNode {
+    HostNode::new("menuRow", |args| {
+        let [child]: [El; 1] = std::mem::take(&mut args.children)
+            .try_into()
+            .map_err(|_| "Expected one child")?;
+        let submenu = args.string("submenu").map(str::to_owned);
+        let opens = args.press_later("onRest");
+        let mut child = child;
+        if let Some(rest) = opens.clone() {
+            let row = Rc::<str>::from(args.string("id").ok_or("Missing menu item id")?);
+            let leaving = row.clone();
+            let delay = args.number("delay").unwrap_or(120.) / 1000.;
+            child = child
+                .on_pointer_move_local(move |window: &mut Window, _, tx| {
+                    window.hover_menu_item(&row, &rest, delay, tx);
+                })
+                .on_hover_change(move |window: &mut Window, inside, tx| {
+                    if inside {
+                        tx.live_only();
+                    } else {
+                        window.leave_menu_item(&leaving, tx);
+                    }
+                });
+        }
+        let Some(submenu) = submenu else {
+            return Ok(child);
+        };
+        Ok(child
+            .chain_on_press(Window::cancel_menu_hover)
+            .chain_on_key(move |window: &mut Window, event, tx| {
+                if event.key != rune::Key::Right || !plain(event) {
+                    return false;
+                }
+                if let Some(open) = &opens {
+                    open.run(window, tx, vec![]);
+                }
+                tx.focus_when_shown(submenu.clone(), true);
+                true
+            }))
+    })
+    .props(|p| matches!(p, "id" | "submenu" | "delay" | "onRest"))
+}
+
 pub(crate) const FLOATING: rune::OverlayTarget = rune::OverlayTarget::new("floating");
 
 fn anchored() -> HostNode {
@@ -498,23 +545,51 @@ fn anchored() -> HostNode {
             Some("end") => Align::End,
             _ => return Err("Invalid anchor align".into()),
         };
-        let mut child = child.directional_focus().anchored_fit(anchor, side, align, gap);
+        let mut child = child
+            .directional_focus()
+            .anchored_fit(anchor, side, align, gap);
         if let Some(key) = args.string("focusReturn").filter(|key| !key.is_empty()) {
             child = child.focus_return(key);
         }
-        let child = match args.press_later("onDismiss") {
-            Some(dismiss) => {
-                child
-                    .raise()
-                    .modal_tx(true, move |window: &mut Window, tx: &mut rune::Tx| {
-                        dismiss.run(window, tx, vec![]);
-                    })
+        let back = match side {
+            Side::Right => Some(rune::Key::Left),
+            Side::Left => Some(rune::Key::Right),
+            _ => None,
+        };
+        let child = match (args.press_later("onDismiss"), args.press_later("onClose")) {
+            (Some(dismiss), _) => child
+                .raise()
+                .chain_on_key_preview(|window: &mut Window, _, tx| {
+                    window.cancel_menu_hover(tx);
+                    false
+                })
+                .modal_tx(true, move |window: &mut Window, tx: &mut rune::Tx| {
+                    dismiss.run(window, tx, vec![]);
+                }),
+            (None, Some(close)) => {
+                let anchor = anchor.to_owned();
+                child.key_layer(move |window: &mut Window, event, tx| {
+                    window.cancel_menu_hover(tx);
+                    let closes =
+                        event.key == rune::Key::Escape || Some(&event.key) == back.as_ref();
+                    if !closes || !plain(event) || tx.key_repeat() {
+                        return false;
+                    }
+                    close.run(window, tx, vec![]);
+                    tx.focus(anchor.clone(), true);
+                    true
+                })
             }
-            None => child,
+            (None, None) => child,
         };
         Ok(el().absolute(0., 0.).portal(FLOATING, child))
     })
-    .props(|p| matches!(p, "anchor" | "side" | "gap" | "align" | "onDismiss" | "focusReturn"))
+    .props(|p| {
+        matches!(
+            p,
+            "anchor" | "side" | "gap" | "align" | "onDismiss" | "onClose" | "focusReturn"
+        )
+    })
 }
 
 fn window_drag() -> HostNode {
@@ -906,6 +981,7 @@ impl View {
             .node(fold())
             .node(scroll_origin())
             .node(hover_intent())
+            .node(menu_row())
             .node(anchored())
             .node(window_drag())
             .node(image())

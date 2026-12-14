@@ -7,6 +7,7 @@ pub struct Window {
     shell: View,
     rows: Rc<View>,
     hover: Hover,
+    menu_hover: Option<MenuHover>,
     focused_row: Option<String>,
     pub(crate) text_fields: std::collections::HashMap<String, rune::TextEdit>,
     patched: std::cell::Cell<(u64, f64)>,
@@ -20,7 +21,49 @@ struct Hover {
     origins: std::collections::HashMap<String, f32>,
 }
 
+struct MenuHover {
+    row: Rc<str>,
+    due: f64,
+    press: rune_psychoscript::Press,
+}
+
+const MENU_WAKE: rune::WakeKey = rune::WakeKey::new(0x6d65_6e75);
+
 impl Window {
+    pub(crate) fn hover_menu_item(
+        &mut self,
+        row: &Rc<str>,
+        press: &rune_psychoscript::Press,
+        delay: f64,
+        tx: &mut rune::Tx,
+    ) {
+        let due = tx.clock() + delay;
+        tx.wake_at_key(MENU_WAKE, due);
+        self.menu_hover = Some(MenuHover {
+            row: row.clone(),
+            due,
+            press: press.clone(),
+        });
+        tx.live_only();
+    }
+
+    pub(crate) fn leave_menu_item(&mut self, row: &str, tx: &mut rune::Tx) {
+        if self
+            .menu_hover
+            .as_ref()
+            .is_some_and(|hover| &*hover.row == row)
+        {
+            self.cancel_menu_hover(tx);
+        }
+        tx.live_only();
+    }
+
+    pub(crate) fn cancel_menu_hover(&mut self, tx: &mut rune::Tx) {
+        if self.menu_hover.take().is_some() {
+            tx.cancel_wake(MENU_WAKE);
+        }
+    }
+
     pub(crate) fn row_focused(&mut self, tx: &mut rune::Tx) {
         self.focused_row = tx.focused().map(str::to_owned);
         tx.live_only();
@@ -221,6 +264,7 @@ impl Window {
             shell,
             rows,
             hover: Hover::default(),
+            menu_hover: None,
             focused_row: None,
             text_fields: Default::default(),
             patched: Default::default(),
@@ -274,6 +318,7 @@ fn view(state: &Window, cx: &mut Cx<Window>) -> El {
                 .overlay_target(crate::view::FLOATING),
         )
         .on_any_press(|window: &mut Window, _, _, tx| {
+            window.cancel_menu_hover(tx);
             window.hover.due = None;
             if window.hover.shown.take().is_none() {
                 tx.live_only();
@@ -324,16 +369,18 @@ pub fn spec() -> AppSpec<Window> {
             s.hover.shown = s.hover.target.clone();
             s.hover.due = None;
         }
+        let rested = s.menu_hover.take_if(|hover| t >= hover.due);
+        if let Some(rest) = &rested {
+            rest.press.run(s, tx, vec![]);
+        }
         let mut moved = false;
         for motion in [&s.shell.motion, &s.rows.motion] {
             let before = motion.revision();
             motion.poll(t, tx);
             moved |= motion.revision() != before;
         }
-        let changed = due
-            | moved
-            | s.shell.script.poll(t, tx)
-            | s.rows.script.poll(t, tx);
+        let changed =
+            due | rested.is_some() | moved | s.shell.script.poll(t, tx) | s.rows.script.poll(t, tx);
         if changed {
             tx.animated();
         }
@@ -371,6 +418,13 @@ mod tests {
         list.key(event.clone());
         list.key_up(event);
         list.frame(0.016);
+    }
+
+    fn focused(rt: &Runtime<Window>) -> Option<String> {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.focused)
+            .and_then(|e| e.key)
     }
 
     fn gallery() -> Runtime<Window> {
@@ -1673,12 +1727,6 @@ mod tests {
                 && !elements[at].raised
         });
         assert!(!covered, "something paints over the menu");
-        let focused = |rt: &Runtime<Window>| {
-            rt.elements()
-                .into_iter()
-                .find(|e| e.focused)
-                .and_then(|e| e.key)
-        };
         assert_eq!(focused(&rt).as_deref(), Some("options-pin"), "the first action takes focus");
         let settle = rt
             .elements()
@@ -1781,6 +1829,100 @@ mod tests {
             rt.click(item);
             rt.frame(0.3);
         };
+        let showing = |rt: &Runtime<Window>, key: &str| {
+            rt.elements()
+                .iter()
+                .any(|e| e.key.as_deref() == Some(key) && !e.exiting)
+        };
+        let hover = |rt: &mut Runtime<Window>, key: &str| {
+            let (x, y) = rt.find(key).unwrap();
+            rt.pointer_move(x, y);
+            rt.frame(0.);
+            (x, y)
+        };
+        rt.click("thread-options");
+        rt.frame(0.3);
+        press(&mut rt, rune::Key::Down);
+        press(&mut rt, rune::Key::Down);
+        assert_eq!(focused(&rt).as_deref(), Some("options-snooze"));
+        hover(&mut rt, "options-auto-settle");
+        press(&mut rt, rune::Key::Right);
+        rt.frame(0.3);
+        assert_eq!(
+            focused(&rt).as_deref(),
+            Some("snooze-1h"),
+            "Right opens and enters it"
+        );
+        press(&mut rt, rune::Key::Left);
+        rt.frame(0.3);
+        assert!(!showing(&rt, "options-snooze-menu"), "Left closes it");
+        assert_eq!(
+            focused(&rt).as_deref(),
+            Some("options-snooze"),
+            "and returns to its item"
+        );
+        press(&mut rt, rune::Key::Right);
+        rt.frame(0.3);
+        press(&mut rt, rune::Key::Escape);
+        rt.frame(0.3);
+        assert!(
+            !showing(&rt, "options-snooze-menu"),
+            "Escape closes the submenu"
+        );
+        assert!(showing(&rt, "thread-options-menu"), "and only the submenu");
+        assert_eq!(focused(&rt).as_deref(), Some("options-snooze"));
+        press(&mut rt, rune::Key::Escape);
+        rt.frame(0.3);
+        assert!(!showing(&rt, "thread-options-menu"));
+
+        rt.click("thread-options");
+        rt.frame(0.3);
+        hover(&mut rt, "options-auto-settle");
+        rt.frame(0.05);
+        assert!(
+            !showing(&rt, "options-auto-settle-menu"),
+            "a pass opens nothing"
+        );
+        rt.frame(0.1);
+        assert!(showing(&rt, "options-auto-settle-menu"), "a rest opens it");
+        let (x, y) = hover(&mut rt, "options-snooze");
+        rt.frame(0.05);
+        assert!(showing(&rt, "options-auto-settle-menu"));
+        rt.frame(0.1);
+        assert!(
+            showing(&rt, "options-snooze-menu"),
+            "resting on another item switches"
+        );
+        assert!(!showing(&rt, "options-auto-settle-menu"));
+        let (to_x, to_y) = rt.find("snooze-next-week").unwrap();
+        for step in 1..=24 {
+            let t = step as f32 / 24.;
+            rt.pointer_move(x + (to_x - x) * t, y + (to_y - y) * t);
+            rt.frame(0.05);
+            assert!(
+                showing(&rt, "options-snooze-menu"),
+                "heading for the submenu keeps it"
+            );
+        }
+        rt.frame(0.3);
+        assert!(showing(&rt, "options-snooze-menu"));
+        hover(&mut rt, "options-pin");
+        rt.frame(0.2);
+        assert!(
+            !showing(&rt, "options-snooze-menu"),
+            "resting on a plain item closes it"
+        );
+        assert!(showing(&rt, "thread-options-menu"));
+        hover(&mut rt, "options-copy");
+        rt.frame(0.2);
+        assert!(showing(&rt, "options-copy-menu"));
+        press(&mut rt, rune::Key::Escape);
+        rt.frame(0.3);
+        assert!(!showing(&rt, "options-copy-menu"));
+        assert_eq!(focused(&rt).as_deref(), Some("options-copy"));
+        press(&mut rt, rune::Key::Escape);
+        rt.frame(0.3);
+
         open(&mut rt, "options-copy");
         rt.click("options-snooze");
         rt.frame(0.3);
