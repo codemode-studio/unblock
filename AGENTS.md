@@ -74,8 +74,8 @@ Use Node 22.20 or newer, Bun for Tear and Vite+ (`vp`) for all tasks. Install wi
 
 - Use Effect subpath namespaces, `Context.Service` with layers, branded ids and Schemas for wire, storage, CLI and MCP. Infer types. `vite.config.ts` enforces `typescript/no-explicit-any` in our code. Default to no comments.
 - Keep platform and provider quirks in adapters. Transports decode, call one command and map errors. Expected failures use `Schema.TaggedError` with a plain message saying what happened and how to recover.
-- Use kebab-case paths, PascalCase module namespaces, `extensionId.camelCase` for commands, settings and streams, and `extensionId/kebab-case` for points. See `scripts/kebab-case-names.test.ts` for exceptions.
-- Preserve upstream paths in ports. Record edits with the patch command in `scripts/port.ts` and explain why. `scripts/upstream-names.test.ts` keeps upstream branding out of the product.
+- Use kebab-case paths, PascalCase module namespaces, `extensionId.camelCase` for commands, settings and streams, and `extensionId/kebab-case` for points.
+- Preserve upstream paths in ports. Record edits with the patch command in `scripts/port.ts` and explain why. Keep upstream branding out of the product.
 
 ## Pull requests
 

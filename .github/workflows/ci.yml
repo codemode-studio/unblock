@@ -16,7 +16,7 @@ jobs:
   # macOS is a required check, so the workflow can't use paths-ignore: a
   # workflow that never starts leaves the check pending. A job skipped by its
   # `if` passes instead. Linux runs for every change, since the format check
-  # and the upstream-names test read Markdown too.
+  # reads Markdown too.
   changes:
     name: Changed files
     if: github.event_name == 'pull_request'

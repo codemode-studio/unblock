@@ -21,6 +21,7 @@ Built-ins use the same SDK as extensions in a user's space. A folder's name is i
 | [source-control](extensions/source-control/), [github](extensions/github/)                                           | Host selection, accounts, issues, pull requests and checks                       | GitHub implements `source-control/provider`                                                       |
 | [inbox](extensions/inbox/)                                                                                           | Refresh, local marks, automation triggers and starting a linked thread           | `source-control` contributes to `inbox/source`; `inbox.item` contributes to `automations/trigger` |
 | [automations](extensions/automations/), [workflows](extensions/workflows/)                                           | Automations decide when work starts. Workflows resume a sequence of steps        | `automations/trigger` for schedules and events, workflow definitions in space extensions          |
+| [bots](extensions/bots/)                                                                                             | Named persistent agents, editable memory folders, bot messaging, coding threads  | Owns chat threads via `threads.create` `owner` and runs routines through `automations`            |
 | [machines](extensions/machines/), [tailscale](extensions/tailscale/)                                                 | Listeners, pairing, links and discovery                                          | Tailscale contributes addresses to `machines/route`                                               |
 | [mcp-servers](extensions/mcp-servers/)                                                                               | The user's external tools, credentials and per-thread sessions                   | Brokers stdio and HTTP servers for eligible threads                                               |
 | [terminal](extensions/terminal/)                                                                                     | Shells, replay, watchers and control                                             | Starts its own `@opencode/pty` daemon on demand                                                   |
@@ -69,7 +70,7 @@ vp run un run greeting.hello --input '{"name":"Ana"}'
 vp run un run extensions.commit --input '{"id":"greeting","title":"Add a greeting"}'
 ```
 
-The generated command returns `"Hello, Ana"`. To customize it, edit `src/index.ts` in the folder returned by `extensions.create` before checking and recording it. Files go live on save. Each agent change belongs in a separate commit in the space's extension repository so the user can inspect, keep or undo it. [The README](README.md#development) shows the equivalent command definition.
+The generated command returns `"Hello, Ana"`. To customize it, edit `src/index.ts` in the folder returned by `extensions.create` before checking and recording it. Files go live on save. Each agent change belongs in a separate commit in the space's extension repository so the user can inspect, keep or undo it. See [Writing an extension](docs/writing-an-extension.md) for the full authoring guide (and [the README](README.md#development) for a minimal command example).
 
 ### Views
 
@@ -81,7 +82,7 @@ The planned Rust client uses Rune on desktop and web. The home kernel supplies t
 | Rust feature crate | OS access or a measured performance problem | Native work such as a virtualized timeline. A view still places and configures it                          |
 | Shared crate       | Several features need the same facility     | Reusable rendering, input or storage primitives. Feature crates never depend on one another                |
 
-The app provides the `window` slot. The shell fills it and exposes smaller slots. A view can fill a compatible slot or replace a whole view by id. Keep files, processes, network and secrets behind commands. Generate types, documentation and Rust decoders from one additive view contract.
+The app provides the `window` slot. The shell fills it and exposes smaller slots. A view can fill a compatible slot or replace a whole view by id. Keep files, processes, network and secrets behind commands. Generate types, documentation and Rust decoders from one additive view contract. Every extension will ship a `locales/` folder and be able to contribute options or custom sections to the Settings modal; see [Writing an extension](docs/writing-an-extension.md).
 
 Cache renders by version and keep the last good drawing on failure. Native nodes own focus, motion and long lists. Preserve the timeline's scroll anchor during streaming, folding, pagination and reconnects. Keep drafts and selection local. The kernel decides how messages enter a run.
 
@@ -171,7 +172,6 @@ Run `vp run check` before handing back a change. [The root scripts](package.json
 | Check                                                                                                             | What it protects                                                                                     |
 | ----------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
 | [Format and lint](vite.config.ts), typecheck                                                                      | Conventions and package contracts. The lint rules reject explicit `any` in our code                  |
-| [Naming](scripts/kebab-case-names.test.ts) and [provenance](scripts/upstream-names.test.ts)                       | Kebab-case paths and keeping upstream branding out of the product                                    |
 | [Extension host](packages/kernel/test/extension-host.test.ts) and [CLI integration](apps/cli/test/kernel.test.ts) | Activation, scoped cleanup, reload and behavior across process boundaries                            |
 | [Wire budgets](apps/cli/test/budgets.test.ts)                                                                     | Bytes and item counts on real kernel responses. Explain a raised ceiling in the change that needs it |
 | [Tear schedules](packages/kernel/test/devices.tear.ts)                                                            | Concurrent device, link and thread-move operations. Reproduce a failure with its replay token        |
@@ -214,6 +214,7 @@ Timing runs separately. Compare against the preceding commit with the [Blacksmit
 ### Planned boundaries
 
 - **Spaces.** Keep accounts, credentials, extensions and conversations separate. Sync setup changes as commits. Threads stay on their machine unless moved. The owner signs membership changes and caps permissions. Guests suggest messages in a single thread.
+- **Extension UI, locales and settings.** Every built-in and space extension ships a `locales/` folder (`en.json` baseline, flat keys, `{{name}}` placeholders and CLDR plurals) used by views and declarative metadata, verified by `extensions.check`. Extensions contribute to the Settings modal in two tiers: declarative UI metadata on `Setting.declare` for standard rows across user, space, project and machine scopes, and a Settings UI extension point for custom sections inside existing pages or dedicated settings pages. Keep state and validation in commands and settings so CLI and phone clients keep working. See [Writing an extension](docs/writing-an-extension.md).
 - **Extension trust.** Require approval of exact files from a project or imported space. Isolate community code from Node, grant capabilities explicitly and verify catalog artifacts by hash. Preserve a CLI recovery path for broken built-in overrides.
 - **Other clients.** Scope extension routes by owner, default to loopback and authenticate before dispatch. Run the integrated browser beside the project. Access to the user's signed-in browser is opt-in. Provision remote computers on the user's account.
 - **Bots and imports.** Reuse threads and automations for bots. Keep memory editable in the space. Import by stable id without modifying source data. Leave imported schedules off and start fresh provider sessions.
