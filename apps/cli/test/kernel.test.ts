@@ -823,9 +823,21 @@ describe("an extension's data, streams and settings", () => {
 
         const settings = yield* subscribe("settings.changes", {});
         yield* settings.take;
+        writeNotes("0.2.1", ["secrets"]);
+        yield* until((all) => all.get("notes")?.version === "0.2.1");
         NodeFS.rmSync(NodePath.join(extensions(), "notes"), { recursive: true });
         yield* until((all) => !all.has("notes"));
-        const announced = Schema.decodeUnknownSync(SettingsEvent)((yield* settings.take).item);
+        const announced = yield* settings.take.pipe(
+          Effect.map(({ item }) => {
+            const event = Schema.decodeUnknownSync(SettingsEvent)(item);
+            return event._tag === "Snapshot"
+              ? event.settings.map(({ id }) => id).toSorted()
+              : undefined;
+          }),
+          Effect.repeat({
+            until: (ids) => ids !== undefined && !ids.some((id) => id === "notes.account"),
+          }),
+        );
         const client = yield* KernelClient.KernelClient;
         const commands = (yield* client["command.list"]()).map(({ id }) => id);
         const watch = yield* Effect.flip(
@@ -844,10 +856,7 @@ describe("an extension's data, streams and settings", () => {
             commands: commands.filter((id) => id.startsWith("notes.")),
             watch: watch._tag,
             settings: listed.map(({ id }) => id).toSorted(),
-            announced:
-              announced._tag === "Snapshot"
-                ? announced.settings.map(({ id }) => id).toSorted()
-                : announced._tag,
+            announced,
           },
           afterReturn: {
             inFolderB: yield* invoke("notes.in-folder", { folder: "b" }),
