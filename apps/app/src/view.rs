@@ -1309,14 +1309,23 @@ fn text_field(fields: TextFields, released: Released) -> HostNode {
                             tx.focus_when_shown(down.clone(), true);
                             return true;
                         }
-                        if matches!(key.key, rune::Key::Up | rune::Key::Down)
-                            && plain(key)
+                        let reverse = max_lines.is_none()
+                            && key.key == rune::Key::Enter
+                            && key.mods.shift
+                            && !key.mods.primary()
+                            && !key.mods.alt;
+                        if (reverse
+                            || matches!(key.key, rune::Key::Up | rune::Key::Down) && plain(key))
                             && let Some(handler) = escapes
                                 .borrow()
                                 .get(&escaping)
                                 .and_then(|f| f.on_history.clone())
                         {
-                            let step = if key.key == rune::Key::Up { -1. } else { 1. };
+                            let step = if reverse || key.key == rune::Key::Up {
+                                -1.
+                            } else {
+                                1.
+                            };
                             handler.run(window, tx, vec![("step", Data::Number(step))]);
                             return true;
                         }

@@ -132,6 +132,7 @@ module.exports = {
                   input: {
                     thread: known ?? null,
                     selected: selection,
+                    panel: panel.active,
                     project: draft
                       ? (snapshot.projectById.get(last?.projectId) ?? data.projects[0])
                       : project,

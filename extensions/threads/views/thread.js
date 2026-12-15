@@ -4,6 +4,7 @@ const {
   col,
   elapsed,
   fieldAction,
+  findBar,
   pickFiles,
   fold,
   icon,
@@ -13,6 +14,7 @@ const {
   menuItem,
   radius,
   rich,
+  reveal,
   row,
   submitField,
   textField,
@@ -269,17 +271,7 @@ function fileTarget(destination, cwd) {
   return { kind: "code", path, line: location ? Number(location[1]) : null };
 }
 
-function text(key, content, links) {
-  const style = {
-    key,
-    w: "full",
-    size: 14,
-    lineHeight: 22,
-    color: "text-strong",
-    wrap: true,
-  };
-  if (!content.includes("`") && !content.includes("**") && !(links?.cwd && content.includes("](")))
-    return label(content, "body", style);
+function spans(content, links, style) {
   const targets = new Map();
   const out = [];
   const append = (part) =>
@@ -301,12 +293,74 @@ function text(key, content, links) {
       }
     append(part.slice(start));
   });
-  if (targets.size)
+  if (targets.size && style)
     style.onLink = ({ href }) => {
       const openPanel = targets.get(href);
       if (openPanel) patch(links.threadId, { openPanel });
     };
-  return rich(out, style);
+  return out;
+}
+
+function locate(hit, cwd) {
+  const { item, query } = hit;
+  const user = item.type === "user_message";
+  const pattern = new RegExp(
+    query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s+"),
+    "gi",
+  );
+  const parts = user ? [item.text] : paragraphs(item.text ?? item.markdown);
+  const key = (i) => (user ? "user-" + item.id : item.id + "-" + i);
+  let remaining = hit.occurrence;
+  for (const [i, part] of parts.entries()) {
+    const visible = user
+      ? part
+      : spans(part, { cwd })
+          .map((piece) => piece.text ?? piece)
+          .join("");
+    for (const match of visible.matchAll(pattern)) {
+      if (!remaining--)
+        return { key: key(i), start: match.index, end: match.index + match[0].length };
+    }
+  }
+  return { key: key(0), start: 0, end: Infinity };
+}
+
+function highlight(pieces, { start, end }) {
+  let offset = 0;
+  return pieces.flatMap((piece) => {
+    const value = piece.text ?? piece;
+    const from = Math.max(0, start - offset);
+    const to = Math.min(value.length, end - offset);
+    offset += value.length;
+    if (to <= from) return [piece];
+    const style = typeof piece === "string" ? {} : piece;
+    return [
+      from ? { ...style, text: value.slice(0, from) } : null,
+      { ...style, text: value.slice(from, to), color: "status-warning", underline: true },
+      to < value.length ? { ...style, text: value.slice(to) } : null,
+    ].filter(Boolean);
+  });
+}
+
+function text(key, content, links) {
+  const hit = key === links?.match?.key;
+  const style = {
+    key: hit ? "thread-match" : key,
+    w: "full",
+    size: 14,
+    lineHeight: 22,
+    color: "text-strong",
+    wrap: true,
+  };
+  if (
+    !hit &&
+    !content.includes("`") &&
+    !content.includes("**") &&
+    !(links?.cwd && content.includes("]("))
+  )
+    return label(content, "body", style);
+  const pieces = spans(content, links, style);
+  return rich(hit ? highlight(pieces, links.match) : pieces, style);
 }
 
 function commandKey(item) {
@@ -364,11 +418,13 @@ function drawBlock(block, links) {
   );
 }
 
-function timeline(detail, request) {
+function timeline(detail, request, hit) {
   const items = withApprovals(
-    detail.visibleTurnItems.map(({ item }) =>
-      item.type === "command_execution" ? { ...item } : item,
-    ),
+    detail.visibleTurnItems.map(({ item }) => {
+      if (item.type === "proposed_plan" && item.id === hit?.item.id)
+        return { ...item, type: "assistant_message", text: item.markdown };
+      return item.type === "command_execution" ? { ...item } : item;
+    }),
     detail.working,
   );
   const runs = [];
@@ -465,9 +521,17 @@ function drawRow(entry, first, last, threadId, links) {
               ...(entry.user.attachments ?? []).map((a) =>
                 label(a.name, "reference", { truncate: true }),
               ),
-              entry.user.text
-                ? label(entry.user.text, "body", { color: "text-strong", wrap: true })
-                : null,
+              entry.key === links.match?.key
+                ? rich(highlight([entry.user.text], links.match), {
+                    key: "thread-match",
+                    size: 14,
+                    lineHeight: 22,
+                    color: "text-strong",
+                    wrap: true,
+                  })
+                : entry.user.text
+                  ? label(entry.user.text, "body", { color: "text-strong", wrap: true })
+                  : null,
             ],
           ),
         ]),
@@ -561,14 +625,17 @@ function composerFrame(children, props = {}, below = null) {
   );
 }
 
-function derive(threadId) {
+function derive(threadId, find) {
   const state = stateOf(threadId);
-  if (state.derived?.version === state.version) return state.derived;
+  if (state.derived?.version === state.version && state.derived.hit === find?.hit)
+    return state.derived;
   const detail = transcripts[threadId];
   const items = detail?.visibleTurnItems.map(({ item }) => item) ?? [];
   const request = pending(items, answers);
-  const rows = detail ? timeline(detail, request) : [];
+  const source = find?.history ? { visibleTurnItems: find.history } : detail;
+  const rows = source ? timeline(source, request, find?.hit) : [];
   state.derived = {
+    hit: find?.hit,
     version: state.version,
     rows,
     live: !!detail?.working || items.some(isLive),
@@ -1079,16 +1146,27 @@ module.exports = {
   },
   render(view, { thread, cwd }, providers, actions) {
     const threadId = thread.threadId;
-    const { rows, live, request } = derive(threadId);
+    const find = actions?.find;
+    const { rows, live, request, hit } = derive(threadId, find);
+    const match = hit ? (hit.location ??= locate(hit, cwd)) : null;
+    const selected = hit
+      ? rows.findIndex(
+          (entry) => entry.key === match.key || entry.fold?.some((item) => item.id === hit.item.id),
+        )
+      : -1;
+    if (rows[selected]?.fold && !hit.revealed) {
+      opened.add(rows[selected].key);
+      hit.revealed = true;
+    }
     const list = "transcript-" + threadId;
     const state = stateOf(threadId);
-    const at = state.version + ":" + state.folds;
+    const at = state.version + ":" + state.folds + ":" + (hit?.key ?? "");
     if (state.folded?.at !== at)
       state.folded = { at, versions: rows.map((entry) => (opened.has(entry.key) ? 1 : 0)) };
     const body = virtualRows(
       {
         instantHeight: true,
-        stickBottom: !!actions || live || state.sent > 0,
+        stickBottom: !hit && (!!actions || live || state.sent > 0),
         grow: 1,
         minH: 96,
         w: "full",
@@ -1098,18 +1176,27 @@ module.exports = {
         scrollY: false,
         count: rows.length,
         estimatedRowHeight: 60,
-        version: [threadId, state.version, cwd ?? ""],
+        version: [threadId, state.version, cwd ?? "", hit?.key ?? ""],
+        ...(selected >= 0 ? { scrollToIndex: selected } : {}),
         rowVersions: state.folded.versions,
         rowKey: (index) => "row-" + rows[index].key,
         renderRow(index) {
-          return drawRow(rows[index], index === 0, index === rows.length - 1, threadId, {
+          const child = drawRow(rows[index], index === 0, index === rows.length - 1, threadId, {
             threadId,
             cwd,
+            match,
           });
+          return index === selected && rows[index].fold && opened.has(rows[index].key)
+            ? reveal({ target: "thread-match" }, [child])
+            : child;
         },
       },
     );
     return col({ key: "thread-" + threadId, w: "full", grow: 1, minH: 0 }, [
+      find ? findBar("thread", find, null, find.dismiss) : null,
+      find?.error
+        ? label(find.error, "control", { color: "status-danger", px: 14, wrap: true })
+        : null,
       body,
       composer(thread, request, providers, actions),
     ]);

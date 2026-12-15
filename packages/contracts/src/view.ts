@@ -151,8 +151,9 @@ export type ViewHoverIntent = typeof ViewHoverIntent.Type;
 /**
  * A text field the host keeps under `id`, so what is typed in it outlives a render and the view
  * that showed it. It is one line tall and grows a line at a time with its text, up to `maxLines`
- * when given, then scrolls. Return sends it and Shift+Return starts a new line: `onSubmit` is
- * called with an event whose `text` is what was typed, and the field empties. A blank field calls
+ * when given, then scrolls. Return calls `onSubmit` with the typed `text` and empties the field.
+ * Shift+Return starts a new line in a multiline field. With `onHistory`, Up and Down send
+ * `step` of -1 and 1. Shift+Return also steps back in a single-line field. A blank field calls
  * `onSubmitBlank` when given. Both submit events include `primary`, true while the primary modifier
  * is held. `onChange` reports edits and `onEscape` runs when Escape is pressed in the field. With
  * `autoFocus`, the field takes focus the first time it shows.

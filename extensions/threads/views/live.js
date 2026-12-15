@@ -12,6 +12,7 @@ let serial = 1;
 const outgoing = [];
 let active;
 let details;
+let find;
 let machine;
 let comparison;
 let reader;
@@ -66,6 +67,7 @@ function chooseModel(modelSelection) {
 }
 
 function resetThread(threadId) {
+  find = null;
   stream = null;
   active = threadId;
   modelChoice = null;
@@ -189,6 +191,7 @@ function sendSubmitted(queue) {
 
 function submit(threadId, text, primary) {
   if (pending) return;
+  find = null;
   const before = new Set();
   for (const item of items.values()) if (item.type === "user_message") before.add(item.id);
   submission = { threadId, text, before, attachments: attachments.take(threadId) };
@@ -247,7 +250,71 @@ function panel(view, input) {
   ]);
 }
 
+function openFind() {
+  if (find) {
+    find.revision++;
+    return;
+  }
+  find = {
+    query: "",
+    index: 0,
+    total: 0,
+    revision: 0,
+    dismiss() {
+      find = null;
+    },
+    search(text, index) {
+      const query = text.trim();
+      if (query !== this.needle) {
+        this.total = 0;
+        this.hit = null;
+        this.history = null;
+      }
+      this.needle = query;
+      this.error = null;
+      this.loading = query
+        ? call("command.invoke", "threads.find", { threadId: active, query, index })
+        : null;
+      this.cursor = null;
+    },
+  };
+}
+
+function found(frame) {
+  find.loading = null;
+  find.hit = null;
+  find.history = null;
+  if (frame.error) {
+    find.error = rpc.reason(frame.error, "Could not find this message. Try again.");
+    return;
+  }
+  if (!find.cursor) {
+    const { totalMatches, activeIndex, match } = frame.result;
+    find.total = totalMatches;
+    find.index = activeIndex;
+    find.match = match;
+    if (!match) return;
+  }
+  const { entryId, occurrence, historyCursor } = find.match;
+  const matches = (item) => item.messageId === entryId || item.id === entryId;
+  let item = Array.from(items.values()).find(matches);
+  if (!item && find.cursor) {
+    item = frame.result.items.find((entry) => matches(entry.item))?.item;
+    if (item) find.history = frame.result.items;
+  } else if (!item && historyCursor) {
+    find.cursor = historyCursor;
+    find.loading = call("command.invoke", "threads.history", {
+      threadId: active,
+      cursor: historyCursor,
+    });
+    return;
+  }
+  if (item) find.hit = { item, occurrence, query: find.needle, key: frame.id };
+  else find.error = "This result is no longer available. Search again.";
+}
+
 function receive(frame) {
+  if (find?.loading && frame.id === find.loading) return found(frame);
   if (details?.machineKey && frame.id === details.machineKey) {
     details.machineKey = null;
     if (frame.error) {
@@ -460,6 +527,7 @@ function content(view, { thread, connected, draft, source, cwd }) {
   const provider = providers.find((p) => p.id === modelSelection?.instanceId);
   return timeline.render(view, { thread: { ...current, modelSelection }, cwd }, providers, {
     refreshModels,
+    find,
     ...attachments.controls(threadId, call, !!pending || !!awaitingRun || !loaded),
     running,
     steering: provider?.capabilities?.turns?.supportsActiveSteering,
@@ -530,6 +598,7 @@ module.exports = {
     }
     return header(view, { ...input, project }, machine, {
       details,
+      find: connected ? openFind : undefined,
       loadDetails() {
         if (!connected || active !== threadId) return;
         details = {

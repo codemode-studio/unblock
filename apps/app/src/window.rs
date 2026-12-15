@@ -4287,6 +4287,143 @@ mod tests {
         assert!(rx.try_recv().is_err());
     }
 
+    fn find_shortcut(rt: &mut Runtime<Window>) {
+        let event = rune::KeyEvent {
+            key: rune::Key::Command('f'),
+            mods: rune::Mods {
+                ctrl: true,
+                ..Default::default()
+            },
+        };
+        rt.key(event.clone());
+        rt.key_up(event);
+        rt.frame(0.2);
+    }
+
+    #[test]
+    fn live_thread_find_reveals_virtual_and_folded_hits_without_disturbing_the_draft() {
+        let (mut rt, rx) = live_runtime();
+        let stream = connect(&mut rt, &rx);
+        let mut rows = vec![
+            json!({"item":{"type":"user_message","id":"a","messageId":"question","runId":"r","text":"Retry uploads"}}),
+            json!({"item":{"type":"assistant_message","id":"b","messageId":"thought","runId":"r","text":"Check first.\n\nRetry safely."}}),
+            json!({"item":{"type":"assistant_message","id":"c","messageId":"answer","runId":"r","phase":"final_answer","text":"[retry](/repo/retry:9) now.\n\nThen retry again."}}),
+        ];
+        rows.extend((0..50).map(|i| json!({"item":{"type":"user_message","id":format!("prompt-{i}"),"runId":format!("run-{i}"),"text":"Later"}})));
+        deliver(
+            &mut rt,
+            &stream,
+            json!({"kind":"snapshot","projection":{"runs":[],"visibleTurnItems":rows}}),
+        );
+        rt.frame(0.4);
+        assert!(rt.find("user-a").is_none());
+        rt.click("composer-t");
+        rt.paste("keep this draft");
+        rt.frame(0.1);
+        header_action(&mut rt, "options-find");
+        assert_eq!(focused(&rt).as_deref(), Some("find-thread-0"));
+        assert!(rx.try_recv().is_err());
+        rt.paste("retry");
+        let hit = |rt: &mut Runtime<Window>,
+                   index: usize,
+                   id: &str,
+                   occurrence: usize,
+                   text: &str| {
+            rt.frame(0.016);
+            let request = rx.try_recv().expect("find through the kernel");
+            assert_eq!(
+                request["params"],
+                json!({"id":"threads.find","input":{"threadId":"t","query":"retry","index":index}})
+            );
+            reply(
+                rt,
+                &request,
+                json!({"activeIndex":index,"totalMatches":4,"match":{"entryId":id,"occurrence":occurrence,"runId":"r","historyCursor":"unused"}}),
+            );
+            for _ in 0..24 {
+                rt.frame(1. / 60.);
+            }
+            assert_eq!(
+                element(rt, "thread-match-count").text,
+                Some(format!("{} / 4", index + 1))
+            );
+            let matched = element(rt, "thread-match");
+            assert_eq!(matched.text.as_deref(), Some(text));
+            assert!(
+                matched.rect[1] >= rect(rt, "thread-find-bar")[1] + 44.
+                    && matched.rect[1] + matched.rect[3] <= rect(rt, "composer-t")[1],
+                "offscreen hit {:?}",
+                matched.rect
+            );
+            assert!(rx.try_recv().is_err());
+        };
+        hit(&mut rt, 0, "question", 0, "Retry uploads");
+        press(&mut rt, rune::Key::Enter);
+        hit(&mut rt, 1, "thought", 0, "Retry safely.");
+        assert!(rt.find("fold-r").is_some());
+        rt.click("thread-find-next");
+        hit(&mut rt, 2, "answer", 0, "retry now.");
+        rt.click("thread-find-next");
+        hit(&mut rt, 3, "answer", 1, "Then retry again.");
+        let back = rune::KeyEvent {
+            key: rune::Key::Enter,
+            mods: rune::Mods {
+                shift: true,
+                ..Default::default()
+            },
+        };
+        rt.key(back.clone());
+        rt.key_up(back);
+        hit(&mut rt, 2, "answer", 0, "retry now.");
+        press(&mut rt, rune::Key::Up);
+        hit(&mut rt, 1, "thought", 0, "Retry safely.");
+        press(&mut rt, rune::Key::Escape);
+        rt.frame(0.3);
+        assert!(rt.find("thread-find-bar").is_none() && rt.find("thread-match").is_none());
+        assert!(shows(&rt, "keep this draft") && rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn live_thread_find_uses_the_hits_history_cursor_and_drops_late_replies() {
+        let (mut rt, rx) = live_header();
+        find_shortcut(&mut rt);
+        assert_eq!(focused(&rt).as_deref(), Some("find-thread-0"));
+        rt.paste("f");
+        rt.frame(0.1);
+        let stale = rx.try_recv().unwrap();
+        rt.paste("ix");
+        rt.frame(0.1);
+        let search = rx.try_recv().unwrap();
+        let found = json!({"totalMatches":2,"activeIndex":0,"match":{"entryId":"old","runId":"old-run","occurrence":0,"historyCursor":"before"}});
+        reply(&mut rt, &stale, found.clone());
+        assert!(rx.try_recv().is_err());
+        reply(&mut rt, &search, found.clone());
+        let page = rx.try_recv().unwrap();
+        assert_eq!(
+            page["params"],
+            json!({"id":"threads.history","input":{"threadId":"t","cursor":"before"}})
+        );
+        reply(
+            &mut rt,
+            &page,
+            json!({"items":[{"item":{"type":"assistant_message","id":"old-item","runId":"old-run","messageId":"old","text":"Fix uploads."}}]}),
+        );
+        rt.frame(0.3);
+        assert_eq!(
+            element(&rt, "thread-match").text.as_deref(),
+            Some("Fix uploads.")
+        );
+        rt.click("thread-find-previous");
+        rt.frame(0.1);
+        let last = rx.try_recv().unwrap();
+        assert_eq!(last["params"]["input"]["index"], 1);
+        rt.click("thread-find-dismiss");
+        rt.frame(0.2);
+        reply(&mut rt, &last, found);
+        assert!(rt.find("thread-match").is_none() && !shows(&rt, "Fix uploads."));
+        assert!(rx.try_recv().is_err());
+    }
+
     #[test]
     fn live_files_follow_only_in_checkout_links_and_reveal_the_requested_line() {
         let (mut rt, rx) = live_runtime();
@@ -4329,6 +4466,18 @@ mod tests {
             element(&rt, "line-source-t-uploads.ts-new-9").fill,
             element(&rt, "line-source-t-uploads.ts-new-8").fill
         );
+        find_shortcut(&mut rt);
+        assert!(rt.find("find-bar").is_some() && rt.find("thread-find-bar").is_none());
+        rt.paste("nine");
+        rt.frame(0.2);
+        assert_eq!(element(&rt, "match-count").text.as_deref(), Some("1 / 1"));
+        header_action(&mut rt, "options-find");
+        assert!(rt.find("find-bar").is_some() && rt.find("thread-find-bar").is_some());
+        press(&mut rt, rune::Key::Escape);
+        rt.frame(0.2);
+        assert!(rt.find("find-bar").is_some() && rt.find("thread-find-bar").is_none());
+        rt.click("find-dismiss");
+        rt.frame(0.2);
         click_link(&mut rt, "b-1");
         let relative = rx.try_recv().unwrap();
         assert_eq!(relative["params"]["input"]["relativePath"], "README.md");

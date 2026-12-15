@@ -393,9 +393,13 @@ function findButton(key, title, find, setFind) {
 }
 
 function findBar(key, find, lines, dismiss) {
-  const count = find.matches.length;
-  function step(delta) {
-    if (count) find.index = (find.index + count + delta) % count;
+  const prefix = find.search ? key + "-" : "";
+  const count = find.total ?? find.matches.length;
+  function step(delta, refocus = true) {
+    if (refocus) find.revision++;
+    if (!count) return;
+    find.index = (find.index + count + delta) % count;
+    find.search?.(find.query, find.index);
   }
   return toolbar(
     [
@@ -405,46 +409,47 @@ function findBar(key, find, lines, dismiss) {
         autoFocus: true,
         initial: find.query,
         onChange: ({ text }) => {
-          const needle = text.toLowerCase();
           find.query = text;
-          find.matches = [];
           find.index = 0;
+          if (find.search) return find.search(text, 0);
+          const needle = text.toLowerCase();
+          find.matches = [];
           if (needle)
             lines.forEach((line, index) => {
               if (line.toLowerCase().includes(needle)) find.matches.push(index + 1);
             });
         },
-        onSubmit: () => {
-          step(1);
-          find.revision++;
-        },
+        onSubmit: () => step(1),
+        onHistory: ({ step: delta }) => step(delta, false),
         onEscape: dismiss,
       }),
-      find.query
-        ? label((count ? find.index + 1 : 0) + " / " + count, "meta", { key: "match-count" })
+      find.query.trim() && !find.error
+        ? label(find.loading ? "…" : (count ? find.index + 1 : 0) + " / " + count, "meta", {
+            key: prefix + "match-count",
+          })
         : null,
       toolbarActions([
         iconButton({
-          key: "find-previous",
+          key: prefix + "find-previous",
           title: "Previous match",
           symbol: "left",
           onPress: count ? () => step(-1) : undefined,
         }),
         iconButton({
-          key: "find-next",
+          key: prefix + "find-next",
           title: "Next match",
           symbol: "right",
           onPress: count ? () => step(1) : undefined,
         }),
         iconButton({
-          key: "find-dismiss",
+          key: prefix + "find-dismiss",
           title: "Close search",
           symbol: "close",
           onPress: dismiss,
         }),
       ]),
     ],
-    "find-bar",
+    prefix + "find-bar",
   );
 }
 

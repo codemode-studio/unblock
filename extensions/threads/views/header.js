@@ -15,6 +15,7 @@ const {
   menuItems,
   radius,
   row,
+  shortcuts,
   textField,
   tile,
 } = require("./view");
@@ -214,7 +215,7 @@ function act(run) {
   };
 }
 
-function options(thread, invoke) {
+function options(thread, invoke, find, panelSearch) {
   const action = (command, fixture) => act(invoke ? () => invoke(command) : fixture);
   const settled = thread.section === "settled";
   const threadId = thread.threadId;
@@ -226,15 +227,16 @@ function options(thread, invoke) {
   const more = (key, symbol, title, disabled) =>
     option({ key: "options-" + key, symbol, title, submenu: key, disabled });
   return menu({ key: "thread-options-menu", width: 280, label: "Thread options" }, [
-    invoke
-      ? null
-      : option({
-          key: "options-find",
-          symbol: "find",
-          title: "Find in thread",
-          trailing: [label(chord("F"), "reference", { size: 11, lineHeight: 14 })],
-        }),
-    invoke ? null : menuDivider(),
+    option({
+      key: "options-find",
+      onPress: find ? act(find) : undefined,
+      symbol: "find",
+      title: "Find in thread",
+      trailing: panelSearch
+        ? undefined
+        : [label(chord("F"), "reference", { size: 11, lineHeight: 14 })],
+    }),
+    menuDivider(),
     item(
       "pin",
       "pin",
@@ -560,7 +562,9 @@ function heading(id, project, compact, children) {
             maxW: 160,
             truncate: true,
           }),
-      !project || compact ? null : label("/", "body", { color: "icon-weaker", shrink: false }),
+      !project || compact
+        ? null
+        : label("/", "body", { key: "header-slash", color: "icon-weaker", shrink: false }),
       ...children,
     ],
   );
@@ -568,21 +572,28 @@ function heading(id, project, compact, children) {
 
 module.exports = function header(
   view,
-  { thread, project, projects, compact },
+  { thread, project, projects, compact, panel },
   machine,
-  { now, machines, scripts, invoke, busy, details, loadDetails },
+  { now, machines, scripts, invoke, busy, details, loadDetails, find },
 ) {
   if (renaming !== thread.threadId) renaming = null;
+  const panelSearch = panel === "code" || panel === "terminal";
+  const optionsButton = iconButton({
+    key: "thread-options",
+    title: "Thread options",
+    symbol: "more",
+    color: "text-weak",
+    onPress: busy ? undefined : () => toggle("options"),
+  });
   const context = !invoke && usage(thread.threadId);
   return heading(thread.threadId, project, compact, [
     threadTitle(thread, invoke),
-    iconButton({
-      key: "thread-options",
-      title: "Thread options",
-      symbol: "more",
-      color: "text-weak",
-      onPress: busy ? undefined : () => toggle("options"),
-    }),
+    find
+      ? shortcuts(
+          { key: "thread-find-shortcut", keys: panelSearch ? [] : ["mod+f"], onPress: act(find) },
+          [optionsButton],
+        )
+      : optionsButton,
     box({ grow: 1 }),
     context && !compact
       ? row(
@@ -612,7 +623,9 @@ module.exports = function header(
             },
       }),
     ]),
-    open === "options" ? popover("thread-options", "start", options(thread, invoke)) : null,
+    open === "options"
+      ? popover("thread-options", "start", options(thread, invoke, find, panelSearch))
+      : null,
     open === "options" && sub
       ? anchored(
           {

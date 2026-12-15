@@ -318,6 +318,29 @@ await verify(async (socket) => {
         "The same window reconnected to a new kernel and showed a new CLI reply without duplicating history",
       );
 
+      await tap("thread-options");
+      await tap("options-find");
+      await wait({ key: "thread-find-bar" });
+      await input({ type: "type", text: "offline", every: 0 });
+      const { totalMatches } = await run("threads.find", { threadId, query: "offline" });
+      assert.equal(totalMatches, 2);
+      const checkMatch = async (number, text) => {
+        await wait({ key: "thread-match", text: `${number} / ${totalMatches}` });
+        const rows = await capture("thread-find-" + number);
+        const match = rows.find((e) => e.key === "thread-match");
+        const viewport = rows.find((e) => e.key === `transcript-${threadId}-viewport`);
+        const hit = rows.find((e) => e.text === text);
+        assert.ok(hit && match && viewport);
+        const [, top, , height] = hit.rect;
+        assert.ok(top >= viewport.rect[1] && top + height <= viewport.rect[1] + viewport.rect[3]);
+        assert.ok(top < match.rect[1] + match.rect[3] && top + height > match.rect[1]);
+      };
+      await checkMatch(1, question);
+      await tap("thread-find-next");
+      await checkMatch(2, resume);
+      await tap("thread-find-dismiss");
+      passed("Find scrolled to the first matching message and advanced to the latest one");
+
       const other = join(repo, "..", "unblock");
       const { project: empty } = await run("projects.create", { folder: other, title: "Unblock" });
       const defaultModelSelection = { instanceId: "scripted", model: "sync-model" };
