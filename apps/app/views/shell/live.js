@@ -22,6 +22,11 @@ function update(entries, key, id, item) {
 
 module.exports = {
   select,
+  rejected(reason) {
+    connected = false;
+    status = "Disconnected";
+    error = reason;
+  },
   offline() {
     connected = false;
     error = null;

@@ -436,6 +436,10 @@ impl Window {
                         .call("offline", [])
                         .and_then(|_| self.shell.script.call("offline", []))
                 }
+                Event::Rejected(reason) => {
+                    kernel.writer = None;
+                    self.shell.script.call("rejected", [Data::String(reason)])
+                }
                 Event::Connected(writer) => {
                     let _ = writer.send(serde_json::json!({
                         "method": "stream.subscribe",
