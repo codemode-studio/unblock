@@ -911,6 +911,26 @@ mod tests {
         assert!(rt.find("interrupt").is_some());
     }
 
+    fn assert_model_face(rt: &Runtime<Window>, name: &str, effort: &str, mode: Option<&str>) {
+        let prefix = format!("{}/", element(rt, "model").path);
+        let children: Vec<_> = rt
+            .elements()
+            .into_iter()
+            .filter(|e| !e.exiting && e.path.starts_with(&prefix))
+            .collect();
+        let visible: Vec<_> = children.iter().filter_map(|e| e.text.as_deref()).collect();
+        assert_eq!(visible, [name, effort]);
+        let icons = children.iter().filter(|e| e.role == "icon").count();
+        assert_eq!(icons, 1 + usize::from(mode.is_some()));
+        if let Some(symbol) = mode {
+            assert!(
+                element(rt, &format!("model-mode-{symbol}"))
+                    .path
+                    .starts_with(&prefix)
+            );
+        }
+    }
+
     #[test]
     fn live_draft_uses_the_shared_workspace_access_and_model_pickers() {
         let (mut rt, rx) = live_draft();
@@ -942,6 +962,7 @@ mod tests {
         assert_eq!(rx.try_recv().unwrap()["params"]["id"], "threads.providers");
         rt.click("model-demo");
         rt.frame(0.3);
+        assert_model_face(&rt, "Demo model", "High", Some("fast"));
         rt.click("composer-new");
         rt.paste("Test the app");
         rt.click("send");
@@ -1098,6 +1119,7 @@ mod tests {
         let speed = element(&rt, "speed");
         assert_eq!(effort.label.as_deref(), Some("Effort: Medium"));
         assert_eq!(speed.label.as_deref(), Some("Speed: Fast"));
+        assert_model_face(&rt, "GPT-6.3-Astra", "Medium", Some("fast"));
         let menu = element(&rt, "model-menu").target;
         assert_eq!(menu[2], 412.);
         assert_eq!(effort.target[0] - menu[0], 12.);
@@ -1172,6 +1194,7 @@ mod tests {
             element(&rt, "model").label.as_deref(),
             Some("Model: GPT-6.3-Astra, High · Standard")
         );
+        assert_model_face(&rt, "GPT-6.3-Astra", "High", Some("standard"));
         rt.click("effort");
         rt.frame(0.2);
         rt.click("effort-low");
@@ -1204,6 +1227,7 @@ mod tests {
         rt.frame(0.3);
         assert_eq!(element(&rt, "effort").label.as_deref(), Some("Effort: Low"));
         assert!(rt.find("speed").is_none());
+        assert_model_face(&rt, "Other model", "Low", None);
     }
 
     #[test]
@@ -3862,6 +3886,7 @@ mod tests {
         };
         chord(&mut rt, '2');
         assert_eq!(model(&rt), "Model: Fable 5.2, Max · Ultracode");
+        assert_model_face(&rt, "Fable 5.2", "Max", Some("ultracode"));
         rt.click("model");
         rt.frame(0.3);
         rt.click("presets-edit");

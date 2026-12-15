@@ -163,6 +163,7 @@ function modeOf(model, options) {
     speed,
     extra,
     words: [speed?.title, extra].filter(Boolean),
+    symbols: [speed && speedSymbol(speed), extra && "ultracode"].filter(Boolean),
     offered: speeds.length > 0 || Boolean(ultracode),
   };
 }
@@ -253,8 +254,9 @@ function toggleSub(kind) {
 }
 
 function traitsOf(model, options) {
-  const effort = effortOf(model, options).selected;
-  return [effortLabel(effort), ...modeOf(model, options).words].filter(Boolean).join(" · ");
+  const effort = effortLabel(effortOf(model, options).selected);
+  const { words, symbols } = modeOf(model, options);
+  return { effort, symbols, summary: [effort, ...words].filter(Boolean).join(" · ") };
 }
 
 function shortcutLabel(index) {
@@ -306,7 +308,7 @@ function presetRow(chosen, index, pick, providers) {
   const entry = entryOf(providers, chosen.provider, chosen.slug);
   if (!entry) return null;
   const name = short(entry.model.name);
-  const traits = traitsOf(entry.model, chosen.options);
+  const { summary: traits } = traitsOf(entry.model, chosen.options);
   const selected = same(pick, chosen);
   return choiceRow({
     key: chosen.id,
@@ -649,10 +651,7 @@ function modelMenu(pick, providers, change) {
                 ? optionSelect("effort", "Effort", effortLabel(effort.selected) ?? "Default")
                 : null,
               mode.speed
-                ? optionSelect("speed", "Speed", mode.speed.title, [
-                    speedSymbol(mode.speed),
-                    ...(mode.extra ? ["ultracode"] : []),
-                  ])
+                ? optionSelect("speed", "Speed", mode.speed.title, mode.symbols)
                 : mode.offered
                   ? optionSelect("speed", "Mode", mode.extra || "Standard")
                   : null,
@@ -926,7 +925,7 @@ function controls(thread, providers, actions) {
   const entry = entryOf(providers, pick.provider, pick.slug);
   const level = access.find((a) => a.mode === pick.mode) ?? access[2];
   const name = short(entry?.model.name ?? pick.slug ?? "Choose model");
-  const traits = traitsOf(entry?.model, pick.options);
+  const { effort, symbols, summary } = traitsOf(entry?.model, pick.options);
   const picking = open === "model" || open === "presets";
   const field = "composer-" + thread.threadId;
   return {
@@ -956,7 +955,7 @@ function controls(thread, providers, actions) {
           {
             key: "model",
             role: "button",
-            label: "Model: " + (traits ? name + ", " + traits : name),
+            label: "Model: " + (summary ? name + ", " + summary : name),
             focusable: canPick,
             onPress: canPick
               ? () => {
@@ -980,7 +979,23 @@ function controls(thread, providers, actions) {
           [
             provider ? agentIcon(provider.driver, 15, null) : null,
             label(name, "control", { truncate: true, minW: 0 }),
-            traits ? label(traits, "control", { color: "text-weaker", shrink: false }) : null,
+            effort
+              ? label(effort, "control", {
+                  key: "model-effort",
+                  color: "text-weaker",
+                  shrink: false,
+                })
+              : null,
+            ...symbols.map((symbol) =>
+              box(
+                {
+                  key: "model-mode-" + (symbol === "mode" ? "standard" : symbol),
+                  shrink: false,
+                  center: true,
+                },
+                [icon(symbol, "icon-base", 14)],
+              ),
+            ),
           ],
         ),
       ],

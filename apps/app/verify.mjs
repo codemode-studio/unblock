@@ -568,6 +568,23 @@ await withApp([], out, async (call) => {
   toolbarSpacing(draft, "draft-project", "draft-workspace");
   assert.equal(find(draft, "draft-workspace")?.label, "Current checkout");
   assert(find(draft, "composer-draft")?.focused);
+  function checkMode(elements, mode) {
+    const model = find(elements, "model");
+    assert.equal(model.label, "Model: GPT-6.3 Astra, High · " + mode);
+    const children = elements.filter((e) => e.path.startsWith(model.path + "/"));
+    assert.deepEqual(
+      children.filter((e) => e.text).map((e) => e.text),
+      ["GPT-6.3 Astra", "High"],
+    );
+    const symbol = find(children, "model-mode-" + mode.toLowerCase());
+    assert(children.some((e) => e.path.startsWith(symbol.path + "/") && e.role === "icon"));
+  }
+  checkMode(draft, "Standard");
+  await tap("model");
+  await tap("speed");
+  await tap("speed-menu-priority");
+  await press("Escape");
+  checkMode(await capture("draft-fast"), "Fast");
   const message = "Restore the workspace on launch";
   await input({ type: "type", text: message, every: 0 });
   await press("Enter");
@@ -576,7 +593,7 @@ await withApp([], out, async (call) => {
   assert.equal(find(sent, "thread-new-1")?.label, message);
   assert(shows(sent, "header-thread-new-1", "vorea"));
   assert(shows(sent, "transcript-thread-new-1", message));
-  assert(find(sent, "model")?.label.includes("GPT-6.3 Astra"));
+  checkMode(sent, "Fast");
 
   await tap("Inbox");
   const inbox = await capture("inbox");
