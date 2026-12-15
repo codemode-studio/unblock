@@ -1,3 +1,4 @@
+mod files;
 mod icons;
 mod images;
 mod kernel;

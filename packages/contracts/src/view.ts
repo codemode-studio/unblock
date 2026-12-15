@@ -145,9 +145,9 @@ export type ViewHoverIntent = typeof ViewHoverIntent.Type;
  * A text field the host keeps under `id`, so what is typed in it outlives a render and the view
  * that showed it. It is one line tall and grows a line at a time with its text, up to `maxLines`
  * when given, then scrolls. Return sends it and Shift+Return starts a new line: `onSubmit` is
- * called with an event whose `text` is what was typed, and the field empties. A blank field sends
- * nothing; `onSubmitBlank` is called instead when given. `onChange` is called with the same event
- * each time typing changes the text, and `onEscape` when Escape is pressed in it. With
+ * called with an event whose `text` is what was typed, and the field empties. A blank field calls
+ * `onSubmitBlank` when given. Both submit events include `primary`, true while the primary modifier
+ * is held. `onChange` reports edits and `onEscape` runs when Escape is pressed in the field. With
  * `autoFocus`, the field takes focus the first time it shows.
  */
 export const ViewTextField = Schema.Struct({
@@ -163,6 +163,23 @@ export const ViewSubmitField = Schema.Struct({
   field: Schema.NonEmptyString,
 });
 export type ViewSubmitField = typeof ViewSubmitField.Type;
+
+/**
+ * Shows the first of three children when the field is blank, the second when filled and
+ * the third when filled with the primary modifier held. Set `filled` for non-text input.
+ */
+export const ViewFieldAction = Schema.Struct({
+  field: Schema.NonEmptyString,
+  filled: Schema.optionalKey(Schema.Boolean),
+});
+export type ViewFieldAction = typeof ViewFieldAction.Type;
+
+/**
+ * Opens the system file picker when its child is pressed. `onPick` receives the number of
+ * selected files as `count` or an `error` message. Cancelling leaves the field unchanged.
+ */
+export const ViewPickFiles = Schema.Struct({});
+export type ViewPickFiles = typeof ViewPickFiles.Type;
 
 /** Copies `text` to the clipboard when its single child is pressed, after the child's own press. */
 export const ViewCopyText = Schema.Struct({

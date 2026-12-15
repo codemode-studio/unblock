@@ -775,6 +775,7 @@ module.exports = {
   fieldAction: ui.fieldAction,
   submitField: ui.submitField,
   copyText: ui.copyText,
+  pickFiles: ui.pickFiles,
   shortcuts: ui.shortcuts,
   dragHandle: ui.dragHandle,
   col: ui.col,

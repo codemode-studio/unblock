@@ -3,6 +3,8 @@ const {
   box,
   col,
   elapsed,
+  fieldAction,
+  pickFiles,
   fold,
   icon,
   iconButton,
@@ -411,7 +413,14 @@ function drawRow(entry, first, last, threadId) {
               fill: "surface-1",
               radius: radius.xl,
             },
-            [label(entry.user.text, "body", { color: "text-strong", wrap: true })],
+            [
+              ...(entry.user.attachments ?? []).map((a) =>
+                label(a.name, "reference", { truncate: true }),
+              ),
+              entry.user.text
+                ? label(entry.user.text, "body", { color: "text-strong", wrap: true })
+                : null,
+            ],
           ),
         ]),
       ),
@@ -505,6 +514,7 @@ function derive(threadId) {
   const items = detail?.visibleTurnItems.map(({ item }) => item) ?? [];
   const request = pending(items, answers);
   const rows = detail ? timeline(detail) : [];
+  if (detail?.submitted) rows.push({ key: "user-pending", user: detail.submitted });
   if (detail?.working && !request)
     rows.push({ key: "working-" + detail.working.id, working: detail.working });
   state.derived = {
@@ -713,22 +723,30 @@ function startThread(project, title, selection, { group = null, worktree = true,
   return threadId;
 }
 
-function draft(view, { project: asked, group, projects, template }, providers) {
+function draft(view, { project: asked, group, projects, template }, providers, actions) {
   const from = asked.id + "/" + (group?.id ?? "");
   if (drafting.from !== from) {
     drafting.from = from;
     drafting.projectId = asked.id;
+    if (actions) drafting.worktree = false;
     drafting.group = group;
     drafting.open = null;
   }
   const project = projects.find((entry) => entry.id === drafting.projectId) ?? asked;
-  const thread = {
-    threadId: "draft",
-    modelSelection: template.modelSelection,
-    runtimeMode: template.runtimeMode,
+  const thread = actions
+    ? actions.template(project)
+    : {
+        threadId: "draft",
+        modelSelection: template.modelSelection,
+        runtimeMode: template.runtimeMode,
+      };
+  const field = "composer-" + thread.threadId;
+  const submit = (message, selection) => {
+    if (!message.trim() && !actions?.attachments.length) return;
+    if (actions) return actions.create(project, drafting.worktree, message, selection);
+    const threadId = startThread(project, firstLine(message.trim()), selection, drafting);
+    send({ threadId }, message, selection);
   };
-  const picked = controls(thread, providers);
-  const field = "composer-draft";
   const toggleMenu = (key) => () => {
     drafting.open = drafting.open === key ? null : key;
   };
@@ -819,38 +837,7 @@ function draft(view, { project: asked, group, projects, template }, providers) {
           : null;
   return col({ key: "draft", w: "full", grow: 1, minH: 0 }, [
     box({ grow: 1, minH: 0 }),
-    composerFrame(
-      [
-        textField({
-          id: field,
-          placeholder: "Ask anything, @ files, $ skills, / commands",
-          maxLines: 8,
-          autoFocus: true,
-          onSubmit: ({ text: message }) => {
-            if (!message.trim()) return;
-            const selection = picked.selection();
-            const threadId = startThread(project, firstLine(message.trim()), selection, drafting);
-            send({ threadId }, message, selection);
-          },
-        }),
-        row({ w: "full", align: "center", gap: toolbarLayout.gap }, [
-          iconButton({
-            key: "attach",
-            title: "Attach files",
-            symbol: "attach",
-            color: "text-weak",
-          }),
-          picked.access,
-          box({ grow: 1 }),
-          picked.model,
-          sendButton(field),
-        ]),
-        picked.overlay,
-        picked.floating,
-      ],
-      {},
-      toolbar,
-    ),
+    composer(thread, null, providers, actions, { submit, toolbar }),
     overlay
       ? anchored(
           {
@@ -867,15 +854,15 @@ function draft(view, { project: asked, group, projects, template }, providers) {
   ]);
 }
 
-function commentChips(threadId) {
-  const comments = stateOf(threadId).comments;
+function commentChips(threadId, attachments) {
+  const comments = attachments ?? stateOf(threadId).comments;
   if (!comments.length) return null;
   return col(
     { key: "review-comments", w: "full", maxH: 108, scrollY: true, gap: 4 },
-    comments.map(({ path, number, text: note, title, symbol }, index) =>
+    comments.map(({ path, number, text: note, title, symbol, name }, index) =>
       row(
         {
-          key: "review-comment-" + index,
+          key: (attachments ? "attachment-" : "review-comment-") + index,
           w: "full",
           h: 32,
           shrink: false,
@@ -886,16 +873,27 @@ function commentChips(threadId) {
           fill: "surface-2",
         },
         [
-          icon(symbol || "comment", symbol === "failed" ? "status-danger" : "text-weak", 14),
-          label(title || path.split("/").pop() + ":" + number, "reference", {
+          icon(
+            attachments ? "attach" : symbol || "comment",
+            symbol === "failed" ? "status-danger" : "text-weak",
+            14,
+          ),
+          label(name || title || path.split("/").pop() + ":" + number, "reference", {
             color: "text-strong",
-            maxW: 152,
+            maxW: attachments ? undefined : 152,
+            grow: attachments ? 1 : undefined,
             truncate: true,
           }),
-          label(firstLine(note), "control", { grow: 1, minW: 0, truncate: true }),
+          attachments
+            ? null
+            : label(firstLine(note), "control", { grow: 1, minW: 0, truncate: true }),
           iconButton({
-            key: "remove-comment-" + index,
-            title: title ? "Remove from composer" : "Remove comment",
+            key: (attachments ? "remove-attachment-" : "remove-comment-") + index,
+            title: attachments
+              ? "Remove attachment"
+              : title
+                ? "Remove from composer"
+                : "Remove comment",
             symbol: "close",
             size: 20,
             onPress: () => comments.splice(index, 1),
@@ -906,42 +904,89 @@ function commentChips(threadId) {
   );
 }
 
-function composer(thread, request, providers) {
+function composer(thread, request, providers, actions, draftControls) {
   const threadId = thread.threadId;
   if (thread.move?.state === "departed") return movedNotice(thread);
-  if (request) return requestComposer(threadId, request);
+  if (
+    actions &&
+    request?.type === "user_input_request" &&
+    (request.questions.length !== 1 ||
+      request.questions[0].multiSelect ||
+      request.responseMode === "message")
+  )
+    return composerFrame([
+      label("Answer this question in the CLI.", "body"),
+      actions.running ? stopButton(actions.stop) : null,
+    ]);
+  if (request) return requestComposer(threadId, request, actions?.answer(request));
   const field = "composer-" + threadId;
   const state = stateOf(threadId);
-  const picked = controls(thread, providers);
-  return composerFrame([
-    commentChips(threadId),
-    textField({
-      id: field,
-      ...(state.draft !== undefined
-        ? {
-            initial: state.draft,
-            transient: true,
-            autoFocus: true,
-            onChange: ({ text: message }) => {
-              state.draft = message;
-            },
-          }
-        : {}),
-      placeholder: "Ask anything, @ files, $ skills, / commands",
-      maxLines: 8,
-      onSubmit: ({ text: message }) => send(thread, message, picked.selection()),
-      onSubmitBlank: state.comments.length ? () => send(thread, "", picked.selection()) : undefined,
-    }),
-    row({ w: "full", align: "center", gap: toolbarLayout.gap }, [
-      iconButton({ key: "attach", title: "Attach files", symbol: "attach", color: "text-weak" }),
-      picked.access,
-      box({ grow: 1 }),
-      picked.model,
-      sendButton(field),
-    ]),
-    picked.overlay,
-    picked.floating,
-  ]);
+  const picked = controls(thread, providers, actions);
+  const attach = iconButton({
+    key: "attach",
+    title: "Attach files",
+    symbol: "attach",
+    color: "text-weak",
+  });
+  const hasFiles = !!actions?.attachments.length;
+  const canSubmit = !actions || (!actions.busy && (!draftControls || thread.modelSelection));
+  const submit = ({ text: message, primary }) => {
+    if (draftControls) draftControls.submit(message, picked.selection());
+    else if (actions) actions.send(message, primary);
+    else send(thread, message, picked.selection());
+  };
+  return composerFrame(
+    [
+      commentChips(threadId, actions?.attachments),
+      actions?.uploading ? label("Attaching files…", "control", { key: "uploading-files" }) : null,
+      textField({
+        id: field,
+        ...(state.draft !== undefined
+          ? {
+              initial: state.draft,
+              transient: true,
+              onChange: ({ text: message }) => {
+                state.draft = message;
+              },
+            }
+          : {}),
+        placeholder: actions ? "Ask anything" : "Ask anything, @ files, $ skills, / commands",
+        autoFocus: !!draftControls || state.draft !== undefined,
+        follow: actions && !draftControls ? "transcript-" + threadId + "-viewport" : undefined,
+        maxLines: 8,
+        onSubmit: canSubmit ? submit : undefined,
+        onSubmitBlank:
+          canSubmit && hasFiles
+            ? ({ primary }) => submit({ text: "", primary })
+            : state.comments.length
+              ? () => send(thread, "", picked.selection())
+              : undefined,
+      }),
+      row({ w: "full", align: "center", gap: toolbarLayout.gap }, [
+        actions ? pickFiles({ onPick: actions.pick }, [attach]) : attach,
+        picked.access,
+        box({ grow: 1 }),
+        picked.model,
+        actions?.running
+          ? fieldAction({ key: "active-action", field, filled: hasFiles }, [
+              stopButton(actions.stop),
+              sendButton(field, actions.steering === false ? "Send" : "Steer"),
+              sendButton(field, "Queue"),
+            ])
+          : canSubmit
+            ? sendButton(field)
+            : primaryButton("Send", icon("send", "text-weaker", 14), {
+                key: "send-disabled",
+                focusable: false,
+                fill: "surface-press",
+              }),
+      ]),
+      picked.overlay,
+      picked.floating,
+    ],
+    {},
+    draftControls?.toolbar,
+  );
 }
 
 module.exports = {
@@ -962,16 +1007,15 @@ module.exports = {
   startThread,
   draft,
   changes: patchesSince,
-  composerFrame,
-  sendButton,
-  stopButton,
-  requestComposer,
-  update(threadId, visibleTurnItems, decisions, working, runs) {
+  resetDraft() {
+    drafting.from = null;
+  },
+  update(threadId, visibleTurnItems, decisions, working, runs, submitted) {
     answers = decisions;
-    transcripts = { [threadId]: { visibleTurnItems, working, runs } };
+    transcripts = { [threadId]: { visibleTurnItems, working, runs, submitted } };
     stateOf(threadId).version++;
   },
-  render(view, { thread }, providers, liveComposer) {
+  render(view, { thread }, providers, actions) {
     const threadId = thread.threadId;
     const { rows, live, request } = derive(threadId);
     const list = "transcript-" + threadId;
@@ -980,7 +1024,7 @@ module.exports = {
     if (state.folded?.at !== at)
       state.folded = { at, versions: rows.map((entry) => (opened.has(entry.key) ? 1 : 0)) };
     const body = virtualRows(
-      { stickBottom: !!liveComposer || live || state.sent > 0, grow: 1, minH: 96, w: "full" },
+      { stickBottom: !!actions || live || state.sent > 0, grow: 1, minH: 96, w: "full" },
       {
         key: list,
         scrollY: false,
@@ -996,7 +1040,7 @@ module.exports = {
     );
     return col({ key: "thread-" + threadId, w: "full", grow: 1, minH: 0 }, [
       body,
-      liveComposer ? liveComposer(request) : composer(thread, request, providers),
+      composer(thread, request, providers, actions),
     ]);
   },
 };

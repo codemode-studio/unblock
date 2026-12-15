@@ -1059,7 +1059,7 @@ fn submit(fields: &TextFields, id: &str, primary: bool, window: &mut Window, tx:
     else {
         let blank = fields.borrow().get(id).and_then(|f| f.on_blank.clone());
         return match blank {
-            Some(blank) => blank.run(window, tx, vec![]),
+            Some(blank) => blank.run(window, tx, vec![("primary", Data::Bool(primary))]),
             None => tx.live_only(),
         };
     };
@@ -1286,6 +1286,7 @@ fn has_text(window: &Window, id: &str) -> bool {
 fn field_action(fields: TextFields) -> HostNode {
     HostNode::new("fieldAction", move |args| {
         let id = args.string("field").ok_or("Missing field")?.to_owned();
+        let has_files = args.flag("filled");
         let [empty, regular, modified]: [El; 3] = std::mem::take(&mut args.children)
             .try_into()
             .map_err(|_| "Expected empty, regular and modified actions")?;
@@ -1294,7 +1295,7 @@ fn field_action(fields: TextFields) -> HostNode {
         let filled = field.filled.clone();
         Ok(
             rune::row().retained(&field.action, move |window: &Window, _| {
-                filled.set(has_text(window, &id));
+                filled.set(has_files || has_text(window, &id));
                 if !filled.get() {
                     empty.clone()
                 } else if window.primary {
@@ -1305,7 +1306,7 @@ fn field_action(fields: TextFields) -> HostNode {
             }),
         )
     })
-    .props(|p| p == "field")
+    .props(|p| matches!(p, "field" | "filled"))
 }
 
 fn submit_field(fields: TextFields) -> HostNode {
@@ -1343,6 +1344,8 @@ impl View {
         let fields = TextFields::default();
         let released = Released::default();
         let keys = Shortcuts::default();
+        let picker = crate::files::Picker::default();
+        let reader = picker.clone();
         let mut options = ScriptOptions::new()
             .setup(move |host| {
                 state.lists.borrow_mut().clear();
@@ -1352,6 +1355,7 @@ impl View {
                     state.prepare(ctx, args.get(0), args.get(1).as_bool().unwrap_or_default())
                 });
                 host.register_module("@unblock/prepareRows", prepare);
+                reader.register(host)?;
                 Ok(())
             })
             .time_limit(Duration::from_millis(50))
@@ -1415,6 +1419,7 @@ impl View {
             .node(shortcuts(keys.clone()))
             .node(drag_handle())
             .node(copy_text())
+            .node(picker.node())
             .node(icons::node());
         if let Some(node) = slot {
             options = options.node(node);

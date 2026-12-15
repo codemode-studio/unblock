@@ -1,0 +1,180 @@
+use crate::window::Window;
+use base64::{Engine, engine::general_purpose::STANDARD};
+use rune::{El, FileDialogOptions};
+use rune_psychoscript::{Data, Host, HostNode, JsResult, Val, spawn_blocking};
+use sha2::{Digest, Sha256};
+use std::{
+    fs::File,
+    io::Read,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
+};
+
+#[derive(Default)]
+struct Batch {
+    paths: Vec<PathBuf>,
+    bytes: Vec<u8>,
+    generation: u64,
+}
+
+#[derive(Clone, Default)]
+pub struct Picker(Arc<Mutex<Batch>>);
+
+impl Picker {
+    pub fn node(self) -> HostNode {
+        HostNode::new("pickFiles", move |args| {
+            let [child]: [El; 1] = std::mem::take(&mut args.children)
+                .try_into()
+                .map_err(|_| "Expected one child")?;
+            let Some(on_pick) = args.press_later("onPick") else {
+                return Ok(child);
+            };
+            let picker = self.clone();
+            Ok(child.disabled(false).focusable(true).on_press(
+                move |_: &mut Window, tx: &mut rune::Tx| {
+                    let on_pick = on_pick.clone();
+                    let picker = picker.clone();
+                    tx.open_files(
+                        FileDialogOptions {
+                            title: "Attach files".into(),
+                            add_to_recent: false,
+                            ..Default::default()
+                        },
+                        move |window: &mut Window, answer, tx| {
+                            let field = match answer {
+                                Ok(None) => return,
+                                Ok(Some(paths)) if paths.len() <= 100 => {
+                                    let mut batch = picker.0.lock().unwrap();
+                                    batch.generation += 1;
+                                    batch.paths = paths;
+                                    batch.bytes = vec![];
+                                    ("count", Data::Integer(batch.paths.len() as i64))
+                                }
+                                Ok(Some(_)) => {
+                                    ("error", Data::String("Choose up to 100 files.".into()))
+                                }
+                                Err(_) => (
+                                    "error",
+                                    Data::String("Could not open the file picker.".into()),
+                                ),
+                            };
+                            on_pick.run(window, tx, vec![field]);
+                        },
+                    );
+                },
+            ))
+        })
+        .props(|p| p == "onPick")
+    }
+
+    pub fn register(&self, host: &mut Host<'_>) -> JsResult<()> {
+        let picker = self.clone();
+        let read = host.async_function("readPicked", move |_, args, done| {
+            let index = args
+                .first()
+                .and_then(|v| v.as_f64())
+                .unwrap_or(f64::INFINITY) as usize;
+            let picker = picker.clone();
+            let (path, generation) = {
+                let mut batch = picker.0.lock().unwrap();
+                batch.bytes = vec![];
+                (batch.paths.get(index).cloned(), batch.generation)
+            };
+            spawn_blocking(move || {
+                let result = path
+                    .as_deref()
+                    .ok_or("Choose the file again.".to_string())
+                    .and_then(read_file);
+                match result {
+                    Ok((info, bytes)) => {
+                        let mut batch = picker.0.lock().unwrap();
+                        if generation == batch.generation {
+                            batch.bytes = bytes;
+                            drop(batch);
+                            done.complete(info);
+                        } else {
+                            done.reject("Choose the file again.");
+                        }
+                    }
+                    Err(error) => done.reject(error),
+                }
+            });
+            Ok(())
+        })?;
+        host.register_module("@unblock/readPicked", read);
+        let picker = self.clone();
+        let chunk = host.ctx().new_local_fn("pickedChunk", move |ctx, args| {
+            let mut batch = picker.0.lock().unwrap();
+            let Some(offset) = args.get(0).as_f64() else {
+                batch.generation += 1;
+                batch.bytes = vec![];
+                batch.paths.clear();
+                return Ok(Val::UNDEFINED);
+            };
+            let start = offset as usize;
+            let len = (args.get(1).as_f64().unwrap_or_default() as usize).min(256 * 1024);
+            let Some(bytes) = batch.bytes.get(start..) else {
+                return Ok(Val::UNDEFINED);
+            };
+            Ok(Data::String(STANDARD.encode(&bytes[..bytes.len().min(len)])).to_val(ctx))
+        });
+        host.register_module("@unblock/pickedChunk", chunk);
+        Ok(())
+    }
+}
+
+fn read_file(path: &Path) -> Result<(Data, Vec<u8>), String> {
+    let name = path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .ok_or("Choose a file with a valid name.")?;
+    let mime = match path
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "pdf" => "application/pdf",
+        "md" => "text/markdown",
+        "txt" => "text/plain",
+        "csv" => "text/csv",
+        "json" => "application/json",
+        _ => "application/octet-stream",
+    };
+    let limit = if mime.starts_with("image/") { 10 } else { 50 };
+    let max = limit * 1024 * 1024;
+    let failed = |_| format!("Could not read {name}. Choose a readable file.");
+    let metadata = path.symlink_metadata().map_err(failed)?;
+    if !metadata.is_file() {
+        return Err(format!("Choose a regular file instead of {name}."));
+    }
+    let invalid = || format!("Choose a nonempty file up to {limit} MiB for {name}.");
+    if !(1..=max).contains(&metadata.len()) {
+        return Err(invalid());
+    }
+    let mut bytes = Vec::with_capacity(metadata.len() as usize);
+    File::open(path)
+        .map_err(failed)?
+        .take(max + 1)
+        .read_to_end(&mut bytes)
+        .map_err(failed)?;
+    if bytes.is_empty() || bytes.len() as u64 > max {
+        return Err(invalid());
+    }
+    use std::fmt::Write;
+    let mut digest = String::with_capacity(64);
+    for byte in Sha256::digest(&bytes) {
+        write!(digest, "{byte:02x}").unwrap();
+    }
+    Ok((
+        Data::from_json(
+            &serde_json::json!({"name":name,"mimeType":mime,"size":bytes.len(),"sha256":digest}),
+        ),
+        bytes,
+    ))
+}

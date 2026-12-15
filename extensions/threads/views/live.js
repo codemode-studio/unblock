@@ -1,21 +1,7 @@
 const rpc = require("./rpc");
-const {
-  fieldAction,
-  box,
-  button,
-  col,
-  row,
-  label,
-  textField,
-  tile,
-  menu,
-  menuItem,
-  anchored,
-  copyText,
-} = require("./view");
+const { button, col, row, label, copyText } = require("./view");
 const timeline = require("./thread");
-const { modelSummary } = require("./pickers");
-const { composerFrame, sendButton, stopButton, requestComposer } = timeline;
+const attachments = require("./attachments");
 let serial = 1;
 const outgoing = [];
 let active;
@@ -30,12 +16,13 @@ let loadError;
 let commandError;
 const unknownOutcome = "Connection lost. Check the thread before trying again.";
 let failedText;
-let projectId;
+let draftChoice;
+let created;
+let submission;
 let listing;
 let catalog;
 let providers = [];
 let projects;
-let choosing = false;
 
 function call(method, id, input) {
   const key = String(++serial);
@@ -59,6 +46,7 @@ function resetThread(threadId) {
   loadError = null;
   run = null;
   runs.clear();
+  refresh();
 }
 
 function subscribe(threadId) {
@@ -130,14 +118,63 @@ function apply(item) {
   return true;
 }
 
+function refresh() {
+  const rows = Array.from(items.values(), (item) => ({ item }));
+  const current = active ?? "new";
+  let preview = submission?.threadId === current ? submission : null;
+  if (
+    preview &&
+    rows.some(
+      ({ item }) =>
+        item.type === "user_message" &&
+        (preview.messageId
+          ? item.messageId === preview.messageId
+          : !preview.before.has(item.id) && item.text === preview.text),
+    )
+  ) {
+    if (preview.messageId) submission = null;
+    preview = null;
+  }
+  timeline.update(current, rows, decisions, activeRun(), runs, preview);
+}
+
+function sendSubmitted(queue) {
+  const { threadId, text, attachments: files } = submission;
+  command(
+    "threads.send",
+    {
+      threadId,
+      text,
+      ...(queue ? { mode: "queue" } : {}),
+      ...(files?.length ? { attachments: files.map((file) => file.id) } : {}),
+    },
+    text,
+  );
+}
+
+function submit(threadId, text, primary) {
+  if (pending) return;
+  const before = new Set();
+  for (const item of items.values()) if (item.type === "user_message") before.add(item.id);
+  submission = { threadId, text, before, attachments: attachments.take(threadId) };
+  if (threadId === "new") {
+    command("threads.create", created.input, text);
+  } else {
+    sendSubmitted(primary && activeRun());
+  }
+  refresh();
+}
+
 function receive(frame) {
+  if (attachments.receive(frame)) return;
   if (catalog && frame.id === catalog) {
-    providers = (frame.result ?? []).map(({ id, driver, models = [], capabilities }) => ({
-      id,
-      driver,
-      models,
-      steering: capabilities?.turns?.supportsActiveSteering,
-    }));
+    providers = frame.result ?? [];
+    for (const provider of providers) {
+      provider.name ??= provider.id;
+      provider.models ??= [];
+    }
+    if (frame.error && !rpc.interrupted(frame.error))
+      commandError = rpc.reason(frame.error, "Unable to load models.");
   } else if (listing && frame.id === listing) {
     listing = null;
     if (frame.error) {
@@ -162,14 +199,7 @@ function receive(frame) {
       if (frame.id !== stream) break;
       if (apply(item)) changed = true;
     }
-    if (changed && loaded)
-      timeline.update(
-        active,
-        Array.from(items.values(), (item) => ({ item })),
-        decisions,
-        activeRun(),
-        runs,
-      );
+    if (changed && loaded) refresh();
   } else if (pending && frame.id === pending.key) {
     const { id, text } = pending;
     pending = null;
@@ -178,21 +208,37 @@ function receive(frame) {
         ? unknownOutcome
         : rpc.reason(frame.error, "Command failed. Check the thread before trying again.");
       failedText = text;
+      if (id === "threads.create" || id === "threads.send") {
+        attachments.restore(submission);
+        submission = null;
+        if (id === "threads.create") created = null;
+        refresh();
+      }
     } else if (id === "threads.create") {
       const { threadId } = frame.result;
-      command("threads.send", { threadId, text }, text);
-      return threadId;
+      created.threadId = threadId;
+      submission.threadId = threadId;
+      sendSubmitted(false);
+      if (!active) return threadId;
+    } else if (id === "threads.send") {
+      if (frame.result.messageId && frame.result.delivery !== "queued") {
+        submission.messageId = frame.result.messageId;
+      } else submission = null;
+      refresh();
     }
   }
 }
 
 function offline() {
+  attachments.offline();
   if (pending) {
     failedText = pending.text;
     commandError = unknownOutcome;
   }
   pending = null;
   projects = null;
+  created = null;
+  submission = null;
   listing = null;
   catalog = null;
   providers = [];
@@ -204,143 +250,90 @@ function notice(message) {
   return row({ w: "full", px: 24, py: 12, center: true }, [label(message, "body", { wrap: true })]);
 }
 
-function composer(input, request) {
-  const { thread, connected, draft, source } = input;
-  const threadId = thread?.threadId;
-  if (!connected) return notice("Waiting for the kernel…");
-  if (!draft && !loaded)
-    return loadError
-      ? button({
-          key: "retry",
-          title: "Reconnect",
-          onPress() {
-            subscribe(threadId);
-          },
-        })
-      : notice("Opening thread…");
-  if (pending)
-    return notice(
-      pending.id === "threads.create"
-        ? "Creating thread…"
-        : pending.id === "threads.interrupt"
-          ? "Stopping…"
-          : "Sending…",
-    );
-  if (draft && !projects) return notice("Loading projects…");
-  const project = draft
-    ? (projects.find((p) => p.id === (projectId ?? source?.projectId)) ?? projects[0])
-    : null;
-  const model =
-    source && project?.id === source.projectId
-      ? source.modelSelection
-      : project?.defaultModelSelection;
-  if (draft && !project)
-    return loadError ? null : notice("Add a project before starting a thread.");
+function refreshModels() {
+  catalog = call("command.invoke", "threads.providers", {});
+}
 
-  const running = !draft && activeRun();
-  const interrupt = running
-    ? stopButton(() => command("threads.interrupt", { threadId, runId: running.id }))
-    : null;
-  if (request?.type === "approval_request")
-    return requestComposer(threadId, request, (decision, feedback) => {
-      command("threads.respond", {
-        threadId,
-        requestId: request.requestId,
-        decision,
-        ...(feedback ? { feedback } : {}),
-      });
-    });
-  if (request) return composerFrame([label("Answer this question in the CLI.", "body"), interrupt]);
-  const field = "composer-" + (draft ? "new" : threadId);
-  const selection = model ?? running?.modelSelection ?? thread?.modelSelection;
-  const provider = providers.find((p) => p.id === selection?.instanceId);
-  return composerFrame([
-    draft && !model
-      ? label("Set a default model for this project before starting a thread.", "body", {
-          wrap: true,
-        })
-      : textField({
-          id: field,
-          follow: draft ? undefined : "transcript-" + threadId + "-viewport",
-          autoFocus: draft,
-          maxLines: 8,
-          placeholder: "Ask anything",
-          onSubmit: ({ text, primary }) => {
-            if (draft)
-              command(
-                "threads.create",
-                {
-                  folder: project.workspaceRoot,
-                  modelSelection: model,
-                  accessMode: "approval-required",
-                  workspace: { type: "folder" },
-                },
-                text,
-              );
-            else
-              command(
-                "threads.send",
-                { threadId, text, ...(running && primary ? { mode: "queue" } : {}) },
-                text,
-              );
-          },
-        }),
-    row({ w: "full", gap: 4, align: "center" }, [
-      draft
-        ? button({
-            key: "draft-project",
-            title: project.title,
-            compact: true,
-            onPress() {
-              choosing = !choosing;
-            },
-          })
-        : null,
-      draft ? label("Current checkout", "control") : null,
-      box({ grow: 1 }),
-      modelSummary(selection, provider),
-      box({ w: 4, shrink: false }),
-      running
-        ? fieldAction({ field }, [
-            interrupt,
-            sendButton(field, provider?.steering === false ? "Send" : "Steer"),
-            sendButton(field, "Queue"),
-          ])
-        : draft && !model
-          ? null
-          : sendButton(field),
-    ]),
-    draft && choosing
-      ? anchored(
-          {
-            anchor: "draft-project",
-            side: "top",
-            align: "start",
-            gap: 4,
-            onDismiss() {
-              choosing = false;
-            },
-          },
-          [
-            menu(
-              { key: "draft-project-menu", width: 220, label: "Project" },
-              projects.map((p) =>
-                menuItem({
-                  key: "draft-project-" + p.id,
-                  title: p.title,
-                  marked: p.id === project.id,
-                  leading: tile(p, 16),
-                  onPress() {
-                    projectId = p.id;
-                    choosing = false;
-                  },
-                }),
-              ),
-            ),
-          ],
-        )
-      : null,
-  ]);
+function draftComposer(view, source) {
+  const project = projects.find((p) => p.id === source?.projectId) ?? projects[0];
+  if (!project) return loadError ? null : notice("Add a project before starting a thread.");
+  return timeline.draft(view, { project, projects }, providers, {
+    refreshModels,
+    ...attachments.controls("new", call, !!pending),
+    template(selected) {
+      if (draftChoice?.projectId !== selected.id) {
+        draftChoice = {
+          threadId: "new",
+          projectId: selected.id,
+          modelSelection:
+            (selected.id === source?.projectId ? source.modelSelection : null) ??
+            selected.defaultModelSelection,
+          runtimeMode: "approval-required",
+        };
+      }
+      return draftChoice;
+    },
+    access(mode) {
+      draftChoice.runtimeMode = mode;
+    },
+    model(selection) {
+      draftChoice.modelSelection = selection;
+    },
+    create(selected, worktree, text, { modelSelection, runtimeMode }) {
+      if (pending) return;
+      created = {
+        ...draftChoice,
+        input: {
+          folder: selected.workspaceRoot,
+          modelSelection,
+          accessMode: runtimeMode,
+          workspace: { type: worktree ? "worktree" : "folder" },
+        },
+      };
+      submit("new", text, false);
+    },
+  });
+}
+
+function content(view, { thread, connected, draft, source }) {
+  if (!connected) return notice("Waiting for the kernel…");
+  if (draft && pending?.id !== "threads.create")
+    return projects ? draftComposer(view, source) : notice("Loading projects…");
+  const threadId = thread?.threadId ?? "new";
+  if (loadError && !loaded)
+    return button({ key: "retry", title: "Reconnect", onPress: () => subscribe(threadId) });
+  const running = activeRun();
+  const current = created?.threadId === threadId ? { ...created, ...thread } : thread;
+  const modelSelection = current.modelSelection ?? running?.modelSelection;
+  const provider = providers.find((p) => p.id === modelSelection?.instanceId);
+  return timeline.render(view, { thread: { ...current, modelSelection } }, providers, {
+    refreshModels,
+    ...attachments.controls(threadId, call, !!pending || !loaded),
+    running,
+    steering: provider?.capabilities?.turns?.supportsActiveSteering,
+    send: (text, primary) => submit(threadId, text, primary),
+    stop: () => command("threads.interrupt", { threadId, runId: running.id }),
+    model: (selection) => command("threads.setModel", { threadId, modelSelection: selection }),
+    access: (accessMode) => command("threads.setAccessMode", { threadId, accessMode }),
+    answer(request) {
+      const base = { threadId, requestId: request.requestId };
+      return (decision, feedback) => {
+        if (request.type === "approval_request") {
+          command(
+            "threads.respond",
+            { ...base, decision, ...(feedback ? { feedback } : {}) },
+            feedback,
+          );
+        } else {
+          const question = request.questions[0];
+          const option = question.options.find((o) => o.label === decision);
+          const answers =
+            decision === "skip" ? {} : { [question.id]: feedback ?? option?.value ?? decision };
+          command("threads.respond", { ...base, answers }, feedback);
+        }
+      };
+    },
+  });
 }
 
 module.exports = {
@@ -354,21 +347,22 @@ module.exports = {
     const { thread, connected, draft } = input;
     if (connected && (active !== thread?.threadId || (thread && !stream))) {
       if (!failedText && active !== null) commandError = null;
-      projectId = null;
-      choosing = false;
+      if (active !== null && active !== thread?.threadId) attachments.dismiss(active ?? "new");
       subscribe(thread?.threadId);
     }
-    if (connected && !catalog) catalog = call("command.invoke", "threads.providers", {});
+    if (connected && (!catalog || (draft && !listing && !projects))) refreshModels();
     if (!draft) {
       projects = null;
       listing = null;
-      projectId = null;
-      choosing = false;
+      draftChoice = null;
+      timeline.resetDraft();
     } else if (connected && !projects && !listing)
       listing = call("command.invoke", "projects.list", {});
+    const fileError = attachments.error(thread?.threadId ?? "new");
     return col({ w: "full", minH: 0, grow: 1 }, [
-      loadError || commandError
+      loadError || commandError || fileError
         ? col({ key: "kernel-error", w: "full", px: 24, py: 10, gap: 4 }, [
+            fileError ? label(fileError, "body", { color: "status-danger", wrap: true }) : null,
             loadError ? label(loadError, "body", { color: "status-danger", wrap: true }) : null,
             commandError
               ? label(commandError, "body", { color: "status-danger", wrap: true })
@@ -388,9 +382,7 @@ module.exports = {
               : null,
           ])
         : null,
-      draft || !loaded
-        ? col({ w: "full", minH: 0, grow: 1 }, [box({ grow: 1 }), composer(input)])
-        : timeline.render(view, input, null, (request) => composer(input, request)),
+      content(view, input),
     ]);
   },
 };

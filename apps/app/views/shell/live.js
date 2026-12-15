@@ -78,9 +78,11 @@ module.exports = {
     return order[order.findIndex((e) => e.id === id) + direction]?.target ?? null;
   },
   render(view, chrome) {
-    const thread = snapshot.threads.get(selection);
-    if (thread) last = thread;
+    const known = snapshot.threads.get(selection);
+    if (known) last = known;
     const draft = selection === "new";
+    const thread =
+      known ?? (selection && !draft ? { threadId: selection, title: "New thread" } : null);
     const project = snapshot.projectById.get(thread?.projectId);
     snapshot.live = status;
     return row({ w: "full", h: "full", fill: "bg-weak", py: 8, pr: 8 }, [
@@ -138,10 +140,7 @@ module.exports = {
                   input: { thread: thread ?? null, connected, draft, source: draft ? last : null },
                 })
               : row({ grow: 1, w: "full", center: true }, [
-                  label(
-                    connected ? (selection ? "Opening thread…" : "No threads") : status,
-                    "body",
-                  ),
+                  label(connected ? "No threads" : status, "body"),
                 ]),
         ],
       ),

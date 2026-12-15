@@ -63,16 +63,27 @@ function inspector(call) {
     await tap("composer-" + id);
     await input({ type: "type", text, every: 0 });
   };
-  const send = async (id, text, folder, model = modelSelection) => {
+  const send = async (
+    id,
+    text,
+    folder,
+    { model = modelSelection, access = accessMode, worktree = false } = {},
+  ) => {
     await type(id, text);
     await tap("send");
     const agent = await nextTurn();
     if (id !== "new") assert.equal(agent.threadId, id);
     assert.equal(agent.text, text);
-    assert.equal(agent.cwd, realpathSync(folder));
+    if (worktree) {
+      const { projection } = await run("threads.get", { threadId: agent.threadId });
+      assert.notEqual(agent.cwd, realpathSync(folder));
+      assert.equal(agent.cwd, realpathSync(projection.thread.worktreePath));
+    } else {
+      assert.equal(agent.cwd, realpathSync(folder));
+    }
     assert.equal(agent.instanceId, model.instanceId);
     assert.equal(agent.model, model.model);
-    assert.equal(agent.accessMode, accessMode);
+    assert.equal(agent.accessMode, access);
     return agent;
   };
   const settledFrame = async (remaining) => {
@@ -274,9 +285,25 @@ await verify(async (socket) => {
       await tap("new-thread");
       await tap("draft-project");
       await tap("draft-project-" + empty.id);
+      const draftControls = await capture("draft");
+      assert.equal(
+        draftControls.find((e) => e.key === "draft-workspace")?.label,
+        "Current checkout",
+      );
+      await tap("draft-workspace");
+      await tap("draft-worktree");
+      await tap("access");
+      await tap("access-auto-accept-edits");
       const fresh = "Check the sync settings.";
-      const created = await send("new", fresh, other, defaultModelSelection);
+      const created = await send("new", fresh, other, {
+        model: defaultModelSelection,
+        access: "auto-accept-edits",
+        worktree: true,
+      });
       assert.notEqual(created.threadId, threadId);
+      passed(
+        "The agent received the selected access level and ran in the new project's own worktree",
+      );
       const declined = await decide(created, "read-config", "git config --local --list", "decline");
       const reply = "I left the local settings unread.";
       await finish(created, "new-thread", reply);
@@ -313,6 +340,19 @@ await verify(async (socket) => {
       passed(
         "Decline reached the provider and stayed visible only on the new thread after reopening it",
       );
+      await tap("access");
+      await tap("access-approval-required");
+      await wait({ key: "send", text: "Access: Ask for approval" });
+      await tap("model");
+      await tap("rail-codex");
+      await tap("model-gpt-6-luna");
+      await wait({ key: "send", text: "Model: GPT-6 Luna" });
+      await capture("changed-model");
+      const { projection } = await run("threads.get", { threadId: created.threadId });
+      assert.equal(projection.thread.runtimeMode, "approval-required");
+      assert.equal(projection.thread.modelSelection.instanceId, "codex");
+      assert.equal(projection.thread.modelSelection.model, "gpt-6-luna");
+      passed("The kernel saved the existing thread's model and access changes from the desktop");
     } catch (error) {
       await capture("failure").catch(() => {});
       throw error;

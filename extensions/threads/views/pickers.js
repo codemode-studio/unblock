@@ -175,18 +175,40 @@ function same(a, b) {
   );
 }
 
-function pickOf(thread, providers) {
-  let pick = picks.get(thread.threadId);
-  if (!pick) {
-    const { instanceId, model: slug, options = [] } = thread.modelSelection;
-    const entry = entryOf(providers, instanceId, slug) ?? entriesOf(providers)[0];
-    const given = Object.fromEntries(options.map((option) => [option.id, option.value]));
-    pick = {
-      provider: entry.provider.id,
-      slug: entry.model.slug,
-      options: fit(entry.model, given),
-      mode: thread.runtimeMode,
-    };
+function selectionOf(pick) {
+  const options = Object.entries(pick.options)
+    .filter(([, value]) => value !== undefined)
+    .map(([id, value]) => ({ id, value }));
+  return {
+    modelSelection: pick.slug
+      ? {
+          instanceId: pick.provider,
+          model: pick.slug,
+          ...(options.length ? { options } : {}),
+        }
+      : null,
+    runtimeMode: pick.mode,
+  };
+}
+
+function pickOf(thread, providers, actions) {
+  const saved = !actions && picks.get(thread.threadId);
+  if (saved) return saved;
+  const { instanceId, model, options } = thread.modelSelection ?? {};
+  const pick = {
+    provider: instanceId,
+    slug: model,
+    options: Object.fromEntries((options ?? []).map(({ id, value }) => [id, value])),
+    mode: thread.runtimeMode ?? "approval-required",
+  };
+  if (!actions) {
+    const entry = entryOf(providers, instanceId, model) ?? entriesOf(providers)[0];
+    if (entry)
+      apply(
+        pick,
+        { provider: entry.provider.id, slug: entry.model.slug, options: pick.options },
+        providers,
+      );
     picks.set(thread.threadId, pick);
   }
   return pick;
@@ -219,19 +241,6 @@ function toggleSub(kind) {
 function traitsOf(model, options) {
   const effort = effortsOf(model).find((o) => o.id === options.effort);
   return [effortLabel(effort), ...modeOf(model, options).words].filter(Boolean).join(" · ");
-}
-
-function modelSummary(selection, provider) {
-  if (!selection) return null;
-  const { model: slug, options = [] } = selection;
-  const model = provider?.models.find((m) => m.slug === slug);
-  const name = short(model?.name ?? slug);
-  const traits = traitsOf(model, Object.fromEntries(options.map(({ id, value }) => [id, value])));
-  return row({ key: "composer-model", align: "center", gap: 6, minW: 0, h: 28 }, [
-    provider ? agentIcon(provider.driver, 15, null) : null,
-    label(name, "control", { truncate: true, minW: 0 }),
-    traits ? label(traits, "control", { color: "text-weaker", truncate: true, minW: 0 }) : null,
-  ]);
 }
 
 function shortcutLabel(index) {
@@ -350,7 +359,7 @@ function railButton(key, child, selected, title) {
   );
 }
 
-function effortControl(model, pick) {
+function effortControl(model, pick, change) {
   const options = effortsOf(model);
   if (!options.length) return box({ grow: 1 });
   return segments(
@@ -358,6 +367,7 @@ function effortControl(model, pick) {
     pick.options.effort,
     (id) => {
       pick.options.effort = id;
+      change?.();
     },
     "effort",
   );
@@ -369,7 +379,7 @@ function toggleGlyph(on) {
   ]);
 }
 
-function modeMenu(key, model, options) {
+function modeMenu(key, model, options, change) {
   const speeds = speedsOf(model);
   const ultracode = ultracodeOf(model);
   return menu({ key, width: 248, label: "Mode" }, [
@@ -382,6 +392,7 @@ function modeMenu(key, model, options) {
         marked: speed.on(options),
         onPress() {
           speed.set(options);
+          change?.();
           sub = null;
         },
       }),
@@ -396,6 +407,7 @@ function modeMenu(key, model, options) {
           onPress() {
             if (options.ultracode) delete options.ultracode;
             else options.ultracode = true;
+            change?.();
           },
         })
       : null,
@@ -407,14 +419,22 @@ function dropdown(anchor, side, align, child) {
   return anchored({ anchor, side, align, gap, onDismiss: () => (sub = null) }, [child]);
 }
 
-function modelMenu(pick, providers) {
+function modelMenu(pick, providers, change) {
+  if (!providers.length)
+    return menu({ key: "empty-models", width: 220, label: "Model" }, [
+      row({ pad: 8 }, [label("No models available", "control")]),
+    ]);
+  if (change && !providers.some((p) => p.id === tab))
+    tab = providers.find((p) => p.id === pick.provider)?.id ?? providers[0]?.id;
   const entries = entriesOf(providers);
   const current = entryOf(providers, pick.provider, pick.slug);
   const mode = modeOf(current?.model, pick.options);
   const choose = ({ provider, model }) => {
+    if (change && pick.provider === provider.id && pick.slug === model.slug) return close();
     pick.provider = provider.id;
     pick.slug = model.slug;
     pick.options = fit(model, pick.options);
+    change?.();
     close();
   };
   const needle = query.trim().toLowerCase();
@@ -483,8 +503,14 @@ function modelMenu(pick, providers) {
     ...providers.map((provider) => provider.models.length * rowPitch),
   );
   const words = mode.words.join(" · ") || "Standard";
-  if (sub === "mode")
-    floating = dropdown("mode", "top", "end", modeMenu("mode-menu", current.model, pick.options));
+  const showOptions = mode.offered || effortsOf(current?.model).length > 0;
+  if (sub === "mode" && mode.offered)
+    floating = dropdown(
+      "mode",
+      "top",
+      "end",
+      modeMenu("mode-menu", current.model, pick.options, change),
+    );
   return col(
     {
       key: "model-menu",
@@ -499,7 +525,14 @@ function modelMenu(pick, providers) {
       row({ w: "full", minH: 0, shrink: true }, [
         col({ w: 48, py: 10, align: "center", shrink: false }, [
           col({ ...track, key: "model-rail", role: "tablist", gap: 2, w: control.h }, [
-            railButton("presets", icon("preset", "text-weak", 15), tab === "presets", "Presets"),
+            change
+              ? null
+              : railButton(
+                  "presets",
+                  icon("preset", "text-weak", 15),
+                  tab === "presets",
+                  "Presets",
+                ),
             ...providers.map((p) =>
               railButton(p.id, agentIcon(p.driver, 16), tab === p.id, p.name),
             ),
@@ -529,16 +562,18 @@ function modelMenu(pick, providers) {
           ),
         ]),
       ]),
-      box({ w: "full", h: 1, fill: "border-weak", shrink: false }),
-      row({ w: "full", py: 8, px: 10, gap: 8, align: "center", shrink: false }, [
-        effortControl(current?.model, pick),
-        mode.offered
-          ? select("mode", "Mode: " + words, {}, [
-              ...mode.symbols.map((symbol) => icon(symbol, "icon-base", 12)),
-              mode.words.length > 1 ? null : label(words, "control", { color: "text-strong" }),
-            ])
-          : null,
-      ]),
+      showOptions ? box({ w: "full", h: 1, fill: "border-weak", shrink: false }) : null,
+      showOptions
+        ? row({ w: "full", py: 8, px: 10, gap: 8, align: "center", shrink: false }, [
+            effortControl(current?.model, pick, change),
+            mode.offered
+              ? select("mode", "Mode: " + words, {}, [
+                  ...mode.symbols.map((symbol) => icon(symbol, "icon-base", 12)),
+                  mode.words.length > 1 ? null : label(words, "control", { color: "text-strong" }),
+                ])
+              : null,
+          ])
+        : null,
     ],
   );
 }
@@ -761,10 +796,10 @@ function presetsEditor(pick, providers) {
   );
 }
 
-function accessMenu(pick) {
+function accessMenu(pick, levels, change) {
   return menu(
     { key: "access-menu", width: 220, label: "Access" },
-    access.map((level) =>
+    levels.map((level) =>
       menuItem({
         key: "access-" + level.mode,
         symbol: level.symbol,
@@ -773,6 +808,7 @@ function accessMenu(pick) {
         marked: pick.mode === level.mode,
         onPress: () => {
           pick.mode = level.mode;
+          change?.(level.mode);
           close();
         },
       }),
@@ -786,12 +822,38 @@ function popover(anchor, align, field, child) {
   ]);
 }
 
-function controls(thread, providers) {
+let owner;
+function controls(thread, providers, actions) {
+  if (thread.threadId !== owner) {
+    close();
+    owner = thread.threadId;
+  }
   floating = null;
-  const pick = pickOf(thread, providers);
+  const pick = pickOf(thread, providers, actions);
+  const provider = providers.find((p) => p.id === pick.provider);
+  const available = actions
+    ? providers.filter(
+        (p) =>
+          p.available !== false && p.models.length && (!actions.running || p.id === pick.provider),
+      )
+    : providers;
+  const levels =
+    actions && provider?.supportedRuntimeModes
+      ? access.filter((a) => provider.supportedRuntimeModes.includes(a.mode))
+      : access;
+  const change = actions ? () => actions.model(selectionOf(pick).modelSelection) : undefined;
+  const canPick = !actions?.busy;
+  const canSetAccess =
+    levels.length > 0 &&
+    !actions?.busy &&
+    !(
+      actions?.running &&
+      provider?.capabilities?.sessions?.supportsRuntimeModeSwitchInSession === false
+    );
+  if ((open === "model" && !canPick) || (open === "access" && !canSetAccess)) close();
   const entry = entryOf(providers, pick.provider, pick.slug);
   const level = access.find((a) => a.mode === pick.mode) ?? access[2];
-  const name = short(entry?.model.name ?? pick.slug);
+  const name = short(entry?.model.name ?? pick.slug ?? "Choose model");
   const traits = traitsOf(entry?.model, pick.options);
   const picking = open === "model" || open === "presets";
   const field = "composer-" + thread.threadId;
@@ -801,14 +863,14 @@ function controls(thread, providers) {
         key: "access",
         role: "button",
         label: "Access: " + level.title,
-        focusable: true,
-        onPress: () => toggle("access"),
+        focusable: canSetAccess,
+        onPress: canSetAccess ? () => toggle("access") : undefined,
         w: 28,
         h: 28,
         center: true,
         radius: radius.md,
         fill: open === "access" ? "surface-press" : undefined,
-        hover: "surface-hover",
+        hover: canSetAccess ? "surface-hover" : undefined,
       },
       [icon(level.symbol, level.warning ? "status-warning" : "text-weak", 15)],
     ),
@@ -823,19 +885,29 @@ function controls(thread, providers) {
             key: "model",
             role: "button",
             label: "Model: " + (traits ? name + ", " + traits : name),
-            focusable: true,
-            onPress: () => (picking ? close() : toggle("model")),
+            focusable: canPick,
+            onPress: canPick
+              ? () => {
+                  if (picking) return close();
+                  if (actions) {
+                    tab = pick.provider;
+                    actions.refreshModels();
+                  }
+                  toggle("model");
+                }
+              : undefined,
+            minW: 0,
             h: 28,
             px: 8,
             gap: 6,
             radius: radius.md,
             align: "center",
             fill: picking ? "surface-press" : undefined,
-            hover: "surface-hover",
+            hover: canPick ? "surface-hover" : undefined,
           },
           [
-            agentIcon(entry?.provider.driver, 15),
-            label(name, "control"),
+            provider ? agentIcon(provider.driver, 15, null) : null,
+            label(name, "control", { truncate: true, minW: 0 }),
             traits ? label(traits, "control", { color: "text-weaker" }) : null,
           ],
         ),
@@ -843,24 +915,15 @@ function controls(thread, providers) {
     ),
     overlay:
       open === "model"
-        ? popover("model", "end", field, modelMenu(pick, providers))
+        ? popover("model", "end", field, modelMenu(pick, available, change))
         : open === "presets"
           ? popover("model", "end", field, presetsEditor(pick, providers))
           : open === "access"
-            ? popover("access", "start", field, accessMenu(pick))
+            ? popover("access", "start", field, accessMenu(pick, levels, actions?.access))
             : null,
     floating,
-    selection: () => ({
-      modelSelection: {
-        instanceId: pick.provider,
-        model: pick.slug,
-        options: Object.entries(pick.options)
-          .filter(([, value]) => value !== undefined)
-          .map(([id, value]) => ({ id, value })),
-      },
-      runtimeMode: pick.mode,
-    }),
+    selection: () => selectionOf(pick),
   };
 }
 
-module.exports = { controls, modelSummary, setDefaultPresets };
+module.exports = { controls, setDefaultPresets };

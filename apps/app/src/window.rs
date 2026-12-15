@@ -396,6 +396,10 @@ pub fn live(path: std::path::PathBuf) -> Window {
     let rows = Rc::new(View::load(
         "threads",
         thread_sources(include_str!("../../../extensions/threads/views/live.js"))
+            .with(
+                "attachments.js",
+                include_str!("../../../extensions/threads/views/attachments.js"),
+            )
             .with("rpc.js", include_str!("../views/rpc.js")),
         theme,
         None,
@@ -423,12 +427,23 @@ pub fn live(path: std::path::PathBuf) -> Window {
 }
 
 impl Window {
+    fn thread_frame(&mut self, frame: Data) -> Result<(), rune_psychoscript::ScriptError> {
+        if let Data::String(thread_id) = self.rows.script.query("receive", [frame])? {
+            if let Some(draft) = self.text_fields.remove("composer-new") {
+                self.text_fields
+                    .insert(format!("composer-{thread_id}"), draft);
+            }
+            self.shell
+                .script
+                .call("select", [Data::String(thread_id)])?;
+        }
+        Ok(())
+    }
+
     fn receive(&mut self) -> bool {
-        let Some(kernel) = &mut self.kernel else {
-            return false;
-        };
         let mut changed = false;
-        while let Some(event) = kernel.next() {
+        while let Some(event) = self.kernel.as_ref().and_then(Kernel::next) {
+            let kernel = self.kernel.as_mut().unwrap();
             changed = true;
             let result = match event {
                 Event::Offline => {
@@ -456,16 +471,7 @@ impl Window {
                     if frame["id"] == "1" || frame["id"].is_null() {
                         self.shell.script.call("sidebar", [data])
                     } else {
-                        self.rows
-                            .script
-                            .query("receive", [data])
-                            .and_then(|selected| {
-                                if matches!(selected, Data::String(_)) {
-                                    self.shell.script.call("select", [selected])
-                                } else {
-                                    Ok(())
-                                }
-                            })
+                        self.thread_frame(data)
                     }
                 }
             };
@@ -725,16 +731,18 @@ mod tests {
         receive(
             rt,
             Data::from_json(&json!({"id":catalog["id"],"result":[{
-                "id":"agent","driver":"codex","models":[{"slug":"demo","name":"Demo model"}]
+                "id":"agent","name":"Demo","driver":"codex","available":true,
+                "models":[{"slug":"demo","name":"Demo model","capabilities":{"optionDescriptors":[
+                  {"id":"effort","type":"select","label":"Effort","options":[{"id":"low","label":"Low"},{"id":"high","label":"High"}]},
+                  {"id":"fastMode","type":"boolean","label":"Fast"}
+                ]}}]
             },{"id":"scripted","driver":"scripted","capabilities":{"turns":{"supportsActiveSteering":false}}}]})),
         );
         subscribe["id"].as_str().unwrap().to_owned()
     }
 
     fn receive(rt: &mut Runtime<Window>, frame: Data) {
-        rt.update(|s, _| {
-            s.rows.script.query("receive", [frame]).unwrap();
-        });
+        rt.update(|s, _| s.thread_frame(frame).unwrap());
         rt.frame(0.2);
     }
 
@@ -761,6 +769,416 @@ mod tests {
         Data::from_json(&json!({"id":id,"error":{
             "_tag":"Cause","code":0,"message":cause.to_string(),"data":cause
         }}))
+    }
+
+    fn reply(rt: &mut Runtime<Window>, call: &Value, result: Value) {
+        receive(
+            rt,
+            Data::from_json(&json!({"id":call["id"],"result":result})),
+        );
+    }
+
+    fn live_draft() -> (Runtime<Window>, Receiver<Value>) {
+        let (mut rt, rx) = live_runtime();
+        let stream = connect(&mut rt, &rx);
+        deliver(
+            &mut rt,
+            &stream,
+            json!({"kind":"snapshot","projection":{"runs":[],"visibleTurnItems":[]}}),
+        );
+        rt.click("new-thread");
+        rt.frame(0.3);
+        let list = rx
+            .try_iter()
+            .find(|f| f["params"]["id"] == "projects.list")
+            .unwrap();
+        reply(
+            &mut rt,
+            &list,
+            json!({"projects":[
+                {"id":"p","title":"Project","workspaceRoot":"/repo"},
+                {"id":"other","title":"Other","workspaceRoot":"/other","defaultModelSelection":{"instanceId":"agent","model":"demo"}}
+            ]}),
+        );
+        rt.frame(0.5);
+        (rt, rx)
+    }
+
+    #[test]
+    fn live_first_send_keeps_the_composer_and_reconciles_before_the_sidebar_row() {
+        let (mut rt, rx) = live_draft();
+        rt.click("composer-new");
+        rt.paste("First message");
+        rt.click("send");
+        rt.frame(0.016);
+        let create = rx.try_recv().unwrap();
+        assert_eq!(create["params"]["id"], "threads.create");
+        assert_eq!(create["params"]["input"]["workspace"]["type"], "folder");
+        let check = |rt: &Runtime<Window>| {
+            assert!(
+                rt.find("composer").is_some(),
+                "composer disappeared during Send"
+            );
+            assert_eq!(
+                rt.elements()
+                    .iter()
+                    .filter(|el| !el.exiting && el.text.as_deref() == Some("First message"))
+                    .count(),
+                1
+            );
+            element(rt, "composer").target
+        };
+        let bounds = check(&rt);
+        rt.click("composer-new");
+        rt.paste("Follow up");
+        press(&mut rt, rune::Key::Enter);
+        assert!(rx.try_recv().is_err());
+        reply(&mut rt, &create, json!({"threadId":"fresh"}));
+        assert_eq!(check(&rt), bounds);
+        rt.update(|s, _| {
+            assert_eq!(
+                s.text_fields.get("composer-fresh").map(|e| e.text.as_str()),
+                Some("Follow up")
+            );
+            assert!(!s.text_fields.contains_key("composer-new"));
+        });
+        let calls: Vec<_> = rx.try_iter().collect();
+        let send = calls
+            .iter()
+            .find(|v| v["params"]["id"] == "threads.send")
+            .unwrap();
+        assert_eq!(send["params"]["input"]["text"], "First message");
+        let stream = calls
+            .iter()
+            .find(|v| v["method"] == "stream.subscribe")
+            .unwrap()["id"]
+            .as_str()
+            .unwrap();
+        reply(
+            &mut rt,
+            send,
+            json!({"messageId":"message","runId":"run","delivery":"started"}),
+        );
+        assert_eq!(check(&rt), bounds);
+        deliver(
+            &mut rt,
+            stream,
+            json!({"kind":"snapshot","projection":{"runs":[],"visibleTurnItems":[]}}),
+        );
+        assert_eq!(check(&rt), bounds);
+        let message = json!({"id":"m","messageId":"message","type":"user_message","runId":"run","text":"First message"});
+        deliver(
+            &mut rt,
+            stream,
+            json!({"kind":"event","event":{"type":"turn-item.updated","payload":message}}),
+        );
+        assert_eq!(check(&rt), bounds);
+        rt.update(|s, _| {
+            s.shell.script.call("sidebar",[chunk("1",json!({"kind":"row.updated","row":{
+            "threadId":"fresh","projectId":"p","title":"Fresh","runtimeMode":"approval-required",
+            "modelSelection":{"instanceId":"scripted","model":"scripted-model"},
+            "section":"active","orderKey":"c","updatedAt":"2026-12-15T10:10:00Z"
+        }}))]).unwrap()
+        });
+        rt.frame(0.5);
+        deliver(
+            &mut rt,
+            stream,
+            json!({"kind":"snapshot","projection":{"runs":[{"id":"run","status":"running"}],"visibleTurnItems":[{"item":message}]}}),
+        );
+        assert_eq!(check(&rt), bounds);
+        assert!(rt.find("send").is_some());
+        assert!(rx.try_recv().is_err());
+        rt.click("send");
+        rt.frame(0.1);
+        assert_eq!(
+            rx.try_recv().unwrap()["params"]["input"],
+            json!({"threadId":"fresh","text":"Follow up"})
+        );
+        assert!(rt.find("interrupt").is_some());
+    }
+
+    #[test]
+    fn live_draft_uses_the_shared_workspace_access_and_model_pickers() {
+        let (mut rt, rx) = live_draft();
+        assert!(rt.find("draft-toolbar").is_some());
+        rt.click("draft-project");
+        rt.frame(0.3);
+        rt.click("draft-project-other");
+        rt.frame(0.3);
+        assert!(shows(&rt, "Demo model"));
+        rt.click("draft-workspace");
+        rt.frame(0.3);
+        rt.click("draft-worktree");
+        rt.frame(0.3);
+        rt.click("access");
+        rt.frame(0.3);
+        rt.click("access-auto-accept-edits");
+        rt.frame(0.3);
+        rt.click("model");
+        rt.frame(0.3);
+        assert!(rt.find("rail-presets").is_none());
+        rt.click("effort-high");
+        rt.frame(0.3);
+        rt.click("mode");
+        rt.frame(0.3);
+        rt.click("mode-menu-fast");
+        rt.frame(0.3);
+        assert_eq!(rx.try_recv().unwrap()["params"]["id"], "threads.providers");
+        rt.click("model-demo");
+        rt.frame(0.3);
+        rt.click("composer-new");
+        rt.paste("Test the app");
+        rt.click("send");
+        rt.frame(0.1);
+        let create = rx.try_recv().unwrap();
+        let input = &create["params"]["input"];
+        assert_eq!(input["folder"], "/other");
+        assert_eq!(
+            input["modelSelection"],
+            json!({"instanceId":"agent","model":"demo","options":[
+                 {"id":"effort","value":"high"},{"id":"fastMode","value":true}
+            ]})
+        );
+        assert_eq!(input["workspace"]["type"], "worktree");
+        assert_eq!(input["accessMode"], "auto-accept-edits");
+    }
+
+    #[test]
+    fn live_active_picker_changes_use_commands_and_recover_from_refusal() {
+        let (mut rt, rx) = live_runtime();
+        let stream = connect(&mut rt, &rx);
+        deliver(
+            &mut rt,
+            &stream,
+            json!({"kind":"snapshot","projection":{"runs":[],"visibleTurnItems":[]}}),
+        );
+        assert!(rt.find("access").is_some());
+        rt.click("access");
+        rt.frame(0.3);
+        rt.click("access-auto");
+        rt.frame(0.3);
+        let access = rx.try_recv().unwrap();
+        assert_eq!(
+            access["params"],
+            json!({"id":"threads.setAccessMode","input":{"threadId":"t","accessMode":"auto"}})
+        );
+        receive(
+            &mut rt,
+            Data::from_json(&json!({"id":access["id"],"error":{"message":"Access refused"}})),
+        );
+        assert!(shows(&rt, "Access refused"));
+        assert_eq!(
+            element(&rt, "access").label.as_deref(),
+            Some("Access: Ask for approval")
+        );
+        rt.click("model");
+        rt.frame(0.3);
+        assert_eq!(rx.try_recv().unwrap()["params"]["id"], "threads.providers");
+        rt.click("model-demo");
+        rt.frame(0.3);
+        let model = rx.try_recv().unwrap();
+        assert_eq!(model["params"]["id"], "threads.setModel");
+        assert_eq!(model["params"]["input"]["threadId"], "t");
+        assert_eq!(model["params"]["input"]["modelSelection"]["model"], "demo");
+    }
+
+    #[test]
+    fn live_model_picker_rechecks_providers_after_startup_probes() {
+        let (mut rt, rx) = live_runtime();
+        let stream = connect(&mut rt, &rx);
+        deliver(
+            &mut rt,
+            &stream,
+            json!({"kind":"snapshot","projection":{"runs":[],"visibleTurnItems":[]}}),
+        );
+        rt.click("model");
+        rt.frame(0.1);
+        let check = rx.try_recv().expect("refresh the model list on open");
+        assert_eq!(check["params"]["id"], "threads.providers");
+        reply(
+            &mut rt,
+            &check,
+            json!([{"id":"agent","available":false,"reason":"Checking"}]),
+        );
+        assert!(rt.find("model-demo").is_none());
+        press(&mut rt, rune::Key::Escape);
+        rt.click("model");
+        rt.frame(0.1);
+        let retry = rx.try_recv().unwrap();
+        reply(
+            &mut rt,
+            &retry,
+            json!([{"id":"agent","driver":"codex","available":true,"models":[{"slug":"fresh","name":"Fresh"}]}]),
+        );
+        assert!(rt.find("model-fresh").is_some());
+    }
+
+    #[test]
+    fn live_multiple_questions_cannot_submit_an_incomplete_response() {
+        let (mut rt, rx) = live_runtime();
+        let stream = connect(&mut rt, &rx);
+        let q = json!({"id":"q","question":"Which file?","header":"Choose","options":[]});
+        deliver(
+            &mut rt,
+            &stream,
+            json!({"kind":"snapshot","projection":{"runs":[],"visibleTurnItems":[{"item":{
+              "id":"ask","type":"user_input_request","requestId":"ask","status":"waiting","questions":[q,q]
+            }}]}}),
+        );
+        assert!(rt.find("answer").is_none());
+        assert!(shows(&rt, "Answer this question in the CLI."));
+        assert!(rx.try_recv().is_err());
+        deliver(
+            &mut rt,
+            &stream,
+            json!({"kind":"snapshot","projection":{"runs":[],"visibleTurnItems":[{"item":{
+              "id":"ask","type":"user_input_request","requestId":"ask","status":"waiting","questions":[{
+                "id":"target","question":"Which file?","header":"Choose","options":[{"label":"Readme","description":"Project readme","value":"README.md"}]
+              }]
+            }}]}}),
+        );
+        rt.click("answer");
+        rt.frame(0.1);
+        assert_eq!(
+            rx.try_recv().unwrap()["params"],
+            json!({"id":"threads.respond","input":{"threadId":"t","requestId":"ask","answers":{"target":"README.md"}}})
+        );
+    }
+
+    #[test]
+    fn live_attachment_failure_stays_with_the_originating_composer() {
+        let (mut rt, rx) = live_draft();
+        rt.click("attach");
+        rt.frame(0.1);
+        rt.resolve_file_dialog_files(Some(vec!["unused".into(); 101]))
+            .unwrap();
+        rt.frame(0.2);
+        assert!(rt.find("kernel-error").is_some());
+        rt.click("t");
+        rt.frame(0.2);
+        assert!(
+            rt.find("kernel-error").is_none(),
+            "draft file error leaked into thread"
+        );
+        rt.click("new-thread");
+        rt.frame(0.2);
+        let list = rx
+            .try_iter()
+            .find(|v| v["params"]["id"] == "projects.list")
+            .unwrap();
+        reply(
+            &mut rt,
+            &list,
+            json!({"projects":[{"id":"p","title":"Project","workspaceRoot":"/repo"}]}),
+        );
+        assert!(rt.find("kernel-error").is_none());
+    }
+
+    #[test]
+    fn live_picked_file_is_uploaded_before_send_and_claimed_once() {
+        use base64::Engine;
+        use std::sync::Arc;
+        let (mut rt, rx) = live_draft();
+        let (wake, ready) = channel();
+        rt.update(|s, _| {
+            s.rows.script.set_waker(Arc::new(move || {
+                let _ = wake.send(());
+            }))
+        });
+        assert!(rt.find("attach").is_some());
+        rt.click("attach");
+        rt.frame(0.1);
+        assert!(rt.file_dialog_multiple());
+        let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("icons/attach.svg");
+        rt.resolve_file_dialog_files(Some(vec![file.clone()]))
+            .unwrap();
+        rt.frame(0.1);
+        let next = |rt: &mut Runtime<Window>| loop {
+            if let Ok(request) = rx.try_recv() {
+                return request;
+            }
+            ready
+                .recv_timeout(std::time::Duration::from_secs(3))
+                .expect("the file worker did not wake Rune");
+            rt.frame(0.1);
+        };
+        let begin = next(&mut rt);
+        assert_eq!(begin["params"]["id"], "threads.attachmentBegin");
+        assert_eq!(begin["params"]["input"]["name"], "attach.svg");
+        assert_eq!(
+            begin["params"]["input"]["sha256"].as_str().unwrap().len(),
+            64
+        );
+        reply(
+            &mut rt,
+            &begin,
+            json!({"attachmentId":"upload-svg","missing":[0]}),
+        );
+        let chunk = next(&mut rt);
+        assert_eq!(chunk["params"]["id"], "threads.attachmentChunk");
+        assert_eq!(
+            chunk["params"]["input"]["data"],
+            base64::engine::general_purpose::STANDARD.encode(std::fs::read(file).unwrap())
+        );
+        reply(&mut rt, &chunk, json!({"missing":0}));
+        let finish = next(&mut rt);
+        assert_eq!(finish["params"]["id"], "threads.attachmentFinish");
+        rt.click("t");
+        rt.frame(0.3);
+        let opened = rx
+            .try_iter()
+            .find(|v| v["method"] == "stream.subscribe")
+            .unwrap();
+        deliver(
+            &mut rt,
+            opened["id"].as_str().unwrap(),
+            json!({"kind":"snapshot","projection":{"runs":[],"visibleTurnItems":[]}}),
+        );
+        reply(
+            &mut rt,
+            &finish,
+            json!({"attachment":{"name":"attach.svg","id":"upload-svg","type":"file"}}),
+        );
+        assert!(rt.find("attachment-0").is_none());
+        rt.click("composer-t");
+        rt.paste("Separate draft");
+        rt.click("send");
+        rt.frame(0.1);
+        let separate = rx.try_recv().unwrap();
+        assert!(separate["params"]["input"]["attachments"].is_null());
+        receive(
+            &mut rt,
+            Data::from_json(&json!({"id":separate["id"],"error":{"message":"Send refused"}})),
+        );
+        assert!(rt.find("copy-unsent").is_some());
+        rt.click("new-thread");
+        rt.frame(0.3);
+        let list = rx
+            .try_iter()
+            .find(|v| v["params"]["id"] == "projects.list")
+            .unwrap();
+        reply(
+            &mut rt,
+            &list,
+            json!({"projects":[{"id":"p","title":"Project","workspaceRoot":"/repo"}]}),
+        );
+        assert!(rt.find("attachment-0").is_some());
+        rt.click("composer-new");
+        rt.paste("Check the icon");
+        rt.click("send");
+        rt.frame(0.1);
+        let create = rx.try_recv().unwrap();
+        reply(&mut rt, &create, json!({"threadId":"fresh"}));
+        let send = rx
+            .try_iter()
+            .find(|f| f["params"]["id"] == "threads.send")
+            .unwrap();
+        assert_eq!(
+            send["params"]["input"]["attachments"],
+            json!(["upload-svg"])
+        );
+        assert!(rt.find("attachment-0").is_none());
     }
 
     #[test]
@@ -1090,7 +1508,11 @@ mod tests {
         let (mut rt, rx, _) = active_thread();
         let stop = element(&rt, "interrupt");
         assert!(shows(&rt, "Demo model"));
-        let label = element(&rt, "composer-model");
+        let label = rt
+            .elements()
+            .into_iter()
+            .find(|e| !e.exiting && e.text.as_deref() == Some("Demo model"))
+            .unwrap();
         assert!(stop.target[0] - label.target[0] - label.target[2] >= 11.);
         assert_eq!(stop.label.as_deref(), Some("Stop"));
         assert_eq!(stop.radius, 8.);
