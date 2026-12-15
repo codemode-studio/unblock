@@ -12,6 +12,7 @@ const decisions = new Map();
 let run;
 const runs = new Map();
 let pending;
+let awaitingRun;
 let loadError;
 let commandError;
 const unknownOutcome = "Connection lost. Check the thread before trying again.";
@@ -40,6 +41,7 @@ function command(id, input, text) {
 function resetThread(threadId) {
   stream = null;
   active = threadId;
+  awaitingRun = null;
   loaded = false;
   items.clear();
   decisions.clear();
@@ -119,6 +121,7 @@ function apply(item) {
 }
 
 function refresh() {
+  if (awaitingRun && runs.has(awaitingRun)) awaitingRun = null;
   const rows = Array.from(items.values(), (item) => ({ item }));
   const current = active ?? "new";
   let preview = submission?.threadId === current ? submission : null;
@@ -221,8 +224,10 @@ function receive(frame) {
       sendSubmitted(false);
       if (!active) return threadId;
     } else if (id === "threads.send") {
-      if (frame.result.messageId && frame.result.delivery !== "queued") {
-        submission.messageId = frame.result.messageId;
+      const { delivery, runId, messageId } = frame.result;
+      if (delivery === "started" && active === submission.threadId) awaitingRun = runId;
+      if (messageId && delivery !== "queued") {
+        submission.messageId = messageId;
       } else submission = null;
       refresh();
     }
@@ -308,7 +313,7 @@ function content(view, { thread, connected, draft, source }) {
   const provider = providers.find((p) => p.id === modelSelection?.instanceId);
   return timeline.render(view, { thread: { ...current, modelSelection } }, providers, {
     refreshModels,
-    ...attachments.controls(threadId, call, !!pending || !loaded),
+    ...attachments.controls(threadId, call, !!pending || !!awaitingRun || !loaded),
     running,
     steering: provider?.capabilities?.turns?.supportsActiveSteering,
     send: (text, primary) => submit(threadId, text, primary),

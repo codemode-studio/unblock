@@ -857,7 +857,7 @@ mod tests {
         reply(
             &mut rt,
             send,
-            json!({"messageId":"message","runId":"run","delivery":"started"}),
+            json!({"messageId":"message","runId":"run","delivery":"started","status":"starting"}),
         );
         assert_eq!(check(&rt), bounds);
         deliver(
@@ -866,6 +866,15 @@ mod tests {
             json!({"kind":"snapshot","projection":{"runs":[],"visibleTurnItems":[]}}),
         );
         assert_eq!(check(&rt), bounds);
+        assert!(
+            rt.find("send-disabled").is_some(),
+            "stale snapshot re-enabled Send before the run arrived"
+        );
+        assert!(rt.find("interrupt").is_none());
+        rt.click("composer-fresh");
+        rt.paste("!");
+        press(&mut rt, rune::Key::Enter);
+        assert!(rx.try_recv().is_err());
         let message = json!({"id":"m","messageId":"message","type":"user_message","runId":"run","text":"First message"});
         deliver(
             &mut rt,
@@ -873,6 +882,10 @@ mod tests {
             json!({"kind":"event","event":{"type":"turn-item.updated","payload":message}}),
         );
         assert_eq!(check(&rt), bounds);
+        assert!(
+            rt.find("send-disabled").is_some(),
+            "the message arrived before the run"
+        );
         rt.update(|s, _| {
             s.shell.script.call("sidebar",[chunk("1",json!({"kind":"row.updated","row":{
             "threadId":"fresh","projectId":"p","title":"Fresh","runtimeMode":"approval-required",
@@ -893,7 +906,7 @@ mod tests {
         rt.frame(0.1);
         assert_eq!(
             rx.try_recv().unwrap()["params"]["input"],
-            json!({"threadId":"fresh","text":"Follow up"})
+            json!({"threadId":"fresh","text":"Follow up!"})
         );
         assert!(rt.find("interrupt").is_some());
     }
@@ -1866,6 +1879,17 @@ mod tests {
         assert_eq!(
             action["params"]["input"],
             json!({"threadId":"t","text":"then","mode":"queue"})
+        );
+        reply(
+            &mut rt,
+            &action,
+            json!({"messageId":"later","delivery":"queued","runId":"next"}),
+        );
+        rt.paste("follow up");
+        press(&mut rt, rune::Key::Enter);
+        assert_eq!(
+            rx.try_recv().unwrap()["params"]["input"]["text"],
+            "follow up"
         );
     }
 
