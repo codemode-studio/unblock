@@ -789,6 +789,31 @@ describe("ExtensionHost", () => {
     expect(result).toEqual({ afterTools: 1, afterNested: 2, afterSource: "v2" });
   });
 
+  it("keeps a built-in running across desktop view edits and reloads its kernel code", async () => {
+    setup();
+    write(builtin(), "notes", "v1");
+    write(builtin(), "other", "v1");
+    const views = NodePath.join(builtin(), "notes", "views");
+    NodeFS.mkdirSync(views);
+    const result = await run(
+      Effect.gen(function* () {
+        const host = yield* ExtensionHost.ExtensionHost;
+        NodeFS.writeFileSync(NodePath.join(views, "list.js"), "render()");
+        changed(builtin(), "notes/views/list.js");
+        changed(builtin(), "notes");
+        write(builtin(), "other", "changed");
+        changed(builtin(), "other");
+        yield* until((extensions) => extensions.get("other")?.generation === 2);
+        const afterView = (yield* host.list).find((entry) => entry.id === "notes")?.generation;
+        write(builtin(), "notes", "updated");
+        changed(builtin(), "notes");
+        yield* until((extensions) => extensions.get("notes")?.generation === (afterView ?? 0) + 1);
+        return { afterView, afterCode: yield* say("notes") };
+      }),
+    );
+    expect(result).toEqual({ afterView: 1, afterCode: "updated" });
+  });
+
   it("reloads an extension one of whose files changed in the millisecond its files were read, though nothing looks different", async () => {
     setup();
     write(space(), "racy", "v1");

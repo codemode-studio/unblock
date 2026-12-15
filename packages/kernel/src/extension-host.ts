@@ -112,10 +112,13 @@ const WALK_CONCURRENCY = 16;
 const isExtensionId = Schema.is(ExtensionId);
 const decodeManifest = Schema.decodeUnknownEffect(Schema.fromJsonString(ExtensionManifest));
 
-const isIgnored = (name: string) => name === "node_modules" || name.startsWith(".");
+const isIgnored = (name: string, source: ExtensionSource, topLevel: boolean) =>
+  name === "node_modules" ||
+  name.startsWith(".") ||
+  (source === "builtin" && topLevel && name === "views");
 
-const extensionChangedBy = ([id, ...inside]: ReadonlyArray<string>) =>
-  inside.some(isIgnored) ? undefined : id;
+const extensionChangedBy = (source: ExtensionSource, [id, ...inside]: ReadonlyArray<string>) =>
+  inside.some((name, index) => isIgnored(name, source, index === 0)) ? undefined : id;
 
 const deactivate = (active: Active | undefined) =>
   active === undefined ? Effect.void : Scope.close(active.scope, Exit.void);
@@ -183,7 +186,7 @@ const make = Effect.gen(function* () {
    * millisecond the walk began or later, since a write after it in that
    * millisecond could leave all three the same.
    */
-  const filesOf = Effect.fnUntraced(function* (root: string) {
+  const filesOf = Effect.fnUntraced(function* (root: string, source: ExtensionSource) {
     const began = yield* Clock.currentTimeMillis;
     let racy = false;
     const walk = (directory: string): Effect.Effect<ReadonlyArray<string>> =>
@@ -191,7 +194,7 @@ const make = Effect.gen(function* () {
         Effect.catch(() => Effect.succeed([])),
         Effect.flatMap((entries) =>
           Effect.forEach(
-            entries.filter((entry) => !isIgnored(entry.name)),
+            entries.filter((entry) => !isIgnored(entry.name, source, directory === root)),
             (entry) => {
               const file = path.join(directory, entry.name);
               if (entry.type === "Directory") return walk(file);
@@ -451,7 +454,10 @@ const make = Effect.gen(function* () {
     const preloaded = preloadFiber === undefined ? undefined : yield* Fiber.join(preloadFiber);
     const usablePreload =
       preloaded !== undefined && preloaded.root === location.root ? preloaded : undefined;
-    const files = usablePreload !== undefined ? usablePreload.files : yield* filesOf(location.root);
+    const files =
+      usablePreload !== undefined
+        ? usablePreload.files
+        : yield* filesOf(location.root, location.source);
     if (current !== undefined && files !== undefined && filesAtLoad.get(id) === files) {
       return false;
     }
@@ -547,7 +553,10 @@ const make = Effect.gen(function* () {
    * Watches until the watcher fails or closes, and says whether it was ever
    * listening. `afterInstall` runs once it is.
    */
-  const watchOnce = (directory: string, afterInstall: Effect.Effect<void>) =>
+  const watchOnce = (
+    { source, directory }: ExtensionSourceDirectory,
+    afterInstall: Effect.Effect<void>,
+  ) =>
     Effect.gen(function* () {
       const pending = new Set<ExtensionId>();
       const installed = yield* Latch.make();
@@ -561,7 +570,9 @@ const make = Effect.gen(function* () {
         },
       });
       const ended = yield* fileEvents.pipe(
-        Stream.map((event) => extensionChangedBy(path.normalize(event.path).split(path.sep))),
+        Stream.map((event) =>
+          extensionChangedBy(source, path.normalize(event.path).split(path.sep)),
+        ),
         Stream.filter(isExtensionId),
         Stream.tap((id) => Effect.sync(() => pending.add(id))),
         Stream.debounce(RELOAD_DEBOUNCE),
@@ -582,11 +593,12 @@ const make = Effect.gen(function* () {
    * and the directory read again; one that cannot start is retried less and
    * less often, and said once.
    */
-  const watch = Effect.fnUntraced(function* (directory: string) {
+  const watch = Effect.fnUntraced(function* (source: ExtensionSourceDirectory) {
+    const { directory } = source;
     const started = yield* Latch.make();
     let unwatchable = 0;
     const attempt = (afterInstall: Effect.Effect<void>) =>
-      watchOnce(directory, afterInstall).pipe(
+      watchOnce(source, afterInstall).pipe(
         Effect.flatMap(({ listened, cause }) => {
           if (listened) {
             unwatchable = 0;
@@ -627,9 +639,7 @@ const make = Effect.gen(function* () {
     if (source === "space") yield* fs.makeDirectory(directory, { recursive: true });
   }
   const watched = yield* Effect.filter(sources, ({ directory }) => isDirectory(directory));
-  for (const { directory } of watched) {
-    yield* watch(directory);
-  }
+  for (const source of watched) yield* watch(source);
   const initial = new Set<ExtensionId>();
   for (const { directory } of watched) {
     for (const id of yield* idsIn(directory)) initial.add(id);
@@ -649,7 +659,7 @@ const make = Effect.gen(function* () {
   const preloadOne = (id: ExtensionId) =>
     Effect.flatMap(locate(id), (location) => {
       if (location === undefined) return Effect.succeed(undefined);
-      return Effect.flatMap(filesOf(location.root), (files) =>
+      return Effect.flatMap(filesOf(location.root, location.source), (files) =>
         Effect.map(loadCandidate(location.root), (candidate) => ({
           root: location.root,
           files,
