@@ -422,7 +422,11 @@ function closeFooter() {
   footerMenu = null;
 }
 
-function spacesMenu(spaces, layout, setLayout, live) {
+function toggleFooter(key) {
+  footerMenu = footerMenu === key ? null : key;
+}
+
+function spacesMenu(spaces, layout, setLayout) {
   const groupBy = (key, title, symbol) =>
     menuItem({
       key,
@@ -434,34 +438,42 @@ function spacesMenu(spaces, layout, setLayout, live) {
         setLayout(key);
       },
     });
+  return menu({ key: "spaces-menu", width: 220, label: "Workspace" }, [
+    ...spaces.map((space) =>
+      menuItem({
+        key: "space-" + space.id,
+        title: space.name,
+        leading: spaceTile(space, 18),
+        marked: space.id === currentSpace,
+        trailing: space.needsYou ? [icon("attention", "status-warning", 13)] : [],
+        onPress: space.id === currentSpace ? closeFooter : undefined,
+      }),
+    ),
+    spaces.length ? menuDivider() : null,
+    groupBy("by-status", "Group by status", "clock"),
+    groupBy("by-project", "Group by project", "folder"),
+  ]);
+}
+
+function footerPopup(spaces, layout, setLayout, live) {
+  if (!footerMenu) return null;
+  const content =
+    footerMenu === "spaces"
+      ? spacesMenu(spaces, layout, setLayout)
+      : developer.menu(live, (open) => {
+          closeFooter();
+          expandAll(open);
+        });
   return anchored(
-    { anchor: "spaces", side: "top", align: "start", gap: 6, onDismiss: closeFooter },
-    [
-      footerMenu === "developer" && developer
-        ? developer.menu(live, (open) => {
-            closeFooter();
-            expandAll(open);
-          })
-        : menu({ key: "spaces-menu", width: 220, label: "Workspace" }, [
-            ...spaces.map((space) =>
-              menuItem({
-                key: "space-" + space.id,
-                title: space.name,
-                leading: spaceTile(space, 18),
-                marked: space.id === currentSpace,
-                trailing: space.needsYou ? [icon("attention", "status-warning", 13)] : [],
-                onPress: space.id === currentSpace ? closeFooter : undefined,
-              }),
-            ),
-            spaces.length ? menuDivider() : null,
-            groupBy("by-status", "Group by status", "clock"),
-            groupBy("by-project", "Group by project", "folder"),
-            developer ? menuDivider() : null,
-            developer?.trigger(() => {
-              footerMenu = "developer";
-            }),
-          ]),
-    ],
+    {
+      anchor: footerMenu,
+      focusReturn: footerMenu,
+      side: "top",
+      align: "start",
+      gap: 6,
+      onDismiss: closeFooter,
+    },
+    [content],
   );
 }
 
@@ -483,10 +495,8 @@ function footer({ spaces, current, updateReady }, layout, setLayout, live) {
       role: "button",
       label: spaces.length ? "Switch space" : "Workspace",
       focusable: true,
-      onPress: () => {
-        footerMenu = footerMenu ? null : "workspace";
-      },
-      fill: footerMenu ? "surface-press" : undefined,
+      onPress: () => toggleFooter("spaces"),
+      fill: footerMenu === "spaces" ? "surface-press" : undefined,
       h: 30,
       shrink: false,
       radius: radius.lg,
@@ -530,10 +540,11 @@ function footer({ spaces, current, updateReady }, layout, setLayout, live) {
     },
     [
       switcher,
+      developer?.trigger(footerMenu === "developer", () => toggleFooter("developer")),
       iconButton({ key: "usage", title: "Usage", symbol: "usage", size: 30 }),
       box({ grow: 1 }),
       update,
-      footerMenu ? spacesMenu(spaces, layout, setLayout, live) : null,
+      footerPopup(spaces, layout, setLayout, live),
     ],
   );
 }

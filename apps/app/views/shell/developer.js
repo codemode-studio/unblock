@@ -1,11 +1,12 @@
-const { icon, label, menu, menuDivider, menuItem, progress, row } = require("./view");
+const { icon, iconButton, label, menu, menuDivider, menuItem, progress, row } = require("./view");
 
-function trigger(onPress) {
-  return menuItem({
+function trigger(pressed, onPress) {
+  return iconButton({
     key: "developer",
     title: "Developer",
     symbol: "code",
-    trailing: [icon("right", "text-weaker", 10)],
+    size: 30,
+    pressed,
     onPress,
   });
 }

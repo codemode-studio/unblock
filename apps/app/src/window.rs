@@ -891,10 +891,10 @@ mod tests {
     }
 
     fn workspace_action(rt: &mut Runtime<Window>, key: &str) {
-        rt.click("spaces");
-        if matches!(key, "expand" | "collapse") {
-            rt.click("developer");
-        }
+        rt.click(match key {
+            "expand" | "collapse" => "developer",
+            _ => "spaces",
+        });
         rt.click(key);
     }
 
@@ -907,7 +907,7 @@ mod tests {
             "by-project",
             "kernel-status",
             "kernel-connecting",
-            "developer",
+            "developer-menu",
             "expand",
             "collapse",
         ] {
@@ -923,16 +923,31 @@ mod tests {
                 .iter()
                 .any(|e| e.text.as_deref() == Some("Connected"))
         );
-        rt.click("spaces");
-        assert!(rt.find("by-project").is_some());
+        let [x, y, width, _] = rect(&rt, "spaces");
+        let next = [x + width + 4., y, 30., 30.];
         assert_eq!(rt.find("developer").is_some(), cfg!(debug_assertions));
         if cfg!(debug_assertions) {
+            assert_eq!(rect(&rt, "developer"), next);
+            assert_eq!(rect(&rt, "usage")[0], next[0] + next[2] + 4.);
             rt.click("developer");
+            assert!(rt.find("spaces-menu").is_none());
+            assert_eq!(rect(&rt, "developer-menu")[0], next[0]);
             assert!(rt.find("kernel-status").is_some());
             assert!(rt.find("expand").is_some());
+            press(&mut rt, rune::Key::Escape);
+            assert!(rt.find("developer-menu").is_none());
+            assert_eq!(focused(&rt).as_deref(), Some("developer"));
+        } else {
+            assert_eq!(rect(&rt, "usage"), next);
         }
-        press(&mut rt, rune::Key::Escape);
+        rt.click("spaces");
+        assert!(rt.find("by-project").is_some());
+        assert!(!rt.elements().iter().any(|e| {
+            e.path.contains("/spaces-menu/") && e.key.as_deref() == Some("developer")
+        }));
+        assert!(rt.find("developer-menu").is_none());
         assert!(rt.find("kernel-status").is_none());
+        press(&mut rt, rune::Key::Escape);
         assert!(rt.find("by-project").is_none());
         let mut demo = desktop_runtime();
         demo.click("Inbox");
@@ -952,7 +967,7 @@ mod tests {
         let (mut rt, rx) = live_runtime();
         rt.frame(1. / 60.);
         if cfg!(debug_assertions) {
-            workspace_action(&mut rt, "developer");
+            rt.click("developer");
             progress(&rt, "kernel-connecting");
             press(&mut rt, rune::Key::Escape);
         }
@@ -2693,7 +2708,7 @@ mod tests {
         offline(&mut rt);
         assert!(rt.find("kernel-reconnecting").is_none());
         if cfg!(debug_assertions) {
-            workspace_action(&mut rt, "developer");
+            rt.click("developer");
             progress(&rt, "kernel-reconnecting");
             press(&mut rt, rune::Key::Escape);
         }

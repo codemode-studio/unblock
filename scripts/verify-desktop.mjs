@@ -169,7 +169,6 @@ await verify(async (socket) => {
   await withApp(["--kernel-socket", socket], out, async (call) => {
     const { wait, tap, type, input, send, capture, decide } = inspector(call);
     const inspectConnection = async () => {
-      await tap("spaces");
       await tap("developer");
       await wait({ key: "kernel-status", text: "Connected" });
     };
@@ -296,7 +295,7 @@ await verify(async (socket) => {
 
       assert.ok(
         !snoozed.some((e) =>
-          ["sidebar-controls", "by-project", "kernel-status", "developer"].includes(e.key),
+          ["sidebar-controls", "by-project", "kernel-status", "developer-menu"].includes(e.key),
         ),
       );
       await inspectConnection();
