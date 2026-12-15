@@ -42,6 +42,13 @@ const PORT_ONLY = MANIFESTS.flatMap(({ dir, manifest }) =>
 );
 const PORT_TESTS = process.env.UNBLOCK_PORT_TESTS === "1";
 
+const positiveInt = (value: string | undefined) =>
+  value !== undefined && /^[1-9]\d*$/.test(value) ? Number.parseInt(value, 10) : undefined;
+
+const TEST_WORKERS =
+  positiveInt(process.env.UNBLOCK_TEST_WORKERS) ??
+  (process.env.CI ? undefined : PORT_TESTS ? 6 : 4);
+
 export default defineConfig({
   fmt: {
     ignorePatterns: [...IGNORED, ...PORTED, "packages/*/port.json"],
@@ -211,6 +218,7 @@ export default defineConfig({
       ...(PORT_TESTS ? [] : PORT_ONLY),
     ],
     retry: 0,
+    ...(TEST_WORKERS === undefined ? {} : { maxWorkers: TEST_WORKERS }),
     // Ported tests run real git and SQLite; upstream gives them two minutes under parallel load.
     testTimeout: 120_000,
     hookTimeout: 120_000,
