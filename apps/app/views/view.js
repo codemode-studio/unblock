@@ -407,7 +407,7 @@ function findBar(key, find, lines, dismiss) {
     if (find.search) find.search(find.query, next);
     else find.index = next;
   }
-  return toolbar(
+  const bar = toolbar(
     [
       searchField({
         id: "find-" + key,
@@ -429,7 +429,7 @@ function findBar(key, find, lines, dismiss) {
         onHistory: ({ step: delta }) => step(delta, false),
         onEscape: dismiss,
       }),
-      ui.row({ w: Math.max(60, 16 * String(count).length + 12), center: true, shrink: false }, [
+      ui.row({ w: 16 * String(count).length + 12, center: true, shrink: false }, [
         find.query.trim() && !find.error && (count || !find.loading)
           ? label((count ? find.index + 1 : 0) + " / " + count, "meta", {
               key: prefix + "match-count",
@@ -459,6 +459,9 @@ function findBar(key, find, lines, dismiss) {
     ],
     prefix + "find-bar",
   );
+  return ui.motion({ key: prefix + "find", w: "full", shrink: false, instantEntrances: true }, [
+    bar,
+  ]);
 }
 
 function disclosureEnd(count, open) {

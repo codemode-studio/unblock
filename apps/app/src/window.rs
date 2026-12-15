@@ -4387,10 +4387,11 @@ mod tests {
 
     fn check_panel_find(rt: &mut Runtime<Window>, query: &str) {
         let field = focused(rt).unwrap();
+        let bounds = rect(rt, &format!("{field}-search"));
         rt.paste(query);
         rt.frame(0.2);
         assert_eq!(element(rt, "match-count").text.as_deref(), Some("1 / 1"));
-        let bounds = rect(rt, &format!("{field}-search"));
+        check_find_field(rt, &field, bounds);
         rt.click("find-previous");
         rt.frame(0.016);
         check_find_field(rt, &field, bounds);
@@ -4433,6 +4434,7 @@ mod tests {
         header_action(&mut rt, "options-find");
         assert_eq!(focused(&rt).as_deref(), Some("find-thread"));
         assert!(rx.try_recv().is_err());
+        let bounds = rect(&rt, "find-thread-search");
         rt.paste("retry");
         let hit = |rt: &mut Runtime<Window>,
                    index: usize,
@@ -4456,6 +4458,12 @@ mod tests {
             assert_eq!(
                 element(rt, "thread-match-count").text,
                 Some(format!("{} / 4", index + 1))
+            );
+            check_find_field(rt, "find-thread", bounds);
+            let counter = rect(rt, "thread-find-previous")[0] - bounds[0] - bounds[2] - 2. * 8.;
+            assert!(
+                (26.0..=28.0).contains(&counter),
+                "single-digit counter reserved {counter}px"
             );
             let matched = element(rt, "thread-match");
             assert_eq!(matched.text.as_deref(), Some(text));
