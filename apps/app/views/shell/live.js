@@ -7,6 +7,8 @@ let snapshot = sidebar.indexSidebar(data, []);
 let selection;
 let last;
 let connected = false;
+let connection = 0;
+let revealProject;
 let status = "Connecting";
 let error;
 let layout = "by-status";
@@ -90,6 +92,30 @@ function canPin(project) {
   );
 }
 
+function canAddProject() {
+  return connected && layout === "by-project" && !projectEdits.get(null)?.key && !revealProject;
+}
+
+function addProject({ folder, error: pickerError }, source) {
+  if (source !== connection || !canAddProject()) return;
+  const title = "Add project";
+  if (pickerError || folder !== folder.trim()) {
+    projectEdits.set(null, {
+      title,
+      error: pickerError ?? "Choose a folder whose name doesn’t end in whitespace.",
+    });
+    return;
+  }
+  projectEdits.delete(null);
+  for (const project of projects?.values() ?? []) {
+    if (project.workspaceRoot === folder) {
+      revealProject = project.id;
+      return;
+    }
+  }
+  projectEdits.set(null, { title, key: invoke("projects.add", { folder }) });
+}
+
 function pinProject(project, pinned) {
   if (!canPin(project)) return;
   const key = invoke("projects.update", { projectId: project.id, pinned });
@@ -107,6 +133,8 @@ function editGroup(group, name) {
 }
 
 function disconnect() {
+  connection++;
+  revealProject = null;
   stream = "1";
   paging = null;
   settledError = null;
@@ -185,6 +213,7 @@ module.exports = {
     if (listing && frame.id === listing) {
       listing = null;
       if (frame.error) {
+        revealProject = null;
         listError = rpc.reason(
           frame.error,
           "Unable to load projects. Reopen New thread to try again.",
@@ -218,6 +247,14 @@ module.exports = {
         });
       } else {
         projectEdits.delete(id);
+        if (id === null) {
+          const { project } = frame.result;
+          if (project.archivedAt) {
+            projectEdits.set(null, { title: edit.title, error: "This project is archived." });
+            return;
+          }
+          revealProject = project.id;
+        }
         refreshProjects(true);
       }
       return;
@@ -344,7 +381,12 @@ module.exports = {
           projectError: !projects && listError,
         }
       : null;
+    const source = connection;
+    const target = listing ? null : revealProject;
+    if (target) revealProject = null;
     snapshot.live = {
+      addProject: canAddProject() ? (answer) => addProject(answer, source) : undefined,
+      revealProject: target,
       status,
       connected,
       editGroup,

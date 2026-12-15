@@ -212,6 +212,13 @@ export const ViewPickFiles = Schema.Struct({});
 export type ViewPickFiles = typeof ViewPickFiles.Type;
 
 /**
+ * Opens the system folder picker when its child is pressed. `onPick` receives the absolute
+ * path as `folder` or an `error` message. Cancelling does not invoke the callback.
+ */
+export const ViewPickFolder = Schema.Struct({});
+export type ViewPickFolder = typeof ViewPickFolder.Type;
+
+/**
  * Copies `text` to the clipboard after the child's own press. The optional `onCopied` handler
  * runs only when the clipboard accepts the text.
  */

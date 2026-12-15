@@ -10,6 +10,41 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+pub fn pick_folder() -> HostNode {
+    HostNode::new("pickFolder", |args| {
+        let [child]: [El; 1] = std::mem::take(&mut args.children)
+            .try_into()
+            .map_err(|_| "Expected one child")?;
+        let Some(on_pick) = args.press_later("onPick") else {
+            return Ok(child);
+        };
+        Ok(child.disabled(false).focusable(true).on_press(
+            move |_: &mut Window, tx: &mut rune::Tx| {
+                let on_pick = on_pick.clone();
+                tx.open_folder(
+                    FileDialogOptions {
+                        title: "Add project".into(),
+                        add_to_recent: false,
+                        ..Default::default()
+                    },
+                    move |window: &mut Window, answer, tx| {
+                        let (name, value) = match answer {
+                            Ok(None) => return,
+                            Ok(Some(path)) => match path.to_str() {
+                                Some(folder) if path.is_absolute() => ("folder", folder.to_owned()),
+                                _ => ("error", "Choose a local folder with a valid path.".into()),
+                            },
+                            Err(_) => ("error", "Could not open the folder picker.".into()),
+                        };
+                        on_pick.run(window, tx, vec![(name, Data::String(value))]);
+                    },
+                );
+            },
+        ))
+    })
+    .props(|p| p == "onPick")
+}
+
 #[derive(Default)]
 struct Batch {
     paths: Vec<PathBuf>,

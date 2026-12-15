@@ -6,6 +6,7 @@ const {
   virtualRows,
   box,
   copyText,
+  pickFolder,
   iconButton,
   row,
   windowDrag,
@@ -533,11 +534,25 @@ function footer({ spaces, current, updateReady }) {
   );
 }
 
+function addProjectButton(live) {
+  const button = iconButton({
+    key: "add-project",
+    title: "Add project",
+    symbol: "plus",
+    size: 22,
+    color: live && !live.addProject ? "icon-weak" : "icon-base",
+  });
+  return live?.addProject ? pickFolder({ onPick: live.addProject }, [button]) : button;
+}
+
 function rowList(model, drawRow, switching, expanding, live) {
   const connected = live?.connected;
   const exit = "fade spring:0.15";
   const enter = switching || expanding ? "fade spring:0.1" : "none";
   const { entries, versions } = model;
+  const reveal = live?.revealProject
+    ? entries.findIndex((entry) => entry.project?.id === live.revealProject)
+    : -1;
   const rowFill = switching ? undefined : "bg-weak";
   function cardRow(entry, order) {
     const { key, open, children, above, below } = entry;
@@ -606,6 +621,7 @@ function rowList(model, drawRow, switching, expanding, live) {
   }
   return {
     key: "sidebar-rows",
+    ...(reveal >= 0 ? { scrollToIndex: reveal } : {}),
     scrollY: false,
     shrink: false,
     count: entries.length,
@@ -632,17 +648,7 @@ function rowList(model, drawRow, switching, expanding, live) {
                   gap: 6,
                   px: sidebarLayout.inner,
                 },
-                [
-                  label("Projects", "section", { grow: 1 }),
-                  connected === undefined
-                    ? iconButton({
-                        key: "add-project",
-                        title: "Add project",
-                        symbol: "plus",
-                        size: 22,
-                      })
-                    : null,
-                ],
+                [label("Projects", "section", { grow: 1 }), addProjectButton(live)],
               )
             : disclosure(key, key[0].toUpperCase() + key.slice(1), count, open, leading);
         return fold(
@@ -855,7 +861,12 @@ function buildList(snapshot, layout, height) {
     }
     total += heightOf(entry);
     base.push(versionOf(entry));
-    if (entry.spacer || entry.key === "projects") return;
+    if (entry.spacer) return;
+    if (entry.key === "projects") {
+      positions.set(entry.key, i);
+      if (snapshot.live) focusOrder.push({ id: "add-project", target: entry.rowKey });
+      return;
+    }
     focusOrder.push({ id: entry.key, target: entry.rowKey });
     if (entry.thread) positions.set(entry.key, i);
     for (const bot of entry.open ? (entry.bots ?? []) : []) {
@@ -982,6 +993,8 @@ function render(snapshot, visible, layout, selection, select, sidebarHeight, red
       model.versions[next] = model.base[next] * 4096 + (model.stamp++ % 4095) + 1;
     model.selection = selection;
   }
+  if (live && layout === "by-project")
+    model.versions[model.positions.get("projects")] = live.addProject ? 1 : 0;
   if (model.entries.at(-1)?.more)
     model.versions[model.entries.length - 1] = live.paging ? 1 : live.settledError ? 2 : 0;
   const editing = renamingGroup ?? groupMenu;

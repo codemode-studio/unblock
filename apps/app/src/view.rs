@@ -1637,6 +1637,7 @@ impl View {
             .node(drag_handle())
             .node(copy_text())
             .node(picker.node())
+            .node(crate::files::pick_folder())
             .node(icons::node());
         if let Some(node) = slot {
             options = options.node(node);

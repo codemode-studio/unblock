@@ -1059,6 +1059,102 @@ mod tests {
     }
 
     #[test]
+    fn live_add_project_picks_one_existing_folder_without_starting_a_thread() {
+        let (mut rt, rx) = live_draft();
+        rt.click("composer-new");
+        rt.paste("Keep this draft");
+        rt.click("by-project");
+        rt.frame(0.4);
+        let mut projects = vec![json!({"id":"p","title":"Project","workspaceRoot":"/repo"})];
+        projects.extend((0..32).map(|i|json!({"id":format!("p-{i}"),"title":format!("Folder {i}"),"workspaceRoot":format!("/repo-{i}")})));
+        let list = rx.try_recv().unwrap();
+        reply(&mut rt, &list, json!({"projects":projects}));
+        rt.frame(0.5);
+        let choose = |rt: &mut Runtime<Window>, folder: Option<&str>| {
+            rt.click("add-project");
+            rt.frame(0.016);
+            assert!(matches!(
+                rt.file_dialog(),
+                Some((rune::FileDialogKind::Folder, _))
+            ));
+            assert!(!rt.file_dialog_multiple());
+            rt.resolve_file_dialog(folder.map(Into::into)).unwrap();
+            rt.frame(0.2);
+        };
+        choose(&mut rt, None);
+        choose(&mut rt, Some("/repo "));
+        assert!(rt.find("project-error").is_some());
+        choose(&mut rt, Some("/repo"));
+        assert!(rx.try_recv().is_err());
+        choose(&mut rt, Some("/missing"));
+        let missing = rx.try_recv().unwrap();
+        assert_eq!(
+            missing["params"],
+            json!({"id":"projects.add","input":{"folder":"/missing"}})
+        );
+        receive(
+            &mut rt,
+            Data::from_json(
+                &json!({"id":missing["id"],"error":{"message":"There is no folder at /missing."}}),
+            ),
+        );
+        assert!(shows(&rt, "There is no folder at /missing."));
+        let folder = "/code/Guía de subidas";
+        choose(&mut rt, Some(folder));
+        let add = rx.try_recv().unwrap();
+        assert_eq!(
+            add["params"],
+            json!({"id":"projects.add","input":{"folder":folder}})
+        );
+        rt.click("add-project");
+        rt.frame(0.016);
+        assert!(rt.file_dialog().is_none() && rx.try_recv().is_err());
+        let project = json!({"id":"added","title":"Guía de subidas","workspaceRoot":folder});
+        reply(&mut rt, &add, json!({"project":project}));
+        assert!(rt.find("p").is_some() && rt.find("project-error").is_none());
+        let refresh = rx.try_recv().unwrap();
+        assert_eq!(refresh["params"], json!({"id":"projects.list","input":{}}));
+        projects.push(project);
+        reply(&mut rt, &refresh, json!({"projects":projects}));
+        rt.frame(0.5);
+        let [_, y, _, h] = rect(&rt, "added");
+        assert!(y >= 48. && y + h <= rect(&rt, "sidebar-controls")[1]);
+        assert_eq!(
+            element(&rt, "header-project").text.as_deref(),
+            Some("Project")
+        );
+        assert!(shows(&rt, "Keep this draft") && rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn live_add_project_discards_old_picker_answers_and_never_replays_writes() {
+        let (mut rt, rx) = live_header();
+        rt.click("by-project");
+        rt.frame(0.5);
+        answer_projects(&mut rt, &rx);
+        rt.update(|_, tx| tx.focus("add-project", true));
+        rt.frame(0.016);
+        press(&mut rt, rune::Key::Enter);
+        assert!(rt.file_dialog().is_some());
+        offline(&mut rt);
+        connect(&mut rt, &rx);
+        rt.resolve_file_dialog(Some("/stale".into())).unwrap();
+        rt.frame(0.2);
+        assert!(rx.try_recv().is_err());
+        rt.click("add-project");
+        rt.frame(0.016);
+        rt.resolve_file_dialog(Some("/next".into())).unwrap();
+        rt.frame(0.2);
+        let add = rx.try_recv().unwrap();
+        assert_eq!(add["params"]["input"], json!({"folder":"/next"}));
+        offline(&mut rt);
+        connect(&mut rt, &rx);
+        reply(&mut rt, &add, json!({"project":{"id":"next"}}));
+        assert!(rt.find("project-error").is_some() && rt.find("header-t").is_some());
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
     fn live_project_sidebar_uses_listed_projects_and_confirmed_pins() {
         let (mut rt, rx) = live_header();
         let clipboard = rune::clipboard::memory();
@@ -1082,7 +1178,7 @@ mod tests {
         tap(&mut rt, "by-project");
         let list = rx.try_recv().unwrap();
         assert_eq!(list["params"]["id"], "projects.list");
-        assert!(rt.find("add-project").is_none());
+        assert!(element(&rt, "add-project").focusable);
         let p = json!({"id":"p","title":"Project","workspaceRoot":"/repo"});
         let mut empty = json!({"id":"empty","title":"Empty","workspaceRoot":"/empty","defaultThreadEnvMode":"worktree","defaultModelSelection":null});
         reply(&mut rt, &list, json!({"projects":[p,empty]}));
