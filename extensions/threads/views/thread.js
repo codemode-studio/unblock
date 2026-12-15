@@ -1,5 +1,6 @@
 const {
   anchored,
+  button,
   box,
   col,
   elapsed,
@@ -418,9 +419,9 @@ function drawBlock(block, links) {
   );
 }
 
-function timeline(detail, request, hit) {
+function timeline(detail, messages, request, hit) {
   const items = withApprovals(
-    detail.visibleTurnItems.map(({ item }) => {
+    messages.map((item) => {
       if (item.type === "proposed_plan" && item.id === hit?.item.id)
         return { ...item, type: "assistant_message", text: item.markdown };
       return item.type === "command_execution" ? { ...item } : item;
@@ -492,7 +493,7 @@ function centered(child, props = {}) {
 }
 
 function drawRow(entry, first, last, threadId, links) {
-  const frame = { w: "full", pt: first ? 32 : 0, pb: last ? 16 : itemGap };
+  const frame = { w: "full", pt: first ? 32 - itemGap : 0, pb: last ? 16 : itemGap };
   if (entry.working)
     return fold(frame, [
       centered(
@@ -632,8 +633,12 @@ function derive(threadId, find) {
   const detail = transcripts[threadId];
   const items = detail?.visibleTurnItems.map(({ item }) => item) ?? [];
   const request = pending(items, answers);
-  const source = find?.history ? { visibleTurnItems: find.history } : detail;
-  const rows = source ? timeline(source, request, find?.hit) : [];
+  const messages = find?.history
+    ? find.history.map(({ item }) => item)
+    : detail?.older?.size
+      ? [...detail.older.values(), ...items]
+      : items;
+  const rows = timeline(find?.history ? {} : (detail ?? {}), messages, request, find?.hit);
   state.derived = {
     hit: find?.hit,
     version: state.version,
@@ -1135,18 +1140,19 @@ module.exports = {
   resetDraft() {
     drafting.from = null;
   },
-  update(threadId, visibleTurnItems, decisions, working, runs, submitted) {
+  update(threadId, visibleTurnItems, decisions, working, runs, submitted, older) {
     if (submitted && (threadId === "new" || submitted.entrance)) {
       submitted.entrance ??= ++drafting.started;
       stateOf(threadId).entrance = submitted.entrance;
     }
     answers = decisions;
-    transcripts = { [threadId]: { visibleTurnItems, working, runs, submitted } };
+    transcripts = { [threadId]: { visibleTurnItems, working, runs, submitted, older } };
     stateOf(threadId).version++;
   },
   render(view, { thread, cwd }, providers, actions) {
     const threadId = thread.threadId;
     const find = actions?.find;
+    const older = find?.result?.history ? null : actions?.older;
     const { rows, live, request, hit } = derive(threadId, find?.result);
     const match = hit ? (hit.location ??= locate(hit, cwd)) : null;
     const selected = hit
@@ -1166,6 +1172,7 @@ module.exports = {
     const body = virtualRows(
       {
         instantHeight: true,
+        onNearStart: older && !older.error && !older.key ? older.load : undefined,
         stickBottom: !hit && (!!actions || live || state.sent > 0),
         grow: 1,
         minH: 96,
@@ -1181,16 +1188,39 @@ module.exports = {
         rowVersions: state.folded.versions,
         rowKey: (index) => "row-" + rows[index].key,
         renderRow(index) {
-          const child = drawRow(rows[index], index === 0, index === rows.length - 1, threadId, {
+          const child = drawRow(
+            rows[index],
+            index === 0 && !older,
+            index === rows.length - 1,
             threadId,
-            cwd,
-            match,
-          });
+            {
+              threadId,
+              cwd,
+              match,
+            },
+          );
           return index === selected && rows[index].fold && opened.has(rows[index].key)
             ? reveal({ target: "thread-match" }, [child])
             : child;
         },
       },
+      older?.error
+        ? [
+            centered(
+              row({ key: "history-error", gap: 8, align: "center" }, [
+                label(older.error, "control", { color: "text-weaker", wrap: true }),
+                button({
+                  key: "history-retry",
+                  title: "Retry",
+                  compact: true,
+                  disabled: !!older.key,
+                  onPress: older.load,
+                }),
+              ]),
+              { py: 2 },
+            ),
+          ]
+        : [box({ h: itemGap, shrink: false })],
     );
     return col({ key: "thread-" + threadId, w: "full", grow: 1, minH: 0 }, [
       find ? findBar("thread", find, null, find.dismiss) : null,

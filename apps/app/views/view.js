@@ -735,7 +735,7 @@ function lead(child) {
 
 function virtualRows(props, source, before = []) {
   const list = { ...source };
-  const gap = prepareRows(list, props.switching);
+  const gap = prepareRows(list, props.switching || props.instantHeight);
   if (gap) {
     const { rowKey, renderRow } = list;
     const index = (i) => (i < gap[0] ? i : i + gap[1]);

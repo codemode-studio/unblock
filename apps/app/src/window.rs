@@ -442,6 +442,26 @@ pub fn live(path: std::path::PathBuf) -> Window {
 }
 
 impl Window {
+    pub(crate) fn dispatch(&self) {
+        if let Some(kernel) = &self.kernel
+            && let Some(tx) = &kernel.writer
+            && kernel.dispatch_at.get() != (self.shell.script.version(), self.rows.script.version())
+        {
+            match self.rows.script.query("drain", []) {
+                Ok(Data::List(batch)) => {
+                    for frame in batch {
+                        let _ = tx.send(frame.to_json());
+                    }
+                }
+                Err(error) => eprintln!("kernel dispatch: {}", error.message),
+                _ => {}
+            }
+            kernel
+                .dispatch_at
+                .set((self.shell.script.version(), self.rows.script.version()));
+        }
+    }
+
     fn thread_frame(&mut self, frame: Data) -> Result<(), rune_psychoscript::ScriptError> {
         if let Data::String(thread_id) = self.rows.script.query("receive", [frame])? {
             if let Some(draft) = self.text_fields.remove("composer-new") {
@@ -536,23 +556,7 @@ fn view(state: &Window, cx: &mut Cx<Window>) -> El {
                 .instant_changes()
         },
     );
-    if let Some(kernel) = &state.kernel
-        && let Some(tx) = &kernel.writer
-        && kernel.dispatch_at.get() != (state.shell.script.version(), state.rows.script.version())
-    {
-        match state.rows.script.query("drain", []) {
-            Ok(Data::List(batch)) => {
-                for frame in batch {
-                    let _ = tx.send(frame.to_json());
-                }
-            }
-            Err(error) => eprintln!("kernel dispatch: {}", error.message),
-            _ => {}
-        }
-        kernel
-            .dispatch_at
-            .set((state.shell.script.version(), state.rows.script.version()));
-    }
+    state.dispatch();
     let mut root = rune::col()
         .w_full()
         .h_full()
@@ -4559,8 +4563,140 @@ mod tests {
     }
 
     #[test]
+    fn live_history_prepends_once_at_the_reading_anchor_and_retries_on_demand() {
+        let (mut rt, rx) = live_runtime();
+        let stream = connect(&mut rt, &rx);
+        let rows = |range: std::ops::Range<usize>| {
+            range
+                .map(|i| {
+                    json!({"position":i,"item":{
+                        "id":format!("m{i}"),"runId":format!("r{i}"),
+                        "type":"user_message","text":format!("Turn {i}")
+                    }})
+                })
+                .collect::<Vec<_>>()
+        };
+        let settle = |rt: &mut Runtime<Window>| {
+            for _ in 0..12 {
+                rt.frame(0.04);
+            }
+        };
+        let top = |rt: &mut Runtime<Window>| {
+            rt.wheel(800., 400., 8000.);
+            settle(rt);
+        };
+        let read = |cursor: &str| {
+            let call = rx
+                .try_recv()
+                .expect("near the start, request the prior page");
+            assert_eq!(
+                call["params"],
+                json!({"id":"threads.history","input":{"threadId":"t","cursor":cursor}})
+            );
+            assert!(rx.try_recv().is_err());
+            call
+        };
+        deliver(
+            &mut rt,
+            &stream,
+            json!({"kind":"snapshot","hasMoreHistory":true,"historyCursor":"recent",
+                "projection":{"runs":[],"visibleTurnItems":rows(30..60)}}),
+        );
+        settle(&mut rt);
+        assert!(shows(&rt, "Turn 59") && rx.try_recv().is_err());
+        let version = rt.state.rows.script.version();
+        rt.wheel(800., 400., 300.);
+        settle(&mut rt);
+        assert_eq!(
+            rt.state.rows.script.version(),
+            version,
+            "scrolling away from the start should not redraw the view"
+        );
+        top(&mut rt);
+        let first = read("recent");
+        deliver(
+            &mut rt,
+            &stream,
+            json!({"kind":"event","event":{"type":"turn-item.updated","payload":{
+                "id":"m31","type":"user_message","runId":"r31","text":"Live update"
+            }}}),
+        );
+        top(&mut rt);
+        let anchor = rect(&rt, "user-m30")[1];
+        assert!(rx.try_recv().is_err());
+        reply(
+            &mut rt,
+            &first,
+            json!({"items":rows(10..32),"nextCursor":"old","hasMoreHistory":true}),
+        );
+        for _ in 0..12 {
+            rt.frame(0.04);
+            assert!(
+                (rect(&rt, "user-m30")[1] - anchor).abs() < 1.,
+                "reading anchor moved from {anchor} to {}",
+                rect(&rt, "user-m30")[1]
+            );
+        }
+        let [_, y, _, height] = rect(&rt, "user-m29");
+        assert!(
+            y + height <= rect(&rt, "thread-t")[1],
+            "previous page peeks into view"
+        );
+        assert!(shows(&rt, "Live update") && !shows(&rt, "Turn 31") && rx.try_recv().is_err());
+        top(&mut rt);
+        assert!(shows(&rt, "Turn 10"));
+        let second = read("old");
+        receive(
+            &mut rt,
+            Data::from_json(&json!({"id":second["id"],"error":{"message":"History unavailable."}})),
+        );
+        top(&mut rt);
+        assert!(rx.try_recv().is_err() && shows(&rt, "History unavailable."));
+        let (x, y) = rt.find("history-retry").unwrap();
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.2);
+        let retry = read("old");
+        reply(
+            &mut rt,
+            &retry,
+            json!({"items":rows(5..10),"nextCursor":"first","hasMoreHistory":true}),
+        );
+        top(&mut rt);
+        top(&mut rt);
+        let last = read("first");
+        let anchor = rect(&rt, "user-m5")[1];
+        reply(
+            &mut rt,
+            &last,
+            json!({"items":rows(0..5),"nextCursor":null,"hasMoreHistory":false}),
+        );
+        settle(&mut rt);
+        assert_eq!(
+            rect(&rt, "user-m5")[1],
+            anchor,
+            "last prepend should not move the first visible message"
+        );
+        settle(&mut rt);
+        top(&mut rt);
+        assert!(shows(&rt, "Turn 0") && rt.find("history-error").is_none());
+        top(&mut rt);
+        assert_eq!(rect(&rt, "user-m0")[1] - rect(&rt, "thread-t")[1], 32.);
+        rt.wheel(800., 400., -9000.);
+        settle(&mut rt);
+        assert!(shows(&rt, "Turn 59") && rx.try_recv().is_err());
+    }
+
+    #[test]
     fn live_thread_find_uses_the_hits_history_cursor_and_drops_late_replies() {
-        let (mut rt, rx) = live_header();
+        let (mut rt, rx) = live_runtime();
+        let stream = connect(&mut rt, &rx);
+        let snapshot = json!({"kind":"snapshot","historyCursor":"recent","hasMoreHistory":true,"projection":{
+            "runs":[],"visibleTurnItems":[{"item":{"id":"recent","type":"user_message","runId":"recent","text":"Recent"}}]
+        }});
+        deliver(&mut rt, &stream, snapshot.clone());
+        let paging = rx.try_recv().expect("fill short viewport");
+        assert_eq!(paging["params"]["input"]["cursor"], "recent");
         find_shortcut(&mut rt);
         assert_eq!(focused(&rt).as_deref(), Some("find-thread"));
         rt.paste("f");
@@ -4588,6 +4724,9 @@ mod tests {
             element(&rt, "thread-match").text.as_deref(),
             Some("Fix uploads.")
         );
+        let response = json!({"items":[{"item":{"id":"more","type":"user_message","runId":"more","text":"Earlier"}}],"hasMoreHistory":false});
+        reply(&mut rt, &paging, response.clone());
+        assert!(!shows(&rt, "Earlier") && rt.find("thread-match").is_some());
         rt.paste("ed");
         rt.frame(0.1);
         let search = rx.try_recv().unwrap();
@@ -4643,6 +4782,19 @@ mod tests {
         rt.frame(0.2);
         reply(&mut rt, &last, found);
         assert!(rt.find("thread-match").is_none() && !shows(&rt, "Fixed uploads."));
+        assert!(shows(&rt, "Earlier") && shows(&rt, "Recent"));
+        assert!(rx.try_recv().is_err());
+        deliver(&mut rt, &stream, snapshot);
+        let stale = rx.try_recv().unwrap();
+        offline(&mut rt);
+        let stream = connect(&mut rt, &rx);
+        deliver(
+            &mut rt,
+            &stream,
+            json!({"kind":"snapshot","projection":{"runs":[],"visibleTurnItems":[]}}),
+        );
+        reply(&mut rt, &stale, response);
+        assert!(!shows(&rt, "Earlier"));
         assert!(rx.try_recv().is_err());
     }
 

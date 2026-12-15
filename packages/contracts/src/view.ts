@@ -98,7 +98,9 @@ export type ViewMotion = typeof ViewMotion.Type;
  * the list is one Tab stop: Up and Down ask the view's export of that name for the key of the
  * row after or before the last focused one, given its key and 1 or -1, and focus it. With
  * `stickBottom`, it opens at its end and stays there while rows are added, until the person
- * scrolls away from it.
+ * scrolls away from it. When any of the first three rows is visible, the host can call
+ * `onNearStart` to request earlier items. The callback schedules a read without redrawing
+ * the view. The reply triggers the redraw.
  */
 export const ViewVirtualRows = Schema.Struct({
   list: Schema.NonEmptyString,

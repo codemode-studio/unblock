@@ -445,6 +445,15 @@ fn virtual_rows(motion: Rc<Motion>) -> HostNode {
             }
         }
         list = list.virtual_overscan(overscan, 0.15);
+        if let Some(load) = args.press_later("onNearStart") {
+            list = list.on_visible_rows(move |window: &mut Window, range| {
+                if !range.is_empty() && range.start < 3 {
+                    load.run(window, &mut rune::Tx::default(), vec![]);
+                    window.dispatch();
+                }
+                false
+            });
+        }
         if let Some(query) = args.string("navigate").map(str::to_owned) {
             list = list
                 .role("list")
@@ -484,7 +493,7 @@ fn virtual_rows(motion: Rc<Motion>) -> HostNode {
     .props(|p| {
         matches!(
             p,
-            "navigate" | "switching" | "list" | "stickBottom" | "instantHeight"
+            "navigate" | "switching" | "list" | "stickBottom" | "instantHeight" | "onNearStart"
         )
     })
 }

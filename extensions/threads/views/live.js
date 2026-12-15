@@ -17,6 +17,7 @@ let selectedThread;
 let deletion;
 let details;
 let find;
+let older;
 let machine;
 let comparison;
 let reader;
@@ -72,6 +73,7 @@ function chooseModel(modelSelection) {
 
 function resetThread(threadId) {
   find = null;
+  older = null;
   stream = null;
   active = threadId;
   meter = null;
@@ -117,6 +119,7 @@ function activeRun() {
 function apply(item) {
   if (item.kind === "snapshot") {
     loadError = null;
+    older = item.hasMoreHistory && item.historyCursor ? historyPage(item.historyCursor) : null;
     decisions.clear();
     for (const request of item.projection.runtimeRequests ?? []) recordDecision(request);
     items = new Map(item.projection.visibleTurnItems.map((entry) => [entry.item.id, entry.item]));
@@ -148,13 +151,14 @@ function apply(item) {
       return true;
     }
     if (type !== "turn-item.updated") return false;
-    items.set(payload.id, payload);
+    if (older?.items.has(payload.id)) older.items.set(payload.id, payload);
+    else items.set(payload.id, payload);
     return true;
   }
   if (item.kind !== "text-delta" || item.target === "plan") return false;
   const id = item.target === "turn-item" ? item.id : item.mirrorItemId;
   if (!id) return false;
-  const record = items.get(id);
+  const record = items.get(id) ?? older?.items.get(id);
   if (!record?.streaming || record.text.length !== item.offset) {
     if (!item.live) subscribe(active);
     return false;
@@ -185,7 +189,7 @@ function refresh() {
     if (preview.messageId) submission = null;
     preview = null;
   }
-  timeline.update(current, rows, decisions, activeRun(), runs, preview);
+  timeline.update(current, rows, decisions, activeRun(), runs, preview, older?.items);
 }
 
 function sendSubmitted(queue) {
@@ -263,6 +267,41 @@ function panel(view, input) {
   ]);
 }
 
+function historyPage(cursor) {
+  const page = {
+    cursor,
+    items: new Map(),
+    load() {
+      if (!loaded || page !== older || page.key || !page.cursor || find?.result?.history) return;
+      page.key = call("command.invoke", "threads.history", {
+        threadId: active,
+        cursor: page.cursor,
+      });
+    },
+  };
+  return page;
+}
+
+function prepend({ result, error }) {
+  older.key = null;
+  if (
+    error ||
+    !Array.isArray(result?.items) ||
+    (result.hasMoreHistory && (!result.nextCursor || result.nextCursor === older.cursor))
+  ) {
+    older.error = rpc.reason(error, "Could not load earlier messages.");
+    return;
+  }
+  const previous = new Map();
+  for (const { item } of result.items)
+    if (!items.has(item.id) && !older.items.has(item.id)) previous.set(item.id, item);
+  for (const [id, item] of older.items) previous.set(id, item);
+  older.items = previous;
+  older.error = null;
+  older.cursor = result.hasMoreHistory ? result.nextCursor : null;
+  refresh();
+}
+
 function openFind() {
   if (find) {
     find.revision++;
@@ -306,7 +345,9 @@ function found(frame) {
   }
   const { entryId, occurrence, historyCursor } = match;
   const matches = (item) => item.messageId === entryId || item.id === entryId;
-  let item = Array.from(items.values()).find(matches);
+  let item =
+    Array.from(items.values()).find(matches) ??
+    (older && Array.from(older.items.values()).find(matches));
   let history;
   if (!item && search) {
     history = frame.result.items;
@@ -394,6 +435,7 @@ function checkedDeletion({ result, error }) {
 
 function receive(frame) {
   if (deletion?.key && frame.id === deletion.key) return checkedDeletion(frame);
+  if (older?.key && frame.id === older.key) return prepend(frame);
   if (find?.pending && frame.id === find.pending.key) return found(frame);
   if (machine?.key && frame.id === machine.key) {
     machine = frame.error
@@ -612,6 +654,7 @@ function content(view, { thread, connected, draft, source, cwd }) {
     find,
     ...attachments.controls(threadId, call, !!pending || !!awaitingRun || !loaded),
     running,
+    older: loaded && older?.cursor ? older : null,
     steering: provider?.capabilities?.turns?.supportsActiveSteering,
     send: (text, primary) => submit(threadId, text, primary),
     stop: () => command("threads.interrupt", { threadId, runId: running.id }),
