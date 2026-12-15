@@ -187,6 +187,55 @@ impl Window {
         let rows = Rc::new(View::load(
             "threads",
             Sources::single(include_str!("../../../extensions/threads/views/row.js"))
+                .with("workspace.js", include_str!("../views/workspace.js"))
+                .with(
+                    "source-control-fixture.js",
+                    include_str!("../views/source-control-fixture.js"),
+                )
+                .with(
+                    "pull-request.js",
+                    include_str!("../../../extensions/source-control/views/pull-request.js"),
+                )
+                .with(
+                    "review-actions.js",
+                    include_str!("../../../extensions/source-control/views/review-actions.js"),
+                )
+                .with(
+                    "review-items.js",
+                    include_str!("../../../extensions/source-control/views/review-items.js"),
+                )
+                .with(
+                    "build-issue.js",
+                    include_str!("../../../extensions/source-control/views/build-issue.js"),
+                )
+                .with(
+                    "linked.js",
+                    include_str!("../../../extensions/source-control/views/linked.js"),
+                )
+                .with(
+                    "preview-page.js",
+                    include_str!("../fixtures/preview-page.js"),
+                )
+                .with(
+                    "browser.js",
+                    include_str!("../../../extensions/browser/views/browser.js"),
+                )
+                .with(
+                    "terminal-fixture.js",
+                    include_str!("../views/terminal-fixture.js"),
+                )
+                .with(
+                    "terminal.js",
+                    include_str!("../../../extensions/terminal/views/terminal.js"),
+                )
+                .with(
+                    "files.js",
+                    include_str!("../../../extensions/projects/views/files.js"),
+                )
+                .with(
+                    "code.js",
+                    include_str!("../../../extensions/projects/views/code.js"),
+                )
                 .with(
                     "diff.js",
                     include_str!("../../../extensions/git/views/diff.js"),
@@ -221,12 +270,33 @@ impl Window {
             serde_json::from_str(include_str!("../fixtures/session.json")).expect("session");
         let changes: serde_json::Value =
             serde_json::from_str(include_str!("../fixtures/git.diff.json")).expect("diff fixtures");
+        let panels = [
+            (
+                "terminals",
+                include_str!("../fixtures/terminal.sessions.json"),
+            ),
+            ("reviews", include_str!("../fixtures/source-control.json")),
+            ("projects", include_str!("../fixtures/projects.files.json")),
+            (
+                "revisions",
+                include_str!("../fixtures/git.fileContents.json"),
+            ),
+        ]
+        .into_iter()
+        .map(|(key, json)| {
+            (
+                key.to_owned(),
+                Data::from_json(&serde_json::from_str(json).expect(key)),
+            )
+        })
+        .collect();
         if let Err(error) = rows.script.call(
             "initialize",
             [
                 Data::from_json(&transcripts),
                 Data::from_json(&session),
                 Data::from_json(&changes),
+                Data::Map(panels),
             ],
         ) {
             eprintln!("threads initialize: {}", error.message);
@@ -244,6 +314,7 @@ impl Window {
             Data::from_json(&bots),
             spaces,
             Data::from_json(&session["now"]),
+            Data::from_json(&session["previews"]),
         ];
         let renderer = rows.clone();
         let slot = HostNode::new("slot", move |args| {
@@ -256,7 +327,7 @@ impl Window {
             };
             match args.string("name") {
                 Some("sidebar.thread-row") => Ok(renderer.slot("render", key, &[input])),
-                Some("panel.right") => Ok(renderer.slot("diff", key, &[input])),
+                Some("panel.right") => Ok(renderer.slot("panel", key, &[input])),
                 Some("git.summary") => Ok(renderer.slot("summary", key, &[input])),
                 Some("thread.header") => {
                     Ok(renderer.slot("header", key, &[input, machine.clone()]))
@@ -421,10 +492,10 @@ pub fn spec() -> AppSpec<Window> {
             return false;
         }
         let found = s.rows.shortcut(event).or_else(|| s.shell.shortcut(event));
-        let Some((press, index)) = found else {
+        let Some(action) = found else {
             return false;
         };
-        press.run(s, tx, vec![("index", Data::Number(index as f64))]);
+        action.run(s, tx);
         true
     });
     spec.setup = Some(|s, w| {
@@ -2305,6 +2376,14 @@ mod tests {
         assert_eq!(rows(&rt), read, "coming back keeps the place");
     }
 
+    fn rect(rt: &Runtime<Window>, key: &str) -> [f32; 4] {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some(key) && !e.exiting)
+            .unwrap_or_else(|| panic!("Missing {key}"))
+            .rect
+    }
+
     #[test]
     fn the_panel_resizes_and_keeps_its_tabs_with_their_thread() {
         let mut rt = desktop_runtime();
@@ -2314,13 +2393,6 @@ mod tests {
         rt.frame(0.08);
         assert_eq!(rt.find("right-panel"), Some(toggle));
         rt.frame(0.4);
-        let rect = |rt: &Runtime<Window>, key: &str| {
-            rt.elements()
-                .into_iter()
-                .find(|e| e.key.as_deref() == Some(key) && !e.exiting)
-                .unwrap_or_else(|| panic!("Missing {key}"))
-                .rect
-        };
         assert_eq!(rect(&rt, "panel")[2..], [520., 884.]);
         assert_eq!(rect(&rt, "panel-header")[3], 48.);
         assert_eq!(rect(&rt, "panel-tabs")[3], 32.);
@@ -2366,6 +2438,212 @@ mod tests {
         rt.click("panel-close-picker");
         rt.frame(0.4);
         assert!(rt.find("panel").is_none());
+    }
+
+    #[test]
+    fn file_tabs_leave_room_to_close_and_open_another_surface() {
+        let mut rt = desktop_runtime();
+        rt.click("thread-003");
+        rt.click("right-panel");
+        rt.frame(0.45);
+        press(&mut rt, rune::Key::Text("f".into()));
+        rt.frame(0.3);
+        rt.paste("ftrel");
+        rt.frame(0.1);
+        press(&mut rt, rune::Key::Enter);
+        rt.frame(0.3);
+        assert!(rt.find("code-view").is_some());
+        rt.set_viewport((820., 640.), 1.);
+        rt.frame(0.016);
+        rt.frame(0.5);
+        let [left, _, width, _] = rect(&rt, "panel-close-code-website/scripts/fetch-releases.ts");
+        assert!(
+            left + width <= rect(&rt, "panel-new")[0],
+            "Close overlaps new tab"
+        );
+        rt.click("code-reveal");
+        rt.frame(0.4);
+        rt.click("entry-README.md");
+        rt.frame(0.4);
+        assert!(rt.find("markdown-preview").is_some());
+        let plus = rect(&rt, "panel-new");
+        let [x, y, w, h] = rect(&rt, "panel-tabs");
+        let visible = rect(&rt, "tab-code-README.md");
+        assert!(visible[0] >= x && visible[0] + visible[2] <= plus[0]);
+        let hidden = rect(&rt, "tab-files");
+        assert!(hidden[0] < x, "Tabs should scroll instead of shrinking");
+        rt.wheel_xy(x + w * 0.5, y + h * 0.5, 600., 0.);
+        rt.frame(0.5);
+        assert_eq!(rect(&rt, "panel-new").map(f32::round), plus.map(f32::round));
+        assert!(rect(&rt, "tab-files")[0] >= x);
+        rt.click("panel-tab-files");
+        rt.frame(0.3);
+        assert!(rt.find("files-view").is_some());
+        rt.click("panel-new");
+        rt.frame(0.3);
+        rt.click("surface-terminal");
+        rt.frame(0.3);
+        rt.click("terminal-menu");
+        rt.frame(0.3);
+        rt.click("terminal-rename");
+        rt.frame(0.3);
+        rt.paste("Testing the website release scripts in the worktree");
+        press(&mut rt, rune::Key::Enter);
+        rt.frame(0.5);
+        let renamed = rect(&rt, "tab-terminal-1");
+        assert!(
+            renamed[0] >= x && renamed[0] + renamed[2] <= rect(&rt, "panel-new")[0],
+            "The close button must stay visible when the active tab gets wider"
+        );
+    }
+
+    #[test]
+    fn copy_shortcuts_follow_the_visible_issue_or_pr_and_release_on_close() {
+        let mut rt = desktop_runtime();
+        let clipboard = rune::clipboard::memory();
+        rt.use_clipboard(&clipboard);
+        let chord = |rt: &mut Runtime<Window>, c, shift| {
+            let event = rune::KeyEvent {
+                key: rune::Key::Command(c),
+                mods: rune::Mods {
+                    ctrl: true,
+                    shift,
+                    ..Default::default()
+                },
+            };
+            rt.key(event.clone());
+            rt.key_up(event);
+            rt.frame(0.1);
+        };
+        let copied = || clipboard.content().map(|content| content.text().to_owned());
+        rt.click("thread-003");
+        rt.click("right-panel");
+        rt.frame(0.45);
+        rt.click("surface-pull-request");
+        rt.frame(0.3);
+        rt.click("pr-actions");
+        rt.frame(0.3);
+        rt.click("pr-copy-number");
+        rt.frame(0.3);
+        assert_eq!(copied().as_deref(), Some("218"));
+        chord(&mut rt, 'c', false);
+        assert_eq!(copied().as_deref(), Some("218"));
+        chord(&mut rt, 'c', true);
+        assert_eq!(
+            copied().as_deref(),
+            Some("https://github.com/donnes/monodrive/pull/218")
+        );
+        rt.click("panel-new");
+        rt.frame(0.3);
+        rt.click("surface-link");
+        rt.frame(0.3);
+        rt.click("linked-issue-MON-42");
+        rt.frame(0.3);
+        rt.click("issue-actions");
+        rt.frame(0.3);
+        rt.click("issue-copy-link");
+        rt.frame(0.3);
+        assert_eq!(
+            copied().as_deref(),
+            Some("https://linear.app/monodrive/issue/MON-42")
+        );
+        chord(&mut rt, 'k', true);
+        assert_eq!(copied().as_deref(), Some("MON-42"));
+        rt.click("issue-back");
+        rt.frame(0.3);
+        chord(&mut rt, 'c', true);
+        assert_eq!(copied().as_deref(), Some("MON-42"));
+        rt.click("linked-issue-208");
+        rt.frame(0.3);
+        chord(&mut rt, 'k', true);
+        assert_eq!(copied().as_deref(), Some("208"));
+        rt.click("issue-back");
+        rt.frame(0.3);
+        rt.click("linked-pr-212");
+        rt.frame(0.3);
+        chord(&mut rt, 'k', true);
+        assert_eq!(copied().as_deref(), Some("212"));
+        rt.click("right-panel");
+        rt.frame(0.5);
+        chord(&mut rt, 'c', true);
+        assert_eq!(copied().as_deref(), Some("212"));
+    }
+
+    fn narrow_panel(rt: &mut Runtime<Window>) {
+        let (x, y) = rt.find("panel-resize").unwrap();
+        rt.pointer_down(x, y);
+        for i in 1..=6 {
+            rt.pointer_move(x + i as f32 * 32., y);
+            rt.frame(0.016);
+        }
+        rt.pointer_up(x + 192., y);
+        rt.frame(0.4);
+        assert_eq!(rect(rt, "panel")[2], 340.);
+    }
+
+    #[test]
+    fn a_narrow_panel_shows_the_target_branch_before_confirming_a_merge() {
+        let mut rt = desktop_runtime();
+        rt.click("thread-001");
+        rt.click("right-panel");
+        rt.frame(0.5);
+        rt.click("surface-pull-request");
+        rt.frame(0.3);
+        narrow_panel(&mut rt);
+        rt.click("merge");
+        rt.frame(0.3);
+        let question = rt
+            .elements()
+            .into_iter()
+            .find(|e| !e.exiting && e.text.as_deref().is_some_and(|s| s.contains("main?")))
+            .expect("the confirmation names the target branch");
+        assert!(!question.text_cut, "the target branch is hidden");
+        rt.click("pr-actions");
+        rt.frame(0.3);
+        assert!(rt.find("merge-confirm").is_none());
+    }
+
+    #[test]
+    fn build_stays_reachable_beside_an_attached_issue_in_a_narrow_panel() {
+        let mut rt = desktop_runtime();
+        rt.click("thread-003");
+        rt.click("right-panel");
+        rt.frame(0.5);
+        rt.click("surface-link");
+        rt.frame(0.3);
+        rt.click("linked-issue-MON-42");
+        rt.frame(0.3);
+        narrow_panel(&mut rt);
+        let [left, _, width, _] = rect(&rt, "panel");
+        let [build, _, w, _] = rect(&rt, "issue-build-MON-42");
+        let [more, _, size, _] = rect(&rt, "issue-actions");
+        assert!(build + w <= more && more + size <= left + width);
+        rt.click("issue-actions");
+        rt.frame(0.3);
+        let [x, _, w, _] = rect(&rt, "issue-menu");
+        assert!(x >= left && x + w <= left + width);
+        rt.click("issue-ask");
+        rt.frame(0.3);
+        rt.click("issue-build-MON-42");
+        rt.frame(0.3);
+        assert_eq!(focused(&rt).as_deref(), Some("build-in-project-monodrive"));
+        press(&mut rt, rune::Key::Enter);
+        rt.frame(0.5);
+        assert!(rt.find("header-thread-new-1").is_some());
+        assert!(rt.find("linked-issue-MON-42").is_some());
+        assert!(rt.find("review-comment-0").is_none());
+        assert!(
+            rt.elements().iter().any(|e| {
+                e.key.as_deref() == Some("composer-thread-new-1")
+                    && e.text
+                        .as_deref()
+                        .is_some_and(|text| text.contains("MON-42"))
+            }),
+            "Build should leave the first message editable"
+        );
+        rt.click("thread-003");
+        rt.frame(0.4);
+        assert!(rt.find("review-comment-0").is_some());
     }
 
     #[test]

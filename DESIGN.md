@@ -134,9 +134,11 @@ Inter for everything. IBM Plex Mono only for a reference, a branch, a path, a co
 - **Destructive:** use ghost buttons with `status-danger` icons and labels, including confirmations. Keep the background transparent and omit the ring at rest. On hover use `surface-hover`. Keep the trash button’s target 32px square. Reset stays neutral, with a plain `icon-base` arrow for inline resets.
 - **Neutral:** fill `surface-hover`, label `text-strong`, with the `button` shadow. Everything else that needs to look like a button.
 - **Icon button:** a square neutral button, the icon in `icon-base`. The "⋯" button has no fill.
-- Use 32px buttons for page and dialog actions, including in their headers. Keep titlebar icons, thread toolbar actions and composer triggers at 28px. The space switcher, usage and update buttons fill the 30px sidebar footer.
+- Use 32px buttons for page and dialog actions, including in their headers. Keep titlebar icons, thread toolbar actions and composer triggers at 28px. The space switcher, usage and update buttons fill the 30px sidebar footer. Leave 4px between adjacent toolbar buttons and 8px between distinct groups. Measure from the edges of the click targets.
 - Standalone buttons, selects, and tab tracks share a 32px height, 8px corners and the half-pixel ring. Neutral buttons and selects have 12px horizontal padding. Use the `track` shadow on the dark track and the `raised` shadow on the active tab.
 - The active tab is 28px high with 6px corners, inset 2px from the track. Leave 2px between tab faces and keep their click targets touching. Vertical tabs use a 32px-wide track and 28px square faces. Apply these dimensions to the model picker's effort control, mode dropdown and provider rail.
+- Panel tabs keep their width and scroll horizontally with a wheel or trackpad. Fade the clipped edges and hide the scrollbar. Keep the new tab, expand and collapse buttons fixed. Reveal the active tab and its close button on selection, rename and resize.
+- Issue and pull request headers keep one primary action (Build or View diff) beside the same trailing ellipsis menu, even at the minimum panel width. Put composer actions, tracker links and copy shortcuts in that menu.
 - A split button keeps its most likely action on the face and the rest in its menu ("Start thread" holds Fix it, Plan a fix, Ask a question).
 
 ### Settings

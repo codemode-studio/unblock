@@ -1,0 +1,989 @@
+{
+  "project-unblock": {
+    "directories": {
+      "": {
+        "entries": [
+          {
+            "path": "apps",
+            "kind": "directory"
+          },
+          {
+            "path": "dist",
+            "kind": "directory",
+            "ignored": true
+          },
+          {
+            "path": "extensions",
+            "kind": "directory"
+          },
+          {
+            "path": "public",
+            "kind": "directory"
+          },
+          {
+            "path": ".gitignore",
+            "kind": "file"
+          },
+          {
+            "path": "ARCHITECTURE.md",
+            "kind": "file"
+          },
+          {
+            "path": "package.json",
+            "kind": "file"
+          },
+          {
+            "path": "README.md",
+            "kind": "file"
+          }
+        ],
+        "truncated": false
+      },
+      "dist": {
+        "entries": [
+          {
+            "path": "dist/manifest.json",
+            "kind": "file",
+            "ignored": true
+          }
+        ],
+        "truncated": false
+      },
+      "public": {
+        "entries": [
+          {
+            "path": "public/favicon.png",
+            "kind": "file"
+          }
+        ],
+        "truncated": false
+      },
+      "apps": {
+        "entries": [
+          {
+            "path": "apps/app",
+            "kind": "directory"
+          }
+        ],
+        "truncated": false
+      },
+      "apps/app": {
+        "entries": [
+          {
+            "path": "apps/app/src",
+            "kind": "directory"
+          },
+          {
+            "path": "apps/app/Cargo.toml",
+            "kind": "file"
+          }
+        ],
+        "truncated": false
+      },
+      "apps/app/src": {
+        "entries": [
+          {
+            "path": "apps/app/src/lib.rs",
+            "kind": "file"
+          },
+          {
+            "path": "apps/app/src/main.rs",
+            "kind": "file"
+          },
+          {
+            "path": "apps/app/src/window.rs",
+            "kind": "file"
+          }
+        ],
+        "truncated": false
+      },
+      "extensions": {
+        "entries": [
+          {
+            "path": "extensions/threads",
+            "kind": "directory"
+          }
+        ],
+        "truncated": false
+      },
+      "extensions/threads": {
+        "entries": [
+          {
+            "path": "extensions/threads/views",
+            "kind": "directory"
+          }
+        ],
+        "truncated": false
+      },
+      "extensions/threads/views": {
+        "entries": [
+          {
+            "path": "extensions/threads/views/row.js",
+            "kind": "file"
+          },
+          {
+            "path": "extensions/threads/views/thread.js",
+            "kind": "file"
+          }
+        ],
+        "truncated": false
+      }
+    },
+    "files": {
+      "README.md": {
+        "relativePath": "README.md",
+        "byteLength": 359,
+        "binary": false,
+        "truncated": false,
+        "contents": "# Unblock\n\nA development environment for working with coding agents.\n\n## Local development\n\nInstall the project dependencies, then start the development build.\n\n```sh\ncargo run --locked\n```\n\n## Before opening a pull request\n\n- Run the **tests** for the modules you changed.\n- Include a screenshot for visual changes.\n- Run `pnpm check` from the project root.\n"
+      },
+      ".gitignore": {
+        "relativePath": ".gitignore",
+        "byteLength": 28,
+        "binary": false,
+        "truncated": false,
+        "contents": "node_modules/\ndist/\n.cache/\n"
+      },
+      "package.json": {
+        "relativePath": "package.json",
+        "byteLength": 156,
+        "binary": false,
+        "truncated": false,
+        "contents": "{\n  \"name\": \"unblock\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": {\n    \"dev\": \"vite\",\n    \"test\": \"vitest run\",\n    \"check\": \"tsc --noEmit\"\n  }\n}\n"
+      },
+      "dist/manifest.json": {
+        "relativePath": "dist/manifest.json",
+        "byteLength": 27,
+        "binary": false,
+        "truncated": false,
+        "contents": "{\n  \"mode\": \"production\"\n}\n"
+      },
+      "public/favicon.png": {
+        "relativePath": "public/favicon.png",
+        "byteLength": 4190,
+        "binary": true,
+        "truncated": false
+      },
+      "ARCHITECTURE.md": {
+        "relativePath": "ARCHITECTURE.md",
+        "byteLength": 171,
+        "binary": false,
+        "truncated": false,
+        "contents": "# Architecture\n\n## Views\n\nA view draws in a named slot. It reads streams and settings and calls commands.\n\n## Themes\n\nA theme supplies tokens for colors, fonts and radii.\n"
+      },
+      "apps/app/src/lib.rs": {
+        "relativePath": "apps/app/src/lib.rs",
+        "byteLength": 16,
+        "binary": false,
+        "truncated": false,
+        "contents": "pub mod window;\n"
+      },
+      "extensions/threads/views/row.js": {
+        "relativePath": "extensions/threads/views/row.js",
+        "byteLength": 107,
+        "binary": false,
+        "truncated": false,
+        "contents": "const { row, label } = require(\"./view\");\n\nmodule.exports = (title) => row({ w: \"full\" }, [label(title)]);\n"
+      },
+      "apps/app/src/window.rs": {
+        "relativePath": "apps/app/src/window.rs",
+        "byteLength": 2953,
+        "binary": false,
+        "truncated": false,
+        "contents": "use rune::{El, col, row};\nuse crate::{App, Thread, WindowSpec};\n\npub struct Window {\n    selected: Option<usize>,\n    sidebar: bool,\n    panel: Option<Panel>,\n    width: f32,\n}\n\npub enum Panel {\n    Changes,\n    Files,\n    Terminal,\n    Browser,\n}\n\nimpl Panel {\n    fn label(&self) -> &'static str {\n        match self {\n            Self::Changes => \"Changes\",\n            Self::Files => \"Files\",\n            Self::Terminal => \"Terminal\",\n            Self::Browser => \"Browser\",\n        }\n    }\n}\n\nconst MIN_WIDTH: f32 = 800.;\nconst MIN_HEIGHT: f32 = 540.;\nconst SIDEBAR: f32 = 280.;\n\npub fn spec() -> WindowSpec {\n    let title = \"Unblock\";\n    WindowSpec {\n        title,\n        min_width: MIN_WIDTH,\n        min_height: MIN_HEIGHT,\n        ..Default::default()\n    }\n}\n\nimpl Default for Window {\n    fn default() -> Self {\n        Self {\n            selected: None,\n            sidebar: true,\n            panel: None,\n            width: 520.,\n        }\n    }\n}\n\nimpl Window {\n    pub fn select(&mut self, id: usize) {\n        self.selected = Some(id);\n    }\n\n    pub fn active<'a>(&self, app: &'a App) -> Option<&'a Thread> {\n        self.selected.and_then(|id| app.thread(id))\n    }\n\n    pub fn toggle_sidebar(&mut self) {\n        self.sidebar = !self.sidebar;\n    }\n\n    pub fn open(&mut self, panel: Panel) {\n        self.panel = Some(panel);\n    }\n\n    pub fn close(&mut self) {\n        self.panel = None;\n    }\n\n    pub fn resize(&mut self, width: f32) {\n        self.width = width.max(340.);\n    }\n\n    fn sidebar_width(&self) -> f32 {\n        if self.sidebar {\n            SIDEBAR\n        } else {\n            0.\n        }\n    }\n\n    fn panel_width(&self, total: f32) -> f32 {\n        let remaining = total - self.sidebar_width();\n        self.width.min(remaining - 400.)\n    }\n\n    fn header(&self, app: &App) -> El {\n        row()\n            .h(48.)\n            .w_full()\n            .child(app.title())\n            .child(app.panel_toggle())\n    }\n\n    fn sidebar(&self, app: &App) -> El {\n        col()\n            .w(self.sidebar_width())\n            .child(app.threads())\n    }\n\n    fn panel(&self, app: &App, panel: &Panel) -> El {\n        let width = self.panel_width(app.width());\n        col()\n            .w(width)\n            .child(app.panel_tabs(panel.label()))\n            .child(app.surface(panel))\n    }\n\n    pub fn render(&self, app: &App) -> El {\n        let mut body = row().w_full();\n        if self.sidebar {\n            body = body.child(self.sidebar(app));\n        }\n        let main = col()\n            .grow(1.)\n            .child(self.header(app))\n            .child(page(self.active(app)));\n        body = body.child(main);\n        if let Some(panel) = &self.panel {\n            body = body.child(self.panel(app, panel));\n        }\n        body\n    }\n}\nfn page(active: Option<&Thread>) -> El {\n    if let Some(thread) = active {\n        let page = thread.render();\n        return page;\n    }\n    col().grow(1.)\n}\n"
+      },
+      "apps/app/Cargo.toml": {
+        "relativePath": "apps/app/Cargo.toml",
+        "byteLength": 62,
+        "binary": false,
+        "truncated": false,
+        "contents": "[package]\nname = \"unblock\"\nversion = \"0.1.0\"\nedition = \"2024\"\n"
+      },
+      "apps/app/src/main.rs": {
+        "relativePath": "apps/app/src/main.rs",
+        "byteLength": 391,
+        "binary": false,
+        "truncated": false,
+        "contents": "use std::time::Instant;\nuse unblock::{run, window};\n\nfn report_startup(started: Instant) {\n    let elapsed = started.elapsed();\n    if cfg!(debug_assertions) {\n        eprintln!(\n            \"Window ready in {} ms\",\n            elapsed.as_millis()\n        );\n    }\n}\n\nfn main() {\n    let started = Instant::now();\n    let spec = window::spec();\n    report_startup(started);\n    run(spec);\n}\n"
+      },
+      "extensions/threads/views/thread.js": {
+        "relativePath": "extensions/threads/views/thread.js",
+        "byteLength": 2105,
+        "binary": false,
+        "truncated": false,
+        "contents": "const {\n  anchored,\n  box,\n  col,\n  fold,\n  icon,\n  iconButton,\n  label,\n  menu,\n  menuItem,\n  radius,\n  rich,\n  row,\n  submitField,\n  textField,\n  tile,\n  virtualRows,\n} = require(\"./view\");\nconst { approval, pending, question } = require(\"./request\");\nconst { controls } = require(\"./pickers\");\n\nconst column = 744;\nconst itemGap = 20;\nlet transcripts = {};\nconst opened = new Set();\nconst answers = new Map();\nconst choices = new Map();\nconst local = new Map();\nconst unacknowledged = [];\nlet patched = 0;\nlet now;\nconst drafting = {\n  from: null,\n  projectId: null,\n  group: null,\n  worktree: true,\n  open: null,\n  started: 0,\n};\n\nfunction patch(threadId, fields) {\n  patched++;\n  unacknowledged.push({ version: patched, threadId, fields });\n}\n\nfunction patchesSince(since) {\n  while (unacknowledged.length && unacknowledged[0].version <= since) unacknowledged.shift();\n  if (!unacknowledged.length) return null;\n  const dirty = {};\n  for (const { threadId, fields } of unacknowledged)\n    dirty[threadId] = { ...dirty[threadId], ...fields };\n  return { version: patched, patches: dirty };\n}\n\nfunction stateOf(threadId) {\n  let state = local.get(threadId);\n  if (!state) {\n    state = { comments: [], version: 0, sent: 0, folds: 0, derived: null };\n    local.set(threadId, state);\n  }\n  return state;\n}\n\nfunction waitsOn(item) {\n  return item.status === \"waiting\" && !(item.requestId && answers.has(item.requestId));\n}\n\nfunction isLive(item) {\n  return item.streaming || item.status === \"running\" || waitsOn(item);\n}\n\nfunction seconds(from, to) {\n  return Math.max(0, Math.round((Date.parse(to) - Date.parse(from)) / 1000));\n}\n\nfunction duration(total) {\n  if (total < 60) return total + \"s\";\n  const minutes = Math.floor(total / 60);\n  if (minutes < 60) return minutes + \"m \" + (total % 60) + \"s\";\n  return Math.floor(minutes / 60) + \"h \" + (minutes % 60) + \"m\";\n}\n\nfunction paragraphs(content) {\n  return content\n    .split(/\\n\\s*\\n/)\n    .map((part) => part.trim())\n    .filter(Boolean);\n}\n\nfunction content(thread) {\n  return col({ grow: 1 }, [\n    timeline(thread),\n    composer(thread),\n  ]);\n}\n"
+      }
+    }
+  },
+  "project-monodrive": {
+    "directories": {
+      "": {
+        "entries": [
+          {
+            "path": "desktop",
+            "kind": "directory"
+          },
+          {
+            "path": "dist",
+            "kind": "directory",
+            "ignored": true
+          },
+          {
+            "path": "packaging",
+            "kind": "directory"
+          },
+          {
+            "path": "public",
+            "kind": "directory"
+          },
+          {
+            "path": "website",
+            "kind": "directory"
+          },
+          {
+            "path": ".gitignore",
+            "kind": "file"
+          },
+          {
+            "path": "CHANGELOG.md",
+            "kind": "file"
+          },
+          {
+            "path": "package.json",
+            "kind": "file"
+          },
+          {
+            "path": "README.md",
+            "kind": "file"
+          }
+        ],
+        "truncated": false
+      },
+      "dist": {
+        "entries": [
+          {
+            "path": "dist/manifest.json",
+            "kind": "file",
+            "ignored": true
+          }
+        ],
+        "truncated": false
+      },
+      "public": {
+        "entries": [
+          {
+            "path": "public/favicon.png",
+            "kind": "file"
+          }
+        ],
+        "truncated": false
+      },
+      "website": {
+        "entries": [
+          {
+            "path": "website/scripts",
+            "kind": "directory"
+          },
+          {
+            "path": "website/src",
+            "kind": "directory"
+          },
+          {
+            "path": "website/package.json",
+            "kind": "file"
+          },
+          {
+            "path": "website/tsconfig.json",
+            "kind": "file"
+          }
+        ],
+        "truncated": false
+      },
+      "website/src": {
+        "entries": [
+          {
+            "path": "website/src/components",
+            "kind": "directory"
+          },
+          {
+            "path": "website/src/pages",
+            "kind": "directory"
+          }
+        ],
+        "truncated": false
+      },
+      "website/src/pages": {
+        "entries": [
+          {
+            "path": "website/src/pages/index.tsx",
+            "kind": "file"
+          }
+        ],
+        "truncated": false
+      },
+      "website/src/components": {
+        "entries": [
+          {
+            "path": "website/src/components/download.tsx",
+            "kind": "file"
+          }
+        ],
+        "truncated": false
+      },
+      "website/scripts": {
+        "entries": [
+          {
+            "path": "website/scripts/changelog.ts",
+            "kind": "file"
+          },
+          {
+            "path": "website/scripts/fetch-releases.ts",
+            "kind": "file"
+          },
+          {
+            "path": "website/scripts/og-images.ts",
+            "kind": "file"
+          },
+          {
+            "path": "website/scripts/releases.test.ts",
+            "kind": "file"
+          }
+        ],
+        "truncated": false
+      },
+      "desktop": {
+        "entries": [
+          {
+            "path": "desktop/resources",
+            "kind": "directory"
+          },
+          {
+            "path": "desktop/src",
+            "kind": "directory"
+          },
+          {
+            "path": "desktop/Cargo.toml",
+            "kind": "file"
+          }
+        ],
+        "truncated": false
+      },
+      "desktop/src": {
+        "entries": [
+          {
+            "path": "desktop/src/main.rs",
+            "kind": "file"
+          }
+        ],
+        "truncated": false
+      },
+      "desktop/resources": {
+        "entries": [
+          {
+            "path": "desktop/resources/index.bin",
+            "kind": "file"
+          }
+        ],
+        "truncated": false
+      },
+      "packaging": {
+        "entries": [
+          {
+            "path": "packaging/aur",
+            "kind": "directory"
+          },
+          {
+            "path": "packaging/linux",
+            "kind": "directory"
+          }
+        ],
+        "truncated": false
+      },
+      "packaging/aur": {
+        "entries": [
+          {
+            "path": "packaging/aur/PKGBUILD",
+            "kind": "file"
+          }
+        ],
+        "truncated": false
+      },
+      "packaging/linux": {
+        "entries": [
+          {
+            "path": "packaging/linux/monodrive.desktop",
+            "kind": "file"
+          }
+        ],
+        "truncated": false
+      }
+    },
+    "files": {
+      "README.md": {
+        "relativePath": "README.md",
+        "byteLength": 351,
+        "binary": false,
+        "truncated": false,
+        "contents": "# Monodrive\n\nOne file manager for your local folders and cloud drives.\n\n## Local development\n\nInstall the project dependencies, then start the development build.\n\n```sh\npnpm dev\n```\n\n## Before opening a pull request\n\n- Run the **tests** for the modules you changed.\n- Include a screenshot for visual changes.\n- Run `pnpm check` from the project root.\n"
+      },
+      ".gitignore": {
+        "relativePath": ".gitignore",
+        "byteLength": 28,
+        "binary": false,
+        "truncated": false,
+        "contents": "node_modules/\ndist/\n.cache/\n"
+      },
+      "package.json": {
+        "relativePath": "package.json",
+        "byteLength": 158,
+        "binary": false,
+        "truncated": false,
+        "contents": "{\n  \"name\": \"monodrive\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": {\n    \"dev\": \"vite\",\n    \"test\": \"vitest run\",\n    \"check\": \"tsc --noEmit\"\n  }\n}\n"
+      },
+      "dist/manifest.json": {
+        "relativePath": "dist/manifest.json",
+        "byteLength": 27,
+        "binary": false,
+        "truncated": false,
+        "contents": "{\n  \"mode\": \"production\"\n}\n"
+      },
+      "public/favicon.png": {
+        "relativePath": "public/favicon.png",
+        "byteLength": 1728,
+        "binary": true,
+        "truncated": false
+      },
+      "website/src/pages/index.tsx": {
+        "relativePath": "website/src/pages/index.tsx",
+        "byteLength": 168,
+        "binary": false,
+        "truncated": false,
+        "contents": "import { Download } from \"../components/download\"\n\nexport default function Home() {\n  return (\n    <main>\n      <h1>Monodrive</h1>\n      <Download />\n    </main>\n  )\n}\n"
+      },
+      "website/src/components/download.tsx": {
+        "relativePath": "website/src/components/download.tsx",
+        "byteLength": 73,
+        "binary": false,
+        "truncated": false,
+        "contents": "export function Download() {\n  return <a href=\"/releases\">Download</a>\n}\n"
+      },
+      "website/scripts/releases.test.ts": {
+        "relativePath": "website/scripts/releases.test.ts",
+        "byteLength": 246,
+        "binary": false,
+        "truncated": false,
+        "contents": "import { expect, it } from \"vitest\"\nimport { Effect } from \"effect\"\nimport { latest } from \"./fetch-releases\"\n\nit(\"picks the newest release\", async () => {\n  const release = await Effect.runPromise(latest)\n  expect(release?.draft).toBe(false)\n})\n"
+      },
+      "website/tsconfig.json": {
+        "relativePath": "website/tsconfig.json",
+        "byteLength": 74,
+        "binary": false,
+        "truncated": false,
+        "contents": "{\n  \"compilerOptions\": {\n    \"target\": \"ES2024\",\n    \"strict\": true\n  }\n}\n"
+      },
+      "website/package.json": {
+        "relativePath": "website/package.json",
+        "byteLength": 119,
+        "binary": false,
+        "truncated": false,
+        "contents": "{\n  \"name\": \"@monodrive/website\",\n  \"private\": true,\n  \"scripts\": {\n    \"dev\": \"vite\",\n    \"build\": \"vite build\"\n  }\n}\n"
+      },
+      "CHANGELOG.md": {
+        "relativePath": "CHANGELOG.md",
+        "byteLength": 259,
+        "binary": false,
+        "truncated": false,
+        "contents": "# Changelog\n\n## 1.4.0\n\n- Open recent folders from the keyboard.\n- Restore tab selection when switching windows.\n- Show a progress indicator while indexing.\n\n## 1.3.0\n\n- Add support for **Linux** packages.\n- Keep hidden files out of search results by default.\n"
+      },
+      "desktop/src/main.rs": {
+        "relativePath": "desktop/src/main.rs",
+        "byteLength": 36,
+        "binary": false,
+        "truncated": false,
+        "contents": "fn main() {\n    monodrive::run();\n}\n"
+      },
+      "desktop/Cargo.toml": {
+        "relativePath": "desktop/Cargo.toml",
+        "byteLength": 64,
+        "binary": false,
+        "truncated": false,
+        "contents": "[package]\nname = \"monodrive\"\nversion = \"1.4.0\"\nedition = \"2024\"\n"
+      },
+      "desktop/resources/index.bin": {
+        "relativePath": "desktop/resources/index.bin",
+        "byteLength": 82714,
+        "binary": true,
+        "truncated": false
+      },
+      "website/scripts/fetch-releases.ts": {
+        "relativePath": "website/scripts/fetch-releases.ts",
+        "byteLength": 564,
+        "binary": false,
+        "truncated": false,
+        "contents": "import { Effect, Schedule } from \"effect\"\nimport { Releases } from \"../lib/releases\"\n\nconst client = Releases.make({\n  owner: \"donnes\",\n  repository: \"monodrive\",\n})\n\nexport type Release = {\n  tag: string\n  name: string\n  date: string\n  draft: boolean\n}\n\nexport const isPublic = (release: Release) =>\n  !release.draft\nconst releases = client.list().pipe(\n  Effect.retry({\n    times: 3,\n    schedule: Schedule.exponential(\"250 millis\"),\n  }),\n  Effect.catch(() => Effect.succeed([])),\n)\n\nexport const latest = releases.pipe(\n  Effect.map((items) => items.at(0)),\n)\n"
+      },
+      "website/scripts/changelog.ts": {
+        "relativePath": "website/scripts/changelog.ts",
+        "byteLength": 1065,
+        "binary": false,
+        "truncated": false,
+        "contents": "import { Effect } from \"effect\"\nimport { readFile, writeFile } from \"node:fs/promises\"\nimport { parse } from \"../lib/markdown\"\n\ntype Entry = {\n  tag: string\n  date: string\n  title: string\n  draft: boolean\n}\n\nconst readChangelog = () =>\n  Effect.tryPromise({\n    try: async () => {\n      const source = await readFile(\"CHANGELOG.md\", \"utf8\")\n      return parse<Entry>(source)\n    },\n    catch: (error) => new Error(String(error)),\n  })\n\nfunction format(entry: Entry) {\n  return {\n    version: entry.tag,\n    title: entry.title,\n    date: new Date(entry.date).toISOString(),\n  }\n}\n\nconst writeIndex = (items: ReturnType<typeof format>[]) =>\n  Effect.tryPromise({\n    try: () => writeFile(\n      \"public/releases.json\",\n      JSON.stringify(items, null, 2),\n      \"utf8\",\n    ),\n    catch: (error) => new Error(String(error)),\n  })\n\nexport const generate = Effect.gen(function* () {\n  yield* Effect.log(\"Building index\")\n\nconst entries = yield* readChangelog()\nconst versions = entries\n  .filter((entry) => !entry.draft)\n  .map(format)\n\nyield* writeIndex(versions)\n})\n"
+      },
+      "website/scripts/og-images.ts": {
+        "relativePath": "website/scripts/og-images.ts",
+        "byteLength": 416,
+        "binary": false,
+        "truncated": false,
+        "contents": "import { readPosts } from \"../lib/posts\"\nimport { render } from \"../lib/og\"\n\nexport const size = { width: 1200, height: 630 }\n\nimport { Effect } from \"effect\"\nimport * as NodeRuntime from \"@effect/platform-node/NodeRuntime\"\n\nconst build = Effect.gen(function* () {\n  const posts = yield* readPosts()\n  yield* Effect.forEach(posts, render, {\n    concurrency: 4,\n    discard: true,\n  })\n})\n\nNodeRuntime.runMain(build)\n"
+      },
+      "packaging/aur/PKGBUILD": {
+        "relativePath": "packaging/aur/PKGBUILD",
+        "byteLength": 43,
+        "binary": false,
+        "truncated": false,
+        "contents": "pkgname=monodrive\npkgrel=2\narch=('x86_64')\n"
+      },
+      "packaging/linux/monodrive.desktop": {
+        "relativePath": "packaging/linux/monodrive.desktop",
+        "byteLength": 64,
+        "binary": false,
+        "truncated": false,
+        "contents": "[Desktop Entry]\nName=Monodrive\nExec=monodrive %U\nIcon=monodrive\n"
+      }
+    }
+  },
+  "project-vorea": {
+    "directories": {
+      "": {
+        "entries": [
+          {
+            "path": "admin",
+            "kind": "directory"
+          },
+          {
+            "path": "dist",
+            "kind": "directory",
+            "ignored": true
+          },
+          {
+            "path": "public",
+            "kind": "directory"
+          },
+          {
+            "path": "store",
+            "kind": "directory"
+          },
+          {
+            "path": ".gitignore",
+            "kind": "file"
+          },
+          {
+            "path": "package.json",
+            "kind": "file"
+          },
+          {
+            "path": "README.md",
+            "kind": "file"
+          }
+        ],
+        "truncated": false
+      },
+      "dist": {
+        "entries": [
+          {
+            "path": "dist/manifest.json",
+            "kind": "file",
+            "ignored": true
+          }
+        ],
+        "truncated": false
+      },
+      "public": {
+        "entries": [
+          {
+            "path": "public/favicon.png",
+            "kind": "file"
+          }
+        ],
+        "truncated": false
+      },
+      "admin": {
+        "entries": [
+          {
+            "path": "admin/src",
+            "kind": "directory"
+          },
+          {
+            "path": "admin/package.json",
+            "kind": "file"
+          },
+          {
+            "path": "admin/RELEASE.md",
+            "kind": "file"
+          }
+        ],
+        "truncated": false
+      },
+      "admin/src": {
+        "entries": [
+          {
+            "path": "admin/src/hooks",
+            "kind": "directory"
+          },
+          {
+            "path": "admin/src/lib",
+            "kind": "directory"
+          },
+          {
+            "path": "admin/src/routes",
+            "kind": "directory"
+          }
+        ],
+        "truncated": false
+      },
+      "admin/src/lib": {
+        "entries": [
+          {
+            "path": "admin/src/lib/format.test.ts",
+            "kind": "file"
+          },
+          {
+            "path": "admin/src/lib/format.ts",
+            "kind": "file"
+          }
+        ],
+        "truncated": false
+      },
+      "store": {
+        "entries": [
+          {
+            "path": "store/src",
+            "kind": "directory"
+          }
+        ],
+        "truncated": false
+      },
+      "store/src": {
+        "entries": [
+          {
+            "path": "store/src/product.ts",
+            "kind": "file"
+          },
+          {
+            "path": "store/src/theme.css",
+            "kind": "file"
+          }
+        ],
+        "truncated": false
+      },
+      "admin/src/hooks": {
+        "entries": [
+          {
+            "path": "admin/src/hooks/use-last-workspace.ts",
+            "kind": "file"
+          }
+        ],
+        "truncated": false
+      },
+      "admin/src/routes": {
+        "entries": [
+          {
+            "path": "admin/src/routes/__root.tsx",
+            "kind": "file"
+          }
+        ],
+        "truncated": false
+      }
+    },
+    "files": {
+      "README.md": {
+        "relativePath": "README.md",
+        "byteLength": 344,
+        "binary": false,
+        "truncated": false,
+        "contents": "# Vorea\n\nThe storefront and workspace for the Vorea collection.\n\n## Local development\n\nInstall the project dependencies, then start the development build.\n\n```sh\npnpm dev\n```\n\n## Before opening a pull request\n\n- Run the **tests** for the modules you changed.\n- Include a screenshot for visual changes.\n- Run `pnpm check` from the project root.\n"
+      },
+      ".gitignore": {
+        "relativePath": ".gitignore",
+        "byteLength": 28,
+        "binary": false,
+        "truncated": false,
+        "contents": "node_modules/\ndist/\n.cache/\n"
+      },
+      "package.json": {
+        "relativePath": "package.json",
+        "byteLength": 154,
+        "binary": false,
+        "truncated": false,
+        "contents": "{\n  \"name\": \"vorea\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": {\n    \"dev\": \"vite\",\n    \"test\": \"vitest run\",\n    \"check\": \"tsc --noEmit\"\n  }\n}\n"
+      },
+      "dist/manifest.json": {
+        "relativePath": "dist/manifest.json",
+        "byteLength": 27,
+        "binary": false,
+        "truncated": false,
+        "contents": "{\n  \"mode\": \"production\"\n}\n"
+      },
+      "public/favicon.png": {
+        "relativePath": "public/favicon.png",
+        "byteLength": 2736,
+        "binary": true,
+        "truncated": false
+      },
+      "admin/src/lib/format.ts": {
+        "relativePath": "admin/src/lib/format.ts",
+        "byteLength": 141,
+        "binary": false,
+        "truncated": false,
+        "contents": "export const currency = (value: number) =>\n  new Intl.NumberFormat(\"en-US\", {\n    style: \"currency\",\n    currency: \"USD\",\n  }).format(value)\n"
+      },
+      "store/src/product.ts": {
+        "relativePath": "store/src/product.ts",
+        "byteLength": 108,
+        "binary": false,
+        "truncated": false,
+        "contents": "export const product = {\n  name: \"Legging Flare Move\",\n  price: 16140,\n  sizes: [\"P\", \"M\", \"G\"],\n} as const\n"
+      },
+      "store/src/theme.css": {
+        "relativePath": "store/src/theme.css",
+        "byteLength": 67,
+        "binary": false,
+        "truncated": false,
+        "contents": ":root {\n  font-family: Inter, sans-serif;\n  color-scheme: light;\n}\n"
+      },
+      "admin/package.json": {
+        "relativePath": "admin/package.json",
+        "byteLength": 48,
+        "binary": false,
+        "truncated": false,
+        "contents": "{\n  \"name\": \"@vorea/admin\",\n  \"private\": true\n}\n"
+      },
+      "admin/src/hooks/use-last-workspace.ts": {
+        "relativePath": "admin/src/hooks/use-last-workspace.ts",
+        "byteLength": 304,
+        "binary": false,
+        "truncated": false,
+        "contents": "import { useWorkspace } from \"../store/workspace\"\nimport { useDevice } from \"../store/devices\"\n\nfunction useDeviceId() {\n  const device = useDevice()\n  if (!device) {\n    return \"local\"\n  }\n  return device.id\n}\n\nexport function useLastWorkspace() {\n  const id = useDeviceId()\n  return useWorkspace(id)\n}\n"
+      },
+      "admin/src/routes/__root.tsx": {
+        "relativePath": "admin/src/routes/__root.tsx",
+        "byteLength": 705,
+        "binary": false,
+        "truncated": false,
+        "contents": "import { Outlet, createRootRoute } from \"@tanstack/react-router\"\nimport { useLastWorkspace } from \"../hooks/use-last-workspace\"\n\nfunction ErrorPage({ error }: { error: Error }) {\n  return (\n    <main role=\"alert\">\n      <h1>Workspace unavailable</h1>\n      <p>{error.message}</p>\n    </main>\n  )\n}\n\nfunction Loading() {\n  return <main aria-busy>Opening workspace…</main>\n}\n\nfunction NotFound() {\n  return <main>Page not found</main>\n}\n\nexport const Route = createRootRoute({\n  component: Root,\n  pendingComponent: Loading,\n  errorComponent: ErrorPage,\n  notFoundComponent: NotFound,\n  head: () => ({\n    meta: [{ title: \"Vorea\" }],\n  }),\n})\n\nfunction Root() {\n  useLastWorkspace()\n  return <Outlet />\n}\n"
+      },
+      "admin/RELEASE.md": {
+        "relativePath": "admin/RELEASE.md",
+        "byteLength": 172,
+        "binary": false,
+        "truncated": false,
+        "contents": "# Release notes\n\nReopen your last workspace on this device.\nCatalog filters and selection are restored.\n\n## Fixes\n\n- Keep the workspace picker open if the network is slow.\n"
+      },
+      "admin/src/lib/format.test.ts": {
+        "relativePath": "admin/src/lib/format.test.ts",
+        "byteLength": 297,
+        "binary": false,
+        "truncated": false,
+        "contents": "import { describe, it, expect } from \"vitest\"\nimport { currency } from \"./format\"\n\nit(\"formats dollars\", () => {\n  expect(currency(12)).toBe(\"$12.00\")\n  expect(currency(1.5)).toBe(\"$1.50\")\n})\n\ndescribe(\"currency\", () => {\n  it(\"formats zero\", () => {\n    expect(currency(0)).toBe(\"$0.00\")\n  })\n})\n"
+      }
+    }
+  },
+  "project-fsearch": {
+    "directories": {
+      "": {
+        "entries": [
+          {
+            "path": "dist",
+            "kind": "directory",
+            "ignored": true
+          },
+          {
+            "path": ".gitignore",
+            "kind": "file"
+          },
+          {
+            "path": "package.json",
+            "kind": "file"
+          },
+          {
+            "path": "README.md",
+            "kind": "file"
+          }
+        ],
+        "truncated": false
+      },
+      "dist": {
+        "entries": [
+          {
+            "path": "dist/manifest.json",
+            "kind": "file",
+            "ignored": true
+          }
+        ],
+        "truncated": false
+      }
+    },
+    "files": {
+      "README.md": {
+        "relativePath": "README.md",
+        "byteLength": 323,
+        "binary": false,
+        "truncated": false,
+        "contents": "# Fsearch\n\nFind files by name and content.\n\n## Local development\n\nInstall the project dependencies, then start the development build.\n\n```sh\npnpm dev\n```\n\n## Before opening a pull request\n\n- Run the **tests** for the modules you changed.\n- Include a screenshot for visual changes.\n- Run `pnpm check` from the project root.\n"
+      },
+      ".gitignore": {
+        "relativePath": ".gitignore",
+        "byteLength": 28,
+        "binary": false,
+        "truncated": false,
+        "contents": "node_modules/\ndist/\n.cache/\n"
+      },
+      "package.json": {
+        "relativePath": "package.json",
+        "byteLength": 156,
+        "binary": false,
+        "truncated": false,
+        "contents": "{\n  \"name\": \"fsearch\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": {\n    \"dev\": \"vite\",\n    \"test\": \"vitest run\",\n    \"check\": \"tsc --noEmit\"\n  }\n}\n"
+      },
+      "dist/manifest.json": {
+        "relativePath": "dist/manifest.json",
+        "byteLength": 27,
+        "binary": false,
+        "truncated": false,
+        "contents": "{\n  \"mode\": \"production\"\n}\n"
+      }
+    }
+  },
+  "project-bot-box": {
+    "directories": {
+      "": {
+        "entries": [
+          {
+            "path": "dist",
+            "kind": "directory",
+            "ignored": true
+          },
+          {
+            "path": ".gitignore",
+            "kind": "file"
+          },
+          {
+            "path": "package.json",
+            "kind": "file"
+          },
+          {
+            "path": "README.md",
+            "kind": "file"
+          }
+        ],
+        "truncated": false
+      },
+      "dist": {
+        "entries": [
+          {
+            "path": "dist/manifest.json",
+            "kind": "file",
+            "ignored": true
+          }
+        ],
+        "truncated": false
+      }
+    },
+    "files": {
+      "README.md": {
+        "relativePath": "README.md",
+        "byteLength": 330,
+        "binary": false,
+        "truncated": false,
+        "contents": "# Bot Box\n\nA local home for bots and their tools.\n\n## Local development\n\nInstall the project dependencies, then start the development build.\n\n```sh\npnpm dev\n```\n\n## Before opening a pull request\n\n- Run the **tests** for the modules you changed.\n- Include a screenshot for visual changes.\n- Run `pnpm check` from the project root.\n"
+      },
+      ".gitignore": {
+        "relativePath": ".gitignore",
+        "byteLength": 28,
+        "binary": false,
+        "truncated": false,
+        "contents": "node_modules/\ndist/\n.cache/\n"
+      },
+      "package.json": {
+        "relativePath": "package.json",
+        "byteLength": 156,
+        "binary": false,
+        "truncated": false,
+        "contents": "{\n  \"name\": \"bot-box\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": {\n    \"dev\": \"vite\",\n    \"test\": \"vitest run\",\n    \"check\": \"tsc --noEmit\"\n  }\n}\n"
+      },
+      "dist/manifest.json": {
+        "relativePath": "dist/manifest.json",
+        "byteLength": 27,
+        "binary": false,
+        "truncated": false,
+        "contents": "{\n  \"mode\": \"production\"\n}\n"
+      }
+    }
+  },
+  "project-configs": {
+    "directories": {
+      "": {
+        "entries": [
+          {
+            "path": "dist",
+            "kind": "directory",
+            "ignored": true
+          },
+          {
+            "path": ".gitignore",
+            "kind": "file"
+          },
+          {
+            "path": "package.json",
+            "kind": "file"
+          },
+          {
+            "path": "README.md",
+            "kind": "file"
+          }
+        ],
+        "truncated": false
+      },
+      "dist": {
+        "entries": [
+          {
+            "path": "dist/manifest.json",
+            "kind": "file",
+            "ignored": true
+          }
+        ],
+        "truncated": false
+      }
+    },
+    "files": {
+      "README.md": {
+        "relativePath": "README.md",
+        "byteLength": 329,
+        "binary": false,
+        "truncated": false,
+        "contents": "# Configs\n\nMachine setup and shared preferences.\n\n## Local development\n\nInstall the project dependencies, then start the development build.\n\n```sh\npnpm dev\n```\n\n## Before opening a pull request\n\n- Run the **tests** for the modules you changed.\n- Include a screenshot for visual changes.\n- Run `pnpm check` from the project root.\n"
+      },
+      ".gitignore": {
+        "relativePath": ".gitignore",
+        "byteLength": 28,
+        "binary": false,
+        "truncated": false,
+        "contents": "node_modules/\ndist/\n.cache/\n"
+      },
+      "package.json": {
+        "relativePath": "package.json",
+        "byteLength": 156,
+        "binary": false,
+        "truncated": false,
+        "contents": "{\n  \"name\": \"configs\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": {\n    \"dev\": \"vite\",\n    \"test\": \"vitest run\",\n    \"check\": \"tsc --noEmit\"\n  }\n}\n"
+      },
+      "dist/manifest.json": {
+        "relativePath": "dist/manifest.json",
+        "byteLength": 27,
+        "binary": false,
+        "truncated": false,
+        "contents": "{\n  \"mode\": \"production\"\n}\n"
+      }
+    }
+  }
+}

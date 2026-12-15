@@ -8,7 +8,9 @@ The command exits nonzero on a failed assertion. Inspect the PNGs and matching e
 
 Reserve `cua-driver` for third-party apps or OS behavior the inspector cannot observe, such as native menus or window manager interactions.
 
-The app uses fixtures. Approvals and messages exercise the UI without running commands or contacting a provider. Inbox currently exposes sidebar controls. Report the gap until an inbox item can start a thread.
+The app uses fixtures. Approvals and messages exercise the UI without running commands or contacting a provider. The terminal replays local output, Browser opens recorded pages and pull request actions change only the running app.
+
+For a manual panel check, open “Review the Effect 4 upgrade.” Open Files and several documents, narrow the panel and scroll the tabs with the wheel. In Linked items, use Build on #208 or MON-42. Choose the suggested project or another one and check the new thread’s project, linked issue and unsent draft. Inbox currently exposes sidebar controls. Report the gap until an inbox item can start a thread.
 
 ## Component reference
 

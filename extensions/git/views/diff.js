@@ -164,7 +164,7 @@ function editor(state, comments, anchor) {
   );
 }
 
-function lineView(state, comments, file, line, index, threadId) {
+function lineView(state, file, line, index, { threadId, comments, open }) {
   if (line.header)
     return [
       row(
@@ -207,9 +207,28 @@ function lineView(state, comments, file, line, index, threadId) {
       },
     },
     [
-      ...[before, after].map((n) =>
-        row({ w: 26, shrink: false, justify: "end" }, [label(String(n ?? ""), "reference")]),
-      ),
+      ...[before, after].map((n, column) => {
+        const revision = column ? "new" : "old";
+        return row(
+          {
+            w: 26,
+            h: 16,
+            shrink: false,
+            justify: "end",
+            ...(n
+              ? {
+                  role: "button",
+                  key: "open-line-" + index + "-" + revision + "-" + n,
+                  label: "Open " + file.path + " at line " + n,
+                  hover: "surface-press",
+                  radius: radius.sm,
+                  onPress: () => open({ kind: "code", path: file.path, side: revision, line: n }),
+                }
+              : {}),
+          },
+          [label(String(n ?? ""), "reference")],
+        );
+      }),
       label(mark, "reference", { w: 10, color: tone ?? "text-weaker" }),
       label(text || " ", "reference", {
         grow: 1,
@@ -226,7 +245,7 @@ function lineView(state, comments, file, line, index, threadId) {
   ];
 }
 
-function fileView(state, comments, file, index, threadId) {
+function fileView(state, file, index, input) {
   const id = state.source.id + "/" + file.path;
   const folded = state.folded.has(id);
   const split = file.path.lastIndexOf("/") + 1;
@@ -270,12 +289,24 @@ function fileView(state, comments, file, index, threadId) {
             truncate: true,
           }),
           counts(file),
+          ui.iconButton({
+            key: "open-file-" + index,
+            title: "Open " + file.path,
+            symbol: "open-file",
+            size: 24,
+            onPress: () =>
+              input.open({
+                kind: "code",
+                path: file.path,
+                line: file.lines.find((line) => line.mark === "+")?.after,
+              }),
+          }),
         ],
       ),
       folded ? null : box({ w: "full", h: 1, fill: "border-weak" }),
       ...(!folded
         ? file.lines.length
-          ? file.lines.flatMap((line) => lineView(state, comments, file, line, index, threadId))
+          ? file.lines.flatMap((line) => lineView(state, file, line, index, input))
           : [label("No text changes", "control", { pad: 12 })]
         : []),
     ],
@@ -288,8 +319,13 @@ module.exports = {
     reviews.clear();
   },
   counts,
-  render(threadId, comments) {
+  render(input) {
+    const { threadId } = input;
     const state = reviewOf(threadId);
+    if (input.tab.branchRange && state.serial !== input.tab.serial) {
+      state.source = state.sources.find((source) => source.kind === "branch-range") ?? state.source;
+    }
+    state.serial = input.tab.serial;
     const source = state.source;
     if (!source) return col({ grow: 1, w: "full", center: true }, [label("No changes", "body")]);
     source.parsed ??= parse(source);
@@ -318,7 +354,7 @@ module.exports = {
             ? label("This diff was truncated.", "control", { color: "status-warning" })
             : null,
           !source.parsed.length ? label("No changes", "body", { pt: 24 }) : null,
-          ...source.parsed.map((file, index) => fileView(state, comments, file, index, threadId)),
+          ...source.parsed.map((file, index) => fileView(state, file, index, input)),
         ],
       ),
     ]);

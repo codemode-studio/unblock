@@ -145,24 +145,26 @@ function buttons() {
       ]),
     ]),
     section("Toolbar", [
-      variant("Icon button", "28px by default. A pressed state stays visible.", [
-        ui.iconButton({
-          key: "pin-example",
-          symbol: "pin",
-          title: pinned ? "Unpin" : "Pin",
-          pressed: pinned,
-          onPress: () => {
-            pinned = !pinned;
-          },
-        }),
-        ui.iconButton({
-          key: "more-example",
-          symbol: "more",
-          title: "More options",
-          onPress: () => {
-            more = !more;
-          },
-        }),
+      variant("Icon button", "28px buttons, 4px apart. A pressed state stays visible.", [
+        ui.toolbarActions([
+          ui.iconButton({
+            key: "pin-example",
+            symbol: "pin",
+            title: pinned ? "Unpin" : "Pin",
+            pressed: pinned,
+            onPress: () => {
+              pinned = !pinned;
+            },
+          }),
+          ui.iconButton({
+            key: "more-example",
+            symbol: "more",
+            title: "More options",
+            onPress: () => {
+              more = !more;
+            },
+          }),
+        ]),
         more
           ? popup(
               "more-example",

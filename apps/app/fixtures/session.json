@@ -1,5 +1,32 @@
 {
   "now": "2026-12-11T15:00:00.000Z",
+  "scripts": [
+    {
+      "id": "dev",
+      "name": "Start dev server",
+      "icon": "play",
+      "command": "pnpm dev",
+      "runOnWorktreeCreate": false
+    },
+    {
+      "id": "test",
+      "name": "Run tests",
+      "icon": "test",
+      "command": "pnpm test",
+      "runOnWorktreeCreate": false
+    },
+    {
+      "id": "check",
+      "name": "Check types and lint",
+      "icon": "lint",
+      "command": "pnpm check",
+      "runOnWorktreeCreate": false
+    }
+  ],
+  "previews": {
+    "project-vorea": "http://localhost:3000/produtos/legging-flare-move",
+    "project-monodrive": "http://localhost:5173/"
+  },
   "machines": [
     { "name": "bot-box", "symbol": "machines", "usable": true },
     { "name": "donnes-mac", "symbol": "laptop", "usable": false }

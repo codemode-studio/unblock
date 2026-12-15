@@ -14,6 +14,7 @@ const {
   submitField,
   textField,
   tile,
+  toolbarLayout,
   virtualRows,
 } = require("./view");
 const { approval, pending, question } = require("./request");
@@ -440,12 +441,14 @@ function send(thread, message, selection) {
   const threadId = thread.threadId;
   const detail = (transcripts[threadId] ??= { visibleTurnItems: [] });
   const state = stateOf(threadId);
-  const comments = state.comments.map(
-    ({ path, number, side, source, text: note }) =>
-      path + ":" + number + " (" + side + ", " + source + ") — " + note,
+  const comments = state.comments.map(({ path, number, side, source, text: note, title, url }) =>
+    title
+      ? title + " · " + url + "\n" + note
+      : path + ":" + number + " (" + side + ", " + source + ") — " + note,
   );
   message = [message, ...comments].filter(Boolean).join("\n\n");
   state.comments.length = 0;
+  state.draft = undefined;
   state.sent++;
   const id = "sent-" + threadId + "-" + state.sent;
   detail.visibleTurnItems.push({
@@ -465,6 +468,7 @@ function send(thread, message, selection) {
     modelSelection: selection.modelSelection,
     providerInstanceId: selection.modelSelection.instanceId,
     runtimeMode: selection.runtimeMode,
+    ...(detail.visibleTurnItems.length === 1 ? { working: true, workingSince: now } : {}),
   });
 }
 
@@ -569,11 +573,10 @@ function toolbarButton(key, title, leading, onPress) {
   );
 }
 
-function startThread(project, message, selection) {
+function startThread(project, title, selection, { group = null, worktree = true, draft: initial }) {
   drafting.started++;
   const threadId = "thread-new-" + drafting.started;
-  send({ threadId }, message, selection);
-  const title = firstLine(message.trim());
+  stateOf(threadId).draft = initial;
   patch(threadId, {
     created: true,
     threadId,
@@ -584,17 +587,21 @@ function startThread(project, message, selection) {
     needsYou: null,
     unread: false,
     woke: false,
-    working: true,
-    workingSince: now,
+    working: false,
+    workingSince: null,
+    modelSelection: selection.modelSelection,
+    providerInstanceId: selection.modelSelection.instanceId,
+    runtimeMode: selection.runtimeMode,
     updatedAt: now,
     wakesAt: null,
     settledAt: null,
-    group: drafting.group,
-    branch: drafting.worktree ? "un/new-" + drafting.started : null,
-    worktreePath: drafting.worktree
+    group,
+    branch: worktree ? "un/new-" + drafting.started : null,
+    worktreePath: worktree
       ? project.workspaceRoot + "/.un/worktrees/" + threadId
       : project.workspaceRoot,
   });
+  return threadId;
 }
 
 function draft(view, { project: asked, group, projects, template }, providers) {
@@ -623,23 +630,26 @@ function draft(view, { project: asked, group, projects, template }, providers) {
   const dismiss = () => {
     drafting.open = null;
   };
-  const toolbar = row({ key: "draft-toolbar", w: "full", maxW: column, gap: 2, pt: 6, px: 4 }, [
-    toolbarButton("draft-project", project.title, tile(project, 14), toggleMenu("draft-project")),
-    toolbarButton(
-      "draft-workspace",
-      drafting.worktree ? "New worktree" : "Current checkout",
-      icon(drafting.worktree ? "branch" : "folder", "text-weaker", 13),
-      toggleMenu("draft-workspace"),
-    ),
-    group
-      ? toolbarButton(
-          "draft-group",
-          drafting.group ? drafting.group.name : "No group",
-          icon("group", "text-weaker", 13),
-          toggleMenu("draft-group"),
-        )
-      : null,
-  ]);
+  const toolbar = row(
+    { key: "draft-toolbar", w: "full", maxW: column, gap: toolbarLayout.gap, pt: 6, px: 4 },
+    [
+      toolbarButton("draft-project", project.title, tile(project, 14), toggleMenu("draft-project")),
+      toolbarButton(
+        "draft-workspace",
+        drafting.worktree ? "New worktree" : "Current checkout",
+        icon(drafting.worktree ? "branch" : "folder", "text-weaker", 13),
+        toggleMenu("draft-workspace"),
+      ),
+      group
+        ? toolbarButton(
+            "draft-group",
+            drafting.group ? drafting.group.name : "No group",
+            icon("group", "text-weaker", 13),
+            toggleMenu("draft-group"),
+          )
+        : null,
+    ],
+  );
   const overlay =
     drafting.open === "draft-project"
       ? menu(
@@ -708,10 +718,13 @@ function draft(view, { project: asked, group, projects, template }, providers) {
           maxLines: 8,
           autoFocus: true,
           onSubmit: ({ text: message }) => {
-            if (message.trim()) startThread(project, message, picked.selection());
+            if (!message.trim()) return;
+            const selection = picked.selection();
+            const threadId = startThread(project, firstLine(message.trim()), selection, drafting);
+            send({ threadId }, message, selection);
           },
         }),
-        row({ w: "full", align: "center", gap: 4 }, [
+        row({ w: "full", align: "center", gap: toolbarLayout.gap }, [
           iconButton({
             key: "attach",
             title: "Attach files",
@@ -750,7 +763,7 @@ function commentChips(threadId) {
   if (!comments.length) return null;
   return col(
     { key: "review-comments", w: "full", maxH: 108, scrollY: true, gap: 4 },
-    comments.map(({ path, number, text: note }, index) =>
+    comments.map(({ path, number, text: note, title, symbol }, index) =>
       row(
         {
           key: "review-comment-" + index,
@@ -764,16 +777,16 @@ function commentChips(threadId) {
           fill: "surface-2",
         },
         [
-          icon("comment", "text-weak", 14),
-          label(path.split("/").pop() + ":" + number, "reference", {
+          icon(symbol || "comment", symbol === "failed" ? "status-danger" : "text-weak", 14),
+          label(title || path.split("/").pop() + ":" + number, "reference", {
             color: "text-strong",
             maxW: 152,
             truncate: true,
           }),
-          label(note, "control", { grow: 1, minW: 0, truncate: true }),
+          label(firstLine(note), "control", { grow: 1, minW: 0, truncate: true }),
           iconButton({
             key: "remove-comment-" + index,
-            title: "Remove comment",
+            title: title ? "Remove from composer" : "Remove comment",
             symbol: "close",
             size: 20,
             onPress: () => comments.splice(index, 1),
@@ -789,19 +802,28 @@ function composer(thread, request, providers) {
   if (thread.move?.state === "departed") return movedNotice(thread);
   if (request) return requestComposer(threadId, request);
   const field = "composer-" + threadId;
+  const state = stateOf(threadId);
   const picked = controls(thread, providers);
   return composerFrame([
     commentChips(threadId),
     textField({
       id: field,
+      ...(state.draft !== undefined
+        ? {
+            initial: state.draft,
+            transient: true,
+            autoFocus: true,
+            onChange: ({ text: message }) => {
+              state.draft = message;
+            },
+          }
+        : {}),
       placeholder: "Ask anything, @ files, $ skills, / commands",
       maxLines: 8,
       onSubmit: ({ text: message }) => send(thread, message, picked.selection()),
-      onSubmitBlank: stateOf(threadId).comments.length
-        ? () => send(thread, "", picked.selection())
-        : undefined,
+      onSubmitBlank: state.comments.length ? () => send(thread, "", picked.selection()) : undefined,
     }),
-    row({ w: "full", align: "center", gap: 4 }, [
+    row({ w: "full", align: "center", gap: toolbarLayout.gap }, [
       iconButton({ key: "attach", title: "Attach files", symbol: "attach", color: "text-weak" }),
       picked.access,
       box({ grow: 1 }),
@@ -828,6 +850,7 @@ module.exports = {
     now = timestamp;
   },
   patch,
+  startThread,
   draft,
   changes: patchesSince,
   render(view, { thread }, providers) {

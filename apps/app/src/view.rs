@@ -427,6 +427,51 @@ fn motion() -> HostNode {
     })
 }
 
+fn reveal_target(target: String, revision: &str) -> El {
+    el().key(format!("reveal-{target}-{revision}"))
+        .pin(Some(0.), Some(0.), None, None)
+        .size(0., 0.)
+        .on_mount(move |_: &mut Window, tx| {
+            tx.scroll_into_view(target.clone());
+            tx.live_only();
+        })
+}
+
+fn reveal() -> HostNode {
+    HostNode::new("reveal", |args| {
+        let [child]: [El; 1] = std::mem::take(&mut args.children)
+            .try_into()
+            .map_err(|_| "Expected one child")?;
+        let target = args.string("target").ok_or("Missing scroll target")?;
+        Ok(child.child(reveal_target(target.to_owned(), "")))
+    })
+    .props(|p| p == "target")
+}
+
+fn scroll_strip() -> HostNode {
+    HostNode::new("scrollStrip", |args| {
+        let [strip]: [El; 1] = std::mem::take(&mut args.children)
+            .try_into()
+            .map_err(|_| "Expected one row")?;
+        let active = args
+            .string("active")
+            .ok_or("Missing active tab")?
+            .to_owned();
+        let reveal = reveal_target(active.clone(), args.string("revision").unwrap_or_default());
+        Ok(strip
+            .scroll_x()
+            .scroll_x_wheel(true)
+            .scroll_fade(rune::ScrollFade::feather(12.))
+            .scroll_margin(12.)
+            .on_layout_tx(move |_: &mut Window, _, tx| {
+                tx.scroll_into_view(active.clone());
+                tx.live_only();
+            })
+            .child(reveal))
+    })
+    .props(|p| matches!(p, "active" | "revision"))
+}
+
 fn scroll_origin() -> HostNode {
     HostNode::new("scrollOrigin", |args| {
         let [child]: [El; 1] = std::mem::take(&mut args.children)
@@ -631,9 +676,68 @@ fn hide_on_hover() -> HostNode {
     })
 }
 
+#[derive(Clone)]
+pub(crate) enum ShortcutAction {
+    Fire(Press, usize),
+    Copy(String),
+}
+
+impl ShortcutAction {
+    pub(crate) fn run(self, window: &mut Window, tx: &mut rune::Tx) {
+        match self {
+            Self::Fire(press, index) => {
+                press.run(window, tx, vec![("index", Data::Number(index as f64))]);
+            }
+            Self::Copy(text) => tx.copy(text),
+        }
+    }
+}
+
+struct Binding {
+    letter: char,
+    shift: bool,
+    action: ShortcutAction,
+}
+
+impl Binding {
+    fn parse(key: &Data, local: bool, press: Option<&Press>, index: usize) -> Result<Self, String> {
+        let (key, action) = match key {
+            Data::String(key) => (
+                key,
+                ShortcutAction::Fire(press.ok_or("Missing shortcut handler")?.clone(), index),
+            ),
+            Data::Map(item) if !local => {
+                let (Some(Data::String(key)), Some(Data::String(text))) =
+                    (item.get("key"), item.get("copy"))
+                else {
+                    return Err("Invalid copy shortcut".into());
+                };
+                (key, ShortcutAction::Copy(text.clone()))
+            }
+            _ => return Err("Invalid shortcut".into()),
+        };
+        let invalid = || format!("Invalid shortcut {key}");
+        let (letter, shift) = if local {
+            (key.as_str(), false)
+        } else if let Some(c) = key.strip_prefix("mod+shift+") {
+            (c, true)
+        } else {
+            (key.strip_prefix("mod+").ok_or_else(invalid)?, false)
+        };
+        let mut chars = letter.chars();
+        let (Some(letter), None) = (chars.next(), chars.next()) else {
+            return Err(invalid());
+        };
+        Ok(Self {
+            letter,
+            shift,
+            action,
+        })
+    }
+}
+
 struct Shortcut {
-    keys: Vec<char>,
-    press: Press,
+    keys: Vec<Binding>,
     region: rune::RetainedRegion,
     built: u64,
 }
@@ -645,20 +749,13 @@ fn shortcuts(registry: Shortcuts) -> HostNode {
         let [child]: [El; 1] = std::mem::take(&mut args.children)
             .try_into()
             .map_err(|_| "Expected one child")?;
-        let Some(press) = args.press_later("onPress") else {
-            return Ok(child);
-        };
+        let press = args.press_later("onPress");
         let focus = args.string("focus").map(str::to_owned);
         let keys = match args.data("keys") {
             Some(Data::List(keys)) => keys
                 .iter()
-                .map(|key| match key {
-                    Data::String(key) => key
-                        .strip_prefix(if focus.is_some() { "" } else { "mod+" })
-                        .and_then(|rest| rest.chars().next().filter(|_| rest.chars().count() == 1))
-                        .ok_or_else(|| format!("Invalid shortcut {key}")),
-                    _ => Err("Invalid shortcut".to_owned()),
-                })
+                .enumerate()
+                .map(|(index, key)| Binding::parse(key, focus.is_some(), press.as_ref(), index))
                 .collect::<Result<Vec<_>, _>>()?,
             _ => return Err("Missing keys".into()),
         };
@@ -672,10 +769,10 @@ fn shortcuts(registry: Shortcuts) -> HostNode {
                     if !plain(event) || tx.key_repeat() {
                         return false;
                     }
-                    let Some(index) = keys.iter().position(|c| text.chars().eq([*c])) else {
+                    let Some(binding) = keys.iter().find(|b| text.chars().eq([b.letter])) else {
                         return false;
                     };
-                    press.run(window, tx, vec![("index", Data::Number(index as f64))]);
+                    binding.action.clone().run(window, tx);
                     true
                 }));
         }
@@ -686,7 +783,6 @@ fn shortcuts(registry: Shortcuts) -> HostNode {
         registry.retain(|s| s.region.is_mounted() || s.built == built);
         registry.push(Shortcut {
             keys,
-            press,
             region,
             built,
         });
@@ -776,6 +872,7 @@ struct TextField {
     on_change: Option<Press>,
     on_blank: Option<Press>,
     on_escape: Option<Press>,
+    on_history: Option<Press>,
     transient: bool,
     built: u64,
 }
@@ -823,6 +920,7 @@ fn text_field(fields: TextFields, released: Released) -> HostNode {
             .ok_or("Missing text field id")?
             .to_owned();
         let placeholder = args.string("placeholder").unwrap_or_default().to_owned();
+        let name = args.string("name").unwrap_or(&placeholder).to_owned();
         let max_lines = match args.number("maxLines") {
             Some(n) if n >= 1. && n.fract() == 0. => Some(n as usize),
             Some(_) => return Err("Invalid maxLines".into()),
@@ -832,7 +930,11 @@ fn text_field(fields: TextFields, released: Released) -> HostNode {
         let (Some(text), Some(hint)) = (text, hint) else {
             return Err("Missing text colors".into());
         };
-        let style = rune::TextStyle::new(14., 400.).lh(22.);
+        let style = if args.flag("mono") {
+            rune::TextStyle::new(13., 400.).mono().lh(21.)
+        } else {
+            rune::TextStyle::new(14., 400.).lh(22.)
+        };
         let built = rune::runtime_commit_generation();
         let mut registry = fields.borrow_mut();
         registry.retain(|key, field| {
@@ -849,7 +951,9 @@ fn text_field(fields: TextFields, released: Released) -> HostNode {
         field.on_change = args.press_later("onChange");
         field.on_blank = args.press_later("onSubmitBlank");
         field.on_escape = args.press_later("onEscape");
+        field.on_history = args.press_later("onHistory");
         let focus = args.flag("autoFocus");
+        let select = args.flag("selectAll");
         let initial = field
             .transient
             .then(|| args.string("initial").unwrap_or_default().to_owned());
@@ -861,9 +965,11 @@ fn text_field(fields: TextFields, released: Released) -> HostNode {
         let container = if focus || initial.is_some() {
             container.on_mount(move |window: &mut Window, tx: &mut rune::Tx| {
                 if let Some(initial) = &initial {
-                    window
-                        .text_fields
-                        .insert(mounting.clone(), rune::TextEdit::new(initial));
+                    let mut edit = rune::TextEdit::new(initial);
+                    if select {
+                        edit.set_selection(0, initial.len());
+                    }
+                    window.text_fields.insert(mounting.clone(), edit);
                 }
                 if focus {
                     tx.focus(mounting.clone(), false);
@@ -883,7 +989,7 @@ fn text_field(fields: TextFields, released: Released) -> HostNode {
                     .key(&id)
                     .w_full()
                     .color(text)
-                    .label(&placeholder)
+                    .label(&name)
                     .placeholder(placeholder.clone(), hint)
                     .on_edit(move |window: &mut Window| {
                         window.text_fields.entry(editing.clone()).or_default()
@@ -901,6 +1007,17 @@ fn text_field(fields: TextFields, released: Released) -> HostNode {
                         {
                             tx.scroll_into_view(down.clone());
                             tx.focus_when_shown(down.clone(), true);
+                            return true;
+                        }
+                        if matches!(key.key, rune::Key::Up | rune::Key::Down)
+                            && plain(key)
+                            && let Some(handler) = escapes
+                                .borrow()
+                                .get(&escaping)
+                                .and_then(|f| f.on_history.clone())
+                        {
+                            let step = if key.key == rune::Key::Up { -1. } else { 1. };
+                            handler.run(window, tx, vec![("step", Data::Number(step))]);
                             return true;
                         }
                         if key.key != rune::Key::Escape || tx.key_repeat() {
@@ -925,12 +1042,16 @@ fn text_field(fields: TextFields, released: Released) -> HostNode {
     .props(|p| {
         matches!(
             p,
-            "id" | "placeholder"
+            "id" | "name"
+                | "placeholder"
                 | "onSubmit"
                 | "onSubmitBlank"
+                | "onHistory"
+                | "mono"
                 | "onChange"
                 | "onEscape"
                 | "autoFocus"
+                | "selectAll"
                 | "maxLines"
                 | "transient"
                 | "initial"
@@ -1030,6 +1151,8 @@ impl View {
             .node(virtual_rows(animations.clone()))
             .node(fold())
             .node(scroll_origin())
+            .node(scroll_strip())
+            .node(reveal())
             .node(hover_intent())
             .node(menu_row())
             .node(anchored())
@@ -1072,8 +1195,8 @@ impl View {
         }
     }
 
-    pub(crate) fn shortcut(&self, event: &rune::KeyEvent) -> Option<(Press, usize)> {
-        if event.mods.shift || event.mods.alt {
+    pub(crate) fn shortcut(&self, event: &rune::KeyEvent) -> Option<ShortcutAction> {
+        if event.mods.alt {
             return None;
         }
         self.shortcuts
@@ -1081,10 +1204,9 @@ impl View {
             .iter()
             .rev()
             .filter(|s| s.region.is_mounted())
-            .find_map(|s| {
-                let index = s.keys.iter().position(|c| event.is_command(*c))?;
-                Some((s.press.clone(), index))
-            })
+            .flat_map(|s| &s.keys)
+            .find(|b| b.shift == event.mods.shift && event.is_command(b.letter))
+            .map(|b| b.action.clone())
     }
 
     pub(crate) fn released_fields(&self) -> Vec<(String, bool)> {

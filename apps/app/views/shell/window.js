@@ -34,8 +34,8 @@ module.exports = {
   get selection() {
     return selection;
   },
-  initialize(data, agents, bots, spaces, now) {
-    source = { data, agents, bots, spaces, now };
+  initialize(data, agents, bots, spaces, now, previews) {
+    source = { data, agents, bots, spaces, now, previews };
     snapshot = sidebarView.indexSidebar(data, agents, bots, spaces, now);
   },
   patch(patches) {
@@ -46,13 +46,17 @@ module.exports = {
       const index = order.indexOf(selection);
       selection = order[index + 1] ?? order[index - 1] ?? "Inbox";
     }
-    for (const [threadId, { openPanel, ...fields }] of Object.entries(patches)) {
+    let changed = false;
+    for (const [threadId, { openPanel, panelTitle, ...fields }] of Object.entries(patches)) {
       if (openPanel) panels.open(threadId, openPanel);
+      if (panelTitle) panels.title(threadId, panelTitle);
+      if (!Object.keys(fields).length) continue;
+      changed = true;
       if (fields.deleted) panels.remove(threadId);
-      if (fields.created && !applied.has(threadId) && selection.startsWith("new"))
-        selection = threadId;
+      if (fields.created && !applied.has(threadId)) selection = threadId;
       applied.set(threadId, { ...applied.get(threadId), ...fields });
     }
+    if (!changed) return;
     const known = new Set(source.data.rows.map((thread) => thread.threadId));
     const created = [...applied.values()].filter(
       (thread) => thread.created && !known.has(thread.threadId),
@@ -107,7 +111,15 @@ module.exports = {
         showSidebar = true;
       } else showSidebar = !showSidebar;
     }
-    const panel = panels.layout(current?.threadId, chrome, showSidebar);
+    const project = current && snapshot.projectById.get(current.projectId);
+    const panel = panels.layout(
+      current,
+      project,
+      chrome,
+      showSidebar,
+      source?.previews?.[project?.id],
+      snapshot.projects,
+    );
     const sidebar = panel.sidebar
       ? sidebarView.render(
           snapshot,
@@ -119,7 +131,6 @@ module.exports = {
           (patches) => module.exports.patch(patches),
         )
       : null;
-    const project = current && snapshot.projectById.get(current.projectId);
     const toggleLeft = chrome.titlebarInset ? chrome.titlebarInset + 8 : 14;
     const header = ui.row(
       {
@@ -130,7 +141,7 @@ module.exports = {
         align: "center",
         gap: 8,
         pl: panel.sidebar ? 20 : toggleLeft + 28,
-        pr: current && !panel.visible ? 40 : 12,
+        pr: current && !panel.visible ? panels.toggleInset : 12,
       },
       [
         current

@@ -18,6 +18,7 @@ const inner = 10;
 const control = { h: 32, radius: radius.lg, shadow: "button", px: 12, gap: 6, align: "center" };
 const track = { pad: 2, fill: "bg-weak", radius: control.radius, shadow: "track" };
 const tabSize = control.h - 2 * track.pad;
+const toolbarLayout = { size: 28, gap: 4, groupGap: 8 };
 const menuLayout = { pad: 4, rowPad: 6 };
 const sidebarLayout = {
   edge: 10,
@@ -116,13 +117,13 @@ function item(key, title, selected, onPress, children, options = {}) {
     : node;
 }
 
-function chord(key) {
-  return platform.mac ? "⌘" + key : "Ctrl " + key;
+function chord(key, shift = false) {
+  return platform.mac ? (shift ? "⇧⌘" : "⌘") + key : (shift ? "Ctrl Shift " : "Ctrl ") + key;
 }
 
 function titlebar(children) {
   return ui.row(
-    { key: "titlebar", w: "full", h: 48, shrink: false, align: "center", gap: 8 },
+    { key: "titlebar", w: "full", h: 48, shrink: false, align: "center", gap: toolbarLayout.gap },
     children,
   );
 }
@@ -253,16 +254,19 @@ function button({
   compact = false,
   selected = false,
   danger = false,
+  disabled = false,
   onPress,
 }) {
   const ghost = quiet || danger;
-  const ink = danger
-    ? "status-danger"
-    : primary
-      ? "text-on-inverse"
-      : quiet
-        ? "text-weak"
-        : "text-strong";
+  const ink = disabled
+    ? "text-weaker"
+    : danger
+      ? "status-danger"
+      : primary
+        ? "text-on-inverse"
+        : quiet
+          ? "text-weak"
+          : "text-strong";
   const size = compact ? 28 : control.h;
   return ui.row(
     {
@@ -270,14 +274,20 @@ function button({
       role: "button",
       label: title,
       selected,
-      ...action(onPress),
+      ...action(disabled ? undefined : onPress),
       center: true,
       ...control,
       ...(symbol ? { w: size, px: 0 } : { px: compact ? 10 : control.px }),
       shadow: ghost ? undefined : primary ? "primary" : control.shadow,
       h: size,
       fill: ghost ? undefined : primary ? "surface-inverse" : "surface-hover",
-      hover: ghost ? "surface-hover" : primary ? "surface-inverse-hover" : "surface-2",
+      hover: disabled
+        ? undefined
+        : ghost
+          ? "surface-hover"
+          : primary
+            ? "surface-inverse-hover"
+            : "surface-2",
       press: primary ? "surface-inverse-hover" : "surface-press",
     },
     [
@@ -288,7 +298,15 @@ function button({
   );
 }
 
-function iconButton({ key, title, symbol, onPress, color = "icon-base", size = 28, pressed }) {
+function iconButton({
+  key,
+  title,
+  symbol,
+  onPress,
+  color = "icon-base",
+  size = toolbarLayout.size,
+  pressed,
+}) {
   return ui.row(
     {
       key,
@@ -305,6 +323,119 @@ function iconButton({ key, title, symbol, onPress, color = "icon-base", size = 2
       press: "surface-press",
     },
     [icon(symbol, pressed ? "icon-strong" : color, size < 28 ? 14 : 16)],
+  );
+}
+
+function toolbarActions(children) {
+  return ui.row({ align: "center", shrink: false, gap: toolbarLayout.gap }, children);
+}
+
+function toolbar(children, key = "surface-toolbar") {
+  return ui.row(
+    { key, w: "full", h: 44, px: 10, align: "center", gap: toolbarLayout.groupGap, shrink: false },
+    children,
+  );
+}
+
+function searchField(field, clear) {
+  return ui.row(
+    {
+      ...control,
+      key: field.id + "-search",
+      fill: "bg-base",
+      shadow: "track",
+      grow: 1,
+      minW: 0,
+      px: 9,
+    },
+    [
+      icon("find", "icon-weak", 14),
+      ui.col({ grow: 1, minW: 0 }, [ui.textField({ transient: true, ...field })]),
+      clear
+        ? iconButton({
+            key: field.id + "-clear",
+            title: "Clear search",
+            symbol: "close",
+            size: 20,
+            onPress: clear,
+          })
+        : null,
+    ],
+  );
+}
+
+function findButton(key, title, find, setFind) {
+  function show() {
+    setFind(
+      find
+        ? { ...find, revision: find.revision + 1 }
+        : { query: "", index: 0, matches: [], revision: 0 },
+    );
+  }
+  return ui.shortcuts({ keys: ["mod+f"], onPress: show }, [
+    iconButton({
+      key,
+      title,
+      symbol: "find",
+      pressed: !!find,
+      onPress: find ? () => setFind(null) : show,
+    }),
+  ]);
+}
+
+function findBar(key, find, lines, dismiss) {
+  const count = find.matches.length;
+  function step(delta) {
+    if (count) find.index = (find.index + count + delta) % count;
+  }
+  return toolbar(
+    [
+      searchField({
+        id: "find-" + key + "-" + find.revision,
+        placeholder: "Find",
+        autoFocus: true,
+        initial: find.query,
+        onChange: ({ text }) => {
+          const needle = text.toLowerCase();
+          find.query = text;
+          find.matches = [];
+          find.index = 0;
+          if (needle)
+            lines.forEach((line, index) => {
+              if (line.toLowerCase().includes(needle)) find.matches.push(index + 1);
+            });
+        },
+        onSubmit: () => {
+          step(1);
+          find.revision++;
+        },
+        onEscape: dismiss,
+      }),
+      find.query
+        ? label((count ? find.index + 1 : 0) + " / " + count, "meta", { key: "match-count" })
+        : null,
+      toolbarActions([
+        iconButton({
+          key: "find-previous",
+          title: "Previous match",
+          symbol: "left",
+          onPress: count ? () => step(-1) : undefined,
+        }),
+        iconButton({
+          key: "find-next",
+          title: "Next match",
+          symbol: "right",
+          onPress: count ? () => step(1) : undefined,
+        }),
+        iconButton({
+          key: "find-dismiss",
+          title: "Close search",
+          symbol: "close",
+          onPress: dismiss,
+        }),
+      ]),
+    ],
+    "find-bar",
   );
 }
 
@@ -613,10 +744,19 @@ module.exports = {
   virtualRows,
   fold: ui.fold,
   scrollOrigin: ui.scrollOrigin,
+  scrollStrip: ui.scrollStrip,
+  reveal: ui.reveal,
   hoverIntent: ui.hoverIntent,
   row: ui.row,
   rich: ui.rich,
+  image: ui.image,
   textField: ui.textField,
+  toolbar,
+  toolbarLayout,
+  toolbarActions,
+  searchField,
+  findButton,
+  findBar,
   menu,
   menuLayout,
   menuItem,

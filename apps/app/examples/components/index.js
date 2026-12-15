@@ -61,7 +61,7 @@ const pages = [
     "Patterns",
     "Right panel",
     "panel",
-    "surface picker diff review resize tabs",
+    "surface picker diff review resize tabs files tree code markdown image terminal browser pull request checks linked issues",
     null,
     "apps/app/views/shell/panel.js",
     "thread-003",
@@ -219,7 +219,7 @@ function pattern(view, chrome) {
   const hint = {
     Sidebar: "Hover a thread to preview it. Use the group menu to manage its threads.",
     Composer: "Open the model picker to edit presets, effort and mode.",
-    "Right panel": "Open Diff, select a line to comment or drag the divider to resize.",
+    "Right panel": "Open a surface, scroll the tab strip or drag the divider to resize.",
     Threads: "Open thread options or expand a group of completed tools.",
     Requests: "Answer the request. Relaunch the catalog to reset the fixtures.",
   }[current.title];
@@ -241,8 +241,8 @@ function pattern(view, chrome) {
 
 module.exports = {
   ...app,
-  initialize(snapshot, providers, bots, spaces, now) {
-    app.initialize(snapshot, providers, bots, spaces, now);
+  initialize(snapshot, providers, bots, spaces, now, previews) {
+    app.initialize(snapshot, providers, bots, spaces, now, previews);
     data = { ...snapshot, providers, bots: bots.bots, spaces: spaces.spaces };
   },
   render(view, chrome) {

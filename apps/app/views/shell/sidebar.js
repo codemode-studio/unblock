@@ -28,6 +28,7 @@ const {
   textField,
   radius,
   sidebarLayout,
+  toolbarLayout,
   titlebar: titlebarRow,
 } = require("./view");
 const { snoozeTimes } = require("./time");
@@ -460,7 +461,15 @@ function footer({ spaces, current, updateReady }) {
       : null,
   ]);
   return row(
-    { key: "footer", w: "full", h: 30, shrink: false, align: "center", gap: 4, mt: footerGap },
+    {
+      key: "footer",
+      w: "full",
+      h: 30,
+      shrink: false,
+      align: "center",
+      gap: toolbarLayout.gap,
+      mt: footerGap,
+    },
     [
       switcher,
       iconButton({ key: "usage", title: "Usage", symbol: "usage", size: 30 }),

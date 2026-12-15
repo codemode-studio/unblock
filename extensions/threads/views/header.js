@@ -53,36 +53,64 @@ function chevron(direction = "right") {
   ]);
 }
 
-function pullRequest(pr) {
-  return row(
-    {
-      key: "pull-request",
-      w: "full",
-      py: 8,
-      px: menuLayout.rowPad,
-      gap: 10,
-      radius: radius.md,
-      fill: "surface-hover",
-    },
-    [
-      icon("pull-request", "status-success", 15),
-      col({ grow: 1, minW: 0, gap: 6 }, [
-        label(pr.title, "control", { color: "text-strong", wrap: true }),
-        row({ w: "full", gap: 6, align: "center" }, [
-          label("#" + pr.number, "reference"),
-          pr.checks === "passed"
-            ? icon("passed", "status-success", 13)
-            : icon("working", "text-interactive", 13),
-          box({ grow: 1 }),
-          button({ key: "merge", title: "Merge", compact: true }),
-        ]),
-      ]),
+function pullRequest(pr, threadId) {
+  const passed = pr.checks === "passed";
+  const failed = pr.checks === "failed";
+  const merged = pr.state === "merged";
+  return menuItem({
+    key: "pull-request",
+    leading: icon(
+      merged ? "merge" : "pull-request",
+      merged ? "text-interactive" : "status-success",
+      15,
+    ),
+    title: pr.title,
+    detail:
+      "#" +
+      pr.number +
+      "  ·  " +
+      (merged
+        ? "Merged"
+        : passed
+          ? "Checks passed"
+          : failed
+            ? "Checks failed"
+            : "Checks in progress"),
+    trailing: [
+      merged
+        ? null
+        : passed
+          ? icon("passed", "status-success", 14)
+          : failed
+            ? icon("failed", "status-danger", 14)
+            : icon("working", "text-interactive", 14),
     ],
+    onPress: act(() => patch(threadId, { openPanel: "pull-request" })),
+  });
+}
+
+function projectScripts(threadId, scripts) {
+  return menu(
+    { key: "details-script-menu", width: 214, label: "Project scripts" },
+    scripts.map((script) =>
+      menuItem({
+        key: "script-" + script.id,
+        symbol: script.icon === "lint" ? "check" : script.icon,
+        title: script.name,
+        detail: script.command,
+        onPress: act(() =>
+          patch(threadId, {
+            openPanel: { kind: "terminal", title: script.name, command: script.command },
+          }),
+        ),
+      }),
+    ),
   );
 }
 
 function detailsMenu(machine, repo, threadId) {
   const changes = repo && (repo.additions || repo.deletions);
+  const option = menuItems(sub, (key) => (sub = key));
   return menu({ key: "thread-details-menu", width: 300, label: "Thread details" }, [
     menuItem({
       key: "details-machine",
@@ -96,14 +124,14 @@ function detailsMenu(machine, repo, threadId) {
       symbol: "folder",
       title: "Open folder",
       height: 34,
-      trailing: [chevron("down")],
+      onPress: act(() => patch(threadId, { openPanel: "files" })),
     }),
-    menuItem({
+    option({
       key: "details-script",
       symbol: "terminal",
       title: "Run project script",
       height: 34,
-      trailing: [chevron("down")],
+      submenu: "script",
     }),
     repo ? menuDivider() : null,
     repo
@@ -115,7 +143,7 @@ function detailsMenu(machine, repo, threadId) {
           trailing: [chevron("down")],
         })
       : null,
-    repo?.pullRequest ? pullRequest(repo.pullRequest) : null,
+    repo?.pullRequest ? pullRequest(repo.pullRequest, threadId) : null,
     repo
       ? menuItem({
           key: "details-commit",
@@ -465,7 +493,7 @@ module.exports = function header(
   view,
   { thread, project, projects, compact },
   machine,
-  { now, machines },
+  { now, machines, scripts },
 ) {
   if (renaming !== thread.threadId) renaming = null;
   const context = usage(thread.threadId);
@@ -539,6 +567,21 @@ module.exports = function header(
             "thread-details",
             "end",
             detailsMenu(machine, git(thread.threadId), thread.threadId),
+          )
+        : null,
+      open === "details" && sub === "script"
+        ? anchored(
+            {
+              key: "project-scripts",
+              anchor: "details-script",
+              onClose: () => {
+                sub = null;
+              },
+              side: "right",
+              align: "start",
+              gap: 4,
+            },
+            [projectScripts(thread.threadId, scripts)],
           )
         : null,
     ],
