@@ -173,6 +173,14 @@ impl Window {
 fn thread_sources(entry: &'static str) -> Sources {
     Sources::single(entry)
         .with(
+            "files.js",
+            include_str!("../../../extensions/projects/views/files.js"),
+        )
+        .with(
+            "code.js",
+            include_str!("../../../extensions/projects/views/code.js"),
+        )
+        .with(
             "diff.js",
             include_str!("../../../extensions/git/views/diff.js"),
         )
@@ -261,14 +269,6 @@ impl Window {
                 .with(
                     "terminal.js",
                     include_str!("../../../extensions/terminal/views/terminal.js"),
-                )
-                .with(
-                    "files.js",
-                    include_str!("../../../extensions/projects/views/files.js"),
-                )
-                .with(
-                    "code.js",
-                    include_str!("../../../extensions/projects/views/code.js"),
                 )
                 .with(
                     "preview.js",
@@ -397,6 +397,10 @@ pub fn live(path: std::path::PathBuf) -> Window {
         "threads",
         thread_sources(include_str!("../../../extensions/threads/views/live.js"))
             .with(
+                "checkout.js",
+                include_str!("../../../extensions/projects/views/checkout.js"),
+            )
+            .with(
                 "attachments.js",
                 include_str!("../../../extensions/threads/views/attachments.js"),
             )
@@ -499,9 +503,7 @@ fn view(state: &Window, cx: &mut Cx<Window>) -> El {
     state.shell.script.set_reduced_motion(reduced);
     state.rows.script.set_reduced_motion(reduced);
     state.rows.begin_frame();
-    if state.kernel.is_none() {
-        state.patch_sidebar();
-    }
+    state.patch_sidebar();
     state.shell.motion.set_viewport(height, reduced);
     state.rows.motion.set_viewport(height, reduced);
     let window = memo(
@@ -3566,12 +3568,174 @@ mod tests {
         rt.frame(0.5);
     }
 
+    fn open_surface(rt: &mut Runtime<Window>, key: &str) {
+        rt.click("right-panel");
+        rt.frame(0.45);
+        assert!(rt.find("surface-terminal").is_none());
+        assert!(rt.find("surface-globe").is_none());
+        rt.click(key);
+        rt.frame(0.4);
+    }
+
+    #[test]
+    fn live_files_list_and_search_the_worktree_and_open_only_the_current_result() {
+        let (mut rt, rx) = live_header();
+        sidebar_change(
+            &mut rt,
+            json!({"kind":"row.updated","row":{"threadId":"t","projectId":"p","worktreePath":"/worktree","title":"Live","section":"active","orderKey":"a","updatedAt":"2026-12-15T10:10:00Z"}}),
+        );
+        open_surface(&mut rt, "surface-folder");
+        let list = rx.try_recv().unwrap();
+        assert_eq!(
+            list["params"],
+            json!({"id":"projects.listEntries","input":{"cwd":"/worktree"}})
+        );
+        reply(
+            &mut rt,
+            &list,
+            json!({"entries":[{"path":"src","kind":"directory"},{"path":"ignored","kind":"file","ignored":true}],"truncated":false}),
+        );
+        assert!(rt.find("entry-ignored").is_none());
+        rt.click("entry-src");
+        rt.frame(0.2);
+        let sub = rx.try_recv().unwrap();
+        assert_eq!(sub["params"]["input"]["directoryPath"], "src");
+        reply(
+            &mut rt,
+            &sub,
+            json!({"entries":[{"path":"src/other.ts","kind":"file"}],"truncated":false}),
+        );
+        assert!(rt.find("entry-src/other.ts").is_some());
+        rt.click("files-query-t-0");
+        rt.paste("up");
+        rt.frame(0.25);
+        let old = rx.try_recv().unwrap();
+        rt.paste("load");
+        rt.frame(0.25);
+        let search = rx.try_recv().unwrap();
+        assert_eq!(
+            search["params"],
+            json!({"id":"projects.searchEntries","input":{"cwd":"/worktree","query":"upload"}})
+        );
+        reply(
+            &mut rt,
+            &search,
+            json!({"entries":[{"path":"uploads.ts","kind":"file"}],"truncated":false}),
+        );
+        reply(
+            &mut rt,
+            &old,
+            json!({"entries":[{"path":"unexpected","kind":"file"}],"truncated":false}),
+        );
+        assert!(rt.find("entry-unexpected").is_none());
+        rt.click("entry-uploads.ts");
+        rt.frame(0.3);
+        let read = rx.try_recv().unwrap();
+        assert_eq!(
+            read["params"],
+            json!({"id":"projects.readFile","input":{"cwd":"/worktree","relativePath":"uploads.ts"}})
+        );
+        reply(
+            &mut rt,
+            &read,
+            json!({"relativePath":"uploads.ts","byteLength":10,"binary":false,"truncated":false,"contents":"first line"}),
+        );
+        assert!(shows(&rt, "first line"));
+        assert!(rt.find("code-find").is_some());
+        rt.click("code-reveal");
+        for _ in 0..6 {
+            rt.frame(1. / 60.);
+            if rt.find("files-view").is_some() {
+                assert!(
+                    !rt.elements()
+                        .iter()
+                        .any(|e| e.text.as_deref() == Some("first line")),
+                    "outgoing source paints over Files"
+                );
+            }
+        }
+        let relist = rx.try_recv().unwrap();
+        assert_eq!(relist["params"], list["params"]);
+        reply(
+            &mut rt,
+            &relist,
+            json!({"entries":[{"path":"uploads.ts","kind":"file","ignored":true}],"truncated":false}),
+        );
+        assert!(
+            rt.find("entry-uploads.ts").is_some(),
+            "Reveal lost the ignored file while its folder was loading"
+        );
+        rt.click("entry-uploads.ts");
+        rt.frame(0.2);
+        let pending = rx.try_recv().unwrap();
+        offline(&mut rt);
+        reply(
+            &mut rt,
+            &pending,
+            json!({"relativePath":"uploads.ts","contents":"Stale contents","binary":false}),
+        );
+        assert!(!shows(&rt, "first line") && !shows(&rt, "Stale contents"));
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn live_files_follow_only_in_checkout_links_and_reveal_the_requested_line() {
+        let (mut rt, rx) = live_runtime();
+        let stream = connect(&mut rt, &rx);
+        deliver(
+            &mut rt,
+            &stream,
+            json!({"kind":"snapshot","projection":{"runs":[],"visibleTurnItems":[
+                {"item":{"id":"b","type":"assistant_message","text":"[uploads.ts](/repo/uploads.ts:9) updated.\n\n[README](README.md:2)\n\n[external](https://example.org)\n\n[other](/repo-alt/data)\n\n[above](../a)\n\n[escaped](/repo/../a)","runId":"r"}}
+            ]}}),
+        );
+        rt.frame(0.4);
+        let click_link = |rt: &mut Runtime<Window>, key: &str| {
+            let [x, y, _, _] = rect(rt, key);
+            rt.pointer_move(x + 10., y + 10.);
+            rt.pointer_down(x + 10., y + 10.);
+            rt.pointer_up(x + 10., y + 10.);
+            rt.frame(0.4);
+        };
+        for key in ["b-2", "b-3", "b-4", "b-5"] {
+            click_link(&mut rt, key);
+        }
+        assert!(rx.try_recv().is_err() && rt.find("panel").is_none());
+        click_link(&mut rt, "b-0");
+        let read = rx
+            .try_recv()
+            .expect("absolute checkout link opens the reader");
+        assert_eq!(
+            read["params"],
+            json!({"id":"projects.readFile","input":{"cwd":"/repo","relativePath":"uploads.ts"}})
+        );
+        reply(
+            &mut rt,
+            &read,
+            json!({"relativePath":"uploads.ts","byteLength":50,"binary":false,"truncated":false,"contents":"one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine\nten"}),
+        );
+        assert!(rt.find("panel-tab-code-uploads.ts").is_some());
+        rt.frame(0.5);
+        assert_ne!(
+            element(&rt, "line-source-t-uploads.ts-new-9").fill,
+            element(&rt, "line-source-t-uploads.ts-new-8").fill
+        );
+        click_link(&mut rt, "b-1");
+        let relative = rx.try_recv().unwrap();
+        assert_eq!(relative["params"]["input"]["relativePath"], "README.md");
+        assert!(!shows(&rt, "nine"));
+        receive(
+            &mut rt,
+            Data::from_json(&json!({"id":relative["id"],"error":{"message":"File unavailable"}})),
+        );
+        assert!(shows(&rt, "File unavailable"));
+    }
+
     #[test]
     fn live_diff_reads_the_selected_checkout_on_demand_and_keeps_only_supported_actions() {
         let (mut rt, rx) = live_header();
         assert!(rx.try_recv().is_err());
-        rt.click("right-panel");
-        rt.frame(0.5);
+        open_surface(&mut rt, "surface-diff");
         let read = rx.try_recv().unwrap();
         assert_eq!(read["method"], "command.invoke");
         assert_eq!(
@@ -3580,7 +3744,7 @@ mod tests {
         );
         assert!(rt.find("diff-loading").is_some());
         assert!(rt.find("panel-tab-diff").is_some());
-        assert!(rt.find("panel-new").is_none());
+        assert!(rt.find("panel-new").is_some());
         let patch = json!({"cwd":"/repo","sources":[
             {"id":"working-tree","kind":"working-tree","title":"Uncommitted","diff":"diff --git a/uploads.ts b/uploads.ts\n--- a/uploads.ts\n+++ b/uploads.ts\n@@ -10 +10 @@\n-  return 1000;\n+  return 2000;\n","truncated":false},
             {"id":"branch-range","kind":"branch-range","title":"Changes vs main","diff":"","truncated":false}
@@ -3605,8 +3769,8 @@ mod tests {
             "refresh clipped in {width}px panel"
         );
         assert!(!element(&rt, "diff-line-0-new-10").focusable);
-        assert!(rt.find("open-file-0").is_none());
-        assert!(rt.find("open-line-0-new-10").is_none());
+        assert!(rt.find("open-file-0").is_some());
+        assert!(rt.find("open-line-0-new-10").is_some());
         rt.click("diff-refresh");
         rt.frame(0.016);
         let retained = rt.find("diff-line-0-new-10").is_some() && rt.find("diff-loading").is_none();
@@ -3656,8 +3820,7 @@ mod tests {
         let row = json!({"threadId":"other","projectId":"p","worktreePath":"/worktree","title":"Other","section":"active","orderKey":"b","updatedAt":"2026-12-15T10:10:00Z"});
         sidebar_change(&mut rt, json!({"kind":"row.updated","row":row}));
         let open = |rt: &mut Runtime<Window>| {
-            rt.click("right-panel");
-            rt.frame(0.45);
+            open_surface(rt, "surface-diff");
             rx.try_recv().unwrap()
         };
         let first = open(&mut rt);

@@ -252,18 +252,24 @@ function toolCard(items) {
   );
 }
 
-function spans(content) {
-  const out = [];
-  content.split("`").forEach((part, i) => {
-    if (i % 2) return out.push({ text: part, mono: true, size: 13 });
-    part.split("**").forEach((piece, k) => {
-      if (piece) out.push(k % 2 ? { text: piece, weight: 600 } : piece);
-    });
-  });
-  return out;
+function fileTarget(destination, cwd) {
+  const location = destination.match(/(?::|#L)([1-9]\d*)$/);
+  let path = location ? destination.slice(0, location.index) : destination;
+  const prefix = cwd.endsWith("/") ? cwd : cwd + "/";
+  if (path.startsWith(prefix)) path = path.slice(prefix.length);
+  if (path.startsWith("./")) path = path.slice(2);
+  if (
+    path.length > 4096 ||
+    (location && !Number.isSafeInteger(Number(location[1]))) ||
+    path.startsWith("~") ||
+    /[\\:?#]|\p{Cc}/u.test(path) ||
+    path.split("/").some((part) => !part || part === "." || part === "..")
+  )
+    return null;
+  return { kind: "code", path, line: location ? Number(location[1]) : null };
 }
 
-function text(key, content, props = {}) {
+function text(key, content, links) {
   const style = {
     key,
     w: "full",
@@ -271,10 +277,36 @@ function text(key, content, props = {}) {
     lineHeight: 22,
     color: "text-strong",
     wrap: true,
-    ...props,
   };
-  if (!content.includes("`") && !content.includes("**")) return label(content, "body", style);
-  return rich(spans(content), style);
+  if (!content.includes("`") && !content.includes("**") && !(links?.cwd && content.includes("](")))
+    return label(content, "body", style);
+  const targets = new Map();
+  const out = [];
+  const append = (part) =>
+    part.split("**").forEach((piece, k) => {
+      if (piece) out.push(k % 2 ? { text: piece, weight: 600 } : piece);
+    });
+  content.split("`").forEach((part, i) => {
+    if (i % 2) return out.push({ text: part, mono: true, size: 13 });
+    let start = 0;
+    if (links?.cwd)
+      for (const match of part.matchAll(/\[([^\]\n]+)\]\(([^()\n]+)\)/g)) {
+        const target = fileTarget(match[2], links.cwd);
+        if (!target) continue;
+        append(part.slice(start, match.index));
+        const href = "file-" + targets.size;
+        targets.set(href, target);
+        out.push({ text: match[1], href, underline: true, color: "text-interactive" });
+        start = match.index + match[0].length;
+      }
+    append(part.slice(start));
+  });
+  if (targets.size)
+    style.onLink = ({ href }) => {
+      const openPanel = targets.get(href);
+      if (openPanel) patch(links.threadId, { openPanel });
+    };
+  return rich(out, style);
 }
 
 function commandKey(item) {
@@ -324,11 +356,11 @@ function workBlocks(items) {
   return blocks;
 }
 
-function drawBlock(block) {
+function drawBlock(block, links) {
   if (block.tools) return toolCard(block.tools);
   return col(
     { key: "message-" + block.message.id, w: "full", gap: itemGap },
-    paragraphs(block.message.text).map((part, i) => text(block.message.id + "-" + i, part)),
+    paragraphs(block.message.text).map((part, i) => text(block.message.id + "-" + i, part, links)),
   );
 }
 
@@ -403,7 +435,7 @@ function centered(child, props = {}) {
   ]);
 }
 
-function drawRow(entry, first, last, threadId) {
+function drawRow(entry, first, last, threadId, links) {
   const frame = { w: "full", pt: first ? 32 : 0, pb: last ? 16 : itemGap };
   if (entry.working)
     return fold(frame, [
@@ -441,7 +473,7 @@ function drawRow(entry, first, last, threadId) {
         ]),
       ),
     ]);
-  if (entry.paragraph) return fold(frame, [centered(text(entry.key, entry.paragraph))]);
+  if (entry.paragraph) return fold(frame, [centered(text(entry.key, entry.paragraph, links))]);
   if (entry.notice) return fold(frame, [centered(toolCard(entry.tools))]);
   const open = opened.has(entry.key);
   const count = entry.tools?.length;
@@ -490,7 +522,9 @@ function drawRow(entry, first, last, threadId) {
             centered(
               col(
                 { w: "full", gap: itemGap, pt: 12 },
-                entry.tools ? [toolCard(entry.tools)] : workBlocks(entry.fold).map(drawBlock),
+                entry.tools
+                  ? [toolCard(entry.tools)]
+                  : workBlocks(entry.fold).map((b) => drawBlock(b, links)),
               ),
             ),
           ]
@@ -1032,7 +1066,7 @@ module.exports = {
     transcripts = { [threadId]: { visibleTurnItems, working, runs, submitted } };
     stateOf(threadId).version++;
   },
-  render(view, { thread }, providers, actions) {
+  render(view, { thread, cwd }, providers, actions) {
     const threadId = thread.threadId;
     const { rows, live, request } = derive(threadId);
     const list = "transcript-" + threadId;
@@ -1053,11 +1087,14 @@ module.exports = {
         scrollY: false,
         count: rows.length,
         estimatedRowHeight: 60,
-        version: [threadId, state.version],
+        version: [threadId, state.version, cwd ?? ""],
         rowVersions: state.folded.versions,
         rowKey: (index) => "row-" + rows[index].key,
         renderRow(index) {
-          return drawRow(rows[index], index === 0, index === rows.length - 1, threadId);
+          return drawRow(rows[index], index === 0, index === rows.length - 1, threadId, {
+            threadId,
+            cwd,
+          });
         },
       },
     );

@@ -23,6 +23,10 @@ function update(entries, key, id, item) {
 
 module.exports = {
   select,
+  patch(patches) {
+    const target = patches[selection]?.openPanel;
+    if (target && connected && snapshot.threads.has(selection)) panels.open(selection, target);
+  },
   rejected(reason) {
     connected = false;
     status = "Disconnected";
@@ -150,7 +154,8 @@ module.exports = {
               input: {
                 thread: thread ?? null,
                 connected,
-                panelOpen: panel.visible,
+                panel: panel.active,
+                cwd: thread?.worktreePath ?? project?.workspaceRoot,
                 draft,
                 source: draft ? last : null,
               },

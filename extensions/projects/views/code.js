@@ -165,10 +165,15 @@ function content(input, doc, file, line) {
   if (file.binary) {
     const size = Math.min(64, input.width - 64, input.height - 132);
     return col({ key: "binary-preview", w: "full", grow: 1, minH: 0, center: true, gap: 16 }, [
-      ui.image(
-        { src: input.project.workspaceRoot + "/" + file.relativePath, size: Math.max(size, 32) },
-        [label("No preview for this file", "body")],
-      ),
+      input.workspace.live
+        ? label("Binary file", "body")
+        : ui.image(
+            {
+              src: input.project.workspaceRoot + "/" + file.relativePath,
+              size: Math.max(size, 32),
+            },
+            [label("No preview for this file", "body")],
+          ),
       label(file.byteLength + " bytes", "meta"),
     ]);
   }
@@ -181,16 +186,17 @@ module.exports = (input) => {
   const { path } = tab;
   const file = workspace.readFile(path);
   const key = "source-" + threadId + "-" + path + "-" + (tab.side ?? "new");
-  if (!documents.has(key)) {
+  const cache = workspace.documents ?? documents;
+  if (!cache.has(key)) {
     const body = tab.side === "old" ? workspace.fileContents(path)?.oldContents : file?.contents;
     const lines = (body ?? "").replace(/\r?\n$/, "").split(/\r?\n/);
-    documents.set(key, { key, lines, body, markdown: /\.md$/i.test(path) });
+    cache.set(key, { key, lines, body, markdown: /\.md$/i.test(path) });
   }
-  const doc = documents.get(key);
+  const doc = cache.get(key);
   if (doc.serial !== tab.serial) {
     doc.serial = tab.serial;
     if (tab.line) {
-      doc.line = tab.line;
+      doc.line = tab.line <= doc.lines.length ? tab.line : null;
       doc.source = true;
       doc.find = null;
     }

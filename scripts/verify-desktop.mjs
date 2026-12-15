@@ -412,12 +412,18 @@ await verify(async (socket) => {
         "The desktop offered only supported controls and the kernel saved model, effort and access",
       );
 
+      const openDiff = async (label) => {
+        await tap("right-panel");
+        await wait({ key: "surface-diff" });
+        await capture(label);
+        await tap("surface-diff");
+      };
       const folder = projection.thread.worktreePath;
       const relativePath = "sync.ts";
       const before = "export const offline = false;";
       const after = "export const offline = true;";
       await run("projects.writeFile", { cwd: folder, relativePath, contents: before + "\n" });
-      await tap("right-panel");
+      await openDiff("worktree-panel");
       await wait({ key: "diff-line-0-new-1", text: before });
       const patch = await capture("diff");
       once(patch, relativePath);
@@ -428,9 +434,23 @@ await verify(async (socket) => {
       const refreshed = await capture("diff-refreshed");
       once(refreshed, after);
       assert.ok(!refreshed.some((e) => e.text === before));
+      await tap("open-line-0-new-1");
+      const firstLine = {
+        key: `line-source-${created.threadId}-${relativePath}-new-1`,
+        text: after,
+      };
+      await wait(firstLine);
+      const source = await capture("source");
+      once(source, after);
+      await tap("code-reveal");
+      await wait({ key: "entry-" + relativePath });
+      await tap("entry-" + relativePath);
+      await wait(firstLine);
+      passed("The changed line and the file browser both opened the edited worktree file");
+
       await tap(threadId);
       await wait({ key: "composer-" + threadId, text: resumed });
-      await tap("right-panel");
+      await openDiff("project-panel");
       await wait({ key: "diff-empty" });
       const clean = await capture("diff-empty");
       assert.ok(!clean.some((e) => e.text === after || e.key === "diff-file-0"));

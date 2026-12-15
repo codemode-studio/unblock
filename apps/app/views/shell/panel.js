@@ -16,6 +16,7 @@ const surfaces = [
   { title: "Device", symbol: "phone", key: "M" },
   { title: "Side chat", symbol: "comment", key: "S" },
 ];
+const liveSurfaces = surfaces.filter(({ kind }) => kind === "files" || kind === "diff");
 const choices = surfaces.filter((entry) => entry.kind);
 const kinds = new Map(choices.map((entry) => [entry.kind, entry]));
 kinds.set("picker", { title: "New tab", symbol: "grid" });
@@ -69,12 +70,11 @@ function activate(panel, target) {
   select(panel, tab);
 }
 
-function toggle(panel, live) {
+function toggle(panel) {
   if (panel.visible) {
     panel.visible = false;
     panel.full = false;
-  } else if (live) activate(panel, "diff");
-  else if (panel.active) select(panel, panel.active);
+  } else if (panel.active) select(panel, panel.active);
   else activate(panel, "picker");
 }
 
@@ -85,14 +85,16 @@ function close(panel, tab) {
   if (!panel.active) toggle(panel);
 }
 
-function picker(panel, threadId, height, preview) {
+function picker(panel, threadId, height, preview, live) {
+  const available = live ? liveSurfaces : surfaces;
+  const shortcuts = live ? liveSurfaces : choices;
   function choose(kind) {
     panel.tabs = panel.tabs.filter((tab) => tab.kind !== "picker");
     activate(panel, kind === "browser" && preview ? { kind, url: preview } : kind);
   }
   const list = col(
     { w: "full", maxW: 320, gap: 2 },
-    surfaces.map(({ kind, title, symbol, key }) => {
+    available.map(({ kind, title, symbol, key }) => {
       const color = kind ? "text-strong" : "text-weaker";
       return row(
         {
@@ -116,7 +118,7 @@ function picker(panel, threadId, height, preview) {
         [
           icon(symbol, kind ? "icon-base" : "icon-weaker", 16),
           label(title, "body", { color, grow: 1 }),
-          kind === "diff" || kind === "pull-request"
+          !live && (kind === "diff" || kind === "pull-request")
             ? ui.slot({
                 name: "git.summary",
                 id: "summary-" + kind + "-" + threadId,
@@ -133,9 +135,9 @@ function picker(panel, threadId, height, preview) {
   );
   return ui.shortcuts(
     {
-      keys: choices.map((entry) => entry.key.toLowerCase()),
-      focus: "surface-globe",
-      onPress: ({ index }) => choose(choices[index].kind),
+      keys: shortcuts.map((entry) => entry.key.toLowerCase()),
+      focus: "surface-" + shortcuts[0].symbol,
+      onPress: ({ index }) => choose(shortcuts[index].kind),
     },
     [
       col(
@@ -211,8 +213,8 @@ function tabButton(panel, tab, maxW) {
   );
 }
 
-function tabs(panel, width, live) {
-  const available = width - 2 * ui.track.pad - (live ? 0 : ui.tabSize + 2);
+function tabs(panel, width) {
+  const available = width - 2 * ui.track.pad - ui.tabSize - 2;
   const maxW = Math.max(80, Math.min(220, available - 24));
   return row({ ...ui.track, key: "panel-tabs", align: "center", gap: 2, h: ui.control.h }, [
     ui.scrollStrip({ active: "tab-" + panel.active.id, revision: panel.active.title }, [
@@ -221,14 +223,12 @@ function tabs(panel, width, live) {
         panel.tabs.map((tab) => tabButton(panel, tab, maxW)),
       ),
     ]),
-    live
-      ? null
-      : iconButton({
-          key: "panel-new",
-          title: "Open a surface",
-          symbol: "plus",
-          onPress: () => activate(panel, "picker"),
-        }),
+    iconButton({
+      key: "panel-new",
+      title: "Open a surface",
+      symbol: "plus",
+      onPress: () => activate(panel, "picker"),
+    }),
   ]);
 }
 
@@ -300,7 +300,7 @@ function layout(thread, project, chrome, showSidebar, { preview, projects, conne
               pr: toggleInset,
             },
             [
-              tabs(panel, panelWidth - inset - actionsWidth, live),
+              tabs(panel, panelWidth - inset - actionsWidth),
               box({ grow: 1, minW: ui.toolbarLayout.groupGap }),
               iconButton({
                 key: "panel-expand",
@@ -313,32 +313,34 @@ function layout(thread, project, chrome, showSidebar, { preview, projects, conne
             ],
           ),
           box({ w: "full", h: 1, shrink: false, fill: "border-weak" }),
-          panel.active.kind === "picker"
-            ? picker(panel, threadId, chrome.height, preview)
-            : ui.slot({
-                name: "panel.right",
-                id: "surface-" + threadId + "-" + panel.active.id,
-                input: {
-                  threadId,
-                  connected,
-                  project,
-                  ...(panel.active.kind === "linked"
-                    ? {
-                        projects,
-                        selection: {
-                          modelSelection: thread.modelSelection,
-                          runtimeMode: thread.runtimeMode,
-                        },
-                      }
-                    : {}),
-                  cwd: thread.worktreePath ?? project?.workspaceRoot,
-                  branch: thread.branch,
-                  tab: panel.active,
-                  expanded: full,
-                  width: panelWidth,
-                  height: chrome.height - 65,
-                },
-              }),
+          ui.motion({ key: "panel-body", w: "full", grow: 1, minH: 0 }, [
+            panel.active.kind === "picker"
+              ? picker(panel, threadId, chrome.height, preview, live)
+              : ui.slot({
+                  name: "panel.right",
+                  id: "surface-" + threadId + "-" + panel.active.id,
+                  input: {
+                    threadId,
+                    connected,
+                    project,
+                    ...(panel.active.kind === "linked"
+                      ? {
+                          projects,
+                          selection: {
+                            modelSelection: thread.modelSelection,
+                            runtimeMode: thread.runtimeMode,
+                          },
+                        }
+                      : {}),
+                    cwd: thread.worktreePath ?? project?.workspaceRoot,
+                    branch: thread.branch,
+                    tab: panel.active,
+                    expanded: full,
+                    width: panelWidth,
+                    height: chrome.height - 65,
+                  },
+                }),
+          ]),
         ],
       )
     : null;
@@ -356,7 +358,7 @@ function layout(thread, project, chrome, showSidebar, { preview, projects, conne
           ui.shortcuts(
             {
               keys: ["mod+j", "mod+d"],
-              onPress: ({ index }) => (index === 0 ? toggle(panel, live) : activate(panel, "diff")),
+              onPress: ({ index }) => (index === 0 ? toggle(panel) : activate(panel, "diff")),
             },
             [
               iconButton({
@@ -364,7 +366,7 @@ function layout(thread, project, chrome, showSidebar, { preview, projects, conne
                 title: visible ? "Hide right panel" : "Show right panel",
                 symbol: "panel",
                 pressed: visible,
-                onPress: () => toggle(panel, live),
+                onPress: () => toggle(panel),
               }),
             ],
           ),
@@ -373,6 +375,7 @@ function layout(thread, project, chrome, showSidebar, { preview, projects, conne
     : null;
   return {
     visible,
+    active: visible ? panel.active.kind : null,
     full,
     sidebar,
     compact: visible && chrome.width - (sidebar ? 280 : 8) - 16 - width < 520,

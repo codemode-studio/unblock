@@ -22,9 +22,20 @@ function visibleEntries(state, workspace) {
   if (state.query.trim()) return workspace.searchEntries(state.query);
   const entries = [];
   let truncated = false;
+  let pending;
   function visit(directory, depth) {
     const result = workspace.listEntries(directory);
+    if (result.error || (result.loading && !pending)) pending = result;
     if (result.truncated) truncated = true;
+    if (
+      state.revealing &&
+      result.entries.some(
+        (item) =>
+          item.ignored &&
+          (item.path === state.revealing || state.revealing.startsWith(item.path + "/")),
+      )
+    )
+      state.ignored = true;
     for (const item of result.entries) {
       if (item.ignored && !state.ignored) continue;
       entries.push({ ...item, depth });
@@ -32,7 +43,14 @@ function visibleEntries(state, workspace) {
     }
   }
   visit("", 0);
-  return { entries, truncated };
+  if (!pending) state.revealing = null;
+  return {
+    entries,
+    truncated,
+    loading: pending?.loading,
+    error: pending?.error,
+    retry: pending?.retry,
+  };
 }
 
 function entryRow(item, state, changed, choose) {
@@ -86,12 +104,13 @@ function entryRow(item, state, changed, choose) {
 }
 
 function files({ threadId, tab, workspace, open }) {
-  if (!states.has(threadId)) {
+  const id = workspace.live ? threadId + "@" + workspace.cwd : threadId;
+  if (!states.has(id)) {
     const expanded = new Set();
     for (const { path } of workspace.changed) reveal(expanded, path);
-    states.set(threadId, { expanded, ignored: false, query: "", field: 0 });
+    states.set(id, { expanded, ignored: false, query: "", field: 0 });
   }
-  const state = states.get(threadId);
+  const state = states.get(id);
   function clear() {
     state.query = "";
     state.field++;
@@ -100,17 +119,19 @@ function files({ threadId, tab, workspace, open }) {
     state.revealed = tab.serial;
     state.selected = tab.reveal;
     reveal(state.expanded, tab.reveal);
-    if (
-      workspace
-        .listEntries(tab.reveal.slice(0, Math.max(0, tab.reveal.lastIndexOf("/"))))
-        .entries.find((entry) => entry.path === tab.reveal)?.ignored
-    )
-      state.ignored = true;
+    state.revealing = tab.reveal;
     clear();
   }
-  const { entries, truncated } = visibleEntries(state, workspace);
+  const query = state.query;
+  const { entries, truncated, loading, error, retry } = visibleEntries(state, workspace);
   function choose({ path, kind }) {
     if (kind === "directory") {
+      if (state.query.trim()) {
+        reveal(state.expanded, path);
+        state.expanded.add(path);
+        clear();
+        return;
+      }
       if (state.expanded.has(path)) state.expanded.delete(path);
       else state.expanded.add(path);
     } else {
@@ -131,6 +152,7 @@ function files({ threadId, tab, workspace, open }) {
             state.query = text;
           },
           onSubmit: () => {
+            if (state.query !== query || loading) return;
             if (entries.length) choose(entries[0]);
             state.field++;
           },
@@ -178,9 +200,21 @@ function files({ threadId, tab, workspace, open }) {
             ? ui.reveal({ target: "entry-" + item.path }, [entry])
             : entry;
         }),
-        !entries.length
-          ? label(state.query ? "No matching files" : "No files", "control", { pad: 12 })
-          : null,
+        error
+          ? row({ w: "full", pad: 12, gap: 8, align: "center" }, [
+              label(error, "control", {
+                key: "files-error",
+                color: "status-danger",
+                grow: 1,
+                wrap: true,
+              }),
+              retry ? ui.button({ key: "files-retry", title: "Try again", onPress: retry }) : null,
+            ])
+          : loading
+            ? label("Loading files…", "control", { key: "files-loading", pad: 12 })
+            : !entries.length
+              ? label(state.query ? "No matching files" : "No files", "control", { pad: 12 })
+              : null,
         truncated ? label("Refine your search to see more files.", "control", { pad: 12 }) : null,
       ],
     ),

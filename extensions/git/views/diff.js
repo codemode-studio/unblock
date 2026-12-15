@@ -25,6 +25,7 @@ function parse(source) {
       continue;
     }
     if (!file) continue;
+    if (oldLine === undefined && line === "+++ /dev/null") file.deleted = true;
     const hunk = line.match(/^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/);
     if (hunk) {
       oldLine = Number(hunk[1]);
@@ -220,7 +221,7 @@ function lineView(state, file, line, index, { threadId, comments, open }) {
             h: 16,
             shrink: false,
             justify: "end",
-            ...(n && open
+            ...(n && open && (comments || column)
               ? {
                   role: "button",
                   key: "open-line-" + index + "-" + revision + "-" + n,
@@ -294,7 +295,7 @@ function fileView(state, file, index, input) {
             truncate: true,
           }),
           counts(file),
-          input.open
+          input.open && (input.comments || !file.deleted)
             ? ui.iconButton({
                 key: "open-file-" + index,
                 title: "Open " + file.path,

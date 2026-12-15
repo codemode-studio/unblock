@@ -3,12 +3,14 @@ const { button, col, row, label, copyText, motion } = require("./view");
 const timeline = require("./thread");
 const header = require("./header");
 const diff = require("./diff");
+const checkout = require("./checkout");
 const edits = new Map();
 const attachments = require("./attachments");
 let serial = 1;
 const outgoing = [];
 let active;
 let comparison;
+let reader;
 let stream;
 let loaded = false;
 let items = new Map();
@@ -200,19 +202,29 @@ function panel(view, input) {
   const { threadId, cwd: folder, connected } = input;
   if (!connected || !folder) {
     comparison = null;
+    reader = null;
     return notice(connected ? "No checkout for this thread." : "Waiting for the kernel…");
   }
+  const open = (openPanel) => timeline.patch(threadId, { openPanel });
+  if (input.tab.kind !== "diff") {
+    comparison = null;
+    if (reader?.threadId !== threadId || reader.cwd !== folder || reader.id !== input.tab.id)
+      reader = checkout(input, call);
+    return motion({ w: "full", grow: 1, minH: 0 }, [reader.render(input, open)]);
+  }
+  reader = null;
   if (comparison?.threadId !== threadId || comparison.folder !== folder) {
     comparison = { threadId, folder, folded: new Set() };
     loadDiff(comparison);
   }
   const state = comparison;
   return motion({ w: "full", grow: 1, minH: 0 }, [
-    diff.render({ ...input, state, refresh: () => loadDiff(state) }),
+    diff.render({ ...input, state, open, refresh: () => loadDiff(state) }),
   ]);
 }
 
 function receive(frame) {
+  if (reader?.receive(frame)) return;
   if (comparison?.key && frame.id === comparison.key) {
     comparison.key = null;
     const sources = frame.result?.sources;
@@ -305,6 +317,7 @@ function receive(frame) {
 }
 
 function offline() {
+  reader = null;
   comparison = null;
   attachments.offline();
   for (const [id, edit] of edits) {
@@ -374,7 +387,7 @@ function draftComposer(view, source) {
   });
 }
 
-function content(view, { thread, connected, draft, source }) {
+function content(view, { thread, connected, draft, source, cwd }) {
   if (!connected) return notice("Waiting for the kernel…");
   if (draft && pending?.id !== "threads.create")
     return projects ? draftComposer(view, source) : notice("Loading projects…");
@@ -388,7 +401,7 @@ function content(view, { thread, connected, draft, source }) {
     modelChoice = null;
   const modelSelection = modelChoice ?? current.modelSelection ?? running?.modelSelection;
   const provider = providers.find((p) => p.id === modelSelection?.instanceId);
-  return timeline.render(view, { thread: { ...current, modelSelection } }, providers, {
+  return timeline.render(view, { thread: { ...current, modelSelection }, cwd }, providers, {
     refreshModels,
     ...attachments.controls(threadId, call, !!pending || !!awaitingRun || !loaded),
     running,
@@ -421,6 +434,7 @@ function content(view, { thread, connected, draft, source }) {
 
 module.exports = {
   render: require("./line"),
+  changes: timeline.changes,
   panel,
   offline,
   receive,
@@ -443,7 +457,12 @@ module.exports = {
   },
   thread(view, input) {
     const { thread, connected, draft } = input;
-    if (!input.panelOpen || comparison?.threadId !== thread?.threadId) comparison = null;
+    if (input.panel !== "diff" || comparison?.threadId !== thread?.threadId) comparison = null;
+    if (
+      (input.panel !== "files" && input.panel !== "code") ||
+      reader?.threadId !== thread?.threadId
+    )
+      reader = null;
     if (connected && (active !== thread?.threadId || (thread && !stream))) {
       if (!failedText && active !== null) commandError = null;
       if (active !== null && active !== thread?.threadId) attachments.dismiss(active ?? "new");
