@@ -18,5 +18,9 @@ it.effect("migrates a fresh database through every upstream migration", () =>
     );
     const [foreignKeys] = yield* sql<{ readonly foreign_keys: number }>`PRAGMA foreign_keys`;
     assert.strictEqual(foreignKeys?.foreign_keys, 1);
+    assert.strictEqual(
+      SqlitePersistence.CURRENT_MIGRATIONS_FINGERPRINT,
+      SqlitePersistence.migrationFingerprint(migrationManifest),
+    );
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );

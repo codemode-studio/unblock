@@ -6,7 +6,6 @@
     "./*": "./src/*.ts"
   },
   "scripts": {
-    "test": "vp test run --config ../../vite.config.ts --dir . --passWithNoTests",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

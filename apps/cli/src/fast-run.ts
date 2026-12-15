@@ -207,12 +207,26 @@ export const tryFastRun = async (args: ReadonlyArray<string>): Promise<boolean> 
     let settled = false;
     let buffer = "";
 
+    const onSigint = () => {
+      process.exitCode = 130;
+      finish(true);
+    };
+    const onSigterm = () => {
+      process.exitCode = 143;
+      finish(true);
+    };
+
     const finish = (handled: boolean) => {
       if (settled) return;
       settled = true;
+      process.off("SIGINT", onSigint);
+      process.off("SIGTERM", onSigterm);
       conn.destroy();
       resolve(handled);
     };
+
+    process.once("SIGINT", onSigint);
+    process.once("SIGTERM", onSigterm);
 
     conn.once("connect", () => {
       connected = true;

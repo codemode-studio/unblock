@@ -7,7 +7,6 @@
     "./server/*": "./src/server/*.ts"
   },
   "scripts": {
-    "test": "vp test run --config ../../vite.config.ts --dir .",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

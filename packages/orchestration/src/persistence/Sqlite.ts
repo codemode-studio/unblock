@@ -1,6 +1,8 @@
 // Stand-in for T3 Code's apps/server/src/persistence/Sqlite.ts at commit fc9d1b57cf517bac7375d82b9d6fffec1985aef0.
 // Opens the SQLite client with upstream's pragmas and migrations, without server ownership or the V1 import.
 
+import * as NodeCrypto from "node:crypto";
+
 import * as NodeSqliteClient from "@unblock/orchestration-shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -9,9 +11,33 @@ import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { ensureThreadListIndex } from "../host/thread-list-index.ts";
-import { runMigrations } from "./Migrations.ts";
 
 const WAL_SIZE_LIMIT_BYTES = 128 * 1024 * 1024;
+
+export const migrationFingerprint = (rows: ReadonlyArray<readonly [id: number, name: string]>) =>
+  NodeCrypto.createHash("sha256")
+    .update(rows.map(([id, name]) => `${id}:${name}`).join("\n"))
+    .digest("hex");
+
+// Checked against Migrations.migrationManifest in Sqlite.test.ts so warm boots skip importing 136 migration files.
+export const CURRENT_MIGRATIONS_FINGERPRINT =
+  "78d6c2f2d37146746f7382919697189c52779a0fe88cf8083a94e64fe8e14435";
+
+const isSchemaCurrent = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const tables = yield* sql`
+    SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'effect_sql_migrations'
+  `;
+  if (tables.length === 0) return false;
+  const recorded = yield* sql<{
+    readonly migration_id: number;
+    readonly name: string;
+  }>`SELECT migration_id, name FROM effect_sql_migrations ORDER BY migration_id`;
+  return (
+    migrationFingerprint(recorded.map((row) => [row.migration_id, row.name])) ===
+    CURRENT_MIGRATIONS_FINGERPRINT
+  );
+});
 
 const layerSetup = Layer.effectDiscard(
   Effect.gen(function* () {
@@ -27,7 +53,12 @@ const layerSetup = Layer.effectDiscard(
     yield* sql`PRAGMA checkpoint_fullfsync = ON;`;
     yield* sql`PRAGMA temp_store = MEMORY;`;
     yield* sql.unsafe(`PRAGMA journal_size_limit = ${WAL_SIZE_LIMIT_BYTES};`);
-    yield* runMigrations();
+    if (yield* isSchemaCurrent) {
+      yield* Effect.logDebug("Database schema is current");
+    } else {
+      const { runMigrations } = yield* Effect.promise(() => import("./Migrations.ts"));
+      yield* runMigrations();
+    }
     yield* ensureThreadListIndex;
     const statTables = yield* sql`SELECT 1 FROM sqlite_schema WHERE name = 'sqlite_stat1'`;
     if (statTables.length > 0) {
