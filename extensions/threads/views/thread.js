@@ -1,5 +1,6 @@
 const {
   anchored,
+  backdrop,
   button,
   box,
   col,
@@ -601,16 +602,18 @@ function drawRow(entry, first, last, threadId, links) {
 
 function composerFrame(children, props = {}, below = null) {
   return col(
-    { key: "composer-area", w: "full", minH: 0, shrink: true, align: "center", px: 24, pb: 16 },
+    { key: "composer-area", w: "full", minH: 0, shrink: false, align: "center", px: 24, pb: 16 },
     [
-      col(
+      backdrop(
         {
           key: "composer",
           w: "full",
           minH: 0,
           shrink: true,
           maxW: column,
-          fill: "surface-1",
+          tint: "surface-1",
+          tintOpacity: 0.78,
+          sigma: 12,
           radius: radius.panel,
           shadow: "floating",
           pt: 14,
@@ -1247,6 +1250,7 @@ module.exports = {
             ),
           ]
         : [box({ h: itemGap, shrink: false })],
+      composer(thread, actions?.unavailable ? null : request, providers, actions),
     );
     return col({ key: "thread-" + threadId, w: "full", grow: 1, minH: 0 }, [
       find ? findBar("thread", find, null, find.dismiss) : null,
@@ -1254,7 +1258,6 @@ module.exports = {
         ? label(find.error, "control", { color: "status-danger", px: 14, wrap: true })
         : null,
       body,
-      composer(thread, actions?.unavailable ? null : request, providers, actions),
     ]);
   },
 };

@@ -743,7 +743,7 @@ function lead(child) {
   return ui.row({ w: 22, center: true, shrink: false }, [child]);
 }
 
-function virtualRows(props, source, before = []) {
+function virtualRows(props, source, before = [], footer) {
   const list = { ...source };
   const gap = prepareRows(list, props.switching || props.instantHeight);
   if (gap) {
@@ -752,7 +752,9 @@ function virtualRows(props, source, before = []) {
     list.rowKey = (i) => rowKey(index(i));
     list.renderRow = (i) => renderRow(index(i));
   }
-  return ui.virtualRows({ ...props, list: list.key }, [...before, ui.virtualList(list)]);
+  const children = [...before, ui.virtualList(list)];
+  if (footer) children.push(footer);
+  return ui.virtualRows({ ...props, list: list.key, stickyFooter: !!footer }, children);
 }
 
 module.exports = {
@@ -815,6 +817,7 @@ module.exports = {
   shortcuts: ui.shortcuts,
   dragHandle: ui.dragHandle,
   col: ui.col,
+  backdrop: ui.backdrop,
   box: ui.box,
   slot: ui.slot,
   anchored: ui.anchored,

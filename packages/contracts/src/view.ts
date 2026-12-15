@@ -16,6 +16,14 @@ export const ViewProgressRing = Schema.Struct({
 });
 export type ViewProgressRing = typeof ViewProgressRing.Type;
 
+/** A column that blurs the background behind its children, with sigma in points. */
+export const ViewBackdrop = Schema.Struct({
+  tint: Schema.Literals(Struct.keys(ThemeColors.fields)),
+  tintOpacity: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 })),
+  sigma: Schema.Finite.check(Schema.isGreaterThan(0)),
+});
+export type ViewBackdrop = typeof ViewBackdrop.Type;
+
 /** A slot instance keeps its last good drawing under its id. Its view owns the input shape. */
 export const ViewSlot = Schema.Struct({
   name: Schema.NonEmptyString,
@@ -93,7 +101,9 @@ export type ViewMotion = typeof ViewMotion.Type;
  * one that grows or shrinks on a short spring, fades out rows that leave, and keeps the rows
  * after a large insertion in place while they are revealed. It keeps its scroll offset while it
  * is hidden. With `instantHeight`, new rows occupy their full height from the first frame.
- * A view makes one with the kit's `virtualRows(props, list, before)`, which sets `list`.
+ * A view makes one with the kit's `virtualRows(props, list, before, footer)`, which sets `list`.
+ * With `stickyFooter`, the last child stays over the scrolling rows. The list reserves
+ * its measured height at the end so the last row can scroll fully into view.
  * `switching` shows another arrangement of the same rows, which crossfade in place. With `navigate`,
  * the list is one Tab stop: Up and Down ask the view's export of that name for the key of the
  * row after or before the last focused one, given its key and 1 or -1, and focus it. With
@@ -105,6 +115,7 @@ export type ViewMotion = typeof ViewMotion.Type;
 export const ViewVirtualRows = Schema.Struct({
   list: Schema.NonEmptyString,
   stickBottom: Schema.optionalKey(Schema.Boolean),
+  stickyFooter: Schema.optionalKey(Schema.Boolean),
   instantHeight: Schema.optionalKey(Schema.Boolean),
   navigate: Schema.optionalKey(Schema.NonEmptyString),
   switching: Schema.optionalKey(Schema.Boolean),

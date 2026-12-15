@@ -528,6 +528,12 @@ fn view(state: &Window, cx: &mut Cx<Window>) -> El {
     let reduced = cx.is_reduced_motion();
     let inset = cx.titlebar_inset();
     let (width, height) = cx.window_size();
+    state
+        .shell
+        .set_reduced_transparency(cx.system_reduced_transparency());
+    state
+        .rows
+        .set_reduced_transparency(cx.system_reduced_transparency());
     state.shell.script.set_reduced_motion(reduced);
     state.rows.script.set_reduced_motion(reduced);
     state.rows.begin_frame();
@@ -2158,6 +2164,85 @@ mod tests {
             assert_eq!(rt.find("send").is_some(), id == "t");
             assert_eq!(shows(&rt, "focus"), id == "t");
         }
+    }
+
+    #[test]
+    fn live_composer_glass_blurs_only_scrolled_content_and_reserves_its_height() {
+        let (mut rt, rx) = live_runtime();
+        let stream = connect(&mut rt, &rx);
+        let text = ("M".repeat(30) + "\n").repeat(66);
+        deliver(
+            &mut rt,
+            &stream,
+            json!({"kind":"snapshot","projection":{"runs":[], "visibleTurnItems":[
+                {"item":{"id":"reply","type":"assistant_message","text":text}},
+                {"item":{"id":"end","type":"user_message","text":"Last message"}}
+            ]}}),
+        );
+        rt.frame(0.5);
+        rt.click("composer-t");
+        rt.paste("Double-check these numbers.\nKeep the same order.");
+        rt.frame(0.3);
+        rt.frame(0.3);
+        let composer = rect(&rt, "composer");
+        let last = rect(&rt, "user-end");
+        assert!(composer[3] > 100. && last[1] + last[3] <= composer[1]);
+        let viewport = rect(&rt, "transcript-t-viewport");
+        assert!(
+            viewport[1] + viewport[3] >= composer[1] + composer[3],
+            "transcript stops above the composer"
+        );
+        rt.wheel(800., 400., 480.);
+        rt.frame(0.4);
+        assert_eq!(rect(&rt, "composer"), composer);
+        let answer_y = |rt: &Runtime<Window>| {
+            rt.elements()
+                .iter()
+                .find(|e| e.text.as_ref().is_some_and(|t| t.starts_with("MMMM")))
+                .unwrap()
+                .rect[1]
+        };
+        let position = answer_y(&rt);
+        let [x, y, w, h] = rect(&rt, "composer-t");
+        let (x, y) = (x + w / 2., y + h / 2.);
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.016);
+        assert_eq!(answer_y(&rt), position, "click moved the thread");
+        rt.paste(" Keep reading.");
+        rt.frame(0.3);
+        rt.frame(0.3);
+        assert_eq!(focused(&rt).as_deref(), Some("composer-t"));
+        assert_eq!(answer_y(&rt), position);
+        assert!(element(&rt, "composer").backdrop_blur > 0.);
+        assert_eq!(element(&rt, "composer-t").backdrop_blur, 0.);
+        let sample = |rt: &mut Runtime<Window>| {
+            let (width, _, rgba) = rt
+                .capture_subtree_pixels("transcript-t-viewport")
+                .unwrap()
+                .to_rgba()
+                .unwrap();
+            let x = (composer[0] - viewport[0]) as usize;
+            let y = (composer[1] - viewport[1] + composer[3] - 44.) as usize;
+            (x + 80..x + 570)
+                .map(|i| rgba[(y * width as usize + i) * 4])
+                .collect::<Vec<_>>()
+        };
+        let line = sample(&mut rt);
+        assert!(
+            line[0] > line[480] && line.windows(2).all(|pair| pair[0].abs_diff(pair[1]) < 4),
+            "expected a softened edge, got {:?}..{:?}",
+            line.iter().min(),
+            line.iter().max()
+        );
+        rt.set_system_reduced_transparency(true);
+        rt.frame(0.3);
+        rt.frame(0.3);
+        assert_eq!(element(&rt, "composer").backdrop_blur, 0.);
+        let solid = sample(&mut rt);
+        assert!(solid.iter().all(|pixel| *pixel == solid[0]));
+        assert_eq!(rect(&rt, "composer"), composer);
     }
 
     #[test]
@@ -4652,6 +4737,7 @@ mod tests {
             json!({"item":{"type":"assistant_message","id":"c","messageId":"answer","runId":"r","phase":"final_answer","text":"[retry](/repo/retry:9) now.\n\nThen retry again."}}),
         ];
         rows.extend((0..50).map(|i| json!({"item":{"type":"user_message","id":format!("prompt-{i}"),"runId":format!("run-{i}"),"text":"Later"}})));
+        rows.insert(33,json!({"item":{"id":"later","type":"user_message","messageId":"later","runId":"followup","text":"Retry tomorrow"}}));
         deliver(
             &mut rt,
             &stream,
@@ -4681,14 +4767,14 @@ mod tests {
             reply(
                 rt,
                 &request,
-                json!({"activeIndex":index,"totalMatches":4,"match":{"entryId":id,"occurrence":occurrence,"runId":"r","historyCursor":"unused"}}),
+                json!({"activeIndex":index,"totalMatches":5,"match":{"entryId":id,"occurrence":occurrence,"runId":if id=="later" {"followup"} else {"r"},"historyCursor":"unused"}}),
             );
             for _ in 0..24 {
                 rt.frame(1. / 60.);
             }
             assert_eq!(
                 element(rt, "thread-match-count").text,
-                Some(format!("{} / 4", index + 1))
+                Some(format!("{} / 5", index + 1))
             );
             check_find_field(rt, "find-thread", bounds);
             let counter = rect(rt, "thread-find-previous")[0] - bounds[0] - bounds[2] - 2. * 8.;
@@ -4700,7 +4786,7 @@ mod tests {
             assert_eq!(matched.text.as_deref(), Some(text));
             assert!(
                 matched.rect[1] >= rect(rt, "thread-find-bar")[1] + 44.
-                    && matched.rect[1] + matched.rect[3] <= rect(rt, "composer-t")[1],
+                    && matched.rect[1] + matched.rect[3] <= rect(rt, "composer")[1],
                 "offscreen hit {:?}",
                 matched.rect
             );
@@ -4714,6 +4800,8 @@ mod tests {
         hit(&mut rt, 2, "answer", 0, "retry now.");
         rt.click("thread-find-next");
         hit(&mut rt, 3, "answer", 1, "Then retry again.");
+        rt.click("thread-find-next");
+        hit(&mut rt, 4, "later", 0, "Retry tomorrow");
         let back = rune::KeyEvent {
             key: rune::Key::Enter,
             mods: rune::Mods {
@@ -4721,6 +4809,9 @@ mod tests {
                 ..Default::default()
             },
         };
+        rt.key(back.clone());
+        rt.key_up(back.clone());
+        hit(&mut rt, 3, "answer", 1, "Then retry again.");
         rt.key(back.clone());
         rt.key_up(back);
         hit(&mut rt, 2, "answer", 0, "retry now.");
@@ -4785,6 +4876,9 @@ mod tests {
                 "projection":{"runs":[],"visibleTurnItems":rows(30..60)}}),
         );
         settle(&mut rt);
+        rt.click("composer-t");
+        rt.paste("Unsent note");
+        settle(&mut rt);
         assert!(shows(&rt, "Turn 59") && rx.try_recv().is_err());
         let version = rt.state.rows.script.version();
         rt.wheel(800., 400., 300.);
@@ -4806,13 +4900,37 @@ mod tests {
         top(&mut rt);
         let anchor = rect(&rt, "user-m30")[1];
         assert!(rx.try_recv().is_err());
-        reply(
-            &mut rt,
-            &first,
-            json!({"items":rows(10..32),"nextCursor":"old","hasMoreHistory":true}),
-        );
-        for _ in 0..12 {
-            rt.frame(0.04);
+        let viewport = rect(&rt, "transcript-t-viewport");
+        let draft = rect(&rt, "composer-t");
+        let send = rect(&rt, "send");
+        let foreground_edges = |rt: &mut Runtime<Window>| {
+            let (width, _, pixels) = rt
+                .capture_subtree_pixels("transcript-t-viewport")
+                .unwrap()
+                .to_rgba()
+                .unwrap();
+            let bright = |x: usize, y: usize| pixels[(y * width as usize + x) * 4] > 140;
+            let edge = |rect: [f32; 4], width: usize| {
+                let x = (rect[0] - viewport[0]) as usize;
+                let y = (rect[1] - viewport[1]) as usize;
+                (y - 4..y + 14).find(|&j| (x + 4..x + width).any(|i| bright(i, j)))
+            };
+            (edge(draft, 65), edge(send, 24))
+        };
+        let resting = foreground_edges(&mut rt);
+        assert!(resting.0.is_some() && resting.1.is_some());
+        let page = json!({"items":rows(10..32),"nextCursor":"old","hasMoreHistory":true});
+        rt.update(|s, _| {
+            s.thread_frame(Data::from_json(&json!({"id":first["id"],"result":page})))
+                .unwrap()
+        });
+        for i in 0..16 {
+            rt.frame(1. / 60.);
+            assert_eq!(
+                foreground_edges(&mut rt),
+                resting,
+                "composer moved after prepend on frame {i}"
+            );
             assert!(
                 (rect(&rt, "user-m30")[1] - anchor).abs() < 1.,
                 "reading anchor moved from {anchor} to {}",
@@ -4864,10 +4982,6 @@ mod tests {
         assert!(shows(&rt, "Turn 0") && rt.find("history-error").is_none());
         top(&mut rt);
         assert_eq!(rect(&rt, "user-m0")[1] - rect(&rt, "thread-t")[1], 32.);
-        rt.click("composer-t");
-        rt.paste("Unsent note");
-        top(&mut rt);
-        top(&mut rt);
         let anchored = rect(&rt, "user-m0");
         offline(&mut rt);
         assert_eq!(rect(&rt, "user-m0"), anchored);

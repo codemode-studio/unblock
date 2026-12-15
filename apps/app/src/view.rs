@@ -50,6 +50,7 @@ pub(crate) struct Motion {
     spinners: RefCell<Vec<rune::RetainedRegion>>,
     tick: Rc<Cell<u64>>,
     reduced: Cell<bool>,
+    opaque: Cell<bool>,
     revision: Cell<u64>,
 }
 
@@ -211,6 +212,8 @@ fn elapsed(motion: Rc<Motion>) -> HostNode {
 
 struct ListState {
     offset: Rc<Cell<f32>>,
+    footer_rect: rune::Live<[f32; 4]>,
+    revealing: bool,
     count: usize,
     key: JsFn,
     reveal: Option<Reveal>,
@@ -351,6 +354,10 @@ impl Motion {
             .as_ref()
             .map(|s| s.offset.clone())
             .unwrap_or_default();
+        let footer_rect = previous
+            .as_ref()
+            .map(|s| s.footer_rect.clone())
+            .unwrap_or_else(|| rune::Live::new([0.; 4]));
         let mut reveal = None;
         if !switching
             && !self.reduced.get()
@@ -373,6 +380,11 @@ impl Motion {
             id,
             ListState {
                 offset,
+                footer_rect,
+                revealing: ctx
+                    .obj_get_str(list, "scrollToIndex")
+                    .and_then(|v| v.as_f64())
+                    .is_some(),
                 count,
                 key,
                 reveal,
@@ -398,9 +410,40 @@ impl Motion {
     }
 }
 
+fn backdrop(motion: Rc<Motion>) -> HostNode {
+    HostNode::new("backdrop", move |args| {
+        let tint = args
+            .string("tint")
+            .and_then(|name| args.palette(name))
+            .ok_or("Missing backdrop tint")?;
+        let opacity = args
+            .number("tintOpacity")
+            .filter(|n| (0.0..=1.0).contains(n))
+            .ok_or("Invalid tint opacity")?;
+        let sigma = args
+            .number("sigma")
+            .filter(|n| n.is_finite() && *n > 0.)
+            .ok_or("Invalid blur radius")?;
+        let panel = rune::col().children(std::mem::take(&mut args.children));
+        Ok(if motion.opaque.get() {
+            panel.fill(tint)
+        } else {
+            panel
+                .backdrop_blur(sigma as f32)
+                .fill(tint.alpha(opacity as f32))
+        })
+    })
+    .props(|p| matches!(p, "tint" | "tintOpacity" | "sigma"))
+}
+
 fn virtual_rows(motion: Rc<Motion>) -> HostNode {
     HostNode::new("virtualRows", move |args| {
         let mut children = std::mem::take(&mut args.children);
+        let mut footer = if args.flag("stickyFooter") {
+            Some(children.pop().ok_or("Expected a footer")?)
+        } else {
+            None
+        };
         let mut list = children.pop().ok_or("Expected a virtual list")?;
         let mut viewport = rune::col()
             .w_full()
@@ -420,6 +463,12 @@ fn virtual_rows(motion: Rc<Motion>) -> HostNode {
             && let Some(state) = motion.lists.borrow_mut().get_mut(id)
         {
             let key = format!("{id}-viewport");
+            if let Some(node) = footer {
+                if state.revealing {
+                    viewport = viewport.scroll_margin(state.footer_rect.get()[3]);
+                }
+                footer = Some(node.drawn_rect_into(&state.footer_rect));
+            }
             let offset = state.offset.clone();
             viewport = viewport
                 .key(&key)
@@ -487,13 +536,24 @@ fn virtual_rows(motion: Rc<Motion>) -> HostNode {
                     ..Default::default()
                 })
         };
-        children.push(list);
+        if let Some(footer) = footer {
+            children.push(rune::col().w_full().grow(1.).child(list));
+            children.push(footer.sticky_bottom(0.).frame_motion(Anim::INSTANT));
+        } else {
+            children.push(list);
+        }
         Ok(viewport.children(children))
     })
     .props(|p| {
         matches!(
             p,
-            "navigate" | "switching" | "list" | "stickBottom" | "instantHeight" | "onNearStart"
+            "navigate"
+                | "switching"
+                | "list"
+                | "stickBottom"
+                | "instantHeight"
+                | "onNearStart"
+                | "stickyFooter"
         )
     })
 }
@@ -1545,6 +1605,7 @@ impl View {
             .node(progress_ring(ring))
             .node(spinner(animations.clone()))
             .node(elapsed(animations.clone()))
+            .node(backdrop(animations.clone()))
             .node(virtual_rows(animations.clone()))
             .node(fold(animations.clone()))
             .node(scroll_origin())
@@ -1628,6 +1689,13 @@ impl View {
             self.drawings
                 .borrow_mut()
                 .retain(|_, d| d.last_used == previous || d.mounted.strong_count() > 0);
+        }
+    }
+
+    pub fn set_reduced_transparency(&self, opaque: bool) {
+        if self.motion.opaque.replace(opaque) != opaque {
+            self.drawings.borrow_mut().clear();
+            self.motion.invalidate();
         }
     }
 
