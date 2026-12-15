@@ -104,9 +104,10 @@ impl Picker {
                                     batch.bytes = vec![];
                                     ("count", Data::Integer(batch.paths.len() as i64))
                                 }
-                                Ok(Some(_)) => {
-                                    ("error", Data::String("Choose up to 100 files.".into()))
-                                }
+                                Ok(Some(_)) => (
+                                    "error",
+                                    Data::String("Choose up to 100 files at a time.".into()),
+                                ),
                                 Err(_) => (
                                     "error",
                                     Data::String("Could not open the file picker.".into()),
@@ -200,14 +201,18 @@ fn read_file(path: &Path) -> Result<(Data, Vec<u8>), String> {
         "json" => "application/json",
         _ => "application/octet-stream",
     };
-    let limit = if mime.starts_with("image/") { 10 } else { 50 };
+    let (kind, limit) = if mime.starts_with("image/") {
+        ("image", 10)
+    } else {
+        ("file", 50)
+    };
     let max = limit * 1024 * 1024;
     let failed = |_| format!("Could not read {name}. Choose a readable file.");
     let metadata = path.symlink_metadata().map_err(failed)?;
     if !metadata.is_file() {
         return Err(format!("Choose a regular file instead of {name}."));
     }
-    let invalid = || format!("Choose a nonempty file up to {limit} MiB for {name}.");
+    let invalid = || format!("Choose a nonempty {kind} up to {limit} MiB.");
     if !(1..=max).contains(&metadata.len()) {
         return Err(invalid());
     }

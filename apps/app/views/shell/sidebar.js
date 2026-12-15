@@ -1270,6 +1270,7 @@ function render(
     [
       titlebar,
       body,
+      live?.notice,
       footer(snapshot.spaces, layout, setLayout, live),
       projectMenu && layout === "by-project" && snapshot.projectById.has(projectMenu)
         ? projectOptions(snapshot.projectById.get(projectMenu), select, live)

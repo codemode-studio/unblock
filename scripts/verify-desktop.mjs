@@ -113,10 +113,10 @@ function inspector(call) {
     });
     assert.ok(!tree.elements.some(movingContent), "The window did not settle for " + label);
     const visible = tree.elements.filter((e) => !e.exiting);
-    const error = visible.find((e) => e.key === "kernel-error");
+    const error = visible.find((e) => e.role === "alert");
     if (error) {
       const detail = visible.find((e) => e.text && e.path.startsWith(error.path + "/"));
-      assert.fail(label + " showed a kernel error: " + detail?.text);
+      assert.fail(label + " showed " + error.key + ": " + (detail?.text ?? error.label));
     }
     return visible;
   };

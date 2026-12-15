@@ -1,10 +1,10 @@
 const {
   anchored,
   backdrop,
-  button,
   box,
   col,
   elapsed,
+  feedback,
   fieldAction,
   findBar,
   pickFiles,
@@ -100,7 +100,7 @@ function firstLine(content) {
   return content.split("\n")[0];
 }
 
-const hidden = new Set(["reasoning", "checkpoint", "run_interrupt_request"]);
+const hidden = new Set(["reasoning", "checkpoint", "run_interrupt_request", "error"]);
 
 function stoppedLabel(status, decision) {
   if (decision === "decline") return "Declined";
@@ -126,7 +126,6 @@ function toolRow(item) {
   const running = item.status === "running" || item.status === "pending";
   const failed =
     item.status === "failed" ||
-    item.type === "error" ||
     (item.type === "command_execution" && item.exitCode !== undefined && item.exitCode !== 0);
   const resolution = item.requestId ? answers.get(item.requestId) : undefined;
   const linked = item.approval;
@@ -175,9 +174,6 @@ function toolRow(item) {
     case "approval_request":
       title = item.prompt?.match(/`([^`]+)`/)?.[1] ?? item.prompt ?? item.title ?? "Approval";
       meta = approvalLabel(resolution);
-      break;
-    case "error":
-      title = item.failure?.message ?? title ?? "Error";
       break;
     case "user_input_request":
       title = item.questions[0]?.question ?? item.title ?? "Question";
@@ -404,7 +400,7 @@ function workBlocks(items) {
     if (item.type === "assistant_message") {
       flush();
       blocks.push({ message: item });
-    } else if (item.requestId || item.type === "error" || item.type === "run_interrupt_result") {
+    } else if (item.requestId || item.type === "run_interrupt_result") {
       flush();
       blocks.push({ tools: [item], notice: true });
     } else tools.push(item);
@@ -689,6 +685,7 @@ function derive(threadId, find) {
     version: state.version,
     rows,
     live: !!detail?.working || items.some(isLive),
+    failure: items.findLast((item) => item.type === "error"),
     request,
   };
   return state.derived;
@@ -739,6 +736,7 @@ function send(thread, message, selection) {
 function requestComposer(
   threadId,
   request,
+  commandFeedback,
   answer = (decision, note) => settle(threadId, request, { decision, note }),
 ) {
   const field = "request-" + request.requestId;
@@ -770,7 +768,8 @@ function requestComposer(
         onSubmitBlank: card.primary,
         onEscape: card.dismiss,
       }),
-      dialogActions(card.actions),
+      commandFeedback,
+      dialogActions(card.actions, { key: "request-actions" }),
     ],
     { key: "request-card-" + request.requestId, enter: "fade scale:0.98 spring:0.18" },
   );
@@ -971,32 +970,34 @@ function draft(view, input, providers, actions) {
       pt: 6,
       px: 4,
     },
-    !project || actions?.loadError
-      ? []
-      : [
-          toolbarButton(
-            "draft-project",
-            project.title,
-            tile(project, 14),
-            toggleMenu("draft-project"),
-          ),
-          project.noProject
-            ? null
-            : toolbarButton(
-                "draft-workspace",
-                worktree ? "New worktree" : "Current checkout",
-                icon(worktree ? "branch" : "folder", "text-weaker", 13),
-                toggleMenu("draft-workspace"),
-              ),
-          group
-            ? toolbarButton(
-                "draft-group",
-                drafting.group ? drafting.group.name : "No group",
-                icon("group", "text-weaker", 13),
-                toggleMenu("draft-group"),
-              )
-            : null,
-        ],
+    actions?.loadError
+      ? [feedback("projects-error", actions.loadError, { inline: true })]
+      : !project
+        ? []
+        : [
+            toolbarButton(
+              "draft-project",
+              project.title,
+              tile(project, 14),
+              toggleMenu("draft-project"),
+            ),
+            project.noProject
+              ? null
+              : toolbarButton(
+                  "draft-workspace",
+                  worktree ? "New worktree" : "Current checkout",
+                  icon(worktree ? "branch" : "folder", "text-weaker", 13),
+                  toggleMenu("draft-workspace"),
+                ),
+            group
+              ? toolbarButton(
+                  "draft-group",
+                  drafting.group ? drafting.group.name : "No group",
+                  icon("group", "text-weaker", 13),
+                  toggleMenu("draft-group"),
+                )
+              : null,
+          ],
   );
   const overlay =
     !project || !projects.length
@@ -1133,7 +1134,7 @@ function commentChips(threadId, attachments) {
   );
 }
 
-function composer(thread, request, providers, actions, draftControls) {
+function composer(thread, request, providers, actions, draftControls, failure) {
   const threadId = thread.threadId;
   if (thread.move?.state === "departed") return movedNotice(thread);
   if (
@@ -1145,9 +1146,11 @@ function composer(thread, request, providers, actions, draftControls) {
   )
     return composerFrame([
       label("Answer this question in the CLI.", "body"),
+      actions.commandFeedback,
       actions.running ? stopButton(actions.stop) : null,
     ]);
-  if (request) return requestComposer(threadId, request, actions?.answer(request));
+  if (request)
+    return requestComposer(threadId, request, actions?.commandFeedback, actions?.answer(request));
   const field = "composer-" + threadId;
   const state = stateOf(threadId);
   const picked = controls(thread, providers, actions);
@@ -1196,7 +1199,18 @@ function composer(thread, request, providers, actions, draftControls) {
               ? () => send(thread, "", picked.selection())
               : undefined,
       }),
-      row({ w: "full", align: "center", gap: toolbarLayout.gap }, [
+      actions?.commandFeedback,
+      failure && actions?.failedRun === failure.runId && state.dismissedFailure !== failure.id
+        ? feedback("run-error", failure.failure?.message ?? failure.title ?? "The run failed.", {
+            dismiss: () => {
+              state.dismissedFailure = failure.id;
+            },
+          })
+        : null,
+      feedback("attachment-error", actions?.attachmentError, {
+        dismiss: actions?.dismissAttachmentError,
+      }),
+      row({ key: "composer-controls", w: "full", align: "center", gap: toolbarLayout.gap }, [
         actions && !actions.uploading ? pickFiles({ onPick: actions.pick }, [attach]) : attach,
         picked.access,
         box({ grow: 1 }),
@@ -1247,7 +1261,7 @@ module.exports = {
     const threadId = thread.threadId;
     const find = actions?.find;
     const older = find?.result?.history ? null : actions?.older;
-    const { rows, live, request, hit } = derive(threadId, find?.result);
+    const { rows, live, request, hit, failure } = derive(threadId, find?.result);
     const match = hit ? (hit.location ??= locate(hit, cwd)) : null;
     const selected = hit
       ? rows.findIndex(
@@ -1298,24 +1312,8 @@ module.exports = {
             : child;
         },
       },
-      older?.error
-        ? [
-            centered(
-              row({ key: "history-error", gap: 8, align: "center" }, [
-                label(older.error, "control", { color: "text-weaker", wrap: true }),
-                button({
-                  key: "history-retry",
-                  title: "Retry",
-                  compact: true,
-                  disabled: !!older.key,
-                  onPress: older.load,
-                }),
-              ]),
-              { py: 2 },
-            ),
-          ]
-        : [box({ h: itemGap, shrink: false })],
-      composer(thread, actions?.unavailable ? null : request, providers, actions),
+      [box({ h: itemGap, shrink: false })],
+      composer(thread, actions?.unavailable ? null : request, providers, actions, null, failure),
     );
     return col({ key: "thread-" + threadId, w: "full", grow: 1, minH: 0 }, [
       body,

@@ -339,6 +339,38 @@ function iconButton({
   );
 }
 
+function feedback(key, message, { dismiss, action: controlButton, inline, title } = {}) {
+  if (!message) return null;
+  return ui.row(
+    {
+      key,
+      role: "alert",
+      label: message,
+      ...(inline ? { minW: 0, grow: 1 } : { w: "full", shrink: false }),
+      align: "center",
+      gap: 4,
+      enter: "none",
+      exit: "none",
+    },
+    [
+      ui.col({ grow: 1, minW: 0 }, [
+        title ? label(title, "control", { truncate: true }) : null,
+        label(message, "meta", inline ? { truncate: true } : { wrap: true }),
+      ]),
+      controlButton,
+      dismiss
+        ? iconButton({
+            key: key + "-dismiss",
+            title: "Dismiss error",
+            symbol: "close",
+            size: 20,
+            onPress: dismiss,
+          })
+        : null,
+    ],
+  );
+}
+
 function dialogActions(children, props = {}) {
   return ui.row(
     { w: "full", align: "center", justify: "end", gap: toolbarLayout.gap, ...props },
@@ -816,6 +848,7 @@ module.exports = {
   radius,
   button,
   iconButton,
+  feedback,
   virtualList: ui.virtualList,
   motion: ui.motion,
   virtualRows,

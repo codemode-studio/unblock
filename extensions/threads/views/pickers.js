@@ -9,6 +9,7 @@ const {
   button,
   col,
   dragHandle,
+  feedback,
   icon,
   label,
   menu,
@@ -515,9 +516,9 @@ function modelSearch(first) {
   );
 }
 
-function modelMenu(pick, providers, change, pending) {
+function modelMenu(pick, providers, change, actions) {
   const ready = providers.length > 0;
-  if (!ready && !pending)
+  if (!ready && !actions?.catalogPending && !actions?.catalogError)
     return menu({ key: "empty-models", width: 220, label: "Model" }, [
       row({ pad: 8 }, [label("No models available", "control")]),
     ]);
@@ -658,6 +659,16 @@ function modelMenu(pick, providers, change, pending) {
           },
           [
             modelSearch(first),
+            actions?.catalogError
+              ? feedback("catalog-error", actions.catalogError, {
+                  action: button({
+                    key: "model-retry",
+                    title: "Retry",
+                    compact: true,
+                    onPress: actions.refreshModels,
+                  }),
+                })
+              : null,
             ready ? box({ w: "full", h: 1, fill: "border-weak", shrink: false }) : null,
             ready
               ? col(
@@ -1052,12 +1063,7 @@ function controls(thread, providers, actions) {
     ),
     overlay:
       open === "model"
-        ? popover(
-            "model",
-            "end",
-            field,
-            modelMenu(pick, available, change, actions?.catalogPending),
-          )
+        ? popover("model", "end", field, modelMenu(pick, available, change, actions))
         : open === "presets"
           ? popover("model", "end", field, presetsEditor(pick, providers))
           : open === "access"

@@ -668,6 +668,7 @@ module.exports = function header(
     invoke,
     busy,
     details,
+    notice,
     loadDetails,
     find,
     context,
@@ -705,9 +706,9 @@ module.exports = function header(
           )
         : optionsButton,
     ]),
-    box({ grow: 1 }),
+    notice ?? box({ grow: 1 }),
     compact ? null : contextMeter(invoke ? context : usage(thread.threadId)),
-    row({ shrink: false }, [
+    row({ key: "details-anchor", shrink: false }, [
       iconButton({
         key: "thread-details",
         title: "Thread details",

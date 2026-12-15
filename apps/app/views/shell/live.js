@@ -4,6 +4,7 @@ const {
   col,
   label,
   button,
+  feedback,
   iconButton,
   openFolder,
   motion,
@@ -231,32 +232,10 @@ function deleteToast() {
 function editNotice(key, edits) {
   for (const [id, failure] of edits) {
     if (!failure.error) continue;
-    const title = failure.title;
-    return row(
-      {
-        key,
-        role: "alert",
-        label: title,
-        w: "full",
-        px: 24,
-        py: 10,
-        gap: 8,
-        align: "start",
-        shrink: false,
-      },
-      [
-        col({ grow: 1, minW: 0, gap: 4 }, [
-          label(title, "control", { color: "text-strong", wrap: true }),
-          label(failure.error, "body", { color: "status-danger", wrap: true }),
-        ]),
-        iconButton({
-          key: key + "-dismiss",
-          title: "Dismiss error",
-          symbol: "close",
-          onPress: () => edits.delete(id),
-        }),
-      ],
-    );
+    return feedback(key, failure.error, {
+      title: failure.title,
+      dismiss: () => edits.delete(id),
+    });
   }
   return null;
 }
@@ -438,13 +417,19 @@ module.exports = {
           group: draftMember?.group,
           projects: projects ? [...projects.values()] : null,
           projectReady: connected && !listing && !listError && !!projects,
-          projectError: !projects && listError,
+          projectError: listError,
         }
       : null;
     const source = connection;
     const target = listing ? null : revealProject;
     if (target) revealProject = null;
+    const panel = panels.layout(known, project, chrome, { connected });
     snapshot.live = {
+      notice:
+        feedback("kernel-error", error) ??
+        editNotice("group-error", groupEdits) ??
+        editNotice("project-error", projectEdits) ??
+        (!draft && layout === "by-project" ? feedback("projects-error", listError) : null),
       addProject: canAddProject() ? (answer) => addProject(answer, source) : undefined,
       revealProject: target,
       connection,
@@ -459,7 +444,6 @@ module.exports = {
       canPin,
       pinProject,
     };
-    const panel = panels.layout(known, project, chrome, { connected });
     const left = sidebar.render(
       snapshot,
       panel.sidebar,
@@ -484,60 +468,51 @@ module.exports = {
             shrink: false,
           },
           [
-            selection
-              ? slot({
-                  name: "thread.header",
-                  id: "header-" + selection,
-                  input: {
-                    thread: known ?? null,
-                    selected: selection,
-                    panel: panel.active,
-                    project,
-                    ...draftInput,
-                    compact: panel.compact || chrome.width - (panel.sidebar ? 296 : 24) < 520,
-                    connected,
-                  },
-                })
-              : label("Threads", "card", {
-                  exit: "none",
-                  truncate: true,
-                  minW: 0,
-                  grow: 1,
-                }),
+            error && !panel.sidebar
+              ? feedback("kernel-error", error, { inline: true })
+              : selection
+                ? slot({
+                    name: "thread.header",
+                    id: "header-" + selection,
+                    input: {
+                      thread: known ?? null,
+                      selected: selection,
+                      panel: panel.active,
+                      project,
+                      ...draftInput,
+                      compact: panel.compact || chrome.width - (panel.sidebar ? 296 : 24) < 520,
+                      connected,
+                    },
+                  })
+                : label("Threads", "card", {
+                    exit: "none",
+                    truncate: true,
+                    minW: 0,
+                    grow: 1,
+                  }),
           ],
         ),
       ]),
       row({ w: "full", h: 1, fill: "border-weak" }),
-      editNotice("group-error", groupEdits),
-      editNotice("project-error", projectEdits),
-      listError && (draft || layout === "by-project")
-        ? row({ key: "projects-error", px: 24, py: 10 }, [
-            label(listError, "body", { wrap: true, color: "status-danger" }),
+      thread || draft
+        ? motion({ key: "thread-body", w: "full", grow: 1, minH: 0 }, [
+            slot({
+              name: "thread.content",
+              id: "thread-" + selection,
+              input: {
+                thread: thread ?? null,
+                connected,
+                panel: panel.active,
+                cwd: thread?.worktreePath ?? project?.workspaceRoot,
+                draft,
+                source: draft ? (draftMember ?? last) : null,
+                ...draftInput,
+              },
+            }),
           ])
-        : null,
-      error
-        ? row({ key: "kernel-error", pad: 20 }, [
-            label(error, "body", { wrap: true, color: "status-danger" }),
-          ])
-        : thread || draft
-          ? motion({ key: "thread-body", w: "full", grow: 1, minH: 0 }, [
-              slot({
-                name: "thread.content",
-                id: "thread-" + selection,
-                input: {
-                  thread: thread ?? null,
-                  connected,
-                  panel: panel.active,
-                  cwd: thread?.worktreePath ?? project?.workspaceRoot,
-                  draft,
-                  source: draft ? (draftMember ?? last) : null,
-                  ...draftInput,
-                },
-              }),
-            ])
-          : row({ grow: 1, w: "full", center: true }, [
-              connected ? label("No threads", "body") : null,
-            ]),
+        : row({ grow: 1, w: "full", center: true }, [
+            connected ? label("No threads", "body") : null,
+          ]),
       deleteToast(),
     ]);
   },

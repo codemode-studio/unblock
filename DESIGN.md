@@ -205,6 +205,7 @@ Copy the artboard "Sidebar · one line" on the Components page, then mark the op
 
 ## Thread
 
+- Keep app errors out of the conversation. Put file validation beside Attach, catalog failures inside the model picker and retries next to the affected control. Preserve the draft and valid files.
 - **Header:** the title, then at the right "⋯" for the thread's options, a thread-details icon, and the right-panel toggle. Details open in a popover from the header. The header never repeats the thread's machine.
 - The composer has a compact model picker with the agent’s icon, an access picker and one 28×28 rounded-square action with `radius.lg` and the primary shadow. Keep 12px between the model text and that action. No Build or Plan modes and no microphone.
 - Send becomes a red Stop with a white square during a run. Typing a nonblank follow-up shows a blue Steer with a bent arrow. Holding Ctrl on Linux or ⌘ on macOS previews Queue with a list-plus icon. Clicking and pressing Enter use the same action. A blank Enter does nothing.

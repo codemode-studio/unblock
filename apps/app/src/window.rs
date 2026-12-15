@@ -1194,7 +1194,11 @@ mod tests {
         };
         choose(&mut rt, None);
         choose(&mut rt, Some("/repo "));
-        assert!(rt.find("project-error").is_some());
+        assert!(
+            element(&rt, "project-error")
+                .path
+                .starts_with(&element(&rt, "sidebar").path)
+        );
         choose(&mut rt, Some("/repo"));
         assert!(rx.try_recv().is_err());
         choose(&mut rt, Some("/missing"));
@@ -1809,7 +1813,7 @@ mod tests {
             &mut rt,
             Data::from_json(&json!({"id":access["id"],"error":{"message":"Access refused"}})),
         );
-        assert!(shows(&rt, "Access refused"));
+        assert_local_feedback(&rt, "composer", "Access refused");
         assert_eq!(
             element(&rt, "access").label.as_deref(),
             Some("Access: Ask for approval")
@@ -2148,6 +2152,15 @@ mod tests {
         assert!(search.starts_with("model-search-"));
         rt.paste("fre");
         rt.frame(0.05);
+        receive(
+            &mut rt,
+            Data::from_json(&json!({"id":retry["id"],"error":{"message":"Catalog offline"}})),
+        );
+        assert_local_feedback(&rt, "model-menu", "Catalog offline");
+        rt.click("model-retry");
+        rt.frame(0.1);
+        let retry = rx.try_recv().unwrap();
+        assert_eq!(retry["params"]["id"], "threads.providers");
         reply(
             &mut rt,
             &retry,
@@ -2191,18 +2204,57 @@ mod tests {
     }
 
     #[test]
+    fn live_run_errors_stay_out_of_messages_and_do_not_reappear_in_later_turns() {
+        let (mut rt, rx) = live_runtime();
+        let stream = connect(&mut rt, &rx);
+        let mut data = json!({"kind":"snapshot","projection":{
+            "runs":[{"id":"r","status":"failed"}],
+            "visibleTurnItems":[
+                {"item":{"type":"user_message","id":"a","runId":"r","text":"Check the upload"}},
+                {"item":{"type":"error","id":"b","runId":"r","status":"failed","failure":{"message":"Provider unavailable"}}}
+            ]
+        }});
+        deliver(&mut rt, &stream, data.clone());
+        assert_local_feedback(&rt, "composer", "Provider unavailable");
+        assert!(rt.find("tool-b").is_none() && shows(&rt, "Check the upload"));
+        data["projection"]["runs"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"id":"r2","status":"completed"}));
+        deliver(&mut rt, &stream, data);
+        assert!(!shows(&rt, "Provider unavailable") && rt.find("tool-b").is_none());
+    }
+
+    fn assert_local_feedback(rt: &Runtime<Window>, control: &str, text: &str) {
+        let parent = format!("{}/", element(rt, control).path);
+        let paths: Vec<_> = rt
+            .elements()
+            .into_iter()
+            .filter(|e| !e.exiting && e.text.as_deref() == Some(text))
+            .map(|e| e.path)
+            .collect();
+        assert!(
+            paths.len() == 1 && paths[0].starts_with(&parent),
+            "{text:?} must appear only in {control}, got {paths:?}"
+        );
+    }
+
+    #[test]
     fn live_attachment_failure_stays_with_the_originating_composer() {
         let (mut rt, rx) = live_draft();
+        rt.click("composer-new");
+        rt.paste("Keep my changes");
         rt.click("attach");
         rt.frame(0.1);
         rt.resolve_file_dialog_files(Some(vec!["unused".into(); 101]))
             .unwrap();
         rt.frame(0.2);
-        assert!(rt.find("kernel-error").is_some());
+        assert_local_feedback(&rt, "composer", "Choose up to 100 files at a time.");
+        assert!(shows(&rt, "Keep my changes") && rx.try_recv().is_err());
         rt.click("t");
         rt.frame(0.2);
         assert!(
-            rt.find("kernel-error").is_none(),
+            rt.find("attachment-error").is_none(),
             "draft file error leaked into thread"
         );
         rt.click("new-thread");
@@ -2216,7 +2268,7 @@ mod tests {
             &list,
             json!({"projects":[{"id":"p","title":"Project","workspaceRoot":"/repo"}]}),
         );
-        assert!(rt.find("kernel-error").is_none());
+        assert!(rt.find("attachment-error").is_none());
     }
 
     #[test]
@@ -2235,7 +2287,7 @@ mod tests {
         rt.frame(0.1);
         assert!(rt.file_dialog_multiple());
         let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("icons/attach.svg");
-        rt.resolve_file_dialog_files(Some(vec![file.clone()]))
+        rt.resolve_file_dialog_files(Some(vec![file.parent().unwrap().into(), file.clone()]))
             .unwrap();
         rt.frame(0.1);
         let next = |rt: &mut Runtime<Window>| loop {
@@ -2264,7 +2316,7 @@ mod tests {
         assert_eq!(chunk["params"]["id"], "threads.attachmentChunk");
         assert_eq!(
             chunk["params"]["input"]["data"],
-            base64::engine::general_purpose::STANDARD.encode(std::fs::read(file).unwrap())
+            base64::engine::general_purpose::STANDARD.encode(std::fs::read(&file).unwrap())
         );
         reply(&mut rt, &chunk, json!({"missing":0}));
         let finish = next(&mut rt);
@@ -2314,6 +2366,15 @@ mod tests {
         assert!(element(&rt, "send").focusable);
         rt.click("composer-new");
         rt.paste("Check the icon");
+        rt.click("attach");
+        rt.frame(0.1);
+        rt.resolve_file_dialog_files(Some(vec![file; 100])).unwrap();
+        rt.frame(0.2);
+        assert_local_feedback(&rt, "composer", "Attach up to 100 files per message.");
+        rt.click("attachment-error-dismiss");
+        rt.frame(0.2);
+        assert!(rt.find("attachment-error").is_none() && rt.find("attachment-0").is_some());
+        assert!(shows(&rt, "Check the icon") && rx.try_recv().is_err());
         rt.click("send");
         rt.frame(0.1);
         let create = rx.try_recv().unwrap();
@@ -2593,6 +2654,15 @@ mod tests {
     fn live_stream_failure_offers_retry_and_clears_on_recovery() {
         let (mut rt, rx) = live_runtime();
         let stream = connect(&mut rt, &rx);
+        deliver(
+            &mut rt,
+            &stream,
+            json!({"kind":"snapshot","projection":{"runs":[],"visibleTurnItems":[
+                {"item":{"id":"m","runId":"r","type":"user_message","text":"Keep this message"}}
+            ]}}),
+        );
+        rt.click("composer-t");
+        rt.paste("Keep my draft");
         let reason = "Reopen the project to load the thread.";
         let cause = json!([
             {"_tag":"Interrupt","fiberId":102},
@@ -2604,7 +2674,9 @@ mod tests {
                 "_tag":"Cause","code":0,"message":cause.to_string(),"data":cause
             }})),
         );
-        assert!(shows(&rt, reason));
+        assert_local_feedback(&rt, "header-t", reason);
+        assert!(shows(&rt, "Keep this message") && shows(&rt, "Keep my draft"));
+        assert!(rt.find("send-disabled").is_some());
         rt.click("retry");
         rt.frame(0.2);
         let next = rx
@@ -2619,7 +2691,7 @@ mod tests {
                 "kind":"snapshot","projection":{"runs":[],"visibleTurnItems":[]}
             }),
         );
-        assert!(rt.find("kernel-error").is_none());
+        assert!(rt.find("retry").is_none() && shows(&rt, "Keep my draft"));
         assert!(rt.find("send").is_some());
     }
 
@@ -3808,7 +3880,8 @@ mod tests {
             &mut rt,
             Data::from_json(&json!({"id":first["id"],"error":{"message":"Permission denied"}})),
         );
-        assert!(shows(&rt, "Permission denied") && rt.find("active-group-g").is_some());
+        assert_local_feedback(&rt, "sidebar", "Permission denied");
+        assert!(rt.find("active-group-g").is_some());
         let lost = ungroup(&mut rt);
         assert!(rt.find("group-error").is_none());
         offline(&mut rt);
@@ -6316,7 +6389,13 @@ mod tests {
             Data::from_json(&json!({"id":second["id"],"error":{"message":"History unavailable."}})),
         );
         top(&mut rt);
-        assert!(rx.try_recv().is_err() && shows(&rt, "History unavailable."));
+        assert!(rx.try_recv().is_err());
+        assert_local_feedback(&rt, "header-t", "History unavailable.");
+        assert!(
+            element(&rt, "history-retry")
+                .path
+                .starts_with(&element(&rt, "header-t").path)
+        );
         let (x, y) = rt.find("history-retry").unwrap();
         rt.pointer_down(x, y);
         rt.pointer_up(x, y);
@@ -7692,7 +7771,7 @@ diff --git a/unresolved "b/\377"
             assert_eq!(rx.try_recv().unwrap()["params"]["input"]["threadId"], id);
             checkout_read(&rx, "/repo");
         }
-        assert!(shows(&rt, "A message is queued"));
+        assert_local_feedback(&rt, "header-t", "A message is queued");
         assert_eq!(
             element(&rt, "thread-options").label.as_deref(),
             Some("Thread options")

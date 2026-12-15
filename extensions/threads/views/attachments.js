@@ -16,13 +16,21 @@ function fail(threadId, message) {
   clear();
 }
 
+function advance(next) {
+  if (++next.index === next.count) return clear();
+  next.key = null;
+  start(next);
+}
+
 async function start(next) {
   try {
     const info = await read(next.index);
     if (next !== batch) return;
     next.key = next.call("command.invoke", "threads.attachmentBegin", info);
   } catch (e) {
-    if (next === batch) fail(next.threadId, e.message ?? "Choose the file again.");
+    if (next !== batch) return;
+    errors.set(next.threadId, e.message ?? "Choose the file again.");
+    advance(next);
   }
 }
 
@@ -37,11 +45,7 @@ function receive(frame) {
     const list = files.get(batch.threadId) ?? [];
     list.push(attachment);
     files.set(batch.threadId, list);
-    if (++batch.index === batch.count) clear();
-    else {
-      batch.key = null;
-      start(batch);
-    }
+    advance(batch);
   } else {
     if (attachmentId) {
       batch.attachmentId = attachmentId;
@@ -63,7 +67,6 @@ function receive(frame) {
 
 module.exports = {
   receive,
-  error: (threadId) => errors.get(threadId),
   dismiss: (threadId) => errors.delete(threadId),
   controls(threadId, call, busy) {
     const list = files.get(threadId) ?? [];
@@ -71,6 +74,8 @@ module.exports = {
       busy: busy || batch?.threadId === threadId,
       uploading: batch?.threadId === threadId,
       attachments: busy ? [] : list,
+      attachmentError: errors.get(threadId),
+      dismissAttachmentError: () => errors.delete(threadId),
       pick:
         busy || batch
           ? undefined

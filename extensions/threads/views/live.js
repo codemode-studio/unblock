@@ -1,5 +1,15 @@
 const rpc = require("./rpc");
-const { button, col, row, label, copyText, iconButton, motion, noProject } = require("./view");
+const {
+  button,
+  col,
+  feedback,
+  row,
+  label,
+  copyText,
+  iconButton,
+  motion,
+  noProject,
+} = require("./view");
 const timeline = require("./thread");
 const header = require("./header");
 const context = require("./context");
@@ -32,9 +42,8 @@ const runs = new Map();
 let pending;
 let awaitingRun;
 let loadError;
-let commandError;
+const commandErrors = new Map();
 const unknownOutcome = "Connection lost. Check the thread before trying again.";
-let failedSubmission;
 const recoveries = new Map();
 let draftChoice;
 let modelChoice;
@@ -43,6 +52,7 @@ let submission;
 let activeDraft;
 let catalog;
 let catalogPending = false;
+let catalogError;
 let providers = [];
 
 function call(method, id, input) {
@@ -53,9 +63,15 @@ function call(method, id, input) {
 
 function command(id, input, text) {
   if (pending) return;
-  commandError = null;
-  failedSubmission = null;
-  pending = { key: call("command.invoke", id, input), id, text, model: input.modelSelection };
+  const threadId = input.threadId ?? "new";
+  commandErrors.delete(threadId);
+  pending = {
+    key: call("command.invoke", id, input),
+    id,
+    threadId,
+    text,
+    model: input.modelSelection,
+  };
 }
 
 function sameModel(a, b) {
@@ -603,13 +619,16 @@ function receive(frame) {
   }
   if (catalog && frame.id === catalog) {
     catalogPending = false;
+    if (frame.error) {
+      if (!rpc.interrupted(frame.error))
+        catalogError = rpc.reason(frame.error, "Unable to load models.");
+      return;
+    }
     providers = frame.result ?? [];
     for (const provider of providers) {
       provider.name ??= provider.id;
       provider.models ??= [];
     }
-    if (frame.error && !rpc.interrupted(frame.error))
-      commandError = rpc.reason(frame.error, "Unable to load models.");
   } else if (stream && frame.id === stream) {
     if (!frame.chunk) {
       loadError = rpc.interrupted(frame.error)
@@ -625,7 +644,7 @@ function receive(frame) {
     }
     if (changed && loaded) return refresh();
   } else if (pending && frame.id === pending.key) {
-    const { id, text, model } = pending;
+    const { id, text, model, threadId: owner } = pending;
     pending = null;
     if (frame.error) {
       const interrupted = rpc.interrupted(frame.error);
@@ -637,11 +656,11 @@ function receive(frame) {
         if (id === "threads.create") created = null;
         return restore;
       }
-      commandError = reason;
-      failedSubmission = text ? { text } : null;
-      if (id === "threads.setModel") modelChoice = null;
+      commandErrors.set(owner, { reason, text });
+      if (id === "threads.setModel" && active === owner) modelChoice = null;
     } else if (id === "threads.setModel") {
-      if (modelChoice && !sameModel(modelChoice, model)) chooseModel(modelChoice);
+      if (active === owner && modelChoice && !sameModel(modelChoice, model))
+        chooseModel(modelChoice);
     } else if (id === "threads.create") {
       const { threadId } = frame.result;
       recoveries.delete("new");
@@ -675,8 +694,7 @@ function offline() {
   if (pending?.id === "threads.send" || pending?.id === "threads.create")
     restore = recover(unknownOutcome, true);
   else if (pending) {
-    failedSubmission = pending.text ? { text: pending.text } : null;
-    commandError = unknownOutcome;
+    commandErrors.set(pending.threadId, { reason: unknownOutcome, text: pending.text });
   }
   for (const send of recoveries.values()) {
     send.key = null;
@@ -687,6 +705,7 @@ function offline() {
   if (!submission?.messageId) submission = null;
   catalog = null;
   catalogPending = false;
+  catalogError = null;
   outgoing.length = 0;
   resetThread(active);
   return restore;
@@ -697,6 +716,7 @@ function notice(message) {
 }
 
 function refreshModels() {
+  catalogError = null;
   catalogPending = true;
   catalog = call("command.invoke", "threads.providers", {});
 }
@@ -719,6 +739,7 @@ function draftComposer(view, input) {
     loadError: input.projectError,
     refreshModels,
     catalogPending,
+    catalogError,
     recovery: recoveryFor("new"),
     ungroup() {
       if (recoveries.get("new")?.groupId === base.group?.id && base.group) recoveries.delete("new");
@@ -762,12 +783,22 @@ function draftComposer(view, input) {
   });
 }
 
+function commandFeedback(threadId) {
+  const failure = commandErrors.get(threadId);
+  if (!failure) return null;
+  const dismiss = () => {
+    if (commandErrors.get(threadId) === failure) commandErrors.delete(threadId);
+  };
+  return feedback("command-error", failure.reason, {
+    dismiss,
+    action: failure.text ? copySubmission(failure.text, dismiss) : null,
+  });
+}
+
 function content(view, input) {
   const { thread, connected, draft, cwd } = input;
   if (draft && pending?.id !== "threads.create") return draftComposer(view, input);
   const threadId = thread?.threadId ?? "new";
-  if (loadError && !loaded)
-    return button({ key: "retry", title: "Reconnect", onPress: () => subscribe(threadId) });
   const unavailable = !connected || !loaded;
   const running = unavailable ? null : activeRun();
   const current = created?.threadId === threadId ? { ...created, ...thread } : thread;
@@ -780,6 +811,9 @@ function content(view, input) {
     refreshModels,
     find,
     catalogPending,
+    catalogError,
+    commandFeedback: commandFeedback(threadId),
+    failedRun: run?.status === "failed" && !submission ? run.id : null,
     unavailable,
     recovery: recoveryFor(threadId),
     ...attachments.controls(threadId, call, !!pending || !!awaitingRun || unavailable),
@@ -793,23 +827,55 @@ function content(view, input) {
     access: (accessMode) => command("threads.setAccessMode", { threadId, accessMode }),
     answer(request) {
       const base = { threadId, requestId: request.requestId };
-      return (decision, feedback) => {
+      return (decision, note) => {
         if (request.type === "approval_request") {
           command(
             "threads.respond",
-            { ...base, decision, ...(feedback ? { feedback } : {}) },
-            feedback,
+            { ...base, decision, ...(note ? { feedback: note } : {}) },
+            note,
           );
         } else {
           const question = request.questions[0];
           const option = question.options.find((o) => o.label === decision);
           const answers =
-            decision === "skip" ? {} : { [question.id]: feedback ?? option?.value ?? decision };
-          command("threads.respond", { ...base, answers }, feedback);
+            decision === "skip" ? {} : { [question.id]: note ?? option?.value ?? decision };
+          command("threads.respond", { ...base, answers }, note);
         }
       };
     },
   });
+}
+
+function headerFeedback(threadId, connected) {
+  if (active === threadId && loadError)
+    return feedback("thread-error", loadError, {
+      inline: true,
+      action: button({
+        key: "retry",
+        title: "Reconnect",
+        compact: true,
+        disabled: !connected,
+        onPress: () => subscribe(threadId),
+      }),
+    });
+  const edit = edits.get(threadId);
+  if (edit?.error)
+    return feedback("edit-error", edit.error, {
+      inline: true,
+      dismiss: () => edits.delete(threadId),
+    });
+  if (active === threadId && older?.error && !find?.result?.history)
+    return feedback("history-error", older.error, {
+      inline: true,
+      action: button({
+        key: "history-retry",
+        title: "Retry",
+        compact: true,
+        disabled: !loaded || !!older.key,
+        onPress: older.load,
+      }),
+    });
+  return null;
 }
 
 module.exports = {
@@ -876,6 +942,7 @@ module.exports = {
     const check = deletion;
     return header(view, { ...input, project }, machine, {
       details,
+      notice: headerFeedback(threadId, connected),
       context: ready ? meter?.usage : null,
       canDelete: idle && !check?.deleted,
       deletion: check,
@@ -929,7 +996,6 @@ module.exports = {
     )
       reader = null;
     if (active !== thread?.threadId || (connected && thread && !stream)) {
-      if (!failedSubmission && active !== null) commandError = null;
       if (active !== null && active !== thread?.threadId) attachments.dismiss(active ?? "new");
       if (connected) subscribe(thread?.threadId);
       else resetThread(thread?.threadId);
@@ -954,28 +1020,6 @@ module.exports = {
         messageId: recovery.clientId,
       });
     }
-    const error = commandError;
-    const copy = failedSubmission;
-    const editError = edits.get(thread?.threadId)?.error;
-    const fileError = attachments.error(thread?.threadId ?? "new");
-    return col({ w: "full", minH: 0, grow: 1 }, [
-      loadError || error || fileError || editError
-        ? col({ key: "kernel-error", w: "full", px: 24, py: 10, gap: 4 }, [
-            editError ? label(editError, "body", { color: "status-danger", wrap: true }) : null,
-            fileError ? label(fileError, "body", { color: "status-danger", wrap: true }) : null,
-            loadError ? label(loadError, "body", { color: "status-danger", wrap: true }) : null,
-            error ? label(error, "body", { color: "status-danger", wrap: true }) : null,
-            copy?.text
-              ? copySubmission(copy.text, () => {
-                  if (copy === failedSubmission && commandError === error) {
-                    failedSubmission = null;
-                    commandError = null;
-                  }
-                })
-              : null,
-          ])
-        : null,
-      content(view, input),
-    ]);
+    return col({ w: "full", minH: 0, grow: 1 }, [content(view, input)]);
   },
 };
