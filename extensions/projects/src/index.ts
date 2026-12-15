@@ -409,7 +409,9 @@ export default Extension.make({
         const folder = directoryPath === undefined ? root : yield* inside(root, directoryPath);
         yield* outsideGitFolder(folder, caller, "read");
         yield* outsideHome(reached, folder, caller);
-        return yield* Files.list(root, folder, hiddenIn(reached, caller));
+        return yield* Files.list(root, folder, hiddenIn(reached, caller)).pipe(
+          Effect.mapError(explain),
+        );
       }),
     );
 
@@ -435,8 +437,9 @@ export default Extension.make({
         const path = yield* inside(root, relativePath);
         yield* outsideGitFolder(path, caller, "read");
         yield* outsideHome(reached, path, caller);
-        const read = yield* Files.read(path).pipe(Effect.mapError(explain));
-        return { relativePath: relativeTo(root, path), ...read };
+        const name = relativeTo(root, path);
+        const read = yield* Files.read(path, name).pipe(Effect.mapError(explain));
+        return { relativePath: name, ...read };
       }),
     );
 

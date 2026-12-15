@@ -367,6 +367,9 @@ describe("a project's files", () => {
               cwd: root,
               directoryPath: "src",
             }),
+            missingFolder: yield* why(
+              invoke("projects.listEntries", { cwd: root, directoryPath: "src/removed" }),
+            ),
             found: yield* invoke<Entries>("projects.searchEntries", { cwd: root, query: "bot" }),
             folders: yield* invoke<Entries>("projects.searchEntries", {
               cwd: root,
@@ -427,7 +430,10 @@ describe("a project's files", () => {
       });
       expect(result.big).toMatchObject({ byteLength: 1024 * 1024 + 10, truncated: true });
       expect(result.big.contents).toHaveLength(1024 * 1024);
-      expect(result.missing).toContain("There is no file");
+      expect(result.missing).toContain("nothing.ts");
+      expect(result.missing).not.toContain(root);
+      expect(result.missingFolder).toContain("src/removed");
+      expect(result.missingFolder).not.toContain(root);
       expect(result.written.relativePath).toBe("src/new/notes.md");
       expect(NodeFS.readFileSync(NodePath.join(root, "src/new/notes.md"), "utf8")).toBe(
         "# notes\n",

@@ -357,15 +357,24 @@ const ignoredOf = (root: string, paths: ReadonlyArray<string>) =>
         new Set(),
       );
 
+function readFailure(kind: "folder" | "file", name: string, error: unknown) {
+  const code = error instanceof Error && "code" in error ? error.code : undefined;
+  const target = name ? `the ${kind} “${name}”` : "this checkout";
+  if (code === "ENOENT") return refused(`Could not find ${target}.`);
+  if (code === "EACCES" || code === "EPERM") return refused(`Permission denied reading ${target}.`);
+  return refused(`Could not read ${target}.`);
+}
+
 /**
  * The entries of one folder inside `root`, folders first, each marked when Git ignores it,
  * leaving out the entry path `hidden`.
  */
 export const list = (root: string, folder: string, hidden?: string) =>
   Effect.gen(function* () {
-    const children = (yield* Effect.promise(() =>
-      NodeFS.promises.readdir(folder, { withFileTypes: true }).catch(() => []),
-    ))
+    const children = (yield* Effect.tryPromise({
+      try: () => NodeFS.promises.readdir(folder, { withFileTypes: true }),
+      catch: (error) => readFailure("folder", toEntryPath(NodePath.relative(root, folder)), error),
+    }))
       .filter(
         (child) =>
           child.name !== ".git" &&
@@ -390,7 +399,7 @@ export const list = (root: string, folder: string, hidden?: string) =>
   });
 
 /** A text file's contents up to READ_MAX_BYTES, or only its size when it is binary. */
-export const read = (path: string) =>
+export const read = (path: string, relativePath: string) =>
   Effect.tryPromise({
     try: async () => {
       if (!(await NodeFS.promises.stat(path)).isFile()) return "not a file" as const;
@@ -416,15 +425,12 @@ export const read = (path: string) =>
         await handle.close();
       }
     },
-    catch: (error) =>
-      refused(
-        (error as NodeJS.ErrnoException).code === "ENOENT"
-          ? `There is no file at ${path}.`
-          : `${path} could not be read: ${(error as Error).message}`,
-      ),
+    catch: (error) => readFailure("file", relativePath, error),
   }).pipe(
     Effect.flatMap((file) =>
-      file === "not a file" ? Effect.fail(refused(`${path} is not a file.`)) : Effect.succeed(file),
+      file === "not a file"
+        ? Effect.fail(refused(`${relativePath || "This folder"} is not a file.`))
+        : Effect.succeed(file),
     ),
   );
 
