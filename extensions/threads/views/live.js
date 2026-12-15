@@ -270,62 +270,62 @@ function openFind() {
   }
   find = {
     query: "",
-    index: 0,
-    total: 0,
     revision: 0,
     dismiss() {
       find = null;
     },
     search(text, index) {
       const query = text.trim();
-      if (query !== this.needle) {
-        this.total = 0;
-        this.hit = null;
-        this.history = null;
-      }
-      this.needle = query;
-      this.pendingIndex = index;
       this.error = null;
-      this.loading = query
-        ? call("command.invoke", "threads.find", { threadId: active, query, index })
-        : null;
-      this.cursor = null;
+      if (!query) {
+        this.pending = null;
+        this.result = null;
+        return;
+      }
+      this.pending = {
+        key: call("command.invoke", "threads.find", { threadId: active, query, index }),
+        query,
+        index,
+      };
     },
   };
 }
 
 function found(frame) {
-  find.pendingIndex = null;
-  find.loading = null;
-  find.hit = null;
-  find.history = null;
+  const { query, search } = find.pending;
+  find.pending = null;
   if (frame.error) {
+    find.result = null;
     find.error = rpc.reason(frame.error, "Could not find this message. Try again.");
     return;
   }
-  if (!find.cursor) {
-    const { totalMatches, activeIndex, match } = frame.result;
-    find.total = totalMatches;
-    find.index = activeIndex;
-    find.match = match;
-    if (!match) return;
-  }
-  const { entryId, occurrence, historyCursor } = find.match;
-  const matches = (item) => item.messageId === entryId || item.id === entryId;
-  let item = Array.from(items.values()).find(matches);
-  if (!item && find.cursor) {
-    item = frame.result.items.find((entry) => matches(entry.item))?.item;
-    if (item) find.history = frame.result.items;
-  } else if (!item && historyCursor) {
-    find.cursor = historyCursor;
-    find.loading = call("command.invoke", "threads.history", {
-      threadId: active,
-      cursor: historyCursor,
-    });
+  const { totalMatches: total, activeIndex: index, match } = search ?? frame.result;
+  if (!match) {
+    find.result = { query, index, total };
     return;
   }
-  if (item) find.hit = { item, occurrence, query: find.needle, key: frame.id };
-  else find.error = "This result is no longer available. Search again.";
+  const { entryId, occurrence, historyCursor } = match;
+  const matches = (item) => item.messageId === entryId || item.id === entryId;
+  let item = Array.from(items.values()).find(matches);
+  let history;
+  if (!item && search) {
+    history = frame.result.items;
+    item = history.find((entry) => matches(entry.item))?.item;
+  } else if (!item && historyCursor) {
+    find.pending = {
+      key: call("command.invoke", "threads.history", { threadId: active, cursor: historyCursor }),
+      query,
+      index,
+      search: frame.result,
+    };
+    return;
+  }
+  if (!item) {
+    find.result = null;
+    find.error = "This result is no longer available. Search again.";
+    return;
+  }
+  find.result = { query, index, total, history, hit: { item, occurrence, query, key: frame.id } };
 }
 
 function refreshDetails() {
@@ -361,7 +361,7 @@ function receive(frame) {
     }
     return;
   }
-  if (find?.loading && frame.id === find.loading) return found(frame);
+  if (find?.pending && frame.id === find.pending.key) return found(frame);
   if (machine?.key && frame.id === machine.key) {
     machine = frame.error
       ? { error: rpc.reason(frame.error, "Machine unavailable") }

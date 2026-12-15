@@ -1147,7 +1147,7 @@ module.exports = {
   render(view, { thread, cwd }, providers, actions) {
     const threadId = thread.threadId;
     const find = actions?.find;
-    const { rows, live, request, hit } = derive(threadId, find);
+    const { rows, live, request, hit } = derive(threadId, find?.result);
     const match = hit ? (hit.location ??= locate(hit, cwd)) : null;
     const selected = hit
       ? rows.findIndex(

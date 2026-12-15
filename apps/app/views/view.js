@@ -399,11 +399,13 @@ function findButton(key, title, find, setFind) {
 
 function findBar(key, find, lines, dismiss) {
   const prefix = find.search ? key + "-" : "";
-  const count = find.total ?? find.matches.length;
+  const result = find.search ? find.result : find;
+  const count = find.search ? result?.total : find.matches.length;
+  const canStep = count && (!find.search || result.query === find.query.trim());
   function step(delta, refocus = true) {
     if (refocus) find.revision++;
-    if (!count) return;
-    const next = ((find.pendingIndex ?? find.index) + count + delta) % count;
+    if (!canStep) return;
+    const next = ((find.pending?.index ?? result.index) + count + delta) % count;
     if (find.search) find.search(find.query, next);
     else find.index = next;
   }
@@ -417,8 +419,8 @@ function findBar(key, find, lines, dismiss) {
         initial: find.query,
         onChange: ({ text }) => {
           find.query = text;
-          find.index = 0;
           if (find.search) return find.search(text, 0);
+          find.index = 0;
           const needle = text.toLowerCase();
           find.matches = [];
           if (needle)
@@ -429,9 +431,9 @@ function findBar(key, find, lines, dismiss) {
         onHistory: ({ step: delta }) => step(delta, false),
         onEscape: dismiss,
       }),
-      ui.row({ w: 16 * String(count).length + 12, center: true, shrink: false }, [
-        find.query.trim() && !find.error && (count || !find.loading)
-          ? label((count ? find.index + 1 : 0) + " / " + count, "meta", {
+      ui.row({ w: 16 * String(count ?? 0).length + 12, center: true, shrink: false }, [
+        find.query.trim() && count != null
+          ? label((count ? result.index + 1 : 0) + " / " + count, "meta", {
               key: prefix + "match-count",
             })
           : null,
@@ -441,13 +443,13 @@ function findBar(key, find, lines, dismiss) {
           key: prefix + "find-previous",
           title: "Previous match",
           symbol: "left",
-          onPress: count ? () => step(-1) : undefined,
+          onPress: canStep ? () => step(-1) : undefined,
         }),
         iconButton({
           key: prefix + "find-next",
           title: "Next match",
           symbol: "right",
-          onPress: count ? () => step(1) : undefined,
+          onPress: canStep ? () => step(1) : undefined,
         }),
         iconButton({
           key: prefix + "find-dismiss",

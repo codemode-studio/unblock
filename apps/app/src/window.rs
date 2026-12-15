@@ -4334,12 +4334,12 @@ mod tests {
             &mut rt,
             &stream,
             json!({"kind":"snapshot","projection":{"runs":[],"visibleTurnItems":[
-                {"item":{"id":"m","messageId":"a","type":"user_message","runId":"r","text":"test ".repeat(10)}}
+                {"item":{"id":"m","messageId":"a","type":"user_message","runId":"r","text":"retr ".repeat(9)+"retry"}}
             ]}}),
         );
         find_shortcut(&mut rt);
         let field = focused(&rt).unwrap();
-        rt.paste("test");
+        rt.paste("retr");
         rt.frame(0.1);
         let result = |index: usize| json!({"totalMatches":10,"activeIndex":index,"match":{"entryId":"a","runId":"r","occurrence":index}});
         reply(&mut rt, &rx.try_recv().unwrap(), result(0));
@@ -4349,6 +4349,7 @@ mod tests {
             (Some("thread-find-previous"), 10, 9),
             (None, 9, 10),
             (Some("thread-find-next"), 10, 1),
+            (Some("thread-find-previous"), 1, 10),
         ] {
             if let Some(key) = button {
                 rt.click(key);
@@ -4380,9 +4381,50 @@ mod tests {
                 check_find_field(&rt, &field, bounds);
             }
         }
-        rt.paste("s");
+        let highlight = |rt: &mut Runtime<Window>| {
+            rt.capture_subtree_pixels("thread-match")
+                .unwrap()
+                .to_rgba()
+                .unwrap()
+                .2
+        };
+        let before = highlight(&mut rt);
+        rt.paste("y");
+        for _ in 0..6 {
+            rt.frame(1. / 60.);
+            assert_eq!(
+                element(&rt, "thread-match-count").text.as_deref(),
+                Some("10 / 10")
+            );
+            check_find_field(&rt, &field, bounds);
+            assert!(highlight(&mut rt) == before);
+        }
+        let search = rx.try_recv().unwrap();
+        assert_eq!(search["params"]["input"]["query"], "retry");
+        press(&mut rt, rune::Key::Enter);
+        assert!(rx.try_recv().is_err(), "used the previous query's count");
+        reply(
+            &mut rt,
+            &search,
+            json!({"totalMatches":1,"activeIndex":0,"match":{"entryId":"a","runId":"r","occurrence":0}}),
+        );
+        assert_eq!(
+            element(&rt, "thread-match-count").text.as_deref(),
+            Some("1 / 1")
+        );
+        assert!(highlight(&mut rt) != before);
+        rt.paste("z");
         rt.frame(0.1);
-        assert_eq!(rx.try_recv().unwrap()["params"]["input"]["query"], "tests");
+        reply(
+            &mut rt,
+            &rx.try_recv().unwrap(),
+            json!({"totalMatches":0,"activeIndex":0,"match":null}),
+        );
+        assert_eq!(
+            element(&rt, "thread-match-count").text.as_deref(),
+            Some("0 / 0")
+        );
+        assert!(rt.find("thread-match").is_none());
     }
 
     fn check_panel_find(rt: &mut Runtime<Window>, query: &str) {
@@ -4495,6 +4537,18 @@ mod tests {
         hit(&mut rt, 2, "answer", 0, "retry now.");
         press(&mut rt, rune::Key::Up);
         hit(&mut rt, 1, "thought", 0, "Retry safely.");
+        for _ in 0..5 {
+            press(&mut rt, rune::Key::Backspace);
+        }
+        assert!(rt.find("thread-match-count").is_none() && rt.find("thread-match").is_none());
+        for stale in rx.try_iter() {
+            reply(
+                &mut rt,
+                &stale,
+                json!({"activeIndex":0,"totalMatches":1,"match":{"entryId":"question","occurrence":0}}),
+            );
+        }
+        assert!(rt.find("thread-match-count").is_none() && rt.find("thread-match").is_none());
         press(&mut rt, rune::Key::Escape);
         rt.frame(0.3);
         assert!(rt.find("thread-find-bar").is_none() && rt.find("thread-match").is_none());
@@ -4531,14 +4585,61 @@ mod tests {
             element(&rt, "thread-match").text.as_deref(),
             Some("Fix uploads.")
         );
+        rt.paste("ed");
+        rt.frame(0.1);
+        let search = rx.try_recv().unwrap();
+        reply(
+            &mut rt,
+            &search,
+            json!({"totalMatches":1,"activeIndex":0,"match":{"entryId":"older","runId":"older-run","occurrence":0,"historyCursor":"earlier"}}),
+        );
+        let older = rx.try_recv().unwrap();
+        assert_eq!(
+            element(&rt, "thread-match-count").text.as_deref(),
+            Some("1 / 2")
+        );
+        assert_eq!(
+            element(&rt, "thread-match").text.as_deref(),
+            Some("Fix uploads.")
+        );
+        reply(
+            &mut rt,
+            &older,
+            json!({"items":[{"item":{"type":"assistant_message","id":"older-item","runId":"older-run","messageId":"older","text":"Fixed uploads."}}]}),
+        );
+        assert_eq!(
+            element(&rt, "thread-match-count").text.as_deref(),
+            Some("1 / 1")
+        );
+        assert_eq!(
+            element(&rt, "thread-match").text.as_deref(),
+            Some("Fixed uploads.")
+        );
         rt.click("thread-find-previous");
         rt.frame(0.1);
         let last = rx.try_recv().unwrap();
-        assert_eq!(last["params"]["input"]["index"], 1);
+        assert_eq!(
+            last["params"]["input"],
+            json!({"threadId":"t","query":"fixed","index":0})
+        );
+        reply(&mut rt, &last, found.clone());
+        let failed = rx.try_recv().unwrap();
+        receive(
+            &mut rt,
+            Data::from_json(&json!({"id":failed["id"],"error":{"message":"History unavailable."}})),
+        );
+        assert!(
+            shows(&rt, "History unavailable.")
+                && rt.find("thread-match-count").is_none()
+                && rt.find("thread-match").is_none()
+        );
+        rt.paste("!");
+        rt.frame(0.1);
+        let last = rx.try_recv().unwrap();
         rt.click("thread-find-dismiss");
         rt.frame(0.2);
         reply(&mut rt, &last, found);
-        assert!(rt.find("thread-match").is_none() && !shows(&rt, "Fix uploads."));
+        assert!(rt.find("thread-match").is_none() && !shows(&rt, "Fixed uploads."));
         assert!(rx.try_recv().is_err());
     }
 
