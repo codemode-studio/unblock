@@ -110,9 +110,6 @@ export const handle = Effect.fnUntraced(function* <Input, Output, R>(
     );
   }
   const takesObject = SchemaAST.isObjects(SchemaAST.toEncoded(command.input.ast));
-  const inputSchema = takesObject
-    ? { type: "object", ...jsonSchema(command.input) }
-    : jsonSchema(command.input);
   if (command.expose.includes("agent") || command.expose.includes("link")) {
     if (!takesObject) {
       return yield* notRegistered(
@@ -133,23 +130,42 @@ export const handle = Effect.fnUntraced(function* <Input, Output, R>(
   const services = yield* Effect.context<R>();
   let decodeInput: ((input: unknown) => Input) | undefined;
   let encodeOutput: ((output: Output) => unknown) | undefined;
+  let cachedInputSchema: unknown;
+  let hasInputSchema = false;
+  let cachedOutputSchema: unknown;
+  let hasOutputSchema = false;
+
+  const descriptor: CommandDescriptor = {
+    id,
+    extensionId: extension.id,
+    title: command.title,
+    ...(command.description === undefined ? {} : { description: command.description }),
+    get input() {
+      if (!hasInputSchema) {
+        const schema = jsonSchema(command.input);
+        cachedInputSchema = takesObject ? { type: "object", ...schema } : schema;
+        hasInputSchema = true;
+      }
+      return cachedInputSchema;
+    },
+    get output() {
+      if (!hasOutputSchema) {
+        cachedOutputSchema = jsonSchema(command.output);
+        hasOutputSchema = true;
+      }
+      return cachedOutputSchema;
+    },
+    access: command.access,
+    expose: command.expose,
+    ...(command.acceptsLinks === true ? { acceptsLinks: true } : {}),
+    ...(command.acceptsAutomations === true ? { acceptsAutomations: true } : {}),
+    ...(command.listedToAgents === true && command.expose.includes("agent")
+      ? { listedToAgents: true }
+      : {}),
+  };
 
   yield* ExtensionPoint.contribute(point, {
-    descriptor: {
-      id,
-      extensionId: extension.id,
-      title: command.title,
-      ...(command.description === undefined ? {} : { description: command.description }),
-      input: inputSchema,
-      output: jsonSchema(command.output),
-      access: command.access,
-      expose: command.expose,
-      ...(command.acceptsLinks === true ? { acceptsLinks: true } : {}),
-      ...(command.acceptsAutomations === true ? { acceptsAutomations: true } : {}),
-      ...(command.listedToAgents === true && command.expose.includes("agent")
-        ? { listedToAgents: true }
-        : {}),
-    },
+    descriptor,
     implementation: {
       run: (input, caller) =>
         Effect.suspend((): Effect.Effect<unknown, CommandInputInvalid | CommandFailed> => {

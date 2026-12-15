@@ -101,36 +101,63 @@ export const handle = Effect.fnUntraced(function* <
   }
 
   const services = yield* Effect.context<R>();
-  const decodeInput = Schema.decodeUnknownEffect(Schema.toCodecJson(stream.input));
-  const encodeItem = Schema.encodeUnknownEffect(Schema.toCodecJson(stream.item));
+  let decodeInput: ((input: unknown) => Input) | undefined;
+  let encodeItem: ((item: Item) => unknown) | undefined;
+  let cachedInputSchema: unknown;
+  let hasInputSchema = false;
+  let cachedItemSchema: unknown;
+  let hasItemSchema = false;
 
   const ended = yield* Deferred.make<never, StreamEnded>();
   yield* Effect.addFinalizer(() => Deferred.fail(ended, new StreamEnded({ id })));
 
-  yield* ExtensionPoint.contribute(point, {
-    descriptor: {
-      id,
-      extensionId: extension.id,
-      title: stream.title,
-      ...(stream.description === undefined ? {} : { description: stream.description }),
-      input: jsonSchema(stream.input),
-      item: jsonSchema(stream.item),
-      access: stream.access,
-      ...(stream.acceptsLinks === true ? { acceptsLinks: true } : {}),
+  const descriptor: StreamDescriptor = {
+    id,
+    extensionId: extension.id,
+    title: stream.title,
+    ...(stream.description === undefined ? {} : { description: stream.description }),
+    get input() {
+      if (!hasInputSchema) {
+        cachedInputSchema = jsonSchema(stream.input);
+        hasInputSchema = true;
+      }
+      return cachedInputSchema;
     },
+    get item() {
+      if (!hasItemSchema) {
+        cachedItemSchema = jsonSchema(stream.item);
+        hasItemSchema = true;
+      }
+      return cachedItemSchema;
+    },
+    access: stream.access,
+    ...(stream.acceptsLinks === true ? { acceptsLinks: true } : {}),
+  };
+
+  yield* ExtensionPoint.contribute(point, {
+    descriptor,
     implementation: {
       subscribe: (input, subscriber) =>
         EffectStream.unwrap(
-          decodeInput(input).pipe(
-            Effect.mapError((error) => new StreamInputInvalid({ id, issue: error.message })),
-            Effect.map((decoded) =>
+          Effect.suspend(() => {
+            let decoded: Input;
+            try {
+              decodeInput ??= Schema.decodeUnknownSync(Schema.toCodecJson(stream.input));
+              decoded = decodeInput(input);
+            } catch (error) {
+              return Effect.fail(
+                new StreamInputInvalid({
+                  id,
+                  issue: error instanceof Error ? error.message : String(error),
+                }),
+              );
+            }
+            return Effect.succeed(
               EffectStream.suspend(() => handler(decoded, subscriber)).pipe(
-                EffectStream.mapEffect(({ sequence, item }) =>
-                  Effect.map(Effect.orDie(encodeItem(item)), (encoded) => ({
-                    sequence,
-                    item: encoded,
-                  })),
-                ),
+                EffectStream.map(({ sequence, item }) => {
+                  encodeItem ??= Schema.encodeUnknownSync(Schema.toCodecJson(stream.item));
+                  return { sequence, item: encodeItem(item) };
+                }),
                 EffectStream.provideContext(services),
                 EffectStream.mapError((error) => new StreamFailed({ id, reason: error.message })),
                 EffectStream.catchDefect((defect) =>
@@ -139,8 +166,8 @@ export const handle = Effect.fnUntraced(function* <
                   ),
                 ),
               ),
-            ),
-          ),
+            );
+          }),
         ).pipe(EffectStream.interruptWhen(Deferred.await(ended))),
     },
   });

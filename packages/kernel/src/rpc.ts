@@ -63,13 +63,21 @@ const narrowed = (ceiling: Caller, sent: Caller | undefined): Caller => {
   };
 };
 
-const commandEntry =
-  (schemas: ListedSchemas | undefined) =>
-  ({ input, output, ...entry }: CommandDescriptor) => ({
-    ...entry,
-    ...(schemas === undefined ? {} : { input }),
-    ...(schemas === "all" ? { output } : {}),
-  });
+const commandEntry = (schemas: ListedSchemas | undefined) => (descriptor: CommandDescriptor) => ({
+  id: descriptor.id,
+  extensionId: descriptor.extensionId,
+  title: descriptor.title,
+  ...(descriptor.description === undefined ? {} : { description: descriptor.description }),
+  access: descriptor.access,
+  expose: descriptor.expose,
+  ...(descriptor.acceptsLinks === undefined ? {} : { acceptsLinks: descriptor.acceptsLinks }),
+  ...(descriptor.acceptsAutomations === undefined
+    ? {}
+    : { acceptsAutomations: descriptor.acceptsAutomations }),
+  ...(descriptor.listedToAgents === undefined ? {} : { listedToAgents: descriptor.listedToAgents }),
+  ...(schemas === undefined ? {} : { input: descriptor.input }),
+  ...(schemas === "all" ? { output: descriptor.output } : {}),
+});
 
 const projectedCommandCache = new WeakMap<
   ReadonlyArray<CommandDescriptor>,
@@ -94,13 +102,16 @@ const projectCommands = (
   return cached;
 };
 
-const streamEntry =
-  (schemas: ListedSchemas | undefined) =>
-  ({ input, item, ...entry }: StreamDescriptor) => ({
-    ...entry,
-    ...(schemas === undefined ? {} : { input }),
-    ...(schemas === "all" ? { item } : {}),
-  });
+const streamEntry = (schemas: ListedSchemas | undefined) => (descriptor: StreamDescriptor) => ({
+  id: descriptor.id,
+  extensionId: descriptor.extensionId,
+  title: descriptor.title,
+  ...(descriptor.description === undefined ? {} : { description: descriptor.description }),
+  access: descriptor.access,
+  ...(descriptor.acceptsLinks === undefined ? {} : { acceptsLinks: descriptor.acceptsLinks }),
+  ...(schemas === undefined ? {} : { input: descriptor.input }),
+  ...(schemas === "all" ? { item: descriptor.item } : {}),
+});
 
 /** What `kernel.hello` says about a caller: never its thread, space or link's name. */
 const summaryOf = (caller: Caller): CallerSummary => ({
