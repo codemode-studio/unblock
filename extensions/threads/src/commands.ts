@@ -252,10 +252,22 @@ const Delete = Command.make("threads.delete", {
   }),
 });
 
+const ClientMessageId = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9._:-]{1,128}$/));
+
+const CheckSend = Command.make("threads.checkSend", {
+  title: "Check a send",
+  description: "Check your threads.send messageId. An in-flight message may still arrive.",
+  access: "read",
+  expose: ["cli", "agent"],
+  acceptsLinks: true,
+  input: Schema.Struct({ threadId: ThreadId, messageId: ClientMessageId }),
+  output: Schema.Struct({ messageId: MessageId, recorded: Schema.Boolean }),
+});
+
 const Send = Command.make("threads.send", {
   title: "Send a message to a thread",
   description:
-    "Sends a message to a thread and says whether it started a run, queued or steered. mode auto (the default) starts a run on an idle thread, and steers a running one when its agent can be steered or queues; queue waits for the running run to end; steer and restart need a running run. Omit threadId for this thread, and modelSelection to keep its model. A send repeated with the same messageId sends nothing again and answers as the first did.",
+    "Auto (default) starts an idle thread or steers the active run, queuing if unsupported. Queue waits for the run to end. Steer and restart require an active run. Defaults to this thread and its model. Returns the delivery and run.",
   access: "write",
   expose: ["palette", "cli", "agent"],
   acceptsLinks: true,
@@ -271,14 +283,14 @@ const Send = Command.make("threads.send", {
         .annotate({ description: "Ids threads.attachmentFinish gave." }),
     ),
     messageId: Schema.optional(
-      Schema.String.check(Schema.isPattern(/^[A-Za-z0-9._:-]{1,128}$/)).annotate({
+      ClientMessageId.annotate({
         description:
-          "An id the sender chooses for the message, new for each message, so a send retried after a lost connection is not sent twice: 1 to 128 letters, digits, '.', '_', ':' or '-'. The message is stored under an id made from it and the thread, which the output gives.",
+          "Choose a unique id per message. Reuse it to get the original result without resending. The returned id is scoped to the thread.",
       }),
     ),
     outputSchema: Schema.optional(
       OutputSchema.annotate({
-        description: "A JSON Schema the run's result must match; threads.wait gives it as output.",
+        description: "JSON Schema for the result returned by threads.wait.",
       }),
     ),
   }),
@@ -540,6 +552,9 @@ export const newId = (prefix: string) => `${prefix}:${NodeCrypto.randomUUID()}`;
 
 const digest = (...parts: ReadonlyArray<string>) =>
   NodeCrypto.createHash("sha256").update(JSON.stringify(parts)).digest("base64url");
+
+const storedMessageId = (threadId: ThreadId, clientId: string) =>
+  MessageId.make(`sent:${digest(threadId, clientId)}`);
 
 export const provenance = (caller: Caller) =>
   caller.who === "agent"
@@ -1032,6 +1047,23 @@ export const register = Effect.fnUntraced(function* (
     }).pipe(Effect.scoped, withoutHooksFor(caller)),
   );
 
+  const recorded = (threadId: ThreadId, messageId: MessageId) =>
+    threads.getMessagesById(threadId, [messageId]).pipe(
+      Effect.map((messages) => messages.has(messageId)),
+      Effect.mapError(failure),
+    );
+
+  yield* Command.handle(CheckSend, (input, caller) =>
+    Effect.gen(function* () {
+      const { threadId } = input;
+      yield* ownThreadOrTask(caller, threadId);
+      const thread = yield* changeable(caller, threadId);
+      if (thread.deletedAt !== null) return yield* refuse("This thread no longer exists.");
+      const messageId = storedMessageId(threadId, input.messageId);
+      return { messageId, recorded: yield* recorded(threadId, messageId) };
+    }),
+  );
+
   yield* Command.handle(Send, (input, caller) =>
     Effect.gen(function* () {
       const threadId = yield* threadOf(caller, input.threadId);
@@ -1048,21 +1080,16 @@ export const register = Effect.fnUntraced(function* (
               commandId: CommandId.make(newId("command")),
             }
           : {
-              messageId: MessageId.make(`sent:${digest(threadId, input.messageId)}`),
+              messageId: storedMessageId(threadId, input.messageId),
               commandId: CommandId.make(
                 `send:${digest(threadId, input.messageId, JSON.stringify([input.text, input.mode ?? "auto", input.modelSelection ?? null, ...(input.attachments ?? [])]), ...(input.outputSchema === undefined ? [] : [JSON.stringify(input.outputSchema)]))}`,
               ),
             };
       const resent = input.messageId !== undefined && (yield* threads.hasReceipt(commandId));
-      if (input.messageId !== undefined && !resent) {
-        const { messages } = yield* threads
-          .getThreadRecords(threadId, ["messages"], { messageIds: [messageId] })
-          .pipe(Effect.mapError(failure));
-        if (messages.length > 0) {
-          return yield* refuse(
-            `The messageId ${input.messageId} was already used for another message in thread ${threadId}. Send this one with a new messageId.`,
-          );
-        }
+      if (input.messageId !== undefined && !resent && (yield* recorded(threadId, messageId))) {
+        return yield* refuse(
+          `The messageId ${input.messageId} was already used for another message in thread ${threadId}. Send this one with a new messageId.`,
+        );
       }
       const sending = {
         projectId: thread.projectId,
@@ -1082,7 +1109,15 @@ export const register = Effect.fnUntraced(function* (
         resent || input.attachments === undefined || input.attachments.length === 0
           ? threads.sendToThread(sending)
           : uploads.send(ownerOf(caller), input.attachments, sending)
-      ).pipe(Effect.mapError(failure));
+      ).pipe(
+        Effect.mapError((cause) =>
+          cause instanceof ThreadManagementService.ThreadManagementThreadNotFoundError
+            ? new Command.Failure({
+                reason: "This thread no longer exists. Start a new thread to send your message.",
+              })
+            : failure(cause),
+        ),
+      );
       return {
         threadId,
         messageId,

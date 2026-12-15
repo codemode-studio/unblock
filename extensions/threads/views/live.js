@@ -33,7 +33,8 @@ let awaitingRun;
 let loadError;
 let commandError;
 const unknownOutcome = "Connection lost. Check the thread before trying again.";
-let failedText;
+let failedSubmission;
+const uncertain = new Map();
 let draftChoice;
 let modelChoice;
 let created;
@@ -53,7 +54,7 @@ function call(method, id, input) {
 function command(id, input, text) {
   if (pending) return;
   commandError = null;
-  failedText = null;
+  failedSubmission = null;
   pending = { key: call("command.invoke", id, input), id, text, model: input.modelSelection };
 }
 
@@ -183,7 +184,28 @@ function apply(item) {
   return true;
 }
 
+function lostSend() {
+  const { threadId, clientId, text } = submission;
+  uncertain.set(threadId, { clientId, text });
+  submission = null;
+}
+
+function confirmFromHistory() {
+  const id = uncertain.get(active)?.canonical;
+  if (!id) return;
+  for (const page of [items, older?.items]) {
+    if (!page) continue;
+    for (const item of page.values()) {
+      if (item.type === "user_message" && item.messageId === id) {
+        uncertain.delete(active);
+        return;
+      }
+    }
+  }
+}
+
 function refresh() {
+  confirmFromHistory();
   if (awaitingRun && runs.has(awaitingRun)) awaitingRun = null;
   const rows = Array.from(items.values(), (item) => ({ item }));
   const current = active ?? "new";
@@ -206,10 +228,12 @@ function refresh() {
 
 function sendSubmitted(queue) {
   const { threadId, text, attachments: files } = submission;
+  submission.clientId = crypto.randomUUID();
   command(
     "threads.send",
     {
       threadId,
+      messageId: submission.clientId,
       text,
       ...(queue ? { mode: "queue" } : {}),
       ...(files?.length ? { attachments: files.map((file) => file.id) } : {}),
@@ -446,6 +470,19 @@ function checkedDeletion({ result, error }) {
 }
 
 function receive(frame) {
+  if (!frame.chunk && uncertain.size) {
+    for (const [threadId, send] of uncertain) {
+      if (!send.key || send.key !== frame.id) continue;
+      send.key = null;
+      if (frame.error || !nonblank(frame.result?.messageId)) return;
+      if (frame.result.recorded === true) uncertain.delete(threadId);
+      else {
+        send.canonical = frame.result.messageId;
+        if (threadId === active) confirmFromHistory();
+      }
+      return;
+    }
+  }
   if (deletion?.key && frame.id === deletion.key) return checkedDeletion(frame);
   if (older?.key && frame.id === older.key) return prepend(frame);
   if (find?.pending && frame.id === find.pending.key) return found(frame);
@@ -538,10 +575,15 @@ function receive(frame) {
     const { id, text, model } = pending;
     pending = null;
     if (frame.error) {
+      if (id === "threads.send" && rpc.interrupted(frame.error)) {
+        lostSend();
+        refresh();
+        return;
+      }
       commandError = rpc.interrupted(frame.error)
         ? unknownOutcome
         : rpc.reason(frame.error, "Command failed. Check the thread before trying again.");
-      failedText = text;
+      failedSubmission = text ? { text } : null;
       if (id === "threads.setModel") modelChoice = null;
       if (id === "threads.create" || id === "threads.send") {
         attachments.restore(submission);
@@ -579,9 +621,14 @@ function offline() {
   for (const [id, edit] of edits) {
     if (edit.key) finishEdit(id, edit, unknownOutcome, true);
   }
-  if (pending) {
-    failedText = pending.text;
+  if (pending?.id === "threads.send") lostSend();
+  else if (pending) {
+    failedSubmission = pending.text ? { text: pending.text } : null;
     commandError = unknownOutcome;
+  }
+  for (const send of uncertain.values()) {
+    send.key = null;
+    send.checkOnReconnect = true;
   }
   pending = null;
   projects = null;
@@ -802,7 +849,7 @@ module.exports = {
     )
       reader = null;
     if (active !== thread?.threadId || (connected && thread && !stream)) {
-      if (!failedText && active !== null) commandError = null;
+      if (!failedSubmission && active !== null) commandError = null;
       if (active !== null && active !== thread?.threadId) attachments.dismiss(active ?? "new");
       if (connected) subscribe(thread?.threadId);
       else resetThread(thread?.threadId);
@@ -820,29 +867,47 @@ module.exports = {
       timeline.resetDraft();
     } else if (connected && !projects && !listing)
       listing = call("command.invoke", "projects.list", {});
+    const recovery = uncertain.get(thread?.threadId);
+    if (connected && recovery?.checkOnReconnect) {
+      recovery.checkOnReconnect = false;
+      recovery.key = call("command.invoke", "threads.checkSend", {
+        threadId: thread.threadId,
+        messageId: recovery.clientId,
+      });
+    }
+    const error = commandError ?? (recovery && unknownOutcome);
+    const copy = commandError ? failedSubmission : recovery;
     const editError = edits.get(thread?.threadId)?.error;
     const fileError = attachments.error(thread?.threadId ?? "new");
     return col({ w: "full", minH: 0, grow: 1 }, [
-      loadError || commandError || fileError || editError
+      loadError || error || fileError || editError
         ? col({ key: "kernel-error", w: "full", px: 24, py: 10, gap: 4 }, [
             editError ? label(editError, "body", { color: "status-danger", wrap: true }) : null,
             fileError ? label(fileError, "body", { color: "status-danger", wrap: true }) : null,
             loadError ? label(loadError, "body", { color: "status-danger", wrap: true }) : null,
-            commandError
-              ? label(commandError, "body", { color: "status-danger", wrap: true })
-              : null,
-            failedText
-              ? copyText({ text: failedText }, [
-                  button({
-                    key: "copy-unsent",
-                    title: "Copy submitted text",
-                    compact: true,
-                    onPress() {
-                      failedText = null;
-                      commandError = null;
+            error ? label(error, "body", { color: "status-danger", wrap: true }) : null,
+            copy?.text
+              ? copyText(
+                  {
+                    text: copy.text,
+                    onCopied() {
+                      if (copy === failedSubmission && commandError === error) {
+                        failedSubmission = null;
+                        commandError = null;
+                      } else if (uncertain.get(thread?.threadId) === copy) {
+                        uncertain.delete(thread.threadId);
+                      }
                     },
-                  }),
-                ])
+                  },
+                  [
+                    button({
+                      key: "copy-unsent",
+                      title: "Copy submitted text",
+                      compact: true,
+                      onPress: () => {},
+                    }),
+                  ],
+                )
               : null,
           ])
         : null,

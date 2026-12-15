@@ -766,6 +766,7 @@ describe("work from a link", () => {
           };
           const notOwned = {
             send: yield* refused("threads.send", { threadId: person, text: "Hi" }),
+            checkSend: yield* refused("threads.checkSend", { threadId: person, messageId: "sent" }),
             interrupt: yield* refused("threads.interrupt", { threadId: person }),
             interruptRun: yield* refused("threads.interrupt", {
               threadId: own,
@@ -975,6 +976,7 @@ describe("work from a link", () => {
         },
         notOwned: {
           send: fence(person),
+          checkSend: fence(person),
           interrupt: fence(person),
           interruptRun: `Run ${result.personRun} does not belong to thread ${own}.`,
           respond: needsAuto("threads.respond"),

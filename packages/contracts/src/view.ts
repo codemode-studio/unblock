@@ -211,7 +211,10 @@ export type ViewFieldAction = typeof ViewFieldAction.Type;
 export const ViewPickFiles = Schema.Struct({});
 export type ViewPickFiles = typeof ViewPickFiles.Type;
 
-/** Copies `text` to the clipboard when its single child is pressed, after the child's own press. */
+/**
+ * Copies `text` to the clipboard after the child's own press. The optional `onCopied` handler
+ * runs only when the clipboard accepts the text.
+ */
 export const ViewCopyText = Schema.Struct({
   text: Schema.String,
 });

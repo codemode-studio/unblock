@@ -554,7 +554,15 @@ describe("the threads extension", () => {
           const started = yield* send(threadId, "List the files");
           const first = yield* nextTurn(threadId);
 
-          const queued = yield* send(threadId, "Then run the tests", "queue");
+          const queued = yield* invoke<Sent & { messageId: string }>("threads.send", {
+            threadId,
+            text: "Then run the tests",
+            mode: "queue",
+            messageId: "pending-tests",
+          });
+          expect(
+            yield* invoke("threads.checkSend", { threadId, messageId: "pending-tests" }),
+          ).toEqual({ messageId: queued.messageId, recorded: true });
           const steered = yield* send(threadId, "Skip hidden files");
           const steer = yield* invoke<{ runId: string; text: string }>("scripted.next-steer", {});
 
@@ -582,7 +590,7 @@ describe("the threads extension", () => {
   );
 
   it(
-    "sends a message repeated with the same messageId once, and answers the repeat as the first send",
+    "confirms a lost send by messageId without starting another turn and answers retries as the first send",
     SLOW,
     async () => {
       const result = await run(
@@ -595,7 +603,18 @@ describe("the threads extension", () => {
               text,
               messageId: "message:retried",
             });
+          const check = invoke<{ messageId: string; recorded: boolean }>("threads.checkSend", {
+            threadId,
+            messageId: "message:retried",
+          });
+          const pending = yield* check;
+          expect(pending.recorded).toBe(false);
           const first = yield* sendOnce("List the files");
+          expect(pending.messageId).toBe(first.messageId);
+          expect(yield* check).toEqual({ messageId: first.messageId, recorded: true });
+          expect(
+            yield* invoke("threads.checkSend", { threadId, messageId: "message:another" }),
+          ).toMatchObject({ recorded: false });
           const turn = yield* nextTurn(threadId);
           const repeated = yield* sendOnce("List the files");
           const changed = yield* refusalOf(sendOnce("List the files again"));
@@ -1254,7 +1273,13 @@ describe("the threads extension", () => {
         const noThread = await writer.call("threads_read", {});
         const listed = await reader.call("threads_list", {});
         const refused = await reader.call("threads_send", { threadId, text: "Hello" });
-        const sent = await writer.call("threads_send", { threadId, text: "From an agent" });
+        const submission = { threadId, messageId: "from-agent" };
+        const sent = await writer.call("threads_send", { ...submission, text: "From an agent" });
+        const receipt = await reader.call("threads_checkSend", submission);
+        expect(JSON.parse(receipt.text)).toEqual({
+          messageId: JSON.parse(sent.text).messageId,
+          recorded: true,
+        });
         const written = await run(
           Effect.gen(function* () {
             yield* complete((yield* nextTurn(threadId)).turn);
@@ -1280,6 +1305,7 @@ describe("the threads extension", () => {
             "threads_browse",
             "threads_cancelQueued",
             "threads_checkDelete",
+            "threads_checkSend",
             "threads_clone",
             "threads_cloneCancel",
             "threads_create",
@@ -1753,7 +1779,7 @@ describe("the threads extension", () => {
           ),
         },
       }).toEqual({
-        tools: { threads: 55, search: [] },
+        tools: { threads: 56, search: [] },
         shortTools: [
           "callTool",
           "mcp-servers_tools",
@@ -4069,6 +4095,10 @@ describe("a thread in a Git repository", () => {
         Effect.gen(function* () {
           const inFolder = yield* createIn(scratch.repo, { type: "folder" });
           const folderDeleted = yield* deleteThread(inFolder.threadId);
+          const failed = yield* refusalOf(send(inFolder.threadId, "A message after deletion"));
+          expect(failed).not.toContain(inFolder.threadId);
+          expect(failed).not.toContain(scratch.repo);
+          expect(failed).toMatch(/new thread/i);
 
           const shared = yield* createIn(scratch.repo);
           const worktree = shared.worktreePath ?? "";

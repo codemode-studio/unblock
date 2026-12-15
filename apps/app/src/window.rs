@@ -825,6 +825,14 @@ mod tests {
         );
     }
 
+    fn assert_send(call: &Value, mut input: Value) {
+        assert_eq!(call["params"]["id"], "threads.send");
+        let id = call["params"]["input"]["messageId"].as_str().unwrap();
+        assert!(!id.is_empty());
+        input["messageId"] = json!(id);
+        assert_eq!(call["params"]["input"], input);
+    }
+
     fn progress(rt: &Runtime<Window>, key: &str) {
         assert!(
             !rt.elements()
@@ -1029,9 +1037,9 @@ mod tests {
         rt.click("composer-loose");
         rt.paste("Continue");
         press(&mut rt, rune::Key::Enter);
-        assert_eq!(
-            rx.try_recv().unwrap()["params"],
-            json!({"id":"threads.send","input":{"threadId":"loose","text":"Continue"}})
+        assert_send(
+            &rx.try_recv().unwrap(),
+            json!({"threadId":"loose","text":"Continue"}),
         );
     }
 
@@ -1186,9 +1194,9 @@ mod tests {
         assert!(rx.try_recv().is_err());
         rt.click("send");
         rt.frame(0.1);
-        assert_eq!(
-            rx.try_recv().unwrap()["params"]["input"],
-            json!({"threadId":"fresh","text":"Follow up!"})
+        assert_send(
+            &rx.try_recv().unwrap(),
+            json!({"threadId":"fresh","text":"Follow up!"}),
         );
         assert!(rt.find("interrupt").is_some());
     }
@@ -1792,17 +1800,156 @@ mod tests {
         rt.paste("Check these edits");
         press(&mut rt, rune::Key::Enter);
         let send = rx.try_recv().unwrap();
-        assert_eq!(send["params"]["input"]["text"], "Check these edits");
+        let input = &send["params"]["input"];
+        assert_eq!(input["text"], "Check these edits");
+        let id = input["messageId"]
+            .as_str()
+            .expect("a client ID for the uncertain send");
+        assert!(!id.is_empty());
         receive(&mut rt, interrupted(send["id"].as_str().unwrap()));
         receive(&mut rt, interrupted(&next));
         offline(&mut rt);
         let restored = connect(&mut rt, &rx);
-        deliver(&mut rt, &restored, empty);
+        deliver(&mut rt, &restored, empty.clone());
+        let check = rx.try_recv().expect("read the receipt on reconnect");
+        assert_eq!(
+            check["params"],
+            json!({"id":"threads.checkSend","input":{"threadId":"t","messageId":id}})
+        );
         assert!(rt.find("copy-unsent").is_some());
         assert!(shows(
             &rt,
             "Connection lost. Check the thread before trying again."
         ));
+        rt.click("composer-t");
+        rt.paste("Keep my new draft");
+        let message = |id: &str| {
+            json!({"kind":"event","event":{"type":"turn-item.updated","payload":{
+                "type":"user_message","id":id,"messageId":id,"text":"Check these edits"
+            }}})
+        };
+        deliver(&mut rt, &restored, message("sent:another"));
+        reply(
+            &mut rt,
+            &check,
+            json!({"recorded":false,"messageId":"sent:original"}),
+        );
+        assert!(rt.find("copy-unsent").is_some());
+        deliver(&mut rt, &restored, message("sent:original"));
+        assert!(rt.find("kernel-error").is_none());
+        assert!(shows(&rt, "Keep my new draft"));
+        assert!(rx.try_recv().is_err());
+        offline(&mut rt);
+        let latest = connect(&mut rt, &rx);
+        deliver(&mut rt, &latest, empty);
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn live_lost_send_checks_do_not_overwrite_newer_refusals() {
+        let (mut rt, rx) = live_runtime();
+        let clipboard = rune::clipboard::memory();
+        rt.use_clipboard(&clipboard);
+        let snapshot = json!({"kind":"snapshot","projection":{"runs":[],"visibleTurnItems":[]}});
+        let stream = connect(&mut rt, &rx);
+        deliver(&mut rt, &stream, snapshot.clone());
+        let lost_send = |rt: &mut Runtime<Window>| {
+            rt.click("composer-t");
+            rt.paste("Again");
+            press(rt, rune::Key::Enter);
+            let send = rx.try_recv().unwrap();
+            offline(rt);
+            let stream = connect(rt, &rx);
+            deliver(rt, &stream, snapshot.clone());
+            let check = rx.try_recv().unwrap();
+            assert_eq!(check["params"]["id"], "threads.checkSend");
+            assert_eq!(
+                check["params"]["input"]["messageId"],
+                send["params"]["input"]["messageId"]
+            );
+            assert!(rt.find("copy-unsent").is_some());
+            (stream, check)
+        };
+
+        let (_, first) = lost_send(&mut rt);
+        reply(
+            &mut rt,
+            &first,
+            json!({"messageId":"sent:first","recorded":true}),
+        );
+        assert!(rt.find("kernel-error").is_none());
+
+        let (stream, second) = lost_send(&mut rt);
+        assert_ne!(
+            first["params"]["input"]["messageId"],
+            second["params"]["input"]["messageId"]
+        );
+        deliver(
+            &mut rt,
+            &stream,
+            json!({"kind":"event","event":{"type":"turn-item.updated","payload":{
+                "type":"user_message","id":"m","messageId":"sent:second","text":"Again"
+            }}}),
+        );
+        assert!(rt.find("copy-unsent").is_some());
+        reply(
+            &mut rt,
+            &second,
+            json!({"messageId":"sent:second","recorded":false}),
+        );
+        assert!(rt.find("kernel-error").is_none());
+
+        let (_, third) = lost_send(&mut rt);
+        rt.click("composer-t");
+        rt.paste("Copy this instead");
+        press(&mut rt, rune::Key::Enter);
+        let refused = rx.try_recv().unwrap();
+        assert_eq!(refused["params"]["id"], "threads.send");
+        receive(
+            &mut rt,
+            Data::from_json(
+                &json!({"id":refused["id"],"error":{"data":[{"_tag":"Fail","error":{
+                    "_tag":"CommandFailed","reason":"Send refused"
+                }}]}}),
+            ),
+        );
+        reply(
+            &mut rt,
+            &third,
+            json!({"messageId":"sent:third","recorded":true}),
+        );
+        assert!(shows(&rt, "Send refused"));
+        offline(&mut rt);
+        let stream = connect(&mut rt, &rx);
+        deliver(&mut rt, &stream, snapshot.clone());
+        assert!(
+            rx.try_recv().is_err(),
+            "never check or retry a refused send"
+        );
+        rt.click("copy-unsent");
+        rt.frame(0.1);
+        assert_eq!(clipboard.content().unwrap().text(), "Copy this instead");
+        assert!(rt.find("copy-unsent").is_none());
+
+        let (_, unrecorded) = lost_send(&mut rt);
+        reply(
+            &mut rt,
+            &unrecorded,
+            json!({"messageId":"sent:missing","recorded":false}),
+        );
+        rt.click("composer-t");
+        rt.paste("Unrelated draft");
+        clipboard.fail_writes(Some("Clipboard unavailable"));
+        rt.click("copy-unsent");
+        rt.frame(0.1);
+        assert_eq!(clipboard.content().unwrap().text(), "Copy this instead");
+        assert!(element(&rt, "copy-unsent").focusable);
+        clipboard.fail_writes(None);
+        rt.click("copy-unsent");
+        rt.frame(0.1);
+        assert_eq!(clipboard.content().unwrap().text(), "Again");
+        assert!(rt.find("kernel-error").is_none());
+        assert!(shows(&rt, "Unrelated draft"));
         assert!(rx.try_recv().is_err());
     }
 
@@ -2289,10 +2436,7 @@ mod tests {
         rt.paste("new message");
         press(&mut rt, rune::Key::Enter);
         let action = rx.try_recv().unwrap();
-        assert_eq!(
-            action["params"]["input"],
-            json!({"threadId":"t","text":"new message"})
-        );
+        assert_send(&action, json!({"threadId":"t","text":"new message"}));
         receive(
             &mut rt,
             Data::from_json(&json!({"id":action["id"],"result":{}})),
@@ -2575,9 +2719,9 @@ mod tests {
         });
         rt.frame(0.1);
         let action = rx.try_recv().unwrap();
-        assert_eq!(
-            action["params"]["input"],
-            json!({"threadId":"t","text":"then","mode":"queue"})
+        assert_send(
+            &action,
+            json!({"threadId":"t","text":"then","mode":"queue"}),
         );
         reply(
             &mut rt,
@@ -2613,9 +2757,9 @@ mod tests {
         rt.click("send");
         rt.frame(0.1);
         let action = rx.try_recv().unwrap();
-        assert_eq!(
-            action["params"]["input"],
-            json!({"threadId":"t","text":"later","mode":"queue"})
+        assert_send(
+            &action,
+            json!({"threadId":"t","text":"later","mode":"queue"}),
         );
     }
 

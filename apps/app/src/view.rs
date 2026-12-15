@@ -1140,9 +1140,22 @@ fn copy_text() -> HostNode {
             .try_into()
             .map_err(|_| "Expected one child")?;
         let text = args.string("text").ok_or("Missing text")?.to_owned();
-        Ok(child.chain_on_press(move |_: &mut Window, tx: &mut rune::Tx| tx.copy(text.clone())))
+        let copied = args.press_later("onCopied");
+        Ok(
+            child.chain_on_press(move |_: &mut Window, tx: &mut rune::Tx| {
+                if let Some(copied) = copied.clone() {
+                    tx.copy_then(text.clone(), move |window: &mut Window, result, tx| {
+                        if result.is_ok() {
+                            copied.run(window, tx, vec![]);
+                        }
+                    });
+                } else {
+                    tx.copy(text.clone());
+                }
+            }),
+        )
     })
-    .props(|p| p == "text")
+    .props(|p| matches!(p, "text" | "onCopied"))
 }
 
 fn drag_handle() -> HostNode {
