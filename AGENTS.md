@@ -62,7 +62,7 @@ Use Node 22.20 or newer, Bun for Tear and Vite+ (`vp`) for all tasks. Install wi
 
 ## Verifying
 
-- For desktop changes, follow [apps/app/AGENTS.md](apps/app/AGENTS.md). Use Rune’s inspector to drive the actual window.
+- Run `vp run verify:desktop` in a graphical session for desktop and thread integration changes. It checks the Rune window against an isolated kernel and records screenshots and CLI results in `.scratch/proof/`. See [apps/app/AGENTS.md](apps/app/AGENTS.md) for fixture checks.
 - For inbox and thread creation changes, run `vp run verify:inbox`. It drives the CLI and MCP against an isolated kernel, Git checkout, fake GitHub and scripted agent, then restarts offline and cleans up. Check `complete` and the revision in the printed `.scratch/proof/` JSON.
 - Iterate with `vp test run <file>`. Run `vp run check` before calling a change done. It covers format, lint, types, tests, port-only tests when needed, Tear and port verification. Timing runs separately.
 - Test behavior at the boundary. Use `apps/cli/test/` for real kernel loading, protocol and CLI behavior. Use `withShortFolder` for Unix sockets that would exceed the platform path limit.

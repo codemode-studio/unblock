@@ -1,10 +1,7 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
-import { once } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, watch, writeFileSync } from "node:fs";
-import { connect } from "node:net";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { createInterface } from "node:readline";
+import { withApp } from "./inspector.mjs";
 import theme from "./fixtures/themes.resolve.json" with { type: "json" };
 
 const find = (elements, key) => elements.find((element) => element.key === key);
@@ -53,35 +50,11 @@ function workingBot(elements) {
   return [avatar.rect, ring.rect];
 }
 
-process.chdir(import.meta.dirname);
-execFileSync("cargo", ["build", "--locked", "--bin", "unblock"], { stdio: "inherit" });
-mkdirSync("../../.scratch/app", { recursive: true });
-const out = mkdtempSync("../../.scratch/app/verify-");
-console.log("Evidence in", resolve(out));
-const path = out + "/app.sock";
-const watcher = watch(out);
-const ready = once(watcher, "change", { signal: AbortSignal.timeout(15000) });
-const app = spawn("../../.scratch/target/app/debug/unblock", ["--inspect-socket", path], {
-  stdio: "inherit",
-});
-const exited = once(app, "exit");
-let socket;
-try {
-  await Promise.race([ready, exited]);
-  assert(existsSync(path), "Unblock exited before creating the inspector socket");
-  socket = connect(path);
-  socket.setTimeout(15000, () => socket.destroy(new Error("Rune inspector timed out")));
-  const replies = createInterface({ input: socket })[Symbol.asyncIterator]();
-  let id = 0;
-  async function call(method, params = {}) {
-    socket.write(JSON.stringify({ jsonrpc: "2.0", id: ++id, method, params }) + "\n");
-    const line = await replies.next();
-    assert(!line.done, "Unblock closed the inspector during " + method);
-    const reply = JSON.parse(line.value);
-    if (reply.error) throw new Error(method + ": " + reply.error.message);
-    assert.equal(reply.id, id);
-    return reply.result;
-  }
+const base = resolve(import.meta.dirname, "../../.scratch/app");
+mkdirSync(base, { recursive: true });
+const out = mkdtempSync(base + "/verify-");
+console.log("Evidence in", out);
+await withApp([], out, async (call) => {
   async function input(...events) {
     await call("input", { events });
     await call("clock", { advance: 0.5 });
@@ -143,6 +116,7 @@ try {
 
   await tap("thread-details");
   await tap("details-folder");
+  await call("clock", { advance: 0.5 });
   const files = await capture("files");
   toolbarSpacing(files, "files-ignored", "files-collapse");
   const file = "website/scripts/fetch-releases.ts";
@@ -663,10 +637,4 @@ try {
   console.log(
     "PASS GitHub and Linear Build, project suggestion, cancellation, override and separate issue links",
   );
-} finally {
-  watcher.close();
-  socket?.destroy();
-  app.kill();
-  await exited;
-  rmSync(path, { force: true });
-}
+});

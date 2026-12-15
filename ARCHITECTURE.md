@@ -74,7 +74,9 @@ The generated command returns `"Hello, Ana"`. To customize it, edit `src/index.t
 
 ### Views
 
-The desktop bundles its [shell](apps/app/views/shell/) and [thread views](extensions/threads/views/) in separate `rune-psychoscript` VMs. The shared [kit](apps/app/views/) builds Rune elements. The host places icons and slots such as `sidebar.thread-row` using the [view contract](packages/contracts/src/view.ts). The [fixtures](apps/app/fixtures/) supply sample data for visual tests.
+The desktop bundles its [shell](apps/app/views/shell/) and [thread views](extensions/threads/views/) in separate `rune-psychoscript` VMs. The shared [kit](apps/app/views/) builds Rune elements. The host places icons and slots such as `sidebar.thread-row` using the [view contract](packages/contracts/src/view.ts). A built-in's top-level `views/` belongs to the desktop bundle. Rebuild the app after changing it. Editing those files leaves the running kernel extension alone.
+
+With `--kernel-socket PATH`, the [desktop client](apps/app/src/kernel.rs) connects to one local kernel. The shell follows `threads.sidebar`. The selected thread follows `threads.thread` and invokes commands on the same connection. Reconnect by requesting fresh snapshots. A lost reply leaves the outcome of a command unknown, so never replay it automatically. Without a socket the app uses [fixtures](apps/app/fixtures/) for visual tests.
 
 The home kernel will supply views, layout and theme for a window. Remote machines supply data. The smaller Expo phone app uses the same protocol and native encrypted channel with its own screens.
 

@@ -12,6 +12,7 @@
     "typecheck": "vp run -r --cache --concurrency-limit 2 typecheck",
     "un": "UNBLOCK_HOME=${UNBLOCK_HOME:-$PWD/.scratch/home} node apps/cli/src/main.ts",
     "port": "node scripts/port.ts",
+    "verify:desktop": "node scripts/verify-desktop.mjs",
     "verify:inbox": "node scripts/verify-inbox.ts",
     "scratch": "node scripts/scratch.ts",
     "bench": "node scripts/bench/main.ts"

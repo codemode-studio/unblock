@@ -556,13 +556,14 @@ export default Extension.make({
           ...Turn.fields,
           nativeId: Schema.String,
           question: Schema.optionalKey(Schema.String),
+          prompt: Schema.optionalKey(Schema.String),
         }),
         Schema.Struct({ requestId: Schema.String }),
       ),
       (input) =>
-        Effect.flatMap(turnOf(input), (turn) =>
-          turn.requestApproval(input.nativeId, input.question),
-        ).pipe(Effect.map((requestId) => ({ requestId }))),
+        Effect.flatMap(turnOf(input), (turn) => turn.requestApproval(input.nativeId, input)).pipe(
+          Effect.map((requestId) => ({ requestId })),
+        ),
     );
     yield* Command.handle(
       command(

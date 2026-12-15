@@ -85,7 +85,7 @@ export interface ScriptedTurn {
   /** An approval, or with `question` a question for the user. */
   readonly requestApproval: (
     nativeRequestId: string,
-    question?: string,
+    details?: { readonly question?: string; readonly prompt?: string },
   ) => Effect.Effect<RuntimeRequestId>;
   readonly complete: Effect.Effect<void>;
   /** From now on an interrupt returns without ending the turn, as when its terminal is lost. */
@@ -307,7 +307,7 @@ export const make = Effect.fn("ScriptedProvider.make")(function* (options: {
                 yield* node(base, "tool_call");
                 yield* item({ ...base, title, ...body });
               }),
-            requestApproval: (nativeRequestId, question) =>
+            requestApproval: (nativeRequestId, { question, prompt } = {}) =>
               Effect.gen(function* () {
                 const now = yield* DateTime.now;
                 const requestId = RuntimeRequestId.make(`runtime-request:${nativeRequestId}`);
@@ -369,7 +369,7 @@ export const make = Effect.fn("ScriptedProvider.make")(function* (options: {
                   completedAt: null,
                   updatedAt: now,
                   ...(question === undefined
-                    ? { type: "approval_request", requestId, requestKind: "command" }
+                    ? { type: "approval_request", requestId, requestKind: "command", prompt }
                     : {
                         type: "user_input_request",
                         requestId,

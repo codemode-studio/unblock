@@ -1,0 +1,253 @@
+import assert from "node:assert/strict";
+import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+import { withApp } from "../apps/app/inspector.mjs";
+import { SCRATCH } from "./git-isolation.ts";
+import { verification } from "./verification.ts";
+
+const { verify, name, repo, status, run, un, nextTurn, steps, passed } = verification("desktop");
+const out = join(SCRATCH, "proof", name);
+const projectTitle = "Monodrive";
+const threadTitle = "Review offline sync";
+const modelSelection = { instanceId: "scripted", model: "scripted-model" };
+const accessMode = "approval-required";
+
+const waitForRun = async ({ threadId, runId }, expected) => {
+  const result = await run("threads.wait", { threadId, runId, timeoutSeconds: 15 });
+  assert.equal(result.timedOut, false);
+  assert.deepEqual(result.resultRun, { runId, status: expected });
+};
+
+const finish = async (agent, itemId, text) => {
+  await run("scripted.text", { turn: agent.turn, itemId, text, completed: true });
+  await run("scripted.complete", { turn: agent.turn });
+  await waitForRun(agent, "completed");
+};
+
+const fromCli = async (threadId, text, itemId, answer) => {
+  const { runId } = await run("threads.send", { threadId, text });
+  const agent = await nextTurn(threadId);
+  assert.equal(agent.runId, runId);
+  await finish(agent, itemId, answer);
+};
+
+const checkHistory = async (threadId, projectId, messages, runs, resolution) => {
+  const { projection } = await run("threads.get", { threadId });
+  assert.equal(projection.thread.projectId, projectId);
+  assert.deepEqual(
+    projection.messages.map(({ role, text }) => [role, text]),
+    messages,
+  );
+  assert.deepEqual(
+    projection.runs.map((runState) => runState.status),
+    runs,
+  );
+  assert.deepEqual(
+    projection.runtimeRequests.map(({ id, status: state, decision }) => ({ id, state, decision })),
+    [resolution],
+  );
+};
+
+const movingRow = (e) => e.key?.startsWith("thread:") && e.moving;
+
+function inspector(call) {
+  const wait = (params) => call("wait", { timeout: 10, ...params });
+  const input = (...events) => call("input", { events });
+  const tap = async (key) => {
+    await wait({ key });
+    await input({ type: "tap", key });
+    steps.push({ action: "Tap", result: key });
+  };
+  const send = async (id, text, folder, model = modelSelection) => {
+    await tap("composer-" + id);
+    await input({ type: "type", text, every: 0 });
+    await tap("send");
+    const agent = await nextTurn();
+    if (id !== "new") assert.equal(agent.threadId, id);
+    assert.equal(agent.text, text);
+    assert.equal(agent.cwd, realpathSync(folder));
+    assert.equal(agent.instanceId, model.instanceId);
+    assert.equal(agent.model, model.model);
+    assert.equal(agent.accessMode, accessMode);
+    return agent;
+  };
+  const settledFrame = async (remaining) => {
+    await call("clock", { mode: "virtual", advance: 1 / 30 });
+    const { tree } = await call("tree");
+    return remaining && tree.elements.some(movingRow) ? settledFrame(remaining - 1) : tree;
+  };
+  const capture = async (label) => {
+    const tree = await settledFrame(60);
+    const file = join(out, label);
+    writeFileSync(file + ".json", JSON.stringify(tree));
+    const image = await call("snap", { path: file + ".png" });
+    await call("clock", { mode: "wall" });
+    assert.ok(image.bytes > 0);
+    steps.push({
+      action: "Capture " + label,
+      result: { tree: file + ".json", image: file + ".png" },
+    });
+    assert.ok(!tree.elements.some(movingRow), "The sidebar did not settle for " + label);
+    return tree.elements.filter((e) => !e.exiting);
+  };
+  const decide = async (agent, nativeId, command, decision) => {
+    const { requestId } = await run("scripted.approval", {
+      turn: agent.turn,
+      nativeId,
+      prompt: "Run `" + command + "`?",
+    });
+    await wait({ key: "request-card-" + requestId, text: command });
+    once(await capture(decision === "accept" ? "approval" : "decline"), command);
+    await tap("decide-" + decision);
+    assert.deepEqual(await run("scripted.next-response"), { requestId, decision });
+    return { id: requestId, state: "resolved", decision };
+  };
+  return { wait, tap, send, capture, decide };
+}
+
+function once(elements, text) {
+  const matches = elements.filter((e) => e.text === text);
+  assert.equal(matches.length, 1, "Expected one visible copy of " + JSON.stringify(text));
+}
+
+await verify(async (socket) => {
+  const firstPid = await status();
+  const { project } = await run("projects.add", { folder: repo, title: projectTitle });
+  const { threadId, agentFolder } = await run("threads.create", {
+    folder: repo,
+    title: threadTitle,
+    modelSelection,
+    accessMode,
+  });
+  const question = "Where do offline edits go?";
+  const history = "Edits stay in the local queue.";
+  await fromCli(threadId, question, "initial", history);
+  mkdirSync(out, { mode: 0o700 });
+  console.log("Desktop evidence", out);
+
+  await withApp(["--kernel-socket", socket], out, async (call) => {
+    const { wait, tap, send, capture, decide } = inspector(call);
+    try {
+      await wait({ key: threadId, text: projectTitle });
+      await tap(threadId);
+      await wait({ text: history });
+      const opened = await capture("history");
+      assert.ok(opened.some((e) => e.text === threadTitle));
+      once(opened, question);
+      once(opened, history);
+      passed("Opened the saved project and read the CLI conversation in the desktop");
+
+      const message = "Check the queue for conflicts.";
+      const agent = await send(threadId, message, agentFolder);
+      const item = { turn: agent.turn, itemId: "check" };
+      const partial = "I found";
+      const continued = partial + " two local edits";
+      const answer = continued + " and no conflicts.";
+      await run("scripted.text", { ...item, text: partial, completed: false });
+      await wait({ text: partial });
+      await run("scripted.text", { ...item, text: continued, completed: false });
+      await wait({ text: continued });
+      const live = await capture("streaming");
+      once(live, message);
+      once(live, continued);
+      assert.ok(!live.some((e) => e.text === partial));
+      passed("The provider received the desktop message and the window merged a live text update");
+
+      const approved = await decide(agent, "inspect-edits", "git diff --check", "accept");
+      await finish(agent, item.itemId, answer);
+      await wait({ text: answer });
+      const done = await capture("completed");
+      once(done, message);
+      once(done, answer);
+      assert.ok(
+        !done.some(
+          (e) => [partial, continued].includes(e.text) || e.key === "request-card-" + approved.id,
+        ),
+      );
+      const messages = [
+        ["user", question],
+        ["assistant", history],
+        ["user", message],
+        ["assistant", answer],
+      ];
+      await checkHistory(threadId, project.id, messages, ["completed", "completed"], approved);
+      passed(
+        "The approval reached the provider and the kernel and desktop each kept one final reply",
+      );
+
+      const followUp = "Start a full comparison.";
+      const interrupted = await send(threadId, followUp, agentFolder);
+      await tap("interrupt");
+      await waitForRun(interrupted, "interrupted");
+      await wait({ key: "send", text: followUp });
+      await capture("interrupted");
+      messages.push(["user", followUp]);
+      const runs = ["completed", "completed", "interrupted"];
+      await checkHistory(threadId, project.id, messages, runs, approved);
+      passed("Stop interrupted the exact run started in the desktop");
+
+      await un("stop");
+      await wait({ key: "kernel-status", text: "Reconnecting" });
+      await capture("offline");
+      await un("serve", "--detach");
+      assert.notEqual(await status(), firstPid);
+      await checkHistory(threadId, project.id, messages, runs, approved);
+      const resume = "Can I keep working offline?";
+      const resumed = "Yes, your local edits are safe.";
+      await fromCli(threadId, resume, "resumed", resumed);
+      await wait({ text: resumed, key: "composer-" + threadId });
+      const reconnected = await capture("reconnected");
+      once(reconnected, answer);
+      once(reconnected, resumed);
+      once(reconnected, "Connected");
+      messages.push(["user", resume], ["assistant", resumed]);
+      runs.push("completed");
+      await checkHistory(threadId, project.id, messages, runs, approved);
+      passed(
+        "The same window reconnected to a new kernel and showed a new CLI reply without duplicating history",
+      );
+
+      const other = join(repo, "..", "unblock");
+      const { project: empty } = await run("projects.create", { folder: other, title: "Unblock" });
+      const defaultModelSelection = { instanceId: "scripted", model: "sync-model" };
+      await run("projects.update", { projectId: empty.id, defaultModelSelection });
+      await tap("new-thread");
+      await tap("draft-project");
+      await tap("draft-project-" + empty.id);
+      const fresh = "Check the sync settings.";
+      const created = await send("new", fresh, other, defaultModelSelection);
+      assert.notEqual(created.threadId, threadId);
+      const declined = await decide(created, "read-config", "git config --local --list", "decline");
+      const reply = "I left the local settings unread.";
+      await finish(created, "new-thread", reply);
+      await wait({ text: reply, key: created.threadId });
+      const draft = await capture("created");
+      once(draft, reply);
+      assert.ok(!draft.some((e) => e.text === resumed));
+      await checkHistory(
+        created.threadId,
+        empty.id,
+        [
+          ["user", fresh],
+          ["assistant", reply],
+        ],
+        ["completed"],
+        declined,
+      );
+      passed("Decline reached the provider and was recorded only on the new thread");
+      assert.equal((await run("threads.list")).total, 2);
+      await tap(threadId);
+      await wait({ text: resumed });
+      const restored = await capture("restored");
+      once(restored, resumed);
+      assert.ok(!restored.some((e) => e.text === reply));
+      passed(
+        "A project with no threads used its configured model and switching back restored the original history",
+      );
+    } catch (error) {
+      await capture("failure").catch(() => {});
+      throw error;
+    }
+  });
+});

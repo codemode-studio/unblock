@@ -1,0 +1,141 @@
+const { row, col, label, slot, windowDrag, radius } = require("./view");
+const sidebar = require("./sidebar");
+let data = { rows: [], projects: [], olderSettled: [] };
+let snapshot = sidebar.indexSidebar(data, []);
+let selection;
+let last;
+let connected = false;
+let status = "Connecting…";
+let error;
+function select(id) {
+  selection = id;
+}
+
+function update(entries, key, id, item) {
+  const at = entries.findIndex((entry) => entry[key] === id);
+  if (at < 0) {
+    if (item) entries.push(item);
+  } else if (item) entries[at] = item;
+  else entries.splice(at, 1);
+}
+
+module.exports = {
+  select,
+  offline() {
+    connected = false;
+    status = "Reconnecting…";
+  },
+  sidebar(frame) {
+    if (!frame.chunk) {
+      connected = false;
+      error =
+        frame.error?.data?.[0]?.error?.reason ?? frame.error?.message ?? "Thread list unavailable";
+      status = "Disconnected";
+      return;
+    }
+    for (const { item } of frame.result) {
+      switch (item.kind) {
+        case "snapshot":
+          data = item;
+          error = null;
+          connected = true;
+          status = "Connected";
+          if (selection !== "new" && !data.rows.some((t) => t.threadId === selection))
+            selection = null;
+          break;
+        case "row.updated":
+          update(data.rows, "threadId", item.row.threadId, item.row);
+          break;
+        case "row.removed":
+          update(data.rows, "threadId", item.threadId);
+          if (selection === item.threadId) selection = null;
+          break;
+        case "project.updated":
+          update(data.projects, "id", item.project.id, item.project);
+          break;
+        case "project.removed":
+          update(data.projects, "id", item.projectId);
+          break;
+        case "olderSettled":
+          data.olderSettled = item.olderSettled;
+          break;
+      }
+    }
+    snapshot = sidebar.indexSidebar(data, [], null, null, new Date().toISOString());
+    selection ??= snapshot.threads.keys().next().value;
+  },
+  adjacentRow(id, direction) {
+    const order = snapshot.list.focusOrder;
+    return order[order.findIndex((e) => e.id === id) + direction]?.target ?? null;
+  },
+  render(view, chrome) {
+    const thread = snapshot.threads.get(selection);
+    if (thread) last = thread;
+    const draft = selection === "new";
+    const project = snapshot.projectById.get(thread?.projectId);
+    snapshot.live = status;
+    return row({ w: "full", h: "full", fill: "bg-weak", py: 8, pr: 8 }, [
+      sidebar.render(
+        snapshot,
+        "by-status",
+        selection,
+        select,
+        chrome.height - 16,
+        view.reducedMotion,
+      ),
+      col(
+        {
+          key: "page",
+          grow: 1,
+          minW: 0,
+          h: "full",
+          radius: radius.panel,
+          fill: "bg-base",
+          shadow: "raised",
+        },
+        [
+          windowDrag([
+            row(
+              {
+                key: "page-header",
+                h: 48,
+                w: "full",
+                px: 20,
+                align: "center",
+                gap: 10,
+                shrink: false,
+              },
+              [
+                label(draft ? "New thread" : (thread?.title ?? "Threads"), "card", {
+                  truncate: true,
+                  minW: 0,
+                  grow: 1,
+                }),
+                thread && project
+                  ? label(project.title, "control", { truncate: true, maxW: 180 })
+                  : null,
+              ],
+            ),
+          ]),
+          row({ w: "full", h: 1, fill: "border-weak" }),
+          error
+            ? row({ key: "kernel-error", pad: 20 }, [
+                label(error, "body", { wrap: true, color: "status-danger" }),
+              ])
+            : thread || draft
+              ? slot({
+                  name: "thread.content",
+                  id: "thread-" + selection,
+                  input: { thread: thread ?? null, connected, draft, source: draft ? last : null },
+                })
+              : row({ grow: 1, w: "full", center: true }, [
+                  label(
+                    connected ? (selection ? "Opening thread…" : "No threads") : status,
+                    "body",
+                  ),
+                ]),
+        ],
+      ),
+    ]);
+  },
+};

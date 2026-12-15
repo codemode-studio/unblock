@@ -472,8 +472,11 @@ function send(thread, message, selection) {
   });
 }
 
-function requestComposer(threadId, request) {
-  const answer = (decision, note) => settle(threadId, request, { decision, note });
+function requestComposer(
+  threadId,
+  request,
+  answer = (decision, note) => settle(threadId, request, { decision, note }),
+) {
   const field = "request-" + request.requestId;
   const card =
     request.type === "approval_request"
@@ -853,7 +856,14 @@ module.exports = {
   startThread,
   draft,
   changes: patchesSince,
-  render(view, { thread }, providers) {
+  composerFrame,
+  sendButton,
+  requestComposer,
+  update(threadId, visibleTurnItems) {
+    transcripts = { [threadId]: { visibleTurnItems } };
+    stateOf(threadId).version++;
+  },
+  render(view, { thread }, providers, liveComposer) {
     const threadId = thread.threadId;
     const { rows, live, request } = derive(threadId);
     const list = "transcript-" + threadId;
@@ -878,7 +888,7 @@ module.exports = {
     );
     return col({ key: "thread-" + threadId, w: "full", grow: 1, minH: 0 }, [
       body,
-      composer(thread, request, providers),
+      liveComposer ? liveComposer(request) : composer(thread, request, providers),
     ]);
   },
 };

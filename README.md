@@ -12,11 +12,9 @@ The kernel loads extensions from folders, reloads them when their files
 change, and runs their commands from the CLI. Extensions have streams, a
 store, settings and secrets. `un mcp` serves the commands to coding agents as
 MCP tools, and an agent can create, check, record and undo extensions through
-it. Threads run on T3 Code's orchestration core, ported file by file, and
-Claude Code is the first agent: `threads.create`, `threads.send` and
-`un watch threads.thread` run a real session from a terminal. There is no
-window yet. The plan is in
-[ARCHITECTURE.md](ARCHITECTURE.md).
+it. Threads run on T3 Code's orchestration core. The Rune desktop can open
+threads on a local kernel, stream replies, approve requests, stop runs and
+start a thread in another project. See [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## Principles
 
@@ -48,6 +46,12 @@ runs every task here and drives pnpm underneath.
 vp i
 vp run check    # format check, lint, typecheck, tests
 ```
+
+With Rust and a graphical desktop, run `vp run verify:desktop` to try the
+full thread flow against a temporary kernel, Git checkout and scripted agent.
+It opens a real window, tests reconnecting after a restart, and saves
+screenshots and a report in `.scratch/proof/`. No provider account is needed.
+See [desktop development](apps/app/AGENTS.md) for manual and fixture modes.
 
 Run a kernel from source and talk to it. `vp run un` keeps its state in
 `.scratch/home` unless `UNBLOCK_HOME` is set.

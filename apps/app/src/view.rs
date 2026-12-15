@@ -1023,7 +1023,10 @@ fn text_field(fields: TextFields, released: Released) -> HostNode {
                         if key.key != rune::Key::Escape || tx.key_repeat() {
                             return false;
                         }
-                        let handler = escapes.borrow().get(&escaping).and_then(|f| f.on_escape.clone());
+                        let handler = escapes
+                            .borrow()
+                            .get(&escaping)
+                            .and_then(|f| f.on_escape.clone());
                         match handler {
                             Some(handler) => {
                                 handler.run(window, tx, vec![]);
@@ -1173,10 +1176,7 @@ impl View {
             .with("time.js", include_str!("../views/time.js"))
             .with(
                 "platform.js",
-                format!(
-                    "module.exports = {{ mac: {} }};",
-                    cfg!(target_os = "macos")
-                ),
+                format!("module.exports = {{ mac: {} }};", cfg!(target_os = "macos")),
             )
             .with(
                 "radius.js",

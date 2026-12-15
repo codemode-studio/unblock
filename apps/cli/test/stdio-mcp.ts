@@ -10,10 +10,11 @@ export const overMcp = async <A>(
   home: string,
   use: (request: (method: string, params?: object) => Promise<unknown>) => Promise<A>,
   level: AccessLevel = "full-access",
+  env = process.env,
 ) => {
   const main = path.join(import.meta.dirname, "../src/main.ts");
   const child = spawn(process.execPath, [main, "mcp", "--level", level], {
-    env: { ...process.env, UNBLOCK_HOME: home, UNBLOCK_MACHINE: "" },
+    env: { ...env, UNBLOCK_HOME: home, UNBLOCK_MACHINE: "" },
     stdio: ["pipe", "pipe", "inherit"],
     timeout: 60_000,
   });

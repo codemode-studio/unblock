@@ -859,8 +859,15 @@ function overlay(snapshot, id) {
 }
 
 function render(snapshot, layout, selection, select, sidebarHeight, reducedMotion, edit) {
+  const live = snapshot.live;
   const height = Math.floor(
-    sidebarHeight - 48 - navigationHeight - 12 - navigationGap - footerGap - 30 - footerPad,
+    sidebarHeight -
+      48 -
+      12 -
+      footerGap -
+      30 -
+      footerPad -
+      (live ? 0 : navigationHeight + navigationGap),
   );
   const projects = snapshot.projectById;
   let model = snapshot.list;
@@ -902,7 +909,7 @@ function render(snapshot, layout, selection, select, sidebarHeight, reducedMotio
       const selected = selection === key;
       const input = {
         thread,
-        project: projects.get(thread.projectId),
+        project: projects.get(thread.projectId) ?? { title: "Project" },
         driver: snapshot.drivers.get(thread.providerInstanceId),
         selected,
         age: ageOf(thread, snapshot.now),
@@ -914,7 +921,7 @@ function render(snapshot, layout, selection, select, sidebarHeight, reducedMotio
         selected,
         () => select(key),
         [slot({ name: "sidebar.thread-row", id: key, input })],
-        { ...options, preview: true },
+        { ...options, preview: !live },
       );
     }
     const selected = !open && members.some((t) => t.threadId === selection);
@@ -923,16 +930,19 @@ function render(snapshot, layout, selection, select, sidebarHeight, reducedMotio
       : working
         ? icon("working", "text-interactive", 11)
         : null;
-    const actions = (menuOpen, toggleMenu) => (held) => [
-      iconButton({
-        key: "options-" + key,
-        title: project ? "Project options" : "Group options",
-        symbol: "more",
-        size: 22,
-        pressed: held && menuOpen,
-        onPress: toggleMenu,
-      }),
-    ];
+    const actions = (menuOpen, toggleMenu) => (held) =>
+      live
+        ? [urgent, label(String(members.length), "meta")]
+        : [
+            iconButton({
+              key: "options-" + key,
+              title: project ? "Project options" : "Group options",
+              symbol: "more",
+              size: 22,
+              pressed: held && menuOpen,
+              onPress: toggleMenu,
+            }),
+          ];
     if (!project) {
       const first = members[0];
       const title = first.group.name;
@@ -1035,35 +1045,37 @@ function render(snapshot, layout, selection, select, sidebarHeight, reducedMotio
       pt: 12,
     },
     rowList(model, drawRow, switching, model.entries.length > previousCount),
-    [
-      scrollOrigin([
-        col(
-          { w: "full", shrink: false, gap: 1, mb: navigationGap },
-          ["Inbox", "Automations", "Machines"].map((name) =>
-            item(
-              name,
-              name,
-              selection === name,
-              () => select(name),
-              [
-                lead(icon(name.toLowerCase())),
-                label(name, "body", {
-                  grow: 1,
-                  color: selection === name ? "text-strong" : "text-weak",
-                }),
-                name === "Inbox" ? row({ key: "inbox-count" }, [badge(3)]) : null,
-              ],
-              { height: 30, top: 0, end: name === "Inbox" ? "outer" : "inner" },
+    live
+      ? []
+      : [
+          scrollOrigin([
+            col(
+              { w: "full", shrink: false, gap: 1, mb: navigationGap },
+              ["Inbox", "Automations", "Machines"].map((name) =>
+                item(
+                  name,
+                  name,
+                  selection === name,
+                  () => select(name),
+                  [
+                    lead(icon(name.toLowerCase())),
+                    label(name, "body", {
+                      grow: 1,
+                      color: selection === name ? "text-strong" : "text-weak",
+                    }),
+                    name === "Inbox" ? row({ key: "inbox-count" }, [badge(3)]) : null,
+                  ],
+                  { height: 30, top: 0, end: name === "Inbox" ? "outer" : "inner" },
+                ),
+              ),
             ),
-          ),
-        ),
-      ]),
-    ],
+          ]),
+        ],
   );
   const titlebar = windowDrag([
     titlebarRow([
       box({ grow: 1 }),
-      iconButton({ key: "search", title: "Search", symbol: "search" }),
+      live ? null : iconButton({ key: "search", title: "Search", symbol: "search" }),
       iconButton({
         key: "new-thread",
         title: "New thread",
@@ -1088,7 +1100,11 @@ function render(snapshot, layout, selection, select, sidebarHeight, reducedMotio
     [
       titlebar,
       body,
-      footer(snapshot.spaces),
+      live
+        ? row({ key: "kernel-status", h: 30, px: sidebarLayout.inner, align: "center" }, [
+            label(live, "control", { truncate: true }),
+          ])
+        : footer(snapshot.spaces),
       projectMenu && layout === "by-project" && snapshot.projectById.has(projectMenu)
         ? projectOptions(snapshot.projectById.get(projectMenu), select)
         : null,
