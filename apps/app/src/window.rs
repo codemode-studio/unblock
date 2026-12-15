@@ -3583,6 +3583,56 @@ mod tests {
     }
 
     #[test]
+    fn selected_last_thread_leaves_a_visible_inset_and_keeps_the_sidebar_columns() {
+        let (mut rt, _rx) = live_header();
+        for (id, order) in [("other", "a"), ("t", "b")] {
+            sidebar_change(
+                &mut rt,
+                json!({"kind":"row.updated","row":{"threadId":id,"projectId":"p",
+             "providerInstanceId":"agent","title":"Live","section":"active","orderKey":order,
+             "updatedAt":"2026-12-15T10:10:00Z","group":{"id":"g","name":"Review"}}}),
+            );
+        }
+        for (layout, card) in [
+            ("by-status", "entry-active-group-g"),
+            ("by-project", "group-card-p-group-g"),
+        ] {
+            rt.click(layout);
+            rt.frame(0.5);
+            let shape = element(&rt, card);
+            let [x, y, w, h] = shape.rect;
+            let [sx, sy, sw, sh] = rect(&rt, "selection-t");
+            let other = rect(&rt, "highlight-other");
+            let (width, _, pixels) = rt
+                .capture_subtree_pixels("sidebar")
+                .unwrap()
+                .to_rgba()
+                .unwrap();
+            let [left, top, _, _] = rect(&rt, "sidebar");
+            let pixel = |x: f32, y: f32| {
+                pixels[4 * ((y - top) as usize * width as usize + (x - left) as usize)]
+            };
+            assert_eq!([sx - x, x + w - sx - sw, y + h - sy - sh], [2.; 3]);
+            let card_fill = pixel(x + 120., y + 16.);
+            assert_eq!(
+                pixel(sx - 1., sy + 16.),
+                card_fill,
+                "selection paints over the side inset"
+            );
+            assert_eq!(
+                pixel(sx + 120., sy + sh),
+                card_fill,
+                "selection paints over the bottom inset"
+            );
+            assert_eq!(sy - other[1] - other[3], 2.);
+            assert_eq!(
+                icon_and_title(&rt.elements(), &element(&rt, "t")),
+                (31., 52.)
+            );
+        }
+    }
+
+    #[test]
     fn groups_keep_the_kernel_order_and_collapse_together() {
         let mut rt = desktop_runtime();
         let y = |key| rt.find(key).unwrap().1;

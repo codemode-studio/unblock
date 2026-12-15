@@ -56,7 +56,7 @@ function elapsed(key, since, style = "meta", { shimmer = null, ...props } = {}) 
   return ui.elapsed({ since: ms }, shimmer ? [shimmer, time] : [time]);
 }
 
-function face(key, pin, corner, fill) {
+function face(key, pin, corner, fill, raised = true) {
   return [
     fill
       ? ui.box({
@@ -64,7 +64,7 @@ function face(key, pin, corner, fill) {
           pin,
           radius: corner,
           fill,
-          shadow: "raised",
+          shadow: raised ? "raised" : undefined,
           enter: "none",
           exit: "none",
         })
@@ -83,6 +83,7 @@ function face(key, pin, corner, fill) {
 function item(key, title, selected, onPress, children, options = {}) {
   const {
     inset = 0,
+    corner = radius.lg,
     pad = sidebarLayout.inner,
     selectedFill = "surface-1",
     preview,
@@ -98,7 +99,7 @@ function item(key, title, selected, onPress, children, options = {}) {
       key,
       selected,
       focusable: true,
-      radius: radius.lg,
+      radius: corner,
       hoverGroup: true,
       hoverTransition: 0.075,
       label: title,
@@ -120,8 +121,9 @@ function item(key, title, selected, onPress, children, options = {}) {
       ...face(
         key,
         { left: inset, right: inset, top: top + before, bottom: bottom + after },
-        radius.lg,
+        corner,
         selected && selectedFill,
+        inset === 0,
       ),
       ...children,
     ],
