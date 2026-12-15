@@ -984,6 +984,143 @@ mod tests {
     }
 
     #[test]
+    fn live_reasoning_uses_the_selected_models_descriptor_and_fits_with_mode() {
+        let (mut rt, rx) = live_runtime();
+        let stream = connect(&mut rt, &rx);
+        deliver(
+            &mut rt,
+            &stream,
+            json!({"kind":"snapshot","projection":{"runs":[],"visibleTurnItems":[]}}),
+        );
+        let select = |rt: &mut Runtime<Window>, selection: Value| {
+            rt.update(|s, _| s.shell.script.call("sidebar", [chunk("1", json!({
+                "kind":"row.updated","row":{"threadId":"t","projectId":"p","title":"Live",
+                "modelSelection":selection,"section":"active","orderKey":"a","updatedAt":"2026-12-15T10:10:00Z"}
+            }))]).unwrap());
+            rt.frame(0.3);
+        };
+        select(
+            &mut rt,
+            json!({"instanceId":"codex","model":"gpt-6.3-astra"}),
+        );
+        rt.click("model");
+        rt.frame(0.2);
+        let catalog = rx.try_recv().unwrap();
+        reply(
+            &mut rt,
+            &catalog,
+            json!([{
+                "id":"codex","driver":"codex","name":"Codex","available":true,
+                "models":[{"slug":"gpt-6.3-astra","name":"GPT-6.3-Astra","capabilities":{"optionDescriptors":[
+                    {"id":"reasoningEffort","type":"select","label":"Reasoning","currentValue":"medium","options":[
+                        {"id":"low","label":"Low"},{"id":"medium","label":"Medium","isDefault":true},
+                        {"id":"high","label":"High"},{"id":"xhigh","label":"Extra High"},
+                        {"id":"max","label":"Max"},{"id":"ultra","label":"Ultra"},{"id":"persistent","label":"persistent"}
+                    ]},
+                    {"id":"serviceTier","type":"select","label":"Service Tier","currentValue":"priority","options":[
+                        {"id":"default","label":"Standard"},{"id":"priority","label":"Fast","isDefault":true}
+                    ]},
+                    {"id":"cyberAccessProgram","type":"select","label":"Cyber Access","currentValue":"standard","options":[
+                        {"id":"standard","label":"Standard","isDefault":true}
+                    ]}
+                ]}}]
+            },{
+                "id":"other","driver":"claudeAgent","name":"Other","available":true,
+                "models":[{"slug":"other-model","name":"Other model","capabilities":{"optionDescriptors":[
+                    {"id":"effort","type":"select","label":"Effort","options":[
+                        {"id":"low","label":"Low","isDefault":true},{"id":"high","label":"High"}
+                    ]}
+                ]}}]
+            }]),
+        );
+        rt.frame(0.3);
+        assert!(
+            rt.find("selection-effort-medium").is_some(),
+            "missing inherited reasoning effort"
+        );
+        assert_eq!(element(&rt, "mode").label.as_deref(), Some("Mode: Fast"));
+        let menu = element(&rt, "model-menu").target;
+        let mode = element(&rt, "mode").target;
+        assert_eq!(menu[2], 412.);
+        assert!(mode[0] + mode[2] <= menu[0] + menu[2]);
+        let mut end = menu[0];
+        for id in [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max",
+            "ultra",
+            "persistent",
+        ] {
+            let tab = element(&rt, &format!("effort-{id}"));
+            assert!(tab.target[0] >= end - 0.1);
+            end = tab.target[0] + tab.target[2];
+            let text = rt
+                .elements()
+                .into_iter()
+                .find(|e| {
+                    !e.exiting
+                        && e.text == tab.label
+                        && e.target[1] >= tab.target[1]
+                        && e.target[1] < tab.target[1] + tab.target[3]
+                })
+                .unwrap();
+            assert!(
+                text.target[0] >= tab.target[0] && text.target[0] + text.target[2] <= end + 0.1,
+                "{id} overflows its tab"
+            );
+        }
+        assert!(end <= mode[0]);
+        rt.click("effort-high");
+        rt.frame(0.2);
+        let set = rx.try_recv().unwrap();
+        let chosen = json!({"instanceId":"codex","model":"gpt-6.3-astra","options":[{"id":"reasoningEffort","value":"high"}]});
+        assert_eq!(
+            set["params"],
+            json!({"id":"threads.setModel","input":{"threadId":"t","modelSelection":chosen}})
+        );
+        reply(&mut rt, &set, json!({}));
+        select(&mut rt, chosen);
+        assert_eq!(
+            element(&rt, "model").label.as_deref(),
+            Some("Model: GPT-6.3-Astra, High · Fast")
+        );
+        rt.click("model");
+        rt.frame(0.3);
+        assert_eq!(rx.try_recv().unwrap()["params"]["id"], "threads.providers");
+        assert!(rt.find("selection-effort-high").is_some());
+        for (tier, label) in [("default", "Mode: Standard"), ("priority", "Mode: Fast")] {
+            rt.click("mode");
+            rt.frame(0.2);
+            rt.click(&format!("mode-menu-{tier}"));
+            rt.frame(0.2);
+            let set = rx.try_recv().unwrap();
+            let selection = &set["params"]["input"]["modelSelection"];
+            assert_eq!(
+                selection["options"],
+                json!([
+                    {"id":"reasoningEffort","value":"high"},{"id":"serviceTier","value":tier}
+                ])
+            );
+            reply(&mut rt, &set, json!({}));
+            select(&mut rt, selection.clone());
+            rt.click("model");
+            rt.frame(0.3);
+            assert_eq!(rx.try_recv().unwrap()["params"]["id"], "threads.providers");
+            assert_eq!(element(&rt, "mode").label.as_deref(), Some(label));
+        }
+        rt.click("rail-other");
+        rt.frame(0.2);
+        rt.click("model-other-model");
+        rt.frame(0.2);
+        assert_eq!(
+            rx.try_recv().unwrap()["params"]["input"]["modelSelection"],
+            json!({"instanceId":"other","model":"other-model","options":[{"id":"effort","value":"high"}]})
+        );
+    }
+
+    #[test]
     fn live_model_picker_rechecks_providers_after_startup_probes() {
         let (mut rt, rx) = live_runtime();
         let stream = connect(&mut rt, &rx);

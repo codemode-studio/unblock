@@ -79,30 +79,42 @@ function descriptorsOf(model) {
   return model?.capabilities?.optionDescriptors ?? [];
 }
 
-function effortsOf(model) {
-  const effort = descriptorsOf(model).find((d) => d.id === "effort");
-  const injected = new Set(effort?.promptInjectedValues ?? []);
-  return (effort?.options ?? []).filter((option) => !injected.has(option.id));
+function effortOf(model, values) {
+  const descriptor = descriptorsOf(model).find(
+    (d) =>
+      d.type === "select" &&
+      (d.id === "effort" || d.id === "reasoningEffort" || d.role === "reasoning"),
+  );
+  if (!descriptor) return { options: [] };
+  const { id, currentValue, promptInjectedValues } = descriptor;
+  const options = descriptor.options.filter((o) => !promptInjectedValues?.includes(o.id));
+  const selected =
+    options.find((o) => o.id === values[id]) ??
+    options.find((o) => o.id === currentValue) ??
+    options.find((o) => o.isDefault);
+  return { id, options, selected };
 }
 
 function effortLabel(option) {
-  return option?.id === "xhigh" ? "xHigh" : option?.label;
+  if (option?.id === "xhigh") return "xHigh";
+  if (option?.id === "persistent") return "Persistent";
+  return option?.label;
 }
 
 function speedsOf(model) {
   const descriptors = descriptorsOf(model);
   const tier = descriptors.find((d) => d.id === "serviceTier" && d.type === "select");
   if (tier) {
-    const standard = tier.options.find((o) => o.isDefault) ?? tier.options[0];
+    const inherited =
+      tier.currentValue ?? tier.options.find((o) => o.isDefault)?.id ?? tier.options[0]?.id;
     return tier.options.map((option) => ({
       id: option.id,
       title: option.label,
       detail: option.description,
-      standard: option === standard,
-      on: (options) => (options.serviceTier ?? standard.id) === option.id,
+      standard: option.id === "default",
+      on: (options) => (options.serviceTier ?? inherited) === option.id,
       set(options) {
-        if (option === standard) delete options.serviceTier;
-        else options.serviceTier = option.id;
+        options.serviceTier = option.id;
       },
     }));
   }
@@ -151,27 +163,25 @@ function modeOf(model, options) {
   };
 }
 
-function fit(model, options) {
-  const efforts = effortsOf(model);
+function fit(model, options, previous) {
+  const effort = effortOf(model, options);
+  const prior = previous && options[effortOf(previous, options).id];
+  const level = effort.options.find((o) => o.id === prior) ?? effort.selected ?? effort.options[0];
   const ids = new Set(descriptorsOf(model).map((d) => d.id));
-  const fitted = {
-    effort: efforts.some((o) => o.id === options.effort)
-      ? options.effort
-      : (efforts.find((o) => o.isDefault) ?? efforts[0])?.id,
-  };
+  const fitted = level ? { [effort.id]: level.id } : {};
   if (options.fastMode === true && ids.has("fastMode")) fitted.fastMode = true;
   if (options.ultracode === true && ids.has("ultracode")) fitted.ultracode = true;
-  const speed = speedsOf(model).find((s) => s.id === options.serviceTier);
-  if (speed && !speed.standard) fitted.serviceTier = speed.id;
+  if (ids.has("serviceTier") && speedsOf(model).some((s) => s.id === options.serviceTier))
+    fitted.serviceTier = options.serviceTier;
   return fitted;
 }
 
 function same(a, b) {
-  const keys = ["effort", "fastMode", "ultracode", "serviceTier"];
+  const keys = new Set([...Object.keys(a.options), ...Object.keys(b.options)]);
   return (
     a.provider === b.provider &&
     a.slug === b.slug &&
-    keys.every((key) => a.options[key] === b.options[key])
+    [...keys].every((key) => a.options[key] === b.options[key])
   );
 }
 
@@ -239,7 +249,7 @@ function toggleSub(kind) {
 }
 
 function traitsOf(model, options) {
-  const effort = effortsOf(model).find((o) => o.id === options.effort);
+  const effort = effortOf(model, options).selected;
   return [effortLabel(effort), ...modeOf(model, options).words].filter(Boolean).join(" · ");
 }
 
@@ -359,14 +369,14 @@ function railButton(key, child, selected, title) {
   );
 }
 
-function effortControl(model, pick, change) {
-  const options = effortsOf(model);
+function effortControl(effort, pick, change) {
+  const { options, selected } = effort;
   if (!options.length) return box({ grow: 1 });
   return segments(
     options.map((option) => ({ key: option.id, title: effortLabel(option) })),
-    pick.options.effort,
+    selected?.id,
     (id) => {
-      pick.options.effort = id;
+      pick.options[effort.id] = id;
       change?.();
     },
     "effort",
@@ -433,7 +443,7 @@ function modelMenu(pick, providers, change) {
     if (change && pick.provider === provider.id && pick.slug === model.slug) return close();
     pick.provider = provider.id;
     pick.slug = model.slug;
-    pick.options = fit(model, pick.options);
+    pick.options = fit(model, pick.options, current?.model);
     change?.();
     close();
   };
@@ -503,7 +513,9 @@ function modelMenu(pick, providers, change) {
     ...providers.map((provider) => provider.models.length * rowPitch),
   );
   const words = mode.words.join(" · ") || "Standard";
-  const showOptions = mode.offered || effortsOf(current?.model).length > 0;
+  const effort = effortOf(current?.model, pick.options);
+  const showOptions = mode.offered || effort.options.length > 0;
+  const compactMode = effort.options.length > 5;
   if (sub === "mode" && mode.offered)
     floating = dropdown(
       "mode",
@@ -565,11 +577,13 @@ function modelMenu(pick, providers, change) {
       showOptions ? box({ w: "full", h: 1, fill: "border-weak", shrink: false }) : null,
       showOptions
         ? row({ w: "full", py: 8, px: 10, gap: 8, align: "center", shrink: false }, [
-            effortControl(current?.model, pick, change),
+            effortControl(effort, pick, change),
             mode.offered
-              ? select("mode", "Mode: " + words, {}, [
+              ? select("mode", "Mode: " + words, compactMode ? { px: 8, gap: 4 } : {}, [
                   ...mode.symbols.map((symbol) => icon(symbol, "icon-base", 12)),
-                  mode.words.length > 1 ? null : label(words, "control", { color: "text-strong" }),
+                  compactMode || mode.words.length > 1
+                    ? null
+                    : label(words, "control", { color: "text-strong" }),
                 ])
               : null,
           ])
@@ -613,8 +627,8 @@ function editRow(chosen, index, providers) {
   const entry = entryOf(providers, chosen.provider, chosen.slug);
   if (!entry) return null;
   const name = short(entry.model.name);
-  const efforts = effortsOf(entry.model);
-  const effort = effortLabel(efforts.find((o) => o.id === chosen.options.effort)) ?? "Default";
+  const level = effortOf(entry.model, chosen.options);
+  const effort = effortLabel(level.selected) ?? "Default";
   const mode = modeOf(entry.model, chosen.options);
   const keys = {
     model: chosen.id + "-model",
@@ -640,7 +654,7 @@ function editRow(chosen, index, providers) {
               onPress() {
                 chosen.provider = provider.id;
                 chosen.slug = model.slug;
-                chosen.options = fit(model, chosen.options);
+                chosen.options = fit(model, chosen.options, entry.model);
                 sub = null;
               },
             }),
@@ -655,14 +669,14 @@ function editRow(chosen, index, providers) {
       "start",
       menu(
         { key: keys.effort + "-menu", width: 160, label: "Effort" },
-        efforts.map((choice) =>
+        level.options.map((choice) =>
           menuItem({
             key: keys.effort + "-" + choice.id,
             title: effortLabel(choice),
-            marked: chosen.options.effort === choice.id,
+            marked: level.selected?.id === choice.id,
             height: 30,
             onPress() {
-              chosen.options.effort = choice.id;
+              chosen.options[level.id] = choice.id;
               sub = null;
             },
           }),
