@@ -3,13 +3,28 @@ import * as NodeFS from "node:fs";
 import * as NodeModule from "node:module";
 import * as NodePath from "node:path";
 
-import { homeFolder } from "./home.ts";
+import { homeFolder, isSpaceId, SPACE_ENV } from "./home.ts";
 
 if (process.env.UNBLOCK_HOME === "") {
   process.stderr.write(
     "UNBLOCK_HOME is set but empty. Give it a folder, or unset it to use ~/.un.\n",
   );
   process.exit(1);
+}
+
+if (process.env[SPACE_ENV] !== undefined) {
+  if (process.env[SPACE_ENV] === "") {
+    process.stderr.write(
+      `${SPACE_ENV} is set but empty. Give it a space id, or unset it to use default.\n`,
+    );
+    process.exit(1);
+  }
+  if (!isSpaceId(process.env[SPACE_ENV])) {
+    process.stderr.write(
+      `${SPACE_ENV}="${process.env[SPACE_ENV]}" is not a valid space id. Use lowercase letters, digits and hyphens, starting with a letter.\n`,
+    );
+    process.exit(1);
+  }
 }
 
 if (process.env.NODE_COMPILE_CACHE === undefined) {

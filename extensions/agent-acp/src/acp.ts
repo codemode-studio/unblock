@@ -1,7 +1,11 @@
 import * as NodePath from "node:path";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import { THREAD_CREDENTIAL_ENV, THREAD_SOCKET_ENV } from "@unblock/contracts/kernel";
+import {
+  THREAD_CREDENTIAL_ENV,
+  THREAD_HOME_ENV,
+  THREAD_SOCKET_ENV,
+} from "@unblock/contracts/kernel";
 import type * as Provider from "@unblock/extension-threads/provider";
 import { ProviderInstanceId, type ServerProvider } from "@unblock/orchestration-contracts";
 import * as HostProcess from "@unblock/orchestration-shared/HostProcess";
@@ -110,6 +114,7 @@ const probeHost = (folder: string) =>
 const hostEnvironment = Effect.gen(function* () {
   const {
     [THREAD_CREDENTIAL_ENV]: _credential,
+    [THREAD_HOME_ENV]: _home,
     [THREAD_SOCKET_ENV]: _socket,
     ...environment
   } = yield* HostProcess.Environment;

@@ -39,6 +39,13 @@ export class SettingsConfig extends Context.Service<
   {
     /** Broadest first. A later layer's value wins. */
     readonly layers: ReadonlyArray<SettingsFile>;
+    /** Optional cross-process lock around a layer's read-modify-write cycle. */
+    readonly withLayerLock?: <A, E, R>(
+      layer: SettingLayer,
+      effect: Effect.Effect<A, E, R>,
+    ) => Effect.Effect<A, E | SettingsUnavailable, R>;
+    /** Optional stream notifying that a layer's file changed outside this kernel. */
+    readonly externalChanges?: EffectStream.Stream<SettingLayer>;
   }
 >()("unblock/kernel/SettingsConfig") {}
 
@@ -117,12 +124,13 @@ const makeFor = Effect.fnUntraced(function* (registry: Registry["Service"], writ
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const secrets = yield* SecretStore;
-  const { layers } = yield* SettingsConfig;
+  const { layers, withLayerLock, externalChanges } = yield* SettingsConfig;
 
   const writes = yield* Semaphore.make(1);
   const events = yield* PubSub.unbounded<Event>();
   let sequence = yield* Clock.currentTimeMillis;
   let owners = new Set<ExtensionId>();
+  let lastPublished: Map<string, string> | undefined;
 
   const readLayer = (file: string) =>
     Effect.gen(function* () {
@@ -141,7 +149,7 @@ const makeFor = Effect.fnUntraced(function* (registry: Registry["Service"], writ
     );
 
   const writeLayer = (file: string, values: Values) => {
-    const temporary = `${file}.tmp`;
+    const temporary = `${file}.${crypto.randomUUID()}.tmp`;
     return fs.makeDirectory(path.dirname(file), { recursive: true }).pipe(
       Effect.andThen(fs.writeFileString(temporary, `${JSON.stringify(values, null, 2)}\n`)),
       Effect.andThen(fs.rename(temporary, file)),
@@ -223,11 +231,48 @@ const makeFor = Effect.fnUntraced(function* (registry: Registry["Service"], writ
       PubSub.publish(events, { sequence: ++sequence, item: { _tag: "Changed", setting: state } }),
     ).pipe(Effect.as(state));
 
-  const changing = <A, E, R>(change: Effect.Effect<A, E, R>) =>
-    writable ? writes.withPermit(change) : Effect.fail(unchangeable);
+  const recordPublished = (settings: ReadonlyArray<SettingState>) => {
+    lastPublished = new Map(settings.map((state) => [state.id, JSON.stringify(state)]));
+  };
+
+  /**
+   * Compares `settings` against `lastPublished`, publishes individual `Changed`
+   * events for every setting whose effective state diverged externally (skipping
+   * `localId`, which the caller announces itself), and updates `lastPublished`.
+   */
+  const reconcilePublished = (settings: ReadonlyArray<SettingState>, localId?: string) =>
+    Effect.gen(function* () {
+      const prior = lastPublished;
+      const next = new Map<string, string>();
+      const diverged: Array<SettingState> = [];
+      for (const state of settings) {
+        const serialized = JSON.stringify(state);
+        next.set(state.id, serialized);
+        if (prior !== undefined && state.id !== localId && prior.get(state.id) !== serialized) {
+          diverged.push(state);
+        }
+      }
+      lastPublished = next;
+      if (prior === undefined && localId === undefined) {
+        yield* PubSub.publish(events, {
+          sequence: ++sequence,
+          item: { _tag: "Snapshot", settings },
+        });
+        return;
+      }
+      for (const state of diverged) {
+        yield* announce(state);
+      }
+    });
+
+  const changing = <A, E, R>(layer: SettingLayer, change: Effect.Effect<A, E, R>) =>
+    writable
+      ? writes.withPermit(withLayerLock === undefined ? change : withLayerLock(layer, change))
+      : Effect.fail(unchangeable);
 
   const set = (id: string, input: unknown, layer: SettingLayer) =>
     changing(
+      layer,
       Effect.gen(function* () {
         const setting = yield* find(id);
         const normalized = yield* setting.implementation.normalize(input);
@@ -258,12 +303,19 @@ const makeFor = Effect.fnUntraced(function* (registry: Registry["Service"], writ
           value = withoutSecrets;
         }
         yield* writeLayer(file.file, { ...values, [id]: value });
-        return yield* announce(yield* inspect(id));
+        const next = yield* inspect(id);
+        if (externalChanges !== undefined) {
+          yield* reconcilePublished(yield* list, id);
+        } else if (lastPublished !== undefined) {
+          lastPublished.set(next.id, JSON.stringify(next));
+        }
+        return yield* announce(next);
       }),
     );
 
   const reset = (id: string, layer: SettingLayer) =>
     changing(
+      layer,
       Effect.gen(function* () {
         const setting = yield* find(id);
         const file = yield* layerFile(layer);
@@ -272,7 +324,13 @@ const makeFor = Effect.fnUntraced(function* (registry: Registry["Service"], writ
           yield* secrets.remove(yield* secretPath(file, id, field));
         }
         yield* writeLayer(file.file, values);
-        return yield* announce(yield* inspect(id));
+        const next = yield* inspect(id);
+        if (externalChanges !== undefined) {
+          yield* reconcilePublished(yield* list, id);
+        } else if (lastPublished !== undefined) {
+          lastPublished.set(next.id, JSON.stringify(next));
+        }
+        return yield* announce(next);
       }),
     );
 
@@ -281,10 +339,13 @@ const makeFor = Effect.fnUntraced(function* (registry: Registry["Service"], writ
       Effect.gen(function* () {
         const subscription = yield* PubSub.subscribe(events);
         const snapshot = yield* writes.withPermit(
-          Effect.map(list, (settings) => ({
-            sequence,
-            item: { _tag: "Snapshot" as const, settings: settings.filter(visible) },
-          })),
+          Effect.map(list, (settings) => {
+            if (lastPublished === undefined) recordPublished(settings);
+            return {
+              sequence,
+              item: { _tag: "Snapshot" as const, settings: settings.filter(visible) },
+            };
+          }),
         );
         const head: EffectStream.Stream<Event> =
           after === snapshot.sequence ? EffectStream.empty : EffectStream.succeed(snapshot);
@@ -315,6 +376,15 @@ const makeFor = Effect.fnUntraced(function* (registry: Registry["Service"], writ
           owners = now;
           if (!touched) return;
           const settings = yield* list;
+          if (lastPublished !== undefined) {
+            for (const state of settings) {
+              const previous = lastPublished.get(state.id);
+              if (previous !== undefined && previous !== JSON.stringify(state)) {
+                yield* announce(state);
+              }
+            }
+          }
+          recordPublished(settings);
           yield* PubSub.publish(events, {
             sequence: ++sequence,
             item: { _tag: "Snapshot", settings },
@@ -398,18 +468,38 @@ const makeFor = Effect.fnUntraced(function* (registry: Registry["Service"], writ
     };
   };
 
-  return { forExtension, extensionChanged, secretsFor };
+  const externalChanged = (layer: SettingLayer) =>
+    writes
+      .withPermit(
+        Effect.gen(function* () {
+          const read = withLayerLock === undefined ? list : withLayerLock(layer, list);
+          const settings = yield* read;
+          yield* reconcilePublished(settings);
+        }),
+      )
+      .pipe(Effect.ignore);
+
+  return { forExtension, extensionChanged, externalChanged, secretsFor };
 });
 
 export const layer = Layer.effect(
   Settings,
   Effect.gen(function* () {
+    const config = yield* SettingsConfig;
     const live = yield* makeFor(yield* Registry, true);
+    if (config.externalChanges !== undefined) {
+      yield* config.externalChanges.pipe(
+        EffectStream.runForEach((changedLayer) => live.externalChanged(changedLayer)),
+        Effect.forkScoped,
+      );
+    }
     const services = yield* Effect.context<
       FileSystem.FileSystem | Path.Path | SecretStore | SettingsConfig
     >();
     return Settings.of({
-      ...live,
+      forExtension: live.forExtension,
+      extensionChanged: live.extensionChanged,
+      secretsFor: live.secretsFor,
       forTrial: (registry) =>
         makeFor(registry, false).pipe(
           Effect.map(({ forExtension }) => forExtension),

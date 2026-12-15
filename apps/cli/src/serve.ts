@@ -5,6 +5,7 @@ import * as NodePath from "node:path";
 
 import { MachineId } from "@unblock/contracts/machine";
 import { serialization } from "@unblock/contracts/rpc";
+import { type SettingLayer, SettingsUnavailable } from "@unblock/contracts/setting";
 import * as Kernel from "@unblock/kernel";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -15,11 +16,14 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
+import * as Queue from "effect/Queue";
 import * as References from "effect/References";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import * as RpcServer from "effect/rpc/RpcServer";
 
 import * as FileSecretStore from "./file-secret-store.ts";
+import { InvalidSpaceId, isSpaceId, SPACE_ENV } from "./home.ts";
 import * as Identity from "./identity.ts";
 import * as LocalSocketServer from "./local-socket-server.ts";
 import { fileLogger, type Level, toLogLevel } from "./log-file.ts";
@@ -28,6 +32,13 @@ import * as NodeRemoteDialer from "./node-remote-dialer.ts";
 import * as NodeRemoteListener from "./node-remote-listener.ts";
 import { resolvePaths, runDirectoryExists, socketFits } from "./paths.ts";
 import * as RecursiveWatch from "./recursive-watch.ts";
+import {
+  acquireSpaceLock,
+  spaceExists,
+  SpaceNotFound,
+  userSettingsLockPath,
+  withExclusiveFileLock,
+} from "./space-lock.ts";
 import {
   gaveUp,
   isListening,
@@ -141,18 +152,58 @@ const httpConnectionsClosed = (server: NodeHttp.Server) =>
     ),
   );
 
+export { SpaceNotFound };
+
+const watchUserSettings = (home: string): Stream.Stream<SettingLayer> =>
+  Stream.callback<SettingLayer>((queue) =>
+    Effect.acquireRelease(
+      Effect.sync(() => {
+        try {
+          NodeFS.mkdirSync(home, { recursive: true, mode: 0o700 });
+          const watcher = NodeFS.watch(home, { persistent: false }, (_event, filename) => {
+            if (filename !== null && filename !== "settings.json") return;
+            Queue.offerUnsafe(queue, "user");
+          });
+          watcher.on("error", () => {});
+          return watcher;
+        } catch {
+          return undefined;
+        }
+      }),
+      (watcher) =>
+        Effect.sync(() => {
+          watcher?.close();
+        }),
+    ),
+  );
+
 /**
  * Runs the kernel until it is asked to stop, through `kernel.stop` or a
  * signal; both close the same scope, so extensions unload in order. The
  * socket is opened first and closed last, so a kernel that stopped
  * answering has finished stopping.
  */
-export const serve = (options: { readonly version: string; readonly level: Level }) =>
+export const serve = (options: {
+  readonly version: string;
+  readonly level: Level;
+  readonly space?: string | undefined;
+}) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
-    yield* fs.makeDirectory(resolvePaths().home, { recursive: true, mode: 0o700 });
-    const paths = resolvePaths();
+    const initial = resolvePaths(options.space);
+    if (!isSpaceId(initial.space)) return yield* new InvalidSpaceId({ space: initial.space });
+    yield* fs.makeDirectory(initial.home, { recursive: true, mode: 0o700 });
+    const paths = resolvePaths(options.space);
     yield* ownHomeClosed(paths.home);
+    process.env[SPACE_ENV] = paths.space;
+    if (yield* isListening(paths.socket)) {
+      return yield* new KernelAlreadyRunning({ socket: paths.socket });
+    }
+    yield* acquireSpaceLock(paths.home, paths.space, paths.socket);
+    if (!spaceExists(paths)) {
+      return yield* new SpaceNotFound({ space: paths.space, home: paths.home });
+    }
+    yield* fs.makeDirectory(paths.spaceDir, { recursive: true, mode: 0o700 });
     yield* claimSocket(paths);
     yield* fs.makeDirectory(NodePath.dirname(paths.database), { recursive: true });
     yield* NodeExtensionLoader.linkHostPackages(paths.spacePackages, paths.builtinExtensions);
@@ -214,6 +265,19 @@ export const serve = (options: { readonly version: string; readonly level: Level
             { layer: "user", file: paths.userSettings, secrets: paths.userSecrets },
             { layer: "space", file: paths.spaceSettings, secrets: paths.spaceSecrets },
           ],
+          withLayerLock: (layer, effect) =>
+            layer === "user"
+              ? withExclusiveFileLock(userSettingsLockPath(paths.home), 5_000, effect).pipe(
+                  Effect.mapError((error) =>
+                    typeof error === "string"
+                      ? new SettingsUnavailable({
+                          reason: `${paths.userSettings} could not be locked: ${error}`,
+                        })
+                      : error,
+                  ),
+                )
+              : effect,
+          externalChanges: watchUserSettings(paths.home),
         }),
       ),
       Layer.provide(FileSecretStore.layer),

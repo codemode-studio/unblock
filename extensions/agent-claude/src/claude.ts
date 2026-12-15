@@ -1,4 +1,8 @@
-import { THREAD_CREDENTIAL_ENV, THREAD_SOCKET_ENV } from "@unblock/contracts/kernel";
+import {
+  THREAD_CREDENTIAL_ENV,
+  THREAD_HOME_ENV,
+  THREAD_SOCKET_ENV,
+} from "@unblock/contracts/kernel";
 import type * as Provider from "@unblock/extension-threads/provider";
 import {
   ClaudeSettings,
@@ -188,6 +192,7 @@ export const textGenerationFor = (settings: ClaudeSettings) =>
   Effect.gen(function* () {
     const {
       [THREAD_CREDENTIAL_ENV]: _credential,
+      [THREAD_HOME_ENV]: _home,
       [THREAD_SOCKET_ENV]: _socket,
       ...environment
     } = yield* mergeClaudeProcessEnvironment(settings, undefined, yield* HostProcess.Environment);

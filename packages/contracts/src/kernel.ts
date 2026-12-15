@@ -96,6 +96,9 @@ export const THREAD_CREDENTIAL_ENV = "UNBLOCK_THREAD_CREDENTIAL";
 /** The variable that names the socket of the kernel that issued the thread's credential; `un` presents the credential only there. */
 export const THREAD_SOCKET_ENV = "UNBLOCK_THREAD_SOCKET";
 
+/** The variable that names the canonical home of the kernel that issued the thread's credential. */
+export const THREAD_HOME_ENV = "UNBLOCK_THREAD_HOME";
+
 /** The request header that carries a thread's credential on the kernel's socket. */
 export const CREDENTIAL_HEADER = "unblock-credential";
 

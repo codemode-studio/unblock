@@ -33,6 +33,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { Argument, Command, Flag } from "effect/cli";
 
+import { DEFAULT_SPACE, InvalidSpaceId, isSpaceId } from "./home.ts";
 import * as Identity from "./identity.ts";
 import { chosenMachine, kernelClient, lost } from "./kernel.ts";
 import * as KnownMachines from "./known-machines.ts";
@@ -42,6 +43,13 @@ import { givenCode, typedCode } from "./pairing-code.ts";
 import { resolvePaths } from "./paths.ts";
 import { oneLine, printable } from "./printable.ts";
 import type { Declined } from "./remote.ts";
+import {
+  registryLockPath,
+  spaceExists,
+  SpaceLocked,
+  SpaceNotFound,
+  withExclusiveFileLock,
+} from "./space-lock.ts";
 
 const VERSION = "0.0.0";
 
@@ -85,34 +93,47 @@ const machineFlag = Flag.String("machine").pipe(
   Flag.optional,
 );
 
+const spaceFlag = Flag.String("space").pipe(
+  Flag.withDescription(
+    "The space on this machine to serve or talk to. UNBLOCK_SPACE sets it too; defaults to default.",
+  ),
+  Flag.optional,
+);
+
 /** Runs `self` against the kernel `target` names, or this machine's. */
 const onKernel =
-  (target: Option.Option<string>) =>
+  (target: Option.Option<string>, space?: string) =>
   <A, E extends { readonly _tag: string; readonly message: string }, R>(
     self: Effect.Effect<A, E, R>,
   ) =>
     self.pipe(
-      Effect.provide(kernelClient(target)),
+      Effect.provide(kernelClient(target, space)),
       Effect.scoped,
       Effect.catchIf(
         (error): error is Extract<E, { readonly _tag: "RpcClientError" }> =>
           error._tag === "RpcClientError",
-        () => lost(target),
+        () => lost(target, space),
       ),
       Effect.catchCause((cause) =>
         Option.isSome(target) && Cause.hasInterruptsOnly(cause)
-          ? lost(target)
+          ? lost(target, space)
           : Effect.failCause(cause),
       ),
     );
 
 /** Runs `self` against this machine's kernel, or the paired machine `machine` names. */
 const withKernel =
-  (machine: Option.Option<string>) =>
+  (machine: Option.Option<string>, space?: Option.Option<string>) =>
   <A, E extends { readonly _tag: string; readonly message: string }, R>(
     self: Effect.Effect<A, E, R>,
   ) =>
-    self.pipe(onKernel(chosenMachine(machine)), reported);
+    self.pipe(
+      onKernel(
+        chosenMachine(machine),
+        space === undefined ? undefined : Option.getOrUndefined(space),
+      ),
+      reported,
+    );
 
 const invoke = <A>(id: string, input: unknown, output: Schema.Codec<A, unknown>) =>
   Effect.gen(function* () {
@@ -124,7 +145,7 @@ const invoke = <A>(id: string, input: unknown, output: Schema.Codec<A, unknown>)
 const serveCommand = Command.make("serve", {
   detach: Flag.Boolean("detach").pipe(
     Flag.withDescription(
-      "Run the kernel in the background, logging to the home's logs/kernel.log, and return once it has started, printing its pid, home, socket and log as JSON.",
+      "Run the kernel in the background, logging to the home's logs/kernel.log, and return once it has started, printing its pid, home, space, socket and log as JSON.",
     ),
     Flag.withDefault(false),
   ),
@@ -134,23 +155,29 @@ const serveCommand = Command.make("serve", {
     ),
     Flag.optional,
   ),
+  space: spaceFlag,
 }).pipe(
   Command.withDescription("Start the kernel on this machine."),
-  Command.withHandler(({ detach, level }) =>
+  Command.withHandler(({ detach, level, space }) =>
     Effect.gen(function* () {
       const chosen = yield* chosenLevel(Option.getOrUndefined(level));
-      if (detach) return yield* Lifecycle.detach({ level: chosen, version: VERSION });
+      const spaceId = Option.getOrUndefined(space);
+      if (detach) {
+        return yield* Lifecycle.detach({ level: chosen, version: VERSION, space: spaceId });
+      }
       const { serve } = yield* Effect.promise(() => import("./serve.ts"));
-      return yield* serve({ level: chosen, version: VERSION });
+      return yield* serve({ level: chosen, version: VERSION, space: spaceId });
     }).pipe(reported),
   ),
 );
 
-const stopCommand = Command.make("stop").pipe(
+const stopCommand = Command.make("stop", {
+  space: spaceFlag,
+}).pipe(
   Command.withDescription(
     "Stop this machine's kernel in order, unloading its extensions, and return once it is gone. Says so when none is running.",
   ),
-  Command.withHandler(() => reported(Lifecycle.stop)),
+  Command.withHandler(({ space }) => reported(Lifecycle.stop(Option.getOrUndefined(space)))),
 );
 
 const statusCommand = Command.make("status", {
@@ -158,11 +185,14 @@ const statusCommand = Command.make("status", {
     Flag.withDescription("Print one JSON object instead of a line."),
     Flag.withDefault(false),
   ),
+  space: spaceFlag,
 }).pipe(
   Command.withDescription(
     `Whether this machine's kernel runs, its pid, uptime, extensions, listeners, devices and runs in progress. Exits ${Lifecycle.NOT_RUNNING} when no kernel runs.`,
   ),
-  Command.withHandler(({ json }) => reported(Lifecycle.status(json))),
+  Command.withHandler(({ json, space }) =>
+    reported(Lifecycle.status(json, Option.getOrUndefined(space))),
+  ),
 );
 
 const logsCommand = Command.make("logs", {
@@ -178,11 +208,14 @@ const logsCommand = Command.make("logs", {
     Flag.withDescription("Only lines at this level or more severe."),
     Flag.withDefault("debug"),
   ),
+  space: spaceFlag,
 }).pipe(
   Command.withDescription(
     "Print the log of this machine's kernel, started with `un serve --detach`.",
   ),
-  Command.withHandler((options) => reported(Lifecycle.logs(options))),
+  Command.withHandler(({ lines, follow, level, space }) =>
+    reported(Lifecycle.logs({ lines, follow, level, space: Option.getOrUndefined(space) })),
+  ),
 );
 
 const parseInput = (input: string) =>
@@ -199,15 +232,16 @@ const runCommand = Command.make("run", {
     Flag.withDefault("{}"),
   ),
   machine: machineFlag,
+  space: spaceFlag,
 }).pipe(
   Command.withDescription("Run a command and print its output as JSON."),
-  Command.withHandler(({ id, input, machine }) =>
+  Command.withHandler(({ id, input, machine, space }) =>
     Effect.gen(function* () {
       const parsed = yield* parseInput(input);
       const kernel = yield* KernelClient.KernelClient;
       const output = yield* kernel["command.invoke"]({ id, input: parsed });
       yield* Console.log(printable(JSON.stringify(output, null, 2)));
-    }).pipe(withKernel(machine)),
+    }).pipe(withKernel(machine, space)),
   ),
 );
 
@@ -227,11 +261,12 @@ const watchCommand = Command.make("watch", {
     Flag.optional,
   ),
   machine: machineFlag,
+  space: spaceFlag,
 }).pipe(
   Command.withDescription(
     "Subscribe to a stream and print each item as one line of JSON with its sequence.",
   ),
-  Command.withHandler(({ id, input, after, machine }) =>
+  Command.withHandler(({ id, input, after, machine, space }) =>
     Effect.gen(function* () {
       const kernel = yield* KernelClient.KernelClient;
       if (Option.isNone(id)) {
@@ -247,13 +282,13 @@ const watchCommand = Command.make("watch", {
         input: parsed,
         ...(Option.isSome(after) ? { after: after.value } : {}),
       }).pipe(Stream.runForEach((item) => Console.log(printable(JSON.stringify(item)))));
-    }).pipe(withKernel(machine)),
+    }).pipe(withKernel(machine, space)),
   ),
 );
 
-const extListCommand = Command.make("list", { machine: machineFlag }).pipe(
+const extListCommand = Command.make("list", { machine: machineFlag, space: spaceFlag }).pipe(
   Command.withDescription("List extensions and whether each one loaded."),
-  Command.withHandler(({ machine }) =>
+  Command.withHandler(({ machine, space }) =>
     Effect.gen(function* () {
       const kernel = yield* KernelClient.KernelClient;
       const [hello, extensions] = yield* Effect.all(
@@ -272,7 +307,7 @@ const extListCommand = Command.make("list", { machine: machineFlag }).pipe(
         );
         if (extension.error !== undefined) yield* Console.log(`  ${printable(extension.error)}`);
       }
-    }).pipe(withKernel(machine)),
+    }).pipe(withKernel(machine, space)),
   ),
 );
 
@@ -288,12 +323,13 @@ const mcpCommand = Command.make("mcp", {
     Flag.withDefault("all"),
   ),
   machine: machineFlag,
+  space: spaceFlag,
 }).pipe(
   Command.withDescription("Serve the kernel's commands to an agent as MCP tools over stdio."),
-  Command.withHandler(({ level, tools, machine }) =>
+  Command.withHandler(({ level, tools, machine, space }) =>
     Effect.promise(() => import("./mcp.ts")).pipe(
       Effect.flatMap(({ mcp }) => mcp(level, tools === "search")),
-      withKernel(machine),
+      withKernel(machine, space),
       Effect.provideService(Logger.LogToStderr, true),
     ),
   ),
@@ -722,8 +758,32 @@ const connectCommand = Command.make("connect", {
       });
       const { urls, route } = yield* urlsFor(address.value);
       const paths = resolvePaths();
-      const key = yield* Identity.load(paths.clientKey);
-      const known = yield* KnownMachines.all(paths.knownMachines);
+      if (!isSpaceId(paths.space)) return yield* new InvalidSpaceId({ space: paths.space });
+      const withCheckedSpace = <A, E, R>(body: Effect.Effect<A, E, R>) => {
+        if (paths.space === DEFAULT_SPACE) return body;
+        return withExclusiveFileLock(
+          registryLockPath(paths.home),
+          5_000,
+          Effect.gen(function* () {
+            if (!spaceExists(paths)) {
+              return yield* new SpaceNotFound({ space: paths.space, home: paths.home });
+            }
+            return yield* body;
+          }),
+        ).pipe(
+          Effect.mapError((error) =>
+            typeof error === "string"
+              ? new SpaceLocked({ space: paths.space, reason: error })
+              : error,
+          ),
+        );
+      };
+      const { key, known } = yield* withCheckedSpace(
+        Effect.all({
+          key: Identity.load(paths.clientKey),
+          known: KnownMachines.all(paths.knownMachines),
+        }),
+      );
       const knownAs = (kernel: string) => known.find((machine) => machine.id === kernel);
       const asking: Open = { _tag: "Request", name: device };
       const reading = request ? undefined : yield* Effect.forkScoped(givenCode);
@@ -821,16 +881,18 @@ const connectCommand = Command.make("connect", {
       const before = knownAs(connected.kernel);
       const again = connected.opened._tag === "Connect" && before !== undefined;
       const saved = chosenAlias ?? before?.alias ?? aliasFrom(machineName);
-      const replaced = yield* KnownMachines.save(
-        paths.knownMachines,
-        {
-          alias: saved,
-          id: connected.kernel,
-          level: connected.accepted.level,
-          pairedAt: again ? before.pairedAt : Date.now(),
-        },
-        { url: connected.url, route, order: 0 },
-        Option.match(status, { onNone: () => [], onSome: (answer) => answer.addresses ?? [] }),
+      const replaced = yield* withCheckedSpace(
+        KnownMachines.save(
+          paths.knownMachines,
+          {
+            alias: saved,
+            id: connected.kernel,
+            level: connected.accepted.level,
+            pairedAt: again ? before.pairedAt : Date.now(),
+          },
+          { url: connected.url, route, order: 0 },
+          Option.match(status, { onNone: () => [], onSome: (answer) => answer.addresses ?? [] }),
+        ),
       );
       const level = connected.accepted.level;
       yield* Console.log(
@@ -977,6 +1039,107 @@ const unlinkCommand = Command.make("unlink", {
   ),
 );
 
+const SpaceEntry = Schema.Struct({
+  id: Schema.String,
+  name: Schema.String,
+  description: Schema.String,
+  path: Schema.String,
+  current: Schema.Boolean,
+  running: Schema.Boolean,
+});
+const SpaceList = Schema.Struct({ current: Schema.String, spaces: Schema.Array(SpaceEntry) });
+const SpaceOne = Schema.Struct({ space: SpaceEntry });
+const SpaceRemoved = Schema.Struct({ removed: Schema.Boolean });
+
+const spaceListCommand = Command.make("list", { machine: machineFlag, space: spaceFlag }).pipe(
+  Command.withDescription("List spaces on this machine."),
+  Command.withHandler(({ machine, space }) =>
+    Effect.gen(function* () {
+      const { spaces } = yield* invoke("spaces.list", {}, SpaceList);
+      for (const line of padded(
+        spaces.map((entry) => [
+          entry.current ? `* ${entry.id}` : `  ${entry.id}`,
+          entry.name,
+          entry.running ? "running" : "stopped",
+          entry.description,
+        ]),
+      )) {
+        yield* Console.log(oneLine(line));
+      }
+    }).pipe(withKernel(machine, space)),
+  ),
+);
+
+const spaceCurrentCommand = Command.make("current", {
+  machine: machineFlag,
+  space: spaceFlag,
+}).pipe(
+  Command.withDescription("Show the space this kernel is serving."),
+  Command.withHandler(({ machine, space }) =>
+    Effect.gen(function* () {
+      const { space: current } = yield* invoke("spaces.current", {}, SpaceOne);
+      yield* Console.log(oneLine(`${current.id}  ${current.name}  ${current.path}`));
+    }).pipe(withKernel(machine, space)),
+  ),
+);
+
+const spaceCreateCommand = Command.make("create", {
+  id: Argument.String("id").pipe(
+    Argument.withDescription("Space id (lowercase letters, digits and hyphens, such as work)."),
+  ),
+  name: Flag.String("name").pipe(Flag.withDescription("Display name."), Flag.optional),
+  description: Flag.String("description").pipe(
+    Flag.withDescription("Short description."),
+    Flag.optional,
+  ),
+  machine: machineFlag,
+  space: spaceFlag,
+}).pipe(
+  Command.withDescription("Create an isolated space."),
+  Command.withHandler(({ id, name, description, machine, space }) =>
+    Effect.gen(function* () {
+      const { space: created } = yield* invoke(
+        "spaces.create",
+        {
+          id,
+          ...(Option.isSome(name) ? { name: name.value } : {}),
+          ...(Option.isSome(description) ? { description: description.value } : {}),
+        },
+        SpaceOne,
+      );
+      yield* Console.log(
+        oneLine(
+          `Created space ${created.id} (${created.name}) at ${created.path}. Start it with \`un serve --space ${created.id}\`.`,
+        ),
+      );
+    }).pipe(withKernel(machine, space)),
+  ),
+);
+
+const spaceRemoveCommand = Command.make("remove", {
+  id: Argument.String("id").pipe(Argument.withDescription("Space id to remove.")),
+  machine: machineFlag,
+  space: spaceFlag,
+}).pipe(
+  Command.withDescription("Remove a stopped non-default space and its folder."),
+  Command.withHandler(({ id, machine, space }) =>
+    Effect.gen(function* () {
+      yield* invoke("spaces.remove", { id }, SpaceRemoved);
+      yield* Console.log(oneLine(`Removed space ${id}.`));
+    }).pipe(withKernel(machine, space)),
+  ),
+);
+
+const spaceCommand = Command.make("space").pipe(
+  Command.withDescription("Manage isolated spaces on this machine."),
+  Command.withSubcommands([
+    spaceListCommand,
+    spaceCurrentCommand,
+    spaceCreateCommand,
+    spaceRemoveCommand,
+  ]),
+);
+
 const cli = Command.make("un").pipe(
   Command.withDescription("The Unblock kernel and its command line."),
   Command.withSubcommands([
@@ -988,6 +1151,7 @@ const cli = Command.make("un").pipe(
     watchCommand,
     mcpCommand,
     extCommand,
+    spaceCommand,
     pairCommand,
     approveCommand,
     connectCommand,

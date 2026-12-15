@@ -1,3 +1,4 @@
+import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs/promises";
 import * as NodePath from "node:path";
 
@@ -50,7 +51,7 @@ export const layer = Layer.succeed(Settings.SecretStore, {
         const directory = NodePath.dirname(path);
         await NodeFS.mkdir(directory, { recursive: true, mode: 0o700 });
         await NodeFS.chmod(directory, 0o700);
-        const temporary = `${path}.${process.pid}.tmp`;
+        const temporary = `${path}.${process.pid}.${NodeCrypto.randomUUID()}.tmp`;
         await NodeFS.rm(temporary, { force: true });
         try {
           await NodeFS.writeFile(temporary, value, { mode: 0o600, flag: "wx" });

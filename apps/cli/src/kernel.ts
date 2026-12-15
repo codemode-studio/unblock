@@ -1,5 +1,12 @@
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
+
 import * as KernelClient from "@unblock/client";
-import { THREAD_CREDENTIAL_ENV, THREAD_SOCKET_ENV } from "@unblock/contracts/kernel";
+import {
+  THREAD_CREDENTIAL_ENV,
+  THREAD_HOME_ENV,
+  THREAD_SOCKET_ENV,
+} from "@unblock/contracts/kernel";
 import * as NodeSocket from "@effect/platform-node/NodeSocket";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
@@ -7,10 +14,18 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import { DEFAULT_SPACE, InvalidSpaceId, isSpaceId } from "./home.ts";
 import * as Identity from "./identity.ts";
 import * as KnownMachines from "./known-machines.ts";
-import { resolvePaths, runDirectoryExists, socketFits } from "./paths.ts";
+import { resolvePaths, runDirectoryExists, socketFits, socketPaths } from "./paths.ts";
 import { printable } from "./printable.ts";
+import {
+  registryLockPath,
+  spaceExists,
+  SpaceLocked,
+  SpaceNotFound,
+  withExclusiveFileLock,
+} from "./space-lock.ts";
 
 export class KernelNotRunning extends Schema.TaggedError<KernelNotRunning>()(
   "KernelNotRunning",
@@ -50,11 +65,59 @@ export class ThreadShellElsewhere extends Schema.TaggedError<ThreadShellElsewher
   }
 }
 
-/** The credential of the thread whose agent started this process, if one did and its kernel is this home's. */
-const threadCredential = () =>
-  process.env[THREAD_SOCKET_ENV] === resolvePaths().socket
-    ? process.env[THREAD_CREDENTIAL_ENV] || undefined
-    : undefined;
+export class ThreadShellWrongSpace extends Schema.TaggedError<ThreadShellWrongSpace>()(
+  "ThreadShellWrongSpace",
+  {},
+) {
+  override get message() {
+    return "This shell belongs to a thread in another space or home and cannot connect to a different space.";
+  }
+}
+
+const activeThreadCredential = () => {
+  const token = process.env[THREAD_CREDENTIAL_ENV];
+  return token !== undefined && token !== "" ? token : undefined;
+};
+
+const canonicalPath = (target: string) => {
+  try {
+    return NodeFS.realpathSync(target);
+  } catch {
+    return NodePath.resolve(target);
+  }
+};
+
+/**
+ * Whether a thread credential came from any space in `home`, independent of
+ * `XDG_RUNTIME_DIR` or whether the issuing space still exists on disk.
+ */
+const threadMatchesHome = (home: string, issuingSocket: string): boolean => {
+  const issuingHome = process.env[THREAD_HOME_ENV];
+  if (issuingHome !== undefined && issuingHome !== "") {
+    if (canonicalPath(issuingHome) === canonicalPath(home)) return true;
+  }
+  const issuingBase = NodePath.basename(issuingSocket);
+  const spaces = new Set<string>([DEFAULT_SPACE]);
+  try {
+    const parsed = JSON.parse(NodeFS.readFileSync(NodePath.join(home, "spaces.json"), "utf8")) as {
+      readonly spaces?: ReadonlyArray<{ readonly id?: unknown }>;
+    };
+    for (const entry of parsed.spaces ?? []) {
+      if (typeof entry.id === "string" && isSpaceId(entry.id)) spaces.add(entry.id);
+    }
+  } catch {}
+  try {
+    for (const entry of NodeFS.readdirSync(NodePath.join(home, "spaces"), {
+      withFileTypes: true,
+    })) {
+      if (entry.isDirectory() && isSpaceId(entry.name)) spaces.add(entry.name);
+    }
+  } catch {}
+  for (const id of spaces) {
+    if (NodePath.basename(socketPaths(home, id).socket) === issuingBase) return true;
+  }
+  return false;
+};
 
 /** How long trying every saved address of a machine may take in all. */
 const ALL_ADDRESSES = "30 seconds";
@@ -63,16 +126,28 @@ const ALL_ADDRESSES = "30 seconds";
 export const chosenMachine = (flag: Option.Option<string>) =>
   Option.orElse(flag, () => Option.fromUndefinedOr(process.env.UNBLOCK_MACHINE || undefined));
 
-const local = Layer.unwrap(
-  Effect.gen(function* () {
-    const { runDirectory, socket } = resolvePaths();
-    if (!(yield* runDirectoryExists(runDirectory))) return yield* new KernelNotRunning();
-    yield* socketFits(socket);
-    return KernelClient.layerLocalSocketPresenting(threadCredential()).pipe(
-      Layer.provide(NodeSocket.layerNet({ path: socket })),
-    );
-  }),
-);
+const local = (space?: string) =>
+  Layer.unwrap(
+    Effect.gen(function* () {
+      const paths = resolvePaths(space);
+      if (!isSpaceId(paths.space)) return yield* new InvalidSpaceId({ space: paths.space });
+      const token = activeThreadCredential();
+      const issuingSocket = process.env[THREAD_SOCKET_ENV];
+      let presented: string | undefined;
+      if (token !== undefined && issuingSocket !== undefined && issuingSocket !== "") {
+        if (issuingSocket === paths.socket) {
+          presented = token;
+        } else if (threadMatchesHome(paths.home, issuingSocket)) {
+          return yield* new ThreadShellWrongSpace();
+        }
+      }
+      if (!(yield* runDirectoryExists(paths.runDirectory))) return yield* new KernelNotRunning();
+      yield* socketFits(paths.socket);
+      return KernelClient.layerLocalSocketPresenting(presented).pipe(
+        Layer.provide(NodeSocket.layerNet({ path: paths.socket })),
+      );
+    }),
+  );
 
 /**
  * Connects as this home's device to the paired machine called `target`,
@@ -80,12 +155,35 @@ const local = Layer.unwrap(
  * that can't be reached, and past one where another machine answers, which
  * it drops once a later address answers.
  */
-const connectTo = (target: string) =>
+const connectTo = (target: string, space?: string) =>
   Effect.gen(function* () {
     const Remote = yield* Effect.promise(() => import("./remote.ts"));
-    const paths = resolvePaths();
-    const machine = yield* KnownMachines.find(paths.knownMachines, target);
-    const key = yield* Identity.load(paths.clientKey);
+    const paths = resolvePaths(space);
+    if (!isSpaceId(paths.space)) return yield* new InvalidSpaceId({ space: paths.space });
+    const { machine, key } = yield* paths.space === DEFAULT_SPACE
+      ? Effect.gen(function* () {
+          const foundMachine = yield* KnownMachines.find(paths.knownMachines, target);
+          const loadedKey = yield* Identity.load(paths.clientKey);
+          return { machine: foundMachine, key: loadedKey };
+        })
+      : withExclusiveFileLock(
+          registryLockPath(paths.home),
+          5_000,
+          Effect.gen(function* () {
+            if (!spaceExists(paths)) {
+              return yield* new SpaceNotFound({ space: paths.space, home: paths.home });
+            }
+            const foundMachine = yield* KnownMachines.find(paths.knownMachines, target);
+            const loadedKey = yield* Identity.load(paths.clientKey);
+            return { machine: foundMachine, key: loadedKey };
+          }),
+        ).pipe(
+          Effect.mapError((error) =>
+            typeof error === "string"
+              ? new SpaceLocked({ space: paths.space, reason: error })
+              : error,
+          ),
+        );
     const urls = KnownMachines.addressesOf(machine).map((address) => address.url);
     const found = yield* Remote.firstOf(
       urls,
@@ -121,24 +219,46 @@ const connectTo = (target: string) =>
           ),
         );
       }
-      yield* KnownMachines.drop(paths.knownMachines, machine.id, stale).pipe(Effect.ignore);
+      yield* (
+        paths.space === DEFAULT_SPACE
+          ? KnownMachines.drop(paths.knownMachines, machine.id, stale)
+          : withExclusiveFileLock(
+              registryLockPath(paths.home),
+              5_000,
+              Effect.gen(function* () {
+                if (!spaceExists(paths)) return;
+                yield* KnownMachines.drop(paths.knownMachines, machine.id, stale);
+              }),
+            )
+      ).pipe(Effect.ignore);
     }
     return { machine, ...found.value };
   });
 
+const threadBelongsToHome = (space?: string) => {
+  const token = activeThreadCredential();
+  const issuingSocket = process.env[THREAD_SOCKET_ENV];
+  if (token === undefined || issuingSocket === undefined || issuingSocket === "") return false;
+  const paths = resolvePaths(space);
+  return issuingSocket === paths.socket || threadMatchesHome(paths.home, issuingSocket);
+};
+
 /** A client for this machine's kernel, or for the paired machine `target` names. */
 export const kernelClient = (
   target: Option.Option<string>,
+  space?: string,
 ): Layer.Layer<
   KernelClient.KernelClient,
-  Layer.Error<typeof local> | Effect.Error<ReturnType<typeof connectTo>> | ThreadShellElsewhere
+  | Layer.Error<ReturnType<typeof local>>
+  | Effect.Error<ReturnType<typeof connectTo>>
+  | ThreadShellElsewhere
 > =>
   Option.isNone(target)
-    ? local
-    : threadCredential() !== undefined
+    ? local(space)
+    : threadBelongsToHome(space)
       ? Layer.unwrap(Effect.fail(new ThreadShellElsewhere()))
       : Layer.unwrap(
-          Effect.map(connectTo(target.value), ({ client }) => Layer.succeedContext(client)),
+          Effect.map(connectTo(target.value, space), ({ client }) => Layer.succeedContext(client)),
         );
 
 /**
@@ -146,9 +266,9 @@ export const kernelClient = (
  * the device's access changes, so it is asked once more to learn the new
  * level or why it refuses.
  */
-export const lost = (target: Option.Option<string>) =>
+export const lost = (target: Option.Option<string>, space?: string) =>
   Effect.gen(function* () {
     if (Option.isNone(target)) return yield* new KernelNotRunning();
-    const { machine, accepted } = yield* connectTo(target.value);
+    const { machine, accepted } = yield* connectTo(target.value, space);
     return yield* new ConnectionEnded({ machine: machine.alias, level: accepted.level });
   }).pipe(Effect.scoped);

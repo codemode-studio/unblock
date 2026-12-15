@@ -1,4 +1,4 @@
-import { Command, DataDirectory, Extension, Setting, Stream } from "@unblock/sdk";
+import { Command, DataDirectory, Extension, KernelHome, Setting, Stream } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
@@ -145,8 +145,10 @@ export default Extension.make({
     yield* Setting.declare(Shell);
     const settings = yield* Setting.Settings;
     const { path: data } = yield* DataDirectory;
+    const { path: home } = yield* KernelHome;
     const terminals = yield* Terminals.make({
       data,
+      home,
       shell: Setting.get(Shell).pipe(
         Effect.provideService(Setting.Settings, settings),
         Effect.orElseSucceed(() => ""),

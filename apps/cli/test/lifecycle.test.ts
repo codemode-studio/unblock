@@ -284,6 +284,7 @@ export default Extension.make({
         report: {
           running: false,
           home,
+          space: "default",
           socket: socketPaths(home).socket,
           log: NodePath.join(home, "logs", "kernel.log"),
         },

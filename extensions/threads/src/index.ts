@@ -2,7 +2,11 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
-import { THREAD_CREDENTIAL_ENV, THREAD_SOCKET_ENV } from "@unblock/contracts/kernel";
+import {
+  THREAD_CREDENTIAL_ENV,
+  THREAD_HOME_ENV,
+  THREAD_SOCKET_ENV,
+} from "@unblock/contracts/kernel";
 import {
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
@@ -28,6 +32,7 @@ import {
   DataDirectory,
   Extension,
   ExtensionPoint,
+  KernelHome,
   Registry,
   Setting,
   Stream,
@@ -196,6 +201,7 @@ const mcpCredentials = (
   machine: EnvironmentId,
   registry: Registry["Service"],
   secrets: ReturnType<typeof makeSecrets>,
+  home: string,
 ) =>
   Effect.gen(function* () {
     const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -244,10 +250,15 @@ const mcpCredentials = (
     ) =>
       Effect.map(variablesOf(threadId), (given) => {
         secrets.set(credential.token, given.secrets);
+        let canonicalHome = NodePath.resolve(home);
+        try {
+          canonicalHome = NodeFS.realpathSync(home);
+        } catch {}
         return {
           ...given.variables,
           [THREAD_CREDENTIAL_ENV]: credential.token,
           [THREAD_SOCKET_ENV]: credential.socket,
+          [THREAD_HOME_ENV]: canonicalHome,
         };
       });
     const revokeWhere = (matches: (scope: McpThreadInvocationScope) => boolean) =>
@@ -326,6 +337,7 @@ export default Extension.make({
     const settings = yield* Setting.Settings;
     const registry = yield* Registry;
     const { path: folder } = yield* DataDirectory;
+    const { path: kernelHome } = yield* KernelHome;
     const credentials = yield* Credentials.Credentials;
     const scope = yield* Effect.scope;
     const agents = yield* Providers.make;
@@ -369,7 +381,7 @@ export default Extension.make({
       ),
       pullRequests: PullRequests.layer(registry),
       secrets: secrets.current,
-      mcp: mcpCredentials(credentials, scope, machine, registry, secrets),
+      mcp: mcpCredentials(credentials, scope, machine, registry, secrets, kernelHome),
     });
     const services = yield* Layer.build(
       Layer.mergeAll(

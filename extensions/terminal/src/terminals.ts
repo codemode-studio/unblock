@@ -4,7 +4,11 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import { type Caller, rank } from "@unblock/contracts/caller";
-import { THREAD_CREDENTIAL_ENV, THREAD_SOCKET_ENV } from "@unblock/contracts/kernel";
+import {
+  THREAD_CREDENTIAL_ENV,
+  THREAD_HOME_ENV,
+  THREAD_SOCKET_ENV,
+} from "@unblock/contracts/kernel";
 import * as Workspaces from "@unblock/extension-threads/workspaces";
 import { Command, Credentials, ExtensionPoint, Registry } from "@unblock/sdk";
 import * as Duration from "effect/Duration";
@@ -80,7 +84,9 @@ const inherited = (env: NodeJS.ProcessEnv) =>
     Object.entries(env).flatMap(([key, value]) => {
       const name = key.toUpperCase();
       if (value === undefined || BLOCKED.has(name) || name.startsWith("VITE_")) return [];
-      if (name.startsWith("UNBLOCK_") && name !== "UNBLOCK_HOME") return [];
+      if (name.startsWith("UNBLOCK_") && name !== "UNBLOCK_HOME" && name !== "UNBLOCK_SPACE") {
+        return [];
+      }
       return [[key, value]];
     }),
   );
@@ -221,7 +227,19 @@ type Ran =
   | { readonly kind: "finished"; readonly result: Run.Finished }
   | { readonly kind: "taken" };
 
-export const make = (options: { readonly data: string; readonly shell: Effect.Effect<string> }) =>
+const realpathOrResolve = (target: string) => {
+  try {
+    return NodeFS.realpathSync(target);
+  } catch {
+    return NodePath.resolve(target);
+  }
+};
+
+export const make = (options: {
+  readonly data: string;
+  readonly home: string;
+  readonly shell: Effect.Effect<string>;
+}) =>
   Effect.gen(function* () {
     const credentials = yield* Credentials.Credentials;
     const registry = yield* Registry;
@@ -360,6 +378,7 @@ export const make = (options: { readonly data: string; readonly shell: Effect.Ef
                   : {
                       [THREAD_CREDENTIAL_ENV]: credential.token,
                       [THREAD_SOCKET_ENV]: credential.socket,
+                      [THREAD_HOME_ENV]: realpathOrResolve(options.home),
                     }),
               },
               group_id: input.threadId,

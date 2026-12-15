@@ -16,6 +16,7 @@ import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import { DEFAULT_SPACE, InvalidSpaceId, isSpaceId, SPACE_ENV } from "./home.ts";
 import { kernelClient } from "./kernel.ts";
 import { atLeast, type Level } from "./log-file.ts";
 import { resolvePaths, runDirectoryExists } from "./paths.ts";
@@ -75,10 +76,14 @@ export class NoLog extends Schema.TaggedError<NoLog>()("NoLog", { log: Schema.St
   }
 }
 
-const running = Effect.gen(function* () {
-  const { runDirectory, socket } = resolvePaths();
-  return (yield* runDirectoryExists(runDirectory)) && (yield* isListening(socket));
-});
+const running = (space?: string) =>
+  Effect.gen(function* () {
+    const { runDirectory, socket } = resolvePaths(space);
+    return (yield* runDirectoryExists(runDirectory)) && (yield* isListening(socket));
+  });
+
+const labelOf = (home: string, space: string) =>
+  space === DEFAULT_SPACE ? home : `${home} (space ${space})`;
 
 const LOGFMT_MESSAGE = /(?:^|\s)message="((?:[^"\\]|\\.)*)"/;
 
@@ -108,10 +113,16 @@ const lastLineAfter = (log: string, offset: number) => {
   return message === undefined ? last : (JSON.parse(`"${message}"`) as string);
 };
 
-export const detach = (options: { readonly level: Level; readonly version: string }) =>
+export const detach = (options: {
+  readonly level: Level;
+  readonly version: string;
+  readonly space?: string | undefined;
+}) =>
   Effect.gen(function* () {
-    const paths = resolvePaths();
-    if (yield* running) return yield* new KernelAlreadyRunning({ socket: paths.socket });
+    const paths = resolvePaths(options.space);
+    if (!isSpaceId(paths.space)) return yield* new InvalidSpaceId({ space: paths.space });
+    if (yield* running(paths.space))
+      return yield* new KernelAlreadyRunning({ socket: paths.socket });
     NodeFS.mkdirSync(NodePath.dirname(paths.log), { recursive: true, mode: 0o700 });
     const fd = NodeFS.openSync(paths.log, "a", 0o600);
     const offset = NodeFS.fstatSync(fd).size;
@@ -120,11 +131,16 @@ export const detach = (options: { readonly level: Level; readonly version: strin
     const pid = yield* Effect.callback<number, KernelDidNotStart>((resume) => {
       const child = NodeChildProcess.spawn(
         process.execPath,
-        [...process.execArgv, MAIN, "serve", "--log-level", options.level],
+        [...process.execArgv, MAIN, "serve", "--log-level", options.level, "--space", paths.space],
         {
           detached: true,
           stdio: ["ignore", fd, fd, "ipc"],
-          env: { ...process.env, UNBLOCK_HOME: paths.home, [LOG_FILE_ENV]: paths.log },
+          env: {
+            ...process.env,
+            UNBLOCK_HOME: paths.home,
+            [SPACE_ENV]: paths.space,
+            [LOG_FILE_ENV]: paths.log,
+          },
         },
       );
       NodeFS.closeSync(fd);
@@ -158,6 +174,7 @@ export const detach = (options: { readonly level: Level; readonly version: strin
       JSON.stringify({
         pid,
         home: paths.home,
+        space: paths.space,
         socket: paths.socket,
         log: paths.log,
         version: options.version,
@@ -165,8 +182,10 @@ export const detach = (options: { readonly level: Level; readonly version: strin
     );
   });
 
-const onLocal = <A, E, R>(self: Effect.Effect<A, E, R>) =>
-  self.pipe(Effect.provide(kernelClient(Option.none())), Effect.scoped);
+const onLocal =
+  (space?: string) =>
+  <A, E, R>(self: Effect.Effect<A, E, R>) =>
+    self.pipe(Effect.provide(kernelClient(Option.none(), space)), Effect.scoped);
 
 /** Completes when the kernel closes this connection, which it does last as it stops, once its socket no longer answers. */
 const closedBy = (socket: string) =>
@@ -181,35 +200,39 @@ const closedBy = (socket: string) =>
  * Asks this home's kernel to stop, unloading its extensions as a stop signal
  * does, and returns once its socket no longer answers.
  */
-export const stop = Effect.gen(function* () {
-  const paths = resolvePaths();
-  if (!(yield* running)) return yield* Console.log(`No kernel is running on ${paths.home}.`);
-  const offset = logSize(paths.log);
-  const closed = yield* Effect.forkScoped(closedBy(paths.socket));
-  const { pid } = yield* onLocal(
-    Effect.gen(function* () {
-      const kernel = yield* KernelClient.KernelClient;
-      const info = yield* kernel["kernel.status"]();
-      const stopped = yield* Effect.exit(kernel["kernel.stop"]({}));
-      if (Exit.isFailure(stopped)) {
-        const refused = stopped.cause.reasons.find(
-          (reason) => reason._tag === "Fail" && reason.error._tag === "StopRefused",
-        );
-        if (refused?._tag === "Fail") return yield* Effect.fail(refused.error);
-      }
-      return info;
-    }),
-  );
-  const still = (waited: boolean) =>
-    new KernelStillRunning({ pid, socket: paths.socket, log: paths.log, waited });
-  yield* Fiber.join(closed).pipe(
-    Effect.timeoutOrElse({ duration: STOP_LIMIT, orElse: () => Effect.fail(still(true)) }),
-  );
-  if (yield* isListening(paths.socket)) return yield* still(false);
-  const said = gaveUpAfter(paths.log, offset);
-  if (said !== undefined) return yield* new KernelGaveUp({ pid, said, log: paths.log });
-  yield* Console.log(`Stopped the kernel (pid ${pid}) on ${paths.home}.`);
-}).pipe(Effect.scoped);
+export const stop = (space?: string) =>
+  Effect.gen(function* () {
+    const paths = resolvePaths(space);
+    if (!isSpaceId(paths.space)) return yield* new InvalidSpaceId({ space: paths.space });
+    const label = labelOf(paths.home, paths.space);
+    if (!(yield* running(paths.space)))
+      return yield* Console.log(`No kernel is running on ${label}.`);
+    const offset = logSize(paths.log);
+    const closed = yield* Effect.forkScoped(closedBy(paths.socket));
+    const { pid } = yield* onLocal(paths.space)(
+      Effect.gen(function* () {
+        const kernel = yield* KernelClient.KernelClient;
+        const info = yield* kernel["kernel.status"]();
+        const stopped = yield* Effect.exit(kernel["kernel.stop"]({}));
+        if (Exit.isFailure(stopped)) {
+          const refused = stopped.cause.reasons.find(
+            (reason) => reason._tag === "Fail" && reason.error._tag === "StopRefused",
+          );
+          if (refused?._tag === "Fail") return yield* Effect.fail(refused.error);
+        }
+        return info;
+      }),
+    );
+    const still = (waited: boolean) =>
+      new KernelStillRunning({ pid, socket: paths.socket, log: paths.log, waited });
+    yield* Fiber.join(closed).pipe(
+      Effect.timeoutOrElse({ duration: STOP_LIMIT, orElse: () => Effect.fail(still(true)) }),
+    );
+    if (yield* isListening(paths.socket)) return yield* still(false);
+    const said = gaveUpAfter(paths.log, offset);
+    if (said !== undefined) return yield* new KernelGaveUp({ pid, said, log: paths.log });
+    yield* Console.log(`Stopped the kernel (pid ${pid}) on ${label}.`);
+  }).pipe(Effect.scoped);
 
 const Status = Schema.Struct({ listen: ListenStatus, routes: Schema.Array(RouteState) });
 const Devices = Schema.Struct({
@@ -339,21 +362,21 @@ const lineFor = (home: string, log: string, summary: Summary, uptime: number) =>
 };
 
 /** Says whether this home's kernel runs and what it holds, as one line or one JSON document. */
-export const status = (json: boolean) =>
+export const status = (json: boolean, space?: string) =>
   Effect.gen(function* () {
-    const paths = resolvePaths();
-    const where = { home: paths.home, socket: paths.socket, log: paths.log };
-    if (!(yield* running)) {
+    const paths = resolvePaths(space);
+    if (!isSpaceId(paths.space)) return yield* new InvalidSpaceId({ space: paths.space });
+    const label = labelOf(paths.home, paths.space);
+    const where = { home: paths.home, space: paths.space, socket: paths.socket, log: paths.log };
+    if (!(yield* running(paths.space))) {
       yield* Console.log(
-        json
-          ? JSON.stringify({ running: false, ...where })
-          : `No kernel is running on ${paths.home}.`,
+        json ? JSON.stringify({ running: false, ...where }) : `No kernel is running on ${label}.`,
       );
       return yield* Effect.sync(() => {
         process.exitCode = NOT_RUNNING;
       });
     }
-    const summary = yield* onLocal(
+    const summary = yield* onLocal(paths.space)(
       Effect.gen(function* () {
         const kernel = yield* KernelClient.KernelClient;
         const hello = yield* KernelClient.hello();
@@ -382,7 +405,7 @@ export const status = (json: boolean) =>
             machines: summary.machines,
             threads: summary.threads,
           })
-        : printable(lineFor(paths.home, paths.log, summary, uptime)),
+        : printable(lineFor(label, paths.log, summary, uptime)),
     );
   });
 
@@ -429,9 +452,12 @@ export const logs = (options: {
   readonly lines: number;
   readonly follow: boolean;
   readonly level: Level;
+  readonly space?: string | undefined;
 }) =>
   Effect.gen(function* () {
-    const { log } = resolvePaths();
+    const paths = resolvePaths(options.space);
+    if (!isSpaceId(paths.space)) return yield* new InvalidSpaceId({ space: paths.space });
+    const { log } = paths;
     if (!NodeFS.existsSync(log)) return yield* new NoLog({ log });
     const keep = atLeast(options.level);
     const offset = NodeFS.statSync(log).size;
