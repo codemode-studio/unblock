@@ -849,7 +849,11 @@ function composerAction(field, actions, canSubmit, filled) {
     fill: "surface-press",
   });
   if (!canSubmit) return disabled;
-  return fieldAction({ field, filled }, [disabled, sendButton(field), sendButton(field)]);
+  return fieldAction({ key: "idle-action", field, filled }, [
+    disabled,
+    sendButton(field),
+    sendButton(field),
+  ]);
 }
 
 function toolbarButton(key, title, leading, onPress) {

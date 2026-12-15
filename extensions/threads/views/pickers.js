@@ -255,8 +255,20 @@ function toggleSub(kind) {
 }
 
 function traitsOf(model, options) {
-  const effort = effortLabel(effortOf(model, options).selected);
+  const saved = !model && (options.reasoningEffort ?? options.effort);
+  const effort =
+    typeof saved === "string" && saved
+      ? effortLabel({ id: saved, label: saved[0].toUpperCase() + saved.slice(1) })
+      : effortLabel(effortOf(model, options).selected);
   const { words, symbols } = modeOf(model, options);
+  if (!model) {
+    const { serviceTier, fastMode } = options;
+    const fast = serviceTier === "priority" || (serviceTier == null && fastMode === true);
+    if (fast || serviceTier === "default" || (serviceTier == null && fastMode === false)) {
+      words.push(fast ? "Fast" : "Standard");
+      symbols.push(fast ? "fast" : "mode");
+    }
+  }
   return { effort, symbols, summary: [effort, ...words].filter(Boolean).join(" · ") };
 }
 
@@ -927,7 +939,10 @@ function controls(thread, providers, actions) {
   if ((open === "model" && !canPick) || (open === "access" && !canSetAccess)) close();
   const entry = entryOf(providers, pick.provider, pick.slug);
   const level = access.find((a) => a.mode === pick.mode) ?? access[2];
-  const name = short(entry?.model.name ?? pick.slug ?? "Choose model");
+  const name = short(entry?.model.name ?? pick.slug ?? "Choose model").replace(
+    /^gpt-(\d+(?:\.\d+)?)-([a-z])/i,
+    (_, version, letter) => "GPT-" + version + " " + letter.toUpperCase(),
+  );
   const { effort, symbols, summary } = traitsOf(entry?.model, pick.options);
   const picking = open === "model" || open === "presets";
   const field = "composer-" + thread.threadId;
@@ -980,7 +995,7 @@ function controls(thread, providers, actions) {
             hover: canPick ? "surface-hover" : undefined,
           },
           [
-            provider ? agentIcon(provider.driver, 16, null) : null,
+            agentIcon(provider?.driver ?? pick.provider, 16, null),
             label(name, "control", { truncate: true, minW: 0 }),
             effort
               ? label(effort, "control", {

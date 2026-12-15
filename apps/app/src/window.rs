@@ -1798,8 +1798,33 @@ mod tests {
         };
         select(
             &mut rt,
+            json!({"instanceId":"codex","model":"gpt-6.3-astra",
+                "options":[{"id":"reasoningEffort","value":"high"}]}),
+        );
+        assert_model_face(&rt, "GPT-6.3 Astra", "High", None);
+        select(
+            &mut rt,
             json!({"instanceId":"codex","model":"gpt-6.3-astra"}),
         );
+        assert_eq!(
+            element(&rt, "model").label.as_deref(),
+            Some("Model: GPT-6.3 Astra")
+        );
+        for (id, value, mode) in [
+            ("fastMode", json!(true), "fast"),
+            ("fastMode", json!(false), "standard"),
+            ("serviceTier", json!("priority"), "fast"),
+            ("serviceTier", json!("default"), "standard"),
+        ] {
+            select(
+                &mut rt,
+                json!({"instanceId":"codex","model":"gpt-6.3-astra","options":[
+                    {"id":"reasoningEffort","value":"medium"},{"id":id,"value":value}
+                ]}),
+            );
+            assert_model_face(&rt, "GPT-6.3 Astra", "Medium", Some(mode));
+        }
+        let before_catalog = rect(&rt, "model");
         rt.click("model");
         rt.frame(0.2);
         let catalog = rx.try_recv().unwrap();
@@ -1831,11 +1856,17 @@ mod tests {
             }]),
         );
         rt.frame(0.3);
+        assert_model_face(&rt, "GPT-6.3 Astra", "Medium", Some("standard"));
+        assert_eq!(rect(&rt, "model"), before_catalog);
+        select(
+            &mut rt,
+            json!({"instanceId":"codex","model":"gpt-6.3-astra"}),
+        );
         let effort = element(&rt, "effort");
         let speed = element(&rt, "speed");
         assert_eq!(effort.label.as_deref(), Some("Effort: Medium"));
         assert_eq!(speed.label.as_deref(), Some("Speed: Fast"));
-        assert_model_face(&rt, "GPT-6.3-Astra", "Medium", Some("fast"));
+        assert_model_face(&rt, "GPT-6.3 Astra", "Medium", Some("fast"));
         let menu = element(&rt, "model-menu").target;
         assert_eq!(menu[2], 412.);
         assert_eq!(effort.target[0] - menu[0], 12.);
@@ -1908,9 +1939,9 @@ mod tests {
         reply(&mut rt, &standard, json!({}));
         assert_eq!(
             element(&rt, "model").label.as_deref(),
-            Some("Model: GPT-6.3-Astra, High · Standard")
+            Some("Model: GPT-6.3 Astra, High · Standard")
         );
-        assert_model_face(&rt, "GPT-6.3-Astra", "High", Some("standard"));
+        assert_model_face(&rt, "GPT-6.3 Astra", "High", Some("standard"));
         rt.click("effort");
         rt.frame(0.2);
         rt.click("effort-low");
