@@ -59,9 +59,12 @@ function inspector(call) {
     await input({ type: "tap", key });
     steps.push({ action: "Tap", result: key });
   };
-  const send = async (id, text, folder, model = modelSelection) => {
+  const type = async (id, text) => {
     await tap("composer-" + id);
     await input({ type: "type", text, every: 0 });
+  };
+  const send = async (id, text, folder, model = modelSelection) => {
+    await type(id, text);
     await tap("send");
     const agent = await nextTurn();
     if (id !== "new") assert.equal(agent.threadId, id);
@@ -109,7 +112,17 @@ function inspector(call) {
     assert.deepEqual(await run("scripted.next-response"), { requestId, decision });
     return { id: requestId, state: "resolved", decision };
   };
-  return { wait, tap, send, capture, decide };
+  return { wait, tap, type, input, send, capture, decide };
+}
+
+function primary(elements, label) {
+  const actions = elements.filter((e) => e.key === "send" || e.key === "interrupt");
+  assert.deepEqual(
+    actions.map((e) => e.label),
+    [label],
+  );
+  const [{ rect, radius }] = actions;
+  return { rect, radius };
 }
 
 function once(elements, text) {
@@ -133,7 +146,7 @@ await verify(async (socket) => {
   console.log("Desktop evidence", out);
 
   await withApp(["--kernel-socket", socket], out, async (call) => {
-    const { wait, tap, send, capture, decide } = inspector(call);
+    const { wait, tap, type, input, send, capture, decide } = inspector(call);
     try {
       await wait({ key: threadId, text: projectTitle });
       await tap(threadId);
@@ -155,6 +168,11 @@ await verify(async (socket) => {
       await run("scripted.text", { ...item, text: continued, completed: false });
       await wait({ text: continued });
       const live = await capture("streaming");
+      const slot = primary(opened, "Send");
+      assert.deepEqual([...slot.rect.slice(2), slot.radius], [28, 28, 8]);
+      assert.deepEqual(primary(live, "Stop"), slot);
+      assert.ok(live.some((e) => e.key === "working-indicator"));
+      assert.match(live.find((e) => e.key === "working-elapsed")?.text, /^\d+s$/);
       once(live, message);
       once(live, continued);
       assert.ok(!live.some((e) => e.text === partial));
@@ -164,6 +182,8 @@ await verify(async (socket) => {
       await finish(agent, item.itemId, answer);
       await wait({ text: answer });
       const done = await capture("completed");
+      assert.deepEqual(primary(done, "Send"), slot);
+      assert.ok(!done.some((e) => e.key === "working-indicator"));
       once(done, message);
       once(done, answer);
       once(done, "Approved");
@@ -185,16 +205,42 @@ await verify(async (socket) => {
 
       const followUp = "Start a full comparison.";
       const interrupted = await send(threadId, followUp, agentFolder);
+      await wait({ key: "interrupt" });
+      const steer = "Skip generated files.";
+      await type(threadId, steer);
+      await wait({ key: "send" });
+      assert.deepEqual(primary(await capture("steer"), "Steer"), slot);
+      await tap("send");
+      assert.deepEqual(await run("scripted.next-steer"), { runId: interrupted.runId, text: steer });
+      await wait({ key: "interrupt" });
+      const queued = "List the changed folders.";
+      await type(threadId, queued);
+      await wait({ key: "send" });
+      await input({ type: "key", name: "Enter", cmd: true }, { type: "key-up", name: "Enter" });
+      await wait({ key: "interrupt" });
+      const queue = await run("threads.queue", { threadId });
+      assert.deepEqual(
+        queue.messages.map((m) => m.text),
+        [queued],
+      );
       await tap("interrupt");
       await waitForRun(interrupted, "interrupted");
+      const next = await nextTurn(threadId);
+      assert.equal(next.runId, queue.messages[0].runId);
+      assert.equal(next.text, queued);
+      const folders = "Only the sync folder changed.";
+      await finish(next, "folders", folders);
+      await wait({ text: folders });
       await wait({ key: "send", text: "Interrupted" });
       const stopped = await capture("interrupted");
       once(stopped, followUp);
       once(stopped, "Interrupted");
-      messages.push(["user", followUp]);
-      const runs = ["completed", "completed", "interrupted"];
+      once(stopped, steer);
+      once(stopped, queued);
+      messages.push(["user", followUp], ["user", steer], ["user", queued], ["assistant", folders]);
+      const runs = ["completed", "completed", "interrupted", "completed"];
       await checkHistory(threadId, project.id, messages, runs, approved);
-      passed("Stop interrupted the exact run started in the desktop");
+      passed("Steer reached the active run and the queued message started only after Stop");
 
       await un("stop");
       await wait({ key: "kernel-status", text: "Reconnecting" });
@@ -208,6 +254,8 @@ await verify(async (socket) => {
       await wait({ text: resumed, key: "composer-" + threadId });
       const reconnected = await capture("reconnected");
       once(reconnected, answer);
+      once(reconnected, steer);
+      once(reconnected, queued);
       once(reconnected, resumed);
       once(reconnected, "Approved");
       once(reconnected, "Interrupted");

@@ -1,5 +1,6 @@
 const rpc = require("./rpc");
 const {
+  fieldAction,
   box,
   button,
   col,
@@ -13,7 +14,8 @@ const {
   copyText,
 } = require("./view");
 const timeline = require("./thread");
-const { composerFrame, sendButton, requestComposer } = timeline;
+const { modelSummary } = require("./pickers");
+const { composerFrame, sendButton, stopButton, requestComposer } = timeline;
 let serial = 1;
 const outgoing = [];
 let active;
@@ -22,6 +24,7 @@ let loaded = false;
 let items = new Map();
 const decisions = new Map();
 let run;
+const runs = new Map();
 let pending;
 let loadError;
 let commandError;
@@ -29,6 +32,8 @@ const unknownOutcome = "Connection lost. Check the thread before trying again.";
 let failedText;
 let projectId;
 let listing;
+let catalog;
+let providers = [];
 let projects;
 let choosing = false;
 
@@ -53,6 +58,7 @@ function resetThread(threadId) {
   decisions.clear();
   loadError = null;
   run = null;
+  runs.clear();
 }
 
 function subscribe(threadId) {
@@ -72,12 +78,18 @@ function recordDecision(request) {
   else decisions.delete(request.id);
 }
 
+function activeRun() {
+  return ["preparing", "starting", "running", "waiting"].includes(run?.status) ? run : null;
+}
+
 function apply(item) {
   if (item.kind === "snapshot") {
     loadError = null;
     decisions.clear();
     for (const request of item.projection.runtimeRequests ?? []) recordDecision(request);
     items = new Map(item.projection.visibleTurnItems.map((entry) => [entry.item.id, entry.item]));
+    runs.clear();
+    for (const r of item.projection.runs) runs.set(r.id, r);
     run = item.projection.runs.findLast((r) => !r.queueHeld && r.status !== "queued");
     loaded = true;
     return true;
@@ -85,7 +97,14 @@ function apply(item) {
   if (item.kind === "event") {
     const { type, payload } = item.event;
     if (type === "run.created" || type === "run.updated") {
-      if (payload.status !== "queued" && (!run || payload.ordinal >= run.ordinal)) run = payload;
+      runs.set(payload.id, payload);
+      if (
+        !payload.queueHeld &&
+        payload.status !== "queued" &&
+        (!run || run.id === payload.id || payload.ordinal >= run.ordinal)
+      )
+        run = payload;
+      return true;
     }
     if (type === "runtime-request.updated") {
       recordDecision(payload);
@@ -112,7 +131,14 @@ function apply(item) {
 }
 
 function receive(frame) {
-  if (listing && frame.id === listing) {
+  if (catalog && frame.id === catalog) {
+    providers = (frame.result ?? []).map(({ id, driver, models = [], capabilities }) => ({
+      id,
+      driver,
+      models,
+      steering: capabilities?.turns?.supportsActiveSteering,
+    }));
+  } else if (listing && frame.id === listing) {
     listing = null;
     if (frame.error) {
       loadError = rpc.interrupted(frame.error)
@@ -141,6 +167,8 @@ function receive(frame) {
         active,
         Array.from(items.values(), (item) => ({ item })),
         decisions,
+        activeRun(),
+        runs,
       );
   } else if (pending && frame.id === pending.key) {
     const { id, text } = pending;
@@ -166,6 +194,8 @@ function offline() {
   pending = null;
   projects = null;
   listing = null;
+  catalog = null;
+  providers = [];
   outgoing.length = 0;
   resetThread(null);
 }
@@ -207,10 +237,9 @@ function composer(input, request) {
   if (draft && !project)
     return loadError ? null : notice("Add a project before starting a thread.");
 
-  const running = !draft && ["preparing", "starting", "running", "waiting"].includes(run?.status);
-  const stop = () => command("threads.interrupt", { threadId, runId: run.id });
+  const running = !draft && activeRun();
   const interrupt = running
-    ? button({ key: "interrupt", title: "Stop", compact: true, onPress: stop })
+    ? stopButton(() => command("threads.interrupt", { threadId, runId: running.id }))
     : null;
   if (request?.type === "approval_request")
     return requestComposer(threadId, request, (decision, feedback) => {
@@ -223,6 +252,8 @@ function composer(input, request) {
     });
   if (request) return composerFrame([label("Answer this question in the CLI.", "body"), interrupt]);
   const field = "composer-" + (draft ? "new" : threadId);
+  const selection = model ?? running?.modelSelection ?? thread?.modelSelection;
+  const provider = providers.find((p) => p.id === selection?.instanceId);
   return composerFrame([
     draft && !model
       ? label("Set a default model for this project before starting a thread.", "body", {
@@ -230,10 +261,11 @@ function composer(input, request) {
         })
       : textField({
           id: field,
+          follow: draft ? undefined : "transcript-" + threadId + "-viewport",
           autoFocus: draft,
           maxLines: 8,
           placeholder: "Ask anything",
-          onSubmit: ({ text }) => {
+          onSubmit: ({ text, primary }) => {
             if (draft)
               command(
                 "threads.create",
@@ -245,7 +277,12 @@ function composer(input, request) {
                 },
                 text,
               );
-            else command("threads.send", { threadId, text }, text);
+            else
+              command(
+                "threads.send",
+                { threadId, text, ...(running && primary ? { mode: "queue" } : {}) },
+                text,
+              );
           },
         }),
     row({ w: "full", gap: 4, align: "center" }, [
@@ -261,9 +298,17 @@ function composer(input, request) {
         : null,
       draft ? label("Current checkout", "control") : null,
       box({ grow: 1 }),
-      label((model ?? thread?.modelSelection)?.model ?? "", "control", { truncate: true, minW: 0 }),
-      interrupt,
-      draft && !model ? null : sendButton(field),
+      modelSummary(selection, provider),
+      box({ w: 4, shrink: false }),
+      running
+        ? fieldAction({ field }, [
+            interrupt,
+            sendButton(field, provider?.steering === false ? "Send" : "Steer"),
+            sendButton(field, "Queue"),
+          ])
+        : draft && !model
+          ? null
+          : sendButton(field),
     ]),
     draft && choosing
       ? anchored(
@@ -313,6 +358,7 @@ module.exports = {
       choosing = false;
       subscribe(thread?.threadId);
     }
+    if (connected && !catalog) catalog = call("command.invoke", "threads.providers", {});
     if (!draft) {
       projects = null;
       listing = null;

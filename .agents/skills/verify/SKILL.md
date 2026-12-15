@@ -8,7 +8,7 @@ description: Verify Unblock inbox and thread changes through the desktop, kernel
 From the repository root, use Node 22.20+ with Vite+. Run `vp i --frozen-lockfile` if dependencies are missing. Each run owns a scratch home, Git repository, kernel and scripted agent. Neither needs credentials.
 
 - `vp run verify:inbox` checks the [inbox journeys](features/README.md) through the CLI and stdio MCP with a loopback GitHub fixture.
-- `vp run verify:desktop` needs Rust and a graphical session. Rune's inspector drives a real window through history, live text, approval, interruption, a kernel restart and creating a thread in an empty project. The CLI checks persisted state and the scripted agent reports what it received. See [desktop checks](../../../apps/app/AGENTS.md) for fixture mode.
+- `vp run verify:desktop` needs Rust and a graphical session. Rune's inspector drives a real window through live text, approvals and thread creation. It checks that Steer reaches the active run, queued input starts after Stop, and both messages survive a kernel restart. The CLI checks persisted state and the scripted agent reports what it received. See [desktop checks](../../../apps/app/AGENTS.md) for fixture mode.
 
 ## Doctor
 

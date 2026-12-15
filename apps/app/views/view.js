@@ -34,12 +34,19 @@ function label(content, style = "body", props = {}) {
 }
 
 function icon(name, color = "icon-base", size = 16, animate = true) {
-  return ui.icon({
-    name,
-    color,
-    size,
-    ...(animate && name === "working" ? { loop: "spin:1" } : {}),
-  });
+  if (animate && name === "working") return spinner(undefined, size);
+  return ui.icon({ name, color, size });
+}
+
+function spinner(key, size) {
+  return ui.spinner({ key, w: size, h: size, shrink: false });
+}
+
+function elapsed(key, since, style = "meta", props = {}) {
+  const ms = Date.parse(since);
+  return Number.isFinite(ms)
+    ? ui.elapsed({ since: ms }, [label("0s", style, { key, shrink: false, ...props })])
+    : null;
 }
 
 function face(key, pin, corner, fill) {
@@ -518,6 +525,7 @@ const agentIcons = { claudeAgent: "claude", codex: "codex", grokBuild: "grokBuil
 function agentIcon(driver, size = 16, fallback = driver) {
   const name = agentIcons[driver];
   if (name) return icon(name, "icon-strong", size);
+  if (fallback === null) return null;
   return tile({ title: fallback, projectIcon: null }, size);
 }
 
@@ -762,6 +770,9 @@ module.exports = {
   menuItem,
   menuItems,
   menuDivider,
+  spinner,
+  elapsed,
+  fieldAction: ui.fieldAction,
   submitField: ui.submitField,
   copyText: ui.copyText,
   shortcuts: ui.shortcuts,

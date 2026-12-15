@@ -221,6 +221,19 @@ function traitsOf(model, options) {
   return [effortLabel(effort), ...modeOf(model, options).words].filter(Boolean).join(" · ");
 }
 
+function modelSummary(selection, provider) {
+  if (!selection) return null;
+  const { model: slug, options = [] } = selection;
+  const model = provider?.models.find((m) => m.slug === slug);
+  const name = short(model?.name ?? slug);
+  const traits = traitsOf(model, Object.fromEntries(options.map(({ id, value }) => [id, value])));
+  return row({ key: "composer-model", align: "center", gap: 6, minW: 0, h: 28 }, [
+    provider ? agentIcon(provider.driver, 15, null) : null,
+    label(name, "control", { truncate: true, minW: 0 }),
+    traits ? label(traits, "control", { color: "text-weaker", truncate: true, minW: 0 }) : null,
+  ]);
+}
+
 function shortcutLabel(index) {
   return index < limit ? chord(String(index + 1)) : "";
 }
@@ -850,4 +863,4 @@ function controls(thread, providers) {
   };
 }
 
-module.exports = { controls, setDefaultPresets };
+module.exports = { controls, modelSummary, setDefaultPresets };

@@ -25,7 +25,8 @@ fn main() {
         .chrome(unblock_app::window::CHROME)
         .args(rune_args);
     if let Some(path) = socket {
-        app.init(move || unblock_app::window::live(path.into()))
+        app.on_modifiers(unblock_app::window::modifiers)
+            .init(move || unblock_app::window::live(path.into()))
             .run();
     } else {
         app.run();

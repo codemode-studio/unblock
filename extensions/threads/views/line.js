@@ -1,6 +1,9 @@
-const { row, tile, icon, label, lead, providerIcon } = require("./view");
+const { row, elapsed, spinner, tile, icon, label, lead, providerIcon } = require("./view");
 
-module.exports = function render(view, { thread, project, selected, age, byProject, driver }) {
+module.exports = function render(
+  view,
+  { thread, project, selected, live, age, byProject, driver },
+) {
   return row({ key: "content-" + thread.threadId, minW: 0, grow: 1, gap: 10, align: "center" }, [
     lead(byProject ? providerIcon(thread, driver, 14) : tile(project, 20)),
     label(thread.title, "body", {
@@ -11,9 +14,13 @@ module.exports = function render(view, { thread, project, selected, age, byProje
     thread.needsYou
       ? row({ key: "needs-you-" + thread.threadId }, [icon("attention", "status-warning", 13)])
       : null,
-    !thread.needsYou && thread.working ? icon("working", "text-interactive", 11) : null,
-    !thread.needsYou && age
-      ? label(age, "meta", { color: thread.working ? "text-interactive" : "text-weaker" })
-      : null,
+    !thread.needsYou && thread.working ? spinner("spinner-" + thread.threadId, 11) : null,
+    !thread.needsYou && live && thread.working && thread.workingSince
+      ? elapsed("elapsed-" + thread.threadId, thread.workingSince, "meta", {
+          color: "text-interactive",
+        })
+      : !thread.needsYou && age
+        ? label(age, "meta", { color: thread.working ? "text-interactive" : "text-weaker" })
+        : null,
   ]);
 };

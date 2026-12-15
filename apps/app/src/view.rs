@@ -16,6 +16,7 @@ pub struct View {
     pub(crate) motion: Rc<Motion>,
     shortcuts: Shortcuts,
     released: Released,
+    fields: TextFields,
     drawings: RefCell<HashMap<String, Drawing>>,
     generation: Cell<u64>,
 }
@@ -37,8 +38,112 @@ pub(crate) struct Motion {
     offsets: RefCell<HashMap<String, f32>>,
     height: Cell<f32>,
     now: Cell<f64>,
+    epoch: std::cell::OnceCell<f64>,
+    timers: RefCell<Vec<Elapsed>>,
+    spinners: RefCell<Vec<rune::RetainedRegion>>,
+    tick: Rc<Cell<u64>>,
     reduced: Cell<bool>,
     revision: Cell<u64>,
+}
+
+const SPIN_FPS: f64 = 30.;
+
+fn spinner(motion: Rc<Motion>) -> HostNode {
+    HostNode::new("spinner", move |args| {
+        let color = args
+            .palette("text-interactive")
+            .ok_or("Missing spinner color")?;
+        let reduced = args.reduced_motion();
+        let tick = motion.tick.clone();
+        let region = rune::RetainedRegion::new();
+        let node = rune::el().retained(&region, move |_: &Window, _| {
+            let phase = if reduced { 0 } else { tick.get() % 27 };
+            rune::canvas_with(move |[w, h], _| {
+                let shape = rune::Shape::default();
+                let size = w.min(h);
+                let points = |n| {
+                    (0..=n)
+                        .map(|i| {
+                            let angle =
+                                std::f32::consts::TAU * (phase as f32 / 27. + i as f32 / 32.);
+                            [
+                                w * 0.5 + size * 0.375 * angle.sin(),
+                                h * 0.5 - size * 0.375 * angle.cos(),
+                            ]
+                        })
+                        .collect::<Vec<_>>()
+                };
+                shape
+                    .stroke(points(32), size / 8., color.alpha(0.16))
+                    .stroke(points(8), size / 8., color)
+            })
+            .w_full()
+            .h_full()
+        });
+        motion.spinners.borrow_mut().push(region);
+        Ok(node.on_mount(|_: &mut Window, tx| {
+            tx.wake_after(Duration::from_secs_f64(1. / SPIN_FPS));
+            tx.live_only();
+        }))
+    })
+}
+
+struct Elapsed {
+    start: f64,
+    shown: Rc<Cell<u64>>,
+    region: rune::RetainedRegion,
+}
+
+fn duration_label(seconds: u64) -> String {
+    match seconds {
+        0..60 => format!("{seconds}s"),
+        60..3600 => format!("{}m {}s", seconds / 60, seconds % 60),
+        _ => format!(
+            "{}h {}m {}s",
+            seconds / 3600,
+            seconds / 60 % 60,
+            seconds % 60
+        ),
+    }
+}
+
+fn elapsed(motion: Rc<Motion>) -> HostNode {
+    HostNode::new("elapsed", move |args| {
+        let child = args.children.pop().ok_or("Expected a label")?;
+        let since = args
+            .number("since")
+            .filter(|n| n.is_finite())
+            .ok_or("Expected a start time")?
+            / 1000.;
+        let now = motion.now.get();
+        let epoch = *motion.epoch.get_or_init(|| {
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs_f64()
+                - now
+        });
+        let start = since - epoch;
+        let shown = (now - start) as u64;
+        let value = Rc::new(Cell::new(shown));
+        let region = rune::RetainedRegion::new();
+        let display = value.clone();
+        let node = rune::row().retained(&region, move |_: &Window, _| {
+            let mut label = child.clone();
+            label.set_content(duration_label(display.get()));
+            label
+        });
+        motion.timers.borrow_mut().push(Elapsed {
+            start,
+            shown: value,
+            region,
+        });
+        Ok(node.on_mount(move |_: &mut Window, tx| {
+            tx.wake_at(start + shown as f64 + 1.);
+            tx.live_only();
+        }))
+    })
+    .props(|p| p == "since")
 }
 
 struct ListState {
@@ -100,6 +205,28 @@ impl Motion {
 
     pub fn poll(&self, now: f64, tx: &mut rune::Tx) {
         self.now.set(now);
+        let mut spinners = self.spinners.borrow_mut();
+        spinners.retain(|s| s.is_mounted());
+        if !spinners.is_empty() && !self.reduced.get() {
+            let tick = (now * SPIN_FPS) as u64;
+            if self.tick.replace(tick) != tick {
+                for spinner in spinners.iter() {
+                    tx.invalidate_region(spinner.token());
+                }
+            }
+            tx.wake_at((tick + 1) as f64 / SPIN_FPS);
+        }
+        self.timers.borrow_mut().retain_mut(|timer| {
+            if !timer.region.is_mounted() {
+                return false;
+            }
+            let seconds = (now - timer.start) as u64;
+            if seconds != timer.shown.replace(seconds) {
+                tx.invalidate_region(timer.region.token());
+            }
+            tx.wake_at(timer.start + seconds as f64 + 1.);
+            true
+        });
         self.lists.borrow_mut().retain(|id, state| {
             if state.mounted.strong_count() == 0 {
                 self.offsets
@@ -868,6 +995,9 @@ fn drag_handle() -> HostNode {
 #[derive(Default)]
 struct TextField {
     region: rune::RetainedRegion,
+    action: rune::RetainedRegion,
+    filled: Rc<Cell<bool>>,
+    follow: Option<String>,
     on_submit: Option<Press>,
     on_change: Option<Press>,
     on_blank: Option<Press>,
@@ -880,7 +1010,7 @@ struct TextField {
 type TextFields = Rc<RefCell<HashMap<String, TextField>>>;
 type Released = Rc<RefCell<Vec<(String, bool)>>>;
 
-fn submit(fields: &TextFields, id: &str, window: &mut Window, tx: &mut rune::Tx) {
+fn submit(fields: &TextFields, id: &str, primary: bool, window: &mut Window, tx: &mut rune::Tx) {
     let Some(edit) = window
         .text_fields
         .get_mut(id)
@@ -895,14 +1025,41 @@ fn submit(fields: &TextFields, id: &str, window: &mut Window, tx: &mut rune::Tx)
     let Some(on_submit) = fields.borrow().get(id).and_then(|f| f.on_submit.clone()) else {
         return tx.live_only();
     };
+    if let Some(viewport) = fields
+        .borrow()
+        .get(id)
+        .and_then(|field| field.follow.clone())
+    {
+        tx.scroll_to_bottom_instant(viewport);
+    }
     let text = std::mem::take(&mut edit.text);
     edit.clear();
-    on_submit.run(window, tx, vec![("text", Data::String(text))]);
+    on_submit.run(
+        window,
+        tx,
+        vec![
+            ("text", Data::String(text)),
+            ("primary", Data::Bool(primary)),
+        ],
+    );
 }
 
 fn changed(fields: &TextFields, id: &str, window: &mut Window, tx: &mut rune::Tx) {
-    let Some(on_change) = fields.borrow().get(id).and_then(|f| f.on_change.clone()) else {
-        return tx.live_only();
+    let on_change = {
+        let fields = fields.borrow();
+        let Some(field) = fields.get(id) else {
+            return;
+        };
+        if field.action.is_mounted() {
+            let filled = has_text(window, id);
+            if field.filled.replace(filled) != filled {
+                tx.invalidate_region(field.action.token());
+            }
+        }
+        let Some(handler) = field.on_change.clone() else {
+            return tx.retained_only(field.region.token());
+        };
+        handler
     };
     let text = window
         .text_fields
@@ -947,6 +1104,7 @@ fn text_field(fields: TextFields, released: Released) -> HostNode {
         let field = registry.entry(id.clone()).or_default();
         field.built = built;
         field.transient = args.flag("transient");
+        field.follow = args.string("follow").map(str::to_owned);
         field.on_submit = args.press_later("onSubmit");
         field.on_change = args.press_later("onChange");
         field.on_blank = args.press_later("onSubmitBlank");
@@ -995,12 +1153,25 @@ fn text_field(fields: TextFields, released: Released) -> HostNode {
                         window.text_fields.entry(editing.clone()).or_default()
                     })
                     .on_submit(move |window: &mut Window, tx: &mut rune::Tx| {
-                        submit(&fields, &submitting, window, tx);
+                        submit(&fields, &submitting, false, window, tx);
                     })
                     .on_input_change(move |window: &mut Window, tx: &mut rune::Tx| {
                         changed(&watched, &changing, window, tx);
                     })
                     .on_input_key(move |window: &mut Window, key, tx: &mut rune::Tx| {
+                        if key.key == rune::Key::Enter
+                            && key.mods.primary()
+                            && !key.mods.shift
+                            && escapes
+                                .borrow()
+                                .get(&escaping)
+                                .is_some_and(|field| field.action.is_mounted())
+                        {
+                            if !tx.key_repeat() {
+                                submit(&escapes, &escaping, true, window, tx);
+                            }
+                            return true;
+                        }
                         if key.key == rune::Key::Down
                             && max_lines.is_none()
                             && let Some(down) = &down
@@ -1047,6 +1218,7 @@ fn text_field(fields: TextFields, released: Released) -> HostNode {
             p,
             "id" | "name"
                 | "placeholder"
+                | "follow"
                 | "onSubmit"
                 | "onSubmitBlank"
                 | "onHistory"
@@ -1063,6 +1235,38 @@ fn text_field(fields: TextFields, released: Released) -> HostNode {
     })
 }
 
+fn has_text(window: &Window, id: &str) -> bool {
+    window
+        .text_fields
+        .get(id)
+        .is_some_and(|edit| !edit.text.trim().is_empty())
+}
+
+fn field_action(fields: TextFields) -> HostNode {
+    HostNode::new("fieldAction", move |args| {
+        let id = args.string("field").ok_or("Missing field")?.to_owned();
+        let [empty, regular, modified]: [El; 3] = std::mem::take(&mut args.children)
+            .try_into()
+            .map_err(|_| "Expected empty, regular and modified actions")?;
+        let registry = fields.borrow();
+        let field = registry.get(&id).ok_or("Missing input")?;
+        let filled = field.filled.clone();
+        Ok(
+            rune::row().retained(&field.action, move |window: &Window, _| {
+                filled.set(has_text(window, &id));
+                if !filled.get() {
+                    empty.clone()
+                } else if window.primary {
+                    modified.clone()
+                } else {
+                    regular.clone()
+                }
+            }),
+        )
+    })
+    .props(|p| p == "field")
+}
+
 fn submit_field(fields: TextFields) -> HostNode {
     HostNode::new("submitField", move |args| {
         let [child]: [El; 1] = std::mem::take(&mut args.children)
@@ -1076,7 +1280,7 @@ fn submit_field(fields: TextFields) -> HostNode {
         let fields = fields.clone();
         Ok(
             child.on_press(move |window: &mut Window, tx: &mut rune::Tx| {
-                submit(&fields, &id, window, tx);
+                submit(&fields, &id, tx.mods().primary(), window, tx);
                 tx.focus(id.clone(), false);
             }),
         )
@@ -1151,6 +1355,8 @@ impl View {
                 Some(layers)
             }))
             .node(motion())
+            .node(spinner(animations.clone()))
+            .node(elapsed(animations.clone()))
             .node(virtual_rows(animations.clone()))
             .node(fold())
             .node(scroll_origin())
@@ -1163,7 +1369,8 @@ impl View {
             .node(image())
             .node(hide_on_hover())
             .node(text_field(fields.clone(), released.clone()))
-            .node(submit_field(fields))
+            .node(field_action(fields.clone()))
+            .node(submit_field(fields.clone()))
             .node(shortcuts(keys.clone()))
             .node(drag_handle())
             .node(copy_text())
@@ -1189,9 +1396,21 @@ impl View {
             motion: animations,
             shortcuts: keys,
             released,
+            fields,
             script: Script::with_options(name, sources, options),
             drawings: RefCell::default(),
             generation: Cell::default(),
+        }
+    }
+
+    pub(crate) fn refresh_actions(&self, tx: &mut rune::Tx) {
+        for field in self
+            .fields
+            .borrow()
+            .values()
+            .filter(|f| f.action.is_mounted() && f.filled.get())
+        {
+            tx.retained_only(field.action.token());
         }
     }
 

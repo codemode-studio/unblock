@@ -912,6 +912,7 @@ function render(snapshot, layout, selection, select, sidebarHeight, reducedMotio
         project: projects.get(thread.projectId) ?? { title: "Project" },
         driver: snapshot.drivers.get(thread.providerInstanceId),
         selected,
+        live: !!live,
         age: ageOf(thread, snapshot.now),
         byProject,
       };

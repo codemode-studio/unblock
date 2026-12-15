@@ -2,6 +2,8 @@ const {
   anchored,
   box,
   col,
+  spinner,
+  elapsed,
   fold,
   icon,
   iconButton,
@@ -102,6 +104,18 @@ function stoppedLabel(status, decision) {
   return null;
 }
 
+function approvalLabel(resolution) {
+  if (resolution?.note) return "Redirected";
+  if (resolution?.label) return resolution.label;
+  if (resolution?.decision === "acceptForSession") return "Approved for session";
+  if (resolution?.decision === "accept") return "Approved";
+  return null;
+}
+
+function toolTime(item) {
+  return item?.tracking ? elapsed("elapsed-" + item.id, item.startedAt, "reference") : null;
+}
+
 function toolRow(item) {
   const running = item.status === "running" || item.status === "pending";
   const failed =
@@ -109,8 +123,14 @@ function toolRow(item) {
     item.type === "error" ||
     (item.type === "command_execution" && item.exitCode !== undefined && item.exitCode !== 0);
   const resolution = item.requestId ? answers.get(item.requestId) : undefined;
-  const stopped = stoppedLabel(item.status, resolution?.decision);
-  const waiting = waitsOn(item);
+  const linked = item.approval;
+  const stopped =
+    stoppedLabel(
+      item.status,
+      item.toolNonExecutionKind === "declined" ? "decline" : resolution?.decision,
+    ) ??
+    (linked && stoppedLabel(linked.status, answers.get(linked.requestId)?.decision));
+  const waiting = waitsOn(item) || (linked && waitsOn(linked));
   const glyph = stopped
     ? icon("close", "text-weaker", 14)
     : resolution
@@ -127,7 +147,7 @@ function toolRow(item) {
   let reply = null;
   switch (item.type) {
     case "command_execution":
-      title ??= firstLine(item.input);
+      title ??= item.input;
       meta = failed && item.exitCode ? "exit " + item.exitCode : null;
       break;
     case "file_search":
@@ -148,10 +168,7 @@ function toolRow(item) {
     }
     case "approval_request":
       title = item.prompt?.match(/`([^`]+)`/)?.[1] ?? item.prompt ?? item.title ?? "Approval";
-      if (resolution?.note) meta = "Redirected";
-      else if (resolution?.label) meta = resolution.label;
-      else if (resolution?.decision === "acceptForSession") meta = "Approved for session";
-      else if (resolution?.decision === "accept") meta = "Approved";
+      meta = approvalLabel(resolution);
       break;
     case "error":
       title = item.failure?.message ?? title ?? "Error";
@@ -178,11 +195,13 @@ function toolRow(item) {
             : null,
         ])
       : null;
+  const approved = linked && !stopped && approvalLabel(answers.get(linked.requestId));
   const line = row(
     {
       key: "tool-" + item.id,
       w: "full",
-      h: 36,
+      minH: 36,
+      py: 10,
       shrink: false,
       px: 14,
       gap: 10,
@@ -191,14 +210,18 @@ function toolRow(item) {
     [
       glyph,
       label(title, "control", {
+        key: "tool-title-" + item.id,
         grow: 1,
-        truncate: true,
+        minW: 0,
+        wrap: true,
+        maxLines: 2,
         mono:
           (item.type === "command_execution" && !item.title) ||
           (item.type === "approval_request" && item.prompt?.includes("`")),
         color: (failed || waiting) && !resolution ? "text-strong" : "text-weak",
       }),
-      changes ?? (meta ? label(meta, "reference") : null),
+      approved ? label(approved, "meta", { shrink: false }) : null,
+      changes ?? (meta ? label(meta, "reference", { shrink: false }) : toolTime(item)),
     ],
   );
   if (!reply) return line;
@@ -216,7 +239,7 @@ function toolCard(items) {
   });
   return col(
     {
-      key: "tools-" + items[0].id,
+      key: "tool-card-" + items[0].id,
       w: "full",
       fill: "bg-weak",
       radius: radius.xl,
@@ -253,6 +276,32 @@ function text(key, content, props = {}) {
   return rich(spans(content), style);
 }
 
+function commandKey(item) {
+  const ref = item.nativeItemRef;
+  return ref?.strength === "strong" && ref.driver && ref.nativeId && item.runId
+    ? JSON.stringify([item.runId, item.providerTurnId, ref.driver, ref.nativeId])
+    : null;
+}
+
+function withApprovals(items, working) {
+  const commands = new Map();
+  const skip = new Set();
+  for (const item of items) {
+    if (item.type !== "command_execution") continue;
+    const key = commandKey(item);
+    if (key) commands.set(key, item);
+    if (item.status === "running" && item.runId === working?.id && working) item.tracking = true;
+  }
+  for (const item of items) {
+    if (item.type !== "approval_request") continue;
+    const command = commands.get(commandKey(item));
+    if (!command) continue;
+    command.approval = item;
+    skip.add(item);
+  }
+  return items.filter((item) => !skip.has(item));
+}
+
 function workBlocks(items) {
   const blocks = [];
   let tools = [];
@@ -266,6 +315,9 @@ function workBlocks(items) {
     if (item.type === "assistant_message") {
       flush();
       blocks.push({ message: item });
+    } else if (item.requestId || item.type === "error" || item.type === "run_interrupt_result") {
+      flush();
+      blocks.push({ tools: [item], notice: true });
     } else tools.push(item);
   }
   flush();
@@ -281,11 +333,16 @@ function drawBlock(block) {
 }
 
 function timeline(detail) {
-  const items = detail.visibleTurnItems.map((visible) => visible.item);
+  const items = withApprovals(
+    detail.visibleTurnItems.map(({ item }) =>
+      item.type === "command_execution" ? { ...item } : item,
+    ),
+    detail.working,
+  );
   const runs = [];
   for (const item of items) {
     const last = runs.at(-1);
-    if (last && last.runId === item.runId) last.items.push(item);
+    if (last && last.runId === item.runId && item.type !== "user_message") last.items.push(item);
     else runs.push({ runId: item.runId, items: [item] });
   }
   const rows = [];
@@ -296,27 +353,24 @@ function timeline(detail) {
     const answerAt = rest.findLastIndex(
       (item) => item.type === "assistant_message" && item.phase === "final_answer",
     );
-    const live = rest.some(isLive);
-    if (!live && answerAt >= 0) {
+    const live = (detail.working && detail.working.id === run.runId) || rest.some(isLive);
+    const foldWork = !live && answerAt >= 0;
+    if (foldWork) {
       const work = rest.slice(0, answerAt);
       const timed = work.filter((item) => item.startedAt);
       if (workBlocks(work).length) {
-        const start = timed[0]?.startedAt;
-        const end = timed.at(-1)?.completedAt ?? timed.at(-1)?.startedAt;
+        const summary = detail.runs?.get(run.runId);
+        const start = summary?.startedAt ?? timed[0]?.startedAt;
+        const end = summary?.completedAt ?? timed.at(-1)?.completedAt ?? timed.at(-1)?.startedAt;
         rows.push({
           key: "fold-" + run.runId,
           fold: work,
           worked: start && end ? duration(seconds(start, end)) : null,
         });
       }
-      const answer = rest[answerAt];
-      paragraphs(answer.text).forEach((part, i) =>
-        rows.push({ key: answer.id + "-" + i, paragraph: part }),
-      );
-      continue;
     }
-    for (const block of workBlocks(rest)) {
-      if (block.tools) rows.push({ key: "tools-" + block.tools[0].id, tools: block.tools });
+    for (const block of workBlocks(foldWork ? rest.slice(answerAt) : rest)) {
+      if (block.tools) rows.push({ key: "tools-" + block.tools[0].id, ...block });
       else
         paragraphs(block.message.text).forEach((part, i) =>
           rows.push({ key: block.message.id + "-" + i, paragraph: part }),
@@ -334,6 +388,16 @@ function centered(child, props = {}) {
 
 function drawRow(entry, first, last, threadId) {
   const frame = { w: "full", pt: first ? 32 : 0, pb: last ? 16 : itemGap };
+  if (entry.working)
+    return fold(frame, [
+      centered(
+        row({ key: "working-indicator", align: "center", gap: 6, h: 24 }, [
+          spinner("working-spinner", 14),
+          label("Working for", "body"),
+          elapsed("working-elapsed", entry.working.startedAt ?? entry.working.requestedAt, "body"),
+        ]),
+      ),
+    ]);
   if (entry.user)
     return fold(frame, [
       centered(
@@ -354,14 +418,20 @@ function drawRow(entry, first, last, threadId) {
       ),
     ]);
   if (entry.paragraph) return fold(frame, [centered(text(entry.key, entry.paragraph))]);
-  if (entry.tools) return fold(frame, [centered(toolCard(entry.tools))]);
+  if (entry.notice) return fold(frame, [centered(toolCard(entry.tools))]);
   const open = opened.has(entry.key);
-  const title = entry.worked ? "Worked for " + entry.worked : "Work";
+  const count = entry.tools?.length;
+  const current = entry.tools?.find((item) => item.tracking);
+  const title = count
+    ? count + (count === 1 ? " tool call" : " tool calls")
+    : entry.worked
+      ? "Worked for " + entry.worked
+      : "Work";
   return fold(
     {
       ...frame,
       keepOnScreen: entry.key,
-      list: "transcript-" + threadId,
+      list: entry.tools ? undefined : "transcript-" + threadId,
       onPress() {
         if (open) opened.delete(entry.key);
         else opened.add(entry.key);
@@ -379,6 +449,7 @@ function drawRow(entry, first, last, threadId) {
           },
           [
             label(title, "control", { color: "text-weaker" }),
+            open ? null : toolTime(current),
             row({ w: 12, h: 12, center: true, rotate: open ? 90 : 0 }, [
               icon("right", "text-weaker", 12),
             ]),
@@ -389,7 +460,10 @@ function drawRow(entry, first, last, threadId) {
       ...(open
         ? [
             centered(
-              col({ w: "full", gap: itemGap, pt: 12 }, workBlocks(entry.fold).map(drawBlock)),
+              col(
+                { w: "full", gap: itemGap, pt: 12 },
+                entry.tools ? [toolCard(entry.tools)] : workBlocks(entry.fold).map(drawBlock),
+              ),
             ),
           ]
         : []),
@@ -430,11 +504,15 @@ function derive(threadId) {
   if (state.derived?.version === state.version) return state.derived;
   const detail = transcripts[threadId];
   const items = detail?.visibleTurnItems.map(({ item }) => item) ?? [];
+  const request = pending(items, answers);
+  const rows = detail ? timeline(detail) : [];
+  if (detail?.working && !request)
+    rows.push({ key: "working-" + detail.working.id, working: detail.working });
   state.derived = {
     version: state.version,
-    rows: detail ? timeline(detail) : [],
-    live: items.some(isLive),
-    request: pending(items, answers),
+    rows,
+    live: !!detail?.working || items.some(isLive),
+    request,
   };
   return state.derived;
 }
@@ -538,25 +616,45 @@ function movedNotice(thread) {
   );
 }
 
-function sendButton(field) {
+function primaryButton(name, child, props) {
+  return row(
+    {
+      key: "send",
+      role: "button",
+      label: name,
+      focusable: true,
+      pressScale: 0.94,
+      w: 28,
+      h: 28,
+      center: true,
+      radius: radius.lg,
+      shadow: "primary",
+      ...props,
+    },
+    [child],
+  );
+}
+
+function stopButton(onPress) {
+  return primaryButton("Stop", box({ w: 8, h: 8, radius: 1.5, fill: "text-on-accent" }), {
+    key: "interrupt",
+    fill: "status-danger",
+    onPress,
+  });
+}
+
+function sendButton(field, name = "Send") {
   return submitField({ field }, [
-    row(
-      {
-        key: "send",
-        role: "button",
-        label: "Send",
-        focusable: true,
-        hover: "surface-inverse-hover",
-        press: "surface-inverse-hover",
-        pressScale: 0.94,
-        w: 28,
-        h: 28,
-        center: true,
-        radius: radius.lg,
-        fill: "surface-inverse",
-        shadow: "primary",
-      },
-      [icon("send", "text-on-inverse", 14)],
+    primaryButton(
+      name,
+      icon(name.toLowerCase(), "text-on-inverse", 14),
+      name === "Send"
+        ? {
+            fill: "surface-inverse",
+            hover: "surface-inverse-hover",
+            press: "surface-inverse-hover",
+          }
+        : { fill: "status-info" },
     ),
   ]);
 }
@@ -867,10 +965,11 @@ module.exports = {
   changes: patchesSince,
   composerFrame,
   sendButton,
+  stopButton,
   requestComposer,
-  update(threadId, visibleTurnItems, decisions) {
+  update(threadId, visibleTurnItems, decisions, working, runs) {
     answers = decisions;
-    transcripts = { [threadId]: { visibleTurnItems } };
+    transcripts = { [threadId]: { visibleTurnItems, working, runs } };
     stateOf(threadId).version++;
   },
   render(view, { thread }, providers, liveComposer) {
@@ -882,7 +981,7 @@ module.exports = {
     if (state.folded?.at !== at)
       state.folded = { at, versions: rows.map((entry) => (opened.has(entry.key) ? 1 : 0)) };
     const body = virtualRows(
-      { stickBottom: live || state.sent > 0, grow: 1, minH: 96, w: "full" },
+      { stickBottom: !!liveComposer || live || state.sent > 0, grow: 1, minH: 96, w: "full" },
       {
         key: list,
         scrollY: false,

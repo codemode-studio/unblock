@@ -11,6 +11,7 @@ pub struct Window {
     hover: Hover,
     menu_hover: Option<MenuHover>,
     focused_row: Option<String>,
+    pub(crate) primary: bool,
     pub(crate) text_fields: std::collections::HashMap<String, rune::TextEdit>,
     patched: std::cell::Cell<(u64, f64)>,
 }
@@ -383,6 +384,7 @@ impl Window {
             hover: Hover::default(),
             menu_hover: None,
             focused_row: None,
+            primary: false,
             text_fields: Default::default(),
             patched: Default::default(),
         }
@@ -575,6 +577,13 @@ pub const CHROME: Chrome = Chrome {
     drag_regions: true,
 };
 
+pub fn modifiers(window: &mut Window, mods: rune::Mods, tx: &mut rune::Tx) {
+    if window.primary != mods.primary() {
+        window.primary = mods.primary();
+        window.rows.refresh_actions(tx);
+    }
+}
+
 pub fn spec() -> AppSpec<Window> {
     let mut spec = AppSpec::new("Unblock", (1440., 900.), init, view);
     #[cfg(not(target_arch = "wasm32"))]
@@ -700,7 +709,7 @@ mod tests {
                 "rows": [{
                     "threadId": "t", "projectId": "p", "title": "Live",
                     "section": "active", "orderKey": "a", "updatedAt": "2026-12-15T10:10:00Z",
-                    "modelSelection": {"instanceId": "agent", "model": "demo"}
+                    "modelSelection": {"instanceId": "scripted", "model": "scripted-model"}
                 }],
                 "projects": [{"id": "p", "workspaceRoot": "/repo", "title": "Project"}],
                 "olderSettled": []
@@ -711,6 +720,14 @@ mod tests {
         assert!(rt.find("t").is_some());
         let subscribe = rx.try_recv().unwrap();
         assert_eq!(subscribe["params"]["input"]["threadId"], "t");
+        let catalog = rx.try_recv().expect("load real provider labels");
+        assert_eq!(catalog["params"]["id"], "threads.providers");
+        receive(
+            rt,
+            Data::from_json(&json!({"id":catalog["id"],"result":[{
+                "id":"agent","driver":"codex","models":[{"slug":"demo","name":"Demo model"}]
+            },{"id":"scripted","driver":"scripted","capabilities":{"turns":{"supportsActiveSteering":false}}}]})),
+        );
         subscribe["id"].as_str().unwrap().to_owned()
     }
 
@@ -760,6 +777,7 @@ mod tests {
         let next = connect(&mut rt, &rx);
         let empty = json!({"kind":"snapshot","projection":{"runs":[],"visibleTurnItems":[]}});
         deliver(&mut rt, &next, empty.clone());
+        assert!(shows(&rt, "scripted-model"));
         assert!(
             rt.find("kernel-error").is_none(),
             "thread kept a stale error"
@@ -862,13 +880,23 @@ mod tests {
             &mut rt,
             &stream,
             json!({"kind":"snapshot","projection":{
-                "runs":[], "visibleTurnItems":[
+                "runs":[{"id":"r","status":"interrupted"}], "visibleTurnItems":[
+                    {"item":{"id":"u","type":"user_message","text":"Outline a plan","runId":"r"}},
+                    {"item":{"id":"m","type":"assistant_message","phase":"final_answer","text":"Partial answer","status":"interrupted","runId":"r"}},
                     {"item":{"id":"a","type":"run_interrupt_request","status":"completed","title":"Interrupt requested","runId":"r"}},
-                    {"item":{"id":"b","type":"run_interrupt_result","status":"interrupted","title":"Interrupted","runId":"r"}}
+                    {"item":{"id":"b","type":"run_interrupt_result","status":"interrupted","title":"Interrupted","runId":"r"}},
+                    {"item":{"id":"cp","type":"checkpoint","status":"completed","runId":"r"}}
                 ]
             }}),
         );
-        assert!(shows(&rt, "Interrupted"));
+        assert!(shows(&rt, "Partial answer"));
+        assert_eq!(
+            rt.elements()
+                .into_iter()
+                .filter(|e| e.text.as_deref() == Some("Interrupted"))
+                .count(),
+            1
+        );
         assert!(!shows(&rt, "Interrupt requested"));
         assert!(!shows(&rt, "git config --local --list"));
     }
@@ -894,6 +922,10 @@ mod tests {
                 .count()
         };
         assert_eq!(visible(&rt), 1);
+        rt.click("composer-t");
+        press(&mut rt, rune::Key::Text("x".into()));
+        assert_eq!(element(&rt, "send").label.as_deref(), Some("Send"));
+        press(&mut rt, rune::Key::Backspace);
         rt.click("interrupt");
         rt.frame(0.1);
         let stop = rx.try_recv().unwrap();
@@ -906,8 +938,367 @@ mod tests {
         deliver(&mut rt, &next, snapshot("Hi 🚀 there"));
         deliver(&mut rt, &stream, snapshot("stale"));
         assert_eq!(visible(&rt), 1);
-        assert!(rt.find("send").is_some());
+        assert!(rt.find("interrupt").is_some());
+        assert!(rt.find("send").is_none());
         assert!(rx.try_recv().is_err());
+    }
+
+    fn element(rt: &Runtime<Window>, key: &str) -> rune::ElementInfo {
+        rt.elements()
+            .into_iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+            .unwrap_or_else(|| panic!("missing {key}"))
+    }
+
+    fn active_thread() -> (Runtime<Window>, Receiver<Value>, String) {
+        let (mut rt, rx) = live_runtime();
+        let stream = connect(&mut rt, &rx);
+        let start = "2026-01-01T00:00:00.000Z";
+        rt.update(|s, _| s.shell.script.call("sidebar", [chunk("1", json!({
+            "kind":"row.updated","row":{"threadId":"t","projectId":"p","title":"Live",
+            "modelSelection":{"instanceId":"agent","model":"demo"},"working":true,"workingSince":start,"section":"working","orderKey":"a","updatedAt":start}
+        }))]).unwrap());
+        deliver(
+            &mut rt,
+            &stream,
+            json!({"kind":"snapshot","projection":{
+                "runs":[{"id":"run","ordinal":1,"status":"running","startedAt":start}],
+                "visibleTurnItems":[{"item":{"id":"cmd","runId":"run","type":"command_execution",
+                  "status":"running","input":"git status\nsecond line","startedAt":start,
+                  "providerTurnId":"turn","nativeItemRef":{"driver":"codex","nativeId":"c","strength":"strong"}}}]
+            }}),
+        );
+        rt.frame(0.5);
+        (rt, rx, stream)
+    }
+
+    #[test]
+    fn live_work_ticks_without_provider_events_and_stops_with_the_run() {
+        let (mut rt, _, stream) = active_thread();
+        let times = |rt: &Runtime<Window>| {
+            ["working-elapsed", "elapsed-t", "elapsed-cmd"]
+                .map(|key| element(rt, key).text.unwrap())
+        };
+        let before = times(&rt);
+        assert!(
+            before
+                .iter()
+                .all(|time| time == &before[0] && time.ends_with('s'))
+        );
+        let pixels = |rt: &mut Runtime<Window>, key: &str| {
+            rt.capture_subtree_pixels(key).unwrap().to_rgba().unwrap().2
+        };
+        let phase = pixels(&mut rt, "working-spinner");
+        let sidebar = pixels(&mut rt, "spinner-t");
+        rt.frame(0.25);
+        assert!(
+            phase != pixels(&mut rt, "working-spinner"),
+            "frozen timeline spinner"
+        );
+        assert!(
+            sidebar != pixels(&mut rt, "spinner-t"),
+            "frozen sidebar spinner"
+        );
+        rt.frame(1.75);
+        rt.frame(0.);
+        let after = times(&rt);
+        assert_ne!(before, after);
+        assert!(after.iter().all(|time| time == &after[0]));
+        deliver(
+            &mut rt,
+            &stream,
+            json!({"kind":"event","event":{"type":"run.updated",
+            "payload":{"id":"run","ordinal":1,"status":"completed","completedAt":"2026-01-01T00:00:08.000Z"}}}),
+        );
+        rt.frame(0.5);
+        assert!(rt.find("working-indicator").is_none());
+        assert!(rt.find("interrupt").is_none());
+        assert!(rt.find("send").is_some());
+    }
+
+    #[test]
+    fn live_tools_collapse_and_keep_one_command_when_approved() {
+        let (mut rt, _, stream) = active_thread();
+        assert!(rt.find("tool-cmd").is_none());
+        rt.click("tools-cmd");
+        rt.frame(0.5);
+        assert!(rt.find("tool-cmd").is_some());
+        let approval = json!({"id":"ask","type":"approval_request","requestId":"a","requestKind":"command",
+            "prompt":"Duplicate approval","status":"completed","runId":"run","providerTurnId":"turn",
+            "nativeItemRef":{"driver":"codex","nativeId":"c","strength":"strong"}});
+        deliver(
+            &mut rt,
+            &stream,
+            json!({"kind":"event","event":{"type":"turn-item.updated","payload":approval}}),
+        );
+        deliver(
+            &mut rt,
+            &stream,
+            json!({"kind":"event","event":{"type":"runtime-request.updated","payload":{"id":"a","decision":"accept"}}}),
+        );
+        rt.frame(0.5);
+        assert!(rt.find("tool-cmd").is_some());
+        assert!(rt.find("tool-ask").is_none());
+        let line = element(&rt, "tool-cmd");
+        let title = element(&rt, "tool-title-cmd");
+        assert!(title.rect[3] >= 31.);
+        let pad = title.rect[1] - line.rect[1];
+        assert!(pad >= 7. && (line.rect[3] - title.rect[3] - 2. * pad).abs() < 1.);
+        rt.click("tools-cmd");
+        rt.frame(0.5);
+        assert!(rt.find("tool-cmd").is_none());
+    }
+
+    #[test]
+    fn live_composer_uses_one_slot_and_steers_nonblank_input() {
+        let (mut rt, rx, _) = active_thread();
+        let stop = element(&rt, "interrupt");
+        assert!(shows(&rt, "Demo model"));
+        let label = element(&rt, "composer-model");
+        assert!(stop.target[0] - label.target[0] - label.target[2] >= 11.);
+        assert_eq!(stop.label.as_deref(), Some("Stop"));
+        assert_eq!(stop.radius, 8.);
+        assert!(rt.find("send").is_none());
+        rt.click("composer-t");
+        rt.paste("   ");
+        press(&mut rt, rune::Key::Enter);
+        assert!(rt.find("interrupt").is_some());
+        assert!(rx.try_recv().is_err());
+        rt.paste("focus");
+        rt.frame(0.3);
+        let steer = element(&rt, "send");
+        assert_eq!(steer.label.as_deref(), Some("Steer"));
+        assert_eq!(steer.target, stop.target);
+        assert_eq!(steer.radius, stop.radius);
+        assert!(rt.find("interrupt").is_none());
+        rt.click("send");
+        rt.frame(0.2);
+        let action = rx.try_recv().unwrap();
+        assert_eq!(action["params"]["id"], "threads.send");
+        assert!(action["params"]["input"]["mode"].is_null());
+        assert_eq!(action["params"]["input"]["text"], "   focus");
+        receive(
+            &mut rt,
+            Data::from_json(&json!({"id":action["id"],"result":{}})),
+        );
+        assert!(rt.find("interrupt").is_some());
+    }
+
+    #[test]
+    fn live_steering_drafts_follow_their_own_thread() {
+        let (mut rt, rx, _) = active_thread();
+        rt.click("composer-t");
+        rt.paste("focus");
+        rt.update(|s, _| {
+            s.shell.script.call("sidebar", [chunk("1", json!({
+            "kind":"row.updated","row":{"threadId":"other","projectId":"p","title":"Other",
+            "section":"active","orderKey":"b","updatedAt":"2026-12-15T10:10:00Z"}
+        }))]).unwrap()
+        });
+        rt.frame(0.5);
+        for id in ["other", "t"] {
+            rt.click(id);
+            rt.frame(0.2);
+            let sub = rx
+                .try_iter()
+                .find(|v| v["method"] == "stream.subscribe")
+                .unwrap();
+            assert_eq!(sub["params"]["input"]["threadId"], id);
+            deliver(
+                &mut rt,
+                sub["id"].as_str().unwrap(),
+                json!({"kind":"snapshot","projection":{
+                    "runs":[{"id":"run","status":"running"}],"visibleTurnItems":[]
+                }}),
+            );
+            rt.frame(0.5);
+            assert_eq!(rt.find("interrupt").is_some(), id == "other");
+            assert_eq!(rt.find("send").is_some(), id == "t");
+            assert_eq!(shows(&rt, "focus"), id == "t");
+        }
+    }
+
+    #[test]
+    fn live_stream_follows_the_tail_until_scrolled_up_and_resumes_on_send() {
+        let (mut rt, rx, stream) = active_thread();
+        rt.click("tools-cmd");
+        rt.frame(0.5);
+        let update = |rt: &mut Runtime<Window>, i| {
+            let text = (0..i)
+                .map(|n| format!("Paragraph {n}. {}", "More details here. ".repeat(8)))
+                .collect::<Vec<_>>()
+                .join("\n\n");
+            deliver(
+                rt,
+                &stream,
+                json!({"kind":"event","event":{"type":"turn-item.updated","payload":{
+                    "id":"reply","runId":"run","type":"assistant_message","text":text,"streaming":true,"status":"running"
+                }}}),
+            );
+        };
+        let settle = |rt: &mut Runtime<Window>| {
+            for _ in 0..16 {
+                rt.frame(0.04);
+            }
+        };
+        let at_end = |rt: &Runtime<Window>| {
+            rt.elements().iter().any(|e| {
+                !e.exiting && e.key.as_deref() == Some("working-indicator") && e.visible[3] > 20.
+            })
+        };
+        for i in 1..41 {
+            update(&mut rt, i);
+        }
+        settle(&mut rt);
+        assert!(at_end(&rt), "stream detached from tail");
+        rt.wheel(800., 400., 720.);
+        settle(&mut rt);
+        assert!(!at_end(&rt));
+        let position = element(&rt, "transcript-t-viewport").scrolled[1];
+        update(&mut rt, 41);
+        settle(&mut rt);
+        assert!((element(&rt, "transcript-t-viewport").scrolled[1] - position).abs() < 2.);
+        rt.click("composer-t");
+        rt.paste("new message");
+        press(&mut rt, rune::Key::Enter);
+        let action = rx.try_recv().unwrap();
+        assert_eq!(
+            action["params"]["input"],
+            json!({"threadId":"t","text":"new message"})
+        );
+        receive(
+            &mut rt,
+            Data::from_json(&json!({"id":action["id"],"result":{}})),
+        );
+        deliver(
+            &mut rt,
+            &stream,
+            json!({"kind":"event","event":{"type":"turn-item.updated","payload":{
+                "id":"steer","type":"user_message","runId":"run","text":"new message"
+            }}}),
+        );
+        settle(&mut rt);
+        assert!(at_end(&rt), "submitting did not resume following");
+        assert!(shows(&rt, "new message"));
+    }
+
+    #[test]
+    fn live_history_times_the_whole_run_and_keeps_the_command_decision() {
+        let (mut rt, rx) = live_runtime();
+        let stream = connect(&mut rt, &rx);
+        let native = json!({"driver":"codex","nativeId":"c","strength":"strong"});
+        deliver(
+            &mut rt,
+            &stream,
+            json!({"kind":"snapshot","projection":{
+            "runs":[{"id":"r","status":"completed","startedAt":"2026-12-15T14:32:08.427Z","completedAt":"2026-12-15T14:32:20.166Z"}],
+            "runtimeRequests":[{"id":"approval","decision":"accept"}],
+            "visibleTurnItems":[
+                {"item":{"id":"c","type":"command_execution","runId":"r","providerTurnId":"turn","input":"git show",
+                    "status":"completed","nativeItemRef":native,"startedAt":"2026-12-15T14:32:12.720Z","completedAt":"2026-12-15T14:32:17.930Z"}},
+                {"item":{"id":"a","type":"approval_request","runId":"r","providerTurnId":"turn","requestId":"approval",
+                    "nativeItemRef":native,"status":"completed","prompt":"git show"}},
+                {"item":{"id":"d","type":"assistant_message","phase":"final_answer","text":"Final","runId":"r"}}
+            ]}}),
+        );
+        rt.frame(0.5);
+        assert!(shows(&rt, "Worked for 12s"));
+        assert!(rt.find("tool-c").is_none());
+        rt.click("fold-r");
+        rt.frame(0.5);
+        assert!(shows(&rt, "Approved"));
+        assert!(shows(&rt, "5s"));
+        assert_eq!(
+            rt.elements()
+                .into_iter()
+                .filter(|el| el.text.as_deref() == Some("git show"))
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn live_steers_stay_in_order_after_completion() {
+        let (mut rt, rx) = live_runtime();
+        let stream = connect(&mut rt, &rx);
+        deliver(
+            &mut rt,
+            &stream,
+            json!({"kind":"snapshot","projection":{
+            "runs":[{"id":"r","status":"completed"}],
+            "visibleTurnItems":[
+                {"item":{"id":"a","type":"user_message","text":"Initial","runId":"r"}},
+                {"item":{"id":"b","type":"assistant_message","text":"Considering","runId":"r"}},
+                {"item":{"id":"c","type":"user_message","text":"Steering","runId":"r"}},
+                {"item":{"id":"d","type":"assistant_message","phase":"final_answer","text":"Final","runId":"r"}}
+            ]}}),
+        );
+        rt.frame(0.5);
+        let messages: Vec<_> = rt
+            .elements()
+            .into_iter()
+            .filter_map(|e| e.text)
+            .filter(|t| matches!(t.as_str(), "Initial" | "Steering" | "Final"))
+            .collect();
+        assert_eq!(messages, ["Initial", "Steering", "Final"]);
+    }
+
+    #[test]
+    fn live_modified_enter_queues_and_release_restores_steer() {
+        let (mut rt, rx, _) = active_thread();
+        let primary = rune::Mods {
+            cmd: true,
+            ..Default::default()
+        };
+        rt.click("composer-t");
+        rt.paste("then");
+        rt.frame(0.1);
+        let steer = element(&rt, "send");
+        for (mods, label) in [(primary, "Queue"), (rune::Mods::default(), "Steer")] {
+            rt.update(|s, tx| modifiers(s, mods, tx));
+            rt.frame(0.1);
+            let button = element(&rt, "send");
+            assert_eq!(button.label.as_deref(), Some(label));
+            assert_eq!(button.target, steer.target);
+            assert_eq!(button.radius, 8.);
+        }
+        rt.key(rune::KeyEvent {
+            key: rune::Key::Enter,
+            mods: primary,
+        });
+        rt.frame(0.1);
+        let action = rx.try_recv().unwrap();
+        assert_eq!(
+            action["params"]["input"],
+            json!({"threadId":"t","text":"then","mode":"queue"})
+        );
+    }
+
+    #[test]
+    fn live_modified_click_queues_and_clearing_restores_stop() {
+        let (mut rt, rx, _) = active_thread();
+        rt.click("composer-t");
+        press(&mut rt, rune::Key::Text("x".into()));
+        assert!(rt.find("send").is_some());
+        press(&mut rt, rune::Key::Backspace);
+        assert!(rt.find("interrupt").is_some());
+        rt.paste("later");
+        let primary = rune::Mods {
+            cmd: true,
+            ..Default::default()
+        };
+        rt.physical_input(rune::PhysicalInput::Modifiers(primary));
+        rt.frame(0.1);
+        rt.update(|s, tx| modifiers(s, primary, tx));
+        rt.frame(0.1);
+        assert_eq!(element(&rt, "send").label.as_deref(), Some("Queue"));
+        rt.click("send");
+        rt.frame(0.1);
+        let action = rx.try_recv().unwrap();
+        assert_eq!(
+            action["params"]["input"],
+            json!({"threadId":"t","text":"later","mode":"queue"})
+        );
     }
 
     #[test]
