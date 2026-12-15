@@ -226,7 +226,7 @@ function menuItems(open, setOpen) {
       ...(submenu
         ? {
             trailing: [ui.row({ w: 10, h: 10, center: true }, [icon("right", "text-weaker", 10)])],
-            onPress: () => setOpen(active ? null : target),
+            onPress: () => setOpen(target),
           }
         : {}),
     });

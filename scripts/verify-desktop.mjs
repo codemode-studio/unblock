@@ -47,6 +47,7 @@ const checkHistory = async (threadId, projectId, messages, runs, resolution) => 
     projection.runtimeRequests.map(({ id, status: state, decision }) => ({ id, state, decision })),
     [resolution],
   );
+  return projection.thread;
 };
 
 const movingContent = (e) => e.moving && (e.text || e.key?.startsWith("thread:"));
@@ -253,12 +254,38 @@ await verify(async (socket) => {
       await checkHistory(threadId, project.id, messages, runs, approved);
       passed("Steer reached the active run and the queued message started only after Stop");
 
+      const renamed = "Offline sync decisions";
+      await tap("thread-options");
+      await tap("options-rename");
+      await wait({ key: "rename-" + threadId });
+      await input(
+        { type: "type", text: renamed, every: 0 },
+        { type: "key", name: "Enter" },
+        { type: "key-up", name: "Enter" },
+      );
+      await wait({ key: threadId, text: renamed });
+      await tap("thread-options");
+      await tap("options-snooze");
+      await tap("snooze-1h");
+      await wait({ key: "snoozed" });
+      const snoozed = await capture("snoozed");
+      assert.ok(snoozed.some((e) => e.key === "selection-" + threadId));
+      once(snoozed, folders);
+
       await un("stop");
       await wait({ key: "kernel-status", text: "Reconnecting" });
       await capture("offline");
       await un("serve", "--detach");
       assert.notEqual(await status(), firstPid);
-      await checkHistory(threadId, project.id, messages, runs, approved);
+      const afterRestart = await checkHistory(threadId, project.id, messages, runs, approved);
+      await wait({ key: "snoozed", text: renamed });
+      assert.equal(afterRestart.title, renamed);
+      assert.ok(afterRestart.snoozedUntil);
+      await tap("thread-options");
+      await tap("options-wake");
+      await wait({ key: "active", text: renamed });
+      assert.equal((await run("threads.get", { threadId })).projection.thread.snoozedUntil, null);
+      passed("The selected thread kept its new title and snooze across restart and woke in place");
       const resume = "Can I keep working offline?";
       const resumed = "Yes, your local edits are safe.";
       await fromCli(threadId, resume, "resumed", resumed);

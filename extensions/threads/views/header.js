@@ -188,7 +188,9 @@ function act(run) {
   };
 }
 
-function options(thread) {
+function options(thread, invoke) {
+  const action = (command, fixture) => act(invoke ? () => invoke(command) : fixture);
+  const settled = thread.section === "settled";
   const threadId = thread.threadId;
   const departed = thread.move?.state === "departed";
   const pinned = thread.section === "pinned";
@@ -198,18 +200,20 @@ function options(thread) {
   const more = (key, symbol, title, disabled) =>
     option({ key: "options-" + key, symbol, title, submenu: key, disabled });
   return menu({ key: "thread-options-menu", width: 280, label: "Thread options" }, [
-    option({
-      key: "options-find",
-      symbol: "find",
-      title: "Find in thread",
-      trailing: [label(chord("F"), "reference", { size: 11, lineHeight: 14 })],
-    }),
-    menuDivider(),
+    invoke
+      ? null
+      : option({
+          key: "options-find",
+          symbol: "find",
+          title: "Find in thread",
+          trailing: [label(chord("F"), "reference", { size: 11, lineHeight: 14 })],
+        }),
+    invoke ? null : menuDivider(),
     item(
       "pin",
       "pin",
       pinned ? "Unpin thread" : "Pin thread",
-      act(() => {
+      action(pinned ? "threads.unpin" : "threads.pin", () => {
         if (pinned) patch(threadId, { section: pinnedFrom.get(threadId) ?? "active" });
         else {
           pinnedFrom.set(threadId, thread.section);
@@ -221,14 +225,16 @@ function options(thread) {
       "unread",
       "unread",
       thread.unread ? "Mark as read" : "Mark as unread",
-      act(() => patch(threadId, { unread: !thread.unread })),
+      action(thread.unread ? "threads.visit" : "threads.markUnread", () =>
+        patch(threadId, { unread: !thread.unread }),
+      ),
     ),
     thread.section === "snoozed"
       ? item(
           "wake",
           "snoozed",
           "Wake thread",
-          act(() =>
+          action("threads.unsnooze", () =>
             patch(threadId, { section: snoozedFrom.get(threadId) ?? "active", wakesAt: null }),
           ),
         )
@@ -236,12 +242,14 @@ function options(thread) {
     item(
       "settle",
       "settled",
-      "Settle thread",
-      thread.section === "settled" || thread.working || waitsOnYou(thread)
+      settled ? "Unsettle thread" : "Settle thread",
+      !settled && (thread.working || waitsOnYou(thread))
         ? undefined
-        : act(() => patch(threadId, { section: "settled" })),
+        : action(settled ? "threads.unsettle" : "threads.settle", () =>
+            patch(threadId, { section: settled ? "active" : "settled" }),
+          ),
     ),
-    more("auto-settle", "clock", "Auto-settle behavior"),
+    invoke ? null : more("auto-settle", "clock", "Auto-settle behavior"),
     menuDivider(),
     item(
       "rename",
@@ -253,52 +261,58 @@ function options(thread) {
             renaming = threadId;
           }),
     ),
-    item("regenerate", "regenerate", "Regenerate title"),
-    more("move", "move", "Move to project", thread.working || departed),
+    invoke ? null : item("regenerate", "regenerate", "Regenerate title"),
+    invoke ? null : more("move", "move", "Move to project", thread.working || departed),
     menuDivider(),
-    item(
-      "handoff",
-      "handoff",
-      "Continue on another machine",
-      thread.working || waitsOnYou(thread) || thread.move
-        ? undefined
-        : () => {
-            open = "handoff";
-            sub = null;
-            target = null;
-          },
-    ),
+    invoke
+      ? null
+      : item(
+          "handoff",
+          "handoff",
+          "Continue on another machine",
+          thread.working || waitsOnYou(thread) || thread.move
+            ? undefined
+            : () => {
+                open = "handoff";
+                sub = null;
+                target = null;
+              },
+        ),
     more("copy", "copy", "Copy"),
-    menuDivider(),
-    option({
-      key: "options-delete",
-      symbol: "delete",
-      title: "Delete",
-      danger: true,
-      onPress: thread.working
-        ? undefined
-        : () => {
-            open = "delete";
-            sub = null;
-          },
-    }),
+    invoke ? null : menuDivider(),
+    invoke
+      ? null
+      : option({
+          key: "options-delete",
+          symbol: "delete",
+          title: "Delete",
+          danger: true,
+          onPress: thread.working
+            ? undefined
+            : () => {
+                open = "delete";
+                sub = null;
+              },
+        }),
   ]);
 }
 
-function submenu(thread, projects, now) {
+function submenu(thread, projects, now, invoke) {
   const threadId = thread.threadId;
   const key = "options-" + sub + "-menu";
   if (sub === "snooze")
     return menu(
       { key, width: 220, label: "Snooze" },
-      snoozeTimes(Date.parse(now)).map((time) =>
+      snoozeTimes(invoke ? Date.now() : Date.parse(now)).map((time) =>
         menuItem({
           key: "snooze-" + time.id,
           title: time.title,
           trailing: [label(time.when, "meta")],
           onPress: act(() => {
+            const until = time.until.toISOString();
+            if (invoke) return invoke("threads.snooze", { until });
             snoozedFrom.set(threadId, thread.section);
-            patch(threadId, { section: "snoozed", wakesAt: time.until.toISOString() });
+            patch(threadId, { section: "snoozed", wakesAt: until });
           }),
         }),
       ),
@@ -458,7 +472,7 @@ function handoff(thread, project, machines) {
   );
 }
 
-function threadTitle(thread) {
+function threadTitle(thread, invoke) {
   const threadId = thread.threadId;
   if (renaming !== threadId)
     return label(thread.title, "card", { minW: 0, shrink: true, truncate: true });
@@ -470,10 +484,15 @@ function threadTitle(thread) {
       id: "rename-" + threadId,
       placeholder: thread.title,
       initial: thread.title,
+      selectAll: true,
       transient: true,
       autoFocus: true,
       onSubmit: ({ text }) => {
-        patch(threadId, { title: text.trim() });
+        const title = text.trim();
+        if (title && title !== thread.title) {
+          if (invoke) invoke("threads.rename", { title });
+          else patch(threadId, { title });
+        }
         stop();
       },
       onSubmitBlank: stop,
@@ -493,10 +512,10 @@ module.exports = function header(
   view,
   { thread, project, projects, compact },
   machine,
-  { now, machines, scripts },
+  { now, machines, scripts, invoke, busy },
 ) {
   if (renaming !== thread.threadId) renaming = null;
-  const context = usage(thread.threadId);
+  const context = !invoke && usage(thread.threadId);
   return row(
     {
       key: "header-" + thread.threadId,
@@ -508,18 +527,18 @@ module.exports = function header(
       gap: 8,
     },
     [
-      tile(project, 16),
-      compact
+      project ? tile(project, 16) : null,
+      !project || compact
         ? null
         : label(project.title, "body", { color: "text-weaker", maxW: 160, truncate: true }),
-      compact ? null : label("/", "body", { color: "icon-weaker", shrink: false }),
-      threadTitle(thread),
+      !project || compact ? null : label("/", "body", { color: "icon-weaker", shrink: false }),
+      threadTitle(thread, invoke),
       iconButton({
         key: "thread-options",
         title: "Thread options",
         symbol: "more",
         color: "text-weak",
-        onPress: () => toggle("options"),
+        onPress: busy ? undefined : () => toggle("options"),
       }),
       box({ grow: 1 }),
       context && !compact
@@ -537,15 +556,17 @@ module.exports = function header(
             [icon("context", "text-weak", 14), label(tokens(context.usedTokens), "reference")],
           )
         : null,
-      row({ shrink: false }, [
-        iconButton({
-          key: "thread-details",
-          title: "Thread details",
-          symbol: "details",
-          onPress: () => toggle("details"),
-        }),
-      ]),
-      open === "options" ? popover("thread-options", "start", options(thread)) : null,
+      invoke
+        ? null
+        : row({ shrink: false }, [
+            iconButton({
+              key: "thread-details",
+              title: "Thread details",
+              symbol: "details",
+              onPress: () => toggle("details"),
+            }),
+          ]),
+      open === "options" ? popover("thread-options", "start", options(thread, invoke)) : null,
       open === "options" && sub
         ? anchored(
             {
@@ -555,7 +576,7 @@ module.exports = function header(
               align: "start",
               gap: 4,
             },
-            [submenu(thread, projects, now)],
+            [submenu(thread, projects, now, invoke)],
           )
         : null,
       open === "delete" ? popover("thread-options", "start", confirmDelete(thread)) : null,
@@ -586,4 +607,9 @@ module.exports = function header(
         : null,
     ],
   );
+};
+
+module.exports.reset = function reset() {
+  close();
+  renaming = null;
 };

@@ -114,6 +114,15 @@ await withApp([], out, async (call) => {
   const type = (text) => input({ type: "type", text, every: 0 });
   const screen = async () => (await call("tree")).tree.elements.filter((e) => !e.exiting);
 
+  await tap("thread-options");
+  await tap("options-rename");
+  assert(find(await screen(), "rename-thread-003")?.focused);
+  await type("Review the upgrade");
+  await press("Enter");
+  const renamed = await capture("renamed");
+  assert(shows(renamed, "header-thread-003", "Review the upgrade"));
+  assert(shows(renamed, "thread-003", "Review the upgrade"));
+
   await tap("thread-details");
   await tap("details-folder");
   await call("clock", { advance: 0.5 });

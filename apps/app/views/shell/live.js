@@ -70,8 +70,15 @@ module.exports = {
           break;
       }
     }
+    const previous = snapshot.threads.get(selection);
     snapshot = sidebar.indexSidebar(data, [], null, null, new Date().toISOString());
     selection ??= snapshot.threads.keys().next().value;
+    const current = snapshot.threads.get(selection);
+    if (
+      current &&
+      (current.section !== previous?.section || current.group?.id !== previous?.group?.id)
+    )
+      sidebar.revealThread(current);
   },
   adjacentRow(id, direction) {
     const order = snapshot.list.focusOrder;
@@ -117,14 +124,22 @@ module.exports = {
                 shrink: false,
               },
               [
-                label(draft ? "New thread" : (thread?.title ?? "Threads"), "card", {
-                  truncate: true,
-                  minW: 0,
-                  grow: 1,
-                }),
-                thread && project
-                  ? label(project.title, "control", { truncate: true, maxW: 180 })
-                  : null,
+                known
+                  ? slot({
+                      name: "thread.header",
+                      id: "header-" + selection,
+                      input: {
+                        thread: known,
+                        project,
+                        compact: chrome.width - 296 < 520,
+                        connected,
+                      },
+                    })
+                  : label(draft ? "New thread" : (thread?.title ?? "Threads"), "card", {
+                      truncate: true,
+                      minW: 0,
+                      grow: 1,
+                    }),
               ],
             ),
           ]),

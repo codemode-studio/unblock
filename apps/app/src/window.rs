@@ -177,6 +177,10 @@ fn thread_sources(entry: &'static str) -> Sources {
             include_str!("../../../extensions/threads/views/thread.js"),
         )
         .with(
+            "header.js",
+            include_str!("../../../extensions/threads/views/header.js"),
+        )
+        .with(
             "line.js",
             include_str!("../../../extensions/threads/views/line.js"),
         )
@@ -269,10 +273,6 @@ impl Window {
                 .with(
                     "preview.js",
                     include_str!("../../../extensions/threads/views/preview.js"),
-                )
-                .with(
-                    "header.js",
-                    include_str!("../../../extensions/threads/views/header.js"),
                 ),
             theme,
             None,
@@ -409,6 +409,7 @@ pub fn live(path: std::path::PathBuf) -> Window {
         let key = args.string("id").ok_or("Missing slot id")?;
         let entry = match args.string("name") {
             Some("sidebar.thread-row") => "render",
+            Some("thread.header") => "header",
             Some("thread.content") => "thread",
             _ => return Err("Unknown slot".into()),
         };
@@ -3355,6 +3356,163 @@ mod tests {
         assert!(!shows(&rt, "Daylight"));
     }
 
+    fn live_header() -> (Runtime<Window>, Receiver<Value>) {
+        let (mut rt, rx) = live_runtime();
+        let stream = connect(&mut rt, &rx);
+        deliver(
+            &mut rt,
+            &stream,
+            json!({"kind":"snapshot","projection":{"runs":[],"visibleTurnItems":[]}}),
+        );
+        assert!(rt.find("header-t").is_some());
+        assert!(rt.find("thread-details").is_none());
+        (rt, rx)
+    }
+
+    fn header_action(rt: &mut Runtime<Window>, key: &str) {
+        rt.click("thread-options");
+        rt.frame(0.3);
+        assert!(rt.find("options-delete").is_none());
+        assert!(rt.find("options-move").is_none());
+        assert!(rt.find(key).is_some(), "missing {key}");
+        rt.click(key);
+        rt.frame(0.3);
+    }
+
+    fn sidebar_change(rt: &mut Runtime<Window>, item: Value) {
+        rt.update(|s, _| s.shell.script.call("sidebar", [chunk("1", item)]).unwrap());
+        rt.frame(0.5);
+    }
+
+    #[test]
+    fn live_header_edits_the_selected_title_and_keeps_its_draft() {
+        let (mut rt, rx) = live_header();
+        rt.click("composer-t");
+        rt.paste("Unsent text");
+        rt.frame(0.2);
+        header_action(&mut rt, "options-rename");
+        assert_eq!(focused(&rt).as_deref(), Some("rename-t"));
+        rt.paste("Discard this");
+        press(&mut rt, rune::Key::Escape);
+        rt.frame(0.3);
+        assert!(rx.try_recv().is_err());
+        header_action(&mut rt, "options-rename");
+        rt.paste("  Plan the release  ");
+        press(&mut rt, rune::Key::Enter);
+        rt.frame(0.3);
+        let command = rx.try_recv().unwrap();
+        assert_eq!(command["method"], "command.invoke");
+        assert_eq!(
+            command["params"],
+            json!({"id":"threads.rename","input":{"threadId":"t","title":"Plan the release"}})
+        );
+        assert!(!shows(&rt, "Plan the release"));
+        reply(&mut rt, &command, json!({}));
+        sidebar_change(
+            &mut rt,
+            json!({"kind":"row.updated","row":{"threadId":"t","projectId":"p","title":"Plan the release","section":"active","orderKey":"a","updatedAt":"2026-12-15T10:10:00Z"}}),
+        );
+        assert_eq!(
+            rt.elements()
+                .iter()
+                .filter(|e| !e.exiting && e.text.as_deref() == Some("Plan the release"))
+                .count(),
+            2
+        );
+        assert!(shows(&rt, "Unsent text"));
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn live_header_follows_section_moves_without_reopening_the_thread() {
+        let (mut rt, rx) = live_header();
+        for (option, command, section) in [
+            ("pin", "pin", "pinned"),
+            ("pin", "unpin", "active"),
+            ("snooze", "snooze", "snoozed"),
+            ("wake", "unsnooze", "active"),
+            ("settle", "settle", "settled"),
+            ("settle", "unsettle", "active"),
+        ] {
+            header_action(&mut rt, &format!("options-{option}"));
+            if option == "snooze" {
+                rt.click("snooze-1h");
+                rt.frame(0.3);
+            }
+            let request = rx.try_recv().unwrap();
+            assert_eq!(request["params"]["id"], format!("threads.{command}"));
+            assert_eq!(request["params"]["input"]["threadId"], "t");
+            if option == "snooze" {
+                assert!(
+                    request["params"]["input"]["until"]
+                        .as_str()
+                        .unwrap()
+                        .ends_with('Z')
+                );
+            }
+            sidebar_change(
+                &mut rt,
+                json!({"kind":"row.updated","row":{"threadId":"t","projectId":"p","title":"Live","section":section,"orderKey":"a","updatedAt":"2026-12-15T10:10:00Z"}}),
+            );
+            reply(&mut rt, &request, json!({}));
+            assert!(rt.find(section).is_some(), "missing {section}");
+            assert!(
+                rt.find("selection-t").is_some(),
+                "selection hidden in {section}"
+            );
+            assert!(rt.find("composer-t").is_some());
+            assert!(
+                rx.try_recv().is_err(),
+                "unexpected subscription or write after {command}"
+            );
+        }
+    }
+
+    #[test]
+    fn live_header_shows_refusals_and_never_replays_an_interrupted_write() {
+        let (mut rt, rx) = live_header();
+        header_action(&mut rt, "options-settle");
+        let request = rx.try_recv().unwrap();
+        sidebar_change(
+            &mut rt,
+            json!({"kind":"row.updated","row":{"threadId":"other","projectId":"p","title":"Other","section":"active","orderKey":"b","updatedAt":"2026-12-15T10:10:00Z"}}),
+        );
+        rt.click("other");
+        rt.frame(0.3);
+        receive(
+            &mut rt,
+            Data::from_json(&json!({"id":request["id"],"error":{"message":"A message is queued"}})),
+        );
+        assert!(!shows(&rt, "A message is queued"));
+        assert!(element(&rt, "thread-options").focusable);
+        rt.click("t");
+        rt.frame(0.3);
+        for id in ["other", "t"] {
+            assert_eq!(rx.try_recv().unwrap()["method"], "@effect/rpc/Interrupt");
+            assert_eq!(rx.try_recv().unwrap()["params"]["input"]["threadId"], id);
+        }
+        assert!(shows(&rt, "A message is queued"));
+        assert!(rt.find("active").is_some());
+        header_action(&mut rt, "options-pin");
+        let pin = rx.try_recv().unwrap();
+        assert!(!shows(&rt, "A message is queued"));
+        assert!(!element(&rt, "thread-options").focusable);
+        offline(&mut rt);
+        assert!(!element(&rt, "thread-options").focusable);
+        let stream = connect(&mut rt, &rx);
+        deliver(
+            &mut rt,
+            &stream,
+            json!({"kind":"snapshot","projection":{"runs":[],"visibleTurnItems":[]}}),
+        );
+        reply(&mut rt, &pin, json!({}));
+        assert!(shows(
+            &rt,
+            "Connection lost. Check the thread before trying again."
+        ));
+        assert!(rx.try_recv().is_err());
+    }
+
     #[test]
     fn header_menus_open_above_the_thread_and_close_on_escape_or_outside() {
         let mut rt = desktop_runtime();
@@ -3567,6 +3725,12 @@ mod tests {
             "resting on another item switches"
         );
         assert!(!showing(&rt, "options-auto-settle-menu"));
+        rt.click("options-snooze");
+        rt.frame(0.3);
+        assert!(
+            showing(&rt, "options-snooze-menu"),
+            "clicking after hover must leave the snooze times available"
+        );
         let (to_x, to_y) = rt.find("snooze-next-week").unwrap();
         for step in 1..=24 {
             let t = step as f32 / 24.;

@@ -56,6 +56,12 @@ function expandAll(open) {
   expandDefault = open;
 }
 
+function revealThread({ section, group }) {
+  expanded.set(section, true);
+  if (group) expanded.set(section + "-group-" + group.id, true);
+  generation++;
+}
+
 function isOpen(key, initial) {
   return expanded.get(key) ?? expandDefault ?? initial;
 }
@@ -1115,4 +1121,4 @@ function render(snapshot, layout, selection, select, sidebarHeight, reducedMotio
   );
   return sidebar;
 }
-module.exports = { indexSidebar, render, expandAll, overlay };
+module.exports = { indexSidebar, render, expandAll, revealThread, overlay };

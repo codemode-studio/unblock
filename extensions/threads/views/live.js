@@ -1,6 +1,8 @@
 const rpc = require("./rpc");
 const { button, col, row, label, copyText } = require("./view");
 const timeline = require("./thread");
+const header = require("./header");
+const edits = new Map();
 const attachments = require("./attachments");
 let serial = 1;
 const outgoing = [];
@@ -187,6 +189,18 @@ function submit(threadId, text, primary) {
 
 function receive(frame) {
   if (attachments.receive(frame)) return;
+  if (!frame.chunk && edits.size) {
+    for (const [threadId, edit] of edits) {
+      if (frame.id !== edit.key) continue;
+      if (frame.error) {
+        const error = rpc.interrupted(frame.error)
+          ? unknownOutcome
+          : rpc.reason(frame.error, "Could not update the thread.");
+        edits.set(threadId, { error });
+      } else edits.delete(threadId);
+      return;
+    }
+  }
   if (catalog && frame.id === catalog) {
     providers = frame.result ?? [];
     for (const provider of providers) {
@@ -256,6 +270,9 @@ function receive(frame) {
 
 function offline() {
   attachments.offline();
+  for (const [id, edit] of edits) {
+    if (edit.key) edits.set(id, { error: unknownOutcome });
+  }
   if (pending) {
     failedText = pending.text;
     commandError = unknownOutcome;
@@ -372,6 +389,20 @@ module.exports = {
   drain() {
     return outgoing.splice(0);
   },
+  header(view, input) {
+    const {
+      thread: { threadId },
+      connected,
+    } = input;
+    if (active !== threadId || !connected) header.reset();
+    return header(view, input, null, {
+      busy: !connected || !!edits.get(threadId)?.key,
+      invoke(id, fields) {
+        if (!connected || active !== threadId || edits.get(threadId)?.key) return;
+        edits.set(threadId, { key: call("command.invoke", id, { threadId, ...fields }) });
+      },
+    });
+  },
   thread(view, input) {
     const { thread, connected, draft } = input;
     if (connected && (active !== thread?.threadId || (thread && !stream))) {
@@ -387,10 +418,12 @@ module.exports = {
       timeline.resetDraft();
     } else if (connected && !projects && !listing)
       listing = call("command.invoke", "projects.list", {});
+    const editError = edits.get(thread?.threadId)?.error;
     const fileError = attachments.error(thread?.threadId ?? "new");
     return col({ w: "full", minH: 0, grow: 1 }, [
-      loadError || commandError || fileError
+      loadError || commandError || fileError || editError
         ? col({ key: "kernel-error", w: "full", px: 24, py: 10, gap: 4 }, [
+            editError ? label(editError, "body", { color: "status-danger", wrap: true }) : null,
             fileError ? label(fileError, "body", { color: "status-danger", wrap: true }) : null,
             loadError ? label(loadError, "body", { color: "status-danger", wrap: true }) : null,
             commandError
