@@ -396,6 +396,10 @@ pub fn live(path: std::path::PathBuf) -> Window {
         "threads",
         thread_sources(include_str!("../../../extensions/threads/views/live.js"))
             .with(
+                "context.js",
+                include_str!("../../../extensions/threads/views/context.js"),
+            )
+            .with(
                 "session.js",
                 include_str!("../../../extensions/terminal/views/session.js"),
             )
@@ -4653,6 +4657,107 @@ mod tests {
         rt.frame(0.3);
         assert!(rt.find("details-folder").is_some());
         assert!(!shows(rt, "Loading…") && !shows(rt, "Checking changes…"));
+    }
+
+    #[test]
+    fn live_context_tracks_only_the_current_root_and_discards_compacted_usage() {
+        let (mut rt, rx) = live_runtime();
+        let stream = connect(&mut rt, &rx);
+        let first = "2026-12-15T16:27:01.650Z";
+        let later = "2026-12-15T16:27:04.650Z";
+        let turn = |node: &str, used: u32, at: &str| {
+            json!({
+                "id":node,"nodeId":node,"providerThreadId":"main","runAttemptId":"attempt",
+                "tokenUsage":{"usedTokens":used,"maxTokens":258400,"updatedAt":at}
+            })
+        };
+        let snapshot = json!({"kind":"snapshot","projection":{
+            "thread":{"id":"t","activeProviderThreadId":"main"},
+            "providerThreads":[{"id":"main","appThreadId":"t","nativeThreadRef":{"nativeId":"session"}}],
+            "runs":[{"id":"r","status":"completed","rootNodeId":"root","activeAttemptId":"attempt"}],
+            "attempts":[{"id":"attempt","providerThreadId":"main","rootNodeId":"root","runId":"r","nativeThreadId":"session"}],
+            "providerTurns":[turn("root",20224,first),turn("child",99999,later)],
+            "visibleTurnItems":[]
+        }});
+        deliver(&mut rt, &stream, snapshot.clone());
+        let meter = element(&rt, "context");
+        assert!(!meter.focusable && shows(&rt, "20.2K"));
+        assert_eq!(
+            meter.label.as_deref(),
+            Some("Context used: 20224 of 258400 tokens")
+        );
+        assert_eq!(rect(&rt, "context-ring")[2..], [14., 14.]);
+        let ring = |rt: &mut Runtime<Window>| {
+            rt.capture_subtree_pixels("context-ring")
+                .unwrap()
+                .to_rgba()
+                .unwrap()
+                .2
+        };
+        let low = ring(&mut rt);
+        let event = |kind: &str, payload: Value| json!({"kind":"event","event":{"type":kind,"payload":payload}});
+        let update = |used| event("provider-turn.updated", turn("root", used, later));
+        deliver(&mut rt, &stream, update(258400));
+        let full = ring(&mut rt);
+        assert!(low != full);
+        deliver(&mut rt, &stream, update(260000));
+        assert_eq!(
+            element(&rt, "context").label.as_deref(),
+            Some("Context used: 260000 of 258400 tokens")
+        );
+        assert!(full == ring(&mut rt));
+        let mut partial = turn("root", 25, later);
+        partial["tokenUsage"]["maxTokens"] = Value::Null;
+        deliver(&mut rt, &stream, event("provider-turn.updated", partial));
+        assert!(rt.find("context").is_none());
+        deliver(&mut rt, &stream, snapshot.clone());
+        let compact = json!({"id":"c","type":"compaction","status":"completed","providerThreadId":"main",
+            "runId":"r","nodeId":"root","completedAt":"2026-12-15T16:27:02.000Z"});
+        deliver(
+            &mut rt,
+            &stream,
+            event("turn-item.updated", compact.clone()),
+        );
+        assert!(rt.find("context").is_none());
+        let mut restored = snapshot.clone();
+        restored["projection"]["visibleTurnItems"] = json!([{"item":compact}]);
+        deliver(&mut rt, &stream, restored);
+        assert!(rt.find("context").is_none());
+        deliver(&mut rt, &stream, update(1024));
+        assert!(shows(&rt, "1K"));
+        deliver(
+            &mut rt,
+            &stream,
+            event(
+                "thread.provider-switched",
+                json!({"id":"t","activeProviderThreadId":"new"}),
+            ),
+        );
+        deliver(&mut rt, &stream, update(18068));
+        assert!(rt.find("context").is_none());
+        deliver(
+            &mut rt,
+            &stream,
+            event(
+                "provider-thread.updated",
+                json!({
+                    "id":"new","appThreadId":"t","contextUsage":{"usedTokens":18131,"maxTokens":258400},"updatedAt":later
+                }),
+            ),
+        );
+        assert!(shows(&rt, "18.1K"));
+        assert!(rx.try_recv().is_err());
+        offline(&mut rt);
+        assert!(rt.find("context").is_none());
+        let current = connect(&mut rt, &rx);
+        deliver(&mut rt, &stream, snapshot);
+        assert!(rt.find("context").is_none());
+        deliver(
+            &mut rt,
+            &current,
+            json!({"kind":"snapshot","projection":{"thread":{"id":"t","activeProviderThreadId":null},"runs":[],"visibleTurnItems":[]}}),
+        );
+        assert!(rt.find("context").is_none());
     }
 
     #[test]

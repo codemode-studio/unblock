@@ -10,6 +10,12 @@ export const ViewIcon = Schema.Struct({
 });
 export type ViewIcon = typeof ViewIcon.Type;
 
+/** Draws a clockwise arc from the top of a ring, from empty (0) to full (1). */
+export const ViewProgressRing = Schema.Struct({
+  fraction: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 })),
+});
+export type ViewProgressRing = typeof ViewProgressRing.Type;
+
 /** A slot instance keeps its last good drawing under its id. Its view owns the input shape. */
 export const ViewSlot = Schema.Struct({
   name: Schema.NonEmptyString,

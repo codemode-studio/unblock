@@ -13,6 +13,7 @@ const {
   menuDivider,
   menuItem,
   menuItems,
+  progressRing,
   radius,
   row,
   shortcuts,
@@ -573,11 +574,46 @@ function heading(id, project, compact, children) {
   );
 }
 
+function contextMeter(context) {
+  const { usedTokens, maxTokens } = context ?? {};
+  if (
+    !Number.isSafeInteger(usedTokens) ||
+    usedTokens < 0 ||
+    !Number.isSafeInteger(maxTokens) ||
+    maxTokens <= 0
+  )
+    return null;
+  return row(
+    {
+      key: "context",
+      role: "meter",
+      label: "Context used: " + usedTokens + " of " + maxTokens + " tokens",
+      h: 28,
+      px: 8,
+      gap: 6,
+      align: "center",
+      shrink: false,
+      enter: "none",
+      exit: "none",
+    },
+    [
+      progressRing({
+        key: "context-ring",
+        fraction: Math.min(1, usedTokens / maxTokens),
+        w: 14,
+        h: 14,
+        shrink: false,
+      }),
+      label(tokens(usedTokens), "reference"),
+    ],
+  );
+}
+
 module.exports = function header(
   view,
   { thread, project, projects, compact, panel },
   machine,
-  { now, machines, scripts, invoke, busy, details, loadDetails, find },
+  { now, machines, scripts, invoke, busy, details, loadDetails, find, context },
 ) {
   if (renaming !== thread.threadId) renaming = null;
   const panelSearch = panel === "code" || panel === "terminal";
@@ -590,7 +626,6 @@ module.exports = function header(
     color: "text-weak",
     onPress: busy ? undefined : () => toggle("options"),
   });
-  const context = !invoke && usage(thread.threadId);
   return heading(thread.threadId, project, compact, [
     threadTitle(thread, invoke),
     row({ key: "options-anchor", ml: -15, pl: 15, shrink: false }, [
@@ -602,21 +637,7 @@ module.exports = function header(
         : optionsButton,
     ]),
     box({ grow: 1 }),
-    context && !compact
-      ? row(
-          {
-            key: "context",
-            role: "button",
-            label: "Context used: " + context.usedTokens + " of " + context.maxTokens + " tokens",
-            h: 28,
-            px: 8,
-            gap: 6,
-            align: "center",
-            shrink: false,
-          },
-          [icon("context", "text-weak", 14), label(tokens(context.usedTokens), "reference")],
-        )
-      : null,
+    compact ? null : contextMeter(invoke ? context : usage(thread.threadId)),
     row({ shrink: false }, [
       iconButton({
         key: "thread-details",

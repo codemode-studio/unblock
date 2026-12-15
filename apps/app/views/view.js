@@ -786,6 +786,7 @@ module.exports = {
   menuItems,
   menuDivider,
   spinner,
+  progressRing: ui.progressRing,
   elapsed,
   fieldAction: ui.fieldAction,
   submitField: ui.submitField,

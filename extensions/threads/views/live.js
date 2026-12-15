@@ -2,6 +2,7 @@ const rpc = require("./rpc");
 const { button, col, row, label, copyText, motion } = require("./view");
 const timeline = require("./thread");
 const header = require("./header");
+const context = require("./context");
 const threadPreview = require("./preview");
 const diff = require("./diff");
 const checkout = require("./checkout");
@@ -11,6 +12,7 @@ const attachments = require("./attachments");
 let serial = 1;
 const outgoing = [];
 let active;
+let meter;
 let details;
 let find;
 let machine;
@@ -70,6 +72,7 @@ function resetThread(threadId) {
   find = null;
   stream = null;
   active = threadId;
+  meter = null;
   modelChoice = null;
   awaitingRun = null;
   loaded = false;
@@ -115,13 +118,16 @@ function apply(item) {
     runs.clear();
     for (const r of item.projection.runs) runs.set(r.id, r);
     run = item.projection.runs.findLast((r) => !r.queueHeld && r.status !== "queued");
+    meter = context(item.projection, runs);
     loaded = true;
     return true;
   }
   if (item.kind === "event") {
     const { type, payload } = item.event;
-    if (type === "run.created" || type === "run.updated") {
-      runs.set(payload.id, payload);
+    const runChanged = type === "run.created" || type === "run.updated";
+    if (runChanged) runs.set(payload.id, payload);
+    meter?.update(type, payload);
+    if (runChanged) {
       if (
         !payload.queueHeld &&
         payload.status !== "queued" &&
@@ -605,6 +611,7 @@ module.exports = {
     }
     return header(view, { ...input, project }, machine, {
       details,
+      context: connected && loaded && active === threadId ? meter?.usage : null,
       find: connected ? openFind : undefined,
       loadDetails: refreshDetails,
       busy: !connected || !!edits.get(threadId)?.key,
