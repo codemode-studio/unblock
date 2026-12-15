@@ -108,43 +108,56 @@ function projectScripts(threadId, scripts) {
   );
 }
 
-function detailsMenu(machine, repo, threadId) {
-  const changes = repo && (repo.additions || repo.deletions);
+function detailsMenu(machine, threadId, live) {
+  const repo = live ? live.repo : git(threadId);
+  const changes = repo?.base && (repo.additions || repo.deletions);
   const option = menuItems(sub, (key) => (sub = key));
   return menu({ key: "thread-details-menu", width: 300, label: "Thread details" }, [
     menuItem({
       key: "details-machine",
       symbol: "laptop",
-      title: machine.name,
+      title: machine?.name ?? live?.machineError ?? "Loading…",
       height: 34,
-      trailing: [box({ w: 6, h: 6, radius: 3, fill: "status-success" })],
+      trailing: machine ? [box({ w: 6, h: 6, radius: 3, fill: "status-success" })] : null,
     }),
-    menuItem({
-      key: "details-folder",
-      symbol: "folder",
-      title: "Open folder",
-      height: 34,
-      onPress: act(() => patch(threadId, { openPanel: "files" })),
-    }),
-    option({
-      key: "details-script",
-      symbol: "terminal",
-      title: "Run project script",
-      height: 34,
-      submenu: "script",
-    }),
-    repo ? menuDivider() : null,
-    repo
+    !live || live.folder
+      ? menuItem({
+          key: "details-folder",
+          symbol: "folder",
+          title: "Open folder",
+          height: 34,
+          onPress: act(() => patch(threadId, { openPanel: "files" })),
+        })
+      : null,
+    live
+      ? null
+      : option({
+          key: "details-script",
+          symbol: "terminal",
+          title: "Run project script",
+          height: 34,
+          submenu: "script",
+        }),
+    repo?.branch || repo?.checking || changes || live?.gitError ? menuDivider() : null,
+    live?.gitError
+      ? label(live.gitError, "control", {
+          key: "details-error",
+          color: "status-danger",
+          wrap: true,
+          pad: 10,
+        })
+      : null,
+    repo?.branch
       ? menuItem({
           key: "details-branch",
           symbol: "branch",
           title: repo.branch,
           height: 34,
-          trailing: [chevron("down")],
+          trailing: live ? null : [chevron("down")],
         })
       : null,
     repo?.pullRequest ? pullRequest(repo.pullRequest, threadId) : null,
-    repo
+    repo && !live
       ? menuItem({
           key: "details-commit",
           symbol: "commit",
@@ -161,10 +174,23 @@ function detailsMenu(machine, repo, threadId) {
           ],
         })
       : null,
+    repo?.checking
+      ? menuItem({
+          key: "details-checking",
+          symbol: "diff",
+          title: "Checking changes…",
+          height: repo.branch ? 34 : 68,
+        })
+      : null,
     changes
       ? menuItem({
           key: "details-changes",
-          onPress: act(() => patch(threadId, { openPanel: "diff" })),
+          disabled: !!live?.gitKey,
+          onPress: act(() =>
+            patch(threadId, {
+              openPanel: live ? { kind: "diff", branchRange: true, baseRef: repo.base } : "diff",
+            }),
+          ),
           symbol: "diff",
           title: "Changes vs " + repo.base,
           height: 34,
@@ -544,7 +570,7 @@ module.exports = function header(
   view,
   { thread, project, projects, compact },
   machine,
-  { now, machines, scripts, invoke, busy },
+  { now, machines, scripts, invoke, busy, details, loadDetails },
 ) {
   if (renaming !== thread.threadId) renaming = null;
   const context = !invoke && usage(thread.threadId);
@@ -573,16 +599,19 @@ module.exports = function header(
           [icon("context", "text-weak", 14), label(tokens(context.usedTokens), "reference")],
         )
       : null,
-    invoke
-      ? null
-      : row({ shrink: false }, [
-          iconButton({
-            key: "thread-details",
-            title: "Thread details",
-            symbol: "details",
-            onPress: () => toggle("details"),
-          }),
-        ]),
+    row({ shrink: false }, [
+      iconButton({
+        key: "thread-details",
+        title: "Thread details",
+        symbol: "details",
+        onPress: busy
+          ? undefined
+          : () => {
+              toggle("details");
+              if (open === "details") loadDetails?.();
+            },
+      }),
+    ]),
     open === "options" ? popover("thread-options", "start", options(thread, invoke)) : null,
     open === "options" && sub
       ? anchored(
@@ -600,12 +629,8 @@ module.exports = function header(
     open === "handoff"
       ? popover("thread-options", "start", handoff(thread, project, machines))
       : null,
-    open === "details" && machine
-      ? popover(
-          "thread-details",
-          "end",
-          detailsMenu(machine, git(thread.threadId), thread.threadId),
-        )
+    open === "details" && (machine || details)
+      ? popover("thread-details", "end", detailsMenu(machine, thread.threadId, details))
       : null,
     open === "details" && sub === "script"
       ? anchored(

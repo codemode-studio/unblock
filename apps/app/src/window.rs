@@ -3629,7 +3629,10 @@ mod tests {
             json!({"kind":"snapshot","projection":{"runs":[],"visibleTurnItems":[]}}),
         );
         assert!(rt.find("header-t").is_some());
-        assert!(rt.find("thread-details").is_none());
+        assert!(
+            rx.try_recv().is_err(),
+            "thread details loaded before opening"
+        );
         (rt, rx)
     }
 
@@ -4336,6 +4339,152 @@ mod tests {
         assert_eq!(moved["params"]["input"]["folder"], "/new-worktree");
         assert!(rt.find("diff-loading").is_some());
         assert!(rt.find("diff-empty").is_none());
+    }
+
+    fn open_details(
+        rt: &mut Runtime<Window>,
+        rx: &Receiver<Value>,
+        folder: &str,
+    ) -> (Value, Value) {
+        assert!(
+            rt.find("thread-details").is_some(),
+            "missing live Thread details"
+        );
+        rt.click("thread-details");
+        rt.frame(0.3);
+        let calls: Vec<_> = rx.try_iter().collect();
+        assert_eq!(calls.len(), 2);
+        let find = |name: &str| {
+            calls
+                .iter()
+                .find(|c| c["params"]["id"] == name)
+                .unwrap()
+                .clone()
+        };
+        let machine = find("machines.status");
+        let git = find("git.refresh");
+        assert_eq!(machine["params"]["input"], json!({}));
+        assert_eq!(git["params"]["input"], json!({"folder":folder}));
+        (machine, git)
+    }
+
+    #[test]
+    fn live_details_opens_files_and_branch_changes_in_the_actual_checkout() {
+        let (mut rt, rx) = live_header();
+        sidebar_change(
+            &mut rt,
+            json!({"kind":"row.updated","row":{"threadId":"t","projectId":"p","worktreePath":"/worktree","branch":"retry","title":"Live","section":"active","orderKey":"a","updatedAt":"2026-12-15T10:10:00Z"}}),
+        );
+        let (machine, git) = open_details(&mut rt, &rx, "/worktree");
+        let opening = rect(&rt, "thread-details-menu");
+        assert!(element(&rt, "details-folder").focusable && rt.find("details-changes").is_none());
+        reply(
+            &mut rt,
+            &git,
+            json!({"isRepo":true,"refName":"retry","branchChanges":{"baseRef":"develop","insertions":7,"deletions":2},"workingTree":{"insertions":1,"deletions":0,"files":[]}}),
+        );
+        reply(&mut rt, &machine, json!({"name":"Studio"}));
+        assert_eq!(
+            opening,
+            rect(&rt, "thread-details-menu"),
+            "Git status changed the menu height"
+        );
+        assert!(shows(&rt, "Studio") && shows(&rt, "retry"));
+        assert!(shows(&rt, "Changes vs develop") && shows(&rt, "+7") && shows(&rt, "−2"));
+        for key in ["details-script", "details-commit", "pull-request"] {
+            assert!(rt.find(key).is_none(), "unsupported action {key}");
+        }
+        assert!(!element(&rt, "details-branch").focusable);
+        assert!(rx.try_recv().is_err());
+        rt.click("details-changes");
+        rt.frame(0.5);
+        assert!(rt.find("thread-details-menu").is_none());
+        let diff = rx.try_recv().unwrap();
+        assert_eq!(
+            diff["params"],
+            json!({"id":"git.diff","input":{"folder":"/worktree","baseRef":"develop"}})
+        );
+        reply(
+            &mut rt,
+            &diff,
+            json!({"sources":[
+                {"id":"working-tree","kind":"working-tree","title":"Uncommitted","diff":""},
+                {"id":"branch-range","kind":"branch-range","title":"Changes vs develop","diff":""}
+            ]}),
+        );
+        assert_eq!(
+            element(&rt, "diff-scope").label.as_deref(),
+            Some("Changes vs develop")
+        );
+        let (_, changed) = open_details(&mut rt, &rx, "/worktree");
+        assert!(shows(&rt, "Studio") && shows(&rt, "retry") && shows(&rt, "+7"));
+        assert!(!element(&rt, "details-changes").focusable);
+        reply(
+            &mut rt,
+            &changed,
+            json!({"isRepo":true,"refName":"other","branchChanges":{"baseRef":"develop","insertions":3,"deletions":0}}),
+        );
+        rt.click("details-changes");
+        rt.frame(0.3);
+        let refresh = rx
+            .try_recv()
+            .expect("an already-open diff must refresh when opening the new comparison");
+        assert_eq!(refresh["params"], diff["params"]);
+        assert!(rt.find("diff-loading").is_none());
+        reply(
+            &mut rt,
+            &refresh,
+            json!({"sources":[{"id":"branch-range","kind":"branch-range","title":"Changes vs develop","diff":""}]}),
+        );
+        let (_, git) = open_details(&mut rt, &rx, "/worktree");
+        receive(
+            &mut rt,
+            Data::from_json(&json!({"id":git["id"],"error":{"message":"Checkout unavailable"}})),
+        );
+        assert!(shows(&rt, "Checkout unavailable") && rt.find("details-changes").is_none());
+        rt.click("details-folder");
+        rt.frame(0.5);
+        assert_eq!(
+            rx.try_recv().unwrap()["params"],
+            json!({"id":"projects.listEntries","input":{"cwd":"/worktree"}})
+        );
+        assert!(rt.find("panel-tab-files").is_some() && rt.find("selection-t").is_some());
+    }
+
+    #[test]
+    fn live_details_ignores_old_replies_and_hides_changes_on_a_clean_checkout() {
+        let (mut rt, rx) = live_header();
+        let (old_machine, old_git) = open_details(&mut rt, &rx, "/repo");
+        press(&mut rt, rune::Key::Escape);
+        rt.frame(0.2);
+        assert!(rt.find("thread-details-menu").is_none());
+        let (machine, git) = open_details(&mut rt, &rx, "/repo");
+        reply(&mut rt, &machine, json!({"name":"Studio"}));
+        reply(
+            &mut rt,
+            &git,
+            json!({"isRepo":true,"refName":"main","branchChanges":{"baseRef":"main","insertions":0,"deletions":0}}),
+        );
+        reply(&mut rt, &old_machine, json!({"name":"Old machine"}));
+        reply(
+            &mut rt,
+            &old_git,
+            json!({"isRepo":true,"refName":"old","branchChanges":{"baseRef":"main","insertions":1,"deletions":0}}),
+        );
+        assert!(shows(&rt, "Studio") && shows(&rt, "main"));
+        assert!(rt.find("details-changes").is_none() && !shows(&rt, "old"));
+        sidebar_change(
+            &mut rt,
+            json!({"kind":"row.updated","row":{"threadId":"t","projectId":"p","worktreePath":"/other","title":"Live","section":"active","orderKey":"a","updatedAt":"2026-12-15T10:10:00Z"}}),
+        );
+        assert!(rt.find("thread-details-menu").is_none());
+        let (_, pending) = open_details(&mut rt, &rx, "/other");
+        offline(&mut rt);
+        reply(&mut rt, &pending, json!({"isRepo":true,"refName":"old"}));
+        assert!(
+            rt.find("thread-details-menu").is_none() && !element(&rt, "thread-details").focusable
+        );
+        assert!(rx.try_recv().is_err());
     }
 
     #[test]

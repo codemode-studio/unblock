@@ -439,6 +439,21 @@ await verify(async (socket) => {
       const refreshed = await capture("diff-refreshed");
       once(refreshed, after);
       assert.ok(!refreshed.some((e) => e.text === before));
+
+      await run("settings.set", { id: "machines.name", value: "Studio" });
+      const { refName, branchChanges } = await run("git.refresh", { folder });
+      assert.ok(branchChanges.baseRef);
+      const scope = "Changes vs " + branchChanges.baseRef;
+      await tap("thread-details");
+      await wait({ key: "details-changes", text: "Studio" });
+      const details = await capture("thread-details");
+      assert.equal(details.find((e) => e.key === "details-branch")?.label, refName);
+      assert.equal(details.find((e) => e.key === "details-changes")?.label, scope);
+      await tap("details-changes");
+      await wait({ key: "diff-line-0-new-1", text: scope });
+      const comparison = await capture("branch-diff");
+      assert.equal(comparison.find((e) => e.key === "diff-scope")?.label, scope);
+      once(comparison, after);
       await tap("open-line-0-new-1");
       const firstLine = {
         key: `line-source-${created.threadId}-${relativePath}-new-1`,
@@ -452,6 +467,12 @@ await verify(async (socket) => {
       await tap("entry-" + relativePath);
       await wait(firstLine);
       passed("The changed line and the file browser both opened the edited worktree file");
+      await tap("thread-details");
+      await tap("details-folder");
+      await wait({ key: "entry-" + relativePath });
+      passed(
+        "Thread details showed the real machine and branch and opened their comparison and files",
+      );
 
       await run("settings.set", { id: "terminal.shell", value: "/bin/sh" });
       const target = { threadId: created.threadId };

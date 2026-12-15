@@ -10,6 +10,7 @@ const attachments = require("./attachments");
 let serial = 1;
 const outgoing = [];
 let active;
+let details;
 let comparison;
 let reader;
 let terminal;
@@ -198,10 +199,10 @@ function submit(threadId, text, primary) {
 }
 
 function loadDiff(state) {
-  if (state !== comparison || state.key) return;
+  if (state !== comparison) return;
   state.menu = false;
   state.error = null;
-  state.key = call("command.invoke", "git.diff", { folder: state.folder });
+  state.key = call("command.invoke", "git.diff", { folder: state.folder, baseRef: state.baseRef });
 }
 
 function panel(view, input) {
@@ -226,8 +227,16 @@ function panel(view, input) {
     return motion({ w: "full", grow: 1, minH: 0 }, [reader.render(input, open)]);
   }
   reader = null;
-  if (comparison?.threadId !== threadId || comparison.folder !== folder) {
-    comparison = { threadId, folder, folded: new Set() };
+  const baseRef = input.tab.branchRange ? input.tab.baseRef : undefined;
+  if (
+    comparison?.threadId !== threadId ||
+    comparison.folder !== folder ||
+    comparison.baseRef !== baseRef
+  ) {
+    comparison = { threadId, folder, baseRef, folded: new Set() };
+  }
+  if (comparison.request !== input.tab.serial) {
+    comparison.request = input.tab.serial;
     loadDiff(comparison);
   }
   const state = comparison;
@@ -237,6 +246,29 @@ function panel(view, input) {
 }
 
 function receive(frame) {
+  if (details?.machineKey && frame.id === details.machineKey) {
+    details.machineKey = null;
+    if (frame.error) {
+      details.machine = null;
+      details.machineError = rpc.reason(frame.error, "Machine unavailable");
+    } else details.machine = { name: frame.result.name };
+    return;
+  }
+  if (details?.gitKey && frame.id === details.gitKey) {
+    details.gitKey = null;
+    details.repo = null;
+    if (frame.error) details.gitError = rpc.reason(frame.error, "Could not read Git status.");
+    else if (frame.result.isRepo) {
+      const { refName, branchChanges } = frame.result;
+      details.repo = {
+        branch: refName,
+        base: branchChanges?.baseRef,
+        additions: branchChanges?.insertions,
+        deletions: branchChanges?.deletions,
+      };
+    }
+    return;
+  }
   if (terminal?.receive(frame)) return;
   if (reader?.receive(frame)) return;
   if (comparison?.key && frame.id === comparison.key) {
@@ -331,6 +363,7 @@ function receive(frame) {
 }
 
 function offline() {
+  details = null;
   terminal?.detach();
   terminal = null;
   reader = null;
@@ -464,6 +497,7 @@ module.exports = {
   },
   header(view, input) {
     if (!input.thread) {
+      details = null;
       header.reset();
       const base = draftBase(input.project?.id);
       const project =
@@ -478,9 +512,33 @@ module.exports = {
       thread: { threadId },
       connected,
     } = input;
-    if (active !== threadId || !connected) header.reset();
     const project = input.project ?? (created?.threadId === threadId ? created.project : null);
-    return header(view, { ...input, project }, null, {
+    const folder = input.thread.worktreePath ?? project?.workspaceRoot;
+    if (
+      active !== threadId ||
+      !connected ||
+      (details && (details.threadId !== threadId || details.folder !== folder))
+    ) {
+      details = null;
+      header.reset();
+    }
+    return header(view, { ...input, project }, details?.machine, {
+      details,
+      loadDetails() {
+        if (!connected || active !== threadId) return;
+        details = {
+          threadId,
+          folder,
+          machine: details?.machine,
+          repo:
+            details?.repo ??
+            (folder
+              ? { branch: input.thread.branch, checking: !!input.thread.worktreePath }
+              : null),
+          machineKey: call("command.invoke", "machines.status", {}),
+          gitKey: folder ? call("command.invoke", "git.refresh", { folder }) : null,
+        };
+      },
       busy: !connected || !!edits.get(threadId)?.key,
       invoke(id, fields) {
         if (!connected || active !== threadId || edits.get(threadId)?.key) return;
