@@ -459,6 +459,8 @@ function disclosure(key, title, count, open, leading) {
   return ui.row(
     {
       key,
+      enter: "none",
+      exit: "none",
       focusable: true,
       role: "button",
       label: title,

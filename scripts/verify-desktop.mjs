@@ -30,6 +30,7 @@ const fromCli = async (threadId, text, itemId, answer) => {
   const agent = await nextTurn(threadId);
   assert.equal(agent.runId, runId);
   await finish(agent, itemId, answer);
+  return runId;
 };
 
 const checkHistory = async (threadId, projectId, messages, runs, resolution) => {
@@ -51,6 +52,13 @@ const checkHistory = async (threadId, projectId, messages, runs, resolution) => 
 };
 
 const movingContent = (e) => e.moving && (e.text || e.key?.startsWith("thread:"));
+
+function duration(elements, runId) {
+  const matches = elements.filter((e) => e.key === "worked-" + runId);
+  assert.equal(matches.length, 1, "Expected one duration for " + runId);
+  assert.match(matches[0].text, /^Worked for \d+/);
+  return matches[0].text;
+}
 
 function inspector(call) {
   const wait = (params) => call("wait", { timeout: 10, ...params });
@@ -153,7 +161,7 @@ await verify(async (socket) => {
   });
   const question = "Where do offline edits go?";
   const history = "Edits stay in the local queue.";
-  await fromCli(threadId, question, "initial", history);
+  const initialRun = await fromCli(threadId, question, "initial", history);
   mkdirSync(out, { mode: 0o700 });
   console.log("Desktop evidence", out);
 
@@ -167,6 +175,7 @@ await verify(async (socket) => {
       assert.ok(opened.some((e) => e.text === threadTitle));
       once(opened, question);
       once(opened, history);
+      const firstDuration = duration(opened, initialRun);
       passed("Opened the saved project and read the CLI conversation in the desktop");
 
       const message = "Check the queue for conflicts.";
@@ -185,6 +194,7 @@ await verify(async (socket) => {
       assert.deepEqual(primary(live, "Stop"), slot);
       assert.ok(live.some((e) => e.key === "working-indicator"));
       assert.match(live.find((e) => e.key === "working-elapsed")?.text, /^\d+s$/);
+      assert.equal(duration(live, initialRun), firstDuration);
       once(live, message);
       once(live, continued);
       assert.ok(!live.some((e) => e.text === partial));
@@ -192,10 +202,11 @@ await verify(async (socket) => {
 
       const approved = await decide(agent, "inspect-edits", "git diff --check", "accept");
       await finish(agent, item.itemId, answer);
-      await wait({ text: answer });
+      await wait({ text: answer, key: "worked-" + agent.runId });
       const done = await capture("completed");
       assert.deepEqual(primary(done, "Send"), slot);
       assert.ok(!done.some((e) => e.key === "working-indicator"));
+      duration(done, agent.runId);
       once(done, message);
       once(done, answer);
       once(done, "Approved");
@@ -242,13 +253,14 @@ await verify(async (socket) => {
       assert.equal(next.text, queued);
       const folders = "Only the sync folder changed.";
       await finish(next, "folders", folders);
-      await wait({ text: folders });
+      await wait({ text: folders, key: "worked-" + next.runId });
       await wait({ key: "send", text: "Interrupted" });
       const stopped = await capture("interrupted");
       once(stopped, followUp);
       once(stopped, "Interrupted");
       once(stopped, steer);
       once(stopped, queued);
+      const queuedDuration = duration(stopped, next.runId);
       messages.push(["user", followUp], ["user", steer], ["user", queued], ["assistant", folders]);
       const runs = ["completed", "completed", "interrupted", "completed"];
       await checkHistory(threadId, project.id, messages, runs, approved);
@@ -295,6 +307,7 @@ await verify(async (socket) => {
       once(reconnected, steer);
       once(reconnected, queued);
       once(reconnected, resumed);
+      assert.equal(duration(reconnected, next.runId), queuedDuration);
       once(reconnected, "Approved");
       once(reconnected, "Interrupted");
       once(reconnected, "Connected");

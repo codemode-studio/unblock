@@ -487,6 +487,7 @@ function footer({ spaces, current, updateReady }) {
 }
 
 function rowList(model, drawRow, switching, expanding) {
+  const exit = "fade spring:0.15";
   const enter = switching || expanding ? "fade spring:0.1" : "none";
   const { entries, versions } = model;
   const rowFill = switching ? undefined : "bg-weak";
@@ -536,7 +537,7 @@ function rowList(model, drawRow, switching, expanding) {
         order,
         keepOnScreen: key,
         enter,
-        exit: "none",
+        exit,
         w: "full",
         pt: cardPad,
         pb: cardPad,
@@ -623,7 +624,7 @@ function rowList(model, drawRow, switching, expanding) {
             keepOnScreen: "bots",
             fadeContents: true,
             enter,
-            exit: "none",
+            exit,
             w: "full",
           },
           [
@@ -650,7 +651,7 @@ function rowList(model, drawRow, switching, expanding) {
           fill: "bg-weak",
           order,
           enter,
-          exit: "none",
+          exit,
           w: "full",
           pt: entry.pt,
           pb: entry.pb,
@@ -770,10 +771,15 @@ function buildList(snapshot, layout, height) {
   const base = [];
   let total = 0;
   let inProject = false;
+  let firstShelf = true;
   entries.forEach((entry, i) => {
     entry.order = i + 1;
     if (entry.section) inProject = entry.key === "projects";
     entry.rowKey = entry.spacer ? entry.key : (inProject ? "project-row-" : "entry-") + entry.key;
+    if (firstShelf && entry.section && (entry.key === "pinned" || entry.key === "active")) {
+      entry.rowKey = "entry-top";
+      firstShelf = false;
+    }
     total += heightOf(entry);
     base.push(versionOf(entry));
     if (entry.spacer || entry.key === "projects") return;

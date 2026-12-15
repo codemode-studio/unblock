@@ -95,7 +95,7 @@ function firstLine(content) {
   return content.split("\n")[0];
 }
 
-const hidden = new Set(["reasoning", "checkpoint", "user_message", "run_interrupt_request"]);
+const hidden = new Set(["reasoning", "checkpoint", "run_interrupt_request"]);
 
 function stoppedLabel(status, decision) {
   if (decision === "decline") return "Declined";
@@ -311,7 +311,6 @@ function workBlocks(items) {
     tools = [];
   };
   for (const item of items) {
-    if (hidden.has(item.type)) continue;
     if (item.requestId && waitsOn(item)) continue;
     if (item.type === "assistant_message") {
       flush();
@@ -333,7 +332,7 @@ function drawBlock(block) {
   );
 }
 
-function timeline(detail) {
+function timeline(detail, request) {
   const items = withApprovals(
     detail.visibleTurnItems.map(({ item }) =>
       item.type === "command_execution" ? { ...item } : item,
@@ -341,36 +340,51 @@ function timeline(detail) {
     detail.working,
   );
   const runs = [];
+  const lastByRun = new Map();
   for (const item of items) {
+    if (hidden.has(item.type)) continue;
     const last = runs.at(-1);
     if (last && last.runId === item.runId && item.type !== "user_message") last.items.push(item);
-    else runs.push({ runId: item.runId, items: [item] });
+    else {
+      const segment = { runId: item.runId, items: [item] };
+      runs.push(segment);
+      lastByRun.set(item.runId, segment);
+    }
   }
   const rows = [];
+  let working = request ? null : detail.working;
   for (const run of runs) {
     const ask = run.items.find((item) => item.type === "user_message");
     if (ask) rows.push({ key: "user-" + ask.id, user: ask });
     const rest = run.items.filter((item) => item !== ask);
+    const summary = detail.runs?.get(run.runId);
+    const last = lastByRun.get(run.runId) === run;
+    const completed = last && summary?.status === "completed";
     const answerAt = rest.findLastIndex(
       (item) => item.type === "assistant_message" && item.phase === "final_answer",
     );
     const live = (detail.working && detail.working.id === run.runId) || rest.some(isLive);
-    const foldWork = !live && answerAt >= 0;
-    if (foldWork) {
-      const work = rest.slice(0, answerAt);
+    const foldWork = last && !live && answerAt >= 0;
+    if (foldWork || completed) {
+      const work = foldWork ? rest.slice(0, answerAt) : [];
       const timed = work.filter((item) => item.startedAt);
-      if (workBlocks(work).length) {
-        const summary = detail.runs?.get(run.runId);
-        const start = summary?.startedAt ?? timed[0]?.startedAt;
-        const end = summary?.completedAt ?? timed.at(-1)?.completedAt ?? timed.at(-1)?.startedAt;
-        rows.push({
-          key: "fold-" + run.runId,
-          fold: work,
-          worked: start && end ? duration(seconds(start, end)) : null,
-        });
-      }
+      const start = summary?.startedAt ?? summary?.requestedAt ?? timed[0]?.startedAt;
+      const end = summary?.completedAt ?? timed.at(-1)?.completedAt ?? timed.at(-1)?.startedAt;
+      const worked = start && end ? duration(seconds(start, end)) : null;
+      if (workBlocks(work).length) rows.push({ key: "fold-" + run.runId, fold: work, worked });
+      else if (completed && worked) rows.push({ key: "worked-" + run.runId, worked });
     }
     for (const block of workBlocks(foldWork ? rest.slice(answerAt) : rest)) {
+      if (
+        working &&
+        last &&
+        working.id === run.runId &&
+        block.message &&
+        block.message === rest[answerAt]
+      ) {
+        rows.push({ key: "working-" + working.id, working });
+        working = null;
+      }
       if (block.tools) rows.push({ key: "tools-" + block.tools[0].id, ...block });
       else
         paragraphs(block.message.text).forEach((part, i) =>
@@ -378,6 +392,8 @@ function timeline(detail) {
         );
     }
   }
+  if (detail.submitted) rows.push({ key: "user-pending", user: detail.submitted });
+  if (working) rows.push({ key: "working-" + working.id, working });
   return rows;
 }
 
@@ -435,6 +451,10 @@ function drawRow(entry, first, last, threadId) {
     : entry.worked
       ? "Worked for " + entry.worked
       : "Work";
+  if (!entry.fold && !entry.tools)
+    return fold(frame, [
+      centered(label(title, "control", { key: entry.key, color: "text-weaker", h: 24 })),
+    ]);
   return fold(
     {
       ...frame,
@@ -513,10 +533,7 @@ function derive(threadId) {
   const detail = transcripts[threadId];
   const items = detail?.visibleTurnItems.map(({ item }) => item) ?? [];
   const request = pending(items, answers);
-  const rows = detail ? timeline(detail) : [];
-  if (detail?.submitted) rows.push({ key: "user-pending", user: detail.submitted });
-  if (detail?.working && !request)
-    rows.push({ key: "working-" + detail.working.id, working: detail.working });
+  const rows = detail ? timeline(detail, request) : [];
   state.derived = {
     version: state.version,
     rows,
@@ -1024,7 +1041,13 @@ module.exports = {
     if (state.folded?.at !== at)
       state.folded = { at, versions: rows.map((entry) => (opened.has(entry.key) ? 1 : 0)) };
     const body = virtualRows(
-      { stickBottom: !!actions || live || state.sent > 0, grow: 1, minH: 96, w: "full" },
+      {
+        instantHeight: true,
+        stickBottom: !!actions || live || state.sent > 0,
+        grow: 1,
+        minH: 96,
+        w: "full",
+      },
       {
         key: list,
         scrollY: false,

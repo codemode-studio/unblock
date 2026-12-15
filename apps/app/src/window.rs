@@ -1940,6 +1940,186 @@ mod tests {
     }
 
     #[test]
+    fn live_motion_preserves_the_timer_below_a_wrapped_submission() {
+        let (mut rt, rx) = live_runtime();
+        let stream = connect(&mut rt, &rx);
+        deliver(
+            &mut rt,
+            &stream,
+            json!({"kind":"snapshot","projection":{"runs":[],"visibleTurnItems":[]}}),
+        );
+        let text = "In uploads.ts, double the retry delay from 1s at attempt 0 up to a 30s cap. Edit just that function.";
+        rt.click("composer-t");
+        rt.paste(text);
+        rt.click("send");
+        rt.frame(0.016);
+        let prompt = element(&rt, "user-pending");
+        assert!(
+            prompt.opacity > 0.99 && prompt.visible[3] >= prompt.target[3] - 0.5,
+            "prompt clipped on send: {:?} of {} opacity {}",
+            prompt.visible,
+            prompt.target[3],
+            prompt.opacity
+        );
+        let send = rx.try_recv().unwrap();
+        reply(
+            &mut rt,
+            &send,
+            json!({"delivery":"started","runId":"r","messageId":"m"}),
+        );
+        assert!(rt.find("working-indicator").is_none());
+        let run =
+            json!({"id":"r","ordinal":1,"status":"running","startedAt":"2026-12-15T10:00:00Z"});
+        rt.frame(0.4);
+        let bubble = rect(&rt, "user-pending");
+        assert!(bubble[3] > 60.);
+        let mut positions = Vec::new();
+        rt.update(|s, _| {
+            s.thread_frame(chunk(
+                &stream,
+                json!({"kind":"event","event":{"type":"run.created","payload":run}}),
+            ))
+            .unwrap()
+        });
+        let item =
+            json!({"type":"user_message","id":"user","messageId":"m","runId":"r","text":text});
+        rt.update(|s, _| {
+            s.thread_frame(chunk(
+                &stream,
+                json!({"kind":"event","event":{"type":"turn-item.updated","payload":item}}),
+            ))
+            .unwrap()
+        });
+        for _ in 0..24 {
+            rt.frame(1. / 60.);
+            positions.push(rect(&rt, "working-label")[1]);
+        }
+        let y = *positions.last().unwrap();
+        assert!(y > bubble[1] + bubble[3]);
+        assert!(
+            positions.iter().all(|p| (p - y).abs() < 1.),
+            "timer moved: {positions:?}"
+        );
+        let event = |rt: &mut Runtime<Window>, kind: &str, payload: serde_json::Value| {
+            rt.update(|s, _| {
+                s.thread_frame(chunk(
+                    &stream,
+                    json!({"kind":"event","event":{"type":kind,"payload":payload}}),
+                ))
+                .unwrap()
+            });
+            rt.frame(0.016);
+        };
+        event(
+            &mut rt,
+            "turn-item.updated",
+            json!({"id":"final","type":"assistant_message","phase":"final_answer","text":"Done","status":"completed","runId":"r"}),
+        );
+        assert!(
+            (rect(&rt, "working-label")[1] - y).abs() < 1.,
+            "timer moved below the answer"
+        );
+        let answer_y = rect(&rt, "final-0")[1];
+        assert!(answer_y > y);
+        event(
+            &mut rt,
+            "run.updated",
+            json!({"status":"completed","id":"r","ordinal":1,"startedAt":"2026-12-15T10:00:00Z","completedAt":"2026-12-15T10:00:05Z"}),
+        );
+        assert!(shows(&rt, "Worked for 5s"));
+        assert!((rect(&rt, "final-0")[1] - answer_y).abs() < 1.);
+        assert!(
+            !rt.elements()
+                .iter()
+                .any(|e| e.key.as_deref() == Some("working-label") && e.opacity > 0.01),
+            "outgoing timer overlaps the answer"
+        );
+    }
+
+    #[test]
+    fn live_motion_retains_elapsed_time_without_a_disclosure_for_a_fast_answer() {
+        let (mut rt, rx) = live_runtime();
+        let stream = connect(&mut rt, &rx);
+        rt.update(|s,_|s.thread_frame(chunk(&stream,json!({"kind":"snapshot","projection":{
+            "runs":[{"id":"r","status":"completed","requestedAt":"2026-12-15T10:00:00Z","completedAt":"2026-12-15T10:00:01.800Z"}],
+            "visibleTurnItems":[{"item":{"id":"a","type":"user_message","runId":"r","text":"Hi"}},
+            {"item":{"id":"late","type":"checkpoint","runId":"previous"}},
+            {"item":{"id":"b","type":"assistant_message","status":"completed","text":"Hello","runId":"r"}},
+            {"item":{"id":"c","type":"assistant_message","status":"completed","text":"Second part","runId":"r"}}]
+        }}))).unwrap());
+        rt.frame(0.016);
+        for key in ["user-a", "b-0", "c-0"] {
+            let item = element(&rt, key);
+            assert!(
+                item.opacity > 0.99 && item.visible[3] >= item.target[3] - 0.5,
+                "clipped {key} on open"
+            );
+        }
+        assert_eq!(
+            rt.elements()
+                .iter()
+                .filter(|e| e.text.as_deref() == Some("Worked for 2s"))
+                .count(),
+            1
+        );
+        assert!(rt.find("fold-r").is_none());
+        assert!(rt.find("working-indicator").is_none());
+    }
+
+    #[test]
+    fn live_motion_unpinning_the_first_thread_keeps_the_top_row_still() {
+        let (mut rt, _) = live_header();
+        sidebar_change(
+            &mut rt,
+            json!({"kind":"row.updated","row":{"threadId":"other","projectId":"p","title":"Other","section":"active","orderKey":"b","updatedAt":"2026-12-15T10:10:00Z"}}),
+        );
+        let change = |section: &str| {
+            chunk(
+                "1",
+                json!({"kind":"row.updated","row":{"threadId":"t","projectId":"p","title":"Live","section":section,"orderKey":"a","updatedAt":"2026-12-15T10:10:00Z"}}),
+            )
+        };
+        let top = rect(&rt, "selection-t")[1];
+        let heading = rect(&rt, "active")[1];
+        for section in ["pinned", "active"] {
+            rt.update(|s, _| s.shell.script.call("sidebar", [change(section)]).unwrap());
+            for _ in 0..24 {
+                rt.frame(1. / 60.);
+                let y = rect(&rt, "selection-t")[1];
+                assert!(
+                    (y - top).abs() < 1.,
+                    "{section} moved the selected row from {top} to {y}"
+                );
+                let h = element(&rt, section);
+                if section == "active" {
+                    assert!(
+                        !rt.elements()
+                            .iter()
+                            .any(|e| e.text.as_deref() == Some("Active")
+                                && e.opacity > 0.01
+                                && e.rect[1] > top),
+                        "old Active heading still visible"
+                    );
+                }
+                assert_eq!(
+                    rt.elements()
+                        .iter()
+                        .filter(|e| matches!(e.text.as_deref(), Some("Active" | "Pinned"))
+                            && e.opacity > 0.01
+                            && e.rect[1] < top)
+                        .count(),
+                    1,
+                    "overlapping headings"
+                );
+                assert!(
+                    (h.rect[1] - heading).abs() < 1. && h.opacity > 0.95,
+                    "{section} heading disappeared or moved"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn live_history_times_the_whole_run_and_keeps_the_command_decision() {
         let (mut rt, rx) = live_runtime();
         let stream = connect(&mut rt, &rx);

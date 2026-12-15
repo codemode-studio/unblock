@@ -426,11 +426,14 @@ fn virtual_rows(motion: Rc<Motion>) -> HostNode {
                 .instant_changes()
                 .child_exit(Transition::opacity())
                 .child_exit_motion(Spring::new(0.09, 0.))
-        } else if args.reduced_motion() {
+        } else if args.reduced_motion() || args.flag("instantHeight") {
             list.instant_changes()
+                .child_exit(Transition::none())
+                .child_exit_motion(Anim::INSTANT)
         } else {
-            list.child_exit(Transition::opacity())
-                .child_exit_motion(Spring::new(0.15, 0.))
+            let mut fade = Transition::opacity();
+            fade.springs.exit = Spring::new(0.15, 0.);
+            list.child_exit(fade)
                 .animated_changes()
                 .growth(rune::GrowthSpec {
                     spring: FOLD_SPRING,
@@ -440,7 +443,12 @@ fn virtual_rows(motion: Rc<Motion>) -> HostNode {
         children.push(list);
         Ok(viewport.children(children))
     })
-    .props(|p| matches!(p, "navigate" | "switching" | "list" | "stickBottom"))
+    .props(|p| {
+        matches!(
+            p,
+            "navigate" | "switching" | "list" | "stickBottom" | "instantHeight"
+        )
+    })
 }
 
 fn fold() -> HostNode {

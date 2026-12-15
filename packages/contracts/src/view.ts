@@ -86,9 +86,9 @@ export type ViewMotion = typeof ViewMotion.Type;
  * scrolling above the list. It builds only the rows near the viewport, glides the rows after
  * one that grows or shrinks on a short spring, fades out rows that leave, and keeps the rows
  * after a large insertion in place while they are revealed. It keeps its scroll offset while it
- * is hidden. A view makes one with the kit's `virtualRows(props, list, before)`, which sets
- * `list`. `switching` says the list
- * now shows another arrangement of the same rows, which crossfade in place. With `navigate`,
+ * is hidden. With `instantHeight`, new rows occupy their full height from the first frame.
+ * A view makes one with the kit's `virtualRows(props, list, before)`, which sets `list`.
+ * `switching` shows another arrangement of the same rows, which crossfade in place. With `navigate`,
  * the list is one Tab stop: Up and Down ask the view's export of that name for the key of the
  * row after or before the last focused one, given its key and 1 or -1, and focus it. With
  * `stickBottom`, it opens at its end and stays there while rows are added, until the person
@@ -97,6 +97,7 @@ export type ViewMotion = typeof ViewMotion.Type;
 export const ViewVirtualRows = Schema.Struct({
   list: Schema.NonEmptyString,
   stickBottom: Schema.optionalKey(Schema.Boolean),
+  instantHeight: Schema.optionalKey(Schema.Boolean),
   navigate: Schema.optionalKey(Schema.NonEmptyString),
   switching: Schema.optionalKey(Schema.Boolean),
 });
